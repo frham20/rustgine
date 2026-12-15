@@ -1,6 +1,14 @@
 # AI generated Rust based DX12 engine
 
-Rustgine opens in a terrain editor. It is at its first milestone: a menu bar, an empty dock space and a status bar. The sculpting, generation and file tools are not written yet. Run `cargo run --release --locked -- --runtime` for the fly-through demo, which the rest of this page describes.
+Rustgine opens in a terrain editor. Run `cargo run --release --locked -- --runtime` for the fly-through demo, which the rest of this page describes.
+
+The editor shows the map in a central panel, with Tools on the left and Properties and Generate on the right.
+
+- **Camera:** hold the right button to look, WASD to fly, Q and E down and up, Shift for speed, the wheel changes the speed, Home frames the map.
+- **Sculpting:** Raise, Lower, Smooth, Flatten and Noise on the Tools panel, with radius, strength and falloff. Hold the left button on the terrain. Ctrl+Z and Ctrl+Y undo and redo.
+- **Trees:** Plant sows trees (radius, density, spacing, size, random turn), Erase deletes placed trees and clears the automatic forest under the brush. Holding Shift while planting erases.
+- **Generate:** pick High mountains, Hills or Plateau, a seed, the map size (1 to 16 km) and the spacing (4 to 16 m), and press Generate. The Erosion and Rivers sections tune the erosion, the rivers and the lakes. A generation is one undo step.
+- **Files:** File > New (a flat map or the "Lac alpin" preset), Open, Save and Save As, as `.rgterrain` files. The editor asks before it discards unsaved changes.
 
 The demo scene opens on a hillside above a winding alpine lake. It combines a 5 km × 5 km adaptive basin, distant mountain ranges, depth-colored water with planar reflections, and instanced conifer stands. Close trees use branch meshes and distant trees use camera-facing silhouettes.
 
