@@ -75,7 +75,6 @@ pub enum Projection {
 
 fn constants(map: &TerrainMap) -> TerrainConstants {
     let half = map.side_m() * 0.5;
-    let lowest = map.heights.iter().copied().fold(f32::MAX, f32::min);
     let clearing = alpine::clearing(map);
     TerrainConstants {
         step_m: map.step_m,
@@ -85,8 +84,7 @@ fn constants(map: &TerrainMap) -> TerrainConstants {
             NODES_PER_ROOT,
             POOL_CAPACITY,
         ],
-        // A map without water may put its level anywhere below the relief.
-        water_level: map.water_level.max(lowest - 1.0),
+        water_level: map.water_level,
         landforms: [
             1.0 / map.side_m(),
             1.0 / alpine::outer_span(map.side_m()),
