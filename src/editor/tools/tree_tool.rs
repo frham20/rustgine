@@ -5,7 +5,7 @@
 
 use super::sculpt;
 use crate::editor::{
-    ui::panels::{format, label, logarithmic, tool_button, value_column},
+    ui::panels::{format, label, logarithmic, toggle, tool_button, value_column},
     EditorState, ViewState,
 };
 use crate::terrain::trees::{
@@ -291,7 +291,7 @@ pub fn buttons(ui: &Ui, state: &mut EditorState) {
 
 /// The settings of the active tree tool, in place of those of the sculpting brush.
 pub fn settings(ui: &Ui, state: &mut EditorState) {
-    let column = value_column(ui, &["Spacing", "Max size"]);
+    let column = value_column(ui, &["Spacing", "Max size", "Random turn"]);
     let settings = &mut state.trees.settings;
     label(ui, column, "Radius");
     logarithmic(
@@ -334,7 +334,13 @@ pub fn settings(ui: &Ui, state: &mut EditorState) {
         ui.tooltip_text("Tree heights in metres, drawn at random between min and max.");
     }
     settings.max_height_m = settings.max_height_m.max(settings.min_height_m);
-    ui.checkbox("Random turn", &mut settings.random_rotation);
+    toggle(
+        ui,
+        column,
+        "Random turn",
+        "##random_turn",
+        &mut settings.random_rotation,
+    );
     if ui.is_item_hovered() {
         ui.tooltip_text("Off gives every tree the same turn and shade.");
     }

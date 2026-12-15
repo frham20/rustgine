@@ -4,6 +4,7 @@
 //! interface is being built: the menu and the shortcuts record a request, and
 //! `perform` carries it out after the frame.
 
+use super::panels::{label, value_column};
 use crate::editor::{map_file as file, tools::history::History, EditorState};
 use crate::terrain::map::{
     grid_for, TerrainMap, DEFAULT_SIDE_M, DEFAULT_STEP_M, MAX_SIDE_M, MAX_STEP_M, MIN_SIDE_M,
@@ -106,12 +107,16 @@ fn new_popup(ui: &Ui, files: &mut FileMenu) {
     let mut chosen = None;
     ui.separator_with_text("Flat map");
     {
-        let _width = ui.push_item_width(220.0);
-        ui.slider_config("Size", MIN_SIDE_M / 1000.0, MAX_SIDE_M / 1000.0)
+        let column = value_column(ui, &["Spacing"]);
+        label(ui, column, "Size");
+        ui.set_next_item_width(220.0);
+        ui.slider_config("##new_size", MIN_SIDE_M / 1000.0, MAX_SIDE_M / 1000.0)
             .flags(SliderFlags::ALWAYS_CLAMP)
             .display_format(format("%.1f km"))
             .build(&mut files.side_km);
-        ui.slider_config("Spacing", MIN_STEP_M, MAX_STEP_M)
+        label(ui, column, "Spacing");
+        ui.set_next_item_width(220.0);
+        ui.slider_config("##new_spacing", MIN_STEP_M, MAX_STEP_M)
             .flags(SliderFlags::ALWAYS_CLAMP)
             .display_format(format("%.2f m"))
             .build(&mut files.step_m);

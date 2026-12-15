@@ -9,6 +9,7 @@ The editor shows the map in a central panel, with Tools on the left and Properti
 - **Trees:** Plant sows trees (radius, density, spacing, size, random turn), Erase deletes placed trees and clears the automatic forest under the brush. Holding Shift while planting erases.
 - **Generate:** pick High mountains, Hills or Plateau, a seed, the map size (1 to 16 km) and the spacing (4 to 16 m), and press Generate. The Erosion and Rivers sections tune the erosion, the rivers and the lakes. A generation is one undo step.
 - **Settings:** one scrolling list of collapsible groups, **Atmosphere** (time of day, animation), **Rendering** (maximum FPS, scene draw distance, shadow map size), **Camera** (speed), **Clouds**, **Grass** and **God rays**. They act on the 3D view at once, and Properties only describes the map. The demo has no settings.
+- **Layout rule:** every setting puts its label on the left and its control on the right, in one column per group, as `label` and the helpers beside it in `src/editor/ui/panels.rs` do. A new control follows it.
 - **Files:** File > New (a flat map of the size and spacing that you choose), Open, Save and Save As, as `.rgterrain` files. The editor asks before it discards unsaved changes.
 
 ## Source layout

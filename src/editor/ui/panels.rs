@@ -198,3 +198,40 @@ pub(in crate::editor) fn logarithmic(
         .display_format(format(unit))
         .build(value);
 }
+
+/// A slider that fills the rest of the line, after its [`label`].
+pub(in crate::editor) fn slider(
+    ui: &Ui,
+    id: &str,
+    min: f32,
+    max: f32,
+    unit: &str,
+    value: &mut f32,
+) {
+    ui.set_next_item_width(-1.0);
+    ui.slider_config(id, min, max)
+        .flags(SliderFlags::ALWAYS_CLAMP)
+        .display_format(format(unit))
+        .build(value);
+}
+
+/// A whole-number slider that fills the rest of the line, after its [`label`].
+pub(in crate::editor) fn count(ui: &Ui, id: &str, min: u32, max: u32, value: &mut u32) {
+    ui.set_next_item_width(-1.0);
+    ui.slider_config(id, min, max)
+        .flags(SliderFlags::ALWAYS_CLAMP)
+        .build(value);
+}
+
+/// A check box with its name on the left, like every other setting.
+pub(in crate::editor) fn toggle(ui: &Ui, column: f32, name: &str, id: &str, value: &mut bool) {
+    label(ui, column, name);
+    ui.checkbox(id, value);
+}
+
+/// The help of the control that was just drawn.
+pub(in crate::editor) fn tooltip(ui: &Ui, text: &str) {
+    if ui.is_item_hovered() {
+        ui.tooltip_text(text);
+    }
+}

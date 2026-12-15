@@ -1,12 +1,12 @@
 //! The generation panel: parameters, progress and cancellation.
 
-use super::panels::{label, value_column};
+use super::panels::{count, label, slider, tooltip, value_column};
 use crate::editor::EditorState;
 use crate::terrain::{
     generator::{erosion::ErosionParams, generate, hydrology::RiverParams, Preset, Progress},
     map::{grid_for, TerrainMap, MAX_SIDE_M, MAX_STEP_M, MIN_SIDE_M, MIN_STEP_M},
 };
-use dear_imgui_rs::{Key, NumericFormat, SliderFlags, TreeNodeFlags, Ui, WindowFlags, WindowKey};
+use dear_imgui_rs::{Key, TreeNodeFlags, Ui, WindowFlags, WindowKey};
 use std::{
     sync::Arc,
     thread::{self, JoinHandle},
@@ -178,10 +178,7 @@ fn erosion(ui: &Ui, params: &mut ErosionParams) {
         "Steepest slope that loose rock keeps.",
     );
     label(ui, column, "Scree passes");
-    ui.set_next_item_width(-1.0);
-    ui.slider_config("##passes", 0u32, 100u32)
-        .flags(SliderFlags::ALWAYS_CLAMP)
-        .build(&mut params.talus_passes);
+    count(ui, "##passes", 0, 100, &mut params.talus_passes);
     tooltip(ui, "How long loose rock slides down at the end.");
     setting(
         "Cliffs",
@@ -229,12 +226,6 @@ fn rivers(ui: &Ui, params: &mut RiverParams) {
     tooltip(ui, "Catchment where a stream begins: smaller is denser.");
 }
 
-fn tooltip(ui: &Ui, text: &str) {
-    if ui.is_item_hovered() {
-        ui.tooltip_text(text);
-    }
-}
-
 /// Blocks the editor while a map is being generated, then installs it.
 fn running_popup(ui: &Ui, state: &mut EditorState) {
     if state.generation.job.is_none() {
@@ -276,12 +267,4 @@ fn running_popup(ui: &Ui, state: &mut EditorState) {
     } else if ui.button("Cancel") || ui.is_key_pressed_with_repeat(Key::Escape, false) {
         job.progress.cancel();
     }
-}
-
-fn slider(ui: &Ui, id: &str, min: f32, max: f32, unit: &'static str, value: &mut f32) {
-    ui.set_next_item_width(-1.0);
-    ui.slider_config(id, min, max)
-        .flags(SliderFlags::ALWAYS_CLAMP)
-        .display_format(NumericFormat::new(unit).expect("valid slider format"))
-        .build(value);
 }
