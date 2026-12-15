@@ -10,6 +10,14 @@ The editor shows the map in a central panel, with Tools on the left and Properti
 - **Generate:** pick High mountains, Hills or Plateau, a seed, the map size (1 to 16 km) and the spacing (4 to 16 m), and press Generate. The Erosion and Rivers sections tune the erosion, the rivers and the lakes. A generation is one undo step.
 - **Files:** File > New (a flat map or the "Lac alpin" preset), Open, Save and Save As, as `.rgterrain` files. The editor asks before it discards unsaved changes.
 
+## Source layout
+
+- `src/main.rs`, `cli.rs`, `window.rs`, `window_input.rs`: the entry point, the command line and the window, shared by both modes.
+- `src/runtime.rs`: the fly-through demo (`--runtime`).
+- `src/editor/`: the terrain editor. `ui/` holds the panels and menus, `tools/` the brushes, picking and undo history, and `map_file.rs` the `.rgterrain` format. The editor depends on the engine; the engine never depends on it.
+- `src/renderer/`, `pipeline.rs`, `gpu.rs`, `display.rs`, `capture.rs`, `scene.rs`, `camera.rs`, `grass/`, `settings.rs`: the engine, which both modes draw with.
+- `src/terrain/`: the world. The map, the trees on it, the generator that the water derives from, the camera floor, and the terrain on the GPU.
+
 To time the passes of the editor on a generated map, set `RG_MEASURE=1`, `RG_SIDE_KM` and `RG_STEP_M`, and run the release build. It prints the generation, file and upload times, the video memory, and the mean and 95th percentile of each pass for a wide view, a low view, a fly-through and a brush stroke. `RG_SCENARIOS` picks `all`, `still` or `stroke`, and `RG_POSE=low` with `RG_SCENARIOS=none` and `--capture` saves a picture of the generated map. `RG_MEASURE_MAX=1` maximises the window. The GPU is waited for after every frame, so the frame times are the CPU and the GPU added up.
 
 The demo scene opens on a hillside above a winding alpine lake. It combines a 5 km × 5 km adaptive basin, distant mountain ranges, depth-colored water with planar reflections, and instanced conifer stands. Close trees use branch meshes and distant trees use camera-facing silhouettes.
