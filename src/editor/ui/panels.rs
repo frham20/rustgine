@@ -48,23 +48,33 @@ pub(in crate::editor) const MAX_RADIUS_M: f32 = 2_000.0;
 const MIN_STRENGTH: f32 = 0.1;
 const MAX_STRENGTH: f32 = 200.0;
 
-/// The sculpting and tree tools, and the settings of the active one.
+/// The sculpting and tree tools in one grid, and the settings of the active one.
 pub fn tools(ui: &Ui, state: &mut EditorState) {
-    ui.separator_with_text("Sculpt");
     let brush = &mut state.brush;
     let column = value_column(ui, &["Strength"]);
     let trees = &mut state.trees.settings;
-    let buttons = TOOLS.map(|(tool, icon, name, help)| ToolButton {
+    let sculpt = TOOLS.map(|(tool, icon, name, help)| ToolButton {
         name,
         help,
         active: brush.tool == tool && !trees.mode.is_tree(),
         icon: Some(icon),
     });
+    let planting = tree_tool::TOOLS.map(|(mode, icon, name, help)| ToolButton {
+        name,
+        help,
+        active: trees.mode == mode,
+        icon: Some(icon),
+    });
+    let buttons: Vec<_> = sculpt.into_iter().chain(planting).collect();
     if let Some(picked) = tool_buttons(ui, &buttons) {
-        brush.tool = TOOLS[picked].0;
-        trees.mode = Mode::Off;
+        match picked.checked_sub(TOOLS.len()) {
+            None => {
+                brush.tool = TOOLS[picked].0;
+                trees.mode = Mode::Off;
+            }
+            Some(tree) => trees.mode = tree_tool::TOOLS[tree].0,
+        }
     }
-    tree_tool::buttons(ui, state);
     ui.spacing();
     ui.separator_with_text("Brush");
     if state.trees.is_active() {
@@ -119,6 +129,7 @@ pub(in crate::editor) struct ToolButton<'a> {
 /// icon leaves around it.
 const ICON_BUTTON: f32 = 40.0;
 const ICON_MARGIN: f32 = 3.0;
+const MIN_ICON_BUTTON: f32 = 28.0;
 
 /// Tool buttons side by side, in as many equal columns as their labels allow, wrapping
 /// onto further rows in a narrow panel. Returns the index of the one clicked.
@@ -138,8 +149,19 @@ pub(in crate::editor) fn button_grid(
     let spacing = ui.clone_style().item_spacing()[0];
     let padding = 2.0 * ui.clone_style().frame_padding()[0];
     let icons = buttons.iter().all(|button| button.icon.is_some());
-    let widest = if icons {
+    // Icons shrink to share one row, down to a size that stays easy to hit.
+    let side = if icons {
+        let fit = (available - spacing * (buttons.len() - 1) as f32) / buttons.len() as f32;
+        if fit >= MIN_ICON_BUTTON {
+            fit.min(height)
+        } else {
+            height
+        }
+    } else {
         height
+    };
+    let widest = if icons {
+        side
     } else {
         buttons
             .iter()
@@ -148,10 +170,11 @@ pub(in crate::editor) fn button_grid(
     };
     let columns = (((available + spacing) / (widest + spacing)) as usize).clamp(1, buttons.len());
     let width = if icons {
-        height
+        side
     } else {
         (available - spacing * (columns - 1) as f32) / columns as f32
     };
+    let height = side;
     let mut picked = None;
     for (index, button) in buttons.iter().enumerate() {
         let ToolButton {

@@ -7,13 +7,11 @@ use super::sculpt;
 use crate::editor::{
     ui::{
         icons::Icon,
-        panels::{format, label, logarithmic, toggle, tool_buttons, value_column, ToolButton},
+        panels::{format, label, logarithmic, toggle, value_column},
     },
     EditorState, ViewState,
 };
-use crate::terrain::trees::{
-    Area, PlacedTree, TreeLayer, MAX_ERASED, MAX_HEIGHT_M, MAX_PLACED, MIN_HEIGHT_M,
-};
+use crate::terrain::trees::{Area, PlacedTree, TreeLayer, MAX_HEIGHT_M, MAX_PLACED, MIN_HEIGHT_M};
 use dear_imgui_rs::{SliderFlags, Ui};
 use glam::Vec2;
 use std::{collections::HashMap, f32::consts::TAU};
@@ -266,37 +264,21 @@ fn erase_at(state: &mut EditorState, center: Vec2) {
     }
 }
 
-/// The Trees section of the Tools panel.
-pub fn buttons(ui: &Ui, state: &mut EditorState) {
-    ui.spacing();
-    ui.separator_with_text("Trees");
-    let tools = [
-        (
-            Mode::Plant,
-            Icon::Plant,
-            "Plant",
-            "Sow trees under the brush. Hold Shift to erase instead.",
-        ),
-        (
-            Mode::Erase,
-            Icon::Erase,
-            "Erase",
-            "Delete the placed trees under the brush and clear the forest there.",
-        ),
-    ];
-    let buttons = tools.map(|(mode, icon, name, help)| ToolButton {
-        name,
-        help,
-        active: state.trees.settings.mode == mode,
-        icon: Some(icon),
-    });
-    if let Some(picked) = tool_buttons(ui, &buttons) {
-        state.trees.settings.mode = tools[picked].0;
-    }
-    let trees = &state.map.trees;
-    ui.text_disabled(format!("Placed: {} / {}", trees.placed.len(), MAX_PLACED));
-    ui.text_disabled(format!("Cleared: {} / {}", trees.erased.len(), MAX_ERASED));
-}
+/// The tree tools, with the icon, name and description of their buttons.
+pub(in crate::editor) const TOOLS: [(Mode, Icon, &str, &str); 2] = [
+    (
+        Mode::Plant,
+        Icon::Plant,
+        "Plant",
+        "Sow trees under the brush. Hold Shift to erase instead.",
+    ),
+    (
+        Mode::Erase,
+        Icon::Erase,
+        "Erase",
+        "Delete the placed trees under the brush and clear the forest there.",
+    ),
+];
 
 /// The settings of the active tree tool, in place of those of the sculpting brush.
 pub fn settings(ui: &Ui, state: &mut EditorState) {
