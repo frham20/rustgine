@@ -1,4 +1,3 @@
-mod alpine;
 mod cloud_noise;
 mod imgui;
 mod layout;
@@ -7,6 +6,7 @@ mod passes;
 mod sampled_texture;
 mod scene;
 mod scene_view;
+mod scenery;
 mod targets;
 mod terrain_textures;
 
@@ -109,7 +109,7 @@ pub struct Renderer {
     cloud_quality: CloudQuality,
     sun_shaft_quality: SunShaftQuality,
     shadow_size: u32,
-    alpine_shadows_valid: bool,
+    scenery_shadows_valid: bool,
     pub last_gpu_ms: [f64; 10],
     pub last_record_ms: f64,
     map_sync: MapSync,
@@ -298,7 +298,7 @@ impl Renderer {
             cloud_quality: CloudQuality::default(),
             sun_shaft_quality: SunShaftQuality::default(),
             shadow_size: DEFAULT_SHADOW_SIZE,
-            alpine_shadows_valid: false,
+            scenery_shadows_valid: false,
             last_gpu_ms: [0.0; 10],
             last_record_ms: 0.0,
             map_sync,
@@ -446,7 +446,7 @@ impl Renderer {
             let layers = SHADOW_CASCADES;
             self.shadow = create_shadow(&self.device, &self.dsv, &self.srv, size, layers)?;
             self.shadow_size = size;
-            self.alpine_shadows_valid = false;
+            self.scenery_shadows_valid = false;
             println!("Shadow map: {size} x {size}.");
         }
         Ok(())
@@ -645,7 +645,7 @@ impl Renderer {
     }
 
     pub fn forest_size(&self) -> (u32, u32) {
-        self.scene.alpine.forest_size()
+        self.scene.scenery.forest_size()
     }
 
     pub unsafe fn video_memory(&self) -> Result<(u64, u64)> {

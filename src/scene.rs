@@ -147,7 +147,6 @@ pub struct Frame {
     pub sun_shaft_quality: SunShaftQuality,
     _sun_shaft_padding: [u32; 2],
     map_extent: [f32; 4],
-    map_clearing: [f32; 4],
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -204,7 +203,6 @@ impl Frame {
             sun_shaft_quality: SunShaftQuality::default(),
             _sun_shaft_padding: [0; 2],
             map_extent: [0.0; 4],
-            map_clearing: [0.0; 4],
         }
     }
 
@@ -215,19 +213,13 @@ impl Frame {
         self.terrain_grid = terrain.grid;
         self.depth_projection[3] = terrain.water_level;
         self.map_extent = terrain.landforms;
-        self.map_clearing = [
-            terrain.clearing[0],
-            terrain.clearing[1],
-            terrain.ranges_follow_map as u8 as f32,
-            0.0,
-        ];
     }
 
     pub fn pixels_at_one_meter(&self) -> f32 {
         self.terrain_params[2]
     }
 
-    pub fn configure_alpine(&mut self, camera: &Camera, shadow_size: u32) {
+    pub fn configure_scenery(&mut self, camera: &Camera, shadow_size: u32) {
         let far = camera.draw_distance;
         self.shadow_ranges = [
             (0.20 * far).min(120.0),

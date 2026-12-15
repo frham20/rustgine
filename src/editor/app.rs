@@ -52,8 +52,9 @@ pub unsafe fn run(
     renderer.load_map(&state.map)?;
     let mut animation = Animation::new(0.0);
     animation.set_day_minutes(START_MINUTES);
-    let mut shell = Shell::new(Camera::alpine_overlook(), animation);
-    shell.frame_map(&state);
+    let mut camera = Camera::start(state.map.height_at(glam::Vec2::ZERO));
+    camera.speed_kmh = Camera::speed_for(state.map.side_m());
+    let mut shell = Shell::new(camera, animation);
     let mut measure = super::measure::Measure::from_env();
     if let Some(measure) = measure.as_mut() {
         measure.prepare(hwnd, &mut state, renderer, &mut shell)?;

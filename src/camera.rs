@@ -20,12 +20,13 @@ pub struct Camera {
 }
 
 impl Camera {
-    pub fn alpine_overlook() -> Self {
-        let p = crate::terrain::alpine::OVERLOOK;
+    /// Stands at the southern end of a map whose middle is at `ground`, looking
+    /// north across it.
+    pub fn start(ground: f32) -> Self {
         Self {
-            eye: Vec3::new(p.x, crate::terrain::alpine::height(p) + 3.5, p.y),
-            yaw: -0.39,
-            pitch: -0.14,
+            eye: Vec3::new(0.0, ground + 40.0, 700.0),
+            yaw: 0.0,
+            pitch: -0.06,
             speed_kmh: 50.0,
             draw_distance: 18_000.0,
         }
@@ -44,9 +45,14 @@ impl Camera {
         let toward = (target - self.eye).normalize();
         self.yaw = toward.x.atan2(-toward.z).rem_euclid(TAU);
         self.pitch = toward.y.asin();
-        self.speed_kmh = (side * 0.12).clamp(100.0, 2_000.0);
+        self.speed_kmh = Self::speed_for(side);
         // Large maps reach past the default distance from here.
         self.draw_distance = (2.0 * side).max(18_000.0);
+    }
+
+    /// A comfortable flying speed over a square map of `side` metres.
+    pub fn speed_for(side: f32) -> f32 {
+        (side * 0.12).clamp(100.0, 2_000.0)
     }
 
     pub fn forward(&self) -> Vec3 {

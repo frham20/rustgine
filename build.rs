@@ -84,7 +84,7 @@ fn main() {
             || entry.starts_with("pine_")
             || entry.starts_with("lake_")
         {
-            "shaders/alpine.hlsl"
+            "shaders/scenery.hlsl"
         } else if entry.starts_with("imgui_") {
             "shaders/imgui.hlsl"
         } else if entry.starts_with("grass_") && profile == "cs_6_0" {

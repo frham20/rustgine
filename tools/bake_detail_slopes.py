@@ -1,4 +1,4 @@
-"""Bake tileable tangent-space slopes and linear mip chains from the alpine DDS albedos."""
+"""Bake tileable tangent-space slopes and linear mip chains from the terrain DDS albedos."""
 
 from pathlib import Path
 import struct

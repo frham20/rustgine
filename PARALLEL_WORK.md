@@ -13,10 +13,10 @@
 
 | Stream | Files |
 | --- | --- |
-| A. Variable map size and LOD | `src/terrain.rs`, `src/terrain/heightfield.rs`, `src/terrain/alpine.rs`, `src/renderer/scene.rs`, `shaders/terrain_*`, and `load_map` in `src/renderer/map_sync.rs` |
+| A. Variable map size and LOD | `src/terrain.rs`, `src/terrain/heightfield.rs`, `src/terrain/surroundings.rs`, `src/terrain/landforms.rs`, `src/renderer/scene.rs`, `shaders/terrain_*`, and `load_map` in `src/renderer/map_sync.rs` |
 | B. Editor shell and 3D view | `src/editor/app.rs`, `src/editor/ui.rs`, `src/renderer/editor_view.rs`, `src/renderer/imgui.rs`, `shaders/imgui.hlsl`, `src/window_input.rs`, `src/settings.rs`, `src/camera.rs` |
 | C. Sculpting tools | `src/terrain/brush.rs`, `history.rs`, `pick.rs`, `src/editor/sculpt.rs` |
-| D. Incremental update, after A and C | `src/terrain/update.rs`, `src/renderer/map_sync.rs`, `src/renderer/alpine.rs` |
+| D. Incremental update, after A and C | `src/terrain/update.rs`, `src/renderer/map_sync.rs`, `src/renderer/scenery/` |
 | E1, E2, E3. Generator | `src/terrain/generator/base.rs`, `erosion.rs`, `hydrology.rs` |
 | F. Generation panel | `src/editor/generator_panel.rs` |
 | G. Files | `src/terrain/file.rs`, `src/editor/file_menu.rs` |

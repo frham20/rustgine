@@ -1,12 +1,12 @@
 //! The passes that the renderer records into a frame.
 
 use super::{
-    alpine,
     layout::{
         CLOUD_NOISE_SRV, CLOUD_RTV, CLOUD_SHADOW_RTV, CLOUD_SHADOW_SIZE, CLOUD_SHADOW_SRV,
         CLOUD_SRV, COLOR_RTV, COLOR_SRV, DEPTH_DSV, DETAIL_SLOPES_SRV, GBUFFER_RTV, GBUFFER_SRV,
         LANDFORMS_SRV, SAMPLE_STATE, SHADOW_DSV, SHADOW_SRV, TERRAIN_TEXTURES_SRV,
     },
+    scenery,
     targets::Targets,
     RenderMode, Renderer, WIREFRAME_BACKGROUND,
 };
@@ -92,7 +92,7 @@ impl Renderer {
         self.viewport(width, height);
     }
 
-    unsafe fn cloud_shadow_pass(&self, alpine: &alpine::AlpineScene) {
+    unsafe fn cloud_shadow_pass(&self, scenery: &scenery::Landscape) {
         let list = &self.list;
         transition(
             list,
@@ -103,7 +103,7 @@ impl Renderer {
         self.viewport(CLOUD_SHADOW_SIZE, CLOUD_SHADOW_SIZE);
         list.OMSetRenderTargets(1, Some(&self.rtv.cpu(CLOUD_SHADOW_RTV)), false, None);
         list.SetGraphicsRootDescriptorTable(TERRAIN_TEXTURES_ROOT, self.srv.gpu(CLOUD_NOISE_SRV));
-        list.SetPipelineState(alpine.cloud_shadow());
+        list.SetPipelineState(scenery.cloud_shadow());
         list.SetGraphicsRoot32BitConstant(1, CLOUD_SHADOW_SIZE, 0);
         list.DrawInstanced(3, 1, 0, 0);
         transition(
@@ -255,7 +255,7 @@ impl Renderer {
         frame.fps_hud = fps;
         frame.cloud_quality = self.cloud_quality;
         frame.sun_shaft_quality = self.sun_shaft_quality;
-        frame.configure_alpine(camera, self.shadow_size);
+        frame.configure_scenery(camera, self.shadow_size);
         if let Some(grass) = &self.scene.grass {
             frame.grass[1..].copy_from_slice(&grass.settings.color_scale());
         }
@@ -273,18 +273,18 @@ impl Renderer {
         if let Some(timer) = timer {
             timer.mark(list, GpuMark::LodReady);
         }
-        let alpine = &mut self.scene.alpine;
+        let scenery = &mut self.scene.scenery;
         let forest_draws_changed =
-            alpine.prepare_forest_draws(list, slot.constants.GetGPUVirtualAddress(), &frame);
+            scenery.prepare_forest_draws(list, slot.constants.GetGPUVirtualAddress(), &frame);
         if let Some(timer) = timer {
             timer.mark(list, GpuMark::ForestReady);
         }
         // Tree selection and terrain LOD both affect shadow casters.
         if forest_draws_changed || terrain_changed {
-            self.alpine_shadows_valid = false;
+            self.scenery_shadows_valid = false;
         }
         if terrain_changed {
-            alpine.anchor_trees(
+            scenery.anchor_trees(
                 list,
                 slot.constants.GetGPUVirtualAddress(),
                 &self.scene.terrain,
@@ -317,12 +317,12 @@ impl Renderer {
         list.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
         let targets = self.targets.as_ref().unwrap();
         if mode != RenderMode::WireframeOnly && frame.sun[1] > 0.0 {
-            if !self.alpine_shadows_valid {
+            if !self.scenery_shadows_valid {
                 self.shadow_pass();
-                self.alpine_shadows_valid = true;
+                self.scenery_shadows_valid = true;
             }
             if self.cloud_quality.shadow_steps > 0 && frame.sun[1] > 0.025 {
-                self.cloud_shadow_pass(&self.scene.alpine);
+                self.cloud_shadow_pass(&self.scene.scenery);
             }
         }
         list.SetGraphicsRootDescriptorTable(CLOUD_SHADOW_ROOT, self.srv.gpu(CLOUD_SHADOW_SRV));

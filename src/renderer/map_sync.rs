@@ -3,16 +3,17 @@
 //! surroundings, follows after a pause.
 
 use super::{
-    alpine::Follow,
     scene::{LandformMaps, RenderScene},
+    scenery::Follow,
     Renderer,
 };
 use crate::{
     gpu::{buffer, transition, upload},
     terrain::{
         self,
-        alpine::{LandformPatch, Surroundings},
+        landforms::LandformPatch,
         map::{DirtyRect, TerrainMap},
+        surroundings::Surroundings,
         trees::{Area, TreeLayer},
         water::Water,
         Changes,
@@ -221,7 +222,7 @@ impl Renderer {
         self.queue.ExecuteCommandLists(&[Some(self.list.cast()?)]);
         let done = self.timeline.signal(&self.queue)?;
         self.timeline.wait(done)?;
-        self.alpine_shadows_valid = false;
+        self.scenery_shadows_valid = false;
         Ok(())
     }
 }
@@ -235,7 +236,7 @@ impl RenderScene {
         staging: &mut Vec<ID3D12Resource>,
         area: Area,
     ) -> Result<()> {
-        self.alpine.update_trees(
+        self.scenery.update_trees(
             device,
             list,
             staging,
@@ -258,11 +259,7 @@ impl RenderScene {
         fresh: Option<Water>,
     ) -> Result<()> {
         let map = self.terrain.map();
-        let around = Surroundings::new(
-            map,
-            self.terrain.constants().water_level,
-            self.terrain.own_ranges(),
-        );
+        let around = Surroundings::new(map);
         let edge = changes.iter().any(|change| {
             change.rect.min.min_element() == 0 || change.rect.max.max_element() == map.samples()
         });
@@ -279,14 +276,13 @@ impl RenderScene {
             changes,
             scenery: &scenery,
         };
-        self.alpine
+        self.scenery
             .update(device, list, staging, &self.terrain, &around, &follow)?;
         let rects: Vec<DirtyRect> = scenery.iter().map(|change| change.rect).collect();
-        let clearing = self.terrain.clearing();
         let patches = self
             .landforms
             .source
-            .update(map, &around, clearing, water, &rects, edge);
+            .update(map, &around, water, &rects, edge);
         patch_landforms(device, list, staging, &mut self.landforms, &patches)?;
         // Anchors the trees again and redraws the shadows.
         self.terrain.restart();

@@ -1,0 +1,148 @@
+//! The ground around a map: it starts at the elevation of the map's edge and
+//! rises to ranges in the distance.
+
+use super::{heightfield::fractal, map::TerrainMap, math::smoothstep};
+use glam::Vec2;
+
+/// The elevation that the far ranges take at their foot, which a map's water
+/// level replaces.
+const FAR_BASE_M: f32 = 165.0;
+
+// The far ranges around a map. Each belt has its own crest and saddles, so
+// the near and far silhouettes separate as the camera moves.
+fn far_height(k: Vec2, radius: f32) -> f32 {
+    let warp = (fractal(k * 0.33, 87) - 0.5) * 2.0;
+    let rugged = fractal(k * 0.92, 519);
+    let crest = |distance: f32, width: f32| (-((radius + warp - distance) / width).powi(2)).exp();
+    175.0
+        + 160.0 * rugged
+        + crest(4.7, 0.85) * (260.0 + 900.0 * rugged)
+        + crest(8.0, 1.1) * (650.0 + 1800.0 * rugged)
+        + crest(12.8, 1.35) * (1060.0 + 2350.0 * rugged)
+}
+
+/// The ground around a map, which starts at the elevation of its edge.
+pub struct Surroundings<'a> {
+    pub(super) map: &'a TerrainMap,
+    pub(super) water_level: f32,
+    /// Elevations along the boundary in the order of `edge_sample`.
+    edge: Vec<f32>,
+    /// Running integral of `edge`, one entry longer.
+    integral: Vec<f64>,
+    /// Mean elevation of the edge, and its mean departure from that.
+    edge_mean: f32,
+    edge_spread: f32,
+}
+
+impl<'a> Surroundings<'a> {
+    pub fn new(map: &'a TerrainMap) -> Self {
+        let edge: Vec<f32> = (0..4 * map.cells)
+            .map(|i| {
+                let (x, z) = Self::edge_sample(map, i);
+                map.height(x, z)
+            })
+            .collect();
+        let mut sum = 0.0;
+        let mut integral = vec![0.0];
+        for i in 0..edge.len() {
+            sum += 0.5 * f64::from(edge[i] + edge[(i + 1) % edge.len()]);
+            integral.push(sum);
+        }
+        let count = edge.len() as f32;
+        let edge_mean = edge.iter().sum::<f32>() / count;
+        let edge_spread = edge.iter().map(|h| (h - edge_mean).abs()).sum::<f32>() / count;
+        Self {
+            map,
+            water_level: map.water_level,
+            edge,
+            integral,
+            edge_mean,
+            edge_spread,
+        }
+    }
+
+    /// The sample at boundary position `i` of `4 * cells`, going around from the
+    /// (-x, -z) corner towards +x first.
+    pub fn edge_sample(map: &TerrainMap, i: u32) -> (u32, u32) {
+        let c = map.cells;
+        let j = i % c;
+        match i / c {
+            0 => (j, 0),
+            1 => (c, j),
+            2 => (c - j, c),
+            _ => (0, c - j),
+        }
+    }
+
+    // The boundary position nearest to `p`.
+    fn edge_position(&self, p: Vec2) -> f32 {
+        let c = self.map.cells as f32;
+        let half = self.map.side_m() * 0.5;
+        let samples = |v: f32| (v.clamp(-half, half) + half) / self.map.step_m;
+        if p.x.abs() >= p.y.abs() {
+            if p.x >= 0.0 {
+                c + samples(p.y)
+            } else {
+                3.0 * c + (c - samples(p.y))
+            }
+        } else if p.y < 0.0 {
+            samples(p.x)
+        } else {
+            2.0 * c + (c - samples(p.x))
+        }
+    }
+
+    // The edge profile at `at`, averaged over `window` samples on each side.
+    fn edge_at(&self, at: f32, window: f32) -> f32 {
+        let n = self.edge.len();
+        // The profile is linear between samples, so its integral is quadratic.
+        let integral = |s: f64| {
+            let laps = (s / n as f64).floor();
+            let s = s - laps * n as f64;
+            let i = (s as usize).min(n - 1);
+            let t = s - i as f64;
+            let (a, b) = (f64::from(self.edge[i]), f64::from(self.edge[(i + 1) % n]));
+            laps * self.integral[n] + self.integral[i] + t * (a + 0.5 * t * (b - a))
+        };
+        if window < 0.01 {
+            let i = (at as usize).min(n - 1);
+            let t = at - i as f32;
+            return self.edge[i] + t * (self.edge[(i + 1) % n] - self.edge[i]);
+        }
+        let (at, window) = (f64::from(at), f64::from(window));
+        ((integral(at + window) - integral(at - window)) / (2.0 * window)) as f32
+    }
+
+    /// Elevation at `p`, outside the map or on its boundary.
+    pub fn height(&self, p: Vec2) -> f32 {
+        let half = self.map.side_m() * 0.5;
+        // Distance to the square of the map, which rounds its corners.
+        let beyond = (p.abs() - half).max(Vec2::ZERO).length();
+        if beyond <= 0.0 {
+            return self.map.height_at(p);
+        }
+        // Widen the average with distance, so that the edge profile does not
+        // extend outwards as parallel ridges.
+        let window = (0.6 * beyond).min(half * 0.5) / self.map.step_m;
+        let edge = self.edge_at(self.edge_position(p), window);
+        // Foothills as high and as rough as the edge lead to the far ranges.
+        let range = p.abs().max_element() - half;
+        let water = self.water_level;
+        let lift =
+            (self.edge_mean - water - 90.0).max(0.0) * (1.0 - smoothstep(1500.0, 6000.0, beyond));
+        let hills = (fractal(p * 0.0011, 61) - 0.5)
+            * 2.5
+            * self.edge_spread
+            * (1.0 - smoothstep(3000.0, 8000.0, beyond));
+        let far = far_height(p * 0.001, range * 0.001 + 2.5) + water - FAR_BASE_M;
+        let target = (far + lift + hills).max(water + 10.0);
+        // The noise keeps shores and slopes from following the outline of the map.
+        let wander = (fractal(p * 0.003, 133) - 0.5) * 900.0 * smoothstep(0.0, 400.0, beyond);
+        let reach = (2.0 * (edge - target).abs()).clamp(680.0, 2000.0);
+        let blend = smoothstep(0.0, reach, beyond + wander);
+        let detail = (fractal(p * 0.006, 211) - 0.5)
+            * (0.4 * self.edge_spread).max(60.0)
+            * smoothstep(0.0, 200.0, beyond);
+        edge + (target - edge) * blend + detail
+    }
+}

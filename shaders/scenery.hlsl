@@ -2,7 +2,7 @@
 #include "gbuffer.hlsli"
 #include "terrain_materials.hlsli"
 #include "aerial.hlsli"
-#include "alpine_geology.hlsli"
+#include "geology.hlsli"
 
 struct Vertex { float3 p : POSITION; float3 n : NORMAL; };
 struct Surface {
@@ -12,7 +12,7 @@ struct Surface {
     float3 base : COLOR;
 };
 
-cbuffer AlpineDraw : register(b1) { uint drawFlags; } // Low bits: camera, shadow. Higher bits: level of detail, 0 for the mesh.
+cbuffer SceneryDraw : register(b1) { uint drawFlags; } // Low bits: camera, shadow. Higher bits: level of detail, 0 for the mesh.
 StructuredBuffer<float4> trees : register(t2);
 cbuffer ForestDraw : register(b2) { uint firstTree; }
 
@@ -30,29 +30,29 @@ Surface land_vs(Vertex v) {
     return projectSurface(v.p, v.n, 0);
 }
 
-AlpineSurface mountainSurface(Surface input) {
+GeologySurface mountainSurface(Surface input) {
     float3 n = normalize(input.normal);
-    float alpine = smoothstep(lakeLevel + 315, lakeLevel + 835, input.world.y) + 0.7 * (1 - n.y);
+    float mountain = smoothstep(lakeLevel + 315, lakeLevel + 835, input.world.y) + 0.7 * (1 - n.y);
     float2 grainUV = input.world.xz * 0.0045;
     float grain = filteredMottling(grainUV, max(length(ddx(grainUV)),length(ddy(grainUV))));
     float3 base = lerp(float3(0.043, 0.083, 0.043), float3(0.24, 0.23, 0.195),
-                       smoothstep(0.25, 0.85, alpine + 0.18 * grain));
+                       smoothstep(0.25, 0.85, mountain + 0.18 * grain));
     base *= 0.8 + 0.4 * grain;
-    float rock = smoothstep(0.48, 0.90, alpine);
-    // Around a map without ranges of its own, start from the terrain's palette at
-    // the edge, so that its border does not show.
+    float rock = smoothstep(0.48, 0.90, mountain);
+    // Start from the terrain's palette at the edge of the map, so that its border
+    // does not show.
     float footprint = max(length(ddx(input.world.xz)), length(ddy(input.world.xz)));
     float beyond = length(max(abs(input.world.xz) - mapExtent.w, 0));
-    float join = mapClearing.z * (1 - smoothstep(600, 2500, beyond));
+    float join = 1 - smoothstep(600, 2500, beyond);
     if (join > 0) {
         base = lerp(base, distantHillside(input.world, n, footprint), join);
         rock = lerp(rock, terrainMaterials(input.world, n, footprint).rock, join);
     }
-    return alpineSurface(input.world, n, base, 0.92, rock);
+    return geologySurface(input.world, n, base, 0.92, rock);
 }
 
 GBuffer land_ps(Surface input) {
-    AlpineSurface s = mountainSurface(input);
+    GeologySurface s = mountainSurface(input);
     return materialSample(s.color, s.normal, 0, s.roughness, MATERIAL_MATTE_GROUND);
 }
 

@@ -10,9 +10,13 @@ pub const MIN_SIDE_M: f32 = 1_000.0;
 pub const MAX_SIDE_M: f32 = 16_000.0;
 pub const MIN_STEP_M: f32 = 4.0;
 pub const MAX_STEP_M: f32 = 16.0;
-pub const DEFAULT_SIDE_M: f32 = 5_000.0;
-/// About 9.77 m, the spacing of the original 512-cell terrain.
-pub const DEFAULT_STEP_M: f32 = DEFAULT_SIDE_M / 512.0;
+/// The map that the editor and the runtime start with: flat, 256 cells of
+/// 7.8125 m.
+pub const DEFAULT_SIDE_M: f32 = 2_000.0;
+pub const DEFAULT_STEP_M: f32 = DEFAULT_SIDE_M / 256.0;
+/// The elevation of a flat map, and the water level that leaves it dry.
+pub const FLAT_HEIGHT_M: f32 = 200.0;
+pub const FLAT_WATER_M: f32 = 165.0;
 /// The number of cells per side is a multiple of this, so that the renderer can
 /// cover any map with a whole number of level-of-detail roots.
 pub const CELL_BLOCK: u32 = 64;
@@ -26,6 +30,9 @@ pub struct TerrainMap {
     /// `(cells + 1)²` elevations in metres, row by row along +Z, each row along +X.
     pub heights: Vec<f32>,
     pub water_level: f32,
+    /// The automatic forest grows where the ground allows it. The trees placed by
+    /// hand do not depend on it.
+    pub forest: bool,
     /// Catchment of each sample in square metres, filled by the generator's
     /// hydrology.
     pub flow: Option<Vec<f32>>,
@@ -62,6 +69,7 @@ impl TerrainMap {
             step_m,
             heights: Vec::new(),
             water_level,
+            forest: true,
             flow: None,
             rivers: RiverParams::default(),
             sediment: None,
@@ -75,14 +83,11 @@ impl TerrainMap {
         map
     }
 
-    /// The original hand-shaped alpine basin.
-    pub fn alpine_lake() -> Self {
-        Self::from_fn(
-            DEFAULT_SIDE_M,
-            DEFAULT_STEP_M,
-            super::alpine::LAKE_LEVEL,
-            super::alpine::height,
-        )
+    /// A level plain above its water level, without automatic forest.
+    pub fn flat(side_m: f32, step_m: f32) -> Self {
+        let mut map = Self::from_fn(side_m, step_m, FLAT_WATER_M, |_| FLAT_HEIGHT_M);
+        map.forest = false;
+        map
     }
 
     /// Height samples per side.
@@ -157,5 +162,11 @@ impl DirtyRect {
                 max: self.max.max(other.max),
             },
         }
+    }
+}
+
+impl Default for TerrainMap {
+    fn default() -> Self {
+        Self::flat(DEFAULT_SIDE_M, DEFAULT_STEP_M)
     }
 }

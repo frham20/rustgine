@@ -74,7 +74,7 @@ pub struct EditorState {
 impl EditorState {
     pub fn new() -> Self {
         Self {
-            map: TerrainMap::alpine_lake(),
+            map: TerrainMap::default(),
             history: History::default(),
             brush: Brush::default(),
             generator: GeneratorParams::default(),

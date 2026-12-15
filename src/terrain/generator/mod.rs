@@ -6,7 +6,7 @@ pub mod base;
 pub mod erosion;
 pub mod hydrology;
 
-use super::map::{TerrainMap, DEFAULT_SIDE_M, DEFAULT_STEP_M};
+use super::map::TerrainMap;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 #[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
@@ -29,6 +29,11 @@ pub struct GeneratorParams {
     pub erosion: erosion::ErosionParams,
     pub rivers: hydrology::RiverParams,
 }
+
+/// The size of a generated map that the panel starts with: about 9.77 m between
+/// samples.
+const DEFAULT_SIDE_M: f32 = 5_000.0;
+const DEFAULT_STEP_M: f32 = DEFAULT_SIDE_M / 512.0;
 
 impl Default for GeneratorParams {
     fn default() -> Self {

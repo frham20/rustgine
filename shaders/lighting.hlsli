@@ -12,7 +12,7 @@ cbuffer Frame : register(b0) {
     float cloudWind; // Wrapped horizontal displacement in cloud texture coordinates.
     float lakeLevel; // Lake elevation in metres.
     float4 terrainFrustum[6]; // World-space inward planes for terrain LOD selection.
-    float4 shadowRanges; // Outer radius of each alpine cascade, in metres.
+    float4 shadowRanges; // Outer radius of each shadow cascade, in metres.
     uint cloudRenderDivisor;
     uint cloudViewSteps;
     uint cloudLightSteps;
@@ -20,7 +20,6 @@ cbuffer Frame : register(b0) {
     uint sunShaftRadialSamples;
     uint sunShaftEdgeRefinement;
     float4 mapExtent; // UV per metre of the inner and outer landform maps, then the band that blends them.
-    float4 mapClearing; // XZ centre of the treeless meadow; z is 1 if the ranges take after the map.
 };
 cbuffer ShadowPass : register(b3) { uint shadowSlice; }
 Texture2DArray<float> shadowDepth : register(t1);

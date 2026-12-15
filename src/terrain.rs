@@ -1,9 +1,10 @@
-pub mod alpine;
 pub mod floor;
 pub mod generator;
 mod heightfield;
+pub mod landforms;
 pub mod map;
 pub mod math;
+pub mod surroundings;
 pub mod trees;
 mod update;
 pub mod water;
@@ -18,7 +19,6 @@ use crate::{
     scene::TerrainLodView,
 };
 use generator::hydrology::RiverParams;
-use glam::Vec2;
 use heightfield::{
     root_count, write_node_errors, write_vertices, ERRORS_PER_ROOT, NODES_PER_ROOT, ROOT_CELLS,
 };
@@ -62,10 +62,6 @@ pub struct TerrainConstants {
     /// UV per metre of the inner and outer landform maps, then the band that
     /// blends them. Reciprocals, as the shader compiler uses for constants.
     pub landforms: [f32; 4],
-    /// Centre of the meadow that stays clear of trees, far away if there is none.
-    pub clearing: [f32; 2],
-    /// The ranges around the map have no look of their own and take after it.
-    pub ranges_follow_map: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -80,9 +76,7 @@ pub fn hydrology(map: &TerrainMap) -> Option<RiverParams> {
     map.flow.is_some().then_some(map.rivers)
 }
 
-// The meadow and the ranges of the preset are recognised here, when a map is
-// loaded, and kept while it is edited.
-fn constants(map: &TerrainMap, clearing: Option<Vec2>, own_ranges: bool) -> TerrainConstants {
+fn constants(map: &TerrainMap) -> TerrainConstants {
     let half = map.side_m() * 0.5;
     TerrainConstants {
         step_m: map.step_m,
@@ -95,12 +89,10 @@ fn constants(map: &TerrainMap, clearing: Option<Vec2>, own_ranges: bool) -> Terr
         water_level: map.water_level,
         landforms: [
             1.0 / map.side_m(),
-            1.0 / alpine::outer_span(map.side_m()),
+            1.0 / landforms::outer_span(map.side_m()),
             half - half / 10.0,
             half,
         ],
-        clearing: clearing.map_or([1.0e7; 2], |center| center.to_array()),
-        ranges_follow_map: !own_ranges,
     }
 }
 
@@ -303,10 +295,6 @@ pub struct Terrain {
     /// The map on screen, without the layers that only the tools read.
     map: TerrainMap,
     constants: TerrainConstants,
-    /// The meadow that stays clear of trees.
-    clearing: Option<Vec2>,
-    /// The ranges around the map have a look of their own.
-    own_ranges: bool,
     /// The river settings of a map whose hydrology was generated.
     hydrology: Option<RiverParams>,
     initialized: bool,
@@ -323,7 +311,7 @@ impl Terrain {
         list: &ID3D12GraphicsCommandList,
         staging: &mut Vec<ID3D12Resource>,
     ) -> Result<Self> {
-        let map = TerrainMap::alpine_lake();
+        let map = TerrainMap::default();
         let mut terrain = Self {
             pipeline: LodPipeline::new(device)?,
             relief: Relief::new(device, map.cells)?,
@@ -337,9 +325,7 @@ impl Terrain {
             )?,
             tree: storage(device, u64::from(3 * BITMAP_WORDS) * 4)?,
             arguments: storage(device, STABLE_OFFSET + 4)?,
-            constants: constants(&map, None, false),
-            clearing: None,
-            own_ranges: false,
+            constants: constants(&map),
             hydrology: None,
             map: TerrainMap {
                 heights: Vec::new(),
@@ -389,12 +375,11 @@ impl Terrain {
         self.map.cells = map.cells;
         self.map.step_m = map.step_m;
         self.map.water_level = map.water_level;
+        self.map.forest = map.forest;
         self.map.heights.clone_from(&map.heights);
         self.map.trees.clone_from(&map.trees);
         self.hydrology = hydrology(map);
-        self.clearing = alpine::clearing(map);
-        self.own_ranges = alpine::has_own_ranges(map);
-        self.constants = constants(map, self.clearing, self.own_ranges);
+        self.constants = constants(map);
         // Start again from the roots; feedback about the previous map is stale.
         self.initialized = false;
         self.catch_up = false;
@@ -414,6 +399,7 @@ impl Terrain {
         self.map.cells == map.cells
             && self.map.step_m == map.step_m
             && self.map.water_level == map.water_level
+            && self.map.forest == map.forest
             && self.hydrology == hydrology(map)
             && self.map.heights == map.heights
             && self.map.trees == map.trees
@@ -432,14 +418,6 @@ impl Terrain {
 
     pub fn constants(&self) -> TerrainConstants {
         self.constants
-    }
-
-    pub fn clearing(&self) -> Option<Vec2> {
-        self.clearing
-    }
-
-    pub fn own_ranges(&self) -> bool {
-        self.own_ranges
     }
 
     pub fn hydrology(&self) -> Option<RiverParams> {

@@ -1,4 +1,4 @@
-//! The scenery of the alpine map: the lakes and the ranges around it, and the
+//! The scenery of the map: the lakes and the ranges around it, and the
 //! forest, which the GPU culls and draws.
 
 mod forest;
@@ -13,11 +13,11 @@ use self::meshes::{
 };
 use crate::{
     gpu::{buffer, buffer_with_flags, transition, upload, upload_to_gpu_with_flags},
-    pipeline::{AlpinePipelines, SurfacePass, INDEXED_INSTANCE_STRIDE},
+    pipeline::{SceneryPipelines, SurfacePass, INDEXED_INSTANCE_STRIDE},
     scene::{Frame, SHADOW_CASCADES},
     terrain::{
-        alpine::Surroundings, map::TerrainMap, trees::Area, water::Water, Changes, Projection,
-        Terrain,
+        map::TerrainMap, surroundings::Surroundings, trees::Area, water::Water, Changes,
+        Projection, Terrain,
     },
 };
 use rayon::prelude::*;
@@ -109,12 +109,11 @@ impl Scenery {
     ) -> Result<Self> {
         let map = terrain.map();
         let water_level = terrain.constants().water_level;
-        let clearing = terrain.clearing();
         let (tiles, _) = forest_grid(map);
         let by_hand = TileTrees::new(map);
         let forest: Vec<Tile> = (0..tiles * tiles)
             .into_par_iter()
-            .map(|tile| scatter_tile(map, water_level, clearing, water, &by_hand, tile))
+            .map(|tile| scatter_tile(map, water_level, water, &by_hand, tile))
             .collect();
         let mut trees: Vec<[f32; 4]> = forest
             .iter()
@@ -239,7 +238,6 @@ impl Scenery {
     ) -> Result<()> {
         let map = terrain.map();
         let water_level = terrain.constants().water_level;
-        let clearing = terrain.clearing();
         let by_hand = TileTrees::new(map);
         let touched: Vec<u32> = touched.into_iter().collect();
         let scattered: Vec<(usize, Tile)> = touched
@@ -247,7 +245,7 @@ impl Scenery {
             .map(|i| {
                 (
                     i as usize,
-                    scatter_tile(map, water_level, clearing, water, &by_hand, i),
+                    scatter_tile(map, water_level, water, &by_hand, i),
                 )
             })
             .filter(|(i, tile)| tile.trees != self.forest[*i].trees)
@@ -326,8 +324,8 @@ impl Scenery {
     }
 }
 
-pub(super) struct AlpineScene {
-    pipes: AlpinePipelines,
+pub(super) struct Landscape {
+    pipes: SceneryPipelines,
     pine: GpuMesh,
     billboard: GpuMesh,
     far_pine: GpuMesh,
@@ -335,7 +333,7 @@ pub(super) struct AlpineScene {
     last_view: Option<ForestView>,
 }
 
-impl AlpineScene {
+impl Landscape {
     pub(super) fn cloud_shadow(&self) -> &ID3D12PipelineState {
         &self.pipes.cloud_shadow
     }
@@ -345,7 +343,7 @@ impl AlpineScene {
         staging: &mut Vec<ID3D12Resource>,
         terrain: &Terrain,
         around: &Surroundings,
-        pipes: AlpinePipelines,
+        pipes: SceneryPipelines,
     ) -> Result<Self> {
         Ok(Self {
             scenery: Scenery::new(device, list, staging, terrain, around, None)?,

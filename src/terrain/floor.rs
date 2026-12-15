@@ -1,9 +1,6 @@
 //! The lowest place for the eyes of a person walking on the map.
 
-use super::{
-    alpine::{has_own_ranges, Surroundings},
-    map::TerrainMap,
-};
+use super::{map::TerrainMap, surroundings::Surroundings};
 use glam::Vec2;
 use std::cell::OnceCell;
 
@@ -51,9 +48,7 @@ impl<'a> Floor<'a> {
         let cells = map.cells as f32;
         let p = xz / map.step_m + Vec2::splat(cells * 0.5);
         if p.x < 0.0 || p.y < 0.0 || p.x > cells || p.y > cells {
-            let around = self
-                .outside
-                .get_or_init(|| Surroundings::new(map, map.water_level, has_own_ranges(map)));
+            let around = self.outside.get_or_init(|| Surroundings::new(map));
             return around.height(xz);
         }
         let x = (p.x as u32).min(map.cells - 1);

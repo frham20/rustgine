@@ -1,14 +1,11 @@
-use super::{alpine::AlpineScene, sampled_texture};
+use super::{sampled_texture, scenery::Landscape};
 use crate::{
     gpu::texture,
     grass::Grass,
     pipeline::{ScenePipelines, SurfacePass, TerrainGraphics},
     scene::SceneOptions,
     terrain::{
-        self,
-        alpine::{Landforms, Surroundings},
-        map::TerrainMap,
-        water::Water,
+        self, landforms::Landforms, map::TerrainMap, surroundings::Surroundings, water::Water,
         Terrain,
     },
 };
@@ -35,7 +32,7 @@ unsafe fn upload_landforms(
     water: Option<&Water>,
     srv: D3D12_CPU_DESCRIPTOR_HANDLE,
 ) -> Result<LandformMaps> {
-    let (source, maps) = Landforms::new(terrain.map(), around, terrain.clearing(), water);
+    let (source, maps) = Landforms::new(terrain.map(), around, water);
     let side = source.side;
     let mips = maps.map(|rgba| sampled_texture::rgba_mips(rgba, side as usize, false));
     let mut desc = texture(
@@ -64,7 +61,7 @@ unsafe fn upload_landforms(
 pub(super) struct RenderScene {
     pub(super) terrain: Terrain,
     pub(super) grass: Option<Grass>,
-    pub(super) alpine: AlpineScene,
+    pub(super) scenery: Landscape,
     /// The lakes and rivers of the terrain, if it has any.
     pub(super) water: Option<Water>,
     terrain_graphics: TerrainGraphics,
@@ -86,17 +83,13 @@ impl RenderScene {
         staging: &mut Vec<ID3D12Resource>,
     ) -> Result<Self> {
         let terrain = Terrain::new(device, list, staging)?;
-        let around = Surroundings::new(
-            terrain.map(),
-            terrain.constants().water_level,
-            terrain.own_ranges(),
-        );
-        // The map that the renderer starts with is the preset, which has none.
-        let alpine = AlpineScene::new(device, list, staging, &terrain, &around, pipelines.alpine)?;
+        let around = Surroundings::new(terrain.map());
+        // The map that the renderer starts with is dry.
+        let scenery = Landscape::new(device, list, staging, &terrain, &around, pipelines.scenery)?;
         let landforms =
             upload_landforms(device, list, staging, &terrain, &around, None, landform_srv)?;
-        let (trees, stands) = alpine.forest_size();
-        println!("Alpine basin: {trees} conifers in {stands} stands.");
+        let (trees, stands) = scenery.forest_size();
+        println!("Forest: {trees} conifers in {stands} stands.");
         let side = terrain.map().side_m();
         let samples = terrain.map().samples();
         println!("Terrain: {side} m x {side} m, {samples} x {samples} height samples.");
@@ -113,7 +106,7 @@ impl RenderScene {
             })
             .transpose()?;
         Ok(Self {
-            alpine,
+            scenery,
             water: None,
             terrain,
             grass,
@@ -136,12 +129,8 @@ impl RenderScene {
         // Its water comes once it has been worked out, see `settle_map`.
         self.water = None;
         let water = None;
-        let around = Surroundings::new(
-            self.terrain.map(),
-            self.terrain.constants().water_level,
-            self.terrain.own_ranges(),
-        );
-        self.alpine
+        let around = Surroundings::new(self.terrain.map());
+        self.scenery
             .rebuild(device, list, staging, &self.terrain, &around, water)?;
         self.landforms = upload_landforms(
             device,
@@ -161,7 +150,7 @@ impl RenderScene {
             &self.terrain_graphics.shadow,
             terrain::Projection::Shadow,
         );
-        self.alpine.shadows(list, cascade);
+        self.scenery.shadows(list, cascade);
     }
 
     pub(super) unsafe fn draw_surfaces(&self, list: &ID3D12GraphicsCommandList, pass: SurfacePass) {
@@ -170,6 +159,6 @@ impl RenderScene {
             self.terrain_graphics.surface.get(pass),
             terrain::Projection::Camera,
         );
-        self.alpine.surfaces(list, pass);
+        self.scenery.surfaces(list, pass);
     }
 }

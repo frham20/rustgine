@@ -8,6 +8,7 @@
 //! - with bit 3, the trees placed by hand: a `u32` count of trees, a `u32` count
 //!   of erased discs, then each tree as world X, world Z and height and each disc
 //!   as world X, world Z and radius, all `f32`. Files without it have none;
+//! - bit 4 says that the map has no automatic forest;
 //! - a `u64` checksum (FNV-1a over the 32-bit words) of everything before it.
 
 use crate::terrain::{
@@ -35,6 +36,7 @@ const SEDIMENT: u32 = 2;
 const RIVERS: u32 = 4;
 const RIVERS_BYTES: usize = 8;
 const TREES: u32 = 8;
+const NO_FOREST: u32 = 16;
 const TREES_HEADER_BYTES: usize = 8;
 const TREE_BYTES: usize = 12;
 const CHUNK_BYTES: usize = 1 << 16;
@@ -74,7 +76,8 @@ fn layers(map: &TerrainMap) -> impl Iterator<Item = &Vec<f32>> {
 fn write(map: &TerrainMap, path: &Path) -> Result<()> {
     let flags = if map.flow.is_some() { FLOW | RIVERS } else { 0 }
         | if map.sediment.is_some() { SEDIMENT } else { 0 }
-        | if map.trees.is_empty() { 0 } else { TREES };
+        | if map.trees.is_empty() { 0 } else { TREES }
+        | if map.forest { 0 } else { NO_FOREST };
     let mut header = Vec::with_capacity(HEADER_BYTES);
     header.extend(MAGIC);
     header.extend(VERSION.to_le_bytes());
@@ -155,7 +158,7 @@ pub fn load(path: &Path) -> Result<TerrainMap> {
     let water_level = f32::from_le_bytes(word(20));
     let flags = u32::from_le_bytes(word(24));
     let samples = check_grid(cells, step_m, water_level)?;
-    if flags & !(FLOW | SEDIMENT | RIVERS | TREES) != 0 {
+    if flags & !(FLOW | SEDIMENT | RIVERS | TREES | NO_FOREST) != 0 {
         return Err(invalid("the file has unknown layers"));
     }
     let arrays = 1 + u64::from((flags & (FLOW | SEDIMENT)).count_ones());
@@ -206,6 +209,7 @@ pub fn load(path: &Path) -> Result<TerrainMap> {
         step_m,
         heights,
         water_level,
+        forest: flags & NO_FOREST == 0,
         flow,
         rivers,
         sediment,

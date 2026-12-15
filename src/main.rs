@@ -27,10 +27,21 @@ use windows::{
     Win32::UI::WindowsAndMessaging::{MessageBoxW, ShowWindow, MB_ICONERROR, MB_OK, SW_SHOW},
 };
 
+/// The area to draw in when the window opens, in pixels.
+const RUNTIME_CLIENT_SIZE: [i32; 2] = [1280, 720];
+const EDITOR_CLIENT_SIZE: [i32; 2] = [1920, 1200];
+
 type AppResult<T> = Result<T, Box<dyn std::error::Error>>;
 
 unsafe fn run(options: &Options) -> AppResult<()> {
-    let window = OwnedWindow::create(options.capture.is_none())?;
+    let window = OwnedWindow::create(
+        options.capture.is_none(),
+        if options.runtime {
+            RUNTIME_CLIENT_SIZE
+        } else {
+            EDITOR_CLIENT_SIZE
+        },
+    )?;
     let mut panel = SettingsPanel::new();
     let mut renderer = Renderer::new(
         window.handle,

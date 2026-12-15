@@ -19,7 +19,7 @@ pub const MAX_ERASED: usize = 4_096;
 pub const MIN_HEIGHT_M: f32 = 3.0;
 pub const MAX_HEIGHT_M: f32 = 60.0;
 
-/// `alpine.hlsl` derives the turn, the width and the shade of a tree from
+/// `scenery.hlsl` derives the turn, the width and the shade of a tree from
 /// `frac(height * SEED_SCALE)`.
 const SEED_SCALE: f32 = 13.198;
 

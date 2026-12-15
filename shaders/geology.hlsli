@@ -36,13 +36,13 @@ float4 geologyNoise(float4 u, float4 v, float3 dx, float3 dy) {
                   lerp(0.5, lerp(lerp(a,b,f.x),lerp(c,d,f.x),f.y), weight));
 }
 
-struct AlpineSurface {
+struct GeologySurface {
     float3 color;
     float3 normal;
     float roughness;
 };
 
-AlpineSurface alpineSurface(float3 p, float3 n, float3 groundColor, float groundRoughness, float rock) {
+GeologySurface geologySurface(float3 p, float3 n, float3 groundColor, float groundRoughness, float rock) {
     float3 dx = ddx(p), dy = ddy(p);
     float footprint = max(length(dx), length(dy));
     float3 w = pow(abs(n), 4);
@@ -54,8 +54,8 @@ AlpineSurface alpineSurface(float3 p, float3 n, float3 groundColor, float ground
     float4 massField = geologyNoise(x * 0.0043, z * 0.0043, dx, dy);
     float mass = massField.w;
     float cliff = max(rock * 0.8, smoothstep(0.51, 0.79, slope + 0.27 * timberline + 0.07 * (mass - 0.5)));
-    float4 land = alpineLandforms(p.xz, dx.xz, dy.xz);
-    float2 deposit = alpineDeposits(p, n, land.rg, max(length(dx.xz),length(dy.xz)));
+    float4 land = landformsAt(p.xz, dx.xz, dy.xz);
+    float2 deposit = depositsAt(p, n, land.rg, max(length(dx.xz),length(dy.xz)));
 
     // Tilted bedding is visible at valley scale. A second, oblique family of
     // joints breaks it into blocks. Remove subpixel bands before differencing.
@@ -87,7 +87,7 @@ AlpineSurface alpineSurface(float3 p, float3 n, float3 groundColor, float ground
     float fan = geologyNoise(strike * 0.022, bed * 0.006, dx, dy).w;
     gravel *= lerp(float3(0.75,0.77,0.80), float3(1.18,1.11,0.98), fan);
     float3 snow = lerp(float3(0.69,0.76,0.82), float3(0.90,0.92,0.92), 0.65 * fold + 0.35 * mass);
-    AlpineSurface s;
+    GeologySurface s;
     s.color = lerp(lerp(lerp(groundColor, stone, cliff), gravel, deposit.x), snow, deposit.y);
     s.roughness = lerp(lerp(lerp(groundRoughness, 0.78, cliff), 0.94, deposit.x), 0.72, deposit.y);
 

@@ -1,12 +1,12 @@
-//! The meshes of the alpine scene: the lake, the inland water, the ranges around
+//! The meshes of the scenery: the lake, the inland water, the ranges around
 //! the map and the trees.
 
 use crate::{
     gpu::upload_to_gpu,
     scene::Vertex,
     terrain::{
-        alpine::Surroundings,
         map::{DirtyRect, TerrainMap},
+        surroundings::Surroundings,
         water::{Water, DRY, LAKE},
         Changes,
     },
@@ -272,15 +272,9 @@ pub(super) fn inland_mesh(map: &TerrainMap, water: &Water) -> Mesh {
 pub(super) fn outer_ranges(map: &TerrainMap, around: &Surroundings) -> Mesh {
     const SIDE: u32 = 128;
     const RINGS: u32 = 74;
-    // Unless the preset's formula still matches, the two rings at the edge follow
-    // every sample of it, so that nothing shows between them and the terrain.
-    let ring_side = |ring: u32| {
-        if ring < 2 && !around.pristine() {
-            map.cells
-        } else {
-            SIDE
-        }
-    };
+    // The two rings at the edge follow every sample of it, so that nothing shows
+    // between them and the terrain.
+    let ring_side = |ring: u32| if ring < 2 { map.cells } else { SIDE };
     let mut radius = map.side_m() * 0.5 - 30.0;
     let mut radii = Vec::new();
     for ring in 0..RINGS {
@@ -300,7 +294,7 @@ pub(super) fn outer_ranges(map: &TerrainMap, around: &Surroundings) -> Mesh {
                 _ => Vec2::new(-1.0, -t),
             };
             let height = |p| around.height(p);
-            if ring == 1 && !around.pristine() {
+            if ring == 1 {
                 let (x, z) = Surroundings::edge_sample(map, i);
                 let mut vertex = ground_vertex(map.position(x, z), 18.0, height);
                 vertex.position[1] = map.height(x, z);

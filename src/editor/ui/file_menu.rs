@@ -23,16 +23,12 @@ use windows::{
     },
 };
 
-/// A new flat map lies dry, a little above its water level.
-const FLAT_HEIGHT_M: f32 = 200.0;
-const FLAT_WATER_M: f32 = 165.0;
 const NEW_POPUP: &str = "New map";
 const ERROR_POPUP: &str = "File error";
 
 #[derive(Clone, Copy)]
 enum Request {
     Flat { side_m: f32, step_m: f32 },
-    AlpineLake,
     Open,
     Save,
     SaveAs,
@@ -132,10 +128,6 @@ fn new_popup(ui: &Ui, files: &mut FileMenu) {
             step_m: files.step_m,
         });
     }
-    ui.separator_with_text("Preset");
-    if ui.button("Lac alpin") {
-        chosen = Some(Request::AlpineLake);
-    }
     ui.separator();
     let cancel = ui.button("Cancel") || ui.is_key_pressed_with_repeat(Key::Escape, false);
     if chosen.is_some() {
@@ -179,21 +171,13 @@ pub fn perform(hwnd: HWND, state: &mut EditorState) {
     let Some(request) = state.files.request.take() else {
         return;
     };
-    let replaces = matches!(
-        request,
-        Request::Flat { .. } | Request::AlpineLake | Request::Open
-    );
+    let replaces = matches!(request, Request::Flat { .. } | Request::Open);
     if replaces && !may_discard(hwnd, state) {
         return;
     }
     let result = match request {
         Request::Flat { side_m, step_m } => {
-            let map = TerrainMap::from_fn(side_m, step_m, FLAT_WATER_M, |_| FLAT_HEIGHT_M);
-            replace(state, map, None);
-            Ok(())
-        }
-        Request::AlpineLake => {
-            replace(state, TerrainMap::alpine_lake(), None);
+            replace(state, TerrainMap::flat(side_m, step_m), None);
             Ok(())
         }
         Request::Open => open(hwnd, state),

@@ -6,7 +6,7 @@ use crate::terrain::math::mix;
 use crate::{
     gpu::{buffer_with_flags, upload_to_gpu},
     terrain::{
-        alpine::{self},
+        landforms::forest_density,
         map::TerrainMap,
         trees::{ErasedDisc, PlacedTree},
         water::Water,
@@ -94,7 +94,6 @@ impl TileTrees {
 pub(super) fn scatter_tile(
     map: &TerrainMap,
     water_level: f32,
-    clearing: Option<Vec2>,
     water: Option<&Water>,
     by_hand: &TileTrees,
     tile: u32,
@@ -106,8 +105,10 @@ pub(super) fn scatter_tile(
     let origin = Vec2::new(tx as f32, tz as f32) * tile_size - map.side_m() * 0.5;
     let (mut lo, mut hi) = (f32::MAX, f32::MIN);
     let mut trees = Vec::new();
-    for z in 0..TILE_CELLS {
-        for x in 0..TILE_CELLS {
+    // A map without automatic forest only has the trees placed by hand.
+    let cells = if map.forest { TILE_CELLS } else { 0 };
+    for z in 0..cells {
+        for x in 0..cells {
             let seed = mix((tz * TILE_CELLS + z) * (tiles * TILE_CELLS) + tx * TILE_CELLS + x);
             let rand = |salt| (mix(seed ^ salt) >> 8) as f32 / 16_777_216.0;
             let p =
@@ -119,7 +120,7 @@ pub(super) fn scatter_tile(
             let dx = map.height_at(p + Vec2::X * 4.0) - y;
             let dz = map.height_at(p + Vec2::Y * 4.0) - y;
             let slope = dx.hypot(dz) * 0.25;
-            let mut density = alpine::forest_density(p, y, slope, water_level, clearing);
+            let mut density = forest_density(p, y, slope, water_level);
             // Keeps the crowns clear of the water and of its gravel banks.
             if let Some(water) = water {
                 density *= (1.0 - 2.5 * water.cover_at(map, p, 8.0)).max(0.0);

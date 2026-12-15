@@ -1,6 +1,6 @@
 # Rustgine Â· Direct3D 12 engine plan
 
-Launch `target/release/rustgine.exe` for the terrain editor, or add `--runtime` for the alpine lake overlook. Wind-animated grass grows on the active terrain triangles around the camera. The scene uses linear floating-point lighting and the display’s SDR or HDR output transform.
+Launch `target/release/rustgine.exe` for the terrain editor, or add `--runtime` for the fly-through of the default flat map. Wind-animated grass grows on the active terrain triangles around the camera. The scene uses linear floating-point lighting and the display’s SDR or HDR output transform.
 
 The demo now includes procedural grass. The feature plan records how to select the render path, reproduce the captures, and verify the meadow. [Procedural grass implementation and verification](GRASS_RENDERING_PLAN.md)
 
@@ -42,7 +42,7 @@ cargo build --release --locked
 
 The engine generates a deterministic 513 Ã— 513 heightfield with about 9.77 m between samples. The GPU updates a bounded pool of active longest-edge bisectors using a concurrent binary tree, then writes one index buffer for the color, shadow, depth and wireframe passes. Once the GPU confirms that no splits or merges occurred, the renderer reuses the mesh until the camera position or projected pixel scale changes. The GPU resolves T-junctions by interpolating fine vertices along the coarsest active edge that crosses them. The color pass, shadow map, wireframe and grass use the same resolved terrain geometry. [Benyoub and Dupuy, HPG 2024](https://arxiv.org/abs/2407.02215) Â· [Lee, 2026](https://www.mdpi.com/3042-6308/2/3/12)
 
-The fly camera starts at the alpine overlook and moves at 50 km/h. Hold Shift to fly at 100 km/h. Add `--runtime --capture target/terrain.ppm` to save the initial view after refinement and report the active triangle count and GPU time for terrain preparation, shadows, opaque geometry, grass geometry, deferred lighting and the output transform. Capture timings exclude presentation and image readback.
+The fly camera starts at the southern end of the default map, 40 m above the ground, and moves at 50 km/h. Hold Shift to fly at 100 km/h. Add `--runtime --capture target/terrain.ppm` to save the initial view after refinement and report the active triangle count and GPU time for terrain preparation, shadows, opaque geometry, grass geometry, deferred lighting and the output transform. Capture timings exclude presentation and image readback.
 
 ## Implementation milestones
 

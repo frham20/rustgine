@@ -71,8 +71,10 @@ impl Drop for OwnedWindow {
 
 impl OwnedWindow {
     /// Registers the window class and opens the window, hidden until the
-    /// renderer is ready. `mouse_look` is false while capturing a frame.
-    pub unsafe fn create(mouse_look: bool) -> AppResult<Self> {
+    /// renderer is ready. `mouse_look` is false while capturing a frame. `client`
+    /// is the size to draw in, in pixels, which gives way to what fits on the
+    /// screen.
+    pub unsafe fn create(mouse_look: bool, client: [i32; 2]) -> AppResult<Self> {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         let instance: HINSTANCE = GetModuleHandleW(None)?.into();
         let name = w!("RustgineD3D12Window");
@@ -90,8 +92,8 @@ impl OwnedWindow {
         let mut rect = RECT {
             left: 0,
             top: 0,
-            right: 1280,
-            bottom: 720,
+            right: client[0],
+            bottom: client[1],
         };
         AdjustWindowRectEx(
             &mut rect,
@@ -99,16 +101,28 @@ impl OwnedWindow {
             false,
             WINDOW_EX_STYLE::default(),
         )?;
+        // Keep the window within the desktop, centred, and still resizable.
+        let mut work = RECT::default();
+        SystemParametersInfoW(
+            SPI_GETWORKAREA,
+            0,
+            Some(std::ptr::from_mut(&mut work).cast()),
+            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
+        )?;
+        let width = (rect.right - rect.left).min(work.right - work.left);
+        let height = (rect.bottom - rect.top).min(work.bottom - work.top);
+        let x = work.left + (work.right - work.left - width) / 2;
+        let y = work.top + (work.bottom - work.top - height) / 2;
         let input = Box::new(WindowInput::new(mouse_look, cursor));
         let hwnd = CreateWindowExW(
             WINDOW_EX_STYLE::default(),
             name,
             IDLE_TITLE,
             WS_OVERLAPPEDWINDOW,
-            CW_USEDEFAULT,
-            CW_USEDEFAULT,
-            rect.right - rect.left,
-            rect.bottom - rect.top,
+            x,
+            y,
+            width,
+            height,
             None,
             None,
             instance,

@@ -8,7 +8,7 @@ The editor shows the map in a central panel, with Tools on the left and Properti
 - **Sculpting:** Raise, Lower, Smooth, Flatten and Noise on the Tools panel, with radius, strength and falloff. Hold the left button on the terrain. Ctrl+Z and Ctrl+Y undo and redo.
 - **Trees:** Plant sows trees (radius, density, spacing, size, random turn), Erase deletes placed trees and clears the automatic forest under the brush. Holding Shift while planting erases.
 - **Generate:** pick High mountains, Hills or Plateau, a seed, the map size (1 to 16 km) and the spacing (4 to 16 m), and press Generate. The Erosion and Rivers sections tune the erosion, the rivers and the lakes. A generation is one undo step.
-- **Files:** File > New (a flat map or the "Lac alpin" preset), Open, Save and Save As, as `.rgterrain` files. The editor asks before it discards unsaved changes.
+- **Files:** File > New (a flat map of the size and spacing that you choose), Open, Save and Save As, as `.rgterrain` files. The editor asks before it discards unsaved changes.
 
 ## Source layout
 
@@ -20,13 +20,13 @@ The editor shows the map in a central panel, with Tools on the left and Properti
 
 To time the passes of the editor on a generated map, set `RG_MEASURE=1`, `RG_SIDE_KM` and `RG_STEP_M`, and run the release build. It prints the generation, file and upload times, the video memory, and the mean and 95th percentile of each pass for a wide view, a low view, a fly-through and a brush stroke. `RG_SCENARIOS` picks `all`, `still` or `stroke`, and `RG_POSE=low` with `RG_SCENARIOS=none` and `--capture` saves a picture of the generated map. `RG_MEASURE_MAX=1` maximises the window. The GPU is waited for after every frame, so the frame times are the CPU and the GPU added up.
 
-The demo scene opens on a hillside above a winding alpine lake. It combines a 5 km × 5 km adaptive basin, distant mountain ranges, depth-colored water with planar reflections, and instanced conifer stands. Close trees use branch meshes and distant trees use camera-facing silhouettes.
+The editor and `--runtime` both start on the same default map: a perfectly flat, dry 2 km × 2 km plain (256 × 256 cells, 7.8125 m apart) without automatic forest. The camera stands at its southern end, 40 m above the ground, looking north at the sky, the clouds and the mountain ranges that rise beyond the map. The editor opens a 1920 × 1200 window, shrunk to fit the screen if it is larger, and `--runtime` a 1280 × 720 one. A generated map comes with depth-colored water and instanced conifer stands. Close trees use branch meshes and distant trees use camera-facing silhouettes.
 
 Cliffs use triplanar limestone and shale with filtered detail normals. Sheltered gullies retain snow and loose scree collects below steep rock. Terrain textures use full mip chains and 16× anisotropic filtering. Distant stands blend into canopy cover as individual crowns shrink below a few pixels.
 
-Run `cargo run --release --locked -- --runtime` for the alpine overlook. To capture the same alpine viewpoint and animation time, run `cargo run --release --locked -- --runtime --time 0 --capture target/alpine-overlook.ppm`.
+Run `cargo run --release --locked -- --runtime` for the fly-through of the default map. To capture the same viewpoint and animation time, run `cargo run --release --locked -- --runtime --time 0 --capture target/default-map.ppm`.
 
-Press F5 and open **Clouds** to change sky resolution, ray samples, lighting samples, and alpine cloud shadow samples while the scene runs. Set either lighting or cloud shadow samples to zero to skip that work.
+Press F5 and open **Clouds** to change sky resolution, ray samples, lighting samples, and cloud shadow samples while the scene runs. Set either lighting or cloud shadow samples to zero to skip that work.
 
 In the F5 **God rays** tab, adjust **Radial samples** to resolve finer shafts and **Edge refinement** to smooth them near silhouettes. Set radial samples to zero to turn off god rays. Reset restores 12 radial samples and 5 edge refinement steps.
 
@@ -35,7 +35,7 @@ In the F5 **God rays** tab, adjust **Radial samples** to resolve finer shafts an
 - Deferred Rendering
 - GPU terrain
 - GPU grass
-- Four cascaded alpine shadow maps for terrain and conifers
+- Four cascaded shadow maps for terrain and conifers
 - Rayleigh scattering and altitude-dependent valley haze
 - Raymarched clouds with moving shadows on land and water
 - ImGUI integration for debug operations

@@ -22,7 +22,7 @@ Texture2DArray<float4> landforms : register(t16);
 SamplerState landformSampler : register(s3);
 
 // Shelter, scree sources, forest canopy, then water and its banks.
-float4 alpineLandforms(float2 p, float2 dx, float2 dy) {
+float4 landformsAt(float2 p, float2 dx, float2 dy) {
     float blend = smoothstep(mapExtent.z, mapExtent.w, max(abs(p.x), abs(p.y)));
     float4 inner = 0, outer = 0;
     float near = mapExtent.x, far = mapExtent.y;
@@ -35,7 +35,7 @@ static const float3 CANOPY_COLOR = float3(0.033,0.073,0.040);
 float canopyBlend(float crownPixels) { return 1 - smoothstep(0.8, 4.0, crownPixels); }
 
 // Weights of loose talus and lingering snow. Use the unperturbed ground normal.
-float2 alpineDeposits(float3 world, float3 n, float2 terrain, float footprint) {
+float2 depositsAt(float3 world, float3 n, float2 terrain, float footprint) {
     if (world.y < lakeLevel + 220) return 0;
     float shelter = terrain.x, source = terrain.y;
     float slope = length(n.xz);
@@ -100,12 +100,11 @@ float3 tintMeadow(float3 base, float3 scale) {
 float3 distantHillside(float3 world, float3 n, float footprint) {
     float2 xz = world.xz;
     float timber = 1 - smoothstep(lakeLevel + 350, lakeLevel + 510, world.y);
-    float clear = smoothstep(105, 275, length(xz - mapClearing.xy));
     float grain = filteredMottling(xz * 0.004, footprint * 0.004);
     float3 rock = lerp(float3(0.15,0.155,0.145), float3(0.31,0.30,0.255), grain);
     float bare = smoothstep(0.32, 0.78, length(n.xz) + 0.45 * (1 - timber));
     float3 hillside = lerp(float3(0.086, 0.141, 0.042), rock, bare);
-    hillside = lerp(hillside, float3(0.030,0.068,0.039), clear * timber * (1 - bare) * 0.86);
+    hillside = lerp(hillside, float3(0.030,0.068,0.039), timber * (1 - bare) * 0.86);
     return hillside * (0.86 + 0.25 * grain);
 }
 
@@ -114,7 +113,7 @@ TerrainMaterials terrainMaterials(float3 world, float3 normal, float footprint) 
     float2 xz = world.xz;
     material.slope = length(normal.xz);
     float upland = smoothstep(lakeLevel + 280, lakeLevel + 650, world.y);
-    // Meadow and conifer duff persist on moderate alpine banks.
+    // Meadow and conifer duff persist on moderate banks.
     material.slope *= lerp(0.55, 0.92, upland);
     // Long-term exposure biases the material blend independently of the current hour.
     float aspect = dot(normal.xz, normalize(float2(-0.67, 0.50)));

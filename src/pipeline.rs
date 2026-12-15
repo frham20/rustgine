@@ -310,10 +310,10 @@ pub struct Pipelines {
 pub struct ScenePipelines {
     pub grass: Option<GrassPipeline>,
     pub terrain: TerrainGraphics,
-    pub alpine: AlpinePipelines,
+    pub scenery: SceneryPipelines,
 }
 
-pub struct AlpinePipelines {
+pub struct SceneryPipelines {
     pub forest_root: ID3D12RootSignature,
     pub anchor_trees: ID3D12PipelineState,
     pub cull_forest: ID3D12PipelineState,
@@ -528,7 +528,7 @@ impl Pipelines {
             )?)),
             GrassPath::Auto | GrassPath::Off => None,
         };
-        let alpine = {
+        let scenery = {
             let mut params = [
                 root_descriptor(D3D12_ROOT_PARAMETER_TYPE_CBV, 0),
                 root_descriptor(D3D12_ROOT_PARAMETER_TYPE_SRV, 7),
@@ -571,7 +571,7 @@ impl Pipelines {
                     |desc, pixel| graphics(desc, vs, pixel, true),
                 )
             };
-            AlpinePipelines {
+            SceneryPipelines {
                 forest_root,
                 anchor_trees: anchor_trees?,
                 cull_forest: cull_forest?,
@@ -608,7 +608,7 @@ impl Pipelines {
         let scene_pipelines = ScenePipelines {
             grass,
             terrain,
-            alpine,
+            scenery,
         };
         let lighting = graphics(
             states(false, false, SCENE_FORMAT, RasterFaces::TwoSided),
