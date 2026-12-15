@@ -171,8 +171,6 @@ impl History {
     }
 
     /// Replaces the whole map as one undo step, for a generated or preset map.
-    // Waits for the generation panel and the File menu.
-    #[allow(dead_code)]
     pub fn replace(&mut self, map: &mut TerrainMap, new: TerrainMap) -> DirtyRect {
         self.commit(map);
         let old = std::mem::replace(map, new);

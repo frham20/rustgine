@@ -54,8 +54,6 @@ pub struct EditorState {
     /// The active tool and its settings.
     pub brush: Brush,
     /// The settings of the generation panel.
-    // Read by the generation controls, which are not wired yet.
-    #[allow(dead_code)]
     pub generator: GeneratorParams,
     /// The file that the map was loaded from or saved to.
     pub path: Option<PathBuf>,
@@ -65,6 +63,8 @@ pub struct EditorState {
     pub change: MapChange,
     /// The state of the File menu.
     files: file_menu::FileMenu,
+    /// The state of the generation panel.
+    generation: generator_panel::Generation,
 }
 
 impl EditorState {
@@ -78,6 +78,7 @@ impl EditorState {
             view: None,
             change: MapChange::None,
             files: Default::default(),
+            generation: Default::default(),
         }
     }
 

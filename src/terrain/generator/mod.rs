@@ -1,8 +1,6 @@
 //! Whole-map generation: base relief (chantier E1), erosion (E2) and hydrology
 //! (E3). It runs on a worker thread, uses rayon, and gives the same map for the
 //! same parameters.
-// Nothing calls these yet.
-#![allow(dead_code)]
 
 pub mod base;
 pub mod erosion;
