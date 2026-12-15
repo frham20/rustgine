@@ -1,0 +1,458 @@
+//! The meshes of the alpine scene: the lake, the inland water, the ranges around
+//! the map and the trees.
+
+use crate::{
+    gpu::upload_to_gpu,
+    scene::Vertex,
+    terrain::{
+        alpine::Surroundings,
+        map::{DirtyRect, TerrainMap},
+        water::{Water, DRY, LAKE},
+        Changes,
+    },
+};
+use glam::{UVec2, Vec2, Vec3};
+use rayon::prelude::*;
+use std::f32::consts::TAU;
+use windows::{
+    core::Result,
+    Win32::Graphics::{Direct3D12::*, Dxgi::Common::DXGI_FORMAT_R32_UINT},
+};
+
+#[derive(Default)]
+pub(super) struct Mesh {
+    vertices: Vec<Vertex>,
+    pub(super) indices: Vec<u32>,
+}
+
+impl Mesh {
+    fn vertex(&mut self, p: Vec3, n: Vec3) -> u32 {
+        let id = self.vertices.len() as u32;
+        self.vertices.push(Vertex {
+            position: p.to_array(),
+            normal: n.to_array(),
+        });
+        id
+    }
+
+    fn quad(&mut self, a: u32, b: u32, c: u32, d: u32) {
+        self.indices.extend([a, b, c, a, c, d]);
+    }
+}
+
+pub(super) struct GpuMesh {
+    pub(super) vertices: ID3D12Resource,
+    pub(super) indices: ID3D12Resource,
+    vertex_bytes: u32,
+    pub(super) count: u32,
+}
+
+impl GpuMesh {
+    pub(super) unsafe fn upload(
+        mesh: Mesh,
+        device: &ID3D12Device,
+        list: &ID3D12GraphicsCommandList,
+        staging: &mut Vec<ID3D12Resource>,
+    ) -> Result<Self> {
+        Ok(Self {
+            vertices: upload_to_gpu(
+                device,
+                list,
+                &mesh.vertices,
+                D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER,
+                staging,
+            )?,
+            indices: upload_to_gpu(
+                device,
+                list,
+                &mesh.indices,
+                D3D12_RESOURCE_STATE_INDEX_BUFFER,
+                staging,
+            )?,
+            vertex_bytes: size_of_val(mesh.vertices.as_slice()) as u32,
+            count: mesh.indices.len() as u32,
+        })
+    }
+
+    pub(super) unsafe fn bind(&self, list: &ID3D12GraphicsCommandList) {
+        list.IASetVertexBuffers(
+            0,
+            Some(&[D3D12_VERTEX_BUFFER_VIEW {
+                BufferLocation: self.vertices.GetGPUVirtualAddress(),
+                SizeInBytes: self.vertex_bytes,
+                StrideInBytes: size_of::<Vertex>() as u32,
+            }]),
+        );
+        list.IASetIndexBuffer(Some(&D3D12_INDEX_BUFFER_VIEW {
+            BufferLocation: self.indices.GetGPUVirtualAddress(),
+            SizeInBytes: self.count * 4,
+            Format: DXGI_FORMAT_R32_UINT,
+        }));
+    }
+
+    pub(super) unsafe fn draw(&self, list: &ID3D12GraphicsCommandList) {
+        self.bind(list);
+        list.DrawIndexedInstanced(self.count, 1, 0, 0, 0);
+    }
+}
+
+fn ground_vertex(p: Vec2, spacing: f32, height: impl Fn(Vec2) -> f32) -> Vertex {
+    let dx = Vec2::X * spacing;
+    let dz = Vec2::Y * spacing;
+    let n = Vec3::new(
+        height(p - dx) - height(p + dx),
+        2.0 * spacing,
+        height(p - dz) - height(p + dz),
+    );
+    Vertex {
+        position: Vec3::new(p.x, height(p), p.y).to_array(),
+        normal: n.normalize().to_array(),
+    }
+}
+
+// Water that reaches the edge of a map continues this far into its surroundings.
+const WATER_MARGIN: f32 = 2_000.0;
+// Spacing of the water mesh, which larger maps than the preset keep.
+const WATER_CELL: f32 = 5_000.0 / 192.0;
+// The mesh keeps ground this far above the water around its shores.
+const WATER_DRY_MARGIN: f32 = 25.0;
+
+// Whether water reaches the boundary of the map.
+pub(super) fn water_spills(map: &TerrainMap, water_level: f32) -> bool {
+    (0..4 * map.cells).any(|i| {
+        let (x, z) = Surroundings::edge_sample(map, i);
+        map.height(x, z) < water_level
+    })
+}
+
+pub(super) fn on_edge(map: &TerrainMap, rect: DirtyRect) -> bool {
+    rect.min.min_element() == 0 || rect.max.max_element() == map.samples()
+}
+
+// Whether `changes` can move any part of the water mesh. It only depends on the
+// ground near its cells, and on the edge of the map if the water goes past it.
+pub(super) fn water_changed(
+    map: &TerrainMap,
+    water_level: f32,
+    spills: bool,
+    changes: &Changes,
+) -> bool {
+    let near = water_level + WATER_DRY_MARGIN;
+    // Samples within two cells of the mesh of a changed one.
+    let reach = (2.0 * WATER_CELL / map.step_m).ceil() as u32 + 1;
+    changes.iter().any(|change| {
+        let rect = change.rect;
+        let min = rect.min.saturating_sub(UVec2::splat(reach));
+        let max = (rect.max + reach).min(UVec2::splat(map.samples()));
+        change.low <= near
+            || (spills && on_edge(map, rect))
+            || (min.y..max.y).any(|z| (min.x..max.x).any(|x| map.height(x, z) <= near))
+    })
+}
+
+// The water mesh stores signed bed depth in the first auxiliary vertex channel.
+pub(super) fn lake_mesh(map: &TerrainMap, around: &Surroundings, water_level: f32) -> Mesh {
+    let side = map.side_m();
+    let spills = water_spills(map, water_level);
+    let span = side + if spills { 2.0 * WATER_MARGIN } else { 0.0 };
+    let cells = ((span / WATER_CELL).round() as u32).max(192);
+    let step = span / cells as f32;
+    let position = |x: u32, z: u32| Vec2::new(x as f32, z as f32) * step - span * 0.5;
+    let inside = |p: Vec2| p.abs().max_element() <= side * 0.5;
+    let mut lake = Mesh {
+        vertices: (0..(cells + 1) * (cells + 1))
+            .into_par_iter()
+            .map(|i| {
+                let p = position(i % (cells + 1), i / (cells + 1));
+                let ground = if inside(p) {
+                    map.height_at(p)
+                } else {
+                    around.height(p)
+                };
+                Vertex {
+                    position: Vec3::new(p.x, water_level, p.y).to_array(),
+                    normal: (Vec3::X * (water_level - ground)).to_array(),
+                }
+            })
+            .collect(),
+        indices: Vec::new(),
+    };
+    // A narrow channel can run between the corners of a cell.
+    let wet_inside = |x: u32, z: u32| {
+        let (lo, hi) = (position(x, z), position(x + 1, z + 1));
+        let sample = |v: f32| (v + side * 0.5) / map.step_m;
+        let columns = sample(lo.x).ceil() as u32..=sample(hi.x) as u32;
+        inside(lo)
+            && inside(hi)
+            && (sample(lo.y).ceil() as u32..=sample(hi.y) as u32).any(|j| {
+                columns
+                    .clone()
+                    .any(|i| map.height(i.min(map.cells), j.min(map.cells)) < water_level)
+            })
+    };
+    for z in 1..=cells {
+        for x in 1..=cells {
+            let i = z * (cells + 1) + x;
+            let a = i - cells - 2;
+            let b = i - cells - 1;
+            // Allow dry margin for the active terrain LOD to define the shoreline.
+            if [a, b, i - 1, i]
+                .iter()
+                .any(|&j| lake.vertices[j as usize].normal[0] > -WATER_DRY_MARGIN)
+                || wet_inside(x - 1, z - 1)
+            {
+                lake.quad(a, i - 1, i, b);
+            }
+        }
+    }
+    lake
+}
+
+// The lakes above the water level and the rivers, over the samples that carry
+// water. Each vertex stores the depth of the bed, 1 for a lake or 2 to 3 for a
+// river and its foam.
+pub(super) fn inland_mesh(map: &TerrainMap, water: &Water) -> Mesh {
+    let n = map.samples() as usize;
+    let z = &map.heights;
+    let wet = |i: usize| water.level[i] > z[i].max(map.water_level) + 0.02;
+    let cells: Vec<usize> = (0..n - 1)
+        .into_par_iter()
+        .flat_map_iter(|row| {
+            (row * n..row * n + n - 1)
+                .filter(move |&i| [i, i + 1, i + n, i + n + 1].into_iter().any(wet))
+        })
+        .collect();
+    // A dry corner takes the level of the water beside it, which its bank hides,
+    // and stays under the ground where the bank is lower.
+    let vertex = |i: usize| {
+        let (x, row) = (i % n, i / n);
+        let source = if wet(i) {
+            Some(i)
+        } else {
+            (row.saturating_sub(1)..=(row + 1).min(n - 1))
+                .flat_map(|j| (x.saturating_sub(1)..=(x + 1).min(n - 1)).map(move |x| j * n + x))
+                .filter(|&j| wet(j))
+                .max_by(|&a, &b| water.level[a].total_cmp(&water.level[b]))
+        };
+        let (mut y, mut kind) = source.map_or((DRY, 0), |j| (water.level[j], water.kind[j]));
+        if !wet(i) {
+            y = y.min(z[i] - 0.3);
+        }
+        kind = kind.max(LAKE);
+        let body = if kind == LAKE {
+            1.0
+        } else {
+            2.0 + f32::from(kind - LAKE - 1) / 253.0
+        };
+        let p = map.position(x as u32, row as u32);
+        Vertex {
+            position: [p.x, y, p.y],
+            normal: [y - z[i], body, 0.0],
+        }
+    };
+    let mut mesh = Mesh::default();
+    let mut ids = vec![u32::MAX; z.len()];
+    let mut samples = Vec::new();
+    for i in cells {
+        let [a, b, c, d] = [i, i + n, i + n + 1, i + 1].map(|i| {
+            if ids[i] == u32::MAX {
+                ids[i] = samples.len() as u32;
+                samples.push(i);
+            }
+            ids[i]
+        });
+        mesh.quad(a, b, c, d);
+    }
+    mesh.vertices = samples.into_par_iter().map(vertex).collect();
+    mesh
+}
+
+// Rings around the map, from just inside its edge to the horizon. The second
+// ring lies on the edge itself.
+pub(super) fn outer_ranges(map: &TerrainMap, around: &Surroundings) -> Mesh {
+    const SIDE: u32 = 128;
+    const RINGS: u32 = 74;
+    // Unless the preset's formula still matches, the two rings at the edge follow
+    // every sample of it, so that nothing shows between them and the terrain.
+    let ring_side = |ring: u32| {
+        if ring < 2 && !around.pristine() {
+            map.cells
+        } else {
+            SIDE
+        }
+    };
+    let mut radius = map.side_m() * 0.5 - 30.0;
+    let mut radii = Vec::new();
+    for ring in 0..RINGS {
+        radii.push(radius);
+        radius += 30.0 + ring as f32 * 4.1;
+    }
+    let vertices = (0..RINGS)
+        .into_par_iter()
+        .flat_map_iter(|ring| (0..4 * ring_side(ring)).map(move |i| (ring, i)))
+        .map(|(ring, i)| {
+            let n = ring_side(ring);
+            let t = 2.0 * (i % n) as f32 / n as f32 - 1.0;
+            let edge = match i / n {
+                0 => Vec2::new(t, -1.0),
+                1 => Vec2::new(1.0, t),
+                2 => Vec2::new(-t, 1.0),
+                _ => Vec2::new(-1.0, -t),
+            };
+            let height = |p| around.height(p);
+            if ring == 1 && !around.pristine() {
+                let (x, z) = Surroundings::edge_sample(map, i);
+                let mut vertex = ground_vertex(map.position(x, z), 18.0, height);
+                vertex.position[1] = map.height(x, z);
+                return vertex;
+            }
+            let mut vertex = ground_vertex(edge * radii[ring as usize], 18.0, height);
+            if ring == 0 {
+                vertex.position[1] -= 55.0;
+            }
+            vertex
+        })
+        .collect();
+    let mut mesh = Mesh {
+        vertices,
+        indices: Vec::new(),
+    };
+    let mut inner = 0;
+    for ring in 1..RINGS {
+        let (m, n) = (ring_side(ring - 1), ring_side(ring));
+        let outer = inner + 4 * m;
+        for side in 0..4 {
+            let below = |i| inner + (side * m + i) % (4 * m);
+            let above = |j| outer + (side * n + j) % (4 * n);
+            if m == n {
+                for i in 0..n {
+                    mesh.quad(below(i), below(i + 1), above(i + 1), above(i));
+                }
+                continue;
+            }
+            // Zip two rings with different vertex counts, advancing whichever
+            // comes first along the side.
+            let (mut i, mut j) = (0, 0);
+            while i < m || j < n {
+                if j == n || (i < m && (i + 1) * n <= (j + 1) * m) {
+                    mesh.indices.extend([below(i), below(i + 1), above(j)]);
+                    i += 1;
+                } else {
+                    mesh.indices.extend([below(i), above(j + 1), above(j)]);
+                    j += 1;
+                }
+            }
+        }
+        inner = outer;
+    }
+    mesh
+}
+
+// A shared mesh with overlapping, ragged whorls. The normal length tags bark.
+pub(super) fn pine_mesh() -> Mesh {
+    let mut mesh = Mesh::default();
+    for i in 0..7 {
+        let angle = TAU * i as f32 / 7.0;
+        let (s, c) = angle.sin_cos();
+        let n = Vec3::new(c, 0.0, s);
+        mesh.vertex(n * 0.021, n * 2.0);
+        mesh.vertex(n * 0.009 + Vec3::Y * 0.73, n * 2.0);
+        let next = (i + 1) % 7 * 2;
+        mesh.quad(i * 2, i * 2 + 1, next + 1, next);
+    }
+    for tier in 0..8 {
+        let t = tier as f32 / 8.0;
+        let y = 0.12 + 0.78 * t;
+        let radius = 0.19 * (1.0 - 0.86 * t);
+        let crown = mesh.vertex(Vec3::Y * (y + (0.33 - 0.16 * t)).min(1.0), Vec3::Y);
+        let start = crown + 1;
+        for i in 0..26 {
+            let a = TAU * i as f32 / 26.0 + tier as f32 * 1.71;
+            let (s, c) = a.sin_cos();
+            let tip = i % 2 == 0;
+            let uneven = (a * 7.0 + t * 13.0).sin();
+            let r = radius * if tip { 0.88 + 0.14 * uneven } else { 0.55 };
+            let h = y + if tip {
+                0.018 * uneven
+            } else {
+                0.065 * (1.0 - t)
+            };
+            mesh.vertex(
+                Vec3::new(c * r, h, s * r),
+                Vec3::new(c, if tip { 0.38 } else { 0.72 }, s).normalize(),
+            );
+            mesh.indices
+                .extend([crown, start + i, start + (i + 1) % 26]);
+        }
+        // Distinct sprays break up the cone silhouette on nearby trees. Each
+        // bough has a raised spine and two drooping fans of needles.
+        for branch in 0..9 {
+            let angle = branch as f32 * TAU / 9.0 + 2.18 * tier as f32;
+            let (s, c) = angle.sin_cos();
+            let out = Vec3::new(c, 0.0, s);
+            let side = Vec3::new(-s, 0.0, c);
+            let reach = radius * (1.0 + 0.22 * (3.7 * angle).sin());
+            let root = Vec3::Y * (y + 0.10 * (1.0 - t));
+            let keel = root + out * reach * 0.57;
+            let end = root + out * reach - Vec3::Y * reach * 0.51;
+            let wing = keel - Vec3::Y * reach * 0.35;
+            let a = mesh.vertex(root, (out + Vec3::Y).normalize());
+            let b = mesh.vertex(wing - side * reach * 0.27, (out - side * 0.8).normalize());
+            let mid = mesh.vertex(keel, (out + Vec3::Y).normalize());
+            let tip = mesh.vertex(end, out);
+            let d = mesh.vertex(wing + side * reach * 0.27, (out + side * 0.8).normalize());
+            mesh.indices
+                .extend([a, b, mid, mid, b, tip, a, mid, d, mid, tip, d]);
+        }
+    }
+    mesh
+}
+
+// The silhouette of a tree seen from afar: one triangle, as wide at its base
+// as the stepped outline of the billboard is on average.
+pub(super) fn pine_far() -> Mesh {
+    let mut mesh = Mesh::default();
+    let normal = |side: f32| Vec3::new(side * 0.75, 0.48, 0.7).normalize();
+    let left = mesh.vertex(Vec3::new(-0.17, 0.05, 0.0), normal(-1.0));
+    let right = mesh.vertex(Vec3::new(0.17, 0.05, 0.0), normal(1.0));
+    let top = mesh.vertex(Vec3::new(0.0, 1.0, 0.0), normal(0.0));
+    mesh.indices.extend([left, right, top]);
+    mesh
+}
+
+// A camera-facing silhouette. Its stepped outline retains individual boughs
+// until the whole tree is only a few pixels wide.
+pub(super) fn pine_billboard() -> Mesh {
+    let mut mesh = Mesh::default();
+    for (row, (y, r)) in [
+        (0.0, 0.014),
+        (0.14, 0.014),
+        (0.14, 0.183),
+        (0.33, 0.10),
+        (0.32, 0.16),
+        (0.50, 0.077),
+        (0.49, 0.13),
+        (0.68, 0.05),
+        (0.67, 0.092),
+        (0.82, 0.028),
+        (0.81, 0.057),
+        (1.0, 0.0),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        for side in [-1.0, 0.0, 1.0] {
+            let n = Vec3::new(side * 0.75, 0.48, 0.7).normalize();
+            mesh.vertex(
+                Vec3::new(side * r, y, 0.0),
+                if row < 2 { n * 2.0 } else { n },
+            );
+        }
+        if row > 0 {
+            let i = row as u32 * 3;
+            mesh.quad(i - 3, i, i + 1, i - 2);
+            mesh.quad(i - 2, i + 1, i + 2, i - 1);
+        }
+    }
+    mesh
+}
