@@ -62,6 +62,8 @@ pub struct EditorState {
     pub view: Option<ViewState>,
     /// Taken by the frame loop after each frame.
     pub change: MapChange,
+    /// The state of the File menu.
+    files: file_menu::FileMenu,
 }
 
 // The tools that call the mark methods are not written yet.
@@ -76,6 +78,7 @@ impl EditorState {
             path: None,
             view: None,
             change: MapChange::None,
+            files: Default::default(),
         }
     }
 
