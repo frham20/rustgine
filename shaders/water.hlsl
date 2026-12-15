@@ -130,15 +130,18 @@ Trace traceReflection(float3 start, float3 direction, float2 size, float2 pixel)
     return result;
 }
 
-// Whether the picture at this place shows the bed through water, so that the
-// bed there can stand in for the one under the pixel. Anything else there, a
-// shore or a tree in front of the water, must not be taken for the bed.
-bool seesBed(float2 uv, float2 size) {
+// Whether the picture at this place shows the same water as at the pixel that
+// looks through it, so that the bed there can stand in for the bed under the
+// pixel. A shore, a tree or a rock in front of the water fails the test, and so
+// does a bed or a surface at another depth, which a small shift never reaches.
+bool seesBed(float2 uv, float2 size, float surfaceDepth, float bedDepth) {
     if (any(uv < 0) || any(uv >= 1)) return false;
     int3 pixel = int3(uv * size, 0);
-    float surfaceDepth = waterSurface.Load(pixel).z;
-    return surfaceDepth > 0 && normalRoughMaterial.Load(pixel).w != 0
-        && surfaceDepth < viewDepthAt(uv, size);
+    float candidate = waterSurface.Load(pixel).z;
+    float bed = viewDepthAt(uv, size);
+    return candidate > 0 && normalRoughMaterial.Load(pixel).w != 0 && candidate < bed
+        && abs(candidate - surfaceDepth) < 0.05 * surfaceDepth + 0.5
+        && abs(bed - bedDepth) < 0.25 * bedDepth + 1;
 }
 
 float4 water_ps(float4 position : SV_Position) : SV_Target {
@@ -155,16 +158,30 @@ float4 water_ps(float4 position : SV_Position) : SV_Target {
     float3 n = waterNormal(surface);
     float depth = sky ? 400 : max(world.y - (camera.y + ray.y * bedDepth), 0);
 
-    // The bed seen through the surface lies where the refracted ray reaches it,
-    // which shifts it on screen. The shift is kept when the picture shows water
-    // there, and shrunk or dropped when it would take in what is not the bed.
+    // What the water lets through is the lit scene under it, already dimmed by its depth.
     float3 through = sceneColor.Load(pixel).rgb;
-    float3 refracted = refract(view, n, 1 / WATER_INDEX);
-    float4 seabed = mul(viewProjection, float4(world + refracted * (depth / max(-refracted.y, 0.05)), 1));
-    if (!sky && depth > 0.02 && seabed.w > 0.05 && waterOptics.z > 0) {
-        float2 shift = (seabed.xy / seabed.w * float2(0.5, -0.5) + 0.5 - uv) * waterOptics.z;
-        if (seesBed(uv + shift, size)) through = sceneAt(uv + shift, size);
-        else if (seesBed(uv + 0.5 * shift, size)) through = sceneAt(uv + 0.5 * shift, size);
+    // Flat water already bends the view, and shows the bed a little shallower:
+    // that is a smooth change of the whole picture. What the waves add is the
+    // difference between their bent ray and the flat one, which is small. Only
+    // that is applied, and no more than a few pixels, so that the sample stays
+    // near the pixel and never takes in what is not the bed.
+    if (!sky && depth > 0.02 && waterOptics.z > 0) {
+        float3 bent = refract(view, n, 1 / WATER_INDEX);
+        float3 flat = refract(view, float3(0, 1, 0), 1 / WATER_INDEX);
+        float4 bedBent = mul(viewProjection, float4(world + bent * (depth / max(-bent.y, 0.05)), 1));
+        float4 bedFlat = mul(viewProjection, float4(world + flat * (depth / max(-flat.y, 0.05)), 1));
+        if (bedBent.w > 0.05 && bedFlat.w > 0.05) {
+            float2 shift = (bedBent.xy / bedBent.w - bedFlat.xy / bedFlat.w) * float2(0.5, -0.5) * waterOptics.z;
+            float reach = 8.0 / size.y;
+            shift *= min(1, reach / max(length(shift), 1e-5));
+            [unroll] for (uint k = 0; k < 3; ++k) {
+                float2 at = uv + shift * (1 - k / 3.0);
+                if (seesBed(at, size, surface.z, bedDepth)) {
+                    through = sceneColor.Load(int3(at * size, 0)).rgb;
+                    break;
+                }
+            }
+        }
     }
 
     float facing = saturate(dot(-view, n));

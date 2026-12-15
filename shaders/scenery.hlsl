@@ -111,8 +111,9 @@ float4 lake_ps(Surface input) : SV_Target {
     float detail = 1 - smoothstep(90, 760, dist);
     float4 phase = float4(dot(p,float2(0.064,0.093)), dot(p,float2(-0.055,0.081)),
                           dot(p,float2(0.83,0.22)), dot(p,float2(0.49,-0.63)));
-    // Attenuate each wave as its projected period approaches two pixels.
-    float4 resolved = 1 - smoothstep(0.8, 3.14, fwidth(phase));
+    // Fade each wave out as its projected period shrinks from about 50 to 12 pixels:
+    // sampled sparsely, a regular wave shows as bands across the distance.
+    float4 resolved = 1 - smoothstep(0.12, 0.5, fwidth(phase));
     float2 ripple = resolved.xy * float2(0.014 * sin(phase.x + time), 0.011 * cos(phase.y - time));
     ripple += detail * resolved.zw * float2(0.019 * cos(phase.z + time*2), 0.012 * sin(phase.w - time*2));
     float3 n = normalize(float3(ripple.x, 1, ripple.y));
