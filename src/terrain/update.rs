@@ -27,7 +27,7 @@ pub struct Change {
 }
 
 /// What changed, by the row and column of the block.
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub struct Changes(BTreeMap<(u32, u32), Change>);
 
 impl Changes {
@@ -37,6 +37,44 @@ impl Changes {
 
     pub fn iter(&self) -> impl Iterator<Item = &Change> {
         self.0.values()
+    }
+
+    /// Adds the blocks of `map` that `changed` picks, for scenery that changed
+    /// over ground that did not.
+    pub fn mark_blocks(&mut self, map: &TerrainMap, changed: impl Fn(DirtyRect) -> bool + Sync) {
+        let samples = map.samples();
+        let blocks = samples.div_ceil(BLOCK);
+        let found: Vec<(u32, u32)> = (0..blocks * blocks)
+            .into_par_iter()
+            .map(|i| (i / blocks, i % blocks))
+            .filter(|&(z, x)| {
+                let min = UVec2::new(x, z) * BLOCK;
+                changed(DirtyRect {
+                    min,
+                    max: (min + BLOCK).min(UVec2::splat(samples)),
+                })
+            })
+            .collect();
+        // Most of the map is as cheap to refresh as that many blocks.
+        if found.len() * 4 > (blocks * blocks) as usize {
+            let (rect, low) = (DirtyRect::all(map), f32::MAX);
+            self.add((0, 0), Change { rect, low });
+            return;
+        }
+        for (z, x) in found {
+            let min = UVec2::new(x, z) * BLOCK;
+            let rect = DirtyRect {
+                min,
+                max: (min + BLOCK).min(UVec2::splat(samples)),
+            };
+            self.add(
+                (z, x),
+                Change {
+                    rect,
+                    low: f32::MAX,
+                },
+            );
+        }
     }
 
     fn add(&mut self, block: (u32, u32), change: Change) {

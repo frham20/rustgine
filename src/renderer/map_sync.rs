@@ -3,19 +3,23 @@
 //! surroundings, follows after a pause.
 
 use super::{
+    alpine::Follow,
     scene::{LandformMaps, RenderScene},
     Renderer,
 };
 use crate::{
     gpu::{buffer, transition, upload},
     terrain::{
+        self,
         alpine::{LandformPatch, Surroundings},
         map::{DirtyRect, TerrainMap},
+        water::Water,
         Changes,
     },
 };
 use std::{
     mem::ManuallyDrop,
+    thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
 use windows::{
@@ -33,6 +37,14 @@ struct Upload {
     staging: Vec<ID3D12Resource>,
 }
 
+/// The water of a map being worked out on another thread, which takes longer on
+/// large maps than a frame.
+struct WaterJob {
+    worker: JoinHandle<Water>,
+    /// The areas that the scenery has to follow with the water.
+    changes: Changes,
+}
+
 pub(super) struct MapSync {
     // Two, so that an update does not wait for the one just before it.
     uploads: [Upload; 2],
@@ -40,6 +52,7 @@ pub(super) struct MapSync {
     /// The areas that the scenery does not follow yet.
     changes: Changes,
     edited: Instant,
+    water: Option<WaterJob>,
 }
 
 impl MapSync {
@@ -56,6 +69,7 @@ impl MapSync {
             next: 0,
             changes: Changes::default(),
             edited: Instant::now(),
+            water: None,
         })
     }
 }
@@ -68,7 +82,22 @@ impl Renderer {
             return Ok(());
         }
         self.map_sync.changes = Changes::default();
-        self.record_now(|device, list, staging, scene| scene.load_map(device, list, staging, map))
+        // A job for the previous map is left to finish by itself.
+        self.map_sync.water = None;
+        self.record_now(|device, list, staging, scene| scene.load_map(device, list, staging, map))?;
+        self.start_water(Changes::default());
+        Ok(())
+    }
+
+    /// Works out the water of the map on screen, for the scenery to follow with
+    /// `changes` once it is ready.
+    fn start_water(&mut self, changes: Changes) {
+        let Some(rivers) = self.scene.terrain.hydrology() else {
+            return;
+        };
+        let snapshot = self.scene.terrain.map().clone();
+        let worker = thread::spawn(move || Water::new(&snapshot, &rivers));
+        self.map_sync.water = Some(WaterJob { worker, changes });
     }
 
     /// Refreshes the edited area of the map that is on screen.
@@ -79,6 +108,7 @@ impl Renderer {
         let shown = self.scene.terrain.map();
         if (shown.cells, shown.step_m, shown.water_level)
             != (map.cells, map.step_m, map.water_level)
+            || self.scene.terrain.hydrology() != terrain::hydrology(map)
         {
             return self.load_map(map);
         }
@@ -101,16 +131,30 @@ impl Renderer {
     /// Brings the scenery up to date once the edits have paused. Returns whether
     /// it was still behind.
     pub unsafe fn settle_map(&mut self) -> Result<bool> {
-        if self.map_sync.changes.is_empty() {
-            return Ok(false);
-        }
-        if self.map_sync.edited.elapsed() >= PAUSE {
-            let changes = std::mem::take(&mut self.map_sync.changes);
+        if self
+            .map_sync
+            .water
+            .as_ref()
+            .is_some_and(|job| job.worker.is_finished())
+        {
+            let job = self.map_sync.water.take().expect("a job was found");
+            let water = job.worker.join().expect("the water could not be built");
             self.submit(|device, list, staging, scene| {
-                scene.update_scenery(device, list, staging, &changes)
+                scene.update_scenery(device, list, staging, &job.changes, Some(water))
             })?;
         }
-        Ok(true)
+        let sync = &self.map_sync;
+        if sync.water.is_none() && !sync.changes.is_empty() && sync.edited.elapsed() >= PAUSE {
+            let changes = std::mem::take(&mut self.map_sync.changes);
+            if self.scene.terrain.hydrology().is_some() {
+                self.start_water(changes);
+            } else {
+                self.submit(|device, list, staging, scene| {
+                    scene.update_scenery(device, list, staging, &changes, None)
+                })?;
+            }
+        }
+        Ok(self.map_sync.water.is_some() || !self.map_sync.changes.is_empty())
     }
 
     /// Submits commands between frames without waiting for them. The queue runs
@@ -174,6 +218,7 @@ impl RenderScene {
         list: &ID3D12GraphicsCommandList,
         staging: &mut Vec<ID3D12Resource>,
         changes: &Changes,
+        fresh: Option<Water>,
     ) -> Result<()> {
         let map = self.terrain.map();
         let around = Surroundings::new(
@@ -181,17 +226,30 @@ impl RenderScene {
             self.terrain.constants().water_level,
             self.terrain.own_ranges(),
         );
+        let edge = changes.iter().any(|change| {
+            change.rect.min.min_element() == 0 || change.rect.max.max_element() == map.samples()
+        });
+        // The water follows the whole relief: a stroke can move a river far from
+        // where it was made, and the trees and grass there with it.
+        let mut scenery = changes.clone();
+        if let Some(water) = fresh {
+            scenery.mark_blocks(map, |rect| water.differs(self.water.as_ref(), rect));
+            self.water = Some(water);
+        }
+        let water = self.water.as_ref();
+        let follow = Follow {
+            water,
+            changes,
+            scenery: &scenery,
+        };
         self.alpine
-            .update(device, list, staging, &self.terrain, &around, changes)?;
-        let rects: Vec<DirtyRect> = changes.iter().map(|change| change.rect).collect();
-        let edge = rects
-            .iter()
-            .any(|rect| rect.min.min_element() == 0 || rect.max.max_element() == map.samples());
+            .update(device, list, staging, &self.terrain, &around, &follow)?;
+        let rects: Vec<DirtyRect> = scenery.iter().map(|change| change.rect).collect();
         let clearing = self.terrain.clearing();
         let patches = self
             .landforms
             .source
-            .update(map, &around, clearing, &rects, edge);
+            .update(map, &around, clearing, water, &rects, edge);
         patch_landforms(device, list, staging, &mut self.landforms, &patches)?;
         // Anchors the trees again and redraws the shadows.
         self.terrain.restart();

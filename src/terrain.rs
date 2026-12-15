@@ -7,6 +7,7 @@ pub mod history;
 pub mod map;
 pub mod pick;
 mod update;
+pub mod water;
 
 pub use update::Changes;
 
@@ -15,6 +16,7 @@ use crate::{
     pipeline::{root_descriptor, serialize_signature, shader},
     scene::TerrainLodView,
 };
+use generator::hydrology::RiverParams;
 use glam::Vec2;
 use heightfield::{
     root_count, write_node_errors, write_vertices, ERRORS_PER_ROOT, NODES_PER_ROOT, ROOT_CELLS,
@@ -74,6 +76,11 @@ pub enum Projection {
     Camera,
     Shadow,
     Reflection,
+}
+
+/// The river settings of `map`, if it has water of its own above the water level.
+pub fn hydrology(map: &TerrainMap) -> Option<RiverParams> {
+    map.flow.is_some().then_some(map.rivers)
 }
 
 // The meadow and the ranges of the preset are recognised here, when a map is
@@ -303,6 +310,8 @@ pub struct Terrain {
     clearing: Option<Vec2>,
     /// The ranges around the map have a look of their own.
     own_ranges: bool,
+    /// The river settings of a map whose hydrology was generated.
+    hydrology: Option<RiverParams>,
     initialized: bool,
     /// The relief was edited: refine all the way in the next frame.
     catch_up: bool,
@@ -334,6 +343,7 @@ impl Terrain {
             constants: constants(&map, None, false),
             clearing: None,
             own_ranges: false,
+            hydrology: None,
             map: TerrainMap {
                 heights: Vec::new(),
                 flow: None,
@@ -382,6 +392,7 @@ impl Terrain {
         self.map.step_m = map.step_m;
         self.map.water_level = map.water_level;
         self.map.heights.clone_from(&map.heights);
+        self.hydrology = hydrology(map);
         self.clearing = alpine::clearing(map);
         self.own_ranges = alpine::has_own_ranges(map);
         self.constants = constants(map, self.clearing, self.own_ranges);
@@ -404,6 +415,7 @@ impl Terrain {
         self.map.cells == map.cells
             && self.map.step_m == map.step_m
             && self.map.water_level == map.water_level
+            && self.hydrology == hydrology(map)
             && self.map.heights == map.heights
     }
 
@@ -422,6 +434,10 @@ impl Terrain {
 
     pub fn own_ranges(&self) -> bool {
         self.own_ranges
+    }
+
+    pub fn hydrology(&self) -> Option<RiverParams> {
+        self.hydrology
     }
 
     // The scenery samples the map itself, from several threads.

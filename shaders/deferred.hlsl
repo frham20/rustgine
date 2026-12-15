@@ -88,6 +88,16 @@ float3 sunShafts(float2 uv, float2 size, float3 direction, float3 eye, float air
                    * transmission * transmission);
 }
 
+// Water above the water level mirrors the sky, with dark banks in place of the
+// slopes around it.
+float3 uplandReflection(float3 world, float3 dir) {
+    dir.y = max(dir.y, 0.02);
+    float3 eye = float3(world.x, max(world.y, 0), world.z) * 0.001;
+    AtmosphereSample sky = sampleAtmosphere(eye, normalize(dir), 1e8, 4);
+    float3 banks = float3(0.022, 0.038, 0.030) * daylightFill();
+    return lerp(banks, sky.radiance, smoothstep(0.04, 0.30, dir.y));
+}
+
 float4 sky_reflection_ps(float4 position : SV_Position) : SV_Target {
     float2 size = ceil(float2(terrainParams.w, terrainParams.y) / 4);
     float3 dir = normalize(cameraRay(position.xy / size));
@@ -142,13 +152,18 @@ float4 deferred_ps(float4 position : SV_Position) : SV_Target {
     bool matteGround = surface.w == MATERIAL_MATTE_GROUND;
     float3 n = unpackNormal(surface.xy);
     float3 color;
-    if (surface.w == MATERIAL_LAKE) {
-        float2 inset = 0.5 / ceil(size / 4);
-        // Project the tilted reflection and its flat counterpart into camera space.
-        float3 bend = reflect(direction, n) - reflect(direction, float3(0,1,0));
-        bend.y = -bend.y;
-        float2 distortion = float2(dot(viewProjection[0].xyz, bend), -dot(viewProjection[1].xyz, bend));
-        float3 reflected = lakeReflection.SampleLevel(cloudSampler, clamp(uv + 0.062 * distortion, inset, 1-inset), 0).rgb;
+    if (surface.w == MATERIAL_LAKE || surface.w == MATERIAL_UPLAND_WATER) {
+        float3 reflected;
+        [branch] if (surface.w == MATERIAL_LAKE) {
+            float2 inset = 0.5 / ceil(size / 4);
+            // Project the tilted reflection and its flat counterpart into camera space.
+            float3 bend = reflect(direction, n) - reflect(direction, float3(0,1,0));
+            bend.y = -bend.y;
+            float2 distortion = float2(dot(viewProjection[0].xyz, bend), -dot(viewProjection[1].xyz, bend));
+            reflected = lakeReflection.SampleLevel(cloudSampler, clamp(uv + 0.062 * distortion, inset, 1-inset), 0).rgb;
+        } else {
+            reflected = uplandReflection(world, reflect(direction, n));
+        }
         float f = fresnel(abs(dot(-direction, n)), 0.0204.xxx).x;
         float sunlit = sun.y > 0.025 ? visibility(world, n) * cloudVisibility(world) : 0;
         color = lerp(albedo.rgb * daylightFill() * (0.48 + 0.52 * sunlit), reflected, f);

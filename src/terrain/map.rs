@@ -3,6 +3,7 @@
 //! here touches Direct3D.
 // Parts of this contract have no caller until the tools are written.
 
+use super::generator::hydrology::RiverParams;
 use glam::{UVec2, Vec2};
 use rayon::prelude::*;
 
@@ -29,6 +30,8 @@ pub struct TerrainMap {
     /// Catchment of each sample in square metres, filled by the generator's
     /// hydrology.
     pub flow: Option<Vec<f32>>,
+    /// The settings of the rivers of a map with `flow`, which its water follows.
+    pub rivers: RiverParams,
     /// Deposited sediment depth per sample, filled by the generator's erosion.
     pub sediment: Option<Vec<f32>>,
 }
@@ -59,6 +62,7 @@ impl TerrainMap {
             heights: Vec::new(),
             water_level,
             flow: None,
+            rivers: RiverParams::default(),
             sediment: None,
         };
         let samples = map.samples();

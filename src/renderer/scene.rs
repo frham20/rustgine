@@ -8,6 +8,7 @@ use crate::{
         self,
         alpine::{Landforms, Surroundings},
         map::TerrainMap,
+        water::Water,
         Terrain,
     },
 };
@@ -31,9 +32,10 @@ unsafe fn upload_landforms(
     staging: &mut Vec<ID3D12Resource>,
     terrain: &Terrain,
     around: &Surroundings,
+    water: Option<&Water>,
     srv: D3D12_CPU_DESCRIPTOR_HANDLE,
 ) -> Result<LandformMaps> {
-    let (source, maps) = Landforms::new(terrain.map(), around, terrain.clearing());
+    let (source, maps) = Landforms::new(terrain.map(), around, terrain.clearing(), water);
     let side = source.side;
     let mips = maps.map(|rgba| sampled_texture::rgba_mips(rgba, side as usize, false));
     let mut desc = texture(
@@ -63,6 +65,8 @@ pub(super) struct RenderScene {
     pub(super) terrain: Terrain,
     pub(super) grass: Option<Grass>,
     pub(super) alpine: AlpineScene,
+    /// The lakes and rivers of the terrain, if it has any.
+    pub(super) water: Option<Water>,
     terrain_graphics: TerrainGraphics,
     pub(super) landforms: LandformMaps,
     landform_srv: D3D12_CPU_DESCRIPTOR_HANDLE,
@@ -87,8 +91,10 @@ impl RenderScene {
             terrain.constants().water_level,
             terrain.own_ranges(),
         );
+        // The map that the renderer starts with is the preset, which has none.
         let alpine = AlpineScene::new(device, list, staging, &terrain, &around, pipelines.alpine)?;
-        let landforms = upload_landforms(device, list, staging, &terrain, &around, landform_srv)?;
+        let landforms =
+            upload_landforms(device, list, staging, &terrain, &around, None, landform_srv)?;
         let (trees, stands) = alpine.forest_size();
         println!("Alpine basin: {trees} conifers in {stands} stands.");
         let side = terrain.map().side_m();
@@ -108,6 +114,7 @@ impl RenderScene {
             .transpose()?;
         Ok(Self {
             alpine,
+            water: None,
             terrain,
             grass,
             terrain_graphics: pipelines.terrain,
@@ -126,19 +133,23 @@ impl RenderScene {
         map: &TerrainMap,
     ) -> Result<()> {
         self.terrain.rebuild(device, list, staging, map)?;
+        // Its water comes once it has been worked out, see `settle_map`.
+        self.water = None;
+        let water = None;
         let around = Surroundings::new(
             self.terrain.map(),
             self.terrain.constants().water_level,
             self.terrain.own_ranges(),
         );
         self.alpine
-            .rebuild(device, list, staging, &self.terrain, &around)?;
+            .rebuild(device, list, staging, &self.terrain, &around, water)?;
         self.landforms = upload_landforms(
             device,
             list,
             staging,
             &self.terrain,
             &around,
+            water,
             self.landform_srv,
         )?;
         Ok(())

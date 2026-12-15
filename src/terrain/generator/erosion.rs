@@ -64,7 +64,7 @@ const COARSE_CELLS: u32 = 1024;
 const COARSE_STEPS: u32 = 40;
 /// Total erodibility of those steps: `K·t` of the stream power law.
 const ERODIBILITY: f32 = 0.2;
-pub(super) const LAKE_AREA_M2: f32 = 20_000.0;
+pub(in crate::terrain) const LAKE_AREA_M2: f32 = 20_000.0;
 /// The deepest gorge that rivers cut through the rim of a basin.
 const MAX_BREACH_M: f32 = 30.0;
 /// The slope of the banks along those cuts, where the rock is not a cliff.
@@ -641,7 +641,7 @@ impl Window {
 }
 
 /// Connected areas that water has to fill before it can leave.
-pub(super) struct Hollows {
+pub(in crate::terrain) struct Hollows {
     label: Vec<u32>,
     cells: Vec<usize>,
     /// Where each hollow starts in `cells`, and the end of the last one.
@@ -651,7 +651,7 @@ pub(super) struct Hollows {
 impl Hollows {
     const NONE: u32 = u32::MAX;
 
-    pub(super) fn find(flow: &Drainage, z: &[f32], n: usize) -> Self {
+    pub(in crate::terrain) fn find(flow: &Drainage, z: &[f32], n: usize) -> Self {
         // Films of less than a centimetre do not count as water.
         let under = |i: usize| flow.filled[i] > z[i] + 0.01;
         let mut label = vec![Self::NONE; z.len()];
@@ -686,7 +686,7 @@ impl Hollows {
         }
     }
 
-    pub(super) fn count(&self) -> usize {
+    pub(in crate::terrain) fn count(&self) -> usize {
         self.starts.len() - 1
     }
 
@@ -694,7 +694,7 @@ impl Hollows {
         (self.label[i] != Self::NONE).then_some(self.label[i] as usize)
     }
 
-    pub(super) fn members(&self, hollow: usize) -> &[usize] {
+    pub(in crate::terrain) fn members(&self, hollow: usize) -> &[usize] {
         &self.cells[self.starts[hollow]..self.starts[hollow + 1]]
     }
 }
