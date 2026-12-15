@@ -190,6 +190,29 @@ impl Scenery {
         Ok(())
     }
 
+    // Draws the ground and the water beyond the map again, after its vista
+    // changed. Replaced buffers move to `staging`.
+    unsafe fn follow_vista(
+        &mut self,
+        device: &ID3D12Device,
+        list: &ID3D12GraphicsCommandList,
+        staging: &mut Vec<ID3D12Resource>,
+        terrain: &Terrain,
+        around: &Surroundings,
+    ) -> Result<()> {
+        let map = terrain.map();
+        let water_level = terrain.constants().water_level;
+        let lake = upload_lake(device, list, staging, map, around, water_level)?;
+        if let Some(old) = std::mem::replace(&mut self.lake, lake) {
+            staging.extend([old.vertices, old.indices]);
+        }
+        self.lake_spills = water_spills(map, water_level);
+        let ranges = GpuMesh::upload(outer_ranges(map, around), device, list, staging)?;
+        let old = std::mem::replace(&mut self.ranges, ranges);
+        staging.extend([old.vertices, old.indices]);
+        Ok(())
+    }
+
     // Scatters the tiles under `changes` again. The trees of the others are
     // copied from the old instance buffer on the GPU.
     unsafe fn update_forest(
@@ -383,6 +406,21 @@ impl Landscape {
     ) -> Result<()> {
         self.scenery
             .update(device, list, staging, terrain, around, follow)?;
+        self.last_view = None;
+        Ok(())
+    }
+
+    /// Follows a change of the vista of the terrain on screen.
+    pub(super) unsafe fn update_vista(
+        &mut self,
+        device: &ID3D12Device,
+        list: &ID3D12GraphicsCommandList,
+        staging: &mut Vec<ID3D12Resource>,
+        terrain: &Terrain,
+        around: &Surroundings,
+    ) -> Result<()> {
+        self.scenery
+            .follow_vista(device, list, staging, terrain, around)?;
         self.last_view = None;
         Ok(())
     }

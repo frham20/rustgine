@@ -20,6 +20,7 @@ use crate::{
         WATER_SURFACE_ROOT,
     },
     scene::{Animation, Frame, SHADOW_CASCADES},
+    terrain::vista::VistaKind,
     AppResult,
 };
 use std::slice;
@@ -324,7 +325,8 @@ impl Renderer {
         frame.fps_hud = fps;
         frame.cloud_quality = self.cloud_quality;
         frame.sun_shaft_quality = self.sun_shaft_quality;
-        frame.set_water(self.water, self.scene.scenery.has_water());
+        let open = self.scene.terrain.map().vista.kind == VistaKind::Water;
+        frame.set_water(self.water, self.scene.scenery.has_water(), open);
         frame.configure_scenery(camera, self.shadow_size);
         if let Some(grass) = &self.scene.grass {
             frame.grass[1..].copy_from_slice(&grass.settings.color_scale());

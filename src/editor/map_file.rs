@@ -9,6 +9,9 @@
 //!   of erased discs, then each tree as world X, world Z and height and each disc
 //!   as world X, world Z and radius, all `f32`. Files without it have none;
 //! - bit 4 says that the map has no automatic forest;
+//! - with bit 5, the vista, after the river settings: its kind and seed as two
+//!   `u32`, then its height, scale, roughness, blend, foot, depth and shore width
+//!   as seven `f32`. Files without it have the default vista;
 //! - a `u64` checksum (FNV-1a over the 32-bit words) of everything before it.
 
 use crate::terrain::{
@@ -17,6 +20,7 @@ use crate::terrain::{
     trees::{
         ErasedDisc, PlacedTree, TreeLayer, MAX_ERASED, MAX_HEIGHT_M, MAX_PLACED, MIN_HEIGHT_M,
     },
+    vista::{VistaKind, VistaParams},
 };
 use glam::Vec2;
 use std::{
@@ -37,6 +41,8 @@ const RIVERS: u32 = 4;
 const RIVERS_BYTES: usize = 8;
 const TREES: u32 = 8;
 const NO_FOREST: u32 = 16;
+const VISTA: u32 = 32;
+const VISTA_BYTES: usize = 36;
 const TREES_HEADER_BYTES: usize = 8;
 const TREE_BYTES: usize = 12;
 const CHUNK_BYTES: usize = 1 << 16;
@@ -77,7 +83,12 @@ fn write(map: &TerrainMap, path: &Path) -> Result<()> {
     let flags = if map.flow.is_some() { FLOW | RIVERS } else { 0 }
         | if map.sediment.is_some() { SEDIMENT } else { 0 }
         | if map.trees.is_empty() { 0 } else { TREES }
-        | if map.forest { 0 } else { NO_FOREST };
+        | if map.forest { 0 } else { NO_FOREST }
+        | if map.vista == VistaParams::default() {
+            0
+        } else {
+            VISTA
+        };
     let mut header = Vec::with_capacity(HEADER_BYTES);
     header.extend(MAGIC);
     header.extend(VERSION.to_le_bytes());
@@ -88,6 +99,22 @@ fn write(map: &TerrainMap, path: &Path) -> Result<()> {
     if flags & RIVERS != 0 {
         header.extend(map.rivers.size.to_le_bytes());
         header.extend(map.rivers.source_km2.to_le_bytes());
+    }
+    if flags & VISTA != 0 {
+        let v = &map.vista;
+        header.extend(v.kind.to_bits().to_le_bytes());
+        header.extend(v.seed.to_le_bytes());
+        for value in [
+            v.height,
+            v.scale,
+            v.roughness,
+            v.blend,
+            v.foot_m,
+            v.depth_m,
+            v.shore_m,
+        ] {
+            header.extend(value.to_le_bytes());
+        }
     }
 
     let mut file = File::create(path)?;
@@ -158,11 +185,12 @@ pub fn load(path: &Path) -> Result<TerrainMap> {
     let water_level = f32::from_le_bytes(word(20));
     let flags = u32::from_le_bytes(word(24));
     let samples = check_grid(cells, step_m, water_level)?;
-    if flags & !(FLOW | SEDIMENT | RIVERS | TREES | NO_FOREST) != 0 {
+    if flags & !(FLOW | SEDIMENT | RIVERS | TREES | NO_FOREST | VISTA) != 0 {
         return Err(invalid("the file has unknown layers"));
     }
     let arrays = 1 + u64::from((flags & (FLOW | SEDIMENT)).count_ones());
-    let settings = if flags & RIVERS != 0 { RIVERS_BYTES } else { 0 };
+    let settings = if flags & RIVERS != 0 { RIVERS_BYTES } else { 0 }
+        + if flags & VISTA != 0 { VISTA_BYTES } else { 0 };
     let expected = (HEADER_BYTES + settings + CHECKSUM_BYTES) as u64 + arrays * samples as u64 * 4;
     // The trees follow the arrays; their counts say how long the file has to be.
     let with_trees = flags & TREES != 0;
@@ -190,6 +218,30 @@ pub fn load(path: &Path) -> Result<TerrainMap> {
         rivers.source_km2 = f32::from_le_bytes([e, f, g, h]);
         check_finite(&[rivers.size, rivers.source_km2])?;
     }
+    let mut vista = VistaParams::default();
+    if flags & VISTA != 0 {
+        let mut bytes = [0; VISTA_BYTES];
+        file.read_exact(&mut bytes)?;
+        checksum.add(&bytes);
+        let words = bytes.as_chunks::<4>().0;
+        let float = |i: usize| f32::from_le_bytes(words[i]);
+        let kind = VistaKind::from_bits(u32::from_le_bytes(words[0]))
+            .ok_or_else(|| invalid("the vista of the file is not a known kind"))?;
+        let values = [2, 3, 4, 5, 6, 7, 8].map(float);
+        check_finite(&values)?;
+        vista = VistaParams {
+            kind,
+            seed: u32::from_le_bytes(words[1]),
+            height: values[0],
+            scale: values[1],
+            roughness: values[2],
+            blend: values[3],
+            foot_m: values[4],
+            depth_m: values[5],
+            shore_m: values[6],
+        }
+        .clamped();
+    }
     let mut layer = || read_layer(&mut file, &mut checksum, samples);
     let heights = layer()?;
     let flow = (flags & FLOW != 0).then(&mut layer).transpose()?;
@@ -214,6 +266,7 @@ pub fn load(path: &Path) -> Result<TerrainMap> {
         rivers,
         sediment,
         trees,
+        vista,
     };
     for values in layers(&map) {
         check_finite(values)?;

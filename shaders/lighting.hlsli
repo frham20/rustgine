@@ -22,7 +22,7 @@ cbuffer Frame : register(b0) {
     float4 mapExtent; // UV per metre of the inner and outer landform maps, then the band that blends them.
     float4 waterReflection; // Ray steps, thickness in metres, intensity and farthest distance in metres.
     float4 waterOptics; // Absorption scale, visibility depth in metres and refraction scale.
-    float4 waterTint; // Colour of deep water, then whether any water is drawn.
+    float4 waterTint; // Colour of deep water, then 1 if any water is drawn, 2 if open water reaches the horizon.
 };
 cbuffer ShadowPass : register(b3) { uint shadowSlice; }
 Texture2DArray<float> shadowDepth : register(t1);

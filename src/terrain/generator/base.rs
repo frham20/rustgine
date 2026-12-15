@@ -8,8 +8,10 @@
 
 use super::{GeneratorParams, Preset, Progress};
 use crate::terrain::{
+    heightfield::fractal,
     map::TerrainMap,
     math::{hash2, smoothstep},
+    vista::{VistaKind, VistaParams},
 };
 use glam::Vec2;
 use rayon::prelude::*;
@@ -296,6 +298,27 @@ impl Relief {
     }
 }
 
+/// The height of a point of the map where the water of the vista lets it fall
+/// under the surface: unchanged inside the band, a sunken floor at the edge. The
+/// shore wanders with noise and the corners of the map are rounded, so that the
+/// land is an island and not a square.
+fn sink_into_water(p: Vec2, height: f32, side: f32, water: f32, vista: &VistaParams) -> f32 {
+    let half = 0.5 * side;
+    // The band cannot reach past the middle of the map.
+    let band = vista.shore_m.min(0.45 * side);
+    // Signed distance inwards from a square whose corners have the band's radius.
+    let corner = (p.abs() - (half - band)).max(Vec2::ZERO).length();
+    let straight = (p.abs() - (half - band)).max_element().min(0.0);
+    let inward = band - (corner + straight);
+    let offset = vista.offset();
+    let wander = (fractal((p + offset) * (0.0021 / vista.scale), 701) - 0.5) * 0.9 * band;
+    let t = smoothstep(0.0, band, inward + wander);
+    // The edge sinks to half the depth of the outer water, which the vista
+    // carries on to its full depth.
+    let floor = 0.5 * vista.depth_m;
+    water - floor * (1.0 - t) + (height - water) * if height > water { t * t } else { t }
+}
+
 /// Writes `map.heights`, spanning about `relief_m` (less on a map too small to
 /// hold it) with the lowest ground under `water_level`.
 pub fn shape(map: &mut TerrainMap, params: &GeneratorParams, progress: &Progress) {
@@ -304,6 +327,7 @@ pub fn shape(map: &mut TerrainMap, params: &GeneratorParams, progress: &Progress
     }
     let side = map.side_m();
     let relief = Relief::new(params.seed, params.preset, side);
+    let vista = params.vista.clamped();
 
     // A coarse grid that depends on the side only, so that what is derived from
     // it is the same at every resolution. It fits the noise to the requested
@@ -382,6 +406,9 @@ pub fn shape(map: &mut TerrainMap, params: &GeneratorParams, progress: &Progress
                 *height = params.water_level
                     + (relief.height(p, slope) - shore) * scale
                     + relief.carve(p, slope);
+                if vista.kind == VistaKind::Water {
+                    *height = sink_into_water(p, *height, side, params.water_level, &vista);
+                }
             }
             let done = rows.fetch_add(1, Ordering::Relaxed) + 1;
             progress.set(PROGRESS_SHARE * done as f32 / samples as f32);

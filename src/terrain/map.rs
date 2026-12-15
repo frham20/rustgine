@@ -2,7 +2,7 @@
 //! write it; the renderer and the derived maps read it. Nothing here touches
 //! Direct3D.
 
-use super::{generator::hydrology::RiverParams, trees::TreeLayer};
+use super::{generator::hydrology::RiverParams, trees::TreeLayer, vista::VistaParams};
 use glam::{UVec2, Vec2};
 use rayon::prelude::*;
 
@@ -42,6 +42,8 @@ pub struct TerrainMap {
     pub sediment: Option<Vec<f32>>,
     /// The trees placed by hand and the areas where the automatic forest is erased.
     pub trees: TreeLayer,
+    /// What lies beyond the edge of the map.
+    pub vista: VistaParams,
 }
 
 /// Returns the cell count and sample spacing for a requested size. The side is
@@ -74,6 +76,7 @@ impl TerrainMap {
             rivers: RiverParams::default(),
             sediment: None,
             trees: TreeLayer::default(),
+            vista: VistaParams::default(),
         };
         let samples = map.samples();
         map.heights = (0..samples * samples)

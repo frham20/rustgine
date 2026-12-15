@@ -30,6 +30,8 @@ use windows::{
 const MIN_CAPTURE_FRAME: u64 = 3;
 // A capture is taken by then even if the terrain mesh keeps changing.
 const MAX_CAPTURE_FRAME: u64 = 600;
+// The vista is drawn again once its settings have stood this long.
+const VISTA_PAUSE: std::time::Duration = std::time::Duration::from_millis(250);
 // The clock at which the editor opens.
 const START_MINUTES: f64 = 9.75 * 60.0;
 
@@ -72,6 +74,7 @@ pub unsafe fn run(
         measure = None;
     }
     let mut side_m = state.map.side_m();
+    let mut vista_seen = (state.map.vista, Instant::now());
 
     let mut previous = Instant::now();
     let mut display_check = DisplayCheck::new();
@@ -150,6 +153,12 @@ pub unsafe fn run(
                         shell.frame_map(&state);
                     }
                 }
+            }
+            // What lies beyond the edge follows its settings once they stop moving.
+            if state.map.vista != vista_seen.0 {
+                vista_seen = (state.map.vista, Instant::now());
+            } else if vista_seen.1.elapsed() >= VISTA_PAUSE {
+                renderer.update_vista(state.map.vista)?;
             }
             if let Some(area) = state.tree_change.take() {
                 renderer.update_trees(&state.map.trees, area)?;

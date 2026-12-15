@@ -7,6 +7,7 @@ pub mod math;
 pub mod surroundings;
 pub mod trees;
 mod update;
+pub mod vista;
 pub mod water;
 
 pub use update::Changes;
@@ -376,6 +377,7 @@ impl Terrain {
         self.map.step_m = map.step_m;
         self.map.water_level = map.water_level;
         self.map.forest = map.forest;
+        self.map.vista = map.vista;
         self.map.heights.clone_from(&map.heights);
         self.map.trees.clone_from(&map.trees);
         self.hydrology = hydrology(map);
@@ -400,6 +402,7 @@ impl Terrain {
             && self.map.step_m == map.step_m
             && self.map.water_level == map.water_level
             && self.map.forest == map.forest
+            && self.map.vista == map.vista
             && self.hydrology == hydrology(map)
             && self.map.heights == map.heights
             && self.map.trees == map.trees
@@ -409,6 +412,11 @@ impl Terrain {
     /// the forest again where they changed.
     pub fn set_trees(&mut self, trees: &trees::TreeLayer) {
         self.map.trees.clone_from(trees);
+    }
+
+    /// Follows a change of the vista, which does not touch the samples.
+    pub fn set_vista(&mut self, vista: vista::VistaParams) {
+        self.map.vista = vista;
     }
 
     /// The map on screen.

@@ -7,6 +7,7 @@ use crate::{
     terrain::{
         map::{DirtyRect, TerrainMap},
         surroundings::Surroundings,
+        vista::VistaKind,
         water::{Water, DRY, LAKE},
         Changes,
     },
@@ -117,13 +118,19 @@ const WATER_CELL: f32 = 5_000.0 / 192.0;
 // The mesh keeps ground this far above the water around its shores.
 const WATER_DRY_MARGIN: f32 = 25.0;
 
-// Whether water reaches the boundary of the map.
+// Whether water reaches the boundary of the map, or is all there is beyond it.
 pub(super) fn water_spills(map: &TerrainMap, water_level: f32) -> bool {
-    (0..4 * map.cells).any(|i| {
-        let (x, z) = Surroundings::edge_sample(map, i);
-        map.height(x, z) < water_level
-    })
+    map.vista.kind == VistaKind::Water
+        || (0..4 * map.cells).any(|i| {
+            let (x, z) = Surroundings::edge_sample(map, i);
+            map.height(x, z) < water_level
+        })
 }
+
+// The outer water reaches this far, past the farthest ground that is drawn.
+const OPEN_WATER_REACH: f32 = 40_000.0;
+// Each cell of the open water is this much larger than the one before it.
+const OPEN_WATER_GROWTH: f32 = 1.25;
 
 pub(super) fn on_edge(map: &TerrainMap, rect: DirtyRect) -> bool {
     rect.min.min_element() == 0 || rect.max.max_element() == map.samples()
@@ -157,13 +164,28 @@ pub(super) fn lake_mesh(map: &TerrainMap, around: &Surroundings, water_level: f3
     let span = side + if spills { 2.0 * WATER_MARGIN } else { 0.0 };
     let cells = ((span / WATER_CELL).round() as u32).max(192);
     let step = span / cells as f32;
-    let position = |x: u32, z: u32| Vec2::new(x as f32, z as f32) * step - span * 0.5;
+    // Lines of the grid along each axis. Open water goes on beyond the fine
+    // grid with cells that grow, to the horizon.
+    let mut axis: Vec<f32> = (0..=cells).map(|i| i as f32 * step - span * 0.5).collect();
+    let mut extra = 0;
+    if map.vista.kind == VistaKind::Water {
+        let (mut width, mut reach) = (step, span * 0.5);
+        while reach < OPEN_WATER_REACH {
+            width *= OPEN_WATER_GROWTH;
+            reach += width;
+            axis.insert(0, -reach);
+            axis.push(reach);
+            extra += 1;
+        }
+    }
+    let lines = cells + 1 + 2 * extra;
+    let position = |x: u32, z: u32| Vec2::new(axis[x as usize], axis[z as usize]);
     let inside = |p: Vec2| p.abs().max_element() <= side * 0.5;
     let mut lake = Mesh {
-        vertices: (0..(cells + 1) * (cells + 1))
+        vertices: (0..lines * lines)
             .into_par_iter()
             .map(|i| {
-                let p = position(i % (cells + 1), i / (cells + 1));
+                let p = position(i % lines, i / lines);
                 let ground = if inside(p) {
                     map.height_at(p)
                 } else {
@@ -190,11 +212,11 @@ pub(super) fn lake_mesh(map: &TerrainMap, around: &Surroundings, water_level: f3
                     .any(|i| map.height(i.min(map.cells), j.min(map.cells)) < water_level)
             })
     };
-    for z in 1..=cells {
-        for x in 1..=cells {
-            let i = z * (cells + 1) + x;
-            let a = i - cells - 2;
-            let b = i - cells - 1;
+    for z in 1..lines {
+        for x in 1..lines {
+            let i = z * lines + x;
+            let a = i - lines - 1;
+            let b = i - lines;
             // Allow dry margin for the active terrain LOD to define the shoreline.
             if [a, b, i - 1, i]
                 .iter()

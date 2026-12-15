@@ -110,6 +110,8 @@ impl EditorState {
 
     /// Asks for the whole map to be shown again, for example after New or Open.
     pub fn mark_replaced(&mut self) {
+        // The panel shows the vista of the map that is open.
+        self.generator.vista = self.map.vista;
         self.unsaved = true;
         self.change = MapChange::Replaced;
     }

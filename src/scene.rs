@@ -198,7 +198,8 @@ pub struct Frame {
     water_reflection: [f32; 4],
     /// Absorption scale, visibility depth and refraction scale.
     water_optics: [f32; 4],
-    /// Colour of deep water, then whether any water is drawn.
+    /// Colour of deep water, then 1 if any water is drawn, or 2 if open water
+    /// reaches the horizon.
     water_tint: [f32; 4],
 }
 
@@ -272,8 +273,9 @@ impl Frame {
         self.map_extent = terrain.landforms;
     }
 
-    /// Sets the water of this frame. `drawn` is whether any water is on the map.
-    pub fn set_water(&mut self, water: WaterSettings, drawn: bool) {
+    /// Sets the water of this frame. `drawn` is whether any water is on the map,
+    /// and `open` whether the map stands in a sea.
+    pub fn set_water(&mut self, water: WaterSettings, drawn: bool, open: bool) {
         self.water_reflection = [
             if water.reflect {
                 water.steps as f32
@@ -286,7 +288,7 @@ impl Frame {
         ];
         self.water_optics = [water.absorption, water.visibility, water.refraction, 0.0];
         let [r, g, b] = water.tint;
-        self.water_tint = [r, g, b, drawn as u32 as f32];
+        self.water_tint = [r, g, b, if open { 2.0 } else { drawn as u32 as f32 }];
     }
 
     pub fn pixels_at_one_meter(&self) -> f32 {

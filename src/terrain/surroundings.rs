@@ -1,7 +1,12 @@
 //! The ground around a map: it starts at the elevation of the map's edge and
 //! rises to ranges in the distance.
 
-use super::{heightfield::fractal, map::TerrainMap, math::smoothstep};
+use super::{
+    heightfield::fractal,
+    map::TerrainMap,
+    math::smoothstep,
+    vista::{VistaKind, VistaParams},
+};
 use glam::Vec2;
 
 /// The elevation that the far ranges take at their foot, which a map's water
@@ -9,16 +14,17 @@ use glam::Vec2;
 const FAR_BASE_M: f32 = 165.0;
 
 // The far ranges around a map. Each belt has its own crest and saddles, so
-// the near and far silhouettes separate as the camera moves.
-fn far_height(k: Vec2, radius: f32) -> f32 {
+// the near and far silhouettes separate as the camera moves. `amp` scales the
+// relief above the foot.
+fn far_height(k: Vec2, radius: f32, amp: f32) -> f32 {
     let warp = (fractal(k * 0.33, 87) - 0.5) * 2.0;
     let rugged = fractal(k * 0.92, 519);
     let crest = |distance: f32, width: f32| (-((radius + warp - distance) / width).powi(2)).exp();
     175.0
-        + 160.0 * rugged
-        + crest(4.7, 0.85) * (260.0 + 900.0 * rugged)
-        + crest(8.0, 1.1) * (650.0 + 1800.0 * rugged)
-        + crest(12.8, 1.35) * (1060.0 + 2350.0 * rugged)
+        + 160.0 * rugged * amp
+        + crest(4.7, 0.85) * (260.0 + 900.0 * rugged) * amp
+        + crest(8.0, 1.1) * (650.0 + 1800.0 * rugged) * amp
+        + crest(12.8, 1.35) * (1060.0 + 2350.0 * rugged) * amp
 }
 
 /// The ground around a map, which starts at the elevation of its edge.
@@ -32,6 +38,7 @@ pub struct Surroundings<'a> {
     /// Mean elevation of the edge, and its mean departure from that.
     edge_mean: f32,
     edge_spread: f32,
+    vista: VistaParams,
 }
 
 impl<'a> Surroundings<'a> {
@@ -58,6 +65,7 @@ impl<'a> Surroundings<'a> {
             integral,
             edge_mean,
             edge_spread,
+            vista: map.vista,
         }
     }
 
@@ -128,20 +136,38 @@ impl<'a> Surroundings<'a> {
         // Foothills as high and as rough as the edge lead to the far ranges.
         let range = p.abs().max_element() - half;
         let water = self.water_level;
+        let v = self.vista;
+        // The noise of the vista, moved and stretched by its settings.
+        let q = p + v.offset();
+        let at = |frequency: f32| q * (frequency / v.scale);
         let lift =
             (self.edge_mean - water - 90.0).max(0.0) * (1.0 - smoothstep(1500.0, 6000.0, beyond));
-        let hills = (fractal(p * 0.0011, 61) - 0.5)
+        let rolls = (fractal(at(0.0011), 61) - 0.5)
             * 2.5
             * self.edge_spread
             * (1.0 - smoothstep(3000.0, 8000.0, beyond));
-        let far = far_height(p * 0.001, range * 0.001 + 2.5) + water - FAR_BASE_M;
-        let target = (far + lift + hills).max(water + 10.0);
+        let target = match v.kind {
+            VistaKind::Mountains => {
+                let far = far_height(at(0.001), range * 0.001 + 2.5, v.height) + water - FAR_BASE_M;
+                (far + lift + rolls).max(water + v.foot_m)
+            }
+            VistaKind::Hills => {
+                let k = at(0.001);
+                let low = 130.0 * fractal(k * 0.55, 611) + 60.0 * fractal(k * 1.6, 613);
+                (water + v.foot_m + v.height * low + lift + rolls).max(water + v.foot_m)
+            }
+            VistaKind::Flat => self.edge_mean + v.height * 20.0 * (fractal(at(0.0013), 617) - 0.5),
+            VistaKind::Water => {
+                water - v.depth_m + v.roughness * 8.0 * (fractal(at(0.002), 619) - 0.5)
+            }
+        };
         // The noise keeps shores and slopes from following the outline of the map.
-        let wander = (fractal(p * 0.003, 133) - 0.5) * 900.0 * smoothstep(0.0, 400.0, beyond);
-        let reach = (2.0 * (edge - target).abs()).clamp(680.0, 2000.0);
+        let wander = (fractal(at(0.003), 133) - 0.5) * 900.0 * smoothstep(0.0, 400.0, beyond);
+        let reach = (2.0 * (edge - target).abs()).clamp(680.0, 2000.0) * v.blend;
         let blend = smoothstep(0.0, reach, beyond + wander);
-        let detail = (fractal(p * 0.006, 211) - 0.5)
+        let detail = (fractal(at(0.006), 211) - 0.5)
             * (0.4 * self.edge_spread).max(60.0)
+            * v.roughness
             * smoothstep(0.0, 200.0, beyond);
         edge + (target - edge) * blend + detail
     }

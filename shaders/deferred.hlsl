@@ -115,6 +115,9 @@ float4 deferred_ps(float4 position : SV_Position) : SV_Target {
         // The procedural scene covers only a small part of the planet.
         if (sky.hitsGround) {
             float3 ground = sky.radiance + sky.transmittance * float3(0.16, 0.20, 0.09) * daylightFill();
+            // Beyond the last water that is drawn, a sea goes on to the horizon,
+            // which the haze of the water that is drawn tends to.
+            if (waterTint.w > 1.5) ground = horizonRadiance(camera.xyz, direction);
             return float4(cloud.rgb + cloud.a * ground + shafts, 1);
         }
 

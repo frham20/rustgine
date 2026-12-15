@@ -15,6 +15,7 @@ use crate::{
         map::{DirtyRect, TerrainMap},
         surroundings::Surroundings,
         trees::{Area, TreeLayer},
+        vista::VistaParams,
         water::Water,
         Changes,
     },
@@ -138,6 +139,16 @@ impl Renderer {
         Ok(())
     }
 
+    /// Shows another vista around the map on screen, without touching its
+    /// samples: the ground and the water beyond the edge, and the landform maps
+    /// that reach past it.
+    pub unsafe fn update_vista(&mut self, vista: VistaParams) -> Result<()> {
+        if self.scene.terrain.map().vista == vista {
+            return Ok(());
+        }
+        self.submit(|device, list, staging, scene| scene.update_vista(device, list, staging, vista))
+    }
+
     /// Shows the trees placed by hand and the erased areas of the map on screen,
     /// which changed within `area`.
     pub unsafe fn update_trees(&mut self, trees: &TreeLayer, area: Area) -> Result<()> {
@@ -228,6 +239,42 @@ impl Renderer {
 }
 
 impl RenderScene {
+    /// Records the refresh of what lies beyond the edge of the map, after its
+    /// vista changed.
+    unsafe fn update_vista(
+        &mut self,
+        device: &ID3D12Device,
+        list: &ID3D12GraphicsCommandList,
+        staging: &mut Vec<ID3D12Resource>,
+        vista: VistaParams,
+    ) -> Result<()> {
+        self.terrain.set_vista(vista);
+        let map = self.terrain.map();
+        let around = Surroundings::new(map);
+        self.scenery
+            .update_vista(device, list, staging, &self.terrain, &around)?;
+        // The landform maps follow the ground beyond the edge. Their inner map
+        // only reads it near the boundary.
+        let (samples, band) = (map.samples(), 64.min(map.samples()));
+        let strip = |min: [u32; 2], max: [u32; 2]| DirtyRect {
+            min: min.into(),
+            max: max.into(),
+        };
+        let rects = [
+            strip([0, 0], [samples, band]),
+            strip([0, samples - band], [samples, samples]),
+            strip([0, 0], [band, samples]),
+            strip([samples - band, 0], [samples, samples]),
+        ];
+        let patches = self
+            .landforms
+            .source
+            .update(map, &around, self.water.as_ref(), &rects, true);
+        patch_landforms(device, list, staging, &mut self.landforms, &patches)?;
+        self.terrain.restart();
+        Ok(())
+    }
+
     /// Records the refresh of the forest under `area` after its trees changed.
     unsafe fn update_trees(
         &mut self,

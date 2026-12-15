@@ -6,7 +6,7 @@ pub mod base;
 pub mod erosion;
 pub mod hydrology;
 
-use super::map::TerrainMap;
+use super::{map::TerrainMap, vista::VistaParams};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 #[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
@@ -28,6 +28,9 @@ pub struct GeneratorParams {
     pub water_level: f32,
     pub erosion: erosion::ErosionParams,
     pub rivers: hydrology::RiverParams,
+    /// What lies beyond the edge of the map, and for water, how the map falls
+    /// under it.
+    pub vista: VistaParams,
 }
 
 /// The size of a generated map that the panel starts with: about 9.77 m between
@@ -46,6 +49,7 @@ impl Default for GeneratorParams {
             water_level: 165.0,
             erosion: erosion::ErosionParams::default(),
             rivers: hydrology::RiverParams::default(),
+            vista: VistaParams::default(),
         }
     }
 }
@@ -80,6 +84,7 @@ impl Progress {
 /// Returns `None` if the generation was cancelled.
 pub fn generate(params: &GeneratorParams, progress: &Progress) -> Option<TerrainMap> {
     let mut map = TerrainMap::from_fn(params.side_m, params.step_m, params.water_level, |_| 0.0);
+    map.vista = params.vista.clamped();
     base::shape(&mut map, params, progress);
     erosion::erode(&mut map, &params.erosion, params.seed, progress);
     let lake_depth = params.erosion.lake_depth_m;
