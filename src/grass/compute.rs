@@ -292,23 +292,3 @@ impl GrassCompute {
         Ok(Some(readback))
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn maximum_grass_grid_and_indirect_dispatch_fit_d3d12_limits() {
-        let mut settings = GrassSettings {
-            density_percent: super::super::MAX_DENSITY_PERCENT,
-            ..GrassSettings::default()
-        };
-        for level in (0..LOD_COUNT).rev() {
-            settings.set_lod_end(level, super::super::MAX_DRAW_DISTANCE);
-        }
-        let work = GrassWork::new(&settings, true, true);
-        assert!(work.groups <= 65_535);
-        assert!(work.patch_capacity.div_ceil(1024) * 1024 <= (1 << 22));
-        assert!(GrassWork::new(&settings, false, true).patch_capacity < work.patch_capacity);
-    }
-}

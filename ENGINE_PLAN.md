@@ -64,7 +64,7 @@ The fly camera starts at the alpine overlook and moves at 50 km/h. Hold Shift to
 | `src/gpu.rs` | Resources, descriptor handles, barriers, upload copies, and GPU fence waits. |
 | `src/renderer.rs` | Frame slots, size-dependent targets, swap-chain reconfiguration, and pass submission. |
 | `src/pipeline.rs`, `shaders/scene.hlsl`, `build.rs` | Root signature and pipeline states, lighting and output shaders, and build-time shader compilation. |
-| `src/capture.rs`, `tests/desktop.rs` | Pitched GPU readback, RGB preview output, scene peak measurement, and desktop regression tests. |
+| `src/capture.rs` | Pitched GPU readback, RGB preview output, and scene peak measurement. |
 
 1. Acquire the current swap-chain index. Wait for that slot's fence value before resetting its allocator or writing its constant buffer.
 2. Draw the terrain, distant ridges, and conifers from the light into the shadow cascades. Transition the shadow maps from depth-write to pixel-shader input.
@@ -76,18 +76,16 @@ All passes share one ordered direct queue. Resize drains outstanding work, relea
 
 ## Verification baseline
 
-Run the desktop tests from an interactive Windows session. They exercise window lifecycle, settings, and WARP captures of alpine terrain, lake, forest, grass, and lighting.
+The project keeps no standing test suite. Write tests only for the problem being solved. Check formatting and lints with:
 
 ```powershell
 cargo fmt --all -- --check
 cargo clippy --all-targets --locked -- -D warnings
-cargo test --locked --test desktop -- --ignored --nocapture --test-threads=1
-cargo test --release --locked --test desktop -- --ignored --nocapture --test-threads=1
 ```
 
 Verified in this workspace on November 18, 2026, with Rust 1.100.0, Visual Studio 2022, and the Windows SDK shader compiler.
 
-- Debug and release builds passed both desktop tests. The debug layer reported no warnings or errors in the final hardware capture or native-window run.
+- The debug layer reported no warnings or errors in the final hardware capture or native-window run.
 - On the GeForce RTX 3080, the default-pose capture measured a peak RGB component of **24.625** with **595 pixels above 1.0** before tone mapping. This is scene-relative radiance. The PPM records the SDR result.
 - The normal application selected **HDR scRGB** on the connected display. DXGI reported approximately **604 nits** peak luminance. SDR capture and WARP also rendered successfully. Physical luminance calibration and moving the running window between HDR and SDR monitors remain open checks.
 
@@ -95,6 +93,6 @@ Verified in this workspace on November 18, 2026, with Rust 1.100.0, Visual Studi
 
 | Order | Work | Acceptance check |
 | --- | --- | --- |
-| 1 | Introduce a Rust `Material` and a draw item with a mesh range, transform and material index. Move base color, metallic and roughness out of the HLSL floor/cube branch. Keep the checker as a floor material option. Feed the same draw transforms into the shadow and color passes. | The existing capture tests pass. Two instances of one mesh can have different roughness, transforms, and matching shadows. |
+| 1 | Introduce a Rust `Material` and a draw item with a mesh range, transform and material index. Move base color, metallic and roughness out of the HLSL floor/cube branch. Keep the checker as a floor material option. Feed the same draw transforms into the shadow and color passes. | The `--capture` preview looks as before. Two instances of one mesh can have different roughness, transforms, and matching shadows. |
 | 2 | Add a display regression run on a machine with HDR and SDR monitors. Move the open window in both directions and toggle Windows HDR. Inspect the output in PIX at a fixed exposure. | The log records the expected mode each time. The scene target retains values above 1.0, the SDR pass encodes once, and the HDR back buffer retains highlights above diffuse white. |
 | 3 | Extend the material path with an environment cubemap, diffuse irradiance, prefiltered specular mip levels and a BRDF lookup texture. Use a small roughness sweep as the comparison scene. | Metallic objects reflect the environment, highlights broaden with roughness, and the default cube and floor continue to render through both display paths. |

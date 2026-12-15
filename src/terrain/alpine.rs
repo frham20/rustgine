@@ -148,27 +148,3 @@ pub fn landform_maps(terrain: &super::Terrain) -> [Vec<u8>; 2] {
         map
     })
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn lake_is_enclosed_and_the_overlook_stays_clear() {
-        let edge = super::super::SIDE_METERS / 2.0;
-        for i in -125..=125 {
-            let t = i as f32 * 20.0;
-            for side in [-edge, edge] {
-                assert!(height(Vec2::new(t, side)) > LAKE_LEVEL);
-                assert!(height(Vec2::new(side, t)) > LAKE_LEVEL);
-            }
-        }
-        for i in -100..=100 {
-            let z = i as f32 * 20.0;
-            assert!((-50..50).any(|x| height(Vec2::new(x as f32 * 20.0, z)) < LAKE_LEVEL));
-        }
-        assert!(height(OVERLOOK) > LAKE_LEVEL + 100.0);
-        assert_eq!(forest_density(OVERLOOK, height(OVERLOOK), 0.25), 0.0);
-        assert_eq!(forest_density(Vec2::ZERO, LAKE_LEVEL, 0.0), 0.0);
-    }
-}

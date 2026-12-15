@@ -340,24 +340,3 @@ impl Grass {
         Ok((patches, blades * (INDICES_PER_BLADE / 3)))
     }
 }
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn grass_lod_sliders_keep_their_ends_ordered_and_bounded() {
-        let mut settings = GrassSettings::default();
-        assert_eq!(settings.lod_ends(), [96.0, 224.0, 640.0, 1000.0]);
-
-        settings.set_lod_end(0, MAX_DRAW_DISTANCE);
-        settings.set_lod_end(1, 0.0);
-        settings.set_lod_end(3, 0.0);
-        settings.set_lod_end(2, MAX_DRAW_DISTANCE);
-        assert_eq!(settings.lod_ends(), [192.0, 193.0, 640.0, 641.0]);
-
-        settings.set_lod_end(3, MAX_DRAW_DISTANCE * 2.0);
-        settings.set_lod_end(2, MAX_DRAW_DISTANCE * 2.0);
-        settings.set_lod_end(1, MAX_DRAW_DISTANCE * 2.0);
-        assert_eq!(settings.lod_ends(), [192.0, 448.0, 999.0, 1000.0]);
-    }
-}

@@ -129,31 +129,3 @@ pub(super) unsafe fn upload_mips(
     staging.push(upload_buffer);
     Ok(textures)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn full_mip_chains_average_every_channel_and_depth_slice() {
-        for volume in [false, true] {
-            let depth = if volume { 4 } else { 1 };
-            let mut data = Vec::new();
-            for z in 0..depth {
-                for y in 0..4 {
-                    for x in 0..4 {
-                        data.extend([x * 8, y * 10, z * 12, 255]);
-                    }
-                }
-            }
-            let mips = rgba_mips(data, 4, volume);
-            let len = if volume {
-                (64 + 8 + 1) * 4
-            } else {
-                (16 + 4 + 1) * 4
-            };
-            assert_eq!(mips.len(), len);
-            assert_eq!(mips[len - 4..], [12, 15, if volume { 18 } else { 0 }, 255]);
-        }
-    }
-}
