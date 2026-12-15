@@ -5,7 +5,7 @@ use super::{
     EditorState,
 };
 use crate::terrain::{
-    generator::{erosion::ErosionParams, generate, Preset, Progress},
+    generator::{erosion::ErosionParams, generate, hydrology::RiverParams, Preset, Progress},
     map::{grid_for, TerrainMap, MAX_SIDE_M, MAX_STEP_M, MIN_SIDE_M, MIN_STEP_M},
 };
 use dear_imgui_rs::{Key, NumericFormat, SliderFlags, TreeNodeFlags, Ui, WindowFlags, WindowKey};
@@ -135,6 +135,9 @@ fn settings(ui: &Ui, state: &mut EditorState) {
     if ui.collapsing_header("Erosion", TreeNodeFlags::empty()) {
         erosion(ui, &mut state.generator.erosion);
     }
+    if ui.collapsing_header("Rivers", TreeNodeFlags::empty()) {
+        rivers(ui, &mut state.generator.rivers);
+    }
 }
 
 fn erosion(ui: &Ui, params: &mut ErosionParams) {
@@ -209,6 +212,23 @@ fn erosion(ui: &Ui, params: &mut ErosionParams) {
     if ui.button_with_size("Default erosion", [-1.0, 0.0]) {
         *params = ErosionParams::default();
     }
+}
+
+fn rivers(ui: &Ui, params: &mut RiverParams) {
+    let column = value_column(ui, &["Stream source"]);
+    label(ui, column, "River size");
+    slider(ui, "##river_size", 0.0, 3.0, "%.2f", &mut params.size);
+    tooltip(ui, "Width of the beds and valley floors. 0 carves none.");
+    label(ui, column, "Stream source");
+    slider(
+        ui,
+        "##source",
+        0.02,
+        2.0,
+        "%.2f km2",
+        &mut params.source_km2,
+    );
+    tooltip(ui, "Catchment where a stream begins: smaller is denser.");
 }
 
 fn tooltip(ui: &Ui, text: &str) {
