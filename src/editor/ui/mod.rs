@@ -4,6 +4,7 @@ pub mod file_menu;
 pub mod generator_panel;
 pub mod panels;
 pub mod settings_panel;
+pub mod terrain_panel;
 pub mod theme;
 pub mod view_panel;
 
@@ -19,9 +20,7 @@ use view_panel::ViewInput;
 /// Which parts of the window are shown, as chosen in the View menu.
 pub struct Panels {
     pub view: bool,
-    pub tools: bool,
-    pub properties: bool,
-    pub generator: bool,
+    pub terrain: bool,
     pub settings: bool,
     pub status: bool,
 }
@@ -30,9 +29,7 @@ impl Default for Panels {
     fn default() -> Self {
         Self {
             view: true,
-            tools: true,
-            properties: true,
-            generator: true,
+            terrain: true,
             settings: true,
             status: true,
         }
@@ -61,11 +58,9 @@ pub struct Shell {
 /// The identities that the dock layout places.
 struct Windows {
     view: WindowKey,
-    tools: WindowKey,
-    properties: WindowKey,
-    /// The generation panel, a tab beside Properties.
-    generator: WindowKey,
-    /// The rendering settings, another tab beside them.
+    /// The tools, the generation and the facts of the map.
+    terrain: WindowKey,
+    /// The rendering settings, a tab on the other side of the view.
     settings: WindowKey,
 }
 
@@ -84,9 +79,7 @@ impl Shell {
             cursor: None,
             windows: Windows {
                 view: key("viewport", "Viewport"),
-                tools: key("tools", "Tools"),
-                properties: key("properties", "Properties"),
-                generator: key("generator", "Generate"),
+                terrain: key("terrain", "Terrain"),
                 settings: key("settings", "Settings"),
             },
             reset_layout: false,
@@ -102,20 +95,10 @@ impl Shell {
 pub fn draw(ui: &Ui, state: &mut EditorState, shell: &mut Shell, renderer: &mut Renderer) {
     menu_bar(ui, state, shell);
     dock_space(ui, state, shell);
-    let keys = [
-        shell.windows.tools.clone(),
-        shell.windows.properties.clone(),
-        shell.windows.view.clone(),
-    ];
-    let [tools, properties, view] = &keys;
-    panels::tools(ui, tools, state, shell);
-    panels::properties(ui, properties, state, shell);
-    generator_panel::draw(
-        ui,
-        &shell.windows.generator,
-        &mut shell.panels.generator,
-        state,
-    );
+    let (terrain, view) = (shell.windows.terrain.clone(), shell.windows.view.clone());
+    let mut open = shell.panels.terrain;
+    terrain_panel::draw(ui, &terrain, &mut open, state);
+    shell.panels.terrain = open;
     let settings = shell.windows.settings.clone();
     let mut open = shell.panels.settings;
     settings_panel::draw(ui, &settings, &mut open, shell, renderer);
@@ -123,7 +106,7 @@ pub fn draw(ui: &Ui, state: &mut EditorState, shell: &mut Shell, renderer: &mut 
     file_menu::draw(ui, state);
     // After the other panels, so that a click on the view ends their editing
     // first.
-    view_panel::draw(ui, view, state, shell);
+    view_panel::draw(ui, &view, state, shell);
     // After the panels, so that it sees the view of this frame.
     sculpt::update(ui, state);
     shell.cursor = ui.mouse_cursor();
@@ -145,9 +128,7 @@ fn menu_bar(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
     if let Some(_menu) = ui.begin_menu("View") {
         let panels = &mut shell.panels;
         ui.menu_item_toggle_no_shortcut("Viewport", &mut panels.view, true);
-        ui.menu_item_toggle_no_shortcut("Tools", &mut panels.tools, true);
-        ui.menu_item_toggle_no_shortcut("Properties", &mut panels.properties, true);
-        ui.menu_item_toggle_no_shortcut("Generate", &mut panels.generator, true);
+        ui.menu_item_toggle_no_shortcut("Terrain", &mut panels.terrain, true);
         ui.menu_item_toggle_no_shortcut("Settings", &mut panels.settings, true);
         ui.menu_item_toggle_no_shortcut("Status bar", &mut panels.status, true);
         ui.separator();
@@ -161,17 +142,17 @@ fn menu_bar(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
     }
 }
 
-/// Tools on the left, properties, generation and settings as tabs on the right,
-/// the view in the rest.
+/// The terrain panel on the left, the settings on the right, the view in the
+/// rest.
 fn default_layout(windows: &Windows) -> DockLayout {
     DockLayout::split(
         DockSplit::Left,
-        0.17,
-        DockLayout::tabs([&windows.tools]),
+        0.21,
+        DockLayout::tabs([&windows.terrain]),
         DockLayout::split(
             DockSplit::Right,
-            0.30,
-            DockLayout::tabs([&windows.properties, &windows.generator, &windows.settings]),
+            0.24,
+            DockLayout::tabs([&windows.settings]),
             DockLayout::tabs([&windows.view]),
         ),
     )

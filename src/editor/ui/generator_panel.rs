@@ -6,7 +6,7 @@ use crate::terrain::{
     generator::{erosion::ErosionParams, generate, hydrology::RiverParams, Preset, Progress},
     map::{grid_for, TerrainMap, MAX_SIDE_M, MAX_STEP_M, MIN_SIDE_M, MIN_STEP_M},
 };
-use dear_imgui_rs::{Key, TreeNodeFlags, Ui, WindowFlags, WindowKey};
+use dear_imgui_rs::{Key, TreeNodeFlags, Ui, WindowFlags};
 use std::{
     sync::Arc,
     thread::{self, JoinHandle},
@@ -39,18 +39,8 @@ impl Generation {
     }
 }
 
-/// Draws the panel window and the progress popup, once per frame.
-pub fn draw(ui: &Ui, key: &WindowKey, open: &mut bool, state: &mut EditorState) {
-    if *open {
-        ui.window(key)
-            .opened(open)
-            .flags(WindowFlags::NO_COLLAPSE)
-            .build(|| settings(ui, state));
-    }
-    running_popup(ui, state);
-}
-
-fn settings(ui: &Ui, state: &mut EditorState) {
+/// The generation settings and the button that starts it.
+pub fn settings(ui: &Ui, state: &mut EditorState) {
     let params = &mut state.generator;
     let column = value_column(ui, &["Water level"]);
 
@@ -227,7 +217,7 @@ fn rivers(ui: &Ui, params: &mut RiverParams) {
 }
 
 /// Blocks the editor while a map is being generated, then installs it.
-fn running_popup(ui: &Ui, state: &mut EditorState) {
+pub fn running_popup(ui: &Ui, state: &mut EditorState) {
     if state.generation.job.is_none() {
         return;
     }

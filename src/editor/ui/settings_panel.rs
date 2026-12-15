@@ -2,7 +2,7 @@
 //! to show on F5, now a docked panel of the editor made of collapsible groups.
 
 use super::{
-    panels::{count, format, label, logarithmic, toggle, tooltip, value_column},
+    panels::{count, format, label, logarithmic, section, toggle, tooltip, value_column},
     view_panel::{MAX_CAMERA_SPEED_KMH, MIN_CAMERA_SPEED_KMH},
     Shell,
 };
@@ -13,7 +13,7 @@ use crate::{
     renderer::{Renderer, SHADOW_MAP_SIZES},
     scene::{Animation, CloudQuality, SunShaftQuality},
 };
-use dear_imgui_rs::{SliderFlags, TreeNodeFlags, Ui, WindowFlags, WindowKey};
+use dear_imgui_rs::{SliderFlags, Ui, WindowFlags, WindowKey};
 
 /// What the panel keeps between frames. The values themselves live in the
 /// renderer, the camera and the animation.
@@ -165,17 +165,6 @@ fn sun_shaft_settings(ui: &Ui, quality: &mut SunShaftQuality) {
     if ui.button_with_size("Reset god rays settings", [-1.0, 0.0]) {
         *quality = SunShaftQuality::default();
     }
-}
-
-/// A collapsible group. Dear ImGui remembers which groups the user opened, so
-/// `open_first` only decides how the very first frame looks.
-fn section(ui: &Ui, label: &str, open_first: bool) -> bool {
-    let flags = if open_first {
-        TreeNodeFlags::DEFAULT_OPEN
-    } else {
-        TreeNodeFlags::empty()
-    };
-    ui.collapsing_header(label, flags)
 }
 
 fn atmosphere_settings(ui: &Ui, animation: &mut Animation) {

@@ -2,13 +2,13 @@
 
 Rustgine opens in a terrain editor. Run `cargo run --release --locked -- --runtime` for the fly-through demo, which the rest of this page describes.
 
-The editor shows the map in a central panel, with Tools on the left and Properties, Generate and Settings docked on the right. View shows or hides each panel, and Reset layout docks them again.
+The editor shows the map in a central panel, with the Terrain panel on the left and Settings on the right. **Terrain** is one list of collapsible groups: **Tools**, **Generate** and **Infos**. View shows or hides each panel, and Reset layout docks them again.
 
 - **Camera:** hold the right button to look, WASD to fly, Q and E down and up, Shift for speed, the wheel changes the speed, Home frames the map.
-- **Sculpting:** Raise, Lower, Smooth, Flatten and Noise on the Tools panel, with radius, strength and falloff. Hold the left button on the terrain. Ctrl+Z and Ctrl+Y undo and redo.
+- **Sculpting:** Raise, Lower, Smooth, Flatten and Noise in the Tools group of the Terrain panel, with radius, strength and falloff. Hold the left button on the terrain. Ctrl+Z and Ctrl+Y undo and redo.
 - **Trees:** Plant sows trees (radius, density, spacing, size, random turn), Erase deletes placed trees and clears the automatic forest under the brush. Holding Shift while planting erases.
 - **Generate:** pick High mountains, Hills or Plateau, a seed, the map size (1 to 16 km) and the spacing (4 to 16 m), and press Generate. The Erosion and Rivers sections tune the erosion, the rivers and the lakes. A generation is one undo step.
-- **Settings:** one scrolling list of collapsible groups, **Atmosphere** (time of day, animation), **Rendering** (maximum FPS, scene draw distance, shadow map size), **Camera** (speed), **Clouds**, **Grass** and **God rays**. They act on the 3D view at once, and Properties only describes the map. The demo has no settings.
+- **Settings:** one scrolling list of collapsible groups, **Atmosphere** (time of day, animation), **Rendering** (maximum FPS, scene draw distance, shadow map size), **Camera** (speed), **Clouds**, **Grass** and **God rays**. They act on the 3D view at once, and Infos in the Terrain panel only describes the map. The demo has no settings.
 - **Layout rule:** every setting puts its label on the left and its control on the right, in one column per group, as `label` and the helpers beside it in `src/editor/ui/panels.rs` do. A new control follows it.
 - **Files:** File > New (a flat map of the size and spacing that you choose), Open, Save and Save As, as `.rgterrain` files. The editor asks before it discards unsaved changes.
 

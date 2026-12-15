@@ -1,6 +1,5 @@
-//! The Tools and Properties panels.
+//! The Tools and Infos groups of the Terrain panel, and what they draw with.
 
-use super::Shell;
 use crate::editor::{
     tools::{
         brush::BrushTool,
@@ -8,7 +7,7 @@ use crate::editor::{
     },
     EditorState,
 };
-use dear_imgui_rs::{NumericFormat, SliderFlags, StyleColor, StyleVar, Ui, WindowFlags, WindowKey};
+use dear_imgui_rs::{NumericFormat, SliderFlags, StyleColor, StyleVar, TreeNodeFlags, Ui};
 
 const TOOLS: [(BrushTool, &str, &str); 5] = [
     (
@@ -39,67 +38,58 @@ const MAX_RADIUS_M: f32 = 2_000.0;
 const MIN_STRENGTH: f32 = 0.1;
 const MAX_STRENGTH: f32 = 200.0;
 
-pub fn tools(ui: &Ui, key: &WindowKey, state: &mut EditorState, shell: &mut Shell) {
-    let mut open = shell.panels.tools;
-    if !open {
+/// The sculpting and tree tools, and the settings of the active one.
+pub fn tools(ui: &Ui, state: &mut EditorState) {
+    ui.separator_with_text("Sculpt");
+    let brush = &mut state.brush;
+    let column = value_column(ui, &["Strength"]);
+    let trees = &mut state.trees.settings;
+    for (tool, name, help) in TOOLS {
+        if tool_button(ui, name, help, brush.tool == tool && !trees.mode.is_tree()) {
+            brush.tool = tool;
+            trees.mode = Mode::Off;
+        }
+    }
+    tree_tool::buttons(ui, state);
+    ui.spacing();
+    ui.separator_with_text("Brush");
+    if state.trees.is_active() {
+        tree_tool::settings(ui, state);
         return;
     }
-    ui.window(key)
-        .opened(&mut open)
-        .flags(WindowFlags::NO_COLLAPSE)
-        .build(|| {
-            ui.separator_with_text("Sculpt");
-            let brush = &mut state.brush;
-            let column = value_column(ui, &["Strength"]);
-            let trees = &mut state.trees.settings;
-            for (tool, name, help) in TOOLS {
-                if tool_button(ui, name, help, brush.tool == tool && !trees.mode.is_tree()) {
-                    brush.tool = tool;
-                    trees.mode = Mode::Off;
-                }
-            }
-            tree_tool::buttons(ui, state);
-            ui.spacing();
-            ui.separator_with_text("Brush");
-            if state.trees.is_active() {
-                tree_tool::settings(ui, state);
-                return;
-            }
-            let brush = &mut state.brush;
-            label(ui, column, "Radius");
-            logarithmic(
-                ui,
-                "##radius",
-                MIN_RADIUS_M,
-                MAX_RADIUS_M,
-                "%.0f m",
-                &mut brush.radius_m,
-            );
-            label(ui, column, "Strength");
-            // Smooth and Flatten blend toward their goal; the others move ground.
-            let unit = match brush.tool {
-                BrushTool::Smooth | BrushTool::Flatten => "%.1f /s",
-                _ => "%.1f m/s",
-            };
-            logarithmic(
-                ui,
-                "##strength",
-                MIN_STRENGTH,
-                MAX_STRENGTH,
-                unit,
-                &mut brush.strength,
-            );
-            label(ui, column, "Falloff");
-            ui.set_next_item_width(-1.0);
-            ui.slider_config("##falloff", 0.0, 1.0)
-                .flags(SliderFlags::ALWAYS_CLAMP)
-                .display_format(format("%.2f"))
-                .build(&mut brush.falloff);
-            if ui.is_item_hovered() {
-                ui.tooltip_text("0 gives a hard edge, 1 fades out from the centre.");
-            }
-        });
-    shell.panels.tools = open;
+    let brush = &mut state.brush;
+    label(ui, column, "Radius");
+    logarithmic(
+        ui,
+        "##radius",
+        MIN_RADIUS_M,
+        MAX_RADIUS_M,
+        "%.0f m",
+        &mut brush.radius_m,
+    );
+    label(ui, column, "Strength");
+    // Smooth and Flatten blend toward their goal; the others move ground.
+    let unit = match brush.tool {
+        BrushTool::Smooth | BrushTool::Flatten => "%.1f /s",
+        _ => "%.1f m/s",
+    };
+    logarithmic(
+        ui,
+        "##strength",
+        MIN_STRENGTH,
+        MAX_STRENGTH,
+        unit,
+        &mut brush.strength,
+    );
+    label(ui, column, "Falloff");
+    ui.set_next_item_width(-1.0);
+    ui.slider_config("##falloff", 0.0, 1.0)
+        .flags(SliderFlags::ALWAYS_CLAMP)
+        .display_format(format("%.2f"))
+        .build(&mut brush.falloff);
+    if ui.is_item_hovered() {
+        ui.tooltip_text("0 gives a hard edge, 1 fades out from the centre.");
+    }
 }
 
 /// A full-width button that stands out while its tool is the active one.
@@ -117,51 +107,42 @@ pub(in crate::editor) fn tool_button(ui: &Ui, name: &str, help: &str, active: bo
     clicked
 }
 
-pub fn properties(ui: &Ui, key: &WindowKey, state: &EditorState, shell: &mut Shell) {
-    let mut open = shell.panels.properties;
-    if !open {
-        return;
-    }
-    ui.window(key)
-        .opened(&mut open)
-        .flags(WindowFlags::NO_COLLAPSE)
-        .build(|| {
-            let map = &state.map;
-            let column = value_column(ui, &["Water level"]);
-            ui.separator_with_text("Terrain");
-            let side_km = map.side_m() / 1000.0;
-            row(
-                ui,
-                column,
-                "Map size",
-                &format!("{side_km:.2} x {side_km:.2} km"),
-            );
-            let samples = map.samples();
-            row(ui, column, "Samples", &format!("{samples} x {samples}"));
-            row(ui, column, "Spacing", &format!("{:.2} m", map.step_m));
-            let water = format!("{:.1} m", map.water_level);
-            row(ui, column, "Water level", &water);
-            match &state.path {
-                Some(path) => {
-                    let name = path.file_name().unwrap_or(path.as_os_str());
-                    row(ui, column, "File", &name.to_string_lossy());
-                    if ui.is_item_hovered() {
-                        ui.tooltip_text(path.display().to_string());
-                    }
-                }
-                None => row(ui, column, "File", "Not saved"),
+/// What the map is made of, as plain facts.
+pub fn infos(ui: &Ui, state: &EditorState) {
+    let map = &state.map;
+    let column = value_column(ui, &["Water level"]);
+    let side_km = map.side_m() / 1000.0;
+    row(
+        ui,
+        column,
+        "Map size",
+        &format!("{side_km:.2} x {side_km:.2} km"),
+    );
+    let samples = map.samples();
+    row(ui, column, "Samples", &format!("{samples} x {samples}"));
+    row(ui, column, "Spacing", &format!("{:.2} m", map.step_m));
+    let water = format!("{:.1} m", map.water_level);
+    row(ui, column, "Water level", &water);
+    match &state.path {
+        Some(path) => {
+            let name = path.file_name().unwrap_or(path.as_os_str());
+            row(ui, column, "File", &name.to_string_lossy());
+            if ui.is_item_hovered() {
+                ui.tooltip_text(path.display().to_string());
             }
-        });
-    shell.panels.properties = open;
+        }
+        None => row(ui, column, "File", "Not saved"),
+    }
 }
 
-/// Where the values of a panel start, to the right of its widest names.
+/// Where the values of a panel start, to the right of its widest names, but
+/// never past three fifths of a narrow panel, which would squeeze the controls.
 pub(in crate::editor) fn value_column(ui: &Ui, names: &[&str]) -> f32 {
     let widest = names
         .iter()
         .map(|name| ui.calc_text_size(name)[0])
         .fold(0.0, f32::max);
-    widest + 24.0
+    (widest + 24.0).min(ui.content_region_avail()[0] * 0.6)
 }
 
 /// Starts a line with the name of what follows it.
@@ -234,4 +215,15 @@ pub(in crate::editor) fn tooltip(ui: &Ui, text: &str) {
     if ui.is_item_hovered() {
         ui.tooltip_text(text);
     }
+}
+
+/// A collapsible group. Dear ImGui remembers which groups the user opened, so
+/// `open_first` only decides how the very first frame looks.
+pub(in crate::editor) fn section(ui: &Ui, label: &str, open_first: bool) -> bool {
+    let flags = if open_first {
+        TreeNodeFlags::DEFAULT_OPEN
+    } else {
+        TreeNodeFlags::empty()
+    };
+    ui.collapsing_header(label, flags)
 }
