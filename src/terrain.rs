@@ -1,5 +1,12 @@
 pub mod alpine;
+pub mod brush;
+pub mod file;
+pub mod generator;
 mod heightfield;
+pub mod history;
+pub mod map;
+pub mod pick;
+mod update;
 
 use crate::{
     gpu::{buffer, buffer_with_flags, readback_u32, transition, uav_barrier, upload_to_gpu},
@@ -7,6 +14,7 @@ use crate::{
     scene::TerrainLodView,
 };
 use heightfield::{Heightfield, GRID_CELLS, NODES_PER_ROOT, ROOT_COUNT, ROOT_GRID};
+use map::TerrainMap;
 use std::mem::ManuallyDrop;
 use windows::{
     core::Result,
@@ -228,6 +236,18 @@ impl Terrain {
             generation: 0,
             settled: false,
         })
+    }
+
+    /// Replaces the whole terrain with `map`, which may have another size
+    /// (chantier A). The skeleton does nothing: the startup terrain stays.
+    pub unsafe fn rebuild(
+        &mut self,
+        _device: &ID3D12Device,
+        _list: &ID3D12GraphicsCommandList,
+        _staging: &mut Vec<ID3D12Resource>,
+        _map: &TerrainMap,
+    ) -> Result<()> {
+        Ok(())
     }
 
     pub fn approximate_height(&self, xz: glam::Vec2) -> f32 {

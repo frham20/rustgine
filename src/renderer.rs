@@ -1,6 +1,8 @@
 mod alpine;
 mod cloud_noise;
+mod editor_view;
 mod imgui;
+mod map_sync;
 mod sampled_texture;
 mod scene;
 mod terrain_textures;

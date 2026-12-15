@@ -1,0 +1,86 @@
+//! Whole-map generation: base relief (chantier E1), erosion (E2) and hydrology
+//! (E3). It runs on a worker thread, uses rayon, and gives the same map for the
+//! same parameters.
+// Nothing calls these yet.
+#![allow(dead_code)]
+
+pub mod base;
+pub mod erosion;
+pub mod hydrology;
+
+use super::map::{TerrainMap, DEFAULT_SIDE_M, DEFAULT_STEP_M};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+pub enum Preset {
+    #[default]
+    HighMountains,
+    Hills,
+    Plateau,
+}
+
+#[derive(Clone)]
+pub struct GeneratorParams {
+    pub seed: u32,
+    pub side_m: f32,
+    pub step_m: f32,
+    pub preset: Preset,
+    /// Height between the lowest and highest ground before erosion.
+    pub relief_m: f32,
+    pub water_level: f32,
+    pub erosion: erosion::ErosionParams,
+}
+
+impl Default for GeneratorParams {
+    fn default() -> Self {
+        Self {
+            seed: 1,
+            side_m: DEFAULT_SIDE_M,
+            step_m: DEFAULT_STEP_M,
+            preset: Preset::default(),
+            relief_m: 900.0,
+            water_level: 165.0,
+            erosion: erosion::ErosionParams::default(),
+        }
+    }
+}
+
+/// Shared between the worker thread and the interface.
+#[derive(Default)]
+pub struct Progress {
+    permille: AtomicU32,
+    cancelled: AtomicBool,
+}
+
+impl Progress {
+    pub fn set(&self, fraction: f32) {
+        let permille = (fraction.clamp(0.0, 1.0) * 1000.0) as u32;
+        self.permille.store(permille, Ordering::Relaxed);
+    }
+
+    pub fn fraction(&self) -> f32 {
+        self.permille.load(Ordering::Relaxed) as f32 / 1000.0
+    }
+
+    pub fn cancel(&self) {
+        self.cancelled.store(true, Ordering::Relaxed);
+    }
+
+    /// Long stages check this and return early.
+    pub fn is_cancelled(&self) -> bool {
+        self.cancelled.load(Ordering::Relaxed)
+    }
+}
+
+/// Returns `None` if the generation was cancelled.
+pub fn generate(params: &GeneratorParams, progress: &Progress) -> Option<TerrainMap> {
+    let mut map = TerrainMap::from_fn(params.side_m, params.step_m, params.water_level, |_| 0.0);
+    base::shape(&mut map, params, progress);
+    erosion::erode(&mut map, &params.erosion, params.seed, progress);
+    hydrology::route(&mut map, progress);
+    if progress.is_cancelled() {
+        return None;
+    }
+    progress.set(1.0);
+    Some(map)
+}

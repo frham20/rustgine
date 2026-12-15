@@ -170,6 +170,29 @@ impl SettingsPanel {
         self.max_fps
     }
 
+    /// Builds one frame of an interface that is always shown, such as the
+    /// editor's.
+    pub fn interface_frame(
+        &mut self,
+        input: &PanelInput,
+        display: [f32; 3],
+        seconds: f32,
+        renderer: &Renderer,
+        build: impl FnOnce(&Ui),
+    ) -> PendingFrame<'_> {
+        input.feed(&mut self.context, display[2]);
+        self.set_frame_io(display, seconds);
+        build(self.context.frame());
+        self.context.render(renderer.overlay_consumer())
+    }
+
+    fn set_frame_io(&mut self, [width, height, scale]: [f32; 3], seconds: f32) {
+        let io = self.context.io_mut();
+        io.set_display_size([width / scale, height / scale]);
+        io.set_display_framebuffer_scale([scale; 2]);
+        io.set_delta_time(seconds.max(0.000001));
+    }
+
     pub fn frame(
         &mut self,
         input: &PanelInput,
@@ -179,16 +202,12 @@ impl SettingsPanel {
         camera: &mut Camera,
         renderer: &mut Renderer,
     ) -> Option<PendingFrame<'_>> {
-        let [width, height, scale] = display;
         let open = input.is_open();
-        let had_events = input.feed(&mut self.context, scale);
+        let had_events = input.feed(&mut self.context, display[2]);
         if !open && !had_events {
             return None;
         }
-        let io = self.context.io_mut();
-        io.set_display_size([width / scale, height / scale]);
-        io.set_display_framebuffer_scale([scale; 2]);
-        io.set_delta_time(seconds.max(0.000001));
+        self.set_frame_io(display, seconds);
         let ui = self.context.frame();
         if !open {
             // Consume the input without producing anything to draw.
