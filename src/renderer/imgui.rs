@@ -184,7 +184,7 @@ impl Overlay {
         mesh: &mut Option<ID3D12Resource>,
         staging: &mut Vec<ID3D12Resource>,
         frame: PendingFrame<'_>,
-        hdr: bool,
+        gain: f32,
     ) -> Result<()> {
         let mut feedback = Vec::with_capacity(frame.texture_requests().len());
         for request in frame.texture_requests() {
@@ -193,7 +193,7 @@ impl Overlay {
         let frame = frame
             .reconcile_texture_feedback(feedback)
             .map_err(|error| Error::new(E_FAIL, error.to_string()))?;
-        self.record(device, list, srv, mesh, frame.draw_data(), hdr)
+        self.record(device, list, srv, mesh, frame.draw_data(), gain)
     }
 
     unsafe fn apply(
@@ -326,8 +326,9 @@ impl Overlay {
         srv: &Descriptors,
         mesh: &mut Option<ID3D12Resource>,
         data: &DrawData,
-        hdr: bool,
+        gain: f32,
     ) -> Result<()> {
+        let hdr = gain > 0.0;
         if data.total_idx_count() == 0 || data.total_vtx_count() == 0 {
             return Ok(());
         }
@@ -376,7 +377,7 @@ impl Overlay {
             -2.0 / height,
             -1.0 - x * 2.0 / width,
             1.0 + y * 2.0 / height,
-            f32::from(hdr),
+            gain,
         ];
         list.SetGraphicsRootSignature(&self.root);
         list.SetPipelineState(if hdr { &self.hdr } else { &self.sdr });

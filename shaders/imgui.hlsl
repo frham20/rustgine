@@ -1,7 +1,7 @@
 cbuffer Overlay : register(b0) {
     float2 scale;
     float2 offset;
-    float hdr;
+    float hdr; // Zero for SDR, else the interface white in units of 80 nits.
     uint userTexture;
 };
 
@@ -34,9 +34,9 @@ float4 imgui_ps(Pixel input) : SV_Target {
     if (userTexture != 0) return float4(texel.rgb, input.color.a);
     float4 color = input.color * texel;
     float3 rgb = color.rgb;
-    if (hdr > 0.5) {
-        // Convert Dear ImGui's sRGB style colors to scRGB at 160 nits paper white.
-        rgb = 2.0 * lerp(rgb / 12.92, pow((rgb + 0.055) / 1.055, 2.4), step(0.04045, rgb));
+    if (hdr > 0.0) {
+        // Convert Dear ImGui's sRGB style colors to scRGB at the interface white.
+        rgb = hdr * lerp(rgb / 12.92, pow((rgb + 0.055) / 1.055, 2.4), step(0.04045, rgb));
     }
     return float4(rgb, color.a);
 }

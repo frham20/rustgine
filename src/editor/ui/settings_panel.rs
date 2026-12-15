@@ -2,6 +2,7 @@
 //! to show on F5, now a docked panel of the editor made of collapsible groups.
 
 use super::{
+    hdr_panel,
     panels::{count, format, label, logarithmic, section, slider, toggle, tooltip, value_column},
     view_panel::{MAX_CAMERA_SPEED_KMH, MIN_CAMERA_SPEED_KMH},
     Shell,
@@ -21,6 +22,8 @@ pub struct SettingsState {
     shadow_resize_failed: bool,
     cloud_resize_failed: bool,
     pub max_fps: u32,
+    /// Whether the HDR calibration window is open.
+    calibrating: bool,
 }
 
 impl Default for SettingsState {
@@ -29,6 +32,7 @@ impl Default for SettingsState {
             shadow_resize_failed: false,
             cloud_resize_failed: false,
             max_fps: DEFAULT_FPS_LIMIT,
+            calibrating: false,
         }
     }
 }
@@ -62,6 +66,9 @@ pub fn draw(ui: &Ui, key: &WindowKey, open: &mut bool, shell: &mut Shell, render
                     ui.text_wrapped("Could not allocate the selected shadow map.");
                 }
             }
+            if section(ui, "HDR", false) {
+                hdr_panel::settings(ui, renderer, &mut state.calibrating);
+            }
             if section(ui, "Camera", false) {
                 camera_settings(ui, camera);
             }
@@ -85,6 +92,7 @@ pub fn draw(ui: &Ui, key: &WindowKey, open: &mut bool, shell: &mut Shell, render
                 sun_shaft_settings(ui, renderer.sun_shaft_quality());
             }
         });
+    hdr_panel::calibration(ui, renderer, &mut state.calibrating);
     if shadow_size != renderer.shadow_size() {
         let result = unsafe { renderer.set_shadow_size(shadow_size) };
         state.shadow_resize_failed = result.is_err();

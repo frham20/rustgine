@@ -309,6 +309,7 @@ impl Renderer {
         fps: [u32; 4],
         timer: Option<&SceneTimer>,
     ) -> AppResult<bool> {
+        let (levels, _) = self.hdr_levels();
         let slot = &mut self.slots[i];
         let mut frame = Frame::new(
             self.targets.as_ref().unwrap().size,
@@ -316,7 +317,8 @@ impl Renderer {
             animation,
             exposure,
             self.output.hdr,
-            self.output.peak_nits,
+            levels.scene_white,
+            levels.peak,
         );
         frame.set_terrain(self.scene.terrain.constants());
         frame.fps_hud = fps;

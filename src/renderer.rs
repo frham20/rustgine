@@ -28,7 +28,10 @@ use self::{
 use crate::{
     camera::Camera,
     capture::{Readback, SceneTimer},
-    display::{choose_device, supports_mesh_shaders, supports_tearing, Output},
+    display::{
+        choose_device, supports_mesh_shaders, supports_tearing, windows_white_nits, HdrLevels,
+        HdrSettings, Output, DEFAULT_WHITE_NITS, FALLBACK_WHITE_NITS,
+    },
     gpu::*,
     grass::{Grass, GrassSettings},
     pipeline::Pipelines,
@@ -51,6 +54,13 @@ use windows::{
         },
     },
 };
+
+/// A rectangle of pixels, `[left, top, right, bottom]`, at a luminance.
+#[derive(Clone, Copy)]
+pub struct CalibrationPatch {
+    pub rect: [i32; 4],
+    pub nits: f32,
+}
 
 pub const SHADOW_MAP_SIZES: [(u32, &str); 4] = [
     (512, "512 x 512"),
@@ -125,6 +135,15 @@ pub struct Renderer {
     output: Output,
     requested_output: Output,
     force_sdr: bool,
+    /// What the user set in the HDR calibration.
+    hdr: HdrSettings,
+    /// The white that the HDR output uses until the user sets another.
+    white_default: f32,
+    /// Whether that white is the one that Windows gives to SDR content.
+    follow_windows_white: bool,
+    /// The patches of the calibration, drawn over the interface in nits, for
+    /// the next frame only.
+    calibration: Vec<CalibrationPatch>,
     debug_queue: Option<ID3D12InfoQueue>,
 }
 
@@ -321,6 +340,10 @@ impl Renderer {
             force_sdr,
             requested_output: Output::SDR,
             output: Output::SDR,
+            hdr: HdrSettings::default(),
+            white_default: DEFAULT_WHITE_NITS,
+            follow_windows_white: false,
+            calibration: Vec::new(),
             debug_queue,
         };
         let requested = renderer.display_for(hwnd)?;
@@ -346,6 +369,9 @@ impl Renderer {
         check_display: bool,
     ) -> Result<()> {
         let requested = if check_display {
+            if self.follow_windows_white {
+                self.white_default = windows_white_nits(hwnd).unwrap_or(FALLBACK_WHITE_NITS);
+            }
             self.display_for(hwnd)?
         } else {
             self.requested_output
@@ -461,6 +487,39 @@ impl Renderer {
             println!("Shadow map: {size} x {size}.");
         }
         Ok(())
+    }
+
+    /// The editor uses the white that Windows gives to SDR content, as the
+    /// desktop does, instead of the fixed one of the runtime.
+    pub unsafe fn follow_windows_white(&mut self, hwnd: HWND) {
+        self.follow_windows_white = true;
+        self.white_default = windows_white_nits(hwnd).unwrap_or(FALLBACK_WHITE_NITS);
+    }
+
+    /// How the window is presented now.
+    pub fn output(&self) -> Output {
+        self.output
+    }
+
+    /// What the user set in the HDR calibration.
+    pub fn hdr_settings(&mut self) -> &mut HdrSettings {
+        &mut self.hdr
+    }
+
+    /// The levels in use, and the ones of the display, in that order.
+    pub fn hdr_levels(&self) -> (HdrLevels, HdrLevels) {
+        let display = HdrSettings::default();
+        (
+            self.hdr.levels(self.white_default, self.output.peak_nits),
+            display.levels(self.white_default, self.output.peak_nits),
+        )
+    }
+
+    /// Asks for rectangles of pixels at given nits, drawn over the interface of
+    /// the next frame, which the interface cannot show, since its colours stop at
+    /// the white of the paper.
+    pub fn show_calibration(&mut self, patches: Vec<CalibrationPatch>) {
+        self.calibration = patches;
     }
 
     pub fn overlay_consumer(&self) -> &SynchronousRendererConsumer {

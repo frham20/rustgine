@@ -2,12 +2,13 @@ use crate::gpu::{SCENE_FORMAT, SDR_FORMAT};
 use windows::{
     core::{Error, Interface, Result},
     Win32::{
-        Foundation::{BOOL, E_FAIL, HWND},
+        Devices::Display::*,
+        Foundation::{BOOL, E_FAIL, HWND, WIN32_ERROR},
         Graphics::{
             Direct3D::D3D_FEATURE_LEVEL_11_0,
             Direct3D12::*,
             Dxgi::{Common::*, *},
-            Gdi::{MonitorFromWindow, MONITOR_DEFAULTTONEAREST},
+            Gdi::{GetMonitorInfoW, MonitorFromWindow, MONITORINFOEXW, MONITOR_DEFAULTTONEAREST},
         },
     },
 };
@@ -98,6 +99,115 @@ pub unsafe fn choose_device(factory: &IDXGIFactory4, warp: bool) -> Result<ID3D1
     device_for(&factory.EnumWarpAdapter()?)
 }
 
+/// The white of the interface and of the scene, in nits, before the user sets
+/// another one: the level that the runtime has always used.
+pub const DEFAULT_WHITE_NITS: f32 = 160.0;
+/// The white that Windows gives to SDR content when it cannot be read.
+pub const FALLBACK_WHITE_NITS: f32 = 203.0;
+pub const MIN_WHITE_NITS: f32 = 80.0;
+pub const MAX_WHITE_NITS: f32 = 480.0;
+pub const MIN_PEAK_NITS: f32 = 200.0;
+pub const MAX_PEAK_NITS: f32 = 10_000.0;
+/// What a display reports when it does not say its peak.
+const UNKNOWN_PEAK_NITS: f32 = 600.0;
+
+/// What the user changed in the calibration of the HDR output. `None` keeps the
+/// value of the display, which follows it when the window changes screen.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct HdrSettings {
+    pub interface_white: Option<f32>,
+    pub scene_white: Option<f32>,
+    pub peak: Option<f32>,
+}
+
+/// The levels, in nits, that the HDR output uses.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct HdrLevels {
+    pub interface_white: f32,
+    pub scene_white: f32,
+    pub peak: f32,
+}
+
+impl HdrSettings {
+    /// `white` is the level of the display for both whites, and `peak` the one
+    /// that the display reports.
+    pub fn levels(self, white: f32, peak: f32) -> HdrLevels {
+        HdrLevels {
+            interface_white: self.interface_white.unwrap_or(white),
+            scene_white: self.scene_white.unwrap_or(white),
+            peak: self.peak.unwrap_or(peak),
+        }
+    }
+}
+
+impl HdrLevels {
+    /// What scales the interface colours in the scRGB of the swap chain, which
+    /// counts 80 nits as 1.
+    pub fn interface_gain(self) -> f32 {
+        self.interface_white / 80.0
+    }
+}
+
+/// The white that Windows gives to SDR content on the screen of `hwnd`, the
+/// "SDR content brightness" of its HDR settings, in nits.
+pub unsafe fn windows_white_nits(hwnd: HWND) -> Option<f32> {
+    let mut info = MONITORINFOEXW::default();
+    info.monitorInfo.cbSize = size_of::<MONITORINFOEXW>() as u32;
+    let monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+    if !GetMonitorInfoW(monitor, std::ptr::from_mut(&mut info).cast()).as_bool() {
+        return None;
+    }
+    let (mut paths, mut modes) = (0u32, 0u32);
+    if GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &mut paths, &mut modes) != WIN32_ERROR(0)
+    {
+        return None;
+    }
+    let mut path_list = vec![DISPLAYCONFIG_PATH_INFO::default(); paths as usize];
+    let mut mode_list = vec![DISPLAYCONFIG_MODE_INFO::default(); modes as usize];
+    if QueryDisplayConfig(
+        QDC_ONLY_ACTIVE_PATHS,
+        &mut paths,
+        path_list.as_mut_ptr(),
+        &mut modes,
+        mode_list.as_mut_ptr(),
+        None,
+    ) != WIN32_ERROR(0)
+    {
+        return None;
+    }
+    for path in &path_list[..paths as usize] {
+        let mut source = DISPLAYCONFIG_SOURCE_DEVICE_NAME {
+            header: DISPLAYCONFIG_DEVICE_INFO_HEADER {
+                r#type: DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME,
+                size: size_of::<DISPLAYCONFIG_SOURCE_DEVICE_NAME>() as u32,
+                adapterId: path.sourceInfo.adapterId,
+                id: path.sourceInfo.id,
+            },
+            ..Default::default()
+        };
+        if DisplayConfigGetDeviceInfo(&mut source.header) != 0
+            || source.viewGdiDeviceName != info.szDevice
+        {
+            continue;
+        }
+        let mut white = DISPLAYCONFIG_SDR_WHITE_LEVEL {
+            header: DISPLAYCONFIG_DEVICE_INFO_HEADER {
+                r#type: DISPLAYCONFIG_DEVICE_INFO_GET_SDR_WHITE_LEVEL,
+                size: size_of::<DISPLAYCONFIG_SDR_WHITE_LEVEL>() as u32,
+                adapterId: path.targetInfo.adapterId,
+                id: path.targetInfo.id,
+            },
+            ..Default::default()
+        };
+        if DisplayConfigGetDeviceInfo(&mut white.header) != 0 || white.SDRWhiteLevel == 0 {
+            return None;
+        }
+        // 1000 stands for 80 nits.
+        return Some(white.SDRWhiteLevel as f32 * 80.0 / 1000.0);
+    }
+    None
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Output {
     pub hdr: bool,
@@ -139,7 +249,7 @@ impl Output {
                         let peak = if desc.MaxLuminance.is_finite() && desc.MaxLuminance >= 200.0 {
                             desc.MaxLuminance
                         } else {
-                            600.0
+                            UNKNOWN_PEAK_NITS
                         };
                         return Self {
                             hdr: true,

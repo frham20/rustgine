@@ -166,7 +166,15 @@ fn contents(ui: &Ui, key: &WindowKey, state: &mut EditorState, shell: &mut Shell
     }
 
     // The same matrix as the one the renderer draws this frame with.
-    let frame = Frame::new(scene_size, &shell.camera, shell.animation, 0.0, false, 80.0);
+    let frame = Frame::new(
+        scene_size,
+        &shell.camera,
+        shell.animation,
+        0.0,
+        false,
+        80.0,
+        80.0,
+    );
     let view_projection = Mat4::from_cols_array(&frame.view_projection);
     let ray = (hovered && !input.flying).then(|| {
         let ndc = (mouse - position) / size * Vec2::new(2.0, -2.0) + Vec2::new(-1.0, 1.0);

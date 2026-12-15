@@ -49,6 +49,9 @@ pub unsafe fn run(
     // In the editor the interface receives every input message.
     window.set_interface_open(hwnd, true);
     window.hold_close();
+    // On an HDR screen the interface takes the white that Windows gives to SDR
+    // content, like the desktop.
+    renderer.follow_windows_white(hwnd);
     let mut state = EditorState::new();
     renderer.load_map(&state.map)?;
     let mut animation = Animation::new(0.0);

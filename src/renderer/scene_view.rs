@@ -18,7 +18,10 @@ use dear_imgui_rs::{render::PendingFrame, TextureId};
 use std::path::Path;
 use windows::{
     core::{Interface, Result},
-    Win32::Graphics::{Direct3D12::*, Dxgi::*},
+    Win32::{
+        Foundation::RECT,
+        Graphics::{Direct3D12::*, Dxgi::*},
+    },
 };
 
 // Display-referred sRGB.
@@ -119,8 +122,14 @@ impl Renderer {
         let target = self.rtv.cpu(i);
         list.OMSetRenderTargets(1, Some(&target), false, None);
         // scRGB is linear, with the same white level as the interface shader.
+        let (levels, _) = self.hdr_levels();
+        let gain = if self.output.hdr {
+            levels.interface_gain()
+        } else {
+            0.0
+        };
         let gray = if self.output.hdr {
-            2.0 * ((BACKGROUND + 0.055) / 1.055).powf(2.4)
+            gain * ((BACKGROUND + 0.055) / 1.055).powf(2.4)
         } else {
             BACKGROUND
         };
@@ -134,8 +143,25 @@ impl Renderer {
             &mut slot.overlay_mesh,
             &mut slot.overlay_staging,
             interface,
-            self.output.hdr,
+            gain,
         )?;
+        // The calibration patches go over the interface, at their own nits.
+        for patch in std::mem::take(&mut self.calibration) {
+            if self.output.hdr {
+                let level = patch.nits / 80.0;
+                let [left, top, right, bottom] = patch.rect;
+                list.ClearRenderTargetView(
+                    target,
+                    &[level, level, level, 1.0],
+                    Some(&[RECT {
+                        left,
+                        top,
+                        right,
+                        bottom,
+                    }]),
+                );
+            }
+        }
         let readback = if capture.is_some() {
             transition(
                 list,
