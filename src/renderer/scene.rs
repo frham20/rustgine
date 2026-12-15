@@ -56,6 +56,8 @@ pub(super) struct RenderScene {
 }
 
 impl RenderScene {
+    // Construction passes the renderer's device objects straight through.
+    #[allow(clippy::too_many_arguments)]
     pub(super) unsafe fn new(
         device: &ID3D12Device,
         list: &ID3D12GraphicsCommandList,
