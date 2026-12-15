@@ -108,6 +108,17 @@ impl EditorState {
         self.tree_change = Some(self.tree_change.map_or(area, |old| old.union(area)));
     }
 
+    /// Whether a tool that edits the terrain is selected.
+    pub fn tool_active(&self) -> bool {
+        self.brush.enabled || self.trees.is_active()
+    }
+
+    /// Leaves the tool in use, so that no tool is selected.
+    pub fn deselect_tool(&mut self) {
+        self.brush.enabled = false;
+        self.trees.settings.mode = tools::tree_tool::Mode::Off;
+    }
+
     /// Asks for the whole map to be shown again, for example after New or Open.
     pub fn mark_replaced(&mut self) {
         // The panel shows the vista of the map that is open.

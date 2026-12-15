@@ -9,7 +9,7 @@ use super::{
 };
 use crate::editor::EditorState;
 use crate::terrain::map::{DirtyRect, TerrainMap};
-use dear_imgui_rs::{Key, Ui};
+use dear_imgui_rs::{Key, PopupQueryFlags, Ui};
 use glam::Vec2;
 
 /// The longest time that one frame applies, so that a stall does not leave a
@@ -30,6 +30,9 @@ pub fn update(ui: &Ui, state: &mut EditorState) {
     let Some(view) = state.view else {
         return;
     };
+    if !state.tool_active() {
+        return;
+    }
     let Some(hit) = view
         .ray
         .and_then(|(origin, direction)| pick(&state.map, origin, direction))
@@ -80,6 +83,20 @@ pub fn edit_menu(ui: &Ui, state: &mut EditorState) {
 
 fn shortcuts(ui: &Ui, state: &mut EditorState) {
     let io = ui.io();
+    // Escape puts the tool down, unless it already means something else: closing
+    // a dialog, ending the edit of a field, or a stroke that is still going.
+    if ui.is_key_pressed_with_repeat(Key::Escape, false)
+        && state.tool_active()
+        && !io.want_text_input()
+        && !state.history.is_editing()
+        && !state.view.is_some_and(|view| view.pressed)
+        && !ui.is_popup_open_with_flags(
+            "",
+            PopupQueryFlags::ANY_POPUP_ID | PopupQueryFlags::ANY_POPUP_LEVEL,
+        )
+    {
+        state.deselect_tool();
+    }
     if io.want_text_input() || !io.key_ctrl() || state.history.is_editing() {
         return;
     }

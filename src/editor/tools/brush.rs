@@ -40,6 +40,9 @@ impl BrushTool {
 
 #[derive(Clone, Copy)]
 pub struct Brush {
+    /// Whether the sculpting tool is the one in use. The editor starts with no
+    /// tool, so that a click in the view changes nothing.
+    pub enabled: bool,
     pub tool: BrushTool,
     pub radius_m: f32,
     /// Metres per second at the centre for Raise, Lower and Noise; blend rate per
@@ -56,6 +59,7 @@ pub struct Brush {
 impl Default for Brush {
     fn default() -> Self {
         Self {
+            enabled: false,
             tool: BrushTool::default(),
             radius_m: 100.0,
             strength: 20.0,

@@ -145,7 +145,7 @@ fn contents(ui: &Ui, key: &WindowKey, state: &mut EditorState, shell: &mut Shell
     if shell.view_input.flying {
         fly(ui, shell);
     }
-    if hovered && !shell.view_input.flying {
+    if hovered && !shell.view_input.flying && state.tool_active() {
         resize_brush(ui, state);
     }
     let input = &mut shell.view_input;

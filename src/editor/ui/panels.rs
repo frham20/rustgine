@@ -47,7 +47,7 @@ pub fn tools(ui: &Ui, state: &mut EditorState) {
     let sculpt = TOOLS.map(|(tool, name, help)| ToolButton {
         name,
         help,
-        active: brush.tool == tool && !trees.mode.is_tree(),
+        active: brush.enabled && brush.tool == tool && !trees.mode.is_tree(),
         icon: Some(Icon::from(tool)),
     });
     let planting = tree_tool::TOOLS.map(|(mode, icon, name, help)| ToolButton {
@@ -58,12 +58,22 @@ pub fn tools(ui: &Ui, state: &mut EditorState) {
     });
     let buttons: Vec<_> = sculpt.into_iter().chain(planting).collect();
     if let Some(picked) = tool_buttons(ui, &buttons) {
+        // Clicking the tool in use puts it down.
+        let chosen = buttons[picked].active;
         match picked.checked_sub(TOOLS.len()) {
             None => {
                 brush.tool = TOOLS[picked].0;
+                brush.enabled = !chosen;
                 trees.mode = Mode::Off;
             }
-            Some(tree) => trees.mode = tree_tool::TOOLS[tree].0,
+            Some(tree) => {
+                brush.enabled = false;
+                trees.mode = if chosen {
+                    Mode::Off
+                } else {
+                    tree_tool::TOOLS[tree].0
+                };
+            }
         }
     }
     ui.spacing();
@@ -72,6 +82,8 @@ pub fn tools(ui: &Ui, state: &mut EditorState) {
         tree_tool::settings(ui, state);
         return;
     }
+    // Without a tool the settings of the brush stay, out of reach.
+    let _unused = ui.begin_disabled_with_cond(!state.brush.enabled);
     let brush = &mut state.brush;
     label(ui, column, "Radius");
     logarithmic(

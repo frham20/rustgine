@@ -182,6 +182,7 @@ impl Measure {
             Kind::Fly => {}
         }
         if matches!(kind, Kind::StrokeSmall | Kind::StrokeLarge) {
+            state.brush.enabled = true;
             state.brush.tool = BrushTool::Raise;
             state.brush.radius_m = if kind == Kind::StrokeSmall {
                 100.0
