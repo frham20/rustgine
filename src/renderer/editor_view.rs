@@ -1,7 +1,11 @@
 //! Frames of the editor: the scene, rendered off screen at the size of the view
 //! panel, and the interface around it.
 
-use super::{imgui::user_texture_id, RenderMode, Renderer, SAMPLE_STATE, VIEW_RTV};
+use super::{
+    imgui::user_texture_id,
+    layout::{SAMPLE_STATE, VIEW_RTV},
+    RenderMode, Renderer,
+};
 use crate::{
     camera::Camera,
     capture::Readback,

@@ -1,0 +1,30 @@
+//! Where each target lives in the descriptor heaps of the renderer, and the
+//! register tables of the shaders follow the same order.
+
+use crate::gpu::GBUFFER_FORMATS;
+use windows::Win32::Graphics::Direct3D12::*;
+
+pub(super) const BUFFER_COUNT: usize = 2;
+pub(super) const COLOR_RTV: usize = BUFFER_COUNT;
+pub(super) const GBUFFER_RTV: usize = COLOR_RTV + 1;
+pub(super) const CLOUD_RTV: usize = GBUFFER_RTV + GBUFFER_FORMATS.len();
+pub(super) const CLOUD_SHADOW_RTV: usize = CLOUD_RTV + 1;
+pub(super) const VIEW_RTV: usize = CLOUD_SHADOW_RTV + 1;
+pub(super) const CLOUD_SHADOW_SIZE: u32 = 256;
+pub(super) const DEPTH_DSV: usize = 0;
+pub(super) const SHADOW_DSV: usize = 1;
+pub(super) const COLOR_SRV: usize = 0;
+pub(super) const SHADOW_SRV: usize = 1;
+pub(super) const GBUFFER_SRV: usize = SHADOW_SRV + 1;
+pub(super) const DEPTH_SRV: usize = GBUFFER_SRV + GBUFFER_FORMATS.len();
+pub(super) const TERRAIN_TEXTURES_SRV: usize = DEPTH_SRV + 1;
+// The three-entry terrain table spans a register that its shaders do not use.
+pub(super) const UNUSED_SRV: usize = TERRAIN_TEXTURES_SRV + 1;
+pub(super) const CLOUD_NOISE_SRV: usize = UNUSED_SRV + 1;
+pub(super) const CLOUD_SRV: usize = CLOUD_NOISE_SRV + 1;
+pub(super) const CLOUD_SHADOW_SRV: usize = CLOUD_SRV + 1;
+pub(super) const DETAIL_SLOPES_SRV: usize = CLOUD_SHADOW_SRV + 1;
+pub(super) const LANDFORMS_SRV: usize = DETAIL_SLOPES_SRV + 1;
+pub(super) const IMGUI_SRV: usize = LANDFORMS_SRV + 1;
+
+pub(super) const SAMPLE_STATE: D3D12_RESOURCE_STATES = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;

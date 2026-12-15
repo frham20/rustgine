@@ -1,0 +1,211 @@
+//! The render targets of the scene and the views onto them.
+
+use super::{
+    layout::{
+        BUFFER_COUNT, CLOUD_RTV, CLOUD_SRV, COLOR_RTV, COLOR_SRV, DEPTH_DSV, DEPTH_SRV,
+        GBUFFER_RTV, GBUFFER_SRV, SAMPLE_STATE, SHADOW_DSV, SHADOW_SRV,
+    },
+    WIREFRAME_BACKGROUND,
+};
+use crate::gpu::*;
+use windows::{
+    core::Result,
+    Win32::Graphics::{
+        Direct3D12::*,
+        Dxgi::{Common::*, *},
+    },
+};
+
+pub(super) struct Targets {
+    /// Size of the scene, which in the editor is smaller than the window.
+    pub(super) size: [u32; 2],
+    pub(super) clouds: ID3D12Resource,
+    pub(super) back: Vec<ID3D12Resource>,
+    pub(super) color: ID3D12Resource,
+    pub(super) gbuffer: Vec<ID3D12Resource>,
+    pub(super) depth: ID3D12Resource,
+}
+
+pub(super) unsafe fn create_cloud_target(
+    device: &ID3D12Device,
+    rtv: &Descriptors,
+    srv: &Descriptors,
+    [width, height]: [u32; 2],
+    divisor: u32,
+) -> Result<ID3D12Resource> {
+    let clouds = resource(
+        device,
+        D3D12_HEAP_TYPE_DEFAULT,
+        &texture(
+            width.div_ceil(divisor),
+            height.div_ceil(divisor),
+            SCENE_FORMAT,
+            D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET,
+        ),
+        SAMPLE_STATE,
+        None,
+    )?;
+    device.CreateRenderTargetView(&clouds, None, rtv.cpu(CLOUD_RTV));
+    device.CreateShaderResourceView(&clouds, None, srv.cpu(CLOUD_SRV));
+    Ok(clouds)
+}
+
+impl Targets {
+    pub(super) unsafe fn new(
+        device: &ID3D12Device,
+        swap: &IDXGISwapChain3,
+        rtv: &Descriptors,
+        dsv: &Descriptors,
+        srv: &Descriptors,
+        [width, height]: [u32; 2],
+        cloud_divisor: u32,
+    ) -> Result<Self> {
+        let mut back = Vec::with_capacity(BUFFER_COUNT);
+        for i in 0..BUFFER_COUNT {
+            let buffer: ID3D12Resource = swap.GetBuffer(i as u32)?;
+            device.CreateRenderTargetView(&buffer, None, rtv.cpu(i));
+            back.push(buffer);
+        }
+        let clear = D3D12_CLEAR_VALUE {
+            Format: SCENE_FORMAT,
+            Anonymous: D3D12_CLEAR_VALUE_0 {
+                Color: WIREFRAME_BACKGROUND,
+            },
+        };
+        let color = resource(
+            device,
+            D3D12_HEAP_TYPE_DEFAULT,
+            &texture(
+                width,
+                height,
+                SCENE_FORMAT,
+                D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET,
+            ),
+            SAMPLE_STATE,
+            Some(&clear),
+        )?;
+        device.CreateRenderTargetView(&color, None, rtv.cpu(COLOR_RTV));
+        device.CreateShaderResourceView(&color, None, srv.cpu(COLOR_SRV));
+        let clouds = create_cloud_target(device, rtv, srv, [width, height], cloud_divisor)?;
+        let mut gbuffer = Vec::with_capacity(GBUFFER_FORMATS.len());
+        for (i, format) in GBUFFER_FORMATS.into_iter().enumerate() {
+            let attachment = resource(
+                device,
+                D3D12_HEAP_TYPE_DEFAULT,
+                &texture(
+                    width,
+                    height,
+                    format,
+                    D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET,
+                ),
+                SAMPLE_STATE,
+                Some(&D3D12_CLEAR_VALUE {
+                    Format: format,
+                    Anonymous: D3D12_CLEAR_VALUE_0 { Color: [0.0; 4] },
+                }),
+            )?;
+            device.CreateRenderTargetView(&attachment, None, rtv.cpu(GBUFFER_RTV + i));
+            device.CreateShaderResourceView(&attachment, None, srv.cpu(GBUFFER_SRV + i));
+            gbuffer.push(attachment);
+        }
+        let depth = resource(
+            device,
+            D3D12_HEAP_TYPE_DEFAULT,
+            &texture(
+                width,
+                height,
+                DXGI_FORMAT_R32_TYPELESS,
+                D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL,
+            ),
+            D3D12_RESOURCE_STATE_DEPTH_WRITE,
+            Some(&depth_clear(CAMERA_DEPTH_CLEAR)),
+        )?;
+        create_depth_views(device, &depth, dsv.cpu(DEPTH_DSV), srv.cpu(DEPTH_SRV));
+        Ok(Self {
+            size: [width, height],
+            clouds,
+            back,
+            color,
+            gbuffer,
+            depth,
+        })
+    }
+}
+
+pub(super) unsafe fn create_shadow(
+    device: &ID3D12Device,
+    dsv: &Descriptors,
+    srv: &Descriptors,
+    size: u32,
+    layers: usize,
+) -> Result<ID3D12Resource> {
+    let mut desc = texture(
+        size,
+        size,
+        DXGI_FORMAT_R32_TYPELESS,
+        D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL,
+    );
+    desc.DepthOrArraySize = layers as u16;
+    let shadow = resource(
+        device,
+        D3D12_HEAP_TYPE_DEFAULT,
+        &desc,
+        SAMPLE_STATE,
+        Some(&depth_clear(SHADOW_DEPTH_CLEAR)),
+    )?;
+    for layer in 0..layers {
+        let view = D3D12_DEPTH_STENCIL_VIEW_DESC {
+            Format: DEPTH_FORMAT,
+            ViewDimension: D3D12_DSV_DIMENSION_TEXTURE2DARRAY,
+            Anonymous: D3D12_DEPTH_STENCIL_VIEW_DESC_0 {
+                Texture2DArray: D3D12_TEX2D_ARRAY_DSV {
+                    FirstArraySlice: layer as u32,
+                    ArraySize: 1,
+                    MipSlice: 0,
+                },
+            },
+            ..Default::default()
+        };
+        device.CreateDepthStencilView(&shadow, Some(&view), dsv.cpu(SHADOW_DSV + layer));
+    }
+    let view = D3D12_SHADER_RESOURCE_VIEW_DESC {
+        Format: DXGI_FORMAT_R32_FLOAT,
+        ViewDimension: D3D12_SRV_DIMENSION_TEXTURE2DARRAY,
+        Shader4ComponentMapping: D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING,
+        Anonymous: D3D12_SHADER_RESOURCE_VIEW_DESC_0 {
+            Texture2DArray: D3D12_TEX2D_ARRAY_SRV {
+                ArraySize: layers as u32,
+                MipLevels: 1,
+                ..Default::default()
+            },
+        },
+    };
+    device.CreateShaderResourceView(&shadow, Some(&view), srv.cpu(SHADOW_SRV));
+    Ok(shadow)
+}
+
+pub(super) unsafe fn create_depth_views(
+    device: &ID3D12Device,
+    resource: &ID3D12Resource,
+    dsv: D3D12_CPU_DESCRIPTOR_HANDLE,
+    srv: D3D12_CPU_DESCRIPTOR_HANDLE,
+) {
+    let depth = D3D12_DEPTH_STENCIL_VIEW_DESC {
+        Format: DEPTH_FORMAT,
+        ViewDimension: D3D12_DSV_DIMENSION_TEXTURE2D,
+        ..Default::default()
+    };
+    device.CreateDepthStencilView(resource, Some(&depth), dsv);
+    let view = D3D12_SHADER_RESOURCE_VIEW_DESC {
+        Format: DXGI_FORMAT_R32_FLOAT,
+        ViewDimension: D3D12_SRV_DIMENSION_TEXTURE2D,
+        Shader4ComponentMapping: D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING,
+        Anonymous: D3D12_SHADER_RESOURCE_VIEW_DESC_0 {
+            Texture2D: D3D12_TEX2D_SRV {
+                MipLevels: 1,
+                ..Default::default()
+            },
+        },
+    };
+    device.CreateShaderResourceView(resource, Some(&view), srv);
+}

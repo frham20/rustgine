@@ -2,23 +2,34 @@ mod alpine;
 mod cloud_noise;
 mod editor_view;
 mod imgui;
+mod layout;
 mod map_sync;
+mod passes;
 mod sampled_texture;
 mod scene;
+mod targets;
 mod terrain_textures;
 
 pub use self::editor_view::{view_texture, SceneView};
-use self::{editor_view::ViewTarget, imgui::Overlay, map_sync::MapSync, scene::RenderScene};
+use self::{
+    editor_view::ViewTarget,
+    imgui::Overlay,
+    layout::{
+        BUFFER_COUNT, CLOUD_NOISE_SRV, CLOUD_SHADOW_RTV, CLOUD_SHADOW_SIZE, CLOUD_SHADOW_SRV,
+        DETAIL_SLOPES_SRV, IMGUI_SRV, LANDFORMS_SRV, SAMPLE_STATE, SHADOW_DSV,
+        TERRAIN_TEXTURES_SRV, UNUSED_SRV, VIEW_RTV,
+    },
+    map_sync::MapSync,
+    scene::RenderScene,
+    targets::{create_cloud_target, create_shadow, Targets},
+};
 use crate::{
     camera::Camera,
-    capture::{GpuMark, Readback, SceneTimer},
+    capture::{Readback, SceneTimer},
     display::{choose_device, supports_mesh_shaders, supports_tearing, Output},
     gpu::*,
     grass::{Grass, GrassSettings},
-    pipeline::{
-        Pipelines, SurfacePass, CASCADE_ROOT, CLOUD_SHADOW_ROOT, LANDFORMS_ROOT,
-        TERRAIN_TEXTURES_ROOT,
-    },
+    pipeline::Pipelines,
     scene::{Animation, CloudQuality, Frame, SceneOptions, SunShaftQuality, SHADOW_CASCADES},
     terrain::LodFeedback,
     AppResult,
@@ -31,37 +42,14 @@ use std::{mem::size_of, path::Path, slice};
 use windows::{
     core::{Error, Interface, Result},
     Win32::{
-        Foundation::{E_FAIL, HWND, RECT},
+        Foundation::{E_FAIL, HWND},
         Graphics::{
-            Direct3D::D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST,
             Direct3D12::*,
             Dxgi::{Common::*, *},
         },
     },
 };
 
-const BUFFER_COUNT: usize = 2;
-const COLOR_RTV: usize = BUFFER_COUNT;
-const GBUFFER_RTV: usize = COLOR_RTV + 1;
-const CLOUD_RTV: usize = GBUFFER_RTV + GBUFFER_FORMATS.len();
-const CLOUD_SHADOW_RTV: usize = CLOUD_RTV + 1;
-const VIEW_RTV: usize = CLOUD_SHADOW_RTV + 1;
-const CLOUD_SHADOW_SIZE: u32 = 256;
-const DEPTH_DSV: usize = 0;
-const SHADOW_DSV: usize = 1;
-const COLOR_SRV: usize = 0;
-const SHADOW_SRV: usize = 1;
-const GBUFFER_SRV: usize = SHADOW_SRV + 1;
-const DEPTH_SRV: usize = GBUFFER_SRV + GBUFFER_FORMATS.len();
-const TERRAIN_TEXTURES_SRV: usize = DEPTH_SRV + 1;
-// The three-entry terrain table spans a register that its shaders do not use.
-const UNUSED_SRV: usize = TERRAIN_TEXTURES_SRV + 1;
-const CLOUD_NOISE_SRV: usize = UNUSED_SRV + 1;
-const CLOUD_SRV: usize = CLOUD_NOISE_SRV + 1;
-const CLOUD_SHADOW_SRV: usize = CLOUD_SRV + 1;
-const DETAIL_SLOPES_SRV: usize = CLOUD_SHADOW_SRV + 1;
-const LANDFORMS_SRV: usize = DETAIL_SLOPES_SRV + 1;
-const IMGUI_SRV: usize = LANDFORMS_SRV + 1;
 pub const SHADOW_MAP_SIZES: [(u32, &str); 4] = [
     (512, "512 x 512"),
     (1024, "1024 x 1024"),
@@ -88,7 +76,6 @@ impl RenderMode {
         }
     }
 }
-const SAMPLE_STATE: D3D12_RESOURCE_STATES = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
 
 struct FrameSlot {
     allocator: ID3D12CommandAllocator,
@@ -102,200 +89,6 @@ struct FrameSlot {
 pub struct Hud<'a> {
     pub fps: [u32; 4],
     pub settings: Option<PendingFrame<'a>>,
-}
-
-struct Targets {
-    /// Size of the scene, which in the editor is smaller than the window.
-    size: [u32; 2],
-    clouds: ID3D12Resource,
-    back: Vec<ID3D12Resource>,
-    color: ID3D12Resource,
-    gbuffer: Vec<ID3D12Resource>,
-    depth: ID3D12Resource,
-}
-
-unsafe fn create_cloud_target(
-    device: &ID3D12Device,
-    rtv: &Descriptors,
-    srv: &Descriptors,
-    [width, height]: [u32; 2],
-    divisor: u32,
-) -> Result<ID3D12Resource> {
-    let clouds = resource(
-        device,
-        D3D12_HEAP_TYPE_DEFAULT,
-        &texture(
-            width.div_ceil(divisor),
-            height.div_ceil(divisor),
-            SCENE_FORMAT,
-            D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET,
-        ),
-        SAMPLE_STATE,
-        None,
-    )?;
-    device.CreateRenderTargetView(&clouds, None, rtv.cpu(CLOUD_RTV));
-    device.CreateShaderResourceView(&clouds, None, srv.cpu(CLOUD_SRV));
-    Ok(clouds)
-}
-
-impl Targets {
-    unsafe fn new(
-        device: &ID3D12Device,
-        swap: &IDXGISwapChain3,
-        rtv: &Descriptors,
-        dsv: &Descriptors,
-        srv: &Descriptors,
-        [width, height]: [u32; 2],
-        cloud_divisor: u32,
-    ) -> Result<Self> {
-        let mut back = Vec::with_capacity(BUFFER_COUNT);
-        for i in 0..BUFFER_COUNT {
-            let buffer: ID3D12Resource = swap.GetBuffer(i as u32)?;
-            device.CreateRenderTargetView(&buffer, None, rtv.cpu(i));
-            back.push(buffer);
-        }
-        let clear = D3D12_CLEAR_VALUE {
-            Format: SCENE_FORMAT,
-            Anonymous: D3D12_CLEAR_VALUE_0 {
-                Color: WIREFRAME_BACKGROUND,
-            },
-        };
-        let color = resource(
-            device,
-            D3D12_HEAP_TYPE_DEFAULT,
-            &texture(
-                width,
-                height,
-                SCENE_FORMAT,
-                D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET,
-            ),
-            SAMPLE_STATE,
-            Some(&clear),
-        )?;
-        device.CreateRenderTargetView(&color, None, rtv.cpu(COLOR_RTV));
-        device.CreateShaderResourceView(&color, None, srv.cpu(COLOR_SRV));
-        let clouds = create_cloud_target(device, rtv, srv, [width, height], cloud_divisor)?;
-        let mut gbuffer = Vec::with_capacity(GBUFFER_FORMATS.len());
-        for (i, format) in GBUFFER_FORMATS.into_iter().enumerate() {
-            let attachment = resource(
-                device,
-                D3D12_HEAP_TYPE_DEFAULT,
-                &texture(
-                    width,
-                    height,
-                    format,
-                    D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET,
-                ),
-                SAMPLE_STATE,
-                Some(&D3D12_CLEAR_VALUE {
-                    Format: format,
-                    Anonymous: D3D12_CLEAR_VALUE_0 { Color: [0.0; 4] },
-                }),
-            )?;
-            device.CreateRenderTargetView(&attachment, None, rtv.cpu(GBUFFER_RTV + i));
-            device.CreateShaderResourceView(&attachment, None, srv.cpu(GBUFFER_SRV + i));
-            gbuffer.push(attachment);
-        }
-        let depth = resource(
-            device,
-            D3D12_HEAP_TYPE_DEFAULT,
-            &texture(
-                width,
-                height,
-                DXGI_FORMAT_R32_TYPELESS,
-                D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL,
-            ),
-            D3D12_RESOURCE_STATE_DEPTH_WRITE,
-            Some(&depth_clear(CAMERA_DEPTH_CLEAR)),
-        )?;
-        create_depth_views(device, &depth, dsv.cpu(DEPTH_DSV), srv.cpu(DEPTH_SRV));
-        Ok(Self {
-            size: [width, height],
-            clouds,
-            back,
-            color,
-            gbuffer,
-            depth,
-        })
-    }
-}
-
-unsafe fn create_shadow(
-    device: &ID3D12Device,
-    dsv: &Descriptors,
-    srv: &Descriptors,
-    size: u32,
-    layers: usize,
-) -> Result<ID3D12Resource> {
-    let mut desc = texture(
-        size,
-        size,
-        DXGI_FORMAT_R32_TYPELESS,
-        D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL,
-    );
-    desc.DepthOrArraySize = layers as u16;
-    let shadow = resource(
-        device,
-        D3D12_HEAP_TYPE_DEFAULT,
-        &desc,
-        SAMPLE_STATE,
-        Some(&depth_clear(SHADOW_DEPTH_CLEAR)),
-    )?;
-    for layer in 0..layers {
-        let view = D3D12_DEPTH_STENCIL_VIEW_DESC {
-            Format: DEPTH_FORMAT,
-            ViewDimension: D3D12_DSV_DIMENSION_TEXTURE2DARRAY,
-            Anonymous: D3D12_DEPTH_STENCIL_VIEW_DESC_0 {
-                Texture2DArray: D3D12_TEX2D_ARRAY_DSV {
-                    FirstArraySlice: layer as u32,
-                    ArraySize: 1,
-                    MipSlice: 0,
-                },
-            },
-            ..Default::default()
-        };
-        device.CreateDepthStencilView(&shadow, Some(&view), dsv.cpu(SHADOW_DSV + layer));
-    }
-    let view = D3D12_SHADER_RESOURCE_VIEW_DESC {
-        Format: DXGI_FORMAT_R32_FLOAT,
-        ViewDimension: D3D12_SRV_DIMENSION_TEXTURE2DARRAY,
-        Shader4ComponentMapping: D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING,
-        Anonymous: D3D12_SHADER_RESOURCE_VIEW_DESC_0 {
-            Texture2DArray: D3D12_TEX2D_ARRAY_SRV {
-                ArraySize: layers as u32,
-                MipLevels: 1,
-                ..Default::default()
-            },
-        },
-    };
-    device.CreateShaderResourceView(&shadow, Some(&view), srv.cpu(SHADOW_SRV));
-    Ok(shadow)
-}
-
-unsafe fn create_depth_views(
-    device: &ID3D12Device,
-    resource: &ID3D12Resource,
-    dsv: D3D12_CPU_DESCRIPTOR_HANDLE,
-    srv: D3D12_CPU_DESCRIPTOR_HANDLE,
-) {
-    let depth = D3D12_DEPTH_STENCIL_VIEW_DESC {
-        Format: DEPTH_FORMAT,
-        ViewDimension: D3D12_DSV_DIMENSION_TEXTURE2D,
-        ..Default::default()
-    };
-    device.CreateDepthStencilView(resource, Some(&depth), dsv);
-    let view = D3D12_SHADER_RESOURCE_VIEW_DESC {
-        Format: DXGI_FORMAT_R32_FLOAT,
-        ViewDimension: D3D12_SRV_DIMENSION_TEXTURE2D,
-        Shader4ComponentMapping: D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING,
-        Anonymous: D3D12_SHADER_RESOURCE_VIEW_DESC_0 {
-            Texture2D: D3D12_TEX2D_SRV {
-                MipLevels: 1,
-                ..Default::default()
-            },
-        },
-    };
-    device.CreateShaderResourceView(resource, Some(&view), srv);
 }
 
 pub struct Renderer {
@@ -607,207 +400,6 @@ impl Renderer {
         Ok(())
     }
 
-    unsafe fn viewport(&self, width: u32, height: u32) {
-        self.list.RSSetViewports(&[D3D12_VIEWPORT {
-            Width: width as f32,
-            Height: height as f32,
-            MaxDepth: 1.0,
-            ..Default::default()
-        }]);
-        self.list.RSSetScissorRects(&[RECT {
-            left: 0,
-            top: 0,
-            right: width as i32,
-            bottom: height as i32,
-        }]);
-    }
-
-    unsafe fn shadow_pass(&self) {
-        let list = &self.list;
-        transition(
-            list,
-            &self.shadow,
-            SAMPLE_STATE,
-            D3D12_RESOURCE_STATE_DEPTH_WRITE,
-        );
-        self.viewport(self.shadow_size, self.shadow_size);
-        let layers = SHADOW_CASCADES;
-        for cascade in 0..layers {
-            let depth = self.dsv.cpu(SHADOW_DSV + cascade);
-            list.OMSetRenderTargets(0, None, false, Some(&depth));
-            list.ClearDepthStencilView(depth, D3D12_CLEAR_FLAG_DEPTH, SHADOW_DEPTH_CLEAR, 0, &[]);
-            list.SetGraphicsRoot32BitConstant(CASCADE_ROOT, cascade as u32, 0);
-            self.scene.draw_shadow(list, cascade);
-        }
-        transition(
-            list,
-            &self.shadow,
-            D3D12_RESOURCE_STATE_DEPTH_WRITE,
-            SAMPLE_STATE,
-        );
-    }
-
-    unsafe fn cloud_pass(&self, targets: &Targets) {
-        let list = &self.list;
-        transition(
-            list,
-            &targets.clouds,
-            SAMPLE_STATE,
-            D3D12_RESOURCE_STATE_RENDER_TARGET,
-        );
-        list.OMSetRenderTargets(1, Some(&self.rtv.cpu(CLOUD_RTV)), false, None);
-        let divisor = self.cloud_quality.resolution_divisor;
-        let [width, height] = targets.size;
-        self.viewport(width.div_ceil(divisor), height.div_ceil(divisor));
-        list.SetGraphicsRootDescriptorTable(TERRAIN_TEXTURES_ROOT, self.srv.gpu(CLOUD_NOISE_SRV));
-        list.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-        list.SetPipelineState(&self.pipes.clouds);
-        list.DrawInstanced(3, 1, 0, 0);
-        transition(
-            list,
-            &targets.clouds,
-            D3D12_RESOURCE_STATE_RENDER_TARGET,
-            SAMPLE_STATE,
-        );
-        self.viewport(width, height);
-    }
-
-    unsafe fn cloud_shadow_pass(&self, alpine: &alpine::AlpineScene) {
-        let list = &self.list;
-        transition(
-            list,
-            &self.cloud_shadow,
-            SAMPLE_STATE,
-            D3D12_RESOURCE_STATE_RENDER_TARGET,
-        );
-        self.viewport(CLOUD_SHADOW_SIZE, CLOUD_SHADOW_SIZE);
-        list.OMSetRenderTargets(1, Some(&self.rtv.cpu(CLOUD_SHADOW_RTV)), false, None);
-        list.SetGraphicsRootDescriptorTable(TERRAIN_TEXTURES_ROOT, self.srv.gpu(CLOUD_NOISE_SRV));
-        list.SetPipelineState(alpine.cloud_shadow());
-        list.SetGraphicsRoot32BitConstant(1, CLOUD_SHADOW_SIZE, 0);
-        list.DrawInstanced(3, 1, 0, 0);
-        transition(
-            list,
-            &self.cloud_shadow,
-            D3D12_RESOURCE_STATE_RENDER_TARGET,
-            SAMPLE_STATE,
-        );
-    }
-
-    unsafe fn lighting_pass(&self, targets: &Targets) {
-        let list = &self.list;
-        list.OMSetRenderTargets(1, Some(&self.rtv.cpu(COLOR_RTV)), false, None);
-        for attachment in &targets.gbuffer {
-            transition(
-                list,
-                attachment,
-                D3D12_RESOURCE_STATE_RENDER_TARGET,
-                SAMPLE_STATE,
-            );
-        }
-        transition(
-            list,
-            &targets.depth,
-            D3D12_RESOURCE_STATE_DEPTH_WRITE,
-            SAMPLE_STATE,
-        );
-        list.SetGraphicsRootDescriptorTable(3, self.srv.gpu(SHADOW_SRV));
-        list.SetGraphicsRootDescriptorTable(7, self.srv.gpu(GBUFFER_SRV));
-        list.SetGraphicsRootDescriptorTable(2, self.srv.gpu(CLOUD_SRV));
-        list.SetPipelineState(&self.pipes.lighting);
-        list.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-        list.DrawInstanced(3, 1, 0, 0);
-        transition(
-            list,
-            &targets.depth,
-            SAMPLE_STATE,
-            D3D12_RESOURCE_STATE_DEPTH_WRITE,
-        );
-    }
-
-    unsafe fn scene_pass(
-        &self,
-        targets: &Targets,
-        frame_index: usize,
-        mode: RenderMode,
-        timer: Option<&SceneTimer>,
-    ) {
-        let list = &self.list;
-        transition(
-            list,
-            &targets.color,
-            SAMPLE_STATE,
-            D3D12_RESOURCE_STATE_RENDER_TARGET,
-        );
-        self.viewport(targets.size[0], targets.size[1]);
-        let color = self.rtv.cpu(COLOR_RTV);
-        let depth = self.dsv.cpu(DEPTH_DSV);
-        list.ClearDepthStencilView(depth, D3D12_CLEAR_FLAG_DEPTH, CAMERA_DEPTH_CLEAR, 0, &[]);
-        let base_pass = if mode == RenderMode::WireframeOnly {
-            list.ClearRenderTargetView(color, &WIREFRAME_BACKGROUND, None);
-            // Write solid depth so hidden edges stay out of the wireframe.
-            list.OMSetRenderTargets(0, None, false, Some(&depth));
-            SurfacePass::Depth
-        } else {
-            for attachment in &targets.gbuffer {
-                transition(
-                    list,
-                    attachment,
-                    SAMPLE_STATE,
-                    D3D12_RESOURCE_STATE_RENDER_TARGET,
-                );
-            }
-            // The clear value marks uncovered pixels as sky. Lighting reads albedo only on geometry.
-            list.ClearRenderTargetView(self.rtv.cpu(GBUFFER_RTV + 1), &[0.0; 4], None);
-            list.OMSetRenderTargets(
-                GBUFFER_FORMATS.len() as u32,
-                Some(&self.rtv.cpu(GBUFFER_RTV)),
-                true,
-                Some(&depth),
-            );
-            list.SetGraphicsRootDescriptorTable(
-                TERRAIN_TEXTURES_ROOT,
-                self.srv.gpu(TERRAIN_TEXTURES_SRV),
-            );
-            SurfacePass::Geometry
-        };
-        self.scene.draw_surfaces(list, base_pass);
-        if let Some(timer) = timer {
-            timer.mark(list, GpuMark::SurfacesReady);
-        }
-        if let Some(grass) = &self.scene.grass {
-            grass.draw(list, frame_index, base_pass);
-        }
-        if let Some(timer) = timer {
-            timer.mark(list, GpuMark::GeometryReady);
-        }
-        if mode != RenderMode::WireframeOnly {
-            self.cloud_pass(targets);
-        }
-        if let Some(timer) = timer {
-            timer.mark(list, GpuMark::CloudsReady);
-        }
-        if mode != RenderMode::WireframeOnly {
-            self.lighting_pass(targets);
-        }
-        if mode != RenderMode::Normal {
-            list.OMSetRenderTargets(1, Some(&color), false, Some(&depth));
-            self.scene.draw_surfaces(list, SurfacePass::Wireframe);
-            if let Some(grass) = &self.scene.grass {
-                grass.draw(list, frame_index, SurfacePass::Wireframe);
-            }
-        }
-        transition(
-            list,
-            &targets.color,
-            D3D12_RESOURCE_STATE_RENDER_TARGET,
-            SAMPLE_STATE,
-        );
-        if let Some(timer) = timer {
-            timer.mark(list, GpuMark::SceneReady);
-        }
-    }
-
     pub fn adjust_grass_distance(&mut self, increase: bool) {
         if let Some(grass) = &mut self.scene.grass {
             grass.adjust_distance(increase);
@@ -1013,125 +605,6 @@ impl Renderer {
         }
         self.check_debug()?;
         Ok(())
-    }
-
-    /// Records the scene into the scene targets, for `record_output` to tone
-    /// map, on the open command list of frame slot `i`. Returns whether the
-    /// terrain mesh is still changing.
-    #[allow(clippy::too_many_arguments)]
-    unsafe fn record_scene(
-        &mut self,
-        i: usize,
-        camera: &Camera,
-        animation: Animation,
-        exposure: f32,
-        mode: RenderMode,
-        fps: [u32; 4],
-        timer: Option<&SceneTimer>,
-    ) -> AppResult<bool> {
-        let slot = &mut self.slots[i];
-        let mut frame = Frame::new(
-            self.targets.as_ref().unwrap().size,
-            camera,
-            animation,
-            exposure,
-            self.output.hdr,
-            self.output.peak_nits,
-        );
-        frame.set_terrain(self.scene.terrain.constants());
-        frame.fps_hud = fps;
-        frame.cloud_quality = self.cloud_quality;
-        frame.sun_shaft_quality = self.sun_shaft_quality;
-        frame.configure_alpine(camera, self.shadow_size);
-        if let Some(grass) = &self.scene.grass {
-            frame.grass[1..].copy_from_slice(&grass.settings.color_scale());
-        }
-        upload(&slot.constants, slice::from_ref(&frame))?;
-        let list = &self.list;
-        if let Some(timer) = timer {
-            timer.mark(list, GpuMark::Start);
-        }
-        let terrain_changed = self.scene.terrain.prepare(
-            list,
-            slot.constants.GetGPUVirtualAddress(),
-            frame.terrain_lod_view(),
-            &mut slot.lod_feedback,
-        )?;
-        if let Some(timer) = timer {
-            timer.mark(list, GpuMark::LodReady);
-        }
-        let alpine = &mut self.scene.alpine;
-        let forest_draws_changed =
-            alpine.prepare_forest_draws(list, slot.constants.GetGPUVirtualAddress(), &frame);
-        if let Some(timer) = timer {
-            timer.mark(list, GpuMark::ForestReady);
-        }
-        // Tree selection and terrain LOD both affect shadow casters.
-        if forest_draws_changed || terrain_changed {
-            self.alpine_shadows_valid = false;
-        }
-        if terrain_changed {
-            alpine.anchor_trees(
-                list,
-                slot.constants.GetGPUVirtualAddress(),
-                &self.scene.terrain,
-            );
-        }
-        if let Some(timer) = timer {
-            timer.mark(list, GpuMark::TerrainReady);
-        }
-        if let Some(grass) = &mut self.scene.grass {
-            grass.prepare(
-                &self.device,
-                list,
-                i,
-                slot.constants.GetGPUVirtualAddress(),
-                &self.scene.terrain,
-            )?;
-        }
-        if let Some(timer) = timer {
-            timer.mark(list, GpuMark::GrassReady);
-        }
-        list.SetGraphicsRootSignature(&self.pipes.root);
-        list.SetDescriptorHeaps(&[Some(self.srv.heap.clone())]);
-        list.SetGraphicsRootConstantBufferView(0, slot.constants.GetGPUVirtualAddress());
-        list.SetGraphicsRoot32BitConstant(CASCADE_ROOT, 0, 0);
-        list.SetGraphicsRootDescriptorTable(
-            crate::pipeline::DETAIL_SLOPES_ROOT,
-            self.srv.gpu(DETAIL_SLOPES_SRV),
-        );
-        list.SetGraphicsRootDescriptorTable(LANDFORMS_ROOT, self.srv.gpu(LANDFORMS_SRV));
-        list.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-        let targets = self.targets.as_ref().unwrap();
-        if mode != RenderMode::WireframeOnly && frame.sun[1] > 0.0 {
-            if !self.alpine_shadows_valid {
-                self.shadow_pass();
-                self.alpine_shadows_valid = true;
-            }
-            if self.cloud_quality.shadow_steps > 0 && frame.sun[1] > 0.025 {
-                self.cloud_shadow_pass(&self.scene.alpine);
-            }
-        }
-        list.SetGraphicsRootDescriptorTable(CLOUD_SHADOW_ROOT, self.srv.gpu(CLOUD_SHADOW_SRV));
-        if let Some(timer) = timer {
-            timer.mark(list, GpuMark::ShadowsReady);
-        }
-        self.scene_pass(targets, i, mode, timer);
-        Ok(terrain_changed)
-    }
-
-    /// Tone maps the recorded scene into a target of its size, in the format of
-    /// the swap chain.
-    unsafe fn record_output(&self, target: D3D12_CPU_DESCRIPTOR_HANDLE) {
-        let list = &self.list;
-        list.OMSetRenderTargets(1, Some(&target), false, None);
-        list.SetPipelineState(if self.output.hdr {
-            &self.pipes.hdr
-        } else {
-            &self.pipes.sdr
-        });
-        list.SetGraphicsRootDescriptorTable(2, self.srv.gpu(COLOR_SRV));
-        list.DrawInstanced(3, 1, 0, 0);
     }
 
     unsafe fn check_debug(&self) -> Result<()> {
