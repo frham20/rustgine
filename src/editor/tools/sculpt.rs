@@ -1,13 +1,14 @@
 //! Applies the active brush to the map under the mouse, and undo and redo
 //! (chantier C).
 
-use super::{tree_tool, EditorState, ViewState};
-use crate::terrain::{
+use super::{
     brush::{self, BrushTool},
     history::History,
-    map::{DirtyRect, TerrainMap},
     pick::pick,
+    tree_tool,
 };
+use crate::editor::{EditorState, ViewState};
+use crate::terrain::map::{DirtyRect, TerrainMap};
 use dear_imgui_rs::{Key, Ui};
 use glam::{Vec2, Vec3, Vec4};
 use std::f32::consts::TAU;

@@ -1,16 +1,19 @@
 //! The window layout: menu bar, dock space, panels and status bar.
 
-use super::{
-    file_menu, generator_panel, panels, sculpt, theme,
-    view_panel::{self, ViewInput},
-    EditorState,
-};
+pub mod file_menu;
+pub mod generator_panel;
+pub mod panels;
+pub mod theme;
+pub mod view_panel;
+
+use super::{tools::sculpt, EditorState};
 use crate::{camera::Camera, scene::Animation};
 use dear_imgui_rs::{
     Condition, DockLayout, DockLayoutApply, DockSplit, Key, MouseCursor, StyleColor, StyleVar, Ui,
     WindowFlags, WindowKey,
 };
 use glam::Vec2;
+use view_panel::ViewInput;
 
 /// Which parts of the window are shown, as chosen in the View menu.
 pub struct Panels {

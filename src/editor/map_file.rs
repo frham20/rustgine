@@ -10,7 +10,7 @@
 //!   as world X, world Z and radius, all `f32`. Files without it have none;
 //! - a `u64` checksum (FNV-1a over the 32-bit words) of everything before it.
 
-use super::{
+use crate::terrain::{
     generator::hydrology::RiverParams,
     map::{grid_for, TerrainMap, CELL_BLOCK, MAX_SIDE_M, MAX_STEP_M, MIN_SIDE_M, MIN_STEP_M},
     trees::{

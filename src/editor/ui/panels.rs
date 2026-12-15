@@ -1,12 +1,16 @@
 //! The Tools and Properties panels.
 
 use super::{
-    tree_tool::{self, Mode},
-    ui::Shell,
     view_panel::{MAX_CAMERA_SPEED_KMH, MIN_CAMERA_SPEED_KMH},
+    Shell,
+};
+use crate::editor::{
+    tools::{
+        brush::BrushTool,
+        tree_tool::{self, Mode},
+    },
     EditorState,
 };
-use crate::terrain::brush::BrushTool;
 use dear_imgui_rs::{NumericFormat, SliderFlags, StyleColor, StyleVar, Ui, WindowFlags, WindowKey};
 
 const TOOLS: [(BrushTool, &str, &str); 5] = [
@@ -102,7 +106,7 @@ pub fn tools(ui: &Ui, key: &WindowKey, state: &mut EditorState, shell: &mut Shel
 }
 
 /// A full-width button that stands out while its tool is the active one.
-pub(super) fn tool_button(ui: &Ui, name: &str, help: &str, active: bool) -> bool {
+pub(in crate::editor) fn tool_button(ui: &Ui, name: &str, help: &str, active: bool) -> bool {
     let highlight =
         |slot| active.then(|| ui.push_style_color(slot, ui.style_color(StyleColor::ButtonActive)));
     // Locals are dropped in reverse order, as the style stack needs.
@@ -183,7 +187,7 @@ pub fn properties(ui: &Ui, key: &WindowKey, state: &EditorState, shell: &mut She
 }
 
 /// Where the values of a panel start, to the right of its widest names.
-pub(super) fn value_column(ui: &Ui, names: &[&str]) -> f32 {
+pub(in crate::editor) fn value_column(ui: &Ui, names: &[&str]) -> f32 {
     let widest = names
         .iter()
         .map(|name| ui.calc_text_size(name)[0])
@@ -192,7 +196,7 @@ pub(super) fn value_column(ui: &Ui, names: &[&str]) -> f32 {
 }
 
 /// Starts a line with the name of what follows it.
-pub(super) fn label(ui: &Ui, column: f32, name: &str) {
+pub(in crate::editor) fn label(ui: &Ui, column: f32, name: &str) {
     ui.align_text_to_frame_padding();
     ui.text_disabled(name);
     ui.same_line_with_pos(column);
@@ -205,13 +209,20 @@ fn row(ui: &Ui, column: f32, name: &str, value: &str) {
 }
 
 // Every format here is a literal or a plain clock reading.
-pub(super) fn format<'a, T: dear_imgui_rs::internal::DataTypeKind>(
+pub(in crate::editor) fn format<'a, T: dear_imgui_rs::internal::DataTypeKind>(
     text: impl Into<std::borrow::Cow<'a, str>>,
 ) -> NumericFormat<'a, T> {
     NumericFormat::new(text).expect("valid slider format")
 }
 
-pub(super) fn logarithmic(ui: &Ui, id: &str, min: f32, max: f32, unit: &str, value: &mut f32) {
+pub(in crate::editor) fn logarithmic(
+    ui: &Ui,
+    id: &str,
+    min: f32,
+    max: f32,
+    unit: &str,
+    value: &mut f32,
+) {
     ui.set_next_item_width(-1.0);
     ui.slider_config(id, min, max)
         .flags(SliderFlags::ALWAYS_CLAMP | SliderFlags::LOGARITHMIC)

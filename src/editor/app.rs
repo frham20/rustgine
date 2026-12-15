@@ -1,9 +1,8 @@
 //! The editor's message and frame loop.
 
 use super::{
-    file_menu, theme,
-    ui::{self, Shell},
-    view_panel, EditorState, MapChange,
+    ui::{self, file_menu, theme, view_panel, Shell},
+    EditorState, MapChange,
 };
 use crate::{
     camera::Camera, fps::pace_frame, renderer::Renderer, scene::Animation, settings::SettingsPanel,

@@ -1,7 +1,7 @@
 //! Undo and redo. An edit keeps the old and new heights of the tiles that it
 //! changed; a replaced map is kept whole.
 
-use super::{
+use crate::terrain::{
     map::{DirtyRect, TerrainMap},
     trees::{Area, TreeLayer},
 };

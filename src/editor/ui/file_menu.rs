@@ -4,14 +4,10 @@
 //! interface is being built: the menu and the shortcuts record a request, and
 //! `perform` carries it out after the frame.
 
-use super::EditorState;
-use crate::terrain::{
-    file,
-    history::History,
-    map::{
-        grid_for, TerrainMap, DEFAULT_SIDE_M, DEFAULT_STEP_M, MAX_SIDE_M, MAX_STEP_M, MIN_SIDE_M,
-        MIN_STEP_M,
-    },
+use crate::editor::{map_file as file, tools::history::History, EditorState};
+use crate::terrain::map::{
+    grid_for, TerrainMap, DEFAULT_SIDE_M, DEFAULT_STEP_M, MAX_SIDE_M, MAX_STEP_M, MIN_SIDE_M,
+    MIN_STEP_M,
 };
 use dear_imgui_rs::{Key, KeyChord, KeyMods, NumericFormat, SliderFlags, Ui, WindowFlags};
 use std::{

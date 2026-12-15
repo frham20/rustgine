@@ -2,7 +2,8 @@
 //! in Unreal Editor. The right button flies the camera; the left one belongs to
 //! the tools.
 
-use super::{ui::Shell, EditorState, ViewState};
+use super::Shell;
+use crate::editor::{EditorState, ViewState};
 use crate::{
     camera::view_ray,
     renderer::{view_texture, SceneView},

@@ -1,27 +1,21 @@
 //! The terrain editor, which is the default mode.
 
 mod app;
-mod file_menu;
-mod generator_panel;
+mod map_file;
 mod measure;
-mod panels;
-mod sculpt;
-mod theme;
-mod tree_tool;
+mod tools;
 mod ui;
-mod view_panel;
 
 pub use app::run;
 
 use crate::terrain::{
-    brush::Brush,
     generator::GeneratorParams,
-    history::History,
     map::{DirtyRect, TerrainMap},
     trees::Area,
 };
 use glam::{Mat4, Vec3};
 use std::path::PathBuf;
+use tools::{brush::Brush, history::History, tree_tool::TreeTool};
 
 /// What the renderer has to refresh after the current frame.
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -63,7 +57,7 @@ pub struct EditorState {
     /// `None` while the view panel is hidden.
     pub view: Option<ViewState>,
     /// The settings of the tree brush and eraser.
-    pub trees: tree_tool::TreeTool,
+    pub trees: TreeTool,
     /// Taken by the frame loop after each frame.
     pub change: MapChange,
     /// Where the trees placed by hand changed, taken after each frame like
@@ -72,9 +66,9 @@ pub struct EditorState {
     /// The map has changed since it was last loaded or saved.
     pub unsaved: bool,
     /// The state of the File menu.
-    files: file_menu::FileMenu,
+    files: ui::file_menu::FileMenu,
     /// The state of the generation panel.
-    generation: generator_panel::Generation,
+    generation: ui::generator_panel::Generation,
 }
 
 impl EditorState {

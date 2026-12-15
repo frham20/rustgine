@@ -1,7 +1,7 @@
 //! Sculpting tools. Every tool weighs its effect by the distance to the brush
 //! centre.
 
-use super::map::{DirtyRect, TerrainMap};
+use crate::terrain::map::{DirtyRect, TerrainMap};
 use glam::{UVec2, Vec2};
 use rayon::prelude::*;
 

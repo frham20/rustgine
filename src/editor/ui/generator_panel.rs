@@ -1,9 +1,7 @@
 //! The generation panel: parameters, progress and cancellation (chantier F).
 
-use super::{
-    panels::{label, value_column},
-    EditorState,
-};
+use super::panels::{label, value_column};
+use crate::editor::EditorState;
 use crate::terrain::{
     generator::{erosion::ErosionParams, generate, hydrology::RiverParams, Preset, Progress},
     map::{grid_for, TerrainMap, MAX_SIDE_M, MAX_STEP_M, MIN_SIDE_M, MIN_STEP_M},

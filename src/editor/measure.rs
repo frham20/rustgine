@@ -3,14 +3,15 @@
 //! variables: `RG_SIDE_KM`, `RG_STEP_M`, `RG_SCENARIOS` (`all`, `stroke`, `still` or
 //! `none` for a capture), `RG_POSE=low`, `RG_FILE` and `RG_MEASURE_MAX`.
 
-use super::{ui::Shell, EditorState};
+use super::{
+    map_file as file,
+    tools::brush::{self, BrushTool},
+    ui::Shell,
+    EditorState,
+};
 use crate::{
     renderer::Renderer,
-    terrain::{
-        brush::{self, BrushTool},
-        file,
-        generator::{generate, GeneratorParams, Progress},
-    },
+    terrain::generator::{generate, GeneratorParams, Progress},
     AppResult,
 };
 use glam::{Vec2, Vec3};

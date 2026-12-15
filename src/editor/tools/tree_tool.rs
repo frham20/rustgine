@@ -3,9 +3,10 @@
 //! adds nothing more, and never closer than the minimum spacing. The eraser
 //! deletes the placed trees under the disc and hides the automatic forest there.
 
-use super::{
-    panels::{format, label, logarithmic, tool_button, value_column},
-    sculpt, EditorState, ViewState,
+use super::sculpt;
+use crate::editor::{
+    ui::panels::{format, label, logarithmic, tool_button, value_column},
+    EditorState, ViewState,
 };
 use crate::terrain::trees::{
     Area, PlacedTree, TreeLayer, MAX_ERASED, MAX_HEIGHT_M, MAX_PLACED, MIN_HEIGHT_M,

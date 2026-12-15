@@ -2,7 +2,7 @@
 //! and meets the same bilinear surface as `TerrainMap::height_at`, so nothing can
 //! slip between two steps and nothing has to be rebuilt after an edit.
 
-use super::map::TerrainMap;
+use crate::terrain::map::TerrainMap;
 use glam::Vec3;
 
 /// Longest distance searched, in metres. It only bounds vertical rays.
