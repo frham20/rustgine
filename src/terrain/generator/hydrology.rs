@@ -24,7 +24,7 @@ pub(super) const NEIGHBOURS: [(isize, isize); 8] = [
 
 /// How water leaves every sample. The edges of the map are the outlets, and a
 /// hollow overflows at its lowest rim, so every path ends on an edge.
-pub(super) struct Drainage {
+pub(in crate::terrain) struct Drainage {
     /// All samples, each one after the sample that it drains into.
     pub order: Vec<u32>,
     /// The neighbour that each sample drains into; itself for an outlet.
@@ -49,7 +49,7 @@ impl Drainage {
 
 /// Priority flood from the edges, then steepest descent to a flooded neighbour.
 /// The result does not depend on the number of threads.
-pub(super) fn drainage(heights: &[f32], samples: u32) -> Drainage {
+pub(in crate::terrain) fn drainage(heights: &[f32], samples: u32) -> Drainage {
     let n = samples as usize;
     let count = heights.len();
     assert_eq!(count, n * n);
@@ -184,7 +184,7 @@ fn unit_hash(value: u32) -> f32 {
 }
 
 /// The settings of the rivers.
-#[derive(Clone)]
+#[derive(Clone, Copy, PartialEq, Debug)]
 pub struct RiverParams {
     /// Scale of the beds and of the valley floors, up to 3. 0 carves nothing.
     pub size: f32,
@@ -199,6 +199,25 @@ impl Default for RiverParams {
             size: 1.0,
             source_km2: 0.1,
         }
+    }
+}
+
+impl RiverParams {
+    /// The catchment at which a stream begins, in square metres.
+    pub(in crate::terrain) fn source_m2(&self) -> f32 {
+        self.source_km2.max(0.01) * 1e6
+    }
+
+    /// The width and depth of the channel of a river with `catchment` square
+    /// metres of runoff. Wider and deeper than real streams of that catchment,
+    /// which would not show on a grid of several metres.
+    pub(in crate::terrain) fn channel(&self, catchment: f32) -> (f32, f32) {
+        let size = self.size.min(3.0);
+        let km2 = catchment / 1e6;
+        // Streams begin as shallow grooves.
+        let ramp = 0.35 + 0.65 * smoothstep(1.0, 4.0, catchment / self.source_m2());
+        let width = size * (6.0 + 10.0 * km2.sqrt());
+        (width, size * ramp * (1.2 + 2.2 * km2.powf(0.35)))
     }
 }
 
@@ -262,6 +281,7 @@ pub fn route(map: &mut TerrainMap, rivers: &RiverParams, lake_depth_m: f32, prog
     let mut area = flow.accumulate();
     area.par_iter_mut().for_each(|a| *a *= cell * cell);
     map.flow = Some(area);
+    map.rivers = *rivers;
     map.sediment = Some(sediment);
 }
 
@@ -358,7 +378,7 @@ fn trace(
 ) -> Vec<Reach> {
     const NONE: usize = usize::MAX;
     let area = flow.accumulate();
-    let source = params.source_km2.max(0.01) * 1e6;
+    let source = params.source_m2();
     let size = params.size.min(3.0);
     let catchment = |i: usize| area[i] * cell * cell;
     let is_river = |i: usize| catchment(i) >= source && lakes[i] == DRY && z[i] >= water - 2.0;
@@ -438,12 +458,8 @@ fn trace(
         flat[k] = 1.0 - smoothstep(0.01, 0.12, slope[k]);
 
         let km2 = catchment(i) / 1e6;
-        // Streams begin as shallow grooves.
-        let ramp = 0.35 + 0.65 * smoothstep(1.0, 4.0, catchment(i) / source);
-        // Wider and deeper than real streams of that catchment, which would
-        // not show on a grid of several metres.
-        depth[k] = size * ramp * (1.2 + 2.2 * km2.powf(0.35));
-        let width = size * (6.0 + 10.0 * km2.sqrt());
+        let (width, channel_depth) = params.channel(catchment(i));
+        depth[k] = channel_depth;
         half_width[k] = (0.5 * width).max(0.75 * cell);
         floor[k] = (0.5 * width + size * flat[k] * 45.0 * km2.powf(0.4)).max(half_width[k] + cell);
 

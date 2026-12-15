@@ -54,9 +54,9 @@ bool growBlade(Patch patch, uint bladeIndex, out Blade blade) {
     float coverage = meadowCoverage(terrainMaterials(blade.root, groundNormal, 0));
     if (coverage > 0) {
         // Grass roots stay fixed to the local basin, independently of camera LOD.
-        float2 mask = landforms.SampleLevel(landformSampler, float3(root * mapExtent.x + 0.5, 0), 0).rg;
-        float2 deposit = alpineDeposits(blade.root, groundNormal, mask, 0);
-        coverage *= (1 - deposit.x) * (1 - deposit.y);
+        float4 mask = landforms.SampleLevel(landformSampler, float3(root * mapExtent.x + 0.5, 0), 0);
+        float2 deposit = alpineDeposits(blade.root, groundNormal, mask.rg, 0);
+        coverage *= (1 - deposit.x) * (1 - deposit.y) * (1 - smoothstep(0.1, 0.5, mask.a));
     }
     if (coverage < 1.0 && random01(seed + 7) >= coverage) {
         blade = (Blade)0;

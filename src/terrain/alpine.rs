@@ -4,6 +4,7 @@
 use super::{
     heightfield::{fractal, noise},
     map::{DirtyRect, TerrainMap, DEFAULT_SIDE_M},
+    water::Water,
 };
 use glam::{UVec2, Vec2};
 use rayon::prelude::*;
@@ -291,8 +292,8 @@ pub fn outer_span(side_m: f32) -> f32 {
 
 /// The CPU side of the two landform maps, kept so that an edit only computes the
 /// texels that it can change. Texel centers cover the basin and the outer ranges
-/// independently. Channels record shelter, uphill scree sources and the density
-/// used to scatter trees.
+/// independently. Channels record shelter, uphill scree sources, the density
+/// used to scatter trees and the share of water and its banks.
 pub struct Landforms {
     /// Texels per side of both maps.
     pub side: u32,
@@ -406,6 +407,7 @@ impl Grid {
         heights: &[f32],
         around: &Surroundings,
         clearing: Option<Vec2>,
+        water: Option<&Water>,
         texels: DirtyRect,
     ) -> Vec<u8> {
         let (side, step, near, far) = (self.side, self.step, self.near, self.far);
@@ -450,7 +452,10 @@ impl Grid {
                 } else {
                     0.0
                 };
-                [shelter, source, canopy, 0.0].map(|v| (255.0 * v).round() as u8)
+                let wet = water.map_or(0.0, |water| {
+                    water.cover_at(around.map, self.world(x, z), step)
+                });
+                [shelter, source, canopy * (1.0 - wet), wet].map(|v| (255.0 * v).round() as u8)
             })
             .collect()
     }
@@ -462,6 +467,7 @@ impl Landforms {
         map: &TerrainMap,
         around: &Surroundings,
         clearing: Option<Vec2>,
+        water: Option<&Water>,
     ) -> (Self, [Vec<u8>; 2]) {
         let side = ((map.side_m() / INNER_TEXEL_M) as u32)
             .next_power_of_two()
@@ -470,7 +476,7 @@ impl Landforms {
         let layers = [0, 1].map(|layer| {
             let grid = Grid::new(map, side, layer);
             grid.sample(&mut heights[layer], map, around, grid.all());
-            grid.analyse(&heights[layer], around, clearing, grid.all())
+            grid.analyse(&heights[layer], around, clearing, water, grid.all())
         });
         (Self { side, heights }, layers)
     }
@@ -483,6 +489,7 @@ impl Landforms {
         map: &TerrainMap,
         around: &Surroundings,
         clearing: Option<Vec2>,
+        water: Option<&Water>,
         rects: &[DirtyRect],
         edge: bool,
     ) -> Vec<LandformPatch> {
@@ -503,7 +510,7 @@ impl Landforms {
             }
             patches.extend(changed.into_iter().map(|texels| {
                 let texels = grid.analysis_of(texels);
-                let rgba = grid.analyse(heights, around, clearing, texels);
+                let rgba = grid.analyse(heights, around, clearing, water, texels);
                 LandformPatch {
                     layer,
                     texels,

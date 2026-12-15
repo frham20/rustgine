@@ -54,7 +54,7 @@ AlpineSurface alpineSurface(float3 p, float3 n, float3 groundColor, float ground
     float4 massField = geologyNoise(x * 0.0043, z * 0.0043, dx, dy);
     float mass = massField.w;
     float cliff = max(rock * 0.8, smoothstep(0.51, 0.79, slope + 0.27 * timberline + 0.07 * (mass - 0.5)));
-    float3 land = alpineLandforms(p.xz, dx.xz, dy.xz);
+    float4 land = alpineLandforms(p.xz, dx.xz, dy.xz);
     float2 deposit = alpineDeposits(p, n, land.rg, max(length(dx.xz),length(dy.xz)));
 
     // Tilted bedding is visible at valley scale. A second, oblique family of
@@ -100,6 +100,12 @@ AlpineSurface alpineSurface(float3 p, float3 n, float3 groundColor, float ground
     gradient -= n * dot(n,gradient);
     gradient /= max(1.0, length(gradient) / 1.35);
     s.normal = normalize(n - gradient);
+    // Shingle along rivers and lakes, broken up at its edges and dark when wet.
+    float patches = filteredMottling(p.xz * 0.09, footprint * 0.09);
+    float shingle = smoothstep(0.04, 0.50, land.a * (0.45 + 1.1 * patches))
+                  * (1 - smoothstep(0.55, 0.85, slope)) * (1 - deposit.y);
+    s.color = lerp(s.color, gravel * (1.0 - 0.4 * smoothstep(0.55, 1.0, land.a)), shingle);
+    s.roughness = lerp(s.roughness, 0.85, shingle);
     // Replace the mottled gaps between subpixel crowns with mean stand cover.
     float3 eye = viewportScale < 1 ? mirrorPoint(camera.xyz) : camera.xyz;
     float crownPixels = 6.5 * terrainParams.z * viewportScale / max(1, distance(eye,p));

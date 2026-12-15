@@ -21,12 +21,13 @@ float filteredMottling(float2 p, float cells) { return lerp(0.5, mottling(p), no
 Texture2DArray<float4> landforms : register(t16);
 SamplerState landformSampler : register(s3);
 
-float3 alpineLandforms(float2 p, float2 dx, float2 dy) {
+// Shelter, scree sources, forest canopy, then water and its banks.
+float4 alpineLandforms(float2 p, float2 dx, float2 dy) {
     float blend = smoothstep(mapExtent.z, mapExtent.w, max(abs(p.x), abs(p.y)));
-    float3 inner = 0, outer = 0;
+    float4 inner = 0, outer = 0;
     float near = mapExtent.x, far = mapExtent.y;
-    if (blend < 1) inner = landforms.SampleGrad(landformSampler, float3(p * near + 0.5, 0), dx * near, dy * near).rgb;
-    if (blend > 0) outer = landforms.SampleGrad(landformSampler, float3(p * far + 0.5, 1), dx * far, dy * far).rgb;
+    if (blend < 1) inner = landforms.SampleGrad(landformSampler, float3(p * near + 0.5, 0), dx * near, dy * near);
+    if (blend > 0) outer = landforms.SampleGrad(landformSampler, float3(p * far + 0.5, 1), dx * far, dy * far);
     return lerp(inner, outer, blend);
 }
 

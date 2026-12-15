@@ -2,11 +2,14 @@
 //!
 //! - magic `RGTERRAN`, then `u32` version, `u32` cells, `f32` spacing, `f32`
 //!   water level and `u32` optional layers (bit 0 flow, bit 1 sediment);
+//! - with bit 2, the river size and stream source in km² as two `f32`, which
+//!   go with flow. Files without it use the default settings;
 //! - `(cells + 1)²` heights as `f32`, then each optional layer of the same size;
 //! - a `u64` checksum (FNV-1a over the 32-bit words) of everything before it.
 
-use super::map::{
-    grid_for, TerrainMap, CELL_BLOCK, MAX_SIDE_M, MAX_STEP_M, MIN_SIDE_M, MIN_STEP_M,
+use super::{
+    generator::hydrology::RiverParams,
+    map::{grid_for, TerrainMap, CELL_BLOCK, MAX_SIDE_M, MAX_STEP_M, MIN_SIDE_M, MIN_STEP_M},
 };
 use std::{
     fs::{self, File},
@@ -22,6 +25,8 @@ const HEADER_BYTES: usize = 28;
 const CHECKSUM_BYTES: usize = 8;
 const FLOW: u32 = 1;
 const SEDIMENT: u32 = 2;
+const RIVERS: u32 = 4;
+const RIVERS_BYTES: usize = 8;
 const CHUNK_BYTES: usize = 1 << 16;
 
 /// Writes `map` next to `path` first and then renames it over `path`, so a failed
@@ -56,7 +61,7 @@ fn layers(map: &TerrainMap) -> impl Iterator<Item = &Vec<f32>> {
 }
 
 fn write(map: &TerrainMap, path: &Path) -> Result<()> {
-    let flags = if map.flow.is_some() { FLOW } else { 0 }
+    let flags = if map.flow.is_some() { FLOW | RIVERS } else { 0 }
         | if map.sediment.is_some() { SEDIMENT } else { 0 };
     let mut header = Vec::with_capacity(HEADER_BYTES);
     header.extend(MAGIC);
@@ -65,6 +70,10 @@ fn write(map: &TerrainMap, path: &Path) -> Result<()> {
     header.extend(map.step_m.to_le_bytes());
     header.extend(map.water_level.to_le_bytes());
     header.extend(flags.to_le_bytes());
+    if flags & RIVERS != 0 {
+        header.extend(map.rivers.size.to_le_bytes());
+        header.extend(map.rivers.source_km2.to_le_bytes());
+    }
 
     let mut file = File::create(path)?;
     let mut checksum = Checksum::new();
@@ -110,11 +119,12 @@ pub fn load(path: &Path) -> Result<TerrainMap> {
     let water_level = f32::from_le_bytes(word(20));
     let flags = u32::from_le_bytes(word(24));
     let samples = check_grid(cells, step_m, water_level)?;
-    if flags & !(FLOW | SEDIMENT) != 0 {
+    if flags & !(FLOW | SEDIMENT | RIVERS) != 0 {
         return Err(invalid("the file has unknown layers"));
     }
-    let arrays = 1 + u64::from(flags.count_ones());
-    let expected = (HEADER_BYTES + CHECKSUM_BYTES) as u64 + arrays * samples as u64 * 4;
+    let arrays = 1 + u64::from((flags & (FLOW | SEDIMENT)).count_ones());
+    let settings = if flags & RIVERS != 0 { RIVERS_BYTES } else { 0 };
+    let expected = (HEADER_BYTES + settings + CHECKSUM_BYTES) as u64 + arrays * samples as u64 * 4;
     if length != expected {
         return Err(invalid(format!(
             "the file is truncated or damaged: {length} bytes instead of {expected}"
@@ -123,6 +133,16 @@ pub fn load(path: &Path) -> Result<TerrainMap> {
 
     let mut checksum = Checksum::new();
     checksum.add(&header);
+    let mut rivers = RiverParams::default();
+    if flags & RIVERS != 0 {
+        let mut bytes = [0; RIVERS_BYTES];
+        file.read_exact(&mut bytes)?;
+        checksum.add(&bytes);
+        let [a, b, c, d, e, f, g, h] = bytes;
+        rivers.size = f32::from_le_bytes([a, b, c, d]);
+        rivers.source_km2 = f32::from_le_bytes([e, f, g, h]);
+        check_finite(&[rivers.size, rivers.source_km2])?;
+    }
     let mut layer = || read_layer(&mut file, &mut checksum, samples);
     let heights = layer()?;
     let flow = (flags & FLOW != 0).then(&mut layer).transpose()?;
@@ -138,6 +158,7 @@ pub fn load(path: &Path) -> Result<TerrainMap> {
         heights,
         water_level,
         flow,
+        rivers,
         sediment,
     };
     for values in layers(&map) {

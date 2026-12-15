@@ -108,7 +108,9 @@ float4 land_reflection_ps(Surface input) : SV_Target {
 }
 float4 pine_reflection_ps(Surface input) : SV_Target { return reflectedLand(input.world, input.normal, input.base, 0.94); }
 
-Surface lake_vs(Vertex v) { return projectSurface(v.p, float3(0,1,0), v.n.x); }
+// The normal stores the depth of the bed, then 0 for the water plane, 1 for a
+// lake above it or 2 to 3 for a river and its foam.
+Surface lake_vs(Vertex v) { return projectSurface(v.p, float3(0,1,0), v.n); }
 
 GBuffer lake_ps(Surface input) {
     float2 p = input.world.xz;
@@ -125,6 +127,13 @@ GBuffer lake_ps(Surface input) {
     float depth = max(input.base.x, 0);
     float3 bed = float3(0.105, 0.37, 0.294);
     float3 deep = float3(0.009, 0.154, 0.205);
-    float3 body = lerp(deep, bed, exp(-depth * float3(0.15, 0.072, 0.053)));
-    return materialSample(body, n, 0, 0.07, MATERIAL_LAKE);
+    // Rivers run clear and dark over their gravel, and white where they fall.
+    float river = saturate(input.base.y - 1);
+    bed = lerp(bed, float3(0.115, 0.175, 0.135), river);
+    deep = lerp(deep, float3(0.018, 0.075, 0.075), river);
+    float3 body = lerp(deep, bed, exp(-depth * float3(0.15, 0.072, 0.053) * (1 + 5 * river)));
+    float foam = saturate(input.base.y - 2);
+    body = lerp(body, 0.55, foam * (0.35 + 0.65 * detail * mottling(p * 0.45)));
+    bool upland = input.base.y > 0.5 && input.world.y > lakeLevel + 1;
+    return materialSample(body, n, 0, 0.07, upland ? MATERIAL_UPLAND_WATER : MATERIAL_LAKE);
 }

@@ -5,6 +5,7 @@ use crate::{
     terrain::{
         alpine::{self, Surroundings},
         map::{DirtyRect, TerrainMap},
+        water::{Water, DRY, LAKE},
         Changes, Projection, Terrain,
     },
 };
@@ -198,6 +199,65 @@ fn lake_mesh(map: &TerrainMap, around: &Surroundings, water_level: f32) -> Mesh 
         }
     }
     lake
+}
+
+// The lakes above the water level and the rivers, over the samples that carry
+// water. Each vertex stores the depth of the bed, 1 for a lake or 2 to 3 for a
+// river and its foam.
+fn inland_mesh(map: &TerrainMap, water: &Water) -> Mesh {
+    let n = map.samples() as usize;
+    let z = &map.heights;
+    let wet = |i: usize| water.level[i] > z[i].max(map.water_level) + 0.02;
+    let cells: Vec<usize> = (0..n - 1)
+        .into_par_iter()
+        .flat_map_iter(|row| {
+            (row * n..row * n + n - 1)
+                .filter(move |&i| [i, i + 1, i + n, i + n + 1].into_iter().any(wet))
+        })
+        .collect();
+    // A dry corner takes the level of the water beside it, which its bank hides,
+    // and stays under the ground where the bank is lower.
+    let vertex = |i: usize| {
+        let (x, row) = (i % n, i / n);
+        let source = if wet(i) {
+            Some(i)
+        } else {
+            (row.saturating_sub(1)..=(row + 1).min(n - 1))
+                .flat_map(|j| (x.saturating_sub(1)..=(x + 1).min(n - 1)).map(move |x| j * n + x))
+                .filter(|&j| wet(j))
+                .max_by(|&a, &b| water.level[a].total_cmp(&water.level[b]))
+        };
+        let (mut y, mut kind) = source.map_or((DRY, 0), |j| (water.level[j], water.kind[j]));
+        if !wet(i) {
+            y = y.min(z[i] - 0.3);
+        }
+        kind = kind.max(LAKE);
+        let body = if kind == LAKE {
+            1.0
+        } else {
+            2.0 + f32::from(kind - LAKE - 1) / 253.0
+        };
+        let p = map.position(x as u32, row as u32);
+        Vertex {
+            position: [p.x, y, p.y],
+            normal: [y - z[i], body, 0.0],
+        }
+    };
+    let mut mesh = Mesh::default();
+    let mut ids = vec![u32::MAX; z.len()];
+    let mut samples = Vec::new();
+    for i in cells {
+        let [a, b, c, d] = [i, i + n, i + n + 1, i + 1].map(|i| {
+            if ids[i] == u32::MAX {
+                ids[i] = samples.len() as u32;
+                samples.push(i);
+            }
+            ids[i]
+        });
+        mesh.quad(a, b, c, d);
+    }
+    mesh.vertices = samples.into_par_iter().map(vertex).collect();
+    mesh
 }
 
 // Rings around the map, from just inside its edge to the horizon. The second
@@ -410,7 +470,13 @@ struct Tile {
     hi: f32,
 }
 
-fn scatter_tile(map: &TerrainMap, water_level: f32, clearing: Option<Vec2>, tile: u32) -> Tile {
+fn scatter_tile(
+    map: &TerrainMap,
+    water_level: f32,
+    clearing: Option<Vec2>,
+    water: Option<&Water>,
+    tile: u32,
+) -> Tile {
     let (tiles, tile_size) = forest_grid(map);
     let spacing = tile_size / TILE_CELLS as f32;
     let (tx, tz) = (tile % tiles, tile / tiles);
@@ -427,7 +493,11 @@ fn scatter_tile(map: &TerrainMap, water_level: f32, clearing: Option<Vec2>, tile
             let dx = map.height_at(p + Vec2::X * 4.0) - y;
             let dz = map.height_at(p + Vec2::Y * 4.0) - y;
             let slope = dx.hypot(dz) * 0.25;
-            let density = alpine::forest_density(p, y, slope, water_level, clearing);
+            let mut density = alpine::forest_density(p, y, slope, water_level, clearing);
+            // Keeps the crowns clear of the water and of its gravel banks.
+            if let Some(water) = water {
+                density *= (1.0 - 2.5 * water.cover_at(map, p, 8.0)).max(0.0);
+            }
             if rand(7) >= density {
                 continue;
             }
@@ -521,11 +591,23 @@ fn stream_size(stands: u32) -> u64 {
     COMMAND_COUNT_BYTES + u64::from(stands) * u64::from(INDEXED_INSTANCE_STRIDE)
 }
 
+/// What the scenery follows after an edit.
+pub(super) struct Follow<'a> {
+    /// The lakes and rivers that the map has now.
+    pub water: Option<&'a Water>,
+    /// The areas of the relief that changed.
+    pub changes: &'a Changes,
+    /// Those and the areas where the water or its banks changed.
+    pub scenery: &'a Changes,
+}
+
 /// The parts of the scenery that follow the map.
 struct Scenery {
     lake: Option<GpuMesh>,
     /// The water goes on past the edge of the map.
     lake_spills: bool,
+    /// The lakes and rivers above the water level.
+    inland: Option<GpuMesh>,
     ranges: GpuMesh,
     /// Every tile of the map, whose trees the instance buffer holds in order.
     forest: Vec<Tile>,
@@ -550,6 +632,20 @@ unsafe fn upload_lake(
         .transpose()
 }
 
+unsafe fn upload_inland(
+    device: &ID3D12Device,
+    list: &ID3D12GraphicsCommandList,
+    staging: &mut Vec<ID3D12Resource>,
+    map: &TerrainMap,
+    water: Option<&Water>,
+) -> Result<Option<GpuMesh>> {
+    water
+        .map(|water| inland_mesh(map, water))
+        .filter(|mesh| !mesh.indices.is_empty())
+        .map(|mesh| GpuMesh::upload(mesh, device, list, staging))
+        .transpose()
+}
+
 impl Scenery {
     unsafe fn new(
         device: &ID3D12Device,
@@ -557,6 +653,7 @@ impl Scenery {
         staging: &mut Vec<ID3D12Resource>,
         terrain: &Terrain,
         around: &Surroundings,
+        water: Option<&Water>,
     ) -> Result<Self> {
         let map = terrain.map();
         let water_level = terrain.constants().water_level;
@@ -564,7 +661,7 @@ impl Scenery {
         let (tiles, _) = forest_grid(map);
         let forest: Vec<Tile> = (0..tiles * tiles)
             .into_par_iter()
-            .map(|tile| scatter_tile(map, water_level, clearing, tile))
+            .map(|tile| scatter_tile(map, water_level, clearing, water, tile))
             .collect();
         let mut trees: Vec<[f32; 4]> = forest
             .iter()
@@ -589,6 +686,7 @@ impl Scenery {
         Ok(Self {
             lake: upload_lake(device, list, staging, map, around, water_level)?,
             lake_spills: water_spills(map, water_level),
+            inland: upload_inland(device, list, staging, map, water)?,
             ranges: GpuMesh::upload(outer_ranges(map, around), device, list, staging)?,
             forest,
             instances,
@@ -599,7 +697,7 @@ impl Scenery {
         })
     }
 
-    /// Follows an edit of the areas of `changes`. Replaced buffers move to
+    /// Follows an edit of the relief and of the water. Replaced buffers move to
     /// `staging`, since frames in flight may still read them.
     unsafe fn update(
         &mut self,
@@ -608,11 +706,22 @@ impl Scenery {
         staging: &mut Vec<ID3D12Resource>,
         terrain: &Terrain,
         around: &Surroundings,
-        changes: &Changes,
+        follow: &Follow,
     ) -> Result<()> {
+        let Follow {
+            water,
+            changes,
+            scenery,
+        } = *follow;
         let map = terrain.map();
         let water_level = terrain.constants().water_level;
-        self.update_forest(device, list, staging, terrain, changes)?;
+        self.update_forest(device, list, staging, terrain, water, scenery)?;
+        if water.is_some() {
+            let inland = upload_inland(device, list, staging, map, water)?;
+            if let Some(old) = std::mem::replace(&mut self.inland, inland) {
+                staging.extend([old.vertices, old.indices]);
+            }
+        }
         if water_changed(map, water_level, self.lake_spills, changes) {
             let lake = upload_lake(device, list, staging, map, around, water_level)?;
             if let Some(old) = std::mem::replace(&mut self.lake, lake) {
@@ -637,6 +746,7 @@ impl Scenery {
         list: &ID3D12GraphicsCommandList,
         staging: &mut Vec<ID3D12Resource>,
         terrain: &Terrain,
+        water: Option<&Water>,
         changes: &Changes,
     ) -> Result<()> {
         let map = terrain.map();
@@ -657,7 +767,12 @@ impl Scenery {
         let touched: Vec<u32> = touched.into_iter().collect();
         let scattered: Vec<(usize, Tile)> = touched
             .into_par_iter()
-            .map(|i| (i as usize, scatter_tile(map, water_level, clearing, i)))
+            .map(|i| {
+                (
+                    i as usize,
+                    scatter_tile(map, water_level, clearing, water, i),
+                )
+            })
             .filter(|(i, tile)| tile.trees != self.forest[*i].trees)
             .collect();
         if scattered.is_empty() {
@@ -758,7 +873,7 @@ impl AlpineScene {
         pipes: AlpinePipelines,
     ) -> Result<Self> {
         Ok(Self {
-            scenery: Scenery::new(device, list, staging, terrain, around)?,
+            scenery: Scenery::new(device, list, staging, terrain, around, None)?,
             pine: GpuMesh::upload(pine_mesh(), device, list, staging)?,
             billboard: GpuMesh::upload(pine_billboard(), device, list, staging)?,
             pipes,
@@ -774,8 +889,9 @@ impl AlpineScene {
         staging: &mut Vec<ID3D12Resource>,
         terrain: &Terrain,
         around: &Surroundings,
+        water: Option<&Water>,
     ) -> Result<()> {
-        self.scenery = Scenery::new(device, list, staging, terrain, around)?;
+        self.scenery = Scenery::new(device, list, staging, terrain, around, water)?;
         self.last_view = None;
         Ok(())
     }
@@ -789,10 +905,10 @@ impl AlpineScene {
         staging: &mut Vec<ID3D12Resource>,
         terrain: &Terrain,
         around: &Surroundings,
-        changes: &Changes,
+        follow: &Follow,
     ) -> Result<()> {
         self.scenery
-            .update(device, list, staging, terrain, around, changes)?;
+            .update(device, list, staging, terrain, around, follow)?;
         self.last_view = None;
         Ok(())
     }
@@ -893,9 +1009,12 @@ impl AlpineScene {
         list.SetGraphicsRoot32BitConstant(1, 0, 0);
         list.SetPipelineState(self.pipes.land.get(pass));
         self.scenery.ranges.draw(list);
-        if let Some(lake) = &self.scenery.lake {
+        for water in [&self.scenery.lake, &self.scenery.inland]
+            .into_iter()
+            .flatten()
+        {
             list.SetPipelineState(self.pipes.lake.get(pass));
-            lake.draw(list);
+            water.draw(list);
         }
         list.SetPipelineState(self.pipes.pine.get(pass));
         self.draw_trees(list, CAMERA_VIEW, Projection::Camera);
