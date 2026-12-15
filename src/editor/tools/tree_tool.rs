@@ -5,7 +5,7 @@
 
 use super::sculpt;
 use crate::editor::{
-    ui::panels::{format, label, logarithmic, toggle, tool_button, value_column},
+    ui::panels::{format, label, logarithmic, toggle, tool_buttons, value_column},
     EditorState, ViewState,
 };
 use crate::terrain::trees::{
@@ -279,10 +279,9 @@ pub fn buttons(ui: &Ui, state: &mut EditorState) {
             "Delete the placed trees under the brush and clear the forest there.",
         ),
     ];
-    for (mode, name, help) in tools {
-        if tool_button(ui, name, help, state.trees.settings.mode == mode) {
-            state.trees.settings.mode = mode;
-        }
+    let buttons = tools.map(|(mode, name, help)| (name, help, state.trees.settings.mode == mode));
+    if let Some(picked) = tool_buttons(ui, &buttons) {
+        state.trees.settings.mode = tools[picked].0;
     }
     let trees = &state.map.trees;
     ui.text_disabled(format!("Placed: {} / {}", trees.placed.len(), MAX_PLACED));

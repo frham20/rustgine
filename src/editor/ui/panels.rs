@@ -7,7 +7,7 @@ use crate::editor::{
     },
     EditorState,
 };
-use dear_imgui_rs::{NumericFormat, SliderFlags, StyleColor, StyleVar, TreeNodeFlags, Ui};
+use dear_imgui_rs::{NumericFormat, SliderFlags, StyleColor, TreeNodeFlags, Ui};
 
 const TOOLS: [(BrushTool, &str, &str); 5] = [
     (
@@ -44,11 +44,11 @@ pub fn tools(ui: &Ui, state: &mut EditorState) {
     let brush = &mut state.brush;
     let column = value_column(ui, &["Strength"]);
     let trees = &mut state.trees.settings;
-    for (tool, name, help) in TOOLS {
-        if tool_button(ui, name, help, brush.tool == tool && !trees.mode.is_tree()) {
-            brush.tool = tool;
-            trees.mode = Mode::Off;
-        }
+    let buttons =
+        TOOLS.map(|(tool, name, help)| (name, help, brush.tool == tool && !trees.mode.is_tree()));
+    if let Some(picked) = tool_buttons(ui, &buttons) {
+        brush.tool = TOOLS[picked].0;
+        trees.mode = Mode::Off;
     }
     tree_tool::buttons(ui, state);
     ui.spacing();
@@ -93,18 +93,37 @@ pub fn tools(ui: &Ui, state: &mut EditorState) {
 }
 
 /// A full-width button that stands out while its tool is the active one.
-pub(in crate::editor) fn tool_button(ui: &Ui, name: &str, help: &str, active: bool) -> bool {
-    let highlight =
-        |slot| active.then(|| ui.push_style_color(slot, ui.style_color(StyleColor::ButtonActive)));
-    // Locals are dropped in reverse order, as the style stack needs.
-    let _button = highlight(StyleColor::Button);
-    let _hovered = highlight(StyleColor::ButtonHovered);
-    let _align = ui.push_style_var(StyleVar::ButtonTextAlign([0.0, 0.5]));
-    let clicked = ui.button_with_size(name, [-1.0, 30.0]);
-    if ui.is_item_hovered() {
-        ui.tooltip_text(help);
+/// Tool buttons side by side, in as many equal columns as their labels allow, wrapping
+/// onto further rows in a narrow panel. Returns the index of the one clicked.
+pub(in crate::editor) fn tool_buttons(ui: &Ui, buttons: &[(&str, &str, bool)]) -> Option<usize> {
+    let spacing = ui.clone_style().item_spacing()[0];
+    let padding = 2.0 * ui.clone_style().frame_padding()[0];
+    let widest = buttons
+        .iter()
+        .map(|(name, ..)| ui.calc_text_size(name)[0] + padding)
+        .fold(0.0, f32::max);
+    let available = ui.content_region_avail()[0];
+    let columns = (((available + spacing) / (widest + spacing)) as usize).clamp(1, buttons.len());
+    let width = (available - spacing * (columns - 1) as f32) / columns as f32;
+    let mut picked = None;
+    for (index, &(name, help, active)) in buttons.iter().enumerate() {
+        if index % columns != 0 {
+            ui.same_line();
+        }
+        let highlight = |slot| {
+            active.then(|| ui.push_style_color(slot, ui.style_color(StyleColor::ButtonActive)))
+        };
+        // Locals are dropped in reverse order, as the style stack needs.
+        let _button = highlight(StyleColor::Button);
+        let _hovered = highlight(StyleColor::ButtonHovered);
+        if ui.button_with_size(name, [width, 30.0]) {
+            picked = Some(index);
+        }
+        if ui.is_item_hovered() {
+            ui.tooltip_text(help);
+        }
     }
-    clicked
+    picked
 }
 
 /// What the map is made of, as plain facts.

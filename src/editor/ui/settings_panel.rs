@@ -202,7 +202,7 @@ fn rendering_settings(ui: &Ui, camera: &mut Camera, shadow_size: &mut u32, max_f
     let mut scene_km = camera.draw_distance / 1000.0;
     ui.set_next_item_width(-1.0);
     if ui
-        .slider_config("##draw_distance", 0.1, 18.0)
+        .slider_config("##scene_distance", 0.1, 18.0)
         .flags(SliderFlags::ALWAYS_CLAMP)
         .display_format(format("%.2f km"))
         .build(&mut scene_km)
@@ -253,7 +253,7 @@ fn grass_settings(ui: &Ui, grass: &mut GrassSettings) {
     ui.color_edit3("##color", &mut grass.color);
     label(ui, column, "Grass draw distance");
     ui.set_next_item_width(-1.0);
-    ui.slider_config("##draw_distance", MIN_DRAW_DISTANCE, MAX_DRAW_DISTANCE)
+    ui.slider_config("##grass_distance", MIN_DRAW_DISTANCE, MAX_DRAW_DISTANCE)
         .flags(SliderFlags::ALWAYS_CLAMP)
         .display_format(format("%.0f m"))
         .build(&mut grass.draw_distance);
