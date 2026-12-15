@@ -1,36 +1,52 @@
 use crate::{
-    gpu::{buffer, resource, texture, transition, upload, SAMPLE, SCENE_FORMAT, SDR_FORMAT},
+    gpu::{
+        buffer, resource, texture, transition, upload, Descriptors, SAMPLE, SCENE_FORMAT,
+        SDR_FORMAT,
+    },
     pipeline::{serialize_signature, shader},
 };
-use imgui::{BackendFlags, DrawCmd, DrawData, DrawIdx, DrawVert, FontAtlas, TextureId};
-use std::{mem::ManuallyDrop, ptr};
+use dear_imgui_rs::{
+    render::{
+        DrawCmd, DrawData, DrawIdx, DrawVert, PendingFrame, SnapshotTextureId,
+        SynchronousRendererConsumer, TextureFeedback, TextureOp, TextureRequest,
+        TextureRequestKind, TextureUploadIdentity,
+    },
+    texture::TextureFormat,
+    BackendFlags, Context, TextureId,
+};
+use std::{collections::HashMap, mem::ManuallyDrop, ptr};
 use windows::{
-    core::{s, Result},
+    core::{s, Error, Result},
     Win32::{
-        Foundation::RECT,
+        Foundation::{E_FAIL, RECT},
         Graphics::{Direct3D::D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST, Direct3D12::*, Dxgi::Common::*},
     },
 };
 
-const FONT_TEXTURE: TextureId = TextureId::new(1);
 const CONSTANT_COUNT: u32 = 5;
+// Dear ImGui keeps one font atlas and briefly a second one while the atlas grows.
+pub(super) const TEXTURE_SLOTS: usize = 8;
+
+struct Texture {
+    resource: ID3D12Resource,
+    slot: usize,
+    upload: TextureUploadIdentity,
+}
 
 pub(super) struct Overlay {
     root: ID3D12RootSignature,
     sdr: ID3D12PipelineState,
     hdr: ID3D12PipelineState,
-    _font: ID3D12Resource,
-    font_srv: D3D12_GPU_DESCRIPTOR_HANDLE,
+    consumer: SynchronousRendererConsumer,
+    textures: HashMap<SnapshotTextureId, Texture>,
+    first_srv: usize,
 }
 
 impl Overlay {
     pub(super) unsafe fn new(
         device: &ID3D12Device,
-        list: &ID3D12GraphicsCommandList,
-        fonts: &mut FontAtlas,
-        font_cpu: D3D12_CPU_DESCRIPTOR_HANDLE,
-        font_srv: D3D12_GPU_DESCRIPTOR_HANDLE,
-        staging: &mut Vec<ID3D12Resource>,
+        context: &mut Context,
+        first_srv: usize,
     ) -> Result<Self> {
         let texture_range = D3D12_DESCRIPTOR_RANGE {
             RangeType: D3D12_DESCRIPTOR_RANGE_TYPE_SRV,
@@ -81,30 +97,196 @@ impl Overlay {
         )?;
         let sdr = create_pipeline(device, &root, SDR_FORMAT)?;
         let hdr = create_pipeline(device, &root, SCENE_FORMAT)?;
-        let font = upload_font(device, list, fonts, staging)?;
-        device.CreateShaderResourceView(&font, None, font_cpu);
+        context
+            .set_renderer_name(Some("rustgine-d3d12"))
+            .map_err(|error| Error::new(E_FAIL, error.to_string()))?;
+        let flags = context.io().backend_flags()
+            | BackendFlags::RENDERER_HAS_TEXTURES
+            | BackendFlags::RENDERER_HAS_VTX_OFFSET;
+        context.io_mut().set_backend_flags(flags);
+        let consumer = context
+            .create_synchronous_renderer_consumer()
+            .map_err(|error| Error::new(E_FAIL, error.to_string()))?;
         Ok(Self {
             root,
             sdr,
             hdr,
-            _font: font,
-            font_srv,
+            consumer,
+            textures: HashMap::new(),
+            first_srv,
         })
     }
 
+    pub(super) fn consumer(&self) -> &SynchronousRendererConsumer {
+        &self.consumer
+    }
+
+    /// The GPU must be idle before a frame that drops or replaces a texture is drawn.
+    pub(super) fn retires_textures(&self, frame: &PendingFrame<'_>) -> bool {
+        frame.texture_requests().iter().any(|request| {
+            request.kind() != TextureRequestKind::Update
+                && self.textures.contains_key(&request.texture())
+        })
+    }
+
+    #[allow(clippy::too_many_arguments)]
     pub(super) unsafe fn draw(
+        &mut self,
+        device: &ID3D12Device,
+        list: &ID3D12GraphicsCommandList,
+        srv: &Descriptors,
+        mesh: &mut Option<ID3D12Resource>,
+        staging: &mut Vec<ID3D12Resource>,
+        frame: PendingFrame<'_>,
+        hdr: bool,
+    ) -> Result<()> {
+        let mut feedback = Vec::with_capacity(frame.texture_requests().len());
+        for request in frame.texture_requests() {
+            feedback.push(self.apply(device, list, srv, staging, request)?);
+        }
+        let frame = frame
+            .reconcile_texture_feedback(feedback)
+            .map_err(|error| Error::new(E_FAIL, error.to_string()))?;
+        self.record(device, list, srv, mesh, frame.draw_data(), hdr)
+    }
+
+    unsafe fn apply(
+        &mut self,
+        device: &ID3D12Device,
+        list: &ID3D12GraphicsCommandList,
+        srv: &Descriptors,
+        staging: &mut Vec<ID3D12Resource>,
+        request: &TextureRequest,
+    ) -> Result<TextureFeedback> {
+        let failed = |message: &str| Error::new(E_FAIL, message);
+        let id = request.texture();
+        let uploaded = |slot: usize| {
+            request
+                .uploaded(TextureId::new(slot as u64 + 1))
+                .map_err(|error| Error::new(E_FAIL, error.to_string()))
+        };
+        match request.operation() {
+            TextureOp::Create {
+                format,
+                width,
+                height,
+                row_pitch,
+                pixels,
+            } => {
+                let upload = request
+                    .upload_identity()
+                    .ok_or_else(|| failed("texture creation has no identity"))?;
+                if let Some(existing) = self.textures.get(&id) {
+                    if existing.upload == upload {
+                        return uploaded(existing.slot);
+                    }
+                }
+                if *format != TextureFormat::RGBA32 {
+                    return Err(failed("Dear ImGui requested a texture that is not RGBA32"));
+                }
+                let slot = match self.textures.get(&id) {
+                    Some(existing) => existing.slot,
+                    None => (0..TEXTURE_SLOTS)
+                        .find(|slot| self.textures.values().all(|t| t.slot != *slot))
+                        .ok_or_else(|| failed("Dear ImGui ran out of texture slots"))?,
+                };
+                let resource = resource(
+                    device,
+                    D3D12_HEAP_TYPE_DEFAULT,
+                    &texture(
+                        *width,
+                        *height,
+                        DXGI_FORMAT_R8G8B8A8_UNORM,
+                        D3D12_RESOURCE_FLAG_NONE,
+                    ),
+                    D3D12_RESOURCE_STATE_COPY_DEST,
+                    None,
+                )?;
+                copy_pixels(
+                    device,
+                    list,
+                    &resource,
+                    [0, 0, *width, *height],
+                    *row_pitch,
+                    pixels,
+                    staging,
+                )?;
+                transition(
+                    list,
+                    &resource,
+                    D3D12_RESOURCE_STATE_COPY_DEST,
+                    D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
+                );
+                device.CreateShaderResourceView(&resource, None, srv.cpu(self.first_srv + slot));
+                self.textures.insert(
+                    id,
+                    Texture {
+                        resource,
+                        slot,
+                        upload,
+                    },
+                );
+                uploaded(slot)
+            }
+            TextureOp::Update { rects, .. } => {
+                let upload = request
+                    .upload_identity()
+                    .ok_or_else(|| failed("texture update has no identity"))?;
+                let Some(existing) = self.textures.get_mut(&id) else {
+                    return Ok(request.retry());
+                };
+                if existing.upload != upload {
+                    transition(
+                        list,
+                        &existing.resource,
+                        D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
+                        D3D12_RESOURCE_STATE_COPY_DEST,
+                    );
+                    for update in rects {
+                        let r = update.rect;
+                        copy_pixels(
+                            device,
+                            list,
+                            &existing.resource,
+                            [r.x.into(), r.y.into(), r.w.into(), r.h.into()],
+                            update.row_pitch,
+                            &update.data,
+                            staging,
+                        )?;
+                    }
+                    transition(
+                        list,
+                        &existing.resource,
+                        D3D12_RESOURCE_STATE_COPY_DEST,
+                        D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
+                    );
+                    existing.upload = upload;
+                }
+                uploaded(existing.slot)
+            }
+            TextureOp::Destroy => {
+                self.textures.remove(&id);
+                request
+                    .destroyed()
+                    .map_err(|error| Error::new(E_FAIL, error.to_string()))
+            }
+        }
+    }
+
+    unsafe fn record(
         &self,
         device: &ID3D12Device,
         list: &ID3D12GraphicsCommandList,
+        srv: &Descriptors,
         mesh: &mut Option<ID3D12Resource>,
         data: &DrawData,
         hdr: bool,
     ) -> Result<()> {
-        if data.total_idx_count == 0 || data.total_vtx_count == 0 {
+        if data.total_idx_count() == 0 || data.total_vtx_count() == 0 {
             return Ok(());
         }
-        let vertex_bytes = data.total_vtx_count as usize * size_of::<DrawVert>();
-        let index_bytes = data.total_idx_count as usize * size_of::<DrawIdx>();
+        let vertex_bytes = data.total_vtx_count() * size_of::<DrawVert>();
+        let index_bytes = data.total_idx_count() * size_of::<DrawIdx>();
         let bytes = (vertex_bytes + index_bytes) as u64;
         if mesh
             .as_ref()
@@ -139,9 +321,9 @@ impl Overlay {
             }),
         );
 
-        let [x, y] = data.display_pos;
-        let [width, height] = data.display_size;
-        let [dpi_x, dpi_y] = data.framebuffer_scale;
+        let [x, y] = data.display_pos();
+        let [width, height] = data.display_size();
+        let [dpi_x, dpi_y] = data.framebuffer_scale();
         let viewport = [width * dpi_x, height * dpi_y];
         let constants = [
             2.0 / width,
@@ -153,7 +335,6 @@ impl Overlay {
         list.SetGraphicsRootSignature(&self.root);
         list.SetPipelineState(if hdr { &self.hdr } else { &self.sdr });
         list.SetGraphicsRoot32BitConstants(0, CONSTANT_COUNT, constants.as_ptr().cast(), 0);
-        list.SetGraphicsRootDescriptorTable(1, self.font_srv);
         list.RSSetViewports(&[D3D12_VIEWPORT {
             Width: viewport[0],
             Height: viewport[1],
@@ -183,11 +364,11 @@ impl Overlay {
         let mut base_index = 0;
         for draw_list in data.draw_lists() {
             for cmd in draw_list.commands() {
-                // The settings UI uses only atlas-backed widgets and submits no callbacks.
+                // The UI submits no callbacks, and every sampler request is linear.
                 let DrawCmd::Elements { count, cmd_params } = cmd else {
                     continue;
                 };
-                debug_assert_eq!(cmd_params.texture_id, FONT_TEXTURE);
+                let slot = cmd_params.texture_id.id() as usize - 1;
                 let [left, top, right, bottom] = cmd_params.clip_rect;
                 let clip = RECT {
                     left: ((left - x) * dpi_x).clamp(0.0, viewport[0]) as i32,
@@ -197,6 +378,7 @@ impl Overlay {
                 };
                 if clip.right > clip.left && clip.bottom > clip.top {
                     list.RSSetScissorRects(&[clip]);
+                    list.SetGraphicsRootDescriptorTable(1, srv.gpu(self.first_srv + slot));
                     list.DrawIndexedInstanced(
                         count as u32,
                         1,
@@ -211,10 +393,6 @@ impl Overlay {
         }
         Ok(())
     }
-}
-
-pub(super) fn configure_backend(context: &mut imgui::Context) {
-    context.io_mut().backend_flags |= BackendFlags::RENDERER_HAS_VTX_OFFSET;
 }
 
 unsafe fn create_pipeline(
@@ -286,25 +464,24 @@ unsafe fn create_pipeline(
     result
 }
 
-unsafe fn upload_font(
+// Each copy keeps its staging buffer until the frame slot's fence completes.
+unsafe fn copy_pixels(
     device: &ID3D12Device,
     list: &ID3D12GraphicsCommandList,
-    fonts: &mut FontAtlas,
+    dest: &ID3D12Resource,
+    [x, y, width, height]: [u32; 4],
+    source_pitch: usize,
+    pixels: &[u8],
     staging: &mut Vec<ID3D12Resource>,
-) -> Result<ID3D12Resource> {
-    let atlas = fonts.build_alpha8_texture();
-    let format = DXGI_FORMAT_R8_UNORM;
-    let desc = texture(atlas.width, atlas.height, format, D3D12_RESOURCE_FLAG_NONE);
-    let pitch = atlas
-        .width
-        .next_multiple_of(D3D12_TEXTURE_DATA_PITCH_ALIGNMENT);
-    let mut bytes = vec![0; (pitch * atlas.height) as usize];
-    for (from, to) in atlas
-        .data
-        .chunks_exact(atlas.width as usize)
+) -> Result<()> {
+    let row = width as usize * 4;
+    let pitch = (width * 4).next_multiple_of(D3D12_TEXTURE_DATA_PITCH_ALIGNMENT);
+    let mut bytes = vec![0; (pitch * height) as usize];
+    for (from, to) in pixels
+        .chunks(source_pitch)
         .zip(bytes.chunks_exact_mut(pitch as usize))
     {
-        to[..from.len()].copy_from_slice(from);
+        to[..row].copy_from_slice(&from[..row]);
     }
     let upload_buffer = buffer(
         device,
@@ -313,13 +490,6 @@ unsafe fn upload_font(
         D3D12_RESOURCE_STATE_GENERIC_READ,
     )?;
     upload(&upload_buffer, &bytes)?;
-    let font = resource(
-        device,
-        D3D12_HEAP_TYPE_DEFAULT,
-        &desc,
-        D3D12_RESOURCE_STATE_COPY_DEST,
-        None,
-    )?;
     let mut from = D3D12_TEXTURE_COPY_LOCATION {
         pResource: ManuallyDrop::new(Some(upload_buffer.clone())),
         Type: D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT,
@@ -327,9 +497,9 @@ unsafe fn upload_font(
             PlacedFootprint: D3D12_PLACED_SUBRESOURCE_FOOTPRINT {
                 Offset: 0,
                 Footprint: D3D12_SUBRESOURCE_FOOTPRINT {
-                    Format: format,
-                    Width: atlas.width,
-                    Height: atlas.height,
+                    Format: DXGI_FORMAT_R8G8B8A8_UNORM,
+                    Width: width,
+                    Height: height,
                     Depth: 1,
                     RowPitch: pitch,
                 },
@@ -337,21 +507,13 @@ unsafe fn upload_font(
         },
     };
     let mut to = D3D12_TEXTURE_COPY_LOCATION {
-        pResource: ManuallyDrop::new(Some(font.clone())),
+        pResource: ManuallyDrop::new(Some(dest.clone())),
         Type: D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX,
         ..Default::default()
     };
-    list.CopyTextureRegion(&to, 0, 0, 0, &from, None);
+    list.CopyTextureRegion(&to, x, y, 0, &from, None);
     ManuallyDrop::drop(&mut from.pResource);
     ManuallyDrop::drop(&mut to.pResource);
-    transition(
-        list,
-        &font,
-        D3D12_RESOURCE_STATE_COPY_DEST,
-        D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
-    );
     staging.push(upload_buffer);
-    fonts.tex_id = FONT_TEXTURE;
-    fonts.clear_tex_data();
-    Ok(font)
+    Ok(())
 }

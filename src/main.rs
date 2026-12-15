@@ -247,7 +247,7 @@ unsafe fn run(options: &Options) -> AppResult<()> {
                     }
                     continue;
                 }
-                if panel_open && panel.context.io().want_text_input {
+                if panel_open && panel.context.io().want_text_input() {
                     let _ = TranslateMessage(&msg);
                     DispatchMessageW(&msg);
                     continue;

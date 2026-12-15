@@ -4,8 +4,8 @@ cbuffer Overlay : register(b0) {
     float hdr;
 };
 
-Texture2D<float> fontAtlas : register(t0);
-SamplerState fontSampler : register(s0);
+Texture2D<float4> atlas : register(t0);
+SamplerState atlasSampler : register(s0);
 
 struct Vertex {
     float2 position : POSITION;
@@ -28,10 +28,11 @@ Pixel imgui_vs(Vertex vertex) {
 }
 
 float4 imgui_ps(Pixel input) : SV_Target {
-    float3 rgb = input.color.rgb;
+    float4 color = input.color * atlas.Sample(atlasSampler, input.uv);
+    float3 rgb = color.rgb;
     if (hdr > 0.5) {
         // Convert Dear ImGui's sRGB style colors to scRGB at 160 nits paper white.
         rgb = 2.0 * lerp(rgb / 12.92, pow((rgb + 0.055) / 1.055, 2.4), step(0.04045, rgb));
     }
-    return float4(rgb, input.color.a * fontAtlas.Sample(fontSampler, input.uv));
+    return float4(rgb, color.a);
 }

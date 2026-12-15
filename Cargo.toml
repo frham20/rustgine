@@ -6,7 +6,7 @@ description = "A Rust and Direct3D 12 deferred renderer"
 
 [dependencies]
 glam = "0.30"
-imgui = "0.12"
+dear-imgui-rs = "0.24"
 windows = { version = "0.58", features = [
     "Win32_Foundation", "Win32_Graphics_Direct3D", "Win32_Graphics_Direct3D12",
     "Win32_Graphics_Dxgi", "Win32_Graphics_Dxgi_Common", "Win32_Graphics_Gdi",

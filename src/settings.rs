@@ -5,8 +5,14 @@ use crate::{
     renderer::{Renderer, SHADOW_MAP_SIZES},
     scene::{Animation, CloudQuality, SunShaftQuality},
 };
-use imgui::{Condition, ConfigFlags, Context, DrawData, Key, MouseButton, SliderFlags, Ui};
-use std::cell::{Cell, RefCell};
+use dear_imgui_rs::{
+    internal::DataTypeKind, render::PendingFrame, Condition, ConfigFlags, Context, Key,
+    MouseButton, NumericFormat, SliderFlags, Ui, WindowFlags,
+};
+use std::{
+    borrow::Cow,
+    cell::{Cell, RefCell},
+};
 use windows::Win32::{
     Foundation::{HWND, LPARAM, LRESULT, WPARAM},
     UI::{Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
@@ -98,15 +104,10 @@ impl PanelInput {
                         io.add_key_event(key, message == WM_KEYDOWN);
                     }
                 }
-                WM_CHAR if w.0 >= 32 => unsafe {
-                    imgui::sys::ImGuiIO_AddInputCharacterUTF16(imgui::sys::igGetIO(), w.0 as u16);
-                },
-                WM_KILLFOCUS | WM_SETFOCUS | WM_CANCELMODE => unsafe {
-                    imgui::sys::ImGuiIO_AddFocusEvent(
-                        imgui::sys::igGetIO(),
-                        message == WM_SETFOCUS,
-                    );
-                },
+                WM_CHAR if w.0 >= 32 => io.add_input_character_utf16(w.0 as u16),
+                WM_KILLFOCUS | WM_SETFOCUS | WM_CANCELMODE => {
+                    io.add_focus_event(message == WM_SETFOCUS);
+                }
                 _ => {}
             }
         }
@@ -147,13 +148,16 @@ pub struct SettingsPanel {
 impl SettingsPanel {
     pub fn new() -> Self {
         let mut context = Context::create();
-        context.set_ini_filename(None);
-        context.io_mut().config_flags |= ConfigFlags::NAV_ENABLE_KEYBOARD;
+        context
+            .set_ini_filename(None::<String>)
+            .expect("clearing the settings file cannot fail");
+        let flags = context.io().config_flags() | ConfigFlags::NAV_ENABLE_KEYBOARD;
+        context.io_mut().set_config_flags(flags);
         let style = context.style_mut();
-        style.window_rounding = 6.0;
-        style.frame_rounding = 3.0;
-        style.window_padding = [12.0, 12.0];
-        style.item_spacing = [8.0, 8.0];
+        style.set_window_rounding(6.0);
+        style.set_frame_rounding(3.0);
+        style.set_window_padding([12.0, 12.0]);
+        style.set_item_spacing([8.0, 8.0]);
         Self {
             context,
             shadow_resize_failed: false,
@@ -174,7 +178,7 @@ impl SettingsPanel {
         animation: &mut Animation,
         camera: &mut Camera,
         renderer: &mut Renderer,
-    ) -> Option<&DrawData> {
+    ) -> Option<PendingFrame<'_>> {
         let [width, height, scale] = display;
         let open = input.is_open();
         let had_events = input.feed(&mut self.context, scale);
@@ -182,12 +186,13 @@ impl SettingsPanel {
             return None;
         }
         let io = self.context.io_mut();
-        io.display_size = [width / scale, height / scale];
-        io.display_framebuffer_scale = [scale; 2];
-        io.delta_time = seconds.max(0.000001);
+        io.set_display_size([width / scale, height / scale]);
+        io.set_display_framebuffer_scale([scale; 2]);
+        io.set_delta_time(seconds.max(0.000001));
         let ui = self.context.frame();
         if !open {
-            self.context.render();
+            // Consume the input without producing anything to draw.
+            self.context.end_frame();
             return None;
         }
         let mut shadow_size = renderer.shadow_size();
@@ -195,7 +200,7 @@ impl SettingsPanel {
         ui.window("Settings")
             .position([12.0, 56.0], Condition::FirstUseEver)
             .size([390.0, 350.0], Condition::FirstUseEver)
-            .collapsible(false)
+            .flags(WindowFlags::NO_COLLAPSE)
             .build(|| {
                 let _width = ui.push_item_width(198.0);
                 if let Some(_tabs) = ui.tab_bar("Settings sections") {
@@ -237,8 +242,13 @@ impl SettingsPanel {
                 eprintln!("Cloud target resize failed: {error}");
             }
         }
-        Some(self.context.render())
+        Some(self.context.render(renderer.overlay_consumer()))
     }
+}
+
+// Every format here is a literal or a plain clock reading.
+fn numeric<'a, T: DataTypeKind>(format: impl Into<Cow<'a, str>>) -> NumericFormat<'a, T> {
+    NumericFormat::new(format).expect("valid slider format")
 }
 
 fn cloud_settings(ui: &Ui, clouds: &mut CloudQuality) {
@@ -255,7 +265,9 @@ fn cloud_settings(ui: &Ui, clouds: &mut CloudQuality) {
         if index > 0 {
             ui.same_line();
         }
-        ui.radio_button(label, &mut clouds.resolution_divisor, divisor);
+        if ui.radio_button(label, clouds.resolution_divisor == divisor) {
+            clouds.resolution_divisor = divisor;
+        }
     }
     ui.slider_config("Ray samples", 12, 128)
         .flags(SliderFlags::ALWAYS_CLAMP)
@@ -316,7 +328,7 @@ fn scene_settings(
     if ui
         .slider_config("Time of day", 0, 1439)
         .flags(SliderFlags::NO_INPUT)
-        .display_format(time)
+        .display_format(numeric(time))
         .build(&mut minutes)
     {
         animation.set_day_minutes(f64::from(minutes));
@@ -327,13 +339,13 @@ fn scene_settings(
     ui.separator();
     ui.slider_config("Max FPS", MIN_FPS_LIMIT, MAX_FPS_LIMIT)
         .flags(SliderFlags::ALWAYS_CLAMP)
-        .display_format("%u FPS")
+        .display_format(numeric("%u FPS"))
         .build(max_fps);
     let mut scene_km = camera.draw_distance / 1000.0;
     if ui
         .slider_config("Scene draw distance", 0.1, 18.0)
         .flags(SliderFlags::ALWAYS_CLAMP)
-        .display_format("%.2f km")
+        .display_format(numeric("%.2f km"))
         .build(&mut scene_km)
     {
         camera.draw_distance = scene_km * 1000.0;
@@ -351,23 +363,23 @@ fn scene_settings(
     ui.separator();
     ui.slider_config("Camera speed", 1.0, 500.0)
         .flags(SliderFlags::ALWAYS_CLAMP)
-        .display_format("%.0f km/h")
+        .display_format(numeric("%.0f km/h"))
         .build(&mut camera.speed_kmh);
 }
 
 fn grass_settings(ui: &Ui, grass: &mut GrassSettings) {
     ui.slider_config("Grass density", 0, MAX_DENSITY_PERCENT)
         .flags(SliderFlags::ALWAYS_CLAMP)
-        .display_format("%u%%")
+        .display_format(numeric("%u%%"))
         .build(&mut grass.density_percent);
     ui.slider_config("Grass height", 10, 300)
         .flags(SliderFlags::ALWAYS_CLAMP)
-        .display_format("%u%%")
+        .display_format(numeric("%u%%"))
         .build(&mut grass.height_percent);
     ui.color_edit3("Grass color", &mut grass.color);
     ui.slider_config("Grass draw distance", MIN_DRAW_DISTANCE, MAX_DRAW_DISTANCE)
         .flags(SliderFlags::ALWAYS_CLAMP)
-        .display_format("%.0f m")
+        .display_format(numeric("%.0f m"))
         .build(&mut grass.draw_distance);
     if ui.is_item_hovered() {
         ui.tooltip_text("Caps all grass geometry distances.");
@@ -380,7 +392,7 @@ fn grass_settings(ui: &Ui, grass: &mut GrassSettings) {
         if ui
             .slider_config(format!("LOD {level}"), min, max)
             .flags(SliderFlags::ALWAYS_CLAMP)
-            .display_format("%.0f m")
+            .display_format(numeric("%.0f m"))
             .build(&mut end)
         {
             grass.set_lod_end(level, end);

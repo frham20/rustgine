@@ -20,7 +20,10 @@ use crate::{
     terrain::LodFeedback,
     AppResult,
 };
-use ::imgui::{Context, DrawData};
+use dear_imgui_rs::{
+    render::{PendingFrame, SynchronousRendererConsumer},
+    Context,
+};
 use std::{mem::size_of, path::Path, slice};
 use windows::{
     core::{Error, Interface, Result},
@@ -49,13 +52,15 @@ const SHADOW_SRV: usize = 1;
 const GBUFFER_SRV: usize = SHADOW_SRV + 1;
 const DEPTH_SRV: usize = GBUFFER_SRV + GBUFFER_FORMATS.len();
 const TERRAIN_TEXTURES_SRV: usize = DEPTH_SRV + 1;
-const IMGUI_FONT_SRV: usize = TERRAIN_TEXTURES_SRV + 1;
-const CLOUD_NOISE_SRV: usize = IMGUI_FONT_SRV + 1;
+// The three-entry terrain table spans a register that its shaders do not use.
+const UNUSED_SRV: usize = TERRAIN_TEXTURES_SRV + 1;
+const CLOUD_NOISE_SRV: usize = UNUSED_SRV + 1;
 const CLOUD_SRV: usize = CLOUD_NOISE_SRV + 1;
 const MIRROR_SRV: usize = CLOUD_SRV + 1;
 const CLOUD_SHADOW_SRV: usize = MIRROR_SRV + 1;
 const DETAIL_SLOPES_SRV: usize = CLOUD_SHADOW_SRV + 1;
 const LANDFORMS_SRV: usize = DETAIL_SLOPES_SRV + 1;
+const IMGUI_SRV: usize = LANDFORMS_SRV + 1;
 pub const SHADOW_MAP_SIZES: [(u32, &str); 4] = [
     (512, "512 x 512"),
     (1024, "1024 x 1024"),
@@ -90,11 +95,12 @@ struct FrameSlot {
     lod_feedback: LodFeedback,
     fence_value: u64,
     overlay_mesh: Option<ID3D12Resource>,
+    overlay_staging: Vec<ID3D12Resource>,
 }
 
 pub struct Hud<'a> {
     pub fps: [u32; 4],
-    pub settings: Option<&'a DrawData>,
+    pub settings: Option<PendingFrame<'a>>,
 }
 
 struct Targets {
@@ -411,7 +417,7 @@ impl Renderer {
         let srv = Descriptors::new(
             &device,
             D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV,
-            LANDFORMS_SRV as u32 + 1,
+            (IMGUI_SRV + imgui::TEXTURE_SLOTS) as u32,
         )?;
         let mut slots = Vec::new();
         let bytes = size_of::<Frame>()
@@ -428,6 +434,7 @@ impl Renderer {
                 )?,
                 fence_value: 0,
                 overlay_mesh: None,
+                overlay_staging: Vec::new(),
             });
         }
         let list: ID3D12GraphicsCommandList = device.CreateCommandList(
@@ -497,15 +504,22 @@ impl Renderer {
             &desc,
             &layers.each_ref().map(Vec::as_slice),
         )?;
-        imgui::configure_backend(imgui);
-        let overlay = Overlay::new(
-            &device,
-            &list,
-            imgui.fonts(),
-            srv.cpu(IMGUI_FONT_SRV),
-            srv.gpu(IMGUI_FONT_SRV),
-            &mut staging,
-        )?;
+        device.CreateShaderResourceView(
+            None,
+            Some(&D3D12_SHADER_RESOURCE_VIEW_DESC {
+                Format: DXGI_FORMAT_R8G8B8A8_UNORM,
+                ViewDimension: D3D12_SRV_DIMENSION_TEXTURE2D,
+                Shader4ComponentMapping: D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING,
+                Anonymous: D3D12_SHADER_RESOURCE_VIEW_DESC_0 {
+                    Texture2D: D3D12_TEX2D_SRV {
+                        MipLevels: 1,
+                        ..Default::default()
+                    },
+                },
+            }),
+            srv.cpu(UNUSED_SRV),
+        );
+        let overlay = Overlay::new(&device, imgui, IMGUI_SRV)?;
         list.Close()?;
         let mut timeline = Timeline::new(&device)?;
         queue.ExecuteCommandLists(&[Some(list.cast()?)]);
@@ -909,6 +923,10 @@ impl Renderer {
         Ok(())
     }
 
+    pub fn overlay_consumer(&self) -> &SynchronousRendererConsumer {
+        self.overlay.consumer()
+    }
+
     pub unsafe fn draw(
         &mut self,
         camera: &Camera,
@@ -918,9 +936,17 @@ impl Renderer {
         capture: Option<&Path>,
         hud: Hud<'_>,
     ) -> AppResult<()> {
+        if hud
+            .settings
+            .as_ref()
+            .is_some_and(|frame| self.overlay.retires_textures(frame))
+        {
+            self.idle()?;
+        }
         let i = self.swap.GetCurrentBackBufferIndex() as usize;
         let slot = &mut self.slots[i];
         self.timeline.wait(slot.fence_value)?;
+        slot.overlay_staging.clear();
         let mut frame = Frame::new(
             [self.width, self.height],
             camera,
@@ -1029,10 +1055,13 @@ impl Renderer {
             timer.finish(list);
         }
         if let Some(settings) = hud.settings {
+            let slot = &mut self.slots[i];
             self.overlay.draw(
                 &self.device,
                 list,
-                &mut self.slots[i].overlay_mesh,
+                &self.srv,
+                &mut slot.overlay_mesh,
+                &mut slot.overlay_staging,
                 settings,
                 self.output.hdr,
             )?;
