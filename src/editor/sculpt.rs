@@ -23,9 +23,6 @@ pub fn update(ui: &Ui, state: &mut EditorState) {
     let held = state.view.is_some_and(|view| view.pressed);
     if !held && state.history.is_editing() {
         state.history.commit(&state.map);
-        // Temporary: `update_map_region` draws nothing until the incremental
-        // update (stream D) exists, so the whole map is sent again.
-        state.mark_replaced();
     }
     shortcuts(ui, state);
 
@@ -85,11 +82,12 @@ fn shortcuts(ui: &Ui, state: &mut EditorState) {
 
 /// Undoes or redoes one step and asks for the map to be shown again.
 fn travel(state: &mut EditorState, step: fn(&mut History, &mut TerrainMap) -> DirtyRect) {
-    if !step(&mut state.history, &mut state.map).is_empty() {
-        // Temporary, as at the end of a stroke. With stream D, `mark_region` is
-        // enough unless the step covers the whole map, which may then have
-        // another size.
+    let changed = step(&mut state.history, &mut state.map);
+    // A step over every sample may be another map, to be loaded like a new one.
+    if changed == DirtyRect::all(&state.map) {
         state.mark_replaced();
+    } else {
+        state.mark_region(changed);
     }
 }
 

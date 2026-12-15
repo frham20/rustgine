@@ -6,7 +6,7 @@ use crate::{
     scene::SceneOptions,
     terrain::{
         self,
-        alpine::{landform_maps, Surroundings},
+        alpine::{Landforms, Surroundings},
         map::TerrainMap,
         Terrain,
     },
@@ -16,6 +16,14 @@ use windows::{
     Win32::Graphics::{Direct3D12::*, Dxgi::Common::DXGI_FORMAT_R8G8B8A8_UNORM},
 };
 
+/// The two landform maps of the terrain, and what an edit needs to change them.
+pub(super) struct LandformMaps {
+    pub(super) texture: ID3D12Resource,
+    pub(super) source: Landforms,
+    /// The data of each map with its mips, as in the texture.
+    pub(super) mips: [Vec<u8>; 2],
+}
+
 // Writes the two landform maps of the terrain into the descriptor `srv`.
 unsafe fn upload_landforms(
     device: &ID3D12Device,
@@ -24,26 +32,31 @@ unsafe fn upload_landforms(
     terrain: &Terrain,
     around: &Surroundings,
     srv: D3D12_CPU_DESCRIPTOR_HANDLE,
-) -> Result<ID3D12Resource> {
-    let water_level = terrain.constants().water_level;
-    let (side, maps) = landform_maps(terrain.map(), around, water_level);
-    let layers = maps.map(|rgba| sampled_texture::rgba_mips(rgba, side, false));
+) -> Result<LandformMaps> {
+    let (source, maps) = Landforms::new(terrain.map(), around, terrain.clearing());
+    let side = source.side;
+    let mips = maps.map(|rgba| sampled_texture::rgba_mips(rgba, side as usize, false));
     let mut desc = texture(
-        side as u32,
-        side as u32,
+        side,
+        side,
         DXGI_FORMAT_R8G8B8A8_UNORM,
         D3D12_RESOURCE_FLAG_NONE,
     );
-    desc.DepthOrArraySize = layers.len() as u16;
+    desc.DepthOrArraySize = mips.len() as u16;
     desc.MipLevels = (side.ilog2() + 1) as u16;
-    sampled_texture::upload_mips(
+    let texture = sampled_texture::upload_mips(
         device,
         list,
         srv,
         staging,
         &desc,
-        &layers.each_ref().map(Vec::as_slice),
-    )
+        &mips.each_ref().map(Vec::as_slice),
+    )?;
+    Ok(LandformMaps {
+        texture,
+        source,
+        mips,
+    })
 }
 
 pub(super) struct RenderScene {
@@ -51,7 +64,7 @@ pub(super) struct RenderScene {
     pub(super) grass: Option<Grass>,
     pub(super) alpine: AlpineScene,
     terrain_graphics: TerrainGraphics,
-    landforms: ID3D12Resource,
+    pub(super) landforms: LandformMaps,
     landform_srv: D3D12_CPU_DESCRIPTOR_HANDLE,
 }
 
@@ -69,7 +82,11 @@ impl RenderScene {
         staging: &mut Vec<ID3D12Resource>,
     ) -> Result<Self> {
         let terrain = Terrain::new(device, list, staging)?;
-        let around = Surroundings::new(terrain.map(), terrain.constants().water_level);
+        let around = Surroundings::new(
+            terrain.map(),
+            terrain.constants().water_level,
+            terrain.own_ranges(),
+        );
         let alpine = AlpineScene::new(device, list, staging, &terrain, &around, pipelines.alpine)?;
         let landforms = upload_landforms(device, list, staging, &terrain, &around, landform_srv)?;
         let (trees, stands) = alpine.forest_size();
@@ -109,7 +126,11 @@ impl RenderScene {
         map: &TerrainMap,
     ) -> Result<()> {
         self.terrain.rebuild(device, list, staging, map)?;
-        let around = Surroundings::new(self.terrain.map(), self.terrain.constants().water_level);
+        let around = Surroundings::new(
+            self.terrain.map(),
+            self.terrain.constants().water_level,
+            self.terrain.own_ranges(),
+        );
         self.alpine
             .rebuild(device, list, staging, &self.terrain, &around)?;
         self.landforms = upload_landforms(

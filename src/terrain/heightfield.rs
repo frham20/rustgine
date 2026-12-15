@@ -55,52 +55,59 @@ pub(super) fn fractal(mut p: Vec2, seed: u32) -> f32 {
     elevation
 }
 
-/// Writes height and normal of every sample, in the order of `map.heights`.
-/// `vertices` is only written, so it may be write-combined memory.
-pub(super) fn write_vertices(map: &TerrainMap, vertices: &mut [[f32; 4]]) {
-    let last = IVec2::splat(map.cells as i32);
+/// Height and normal of one sample.
+pub(super) fn vertex(map: &TerrainMap, x: u32, z: u32) -> [f32; 4] {
+    let p = IVec2::new(x as i32, z as i32);
+    let lo = (p - IVec2::ONE).max(IVec2::ZERO);
+    let hi = (p + IVec2::ONE).min(IVec2::splat(map.cells as i32));
     let sample = |x: i32, z: i32| map.height(x as u32, z as u32);
+    let dx = sample(hi.x, p.y) - sample(lo.x, p.y);
+    let dz = sample(p.x, hi.y) - sample(p.x, lo.y);
+    let normal = Vec3::new(
+        -dx / (hi.x - lo.x) as f32,
+        map.step_m,
+        -dz / (hi.y - lo.y) as f32,
+    )
+    .normalize();
+    [sample(p.x, p.y), normal.x, normal.y, normal.z]
+}
+
+/// Writes the vertex of every sample, in the order of `map.heights`. `vertices`
+/// is only written, so it may be write-combined memory.
+pub(super) fn write_vertices(map: &TerrainMap, vertices: &mut [[f32; 4]]) {
     vertices
         .par_chunks_mut(map.samples() as usize)
         .enumerate()
         .for_each(|(z, row)| {
-            for (x, vertex) in row.iter_mut().enumerate() {
-                let p = IVec2::new(x as i32, z as i32);
-                let lo = (p - IVec2::ONE).max(IVec2::ZERO);
-                let hi = (p + IVec2::ONE).min(last);
-                let dx = sample(hi.x, p.y) - sample(lo.x, p.y);
-                let dz = sample(p.x, hi.y) - sample(p.x, lo.y);
-                let normal = Vec3::new(
-                    -dx / (hi.x - lo.x) as f32,
-                    map.step_m,
-                    -dz / (hi.y - lo.y) as f32,
-                )
-                .normalize();
-                *vertex = [sample(p.x, p.y), normal.x, normal.y, normal.z];
+            for (x, out) in row.iter_mut().enumerate() {
+                *out = vertex(map, x as u32, z as u32);
             }
         });
 }
 
-/// Writes the world-space error of every node that can split, `ERRORS_PER_ROOT`
-/// per root, indexed by the node's place in the root's heap. Like the vertices,
-/// `errors` is only written.
-pub(super) fn write_node_errors(map: &TerrainMap, errors: &mut [f32]) {
+/// Writes the world-space error of every node of one root that can split, indexed
+/// by the node's place in the root's heap. Like the vertices, `errors` is only
+/// written. The first entry is not a node.
+pub(super) fn write_root_errors(map: &TerrainMap, root: u32, errors: &mut [f32]) {
     let tiles = map.cells / ROOT_CELLS;
     let span = ROOT_CELLS as i32;
+    let tile = root / 2;
+    let nw = IVec2::new((tile % tiles) as i32, (tile / tiles) as i32) * span;
+    let se = nw + IVec2::splat(span);
+    let corners = if root.is_multiple_of(2) {
+        [nw, nw + IVec2::new(0, span), se]
+    } else {
+        [se, nw + IVec2::new(span, 0), nw]
+    };
+    node_error(map, errors, 1, corners);
+}
+
+/// Writes the node errors of every root, `ERRORS_PER_ROOT` entries each.
+pub(super) fn write_node_errors(map: &TerrainMap, errors: &mut [f32]) {
     errors
         .par_chunks_mut(ERRORS_PER_ROOT as usize)
         .enumerate()
-        .for_each(|(root, errors)| {
-            let tile = root as u32 / 2;
-            let nw = IVec2::new((tile % tiles) as i32, (tile / tiles) as i32) * span;
-            let se = nw + IVec2::splat(span);
-            let corners = if root % 2 == 0 {
-                [nw, nw + IVec2::new(0, span), se]
-            } else {
-                [se, nw + IVec2::new(span, 0), nw]
-            };
-            node_error(map, errors, 1, corners);
-        });
+        .for_each(|(root, errors)| write_root_errors(map, root as u32, errors));
 }
 
 fn node_error(map: &TerrainMap, errors: &mut [f32], index: usize, [a, b, c]: [IVec2; 3]) -> f32 {

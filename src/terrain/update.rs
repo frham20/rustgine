@@ -1,26 +1,240 @@
-//! Refreshes part of the terrain after an edit (chantier D): node errors and
-//! height samples of the area, a partial upload, and a restart of the refinement.
+//! Refreshes part of the terrain after an edit: the samples and node errors of
+//! the area, a partial upload, and a restart of the refinement.
 
 use super::{
+    heightfield::{vertex, write_root_errors, ERRORS_PER_ROOT, ROOT_CELLS},
     map::{DirtyRect, TerrainMap},
-    Terrain,
+    Terrain, SRV,
 };
-use windows::{
-    core::Result,
-    Win32::Graphics::Direct3D12::{ID3D12Device, ID3D12GraphicsCommandList, ID3D12Resource},
+use crate::gpu::{buffer, transition};
+use glam::UVec2;
+use rayon::prelude::*;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    ptr, slice,
 };
+use windows::{core::Result, Win32::Graphics::Direct3D12::*};
+
+/// Side of the blocks that report what an update changed, in samples.
+const BLOCK: u32 = 64;
+
+/// The samples that changed within one block.
+#[derive(Clone, Copy)]
+pub struct Change {
+    pub rect: DirtyRect,
+    /// The lowest elevation that one of them had or has.
+    pub low: f32,
+}
+
+/// What changed, by the row and column of the block.
+#[derive(Default)]
+pub struct Changes(BTreeMap<(u32, u32), Change>);
+
+impl Changes {
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = &Change> {
+        self.0.values()
+    }
+
+    fn add(&mut self, block: (u32, u32), change: Change) {
+        self.0
+            .entry(block)
+            .and_modify(|known| {
+                known.rect = known.rect.union(change.rect);
+                known.low = known.low.min(change.low);
+            })
+            .or_insert(change);
+    }
+}
+
+// The first and one past the last column of a row.
+type Span = Option<(u32, u32)>;
+
+fn join(a: Span, b: Span) -> Span {
+    match (a, b) {
+        (Some(a), Some(b)) => Some((a.0.min(b.0), a.1.max(b.1))),
+        _ => a.or(b),
+    }
+}
 
 impl Terrain {
-    /// Records the refresh of `rect`, for a map of the same size as the current
-    /// one. The skeleton does nothing: the previous relief stays on screen.
+    /// Brings the copy of the map up to date within `rect` and returns the span
+    /// of each row from `rect.min.y` that changed.
+    fn take_heights(
+        &mut self,
+        map: &TerrainMap,
+        rect: DirtyRect,
+        changes: &mut Changes,
+    ) -> Vec<Span> {
+        (rect.min.y..rect.max.y)
+            .map(|z| {
+                let mut span = None;
+                for column in rect.min.x / BLOCK..=(rect.max.x - 1) / BLOCK {
+                    let x0 = rect.min.x.max(column * BLOCK);
+                    let x1 = rect.max.x.min((column + 1) * BLOCK);
+                    let range = map.index(x0, z)..map.index(x1, z);
+                    let new = &map.heights[range.clone()];
+                    let old = &mut self.map.heights[range];
+                    let differs = |i: &usize| old[*i] != new[*i];
+                    let Some(first) = (0..new.len()).find(differs) else {
+                        continue;
+                    };
+                    let end = (0..new.len()).rfind(differs).unwrap_or(first) + 1;
+                    let low = old[first..end]
+                        .iter()
+                        .chain(&new[first..end])
+                        .fold(f32::MAX, |low, &h| low.min(h));
+                    old[first..end].copy_from_slice(&new[first..end]);
+                    let (first, end) = (x0 + first as u32, x0 + end as u32);
+                    let rect = DirtyRect {
+                        min: UVec2::new(first, z),
+                        max: UVec2::new(end, z + 1),
+                    };
+                    changes.add((z / BLOCK, column), Change { rect, low });
+                    span = join(span, Some((first, end)));
+                }
+                span
+            })
+            .collect()
+    }
+
+    /// Records the refresh of the samples of `rect` that differ from what is on
+    /// screen, for a map of the same size as the current one, and adds them to
+    /// `changes`. Returns whether there were any. `staging` must live until the
+    /// commands finish.
     pub unsafe fn update_region(
         &mut self,
-        _device: &ID3D12Device,
-        _list: &ID3D12GraphicsCommandList,
-        _staging: &mut Vec<ID3D12Resource>,
-        _map: &TerrainMap,
-        _rect: DirtyRect,
-    ) -> Result<()> {
-        Ok(())
+        device: &ID3D12Device,
+        list: &ID3D12GraphicsCommandList,
+        staging: &mut Vec<ID3D12Resource>,
+        map: &TerrainMap,
+        rect: DirtyRect,
+        changes: &mut Changes,
+    ) -> Result<bool> {
+        let samples = map.samples();
+        let rect = DirtyRect {
+            min: rect.min,
+            max: rect.max.min(UVec2::splat(samples)),
+        };
+        if rect.is_empty() {
+            return Ok(false);
+        }
+        let spans = self.take_heights(map, rect, changes);
+
+        // The tiles whose samples changed, borders included.
+        let last_tile = map.cells / ROOT_CELLS - 1;
+        let tiles_of = |first: u32, last: u32| {
+            first.saturating_sub(1) / ROOT_CELLS..=(last / ROOT_CELLS).min(last_tile)
+        };
+        let mut tiles = BTreeSet::new();
+        for (z, span) in (rect.min.y..).zip(&spans) {
+            if let Some((first, end)) = *span {
+                for tz in tiles_of(z, z) {
+                    tiles.extend(tiles_of(first, end - 1).map(|tx| (tz, tx)));
+                }
+            }
+        }
+        if tiles.is_empty() {
+            return Ok(false);
+        }
+        let tiles: Vec<u32> = tiles
+            .into_iter()
+            .map(|(tz, tx)| tz * (last_tile + 1) + tx)
+            .collect();
+
+        // A normal also depends on the neighbouring samples.
+        let span_at = |z: u32| {
+            z.checked_sub(rect.min.y)
+                .and_then(|i| spans.get(i as usize).copied().flatten())
+        };
+        let rows: Vec<(u32, u32, u32)> = (rect.min.y.saturating_sub(1)
+            ..(rect.max.y + 1).min(samples))
+            .filter_map(|z| {
+                let near = z.saturating_sub(1)..=z + 1;
+                let (first, end) = near.map(span_at).fold(None, join)?;
+                Some((z, first.saturating_sub(1), (end + 1).min(samples)))
+            })
+            .collect();
+
+        // One staging buffer: the errors of both roots of each tile, then the
+        // rows of vertices.
+        let tile_errors = 2 * ERRORS_PER_ROOT as usize;
+        let tile_bytes = (tile_errors * size_of::<f32>()) as u64;
+        let error_bytes = tiles.len() as u64 * tile_bytes;
+        let vertex_count: usize = rows.iter().map(|&(_, x0, x1)| (x1 - x0) as usize).sum();
+        let source = buffer(
+            device,
+            error_bytes + vertex_count as u64 * 16,
+            D3D12_HEAP_TYPE_UPLOAD,
+            D3D12_RESOURCE_STATE_GENERIC_READ,
+        )?;
+        let mut mapped = ptr::null_mut();
+        source.Map(0, Some(&D3D12_RANGE::default()), Some(&mut mapped))?;
+        // New committed resources are zeroed, so every element is a valid value.
+        let errors = slice::from_raw_parts_mut(mapped.cast::<f32>(), tiles.len() * tile_errors);
+        let vertices = slice::from_raw_parts_mut(
+            mapped
+                .cast::<u8>()
+                .add(error_bytes as usize)
+                .cast::<[f32; 4]>(),
+            vertex_count,
+        );
+        errors
+            .par_chunks_mut(tile_errors)
+            .zip(&tiles)
+            .for_each(|(errors, &tile)| {
+                for (side, errors) in errors.chunks_mut(ERRORS_PER_ROOT as usize).enumerate() {
+                    write_root_errors(map, 2 * tile + side as u32, errors);
+                }
+            });
+        let mut rest = vertices;
+        let outputs: Vec<_> = rows
+            .iter()
+            .map(|&(z, x0, x1)| {
+                let (row, tail) = std::mem::take(&mut rest).split_at_mut((x1 - x0) as usize);
+                rest = tail;
+                (z, x0, row)
+            })
+            .collect();
+        outputs.into_par_iter().for_each(|(z, x0, row)| {
+            for (x, out) in (x0..).zip(row) {
+                *out = vertex(map, x, z);
+            }
+        });
+        source.Unmap(0, None);
+
+        // Both targets are in the common state again, after their last use.
+        let relief = &self.relief;
+        for (i, &tile) in tiles.iter().enumerate() {
+            list.CopyBufferRegion(
+                &relief.node_errors,
+                u64::from(tile) * tile_bytes,
+                &source,
+                i as u64 * tile_bytes,
+                tile_bytes,
+            );
+        }
+        let mut offset = error_bytes;
+        for &(z, x0, x1) in &rows {
+            let bytes = u64::from(x1 - x0) * 16;
+            list.CopyBufferRegion(
+                &relief.base_vertices,
+                map.index(x0, z) as u64 * 16,
+                &source,
+                offset,
+                bytes,
+            );
+            offset += bytes;
+        }
+        for target in [&relief.node_errors, &relief.base_vertices] {
+            transition(list, target, D3D12_RESOURCE_STATE_COPY_DEST, SRV);
+        }
+        staging.push(source);
+        self.catch_up = true;
+        self.restart();
+        Ok(true)
     }
 }

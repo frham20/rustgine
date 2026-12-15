@@ -8,11 +8,14 @@ pub mod map;
 pub mod pick;
 mod update;
 
+pub use update::Changes;
+
 use crate::{
     gpu::{buffer, buffer_with_flags, readback_u32, transition, uav_barrier},
     pipeline::{root_descriptor, serialize_signature, shader},
     scene::TerrainLodView,
 };
+use glam::Vec2;
 use heightfield::{
     root_count, write_node_errors, write_vertices, ERRORS_PER_ROOT, NODES_PER_ROOT, ROOT_CELLS,
 };
@@ -73,9 +76,10 @@ pub enum Projection {
     Reflection,
 }
 
-fn constants(map: &TerrainMap) -> TerrainConstants {
+// The meadow and the ranges of the preset are recognised here, when a map is
+// loaded, and kept while it is edited.
+fn constants(map: &TerrainMap, clearing: Option<Vec2>, own_ranges: bool) -> TerrainConstants {
     let half = map.side_m() * 0.5;
-    let clearing = alpine::clearing(map);
     TerrainConstants {
         step_m: map.step_m,
         grid: [
@@ -92,7 +96,7 @@ fn constants(map: &TerrainMap) -> TerrainConstants {
             half,
         ],
         clearing: clearing.map_or([1.0e7; 2], |center| center.to_array()),
-        ranges_follow_map: !alpine::has_own_ranges(map),
+        ranges_follow_map: !own_ranges,
     }
 }
 
@@ -295,7 +299,13 @@ pub struct Terrain {
     /// The map on screen, without the layers that only the tools read.
     map: TerrainMap,
     constants: TerrainConstants,
+    /// The meadow that stays clear of trees.
+    clearing: Option<Vec2>,
+    /// The ranges around the map have a look of their own.
+    own_ranges: bool,
     initialized: bool,
+    /// The relief was edited: refine all the way in the next frame.
+    catch_up: bool,
     lod_view: Option<TerrainLodView>,
     generation: u64,
     settled: bool,
@@ -321,7 +331,9 @@ impl Terrain {
             )?,
             tree: storage(device, u64::from(3 * BITMAP_WORDS) * 4)?,
             arguments: storage(device, STABLE_OFFSET + 4)?,
-            constants: constants(&map),
+            constants: constants(&map, None, false),
+            clearing: None,
+            own_ranges: false,
             map: TerrainMap {
                 heights: Vec::new(),
                 flow: None,
@@ -329,6 +341,7 @@ impl Terrain {
                 ..map
             },
             initialized: false,
+            catch_up: false,
             lod_view: None,
             generation: 0,
             settled: false,
@@ -369,12 +382,21 @@ impl Terrain {
         self.map.step_m = map.step_m;
         self.map.water_level = map.water_level;
         self.map.heights.clone_from(&map.heights);
-        self.constants = constants(map);
+        self.clearing = alpine::clearing(map);
+        self.own_ranges = alpine::has_own_ranges(map);
+        self.constants = constants(map, self.clearing, self.own_ranges);
         // Start again from the roots; feedback about the previous map is stale.
         self.initialized = false;
+        self.catch_up = false;
+        self.restart();
+        Ok(())
+    }
+
+    /// Goes back to refining, from the mesh on screen, after what it was built
+    /// from has changed.
+    pub fn restart(&mut self) {
         self.lod_view = None;
         self.settled = false;
-        Ok(())
     }
 
     /// Whether `map` has the size, water and relief that are on screen.
@@ -394,9 +416,17 @@ impl Terrain {
         self.constants
     }
 
+    pub fn clearing(&self) -> Option<Vec2> {
+        self.clearing
+    }
+
+    pub fn own_ranges(&self) -> bool {
+        self.own_ranges
+    }
+
     // The scenery samples the map itself, from several threads.
     #[allow(dead_code)]
-    pub fn approximate_height(&self, xz: glam::Vec2) -> f32 {
+    pub fn approximate_height(&self, xz: Vec2) -> f32 {
         self.map.height_at(xz)
     }
 
@@ -459,6 +489,15 @@ impl Terrain {
             transition(list, &self.relief.resolved_vertices, SRV, UAV);
         }
         self.update_lod(list, frame);
+        // One pass splits or merges one level. After an edit, run a pass per
+        // level so that the new relief shows in this frame.
+        if std::mem::take(&mut self.catch_up) {
+            for _ in 1..MAX_DEPTH {
+                // Each pass reads the slots that marking the seams lists.
+                self.mark_seams(list);
+                self.update_lod(list, frame);
+            }
+        }
         self.resolve_vertices(list);
         transition(list, &self.indices, UAV, INDEX);
         transition(list, &self.relief.leaf_slots, UAV, SRV);
@@ -534,10 +573,7 @@ impl Terrain {
         let groups = (cells + 1).div_ceil(SEAM_CLEAR_THREADS);
         list.Dispatch(groups, groups, 1);
         uav_barrier(list);
-
-        list.SetPipelineState(&self.pipeline.mark_seams);
-        list.ExecuteIndirect(&self.pipeline.dispatch, 1, &self.arguments, 0, None, 0);
-        uav_barrier(list);
+        self.mark_seams(list);
 
         list.SetPipelineState(&self.pipeline.resolve_vertices);
         let mut stride = ROOT_CELLS;
@@ -550,6 +586,12 @@ impl Terrain {
                 uav_barrier(list);
             }
         }
+    }
+
+    unsafe fn mark_seams(&self, list: &ID3D12GraphicsCommandList) {
+        list.SetPipelineState(&self.pipeline.mark_seams);
+        list.ExecuteIndirect(&self.pipeline.dispatch, 1, &self.arguments, 0, None, 0);
+        uav_barrier(list);
     }
 
     unsafe fn reduce(&self, list: &ID3D12GraphicsCommandList) {
