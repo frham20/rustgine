@@ -1,12 +1,14 @@
 //! The window layout: menu bar, dock space and status bar.
 
-use super::{file_menu, generator_panel, EditorState};
+use super::{file_menu, generator_panel, sculpt, EditorState};
 use dear_imgui_rs::{Condition, StyleVar, Ui, WindowFlags};
 
 pub fn draw(ui: &Ui, state: &mut EditorState) {
     menu_bar(ui, state);
     dock_space(ui, state);
     generator_panel::draw(ui, state);
+    // After the panels, so that it sees the view of this frame.
+    sculpt::update(ui, state);
 }
 
 fn menu_bar(ui: &Ui, state: &mut EditorState) {
@@ -16,7 +18,9 @@ fn menu_bar(ui: &Ui, state: &mut EditorState) {
     if let Some(_menu) = ui.begin_menu("File") {
         file_menu::items(ui, state);
     }
-    if let Some(_menu) = ui.begin_menu("Edit") {}
+    if let Some(_menu) = ui.begin_menu("Edit") {
+        sculpt::edit_menu(ui, state);
+    }
     if let Some(_menu) = ui.begin_menu("View") {}
 }
 

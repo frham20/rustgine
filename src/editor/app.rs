@@ -1,6 +1,6 @@
 //! The editor's message and frame loop.
 
-use super::{ui, EditorState};
+use super::{ui, EditorState, MapChange};
 use crate::{
     fps::pace_frame, renderer::Renderer, settings::SettingsPanel, window_input::WindowInput,
     AppResult,
@@ -78,6 +78,11 @@ pub unsafe fn run(
         );
         let capture_now = capture.filter(|_| frame == CAPTURE_FRAME);
         renderer.draw_editor(interface, capture_now)?;
+        match std::mem::take(&mut state.change) {
+            MapChange::None => {}
+            MapChange::Region(rect) => renderer.update_map_region(&state.map, rect)?,
+            MapChange::Replaced => renderer.load_map(&state.map)?,
+        }
         if capture_now.is_some() {
             return Ok(());
         }

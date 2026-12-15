@@ -18,8 +18,6 @@ impl Renderer {
     }
 
     /// Refreshes the edited area of the map that is on screen.
-    // The sculpting tools will call this.
-    #[allow(dead_code)]
     pub unsafe fn update_map_region(&mut self, map: &TerrainMap, rect: DirtyRect) -> Result<()> {
         if rect.is_empty() {
             return Ok(());

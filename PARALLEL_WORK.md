@@ -15,7 +15,7 @@
 | --- | --- |
 | A. Variable map size and LOD | `src/terrain.rs`, `src/terrain/heightfield.rs`, `src/terrain/alpine.rs`, `src/renderer/scene.rs`, `shaders/terrain_*`, and `load_map` in `src/renderer/map_sync.rs` |
 | B. Editor shell and 3D view | `src/editor/app.rs`, `src/editor/ui.rs`, `src/renderer/editor_view.rs`, `src/renderer/imgui.rs`, `shaders/imgui.hlsl`, `src/window_input.rs`, `src/settings.rs`, `src/camera.rs` |
-| C. Sculpting tools | `src/terrain/brush.rs`, `history.rs`, `pick.rs` |
+| C. Sculpting tools | `src/terrain/brush.rs`, `history.rs`, `pick.rs`, `src/editor/sculpt.rs` |
 | D. Incremental update, after A and C | `src/terrain/update.rs`, `src/renderer/map_sync.rs`, `src/renderer/alpine.rs` |
 | E1, E2, E3. Generator | `src/terrain/generator/base.rs`, `erosion.rs`, `hydrology.rs` |
 | F. Generation panel | `src/editor/generator_panel.rs` |
@@ -28,6 +28,8 @@
 - `TerrainMap` is the only source of relief. Its `cells` value is a multiple of `CELL_BLOCK` (64), and `grid_for` turns a size in kilometres and a spacing into a valid grid.
 - Every write returns a `DirtyRect` of height samples. A map whose `cells` or `step_m` changed is shown with `Renderer::load_map`; otherwise `Renderer::update_map_region` refreshes the rectangle.
 - Edit order for a brush: `brush::footprint`, then `History::touch`, then `brush::apply`, and `History::commit` at the end of the stroke.
+- The view panel writes `EditorState::view` each frame; `sculpt::update` reads it afterwards.
+- Anything that edits or replaces the map calls `mark_region` or `mark_replaced`, and the frame loop refreshes the renderer.
 - `generate` runs on a worker thread, reports through `Progress`, and returns `None` when cancelled.
 - Code that works on the map on the CPU does not use Direct3D.
 
