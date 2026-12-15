@@ -1,20 +1,18 @@
-//! The generation panel: parameters, progress and cancellation.
-//!
-//! Only the basic settings so far. The full panel (chantier F) is not written
-//! yet: erosion, for one, keeps its default values.
+//! The generation panel: parameters, progress and cancellation (chantier F).
 
 use super::{
     panels::{label, value_column},
     EditorState,
 };
 use crate::terrain::{
-    generator::{generate, Preset, Progress},
+    generator::{erosion::ErosionParams, generate, Preset, Progress},
     map::{grid_for, TerrainMap, MAX_SIDE_M, MAX_STEP_M, MIN_SIDE_M, MIN_STEP_M},
 };
-use dear_imgui_rs::{Key, NumericFormat, SliderFlags, Ui, WindowFlags, WindowKey};
+use dear_imgui_rs::{Key, NumericFormat, SliderFlags, TreeNodeFlags, Ui, WindowFlags, WindowKey};
 use std::{
     sync::Arc,
     thread::{self, JoinHandle},
+    time::{SystemTime, UNIX_EPOCH},
 };
 
 const PRESETS: [(Preset, &str); 3] = [
@@ -71,6 +69,12 @@ fn settings(ui: &Ui, state: &mut EditorState) {
     if ui.input_int("##seed", &mut seed) {
         params.seed = seed.max(0) as u32;
     }
+    label(ui, column, "");
+    if ui.button_with_size("Random seed", [-1.0, 0.0]) {
+        // Any number that changes from one click to the next.
+        let time = SystemTime::now().duration_since(UNIX_EPOCH);
+        params.seed = time.map_or(0, |time| time.subsec_nanos() % 1_000_000);
+    }
 
     ui.spacing();
     ui.separator_with_text("Map");
@@ -124,6 +128,92 @@ fn settings(ui: &Ui, state: &mut EditorState) {
     }
     if state.generation.failed {
         ui.text("The generation failed.");
+    }
+
+    // Below the button, which must stay in sight.
+    ui.spacing();
+    if ui.collapsing_header("Erosion", TreeNodeFlags::empty()) {
+        erosion(ui, &mut state.generator.erosion);
+    }
+}
+
+fn erosion(ui: &Ui, params: &mut ErosionParams) {
+    let column = value_column(ui, &["Rock variation"]);
+    let setting = |name, id, range: (f32, f32), unit, value: &mut f32, help| {
+        label(ui, column, name);
+        slider(ui, id, range.0, range.1, unit, value);
+        tooltip(ui, help);
+    };
+    setting(
+        "River carving",
+        "##carving",
+        (0.0, 3.0),
+        "%.2f",
+        &mut params.carving,
+        "How deep rivers cut their valleys.",
+    );
+    setting(
+        "Deposits",
+        "##deposition",
+        (0.0, 2.0),
+        "%.2f",
+        &mut params.deposition,
+        "How readily rivers drop sediment, which flattens valley floors.",
+    );
+    setting(
+        "Rain",
+        "##rain",
+        (0.0, 2.0),
+        "%.2f",
+        &mut params.rain,
+        "Raindrops per sample: gullies and fans.",
+    );
+    setting(
+        "Scree angle",
+        "##talus",
+        (25.0, 60.0),
+        "%.0f deg",
+        &mut params.talus_deg,
+        "Steepest slope that loose rock keeps.",
+    );
+    label(ui, column, "Scree passes");
+    ui.set_next_item_width(-1.0);
+    ui.slider_config("##passes", 0u32, 100u32)
+        .flags(SliderFlags::ALWAYS_CLAMP)
+        .build(&mut params.talus_passes);
+    tooltip(ui, "How long loose rock slides down at the end.");
+    setting(
+        "Cliffs",
+        "##cliffs",
+        (0.0, 1.0),
+        "%.2f",
+        &mut params.cliffs,
+        "1 keeps rock faces standing, 0 lets them crumble.",
+    );
+    setting(
+        "Rock variation",
+        "##rock",
+        (0.0, 1.0),
+        "%.2f",
+        &mut params.rock_variation,
+        "Hard and soft rock, which breaks up even slopes.",
+    );
+    setting(
+        "Lake depth",
+        "##lake",
+        (0.5, 20.0),
+        "%.1f m",
+        &mut params.lake_depth_m,
+        "Shallower hollows are filled.",
+    );
+    if ui.button_with_size("Default erosion", [-1.0, 0.0]) {
+        *params = ErosionParams::default();
+    }
+}
+
+fn tooltip(ui: &Ui, text: &str) {
+    if ui.is_item_hovered() {
+        ui.tooltip_text(text);
     }
 }
 
