@@ -39,7 +39,7 @@ In the **God rays** group of the Settings panel, adjust **Radial samples** to re
 - GPU terrain
 - GPU grass
 - Four cascaded shadow maps for terrain and conifers
-- Rayleigh scattering and altitude-dependent valley haze
+- Rayleigh scattering and altitude-dependent valley haze, which fades distant terrain and clouds into the colour of the sky at the horizon
 - Raymarched clouds with moving shadows on land and water
 - ImGUI integration for debug operations
 

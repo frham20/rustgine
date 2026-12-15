@@ -105,6 +105,8 @@ float4 deferred_ps(float4 position : SV_Position) : SV_Target {
     if (surface.w == 0) {
         AtmosphereSample sky = sampleAtmosphere(atmosphereEye, direction, 1e8, 8);
         float4 cloud = filteredClouds(uv, size);
+        float2 deck = cloudInterval(atmosphereEye, direction, CLOUD_RANGE);
+        if (deck.y > deck.x) cloud = hazedCloud(atmosphereEye, direction, deck.x, cloud, sky.radiance);
         // The procedural scene covers only a small part of the planet.
         if (sky.hitsGround) {
             float3 ground = sky.radiance + sky.transmittance * float3(0.16, 0.20, 0.09) * daylightFill();
@@ -133,7 +135,8 @@ float4 deferred_ps(float4 position : SV_Position) : SV_Target {
     } else {
         color = shadeSurface(world, n, albedo.rgb, albedo.a, surface.z, matteGround);
     }
-    color = aerialColor(camera.xyz, world, color);
+    float3 horizon = horizonRadiance(camera.xyz, direction);
+    color = aerialColor(camera.xyz, world, color, horizon);
     float3 eye = camera.xyz * 0.001;
     if (max(radialOffsetSquared(eye), radialOffsetSquared(world * 0.001))
             >= CLOUD_BASE * (2 * EARTH_RADIUS + CLOUD_BASE)) {
@@ -142,6 +145,7 @@ float4 deferred_ps(float4 position : SV_Position) : SV_Target {
         if (min(span.y, limit) > span.x) {
             float4 cloud = limit >= span.y ? filteredClouds(uv, size)
                 : marchClouds(eye, direction, float2(span.x, limit), 1 / terrainParams.z);
+            if (limit >= span.y) cloud = hazedCloud(eye, direction, span.x, cloud, horizon);
             color = cloud.rgb + cloud.a * color;
         }
     }
