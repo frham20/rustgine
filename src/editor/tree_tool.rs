@@ -263,7 +263,7 @@ fn erase_at(state: &mut EditorState, center: Vec2) {
 }
 
 /// The Trees section of the Tools panel.
-pub fn panel(ui: &Ui, state: &mut EditorState) {
+pub fn buttons(ui: &Ui, state: &mut EditorState) {
     ui.spacing();
     ui.separator_with_text("Trees");
     let tools = [
@@ -283,7 +283,14 @@ pub fn panel(ui: &Ui, state: &mut EditorState) {
             state.trees.settings.mode = mode;
         }
     }
-    let column = value_column(ui, &["Min spacing", "Height max"]);
+    let trees = &state.map.trees;
+    ui.text_disabled(format!("Placed: {} / {}", trees.placed.len(), MAX_PLACED));
+    ui.text_disabled(format!("Cleared: {} / {}", trees.erased.len(), MAX_ERASED));
+}
+
+/// The settings of the active tree tool, in place of those of the sculpting brush.
+pub fn settings(ui: &Ui, state: &mut EditorState) {
+    let column = value_column(ui, &["Spacing", "Max size"]);
     let settings = &mut state.trees.settings;
     label(ui, column, "Radius");
     logarithmic(
@@ -300,13 +307,13 @@ pub fn panel(ui: &Ui, state: &mut EditorState) {
         "##tree_density",
         MIN_DENSITY,
         MAX_DENSITY,
-        "%.1f /100 m2",
+        "%.1f",
         &mut settings.density,
     );
     if ui.is_item_hovered() {
         ui.tooltip_text("Trees per 100 square metres. Holding the brush still adds no more.");
     }
-    label(ui, column, "Min spacing");
+    label(ui, column, "Spacing");
     logarithmic(
         ui,
         "##tree_spacing",
@@ -315,18 +322,21 @@ pub fn panel(ui: &Ui, state: &mut EditorState) {
         "%.1f m",
         &mut settings.spacing_m,
     );
-    label(ui, column, "Height min");
+    if ui.is_item_hovered() {
+        ui.tooltip_text("The closest that two placed trees can stand.");
+    }
+    label(ui, column, "Min size");
     height_slider(ui, "##tree_min", &mut settings.min_height_m);
-    label(ui, column, "Height max");
+    label(ui, column, "Max size");
     height_slider(ui, "##tree_max", &mut settings.max_height_m);
+    if ui.is_item_hovered() {
+        ui.tooltip_text("Tree heights in metres, drawn at random between min and max.");
+    }
     settings.max_height_m = settings.max_height_m.max(settings.min_height_m);
-    ui.checkbox("Random rotation", &mut settings.random_rotation);
+    ui.checkbox("Random turn", &mut settings.random_rotation);
     if ui.is_item_hovered() {
         ui.tooltip_text("Off gives every tree the same turn and shade.");
     }
-    let trees = &state.map.trees;
-    ui.text_disabled(format!("Placed: {} / {}", trees.placed.len(), MAX_PLACED));
-    ui.text_disabled(format!("Cleared: {} / {}", trees.erased.len(), MAX_ERASED));
 }
 
 fn height_slider(ui: &Ui, id: &str, value: &mut f32) {

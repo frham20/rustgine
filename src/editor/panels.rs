@@ -57,8 +57,14 @@ pub fn tools(ui: &Ui, key: &WindowKey, state: &mut EditorState, shell: &mut Shel
                     trees.mode = Mode::Off;
                 }
             }
+            tree_tool::buttons(ui, state);
             ui.spacing();
             ui.separator_with_text("Brush");
+            if state.trees.is_active() {
+                tree_tool::settings(ui, state);
+                return;
+            }
+            let brush = &mut state.brush;
             label(ui, column, "Radius");
             logarithmic(
                 ui,
@@ -91,7 +97,6 @@ pub fn tools(ui: &Ui, key: &WindowKey, state: &mut EditorState, shell: &mut Shel
             if ui.is_item_hovered() {
                 ui.tooltip_text("0 gives a hard edge, 1 fades out from the centre.");
             }
-            tree_tool::panel(ui, state);
         });
     shell.panels.tools = open;
 }
