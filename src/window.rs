@@ -4,6 +4,7 @@ use crate::{
     window_input::{WindowInput, IDLE_TITLE},
     AppResult,
 };
+use std::time::{Duration, Instant};
 use windows::{
     core::{w, Error},
     Win32::{
@@ -126,5 +127,34 @@ impl OwnedWindow {
         let mut rect = RECT::default();
         GetClientRect(self.handle, &mut rect)?;
         Ok([rect.right as u32, rect.bottom as u32])
+    }
+}
+
+/// The size of the area to draw in, or `None` after waiting for a message while
+/// the window is minimised.
+pub unsafe fn visible_size(hwnd: HWND) -> AppResult<Option<[u32; 2]>> {
+    let mut rect = RECT::default();
+    GetClientRect(hwnd, &mut rect)?;
+    if IsIconic(hwnd).as_bool() || rect.right == 0 || rect.bottom == 0 {
+        WaitMessage()?;
+        return Ok(None);
+    }
+    Ok(Some([rect.right as u32, rect.bottom as u32]))
+}
+
+/// Tells once a second that the display of the window should be looked at again.
+pub struct DisplayCheck(Instant);
+
+impl DisplayCheck {
+    pub fn new() -> Self {
+        Self(Instant::now())
+    }
+
+    pub fn due(&mut self, now: Instant) -> bool {
+        let due = now.duration_since(self.0) >= Duration::from_secs(1);
+        if due {
+            self.0 = now;
+        }
+        due
     }
 }

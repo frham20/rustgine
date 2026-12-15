@@ -5,18 +5,22 @@ use super::{
     EditorState, MapChange,
 };
 use crate::{
-    camera::Camera, fps::pace_frame, renderer::Renderer, scene::Animation, settings::SettingsPanel,
-    terrain::floor::Floor, window_input::WindowInput, AppResult,
+    camera::Camera,
+    fps::pace_frame,
+    renderer::Renderer,
+    scene::Animation,
+    settings::SettingsPanel,
+    terrain::floor::Floor,
+    window::{visible_size, DisplayCheck},
+    window_input::WindowInput,
+    AppResult,
 };
 use dear_imgui_rs::ConfigFlags;
-use std::{
-    path::Path,
-    time::{Duration, Instant},
-};
+use std::{path::Path, time::Instant};
 use windows::{
     core::w,
     Win32::{
-        Foundation::{HWND, RECT},
+        Foundation::HWND,
         UI::{HiDpi::GetDpiForWindow, WindowsAndMessaging::*},
     },
 };
@@ -60,7 +64,7 @@ pub unsafe fn run(
     let mut side_m = state.map.side_m();
 
     let mut previous = Instant::now();
-    let mut display_check = previous;
+    let mut display_check = DisplayCheck::new();
     let mut frame = 0u64;
     // Whether the last frame still changed the terrain mesh.
     let mut refining = true;
@@ -76,19 +80,12 @@ pub unsafe fn run(
         if window.take_close_request() && file_menu::may_discard(hwnd, &mut state) {
             return Ok(());
         }
-        let mut rect = RECT::default();
-        GetClientRect(hwnd, &mut rect)?;
-        if IsIconic(hwnd).as_bool() || rect.right == 0 || rect.bottom == 0 {
-            WaitMessage()?;
+        let Some(size) = visible_size(hwnd)? else {
             previous = Instant::now();
             continue;
-        }
+        };
         let now = Instant::now();
-        let check_display = now.duration_since(display_check) >= Duration::from_secs(1);
-        if check_display {
-            display_check = now;
-        }
-        renderer.refresh(hwnd, rect.right as u32, rect.bottom as u32, check_display)?;
+        renderer.refresh(hwnd, size[0], size[1], display_check.due(now))?;
         let seconds = now.duration_since(previous).as_secs_f32();
         previous = now;
         // A capture does not depend on how long its frames took.
@@ -103,7 +100,7 @@ pub unsafe fn run(
         shell.look = window.look_delta();
         let interface = panel.interface_frame(
             &window.panel,
-            [rect.right as f32, rect.bottom as f32, shell.scale],
+            [size[0] as f32, size[1] as f32, shell.scale],
             seconds,
             renderer,
             |ui| ui::draw(ui, &mut state, &mut shell),

@@ -8,20 +8,17 @@ use crate::{
     scene::Animation,
     settings::SettingsPanel,
     terrain::{self, floor::Floor},
-    window::OwnedWindow,
+    window::{visible_size, DisplayCheck, OwnedWindow},
     AppResult,
 };
-use std::time::{Duration, Instant};
-use windows::Win32::{
-    Foundation::*,
-    UI::{
-        HiDpi::GetDpiForWindow,
-        Input::KeyboardAndMouse::{
-            VK_DELETE, VK_ESCAPE, VK_F1, VK_F3, VK_F4, VK_F5, VK_INSERT, VK_OEM_MINUS, VK_OEM_PLUS,
-            VK_SPACE,
-        },
-        WindowsAndMessaging::*,
+use std::time::Instant;
+use windows::Win32::UI::{
+    HiDpi::GetDpiForWindow,
+    Input::KeyboardAndMouse::{
+        VK_DELETE, VK_ESCAPE, VK_F1, VK_F3, VK_F4, VK_F5, VK_INSERT, VK_OEM_MINUS, VK_OEM_PLUS,
+        VK_SPACE,
     },
+    WindowsAndMessaging::*,
 };
 
 pub unsafe fn run(
@@ -31,9 +28,8 @@ pub unsafe fn run(
     renderer: &mut Renderer,
 ) -> AppResult<()> {
     let hwnd = window.handle;
-    let mut rect = RECT::default();
     let mut previous = Instant::now();
-    let mut display_check = previous;
+    let mut display_check = DisplayCheck::new();
     let mut fps = FpsCounter::new(previous);
     let mut playing = true;
     let mut camera = Camera::alpine_overlook();
@@ -109,19 +105,13 @@ pub unsafe fn run(
             let _ = TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }
-        GetClientRect(hwnd, &mut rect)?;
-        if IsIconic(hwnd).as_bool() || rect.right == 0 || rect.bottom == 0 {
-            WaitMessage()?;
+        let Some(size) = visible_size(hwnd)? else {
             previous = Instant::now();
             fps = FpsCounter::new(previous);
             continue;
-        }
+        };
         let now = Instant::now();
-        let check_display = now.duration_since(display_check) >= Duration::from_secs(1);
-        if check_display {
-            display_check = now;
-        }
-        renderer.refresh(hwnd, rect.right as u32, rect.bottom as u32, check_display)?;
+        renderer.refresh(hwnd, size[0], size[1], display_check.due(now))?;
         let seconds = now.duration_since(previous).as_secs_f64();
         let (movement, mouse, boost) = window.input.sample(hwnd);
         camera.update(movement, mouse, seconds.min(0.1) as f32, boost);
@@ -145,11 +135,7 @@ pub unsafe fn run(
         };
         let settings = panel.frame(
             &window.input.panel,
-            [
-                rect.right as f32,
-                rect.bottom as f32,
-                dpi.max(96) as f32 / 96.0,
-            ],
+            [size[0] as f32, size[1] as f32, dpi.max(96) as f32 / 96.0],
             seconds as f32,
             &mut animation,
             &mut camera,
