@@ -12,9 +12,11 @@ use windows::{
 impl Renderer {
     /// Shows another map, which may have another size.
     pub unsafe fn load_map(&mut self, map: &TerrainMap) -> Result<()> {
-        self.record_now(|device, list, staging, scene| {
-            scene.terrain.rebuild(device, list, staging, map)
-        })
+        // The editor's first map is usually the one that was built at startup.
+        if self.scene.terrain.shows(map) {
+            return Ok(());
+        }
+        self.record_now(|device, list, staging, scene| scene.load_map(device, list, staging, map))
     }
 
     /// Refreshes the edited area of the map that is on screen.

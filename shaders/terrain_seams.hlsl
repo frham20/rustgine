@@ -8,10 +8,9 @@ RWStructuredBuffer<uint3> triangleIndices : register(u8);
 
 cbuffer SeamPass : register(b1) { uint stride; }
 
-[numthreads(128, 1, 1)]
-void terrain_seam_clear(uint id : SV_DispatchThreadID) {
-    uint width = terrainGrid.x + 1;
-    if (id < width * width) edgeConstraints[id] = 0;
+[numthreads(8, 8, 1)]
+void terrain_seam_clear(uint2 p : SV_DispatchThreadID) {
+    if (all(p <= terrainGrid.x)) edgeConstraints[gridIndex(p)] = 0;
 }
 
 void markEdge(uint endpointA, uint endpointB) {
@@ -34,7 +33,7 @@ void terrain_seam_mark(uint rank : SV_DispatchThreadID) {
     uint slot = rankedSlot(activeTree, rank, true);
     // Cache the new rank-to-slot mapping for both LOD kernels on the next update.
     activePool[terrainGrid.w + rank] = slot;
-    uint3 corners = terrainNodes[activePool[slot]].corners;
+    uint3 corners = nodeCorners(activePool[slot]);
     // The index is the packed grid position consumed by the terrain vertex shader.
     triangleIndices[rank] = corners;
     markEdge(corners.x, corners.y);
@@ -46,8 +45,7 @@ void terrain_seam_mark(uint rank : SV_DispatchThreadID) {
 void terrain_seam_resolve(uint2 id : SV_DispatchThreadID) {
     uint2 p = id * stride;
     if (any(p > terrainGrid.x)) return;
-    uint tiles = uint(sqrt(float(terrainGrid.y / 2)));
-    if (stride < terrainGrid.x / tiles && ((id.x | id.y) & 1) == 0) return;
+    if (stride < ROOT_CELLS && ((id.x | id.y) & 1) == 0) return;
     uint index = gridIndex(p);
     uint constraint = edgeConstraints[index];
     if (constraint == 0) {

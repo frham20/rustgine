@@ -35,7 +35,7 @@ Surface land_vs(Vertex v) {
 
 AlpineSurface mountainSurface(Surface input) {
     float3 n = normalize(input.normal);
-    float alpine = smoothstep(480, 1000, input.world.y) + 0.7 * (1 - n.y);
+    float alpine = smoothstep(lakeLevel + 315, lakeLevel + 835, input.world.y) + 0.7 * (1 - n.y);
     float2 grainUV = input.world.xz * 0.0045;
     float grain = filteredMottling(grainUV, max(length(ddx(grainUV)),length(ddy(grainUV))));
     float3 base = lerp(float3(0.043, 0.083, 0.043), float3(0.24, 0.23, 0.195),

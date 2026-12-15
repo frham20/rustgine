@@ -7,10 +7,9 @@ float cross2(float2 a, float2 b) { return a.x * b.y - a.y * b.x; }
 
 float4 groundSurface(float2 worldXZ) {
     float2 p = worldXZ / terrainParams.x + 0.5 * terrainGrid.x;
-    uint tiles = uint(sqrt(float(terrainGrid.y / 2)));
-    uint span = terrainGrid.x / tiles;
-    uint2 tile = min(uint2(p / span), tiles - 1);
-    float2 nw = float2(tile * span), se = nw + span;
+    uint tiles = terrainGrid.x / ROOT_CELLS;
+    uint2 tile = min(uint2(p / ROOT_CELLS), tiles - 1);
+    float2 nw = float2(tile * ROOT_CELLS), se = nw + ROOT_CELLS;
     float2 local = p - nw;
     bool upper = local.x > local.y;
     uint root = (2 * (tile.y * tiles + tile.x) + uint(upper)) * terrainGrid.z;

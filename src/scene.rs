@@ -1,6 +1,6 @@
 use crate::{
     camera::{frustum_planes, Camera},
-    terrain,
+    terrain::TerrainConstants,
 };
 use glam::{Mat4, Vec3};
 use std::f64::consts::TAU;
@@ -146,6 +146,8 @@ pub struct Frame {
     pub cloud_quality: CloudQuality,
     pub sun_shaft_quality: SunShaftQuality,
     _sun_shaft_padding: [u32; 2],
+    map_extent: [f32; 4],
+    map_clearing: [f32; 4],
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -162,6 +164,7 @@ impl Frame {
         exposure_ev: f32,
         hdr: bool,
         peak_nits: f32,
+        terrain: TerrainConstants,
     ) -> Self {
         let aspect = width as f32 / height as f32;
         // Reverse camera depth so D32_FLOAT keeps enough precision for world-space
@@ -182,24 +185,26 @@ impl Frame {
             grass: [animation.wind_time as f32, 1.0, 1.0, 1.0],
             output: [exposure_ev.exp2(), hdr as u8 as f32, 160.0, peak_nits],
             terrain_params: [
-                terrain::GRID_STEP,
+                terrain.step_m,
                 height as f32,
                 0.5 * height as f32 * projection.y_axis.y,
                 width as f32,
             ],
-            terrain_grid: terrain::GRID,
+            terrain_grid: terrain.grid,
             fps_hud: [0; 4],
             depth_projection: [
                 projection.z_axis.z,
                 projection.w_axis.z,
                 animation.cloud_wind as f32,
-                terrain::alpine::LAKE_LEVEL,
+                terrain.water_level,
             ],
             terrain_frustum: frustum_planes(view_projection).map(|plane| plane.to_array()),
             shadow_ranges: [0.0; SHADOW_CASCADES],
             cloud_quality: CloudQuality::default(),
             sun_shaft_quality: SunShaftQuality::default(),
             _sun_shaft_padding: [0; 2],
+            map_extent: terrain.landforms,
+            map_clearing: [terrain.clearing[0], terrain.clearing[1], 0.0, 0.0],
         }
     }
 

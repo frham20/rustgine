@@ -14,11 +14,14 @@ static const uint KEEP = 0, SPLIT = 1, MERGE = 2;
 static const uint UPDATE_THREADS = 128;
 static const uint REDUCE_THREADS = 64;
 static const float SPLIT_PIXELS = 6.0, MERGE_PIXELS = 3.9;
+// Threads in one row of the initialisation dispatch.
+static const uint INIT_ROW_THREADS = 32768 * UPDATE_THREADS;
 
 uint stableCountIndex() { return bitmapWords() + terrainGrid.w / UPDATE_THREADS; }
 
 [numthreads(UPDATE_THREADS, 1, 1)]
-void terrain_init(uint id : SV_DispatchThreadID) {
+void terrain_init(uint3 thread : SV_DispatchThreadID) {
+    uint id = thread.y * INIT_ROW_THREADS + thread.x;
     uint roots = terrainGrid.y, stride = terrainGrid.z;
     if (id < roots * stride) {
         uint root = id / stride;
@@ -28,12 +31,18 @@ void terrain_init(uint id : SV_DispatchThreadID) {
         pool[id] = id * stride + 1;
         pool[terrainGrid.w + id] = id;
     }
-    if (id < bitmapWords()) occupancy[id] = id < roots / 32 ? 0xffffffff : 0;
+    if (id < bitmapWords()) {
+        occupancy[id] = id < roots / 32 ? 0xffffffff : id == roots / 32 ? (1u << (roots % 32)) - 1 : 0;
+    }
     if (id == 0) occupancy[stableCountIndex()] = 0;
 }
 
-float projectedError(TerrainNode node) {
-    uint2 pa = gridPosition(node.corners.x), pb = gridPosition(node.corners.y), pc = gridPosition(node.corners.z);
+float projectedError(uint nodeId) {
+    uint3 corners = nodeCorners(nodeId);
+    uint perRoot = terrainGrid.z / 2, index = nodeId % terrainGrid.z;
+    // The finest triangles have no midpoint left to move.
+    float nodeError = index < perRoot ? nodeErrors[nodeId / terrainGrid.z * perRoot + index] : 0.0;
+    uint2 pa = gridPosition(corners.x), pb = gridPosition(corners.y), pc = gridPosition(corners.z);
     float3 a = terrainPosition(pa, terrainSamples[gridIndex(pa)].x);
     float3 b = terrainPosition(pb, terrainSamples[gridIndex(pb)].x);
     float3 c = terrainPosition(pc, terrainSamples[gridIndex(pc)].x);
@@ -41,13 +50,13 @@ float projectedError(TerrainNode node) {
     float distance = length(view);
     float3 normal = normalize(cross(b - a, c - a));
     float incidence = max(0.42, abs(dot(normal, view)) / max(distance, 1.0));
-    float pixels = terrainParams.z * node.error / (max(distance, 15.0) * incidence);
+    float pixels = terrainParams.z * nodeError / (max(distance, 15.0) * incidence);
     if (pixels >= MERGE_PIXELS && distance > 192.0) {
         float3 lo = min(a, min(b, c));
         float3 hi = max(a, max(b, c));
         // Bound the whole subtree, including height departures from the parent triangle.
-        lo.y -= node.error;
-        hi.y += node.error;
+        lo.y -= nodeError;
+        hi.y += nodeError;
         float outside = 0.0;
         [unroll] for (uint i = 0; i < 6; ++i) {
             float4 plane = terrainFrustum[i];
@@ -67,13 +76,13 @@ uint3 classify(uint slot) {
     uint nodeId = pool[slot];
     uint index = nodeId % terrainGrid.z;
     uint action = KEEP, sibling = 0;
-    float error = projectedError(terrainNodes[nodeId]);
+    float error = projectedError(nodeId);
     if (index < terrainGrid.z / 2 && error > SPLIT_PIXELS) {
         action = SPLIT;
     } else if (index > 1 && error < MERGE_PIXELS) {
         sibling = leafSlots[nodeId ^ 1];
         uint parent = nodeId - index + index / 2;
-        if (sibling != 0 && projectedError(terrainNodes[parent]) < MERGE_PIXELS) action = MERGE;
+        if (sibling != 0 && projectedError(parent) < MERGE_PIXELS) action = MERGE;
     }
     return uint3(nodeId, action, sibling);
 }

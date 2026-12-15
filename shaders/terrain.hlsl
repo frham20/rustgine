@@ -91,7 +91,7 @@ GBuffer terrain_ps(TerrainVertex input) {
     // individual tile variations become too small to distinguish.
     float range = distance(camera.xyz, input.world);
     float timber = 1 - smoothstep(lakeLevel + 350, lakeLevel + 510, input.world.y);
-    float clear = smoothstep(105, 275, length(input.world.xz - float2(1020, 1520)));
+    float clear = smoothstep(105, 275, length(input.world.xz - mapClearing.xy));
     float grain = filteredMottling(xz * 0.004, footprint * 0.004);
     float3 rock = lerp(float3(0.15,0.155,0.145), float3(0.31,0.30,0.255), grain);
     float bare = smoothstep(0.32, 0.78, length(n.xz) + 0.45 * (1 - timber));

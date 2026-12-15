@@ -1,5 +1,12 @@
-use super::heightfield::{fractal, noise};
+//! The hand-shaped "Lac alpin" preset, and the scenery derived from any map:
+//! the ranges beyond its edges, its forest density and its landform maps.
+
+use super::{
+    heightfield::{fractal, noise},
+    map::{TerrainMap, DEFAULT_SIDE_M},
+};
 use glam::Vec2;
+use rayon::prelude::*;
 
 pub const LAKE_LEVEL: f32 = 165.0;
 pub const OVERLOOK: Vec2 = Vec2::new(1020.0, 1520.0);
@@ -50,67 +57,251 @@ pub fn height(p: Vec2) -> f32 {
     LAKE_LEVEL + land + bench * (meadow - land)
 }
 
-// World-space elevation beyond the playable heightfield. Each belt has its own
-// crest and saddles, so the near and far silhouettes separate as the camera moves.
-pub fn outer_height(p: Vec2) -> f32 {
-    let k = p * 0.001;
-    let radius = k.abs().max_element();
-    let blend = smooth(2.50, 3.18, radius);
+/// Whether `map` is the preset, edited or not: most probes still match it.
+pub fn is_preset(map: &TerrainMap) -> bool {
+    let matching = (0..25)
+        .filter(|i| {
+            let x = (2 * (i % 5) + 1) * map.cells / 10;
+            let z = (2 * (i / 5) + 1) * map.cells / 10;
+            (map.height(x, z) - height(map.position(x, z))).abs() < 0.01
+        })
+        .count();
+    matching >= 17
+}
+
+/// The meadow that the preset keeps clear of trees around its start view.
+pub fn clearing(map: &TerrainMap) -> Option<Vec2> {
+    is_preset(map).then_some(OVERLOOK)
+}
+
+// The far ranges around the preset. Each belt has its own crest and saddles, so
+// the near and far silhouettes separate as the camera moves.
+fn far_height(k: Vec2, radius: f32) -> f32 {
     let warp = (fractal(k * 0.33, 87) - 0.5) * 2.0;
     let rugged = fractal(k * 0.92, 519);
     let crest = |distance: f32, width: f32| (-((radius + warp - distance) / width).powi(2)).exp();
-    let far = 175.0
+    175.0
         + 160.0 * rugged
         + crest(4.7, 0.85) * (260.0 + 900.0 * rugged)
         + crest(8.0, 1.1) * (650.0 + 1800.0 * rugged)
-        + crest(12.8, 1.35) * (1060.0 + 2350.0 * rugged);
+        + crest(12.8, 1.35) * (1060.0 + 2350.0 * rugged)
+}
+
+// World-space elevation beyond the preset's heightfield.
+fn outer_height(p: Vec2) -> f32 {
+    let k = p * 0.001;
+    let radius = k.abs().max_element();
+    let blend = smooth(2.50, 3.18, radius);
+    let far = far_height(k, radius);
     if blend == 1.0 {
         return far;
     }
     height(p) * (1.0 - blend) + far * blend
 }
 
-pub fn forest_density(p: Vec2, altitude: f32, slope: f32) -> f32 {
+/// The ground around a map, which starts at the elevation of its edge.
+pub struct Surroundings<'a> {
+    map: &'a TerrainMap,
+    water_level: f32,
+    /// The preset at its own size has a formula that continues beyond its edge.
+    preset: bool,
+    /// Elevations along the boundary in the order of `edge_sample`. For the
+    /// preset, their differences from the formula.
+    edge: Vec<f32>,
+    /// Running integral of `edge`, one entry longer.
+    integral: Vec<f64>,
+    /// The formula alone still meets the edge of the preset.
+    pristine: bool,
+}
+
+impl<'a> Surroundings<'a> {
+    pub fn new(map: &'a TerrainMap, water_level: f32) -> Self {
+        let preset = map.side_m() == DEFAULT_SIDE_M && is_preset(map);
+        let edge: Vec<f32> = (0..4 * map.cells)
+            .map(|i| {
+                let (x, z) = Self::edge_sample(map, i);
+                map.height(x, z)
+                    - if preset {
+                        height(map.position(x, z))
+                    } else {
+                        0.0
+                    }
+            })
+            .collect();
+        let mut sum = 0.0;
+        let mut integral = vec![0.0];
+        for i in 0..edge.len() {
+            sum += 0.5 * f64::from(edge[i] + edge[(i + 1) % edge.len()]);
+            integral.push(sum);
+        }
+        let pristine = preset && edge.iter().all(|&difference| difference == 0.0);
+        Self {
+            map,
+            water_level,
+            preset,
+            edge,
+            integral,
+            pristine,
+        }
+    }
+
+    pub fn pristine(&self) -> bool {
+        self.pristine
+    }
+
+    /// The sample at boundary position `i` of `4 * cells`, going around from the
+    /// (-x, -z) corner towards +x first.
+    pub fn edge_sample(map: &TerrainMap, i: u32) -> (u32, u32) {
+        let c = map.cells;
+        let j = i % c;
+        match i / c {
+            0 => (j, 0),
+            1 => (c, j),
+            2 => (c - j, c),
+            _ => (0, c - j),
+        }
+    }
+
+    // The boundary position nearest to `p`.
+    fn edge_position(&self, p: Vec2) -> f32 {
+        let c = self.map.cells as f32;
+        let half = self.map.side_m() * 0.5;
+        let samples = |v: f32| (v.clamp(-half, half) + half) / self.map.step_m;
+        if p.x.abs() >= p.y.abs() {
+            if p.x >= 0.0 {
+                c + samples(p.y)
+            } else {
+                3.0 * c + (c - samples(p.y))
+            }
+        } else if p.y < 0.0 {
+            samples(p.x)
+        } else {
+            2.0 * c + (c - samples(p.x))
+        }
+    }
+
+    // The edge profile at `at`, averaged over `window` samples on each side.
+    fn edge_at(&self, at: f32, window: f32) -> f32 {
+        let n = self.edge.len();
+        // The profile is linear between samples, so its integral is quadratic.
+        let integral = |s: f64| {
+            let laps = (s / n as f64).floor();
+            let s = s - laps * n as f64;
+            let i = (s as usize).min(n - 1);
+            let t = s - i as f64;
+            let (a, b) = (f64::from(self.edge[i]), f64::from(self.edge[(i + 1) % n]));
+            laps * self.integral[n] + self.integral[i] + t * (a + 0.5 * t * (b - a))
+        };
+        if window < 0.01 {
+            let i = (at as usize).min(n - 1);
+            let t = at - i as f32;
+            return self.edge[i] + t * (self.edge[(i + 1) % n] - self.edge[i]);
+        }
+        let (at, window) = (f64::from(at), f64::from(window));
+        ((integral(at + window) - integral(at - window)) / (2.0 * window)) as f32
+    }
+
+    /// Elevation at `p`, outside the map or on its boundary.
+    pub fn height(&self, p: Vec2) -> f32 {
+        let half = self.map.side_m() * 0.5;
+        let beyond = p.abs().max_element() - half;
+        if self.preset {
+            let base = outer_height(p);
+            if self.pristine {
+                return base;
+            }
+            let fade = 1.0 - smooth(0.0, 680.0, beyond);
+            return base + fade * self.edge_at(self.edge_position(p), 0.0);
+        }
+        if beyond <= 0.0 {
+            return self.map.height_at(p);
+        }
+        // Widen the average with distance, so that the edge profile does not
+        // extend outwards as parallel ridges.
+        let window = (0.6 * beyond).min(half * 0.5) / self.map.step_m;
+        let edge = self.edge_at(self.edge_position(p), window);
+        let far = far_height(p * 0.001, beyond * 0.001 + 2.5) + self.water_level - LAKE_LEVEL;
+        let reach = (2.0 * (edge - far).abs()).clamp(680.0, 2000.0);
+        let blend = smooth(0.0, reach, beyond);
+        let detail =
+            (fractal(p * 0.005, 133) - 0.5) * 90.0 * smooth(0.0, 200.0, beyond) * (1.0 - blend);
+        edge + (far - edge) * blend + detail
+    }
+}
+
+pub fn forest_density(
+    p: Vec2,
+    altitude: f32,
+    slope: f32,
+    water_level: f32,
+    clearing: Option<Vec2>,
+) -> f32 {
     let stand = 0.65 * noise(p * 0.0036, 811) + 0.35 * noise(p * 0.012, 207);
-    let timberline = 575.0 + 145.0 * stand;
-    let offset = p - OVERLOOK;
-    let clearing = smooth(
-        100.0,
-        355.0,
-        (offset / Vec2::new(1.55, 1.0)).length() - 0.33 * offset.x + 95.0 * (stand - 0.5),
-    );
-    smooth(LAKE_LEVEL + 2.0, LAKE_LEVEL + 13.0, altitude)
+    let timberline = water_level + 410.0 + 145.0 * stand;
+    let clearing = clearing.map_or(1.0, |center| {
+        let offset = p - center;
+        smooth(
+            100.0,
+            355.0,
+            (offset / Vec2::new(1.55, 1.0)).length() - 0.33 * offset.x + 95.0 * (stand - 0.5),
+        )
+    });
+    smooth(water_level + 2.0, water_level + 13.0, altitude)
         * (1.0 - smooth(timberline - 95.0, timberline, altitude))
         * (1.0 - smooth(0.68, 1.05, slope))
         * smooth(0.17, 0.55, stand)
         * clearing
 }
 
-pub const LANDFORM_SIDE: usize = 256;
+// Metres per texel of the inner landform map of a 5 km terrain.
+const INNER_TEXEL_M: f32 = DEFAULT_SIDE_M / 256.0;
+
+/// Side of the area that the outer landform map covers.
+pub fn outer_span(side_m: f32) -> f32 {
+    side_m + 27_000.0
+}
 
 // Texel centers cover the basin and the outer ranges independently. Channels
 // record shelter, uphill scree sources and the density used to scatter trees.
-pub fn landform_maps(terrain: &super::Terrain) -> [Vec<u8>; 2] {
-    const SIDE: i32 = LANDFORM_SIDE as i32;
-    [(super::SIDE_METERS, 3, 8), (32_000.0, 1, 3)].map(|(span, near, far)| {
-        let mut map = Vec::with_capacity(4 * LANDFORM_SIDE * LANDFORM_SIDE);
-        let step = span / SIDE as f32;
+// Returns the texels per side of both maps, then their data.
+pub fn landform_maps(
+    map: &TerrainMap,
+    around: &Surroundings,
+    water_level: f32,
+) -> (usize, [Vec<u8>; 2]) {
+    let side_m = map.side_m();
+    let side = ((side_m / INNER_TEXEL_M) as u32)
+        .next_power_of_two()
+        .clamp(256, 1024) as i32;
+    let clearing = clearing(map);
+    let layers = [(side_m, true), (outer_span(side_m), false)].map(|(span, inner)| {
+        let step = span / side as f32;
+        // Sample offsets in texels that keep their reach in metres.
+        let (near_m, far_m) = if inner {
+            (3.0 * INNER_TEXEL_M, 8.0 * INNER_TEXEL_M)
+        } else {
+            (125.0, 375.0)
+        };
+        let near = ((near_m / step).round() as i32).max(1);
+        let far = ((far_m / step).round() as i32).max(near + 1);
         let world = |x, z| (Vec2::new(x as f32, z as f32) + 0.5) * step - span * 0.5;
-        let mut heights = Vec::with_capacity((SIDE * SIDE) as usize);
-        for z in 0..SIDE {
-            for x in 0..SIDE {
-                let p = world(x, z);
-                heights.push(if p.abs().max_element() <= super::SIDE_METERS * 0.5 {
-                    terrain.approximate_height(p)
+        let heights: Vec<f32> = (0..side * side)
+            .into_par_iter()
+            .map(|i| {
+                let p = world(i % side, i / side);
+                if p.abs().max_element() <= side_m * 0.5 {
+                    map.height_at(p)
                 } else {
-                    outer_height(p)
-                });
-            }
-        }
+                    around.height(p)
+                }
+            })
+            .collect();
         let height =
-            |x: i32, z: i32| heights[(z.clamp(0, SIDE - 1) * SIDE + x.clamp(0, SIDE - 1)) as usize];
-        for z in 0..SIDE {
-            for x in 0..SIDE {
+            |x: i32, z: i32| heights[(z.clamp(0, side - 1) * side + x.clamp(0, side - 1)) as usize];
+        (0..side * side)
+            .into_par_iter()
+            .flat_map_iter(|i| {
+                let (x, z) = (i % side, i / side);
                 let center = height(x, z);
                 let mut hollow = 0.0;
                 let mut cliff = 0.0_f32;
@@ -135,16 +326,17 @@ pub fn landform_maps(terrain: &super::Terrain) -> [Vec<u8>; 2] {
                 }
                 let shelter = smooth(-0.04, 0.20, hollow / 8.0);
                 let source = smooth(0.47, 1.02, cliff);
-                let canopy = if span == super::SIDE_METERS {
+                let canopy = if inner {
                     let dx = height(x + 1, z) - height(x - 1, z);
                     let dz = height(x, z + 1) - height(x, z - 1);
-                    forest_density(world(x, z), center, dx.hypot(dz) / (2.0 * step))
+                    let slope = dx.hypot(dz) / (2.0 * step);
+                    forest_density(world(x, z), center, slope, water_level, clearing)
                 } else {
                     0.0
                 };
-                map.extend([shelter, source, canopy, 0.0].map(|v| (255.0 * v).round() as u8));
-            }
-        }
-        map
-    })
+                [shelter, source, canopy, 0.0].map(|v| (255.0 * v).round() as u8)
+            })
+            .collect()
+    });
+    (side as usize, layers)
 }

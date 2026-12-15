@@ -22,10 +22,11 @@ Texture2DArray<float4> landforms : register(t16);
 SamplerState landformSampler : register(s3);
 
 float3 alpineLandforms(float2 p, float2 dx, float2 dy) {
-    float blend = smoothstep(2250, 2500, max(abs(p.x), abs(p.y)));
+    float blend = smoothstep(mapExtent.z, mapExtent.w, max(abs(p.x), abs(p.y)));
     float3 inner = 0, outer = 0;
-    if (blend < 1) inner = landforms.SampleGrad(landformSampler, float3(p / 5000 + 0.5, 0), dx / 5000, dy / 5000).rgb;
-    if (blend > 0) outer = landforms.SampleGrad(landformSampler, float3(p / 32000 + 0.5, 1), dx / 32000, dy / 32000).rgb;
+    float near = mapExtent.x, far = mapExtent.y;
+    if (blend < 1) inner = landforms.SampleGrad(landformSampler, float3(p * near + 0.5, 0), dx * near, dy * near).rgb;
+    if (blend > 0) outer = landforms.SampleGrad(landformSampler, float3(p * far + 0.5, 1), dx * far, dy * far).rgb;
     return lerp(inner, outer, blend);
 }
 
