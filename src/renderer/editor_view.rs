@@ -1,34 +1,98 @@
-//! Frames of the editor. For now they hold the interface only; chantier B adds
-//! the 3D view, rendered off screen and shown in a panel.
+//! Frames of the editor: the scene, rendered off screen at the size of the view
+//! panel, and the interface around it.
 
-use super::Renderer;
-use crate::{capture::Readback, gpu::transition, AppResult};
-use dear_imgui_rs::render::PendingFrame;
+use super::{imgui::user_texture_id, RenderMode, Renderer, SAMPLE_STATE, VIEW_RTV};
+use crate::{
+    camera::Camera,
+    capture::Readback,
+    gpu::{readback_u32, resource, texture, transition},
+    scene::Animation,
+    AppResult,
+};
+use dear_imgui_rs::{render::PendingFrame, TextureId};
 use std::path::Path;
 use windows::{
-    core::Interface,
+    core::{Interface, Result},
     Win32::Graphics::{Direct3D12::*, Dxgi::*},
 };
 
 // Display-referred sRGB.
 const BACKGROUND: f32 = 0.08;
+// The user texture of the interface that holds the view.
+const VIEW_SLOT: usize = 0;
+
+/// What the view panel shows in one frame.
+pub struct SceneView<'a> {
+    /// Size of the image in pixels.
+    pub size: [u32; 2],
+    pub camera: &'a Camera,
+    pub animation: Animation,
+}
+
+/// The tone mapped image of the scene, in the encoding of the swap chain.
+pub(super) struct ViewTarget {
+    color: ID3D12Resource,
+    pub(super) size: [u32; 2],
+    hdr: bool,
+}
+
+/// The texture that the interface draws to show the view.
+pub fn view_texture() -> TextureId {
+    user_texture_id(VIEW_SLOT)
+}
 
 impl Renderer {
+    /// Draws the interface, with the scene in its view panel if it shows one.
+    /// Returns whether the terrain mesh of that view is still changing.
     pub unsafe fn draw_editor(
         &mut self,
         interface: PendingFrame<'_>,
+        view: Option<SceneView<'_>>,
         capture: Option<&Path>,
-    ) -> AppResult<()> {
+    ) -> AppResult<bool> {
         if self.overlay.retires_textures(&interface) {
             self.idle()?;
+        }
+        if let Some(view) = &view {
+            self.fit_view(view.size)?;
         }
         let i = self.swap.GetCurrentBackBufferIndex() as usize;
         let slot = &mut self.slots[i];
         self.timeline.wait(slot.fence_value)?;
         slot.overlay_staging.clear();
         slot.allocator.Reset()?;
+        self.list.Reset(&slot.allocator, None)?;
+        let mut refining = false;
+        let mut triangles = None;
+        if let Some(view) = &view {
+            refining = self.record_scene(
+                i,
+                view.camera,
+                view.animation,
+                0.0,
+                RenderMode::Normal,
+                [0; 4],
+                None,
+            )?;
+            let color = &self.view.as_ref().unwrap().color;
+            transition(
+                &self.list,
+                color,
+                SAMPLE_STATE,
+                D3D12_RESOURCE_STATE_RENDER_TARGET,
+            );
+            self.record_output(self.rtv.cpu(VIEW_RTV));
+            transition(
+                &self.list,
+                color,
+                D3D12_RESOURCE_STATE_RENDER_TARGET,
+                SAMPLE_STATE,
+            );
+            if capture.is_some() {
+                triangles = Some(self.scene.terrain.capture_count(&self.device, &self.list)?);
+            }
+        }
         let list = &self.list;
-        list.Reset(&slot.allocator, None)?;
         let back = &self.targets.as_ref().unwrap().back[i];
         transition(
             list,
@@ -46,6 +110,7 @@ impl Renderer {
         };
         list.ClearRenderTargetView(target, &[gray, gray, gray, 1.0], None);
         list.SetDescriptorHeaps(&[Some(self.srv.heap.clone())]);
+        let slot = &mut self.slots[i];
         self.overlay.draw(
             &self.device,
             list,
@@ -92,8 +157,44 @@ impl Renderer {
             self.timeline.wait(self.slots[i].fence_value)?;
             readback.write_ppm(path)?;
             println!("Saved {}.", path.display());
+            if let Some(triangles) = triangles {
+                let count = readback_u32(&triangles)?;
+                println!("Terrain: {count} active triangles.");
+            }
         }
         self.check_debug()?;
-        Ok(())
+        Ok(refining)
+    }
+
+    /// Makes the view image and the scene targets match `size` and the display.
+    unsafe fn fit_view(&mut self, size: [u32; 2]) -> Result<()> {
+        let hdr = self.output.hdr;
+        if self
+            .view
+            .as_ref()
+            .is_some_and(|view| view.size == size && view.hdr == hdr)
+        {
+            return Ok(());
+        }
+        // The old image and targets may still be in use by the GPU.
+        self.idle()?;
+        let color = resource(
+            &self.device,
+            D3D12_HEAP_TYPE_DEFAULT,
+            &texture(
+                size[0],
+                size[1],
+                self.output.format(),
+                D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET,
+            ),
+            SAMPLE_STATE,
+            None,
+        )?;
+        self.device
+            .CreateRenderTargetView(&color, None, self.rtv.cpu(VIEW_RTV));
+        self.overlay
+            .set_user_texture(&self.device, &self.srv, VIEW_SLOT, &color);
+        self.view = Some(ViewTarget { color, size, hdr });
+        self.create_targets([self.width, self.height])
     }
 }

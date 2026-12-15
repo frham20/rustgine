@@ -3,8 +3,11 @@
 mod app;
 mod file_menu;
 mod generator_panel;
+mod panels;
 mod sculpt;
+mod theme;
 mod ui;
+mod view_panel;
 
 pub use app::run;
 
@@ -30,7 +33,7 @@ pub enum MapChange {
 
 /// The 3D view as it was last drawn. The view panel writes it every frame and
 /// the tools read it.
-// Written by the view panel, which does not exist yet.
+// The sculpting tools that read these fields are not written yet.
 #[allow(dead_code)]
 #[derive(Clone, Copy)]
 pub struct ViewState {
@@ -47,7 +50,7 @@ pub struct ViewState {
 }
 
 /// Everything the editor owns. Panels and menus read and change it.
-// The tools and panels that use the other fields are not written yet.
+// The tools and panels that use some fields are not written yet.
 #[allow(dead_code)]
 pub struct EditorState {
     pub map: TerrainMap,
@@ -58,7 +61,7 @@ pub struct EditorState {
     pub generator: GeneratorParams,
     /// The file that the map was loaded from or saved to.
     pub path: Option<PathBuf>,
-    /// `None` until the view panel exists or while it is hidden.
+    /// `None` while the view panel is hidden.
     pub view: Option<ViewState>,
     /// Taken by the frame loop after each frame.
     pub change: MapChange,
