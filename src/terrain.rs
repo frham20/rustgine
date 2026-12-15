@@ -3,6 +3,7 @@ pub mod floor;
 pub mod generator;
 mod heightfield;
 pub mod map;
+pub mod math;
 pub mod trees;
 mod update;
 pub mod water;
@@ -10,7 +11,9 @@ pub mod water;
 pub use update::Changes;
 
 use crate::{
-    gpu::{buffer, buffer_with_flags, readback_u32, transition, uav_barrier},
+    gpu::{
+        buffer, buffer_with_flags, readback_u32, transition, uav_barrier, COPY_SOURCE, SRV, UAV,
+    },
     pipeline::{root_descriptor, serialize_signature, shader},
     scene::TerrainLodView,
 };
@@ -46,10 +49,7 @@ const INDEX_BYTES: u32 = POOL_CAPACITY * 3 * size_of::<u32>() as u32;
 const INDEX: D3D12_RESOURCE_STATES = D3D12_RESOURCE_STATE_INDEX_BUFFER;
 const DRAW_OFFSET: u64 = size_of::<D3D12_DISPATCH_ARGUMENTS>() as u64;
 const STABLE_OFFSET: u64 = DRAW_OFFSET + size_of::<D3D12_DRAW_INDEXED_ARGUMENTS>() as u64;
-const UAV: D3D12_RESOURCE_STATES = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
-const SRV: D3D12_RESOURCE_STATES = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
 const INDIRECT: D3D12_RESOURCE_STATES = D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT;
-const COPY_SOURCE: D3D12_RESOURCE_STATES = D3D12_RESOURCE_STATE_COPY_SOURCE;
 
 /// What the frame constants need to know about the terrain on screen.
 #[derive(Clone, Copy)]
@@ -444,12 +444,6 @@ impl Terrain {
 
     pub fn hydrology(&self) -> Option<RiverParams> {
         self.hydrology
-    }
-
-    // The scenery samples the map itself, from several threads.
-    #[allow(dead_code)]
-    pub fn approximate_height(&self, xz: Vec2) -> f32 {
-        self.map.height_at(xz)
     }
 
     pub unsafe fn bind_base_samples(&self, list: &ID3D12GraphicsCommandList, root: u32) {

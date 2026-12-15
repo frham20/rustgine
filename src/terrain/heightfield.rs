@@ -1,6 +1,9 @@
 //! Noise, and the data that the level of detail derives from a map.
 
-use super::map::{TerrainMap, CELL_BLOCK};
+use super::{
+    map::{TerrainMap, CELL_BLOCK},
+    math::hash2,
+};
 use glam::{IVec2, Vec2, Vec3};
 use rayon::prelude::*;
 
@@ -26,10 +29,7 @@ fn smooth(t: f32) -> f32 {
 }
 
 fn lattice(x: i32, y: i32, seed: u32) -> f32 {
-    let mut h = (x as u32).wrapping_mul(0x8da6_b343) ^ (y as u32).wrapping_mul(0xd816_3841) ^ seed;
-    h = (h ^ (h >> 16)).wrapping_mul(0x7feb_352d);
-    h = (h ^ (h >> 15)).wrapping_mul(0x846c_a68b);
-    ((h ^ (h >> 16)) >> 8) as f32 / 16_777_215.0
+    (hash2(x, y, seed) >> 8) as f32 / 16_777_215.0
 }
 
 pub(super) fn noise(p: Vec2, seed: u32) -> f32 {

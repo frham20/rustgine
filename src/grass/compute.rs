@@ -1,6 +1,6 @@
 use super::{GrassSettings, LODS, LOD_COUNT, MAX_BLADES};
 use crate::{
-    gpu::{buffer, buffer_with_flags, transition, uav_barrier, upload},
+    gpu::{buffer, buffer_with_flags, transition, uav_barrier, upload, COPY_SOURCE, SRV, UAV},
     pipeline::{root_descriptor, serialize_signature, shader},
     terrain::Terrain,
 };
@@ -13,12 +13,9 @@ const CANDIDATE_BYTES: u64 = PATCH_BYTES + 8;
 pub(super) const ARGUMENT_OFFSET: u64 = 8;
 // Header, indexed commands (one root constant each), bucket totals and bucket offsets.
 const DRAW_DATA_BYTES: u64 = ARGUMENT_OFFSET + MAX_BLADES as u64 * (24 + 8);
-const UAV: D3D12_RESOURCE_STATES = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
 const COMMON: D3D12_RESOURCE_STATES = D3D12_RESOURCE_STATE_COMMON;
-const SRV: D3D12_RESOURCE_STATES = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
 const DRAW: D3D12_RESOURCE_STATES =
     D3D12_RESOURCE_STATES(SRV.0 | D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT.0);
-const COPY_SOURCE: D3D12_RESOURCE_STATES = D3D12_RESOURCE_STATE_COPY_SOURCE;
 
 /// Matches GrassGenerate in the compute shader. The CPU only sizes the dispatch and uploads settings.
 #[repr(C)]

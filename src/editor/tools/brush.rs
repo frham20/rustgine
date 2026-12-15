@@ -1,7 +1,10 @@
 //! Sculpting tools. Every tool weighs its effect by the distance to the brush
 //! centre.
 
-use crate::terrain::map::{DirtyRect, TerrainMap};
+use crate::terrain::{
+    map::{DirtyRect, TerrainMap},
+    math::hash2,
+};
 use glam::{UVec2, Vec2};
 use rayon::prelude::*;
 
@@ -275,8 +278,5 @@ fn noise(position: Vec2, wavelength: f32, shortest: f32, seed: u32) -> f32 {
 
 /// A pseudo-random value within -1..=1 for a point of the noise grid.
 fn lattice(x: i32, z: i32, seed: u32) -> f32 {
-    let mut h = (x as u32).wrapping_mul(0x8da6_b343) ^ (z as u32).wrapping_mul(0xd816_3841) ^ seed;
-    h = (h ^ (h >> 16)).wrapping_mul(0x7feb_352d);
-    h = (h ^ (h >> 15)).wrapping_mul(0x846c_a68b);
-    ((h ^ (h >> 16)) >> 8) as f32 / 8_388_607.5 - 1.0
+    (hash2(x, z, seed) >> 8) as f32 / 8_388_607.5 - 1.0
 }

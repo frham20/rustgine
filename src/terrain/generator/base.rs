@@ -7,7 +7,10 @@
 //! the map, never on the sample spacing or the thread count.
 
 use super::{GeneratorParams, Preset, Progress};
-use crate::terrain::map::TerrainMap;
+use crate::terrain::{
+    map::TerrainMap,
+    math::{hash2, smoothstep},
+};
 use glam::Vec2;
 use rayon::prelude::*;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -41,12 +44,7 @@ const GRADIENTS: [(f32, f32); 16] = [
 ];
 
 fn hash(x: i32, y: i32, seed: u32) -> u32 {
-    let mut h = (x as u32).wrapping_mul(0x8da6_b343)
-        ^ (y as u32).wrapping_mul(0xd816_3841)
-        ^ seed.wrapping_mul(0xcb1a_b31f);
-    h = (h ^ (h >> 16)).wrapping_mul(0x7feb_352d);
-    h = (h ^ (h >> 15)).wrapping_mul(0x846c_a68b);
-    h ^ (h >> 16)
+    hash2(x, y, seed.wrapping_mul(0xcb1a_b31f))
 }
 
 /// Gradient noise, about -1 to 1.
@@ -127,11 +125,6 @@ fn stripes(p: Vec2, across: Vec2, seed: u32) -> (f32, Vec2) {
         cos / length,
         across * (-std::f32::consts::TAU * sin / length),
     )
-}
-
-fn smoothstep(a: f32, b: f32, x: f32) -> f32 {
-    let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
-    t * t * (3.0 - 2.0 * t)
 }
 
 fn warp(p: Vec2, seed: u32, wavelength: f32, strength: f32) -> Vec2 {

@@ -5,7 +5,7 @@ use super::{
     erosion::{noise, Hollows, LAKE_AREA_M2},
     Progress,
 };
-use crate::terrain::map::TerrainMap;
+use crate::terrain::{map::TerrainMap, math::smoothstep, water::DRY};
 use glam::{UVec2, Vec2};
 use rayon::prelude::*;
 use std::{cmp::Reverse, collections::BinaryHeap, f32::consts::TAU};
@@ -220,9 +220,6 @@ impl RiverParams {
         (width, size * ramp * (1.2 + 2.2 * km2.powf(0.35)))
     }
 }
-
-/// Marks a sample that is in no lake.
-const DRY: f32 = f32::MIN;
 
 /// Carves the river beds and valley floors into the eroded map, and fills
 /// `map.flow` with the catchment of every sample in square metres. The hollows of
@@ -683,9 +680,4 @@ fn carve(
             }
         }
     }
-}
-
-fn smoothstep(a: f32, b: f32, x: f32) -> f32 {
-    let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
-    t * t * (3.0 - 2.0 * t)
 }

@@ -4,6 +4,7 @@
 use super::{
     heightfield::{fractal, noise},
     map::{DirtyRect, TerrainMap, DEFAULT_SIDE_M},
+    math::smoothstep,
     water::Water,
 };
 use glam::{UVec2, Vec2};
@@ -11,11 +12,6 @@ use rayon::prelude::*;
 
 pub const LAKE_LEVEL: f32 = 165.0;
 pub const OVERLOOK: Vec2 = Vec2::new(1020.0, 1520.0);
-
-fn smooth(a: f32, b: f32, x: f32) -> f32 {
-    let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
-    t * t * (3.0 - 2.0 * t)
-}
 
 // Cross-sections of a single closed glacial trough. The staggered spurs on the
 // two banks narrow the water without cutting the lake into separate pools.
@@ -31,24 +27,24 @@ pub fn height(p: Vec2) -> f32 {
     if edge < 0.0 {
         return LAKE_LEVEL - 72.0 * (1.0 - (edge * 6.0).exp());
     }
-    let east = smooth(-0.15, 0.15, k.x - center);
+    let east = smoothstep(-0.15, 0.15, k.x - center);
     let bank = (0.43 + 0.12 * (z * 3.0 + east).cos()) * 1000.0 * edge;
     let crest = 1.15 + 0.26 * (2.5 * z + east * 2.0).sin();
     let ridge = (-((edge - crest) / 0.46).powi(2)).exp();
     let summits = 180.0
         + 340.0 * fractal(k * 2.0, 741)
         + 140.0 * (1.0 - (2.0 * noise(k * 5.0, 113) - 1.0).abs());
-    let relief = smooth(0.02, 0.65, edge);
+    let relief = smoothstep(0.02, 0.65, edge);
     let folds = (fractal(k * 7.5, 215) - 0.5) * (62.0 + ridge * 125.0);
     let bank_height = 450.0 * (1.0 - (-bank / 450.0).exp()) + relief * (ridge * summits + folds);
     // Keep a low saddle at the head of the lake, opening a view of the outer ranges.
-    let saddle = smooth(0.75, 2.35, -z) * (1.0 - smooth(0.25, 1.65, k.x.abs()));
+    let saddle = smoothstep(0.75, 2.35, -z) * (1.0 - smoothstep(0.25, 1.65, k.x.abs()));
     let land = bank_height * (1.0 - 0.74 * saddle);
     // A glacial bench on the east bank falls away toward the distant water.
     // Blend back into the natural shoreline before the bench reaches the lake.
     let offset = k - OVERLOOK * 0.001;
-    let bench = (1.0 - smooth(0.4, 1.18, (offset / Vec2::new(0.83, 1.25)).length()))
-        * smooth(0.03, 0.25, edge);
+    let bench = (1.0 - smoothstep(0.4, 1.18, (offset / Vec2::new(0.83, 1.25)).length()))
+        * smoothstep(0.03, 0.25, edge);
     let meadow = (352.0
         + 460.0 * offset.x
         + 195.0 * offset.y
@@ -98,7 +94,7 @@ fn far_height(k: Vec2, radius: f32) -> f32 {
 fn outer_height(p: Vec2) -> f32 {
     let k = p * 0.001;
     let radius = k.abs().max_element();
-    let blend = smooth(2.50, 3.18, radius);
+    let blend = smoothstep(2.50, 3.18, radius);
     let far = far_height(k, radius);
     if blend == 1.0 {
         return far;
@@ -224,7 +220,7 @@ impl<'a> Surroundings<'a> {
             if self.pristine {
                 return base;
             }
-            let fade = 1.0 - smooth(0.0, 680.0, p.abs().max_element() - half);
+            let fade = 1.0 - smoothstep(0.0, 680.0, p.abs().max_element() - half);
             return base + fade * self.edge_at(self.edge_position(p), 0.0);
         }
         // Distance to the square of the map, which rounds its corners.
@@ -240,20 +236,20 @@ impl<'a> Surroundings<'a> {
         let range = p.abs().max_element() - half;
         let water = self.water_level;
         let lift =
-            (self.edge_mean - water - 90.0).max(0.0) * (1.0 - smooth(1500.0, 6000.0, beyond));
+            (self.edge_mean - water - 90.0).max(0.0) * (1.0 - smoothstep(1500.0, 6000.0, beyond));
         let hills = (fractal(p * 0.0011, 61) - 0.5)
             * 2.5
             * self.edge_spread
-            * (1.0 - smooth(3000.0, 8000.0, beyond));
+            * (1.0 - smoothstep(3000.0, 8000.0, beyond));
         let far = far_height(p * 0.001, range * 0.001 + 2.5) + water - LAKE_LEVEL;
         let target = (far + lift + hills).max(water + 10.0);
         // The noise keeps shores and slopes from following the outline of the map.
-        let wander = (fractal(p * 0.003, 133) - 0.5) * 900.0 * smooth(0.0, 400.0, beyond);
+        let wander = (fractal(p * 0.003, 133) - 0.5) * 900.0 * smoothstep(0.0, 400.0, beyond);
         let reach = (2.0 * (edge - target).abs()).clamp(680.0, 2000.0);
-        let blend = smooth(0.0, reach, beyond + wander);
+        let blend = smoothstep(0.0, reach, beyond + wander);
         let detail = (fractal(p * 0.006, 211) - 0.5)
             * (0.4 * self.edge_spread).max(60.0)
-            * smooth(0.0, 200.0, beyond);
+            * smoothstep(0.0, 200.0, beyond);
         edge + (target - edge) * blend + detail
     }
 }
@@ -269,16 +265,16 @@ pub fn forest_density(
     let timberline = water_level + 410.0 + 145.0 * stand;
     let clearing = clearing.map_or(1.0, |center| {
         let offset = p - center;
-        smooth(
+        smoothstep(
             100.0,
             355.0,
             (offset / Vec2::new(1.55, 1.0)).length() - 0.33 * offset.x + 95.0 * (stand - 0.5),
         )
     });
-    smooth(water_level + 2.0, water_level + 13.0, altitude)
-        * (1.0 - smooth(timberline - 95.0, timberline, altitude))
-        * (1.0 - smooth(0.68, 1.05, slope))
-        * smooth(0.17, 0.55, stand)
+    smoothstep(water_level + 2.0, water_level + 13.0, altitude)
+        * (1.0 - smoothstep(timberline - 95.0, timberline, altitude))
+        * (1.0 - smoothstep(0.68, 1.05, slope))
+        * smoothstep(0.17, 0.55, stand)
         * clearing
 }
 
@@ -440,8 +436,8 @@ impl Grid {
                         cliff = cliff.max((high - mid) / (scale * (far - near) as f32));
                     }
                 }
-                let shelter = smooth(-0.04, 0.20, hollow / 8.0);
-                let source = smooth(0.47, 1.02, cliff);
+                let shelter = smoothstep(-0.04, 0.20, hollow / 8.0);
+                let source = smoothstep(0.47, 1.02, cliff);
                 // The preset's outer ranges are drawn without forest.
                 let canopy = if self.inner || !around.preset {
                     let dx = height(x + 1, z) - height(x - 1, z);
