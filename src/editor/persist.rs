@@ -17,6 +17,7 @@ use super::{
     EditorState,
 };
 use crate::{
+    display::{MAX_PEAK_NITS, MAX_WHITE_NITS, MIN_PEAK_NITS, MIN_WHITE_NITS},
     fps::{MAX_FPS_LIMIT, MIN_FPS_LIMIT},
     grass::{MAX_DENSITY_PERCENT, MAX_DRAW_DISTANCE, MIN_DRAW_DISTANCE},
     interface::Interface,
@@ -48,6 +49,9 @@ trait Visitor {
     fn float(&mut self, key: &str, value: &mut f32, min: f32, max: f32);
     fn flag(&mut self, key: &str, value: &mut bool);
     fn rgb(&mut self, key: &str, value: &mut [f32; 3]);
+    /// A setting that follows something else until it is changed: it has no
+    /// line in the file while it is `None`.
+    fn optional(&mut self, key: &str, value: &mut Option<f32>, min: f32, max: f32);
 
     fn uint(&mut self, key: &str, value: &mut u32, min: u32, max: u32) {
         let mut float = *value as f32;
@@ -101,6 +105,13 @@ impl Visitor for Reader<'_> {
         }
     }
 
+    fn optional(&mut self, key: &str, value: &mut Option<f32>, min: f32, max: f32) {
+        *value = self
+            .parse::<f32>(key)
+            .filter(|read| read.is_finite())
+            .map(|read| read.clamp(min, max));
+    }
+
     // Reads the whole number, so that 4294967295 is not rounded through a float.
     fn uint(&mut self, key: &str, value: &mut u32, min: u32, max: u32) {
         if let Some(read) = self.parse::<u32>(key) {
@@ -134,6 +145,12 @@ impl Visitor for Writer {
 
     fn uint(&mut self, key: &str, value: &mut u32, _: u32, _: u32) {
         self.line(key, *value);
+    }
+
+    fn optional(&mut self, key: &str, value: &mut Option<f32>, _: f32, _: f32) {
+        if let Some(value) = value {
+            self.line(key, *value);
+        }
     }
 }
 
@@ -258,6 +275,22 @@ fn visit(v: &mut dyn Visitor, shell: &mut Shell, state: &mut EditorState, render
         0,
         SunShaftQuality::MAX_EDGE_REFINEMENT,
     );
+
+    // HDR calibration. A level that was never changed follows the display.
+    let hdr = renderer.hdr_settings();
+    v.optional(
+        "hdr_interface_white",
+        &mut hdr.interface_white,
+        MIN_WHITE_NITS,
+        MAX_WHITE_NITS,
+    );
+    v.optional(
+        "hdr_scene_white",
+        &mut hdr.scene_white,
+        MIN_WHITE_NITS,
+        MAX_WHITE_NITS,
+    );
+    v.optional("hdr_peak", &mut hdr.peak, MIN_PEAK_NITS, MAX_PEAK_NITS);
 
     // The sculpting brush.
     let brush = &mut state.brush;
