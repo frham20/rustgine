@@ -5,7 +5,10 @@
 
 use super::sculpt;
 use crate::editor::{
-    ui::panels::{format, label, logarithmic, toggle, tool_buttons, value_column},
+    ui::{
+        icons::Icon,
+        panels::{format, label, logarithmic, toggle, tool_buttons, value_column, ToolButton},
+    },
     EditorState, ViewState,
 };
 use crate::terrain::trees::{
@@ -270,16 +273,23 @@ pub fn buttons(ui: &Ui, state: &mut EditorState) {
     let tools = [
         (
             Mode::Plant,
+            Icon::Plant,
             "Plant",
             "Sow trees under the brush. Hold Shift to erase instead.",
         ),
         (
             Mode::Erase,
+            Icon::Erase,
             "Erase",
             "Delete the placed trees under the brush and clear the forest there.",
         ),
     ];
-    let buttons = tools.map(|(mode, name, help)| (name, help, state.trees.settings.mode == mode));
+    let buttons = tools.map(|(mode, icon, name, help)| ToolButton {
+        name,
+        help,
+        active: state.trees.settings.mode == mode,
+        icon: Some(icon),
+    });
     if let Some(picked) = tool_buttons(ui, &buttons) {
         state.trees.settings.mode = tools[picked].0;
     }

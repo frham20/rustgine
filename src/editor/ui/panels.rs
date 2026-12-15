@@ -1,5 +1,6 @@
 //! The Tools and Infos groups of the Terrain panel, and what they draw with.
 
+use super::icons::Icon;
 use crate::editor::{
     tools::{
         brush::BrushTool,
@@ -9,28 +10,37 @@ use crate::editor::{
 };
 use dear_imgui_rs::{NumericFormat, SliderFlags, StyleColor, TreeNodeFlags, Ui};
 
-const TOOLS: [(BrushTool, &str, &str); 5] = [
+const TOOLS: [(BrushTool, Icon, &str, &str); 5] = [
     (
         BrushTool::Raise,
+        Icon::Raise,
         "Raise",
         "Lift the ground under the brush.",
     ),
     (
         BrushTool::Lower,
+        Icon::Lower,
         "Lower",
         "Dig into the ground under the brush.",
     ),
     (
         BrushTool::Smooth,
+        Icon::Smooth,
         "Smooth",
         "Even out bumps and sharp edges.",
     ),
     (
         BrushTool::Flatten,
+        Icon::Flatten,
         "Flatten",
         "Level toward the height where the stroke starts.",
     ),
-    (BrushTool::Noise, "Noise", "Roughen the ground."),
+    (
+        BrushTool::Noise,
+        Icon::Noise,
+        "Noise",
+        "Roughen the ground.",
+    ),
 ];
 
 pub(in crate::editor) const MIN_RADIUS_M: f32 = 5.0;
@@ -44,8 +54,12 @@ pub fn tools(ui: &Ui, state: &mut EditorState) {
     let brush = &mut state.brush;
     let column = value_column(ui, &["Strength"]);
     let trees = &mut state.trees.settings;
-    let buttons =
-        TOOLS.map(|(tool, name, help)| (name, help, brush.tool == tool && !trees.mode.is_tree()));
+    let buttons = TOOLS.map(|(tool, icon, name, help)| ToolButton {
+        name,
+        help,
+        active: brush.tool == tool && !trees.mode.is_tree(),
+        icon: Some(icon),
+    });
     if let Some(picked) = tool_buttons(ui, &buttons) {
         brush.tool = TOOLS[picked].0;
         trees.mode = Mode::Off;
@@ -92,44 +106,108 @@ pub fn tools(ui: &Ui, state: &mut EditorState) {
     }
 }
 
+/// A button of a row of tools: its name, which is also its tooltip's title, what it
+/// does, whether it is the tool in use, and the icon that stands for it.
+pub(in crate::editor) struct ToolButton<'a> {
+    pub name: &'a str,
+    pub help: &'a str,
+    pub active: bool,
+    pub icon: Option<Icon>,
+}
+
+/// The side of the square button of an icon in a panel, and the margin that the
+/// icon leaves around it.
+const ICON_BUTTON: f32 = 40.0;
+const ICON_MARGIN: f32 = 3.0;
+
 /// Tool buttons side by side, in as many equal columns as their labels allow, wrapping
 /// onto further rows in a narrow panel. Returns the index of the one clicked.
-pub(in crate::editor) fn tool_buttons(ui: &Ui, buttons: &[(&str, &str, bool)]) -> Option<usize> {
-    button_grid(ui, buttons, ui.content_region_avail()[0], 30.0)
+pub(in crate::editor) fn tool_buttons(ui: &Ui, buttons: &[ToolButton]) -> Option<usize> {
+    button_grid(ui, buttons, ui.content_region_avail()[0], ICON_BUTTON)
 }
 
 /// The same, in a row of the given width and height at most. The button that is
-/// active stands out; each has a tooltip.
+/// active stands out; each has a tooltip. If every button has an icon they are
+/// squares that show it alone, else each shows its name.
 pub(in crate::editor) fn button_grid(
     ui: &Ui,
-    buttons: &[(&str, &str, bool)],
+    buttons: &[ToolButton],
     available: f32,
     height: f32,
 ) -> Option<usize> {
     let spacing = ui.clone_style().item_spacing()[0];
     let padding = 2.0 * ui.clone_style().frame_padding()[0];
-    let widest = buttons
-        .iter()
-        .map(|(name, ..)| ui.calc_text_size(name)[0] + padding)
-        .fold(0.0, f32::max);
+    let icons = buttons.iter().all(|button| button.icon.is_some());
+    let widest = if icons {
+        height
+    } else {
+        buttons
+            .iter()
+            .map(|button| ui.calc_text_size(button.name)[0] + padding)
+            .fold(0.0, f32::max)
+    };
     let columns = (((available + spacing) / (widest + spacing)) as usize).clamp(1, buttons.len());
-    let width = (available - spacing * (columns - 1) as f32) / columns as f32;
+    let width = if icons {
+        height
+    } else {
+        (available - spacing * (columns - 1) as f32) / columns as f32
+    };
     let mut picked = None;
-    for (index, &(name, help, active)) in buttons.iter().enumerate() {
+    for (index, button) in buttons.iter().enumerate() {
+        let ToolButton {
+            name, help, active, ..
+        } = *button;
         if index % columns != 0 {
             ui.same_line();
         }
-        let highlight = |slot| {
-            active.then(|| ui.push_style_color(slot, ui.style_color(StyleColor::ButtonActive)))
+        let icon = button.icon.filter(|_| icons);
+        let accent = ui.style_color(StyleColor::ButtonActive);
+        // The colours of an icon show on a dark ground and not on the accent, whose
+        // blue is theirs, so the tool in use is a darker tint with an outline.
+        let ground = match icon {
+            Some(_) => [accent[0] * 0.4, accent[1] * 0.4, accent[2] * 0.4, 1.0],
+            None => accent,
         };
+        let highlight = |slot| active.then(|| ui.push_style_color(slot, ground));
         // Locals are dropped in reverse order, as the style stack needs.
         let _button = highlight(StyleColor::Button);
         let _hovered = highlight(StyleColor::ButtonHovered);
-        if ui.button_with_size(name, [width, height]) {
+        let corner = ui.cursor_screen_pos();
+        let label = match icon {
+            // The name only gives the button its identity.
+            Some(_) => format!("##{name}"),
+            None => name.to_string(),
+        };
+        if ui.button_with_size(&label, [width, height]) {
             picked = Some(index);
         }
+        if let Some(icon) = icon {
+            let inset = [ICON_MARGIN; 2];
+            let far = [corner[0] + width, corner[1] + height];
+            if active {
+                ui.with_window_draw_list(|list| {
+                    list.add_rect(corner, far, accent)
+                        .rounding(ui.clone_style().frame_rounding())
+                        .thickness(2.0)
+                        .build();
+                });
+            }
+            icon.draw(
+                ui,
+                [corner[0] + inset[0], corner[1] + inset[1]],
+                [far[0] - inset[0], far[1] - inset[1]],
+            );
+        }
         if ui.is_item_hovered() {
-            ui.tooltip_text(help);
+            if icon.is_some() {
+                // An icon alone does not tell what the tool is called.
+                ui.tooltip(|| {
+                    ui.text(name);
+                    ui.text_disabled(help);
+                });
+            } else {
+                ui.tooltip_text(help);
+            }
         }
     }
     picked

@@ -31,6 +31,11 @@ const MANAGED_SLOTS: usize = 8;
 // Images that the application renders itself, such as the editor's view.
 const USER_SLOTS: usize = 4;
 pub(super) const TEXTURE_SLOTS: usize = MANAGED_SLOTS + USER_SLOTS;
+/// The user slot of a picture that belongs to the interface, the editor's icons.
+/// Like the font, it is drawn with the tint and the transparency of what shows
+/// it, and in the colours of the style. The other user slots hold images that
+/// are already finished.
+pub(super) const ICON_SLOT: usize = 1;
 
 /// The id under which the interface draws the user texture of `slot`.
 pub(super) fn user_texture_id(slot: usize) -> TextureId {
@@ -94,6 +99,8 @@ impl Overlay {
             AddressW: D3D12_TEXTURE_ADDRESS_MODE_CLAMP,
             MaxAnisotropy: 1,
             ComparisonFunc: D3D12_COMPARISON_FUNC_ALWAYS,
+            // Images with smaller levels, such as the icons, use them.
+            MaxLOD: f32::MAX,
             ShaderVisibility: D3D12_SHADER_VISIBILITY_PIXEL,
             ..Default::default()
         };
@@ -131,6 +138,17 @@ impl Overlay {
 
     pub(super) fn consumer(&self) -> &SynchronousRendererConsumer {
         &self.consumer
+    }
+
+    /// Where the descriptor of the user texture of `slot` is, for a loader that
+    /// creates the view of its texture itself.
+    pub(super) unsafe fn user_descriptor(
+        &self,
+        srv: &Descriptors,
+        slot: usize,
+    ) -> D3D12_CPU_DESCRIPTOR_HANDLE {
+        assert!(slot < USER_SLOTS);
+        srv.cpu(self.first_srv + MANAGED_SLOTS + slot)
     }
 
     /// Makes `resource` the user texture of `slot`. Its values are drawn as
@@ -407,7 +425,8 @@ impl Overlay {
                 if clip.right > clip.left && clip.bottom > clip.top {
                     list.RSSetScissorRects(&[clip]);
                     list.SetGraphicsRootDescriptorTable(1, srv.gpu(self.first_srv + slot));
-                    let user = u32::from(slot >= MANAGED_SLOTS);
+                    let user =
+                        u32::from(slot >= MANAGED_SLOTS && slot != MANAGED_SLOTS + ICON_SLOT);
                     list.SetGraphicsRoot32BitConstant(0, user, USER_CONSTANT);
                     list.DrawIndexedInstanced(
                         count as u32,

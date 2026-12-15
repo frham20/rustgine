@@ -2,6 +2,7 @@
 
 pub mod file_menu;
 pub mod generator_panel;
+pub mod icons;
 pub mod panels;
 pub mod settings_panel;
 pub mod terrain_panel;

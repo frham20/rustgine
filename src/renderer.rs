@@ -1,4 +1,5 @@
 mod cloud_noise;
+mod icon_atlas;
 mod imgui;
 mod layout;
 mod map_sync;
@@ -10,6 +11,7 @@ mod scenery;
 mod targets;
 mod terrain_textures;
 
+pub use self::icon_atlas::{icon_texture, SIZE as ICON_ATLAS_SIZE};
 pub use self::scene_view::{view_texture, SceneView};
 use self::{
     imgui::Overlay,
@@ -113,6 +115,7 @@ pub struct Renderer {
     _terrain_textures: ID3D12Resource,
     _detail_slopes: ID3D12Resource,
     _cloud_noise: ID3D12Resource,
+    _icons: ID3D12Resource,
     pipes: Pipelines,
     scene: RenderScene,
     /// The image of the scene that the editor shows in a panel.
@@ -265,6 +268,12 @@ impl Renderer {
             srv.cpu(UNUSED_SRV),
         );
         let overlay = Overlay::new(&device, imgui, IMGUI_SRV)?;
+        let icons = icon_atlas::load(
+            &device,
+            &list,
+            overlay.user_descriptor(&srv, imgui::ICON_SLOT),
+            &mut staging,
+        )?;
         list.Close()?;
         let mut timeline = Timeline::new(&device)?;
         queue.ExecuteCommandLists(&[Some(list.cast()?)]);
@@ -303,6 +312,7 @@ impl Renderer {
             _terrain_textures: terrain_textures,
             _detail_slopes: detail_slopes,
             _cloud_noise: noise,
+            _icons: icons,
             pipes,
             scene,
             view: None,
