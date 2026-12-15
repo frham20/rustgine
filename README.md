@@ -45,6 +45,7 @@ In the **God rays** group of the Settings panel, adjust **Radial samples** to re
 - ImGUI integration for debug operations
 
 ## Screenshots
+<img width="1110" height="702" alt="image" src="https://github.com/user-attachments/assets/3f567091-91cd-4084-96ff-e9e7df1332a1" />
 <img width="1272" height="800" alt="image" src="https://github.com/user-attachments/assets/fe949310-a115-490a-8bd5-9b7ee915588d" />
 
 ## Old Screenshots
