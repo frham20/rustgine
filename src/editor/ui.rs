@@ -7,6 +7,7 @@ pub fn draw(ui: &Ui, state: &mut EditorState) {
     menu_bar(ui, state);
     dock_space(ui, state);
     generator_panel::draw(ui, state);
+    file_menu::draw(ui, state);
     // After the panels, so that it sees the view of this frame.
     sculpt::update(ui, state);
 }
