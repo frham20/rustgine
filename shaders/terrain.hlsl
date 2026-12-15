@@ -1,7 +1,7 @@
 #include "terrain_common.hlsli"
 #include "terrain_materials.hlsli"
 #include "gbuffer.hlsli"
-#include "lake_reflection.hlsli"
+#include "aerial.hlsli"
 #include "alpine_geology.hlsli"
 
 cbuffer TerrainPass : register(b1) { uint projectionPass; }
@@ -10,7 +10,6 @@ struct TerrainVertex {
     float4 position : SV_Position;
     float3 world : WORLD;
     float3 normal : NORMAL;
-    float clipHeight : SV_ClipDistance0;
 };
 
 TerrainVertex terrain_vs(uint corner : SV_VertexID) {
@@ -20,8 +19,6 @@ TerrainVertex terrain_vs(uint corner : SV_VertexID) {
     TerrainVertex output;
     output.world = world;
     output.normal = vertex.yzw;
-    output.clipHeight = projectionPass == 2 ? world.y - lakeLevel : 1;
-    if (projectionPass == 2) world = mirrorPoint(world);
     output.position = projectionPass == 1 ? mul(lightProjection[shadowSlice], float4(world, 1))
                                          : mul(viewProjection, float4(world, 1));
     return output;
@@ -91,11 +88,6 @@ GBuffer terrain_ps(TerrainVertex input) {
     // individual tile variations become too small to distinguish.
     float range = distance(camera.xyz, input.world);
     base = lerp(base, distantHillside(input.world, n, footprint), 0.94 * smoothstep(140, 750, range));
-    AlpineSurface geology = alpineSurface(input.world, n, base, roughness, material.rock, projectionPass == 2 ? 0.25 : 1);
+    AlpineSurface geology = alpineSurface(input.world, n, base, roughness, material.rock);
     return materialSample(geology.color, geology.normal, 0, geology.roughness, MATERIAL_MATTE_GROUND);
-}
-
-float4 terrain_reflection_ps(TerrainVertex input) : SV_Target {
-    GBuffer ground = terrain_ps(input);
-    return reflectedLand(input.world, unpackNormal(ground.normalRoughMaterial.xy), ground.albedoMetal.rgb, ground.normalRoughMaterial.z);
 }

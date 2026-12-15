@@ -240,7 +240,6 @@ impl Frame {
         let basis = Mat4::look_to_rh(Vec3::ZERO, -sun, up);
         let center = basis.transform_point3(camera.eye);
         for (matrix, radius) in self.light_projection.iter_mut().zip(self.shadow_ranges) {
-            // Nested spheres also cover off-camera land visible in the lake mirror.
             // Snap in a fixed light basis so camera motion and rotation keep texels stable.
             let extent = radius * 1.02;
             let texel = 2.0 * extent / shadow_size as f32;

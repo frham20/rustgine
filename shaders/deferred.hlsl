@@ -1,10 +1,9 @@
 #include "lighting.hlsli"
-#include "lake_reflection.hlsli"
+#include "aerial.hlsli"
 #include "clouds.hlsli"
 #include "gbuffer.hlsli"
 
 Texture2D<float4> cloudLayer : register(t0);
-Texture2D<float4> lakeReflection : register(t14);
 float4 filteredClouds(float2 uv, float2 size) {
     float2 inset = 0.5 / cloudRenderSize(size);
     return cloudLayer.SampleLevel(cloudSampler, clamp(uv, inset, 1 - inset), 0);
@@ -88,31 +87,6 @@ float3 sunShafts(float2 uv, float2 size, float3 direction, float3 eye, float air
                    * transmission * transmission);
 }
 
-// Water above the water level mirrors the sky, with dark banks in place of the
-// slopes around it.
-float3 uplandReflection(float3 world, float3 dir) {
-    dir.y = max(dir.y, 0.02);
-    float3 eye = float3(world.x, max(world.y, 0), world.z) * 0.001;
-    AtmosphereSample sky = sampleAtmosphere(eye, normalize(dir), 1e8, 4);
-    float3 banks = float3(0.022, 0.038, 0.030) * daylightFill();
-    return lerp(banks, sky.radiance, smoothstep(0.04, 0.30, dir.y));
-}
-
-float4 sky_reflection_ps(float4 position : SV_Position) : SV_Target {
-    float2 size = ceil(float2(terrainParams.w, terrainParams.y) / 4);
-    float3 dir = normalize(cameraRay(position.xy / size));
-    dir.y = -dir.y;
-    float3 eye = mirrorPoint(camera.xyz);
-    // Start at the lake so a mirrored camera below sea level does not intersect Earth's interior.
-    if (dir.y > 0.0001) eye += dir * clamp((lakeLevel - eye.y) / dir.y, 0, 20000);
-    eye.y = max(eye.y, lakeLevel);
-    eye *= 0.001;
-    AtmosphereSample sky = sampleAtmosphere(eye, dir, 1e8, 8);
-    float4 cloud = marchClouds(eye, dir, cloudInterval(eye, dir, CLOUD_RANGE), 4 / terrainParams.z);
-    float sunDisk = smoothstep(0.99996, 0.999994, dot(dir, sun.xyz)) * smoothstep(0, 0.05, sun.y);
-    return float4(cloud.rgb + cloud.a * (sky.radiance + sky.transmittance * (4 * sun.w * sunDisk)), 1);
-}
-
 float4 deferred_ps(float4 position : SV_Position) : SV_Target {
     float2 size = float2(terrainParams.w, terrainParams.y);
     float2 uv = position.xy / size;
@@ -153,20 +127,9 @@ float4 deferred_ps(float4 position : SV_Position) : SV_Target {
     float3 n = unpackNormal(surface.xy);
     float3 color;
     if (surface.w == MATERIAL_LAKE || surface.w == MATERIAL_UPLAND_WATER) {
-        float3 reflected;
-        [branch] if (surface.w == MATERIAL_LAKE) {
-            float2 inset = 0.5 / ceil(size / 4);
-            // Project the tilted reflection and its flat counterpart into camera space.
-            float3 bend = reflect(direction, n) - reflect(direction, float3(0,1,0));
-            bend.y = -bend.y;
-            float2 distortion = float2(dot(viewProjection[0].xyz, bend), -dot(viewProjection[1].xyz, bend));
-            reflected = lakeReflection.SampleLevel(cloudSampler, clamp(uv + 0.062 * distortion, inset, 1-inset), 0).rgb;
-        } else {
-            reflected = uplandReflection(world, reflect(direction, n));
-        }
-        float f = fresnel(abs(dot(-direction, n)), 0.0204.xxx).x;
+        // Water shows its depth and the light on it, without a mirror image.
         float sunlit = sun.y > 0.025 ? visibility(world, n) * cloudVisibility(world) : 0;
-        color = lerp(albedo.rgb * daylightFill() * (0.48 + 0.52 * sunlit), reflected, f);
+        color = albedo.rgb * daylightFill() * (0.48 + 0.52 * sunlit);
     } else {
         color = shadeSurface(world, n, albedo.rgb, albedo.a, surface.z, matteGround);
     }

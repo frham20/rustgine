@@ -16,10 +16,11 @@ pub struct SceneTimer {
 #[derive(Clone, Copy)]
 pub enum GpuMark {
     Start,
+    LodReady,
+    ForestReady,
     TerrainReady,
     GrassReady,
     ShadowsReady,
-    ReflectionReady,
     SurfacesReady,
     GeometryReady,
     CloudsReady,
@@ -68,8 +69,9 @@ impl SceneTimer {
         );
     }
 
-    // Read after waiting for the capture fence.
-    pub unsafe fn pass_milliseconds(&self, ticks_per_second: u64) -> Result<[f64; 9]> {
+    /// The time between each pair of marks, which are in `GpuMark` order. Read
+    /// after waiting for the frame's fence.
+    pub unsafe fn detail_milliseconds(&self, ticks_per_second: u64) -> Result<[f64; 10]> {
         let mut mapped = ptr::null_mut();
         self.readback.Map(
             0,

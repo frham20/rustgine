@@ -42,7 +42,7 @@ struct AlpineSurface {
     float roughness;
 };
 
-AlpineSurface alpineSurface(float3 p, float3 n, float3 groundColor, float groundRoughness, float rock, float viewportScale) {
+AlpineSurface alpineSurface(float3 p, float3 n, float3 groundColor, float groundRoughness, float rock) {
     float3 dx = ddx(p), dy = ddy(p);
     float footprint = max(length(dx), length(dy));
     float3 w = pow(abs(n), 4);
@@ -107,8 +107,7 @@ AlpineSurface alpineSurface(float3 p, float3 n, float3 groundColor, float ground
     s.color = lerp(s.color, gravel * (1.0 - 0.4 * smoothstep(0.55, 1.0, land.a)), shingle);
     s.roughness = lerp(s.roughness, 0.85, shingle);
     // Replace the mottled gaps between subpixel crowns with mean stand cover.
-    float3 eye = viewportScale < 1 ? mirrorPoint(camera.xyz) : camera.xyz;
-    float crownPixels = 6.5 * terrainParams.z * viewportScale / max(1, distance(eye,p));
+    float crownPixels = 6.5 * terrainParams.z / max(1, distance(camera.xyz, p));
     float canopy = land.b * canopyBlend(crownPixels) * (1 - deposit.y);
     s.color = lerp(s.color, CANOPY_COLOR, canopy * 0.90);
     s.normal = normalize(lerp(s.normal, float3(0,1,0), canopy * 0.65));

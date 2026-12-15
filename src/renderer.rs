@@ -16,7 +16,7 @@ use crate::{
     gpu::*,
     grass::{Grass, GrassSettings},
     pipeline::{
-        Pipelines, SurfacePass, CASCADE_ROOT, CLOUD_SHADOW_ROOT, LANDFORMS_ROOT, REFLECTION_ROOT,
+        Pipelines, SurfacePass, CASCADE_ROOT, CLOUD_SHADOW_ROOT, LANDFORMS_ROOT,
         TERRAIN_TEXTURES_ROOT,
     },
     scene::{Animation, CloudQuality, Frame, SceneOptions, SunShaftQuality, SHADOW_CASCADES},
@@ -44,13 +44,11 @@ const BUFFER_COUNT: usize = 2;
 const COLOR_RTV: usize = BUFFER_COUNT;
 const GBUFFER_RTV: usize = COLOR_RTV + 1;
 const CLOUD_RTV: usize = GBUFFER_RTV + GBUFFER_FORMATS.len();
-const MIRROR_RTV: usize = CLOUD_RTV + 1;
-const CLOUD_SHADOW_RTV: usize = MIRROR_RTV + 1;
+const CLOUD_SHADOW_RTV: usize = CLOUD_RTV + 1;
 const VIEW_RTV: usize = CLOUD_SHADOW_RTV + 1;
 const CLOUD_SHADOW_SIZE: u32 = 256;
 const DEPTH_DSV: usize = 0;
 const SHADOW_DSV: usize = 1;
-const MIRROR_DSV: usize = SHADOW_DSV + SHADOW_CASCADES;
 const COLOR_SRV: usize = 0;
 const SHADOW_SRV: usize = 1;
 const GBUFFER_SRV: usize = SHADOW_SRV + 1;
@@ -60,8 +58,7 @@ const TERRAIN_TEXTURES_SRV: usize = DEPTH_SRV + 1;
 const UNUSED_SRV: usize = TERRAIN_TEXTURES_SRV + 1;
 const CLOUD_NOISE_SRV: usize = UNUSED_SRV + 1;
 const CLOUD_SRV: usize = CLOUD_NOISE_SRV + 1;
-const MIRROR_SRV: usize = CLOUD_SRV + 1;
-const CLOUD_SHADOW_SRV: usize = MIRROR_SRV + 1;
+const CLOUD_SHADOW_SRV: usize = CLOUD_SRV + 1;
 const DETAIL_SLOPES_SRV: usize = CLOUD_SHADOW_SRV + 1;
 const LANDFORMS_SRV: usize = DETAIL_SLOPES_SRV + 1;
 const IMGUI_SRV: usize = LANDFORMS_SRV + 1;
@@ -110,8 +107,6 @@ pub struct Hud<'a> {
 struct Targets {
     /// Size of the scene, which in the editor is smaller than the window.
     size: [u32; 2],
-    reflection: ID3D12Resource,
-    _reflection_depth: ID3D12Resource,
     clouds: ID3D12Resource,
     back: Vec<ID3D12Resource>,
     color: ID3D12Resource,
@@ -180,33 +175,6 @@ impl Targets {
         device.CreateRenderTargetView(&color, None, rtv.cpu(COLOR_RTV));
         device.CreateShaderResourceView(&color, None, srv.cpu(COLOR_SRV));
         let clouds = create_cloud_target(device, rtv, srv, [width, height], cloud_divisor)?;
-        let reflection = resource(
-            device,
-            D3D12_HEAP_TYPE_DEFAULT,
-            &texture(
-                width.div_ceil(4),
-                height.div_ceil(4),
-                SCENE_FORMAT,
-                D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET,
-            ),
-            SAMPLE_STATE,
-            None,
-        )?;
-        device.CreateRenderTargetView(&reflection, None, rtv.cpu(MIRROR_RTV));
-        device.CreateShaderResourceView(&reflection, None, srv.cpu(MIRROR_SRV));
-        let reflection_depth = resource(
-            device,
-            D3D12_HEAP_TYPE_DEFAULT,
-            &texture(
-                width.div_ceil(4),
-                height.div_ceil(4),
-                DEPTH_FORMAT,
-                D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL,
-            ),
-            D3D12_RESOURCE_STATE_DEPTH_WRITE,
-            Some(&depth_clear(CAMERA_DEPTH_CLEAR)),
-        )?;
-        device.CreateDepthStencilView(&reflection_depth, None, dsv.cpu(MIRROR_DSV));
         let mut gbuffer = Vec::with_capacity(GBUFFER_FORMATS.len());
         for (i, format) in GBUFFER_FORMATS.into_iter().enumerate() {
             let attachment = resource(
@@ -243,8 +211,6 @@ impl Targets {
         create_depth_views(device, &depth, dsv.cpu(DEPTH_DSV), srv.cpu(DEPTH_SRV));
         Ok(Self {
             size: [width, height],
-            reflection,
-            _reflection_depth: reflection_depth,
             clouds,
             back,
             color,
@@ -351,6 +317,8 @@ pub struct Renderer {
     sun_shaft_quality: SunShaftQuality,
     shadow_size: u32,
     alpine_shadows_valid: bool,
+    pub last_gpu_ms: [f64; 10],
+    pub last_record_ms: f64,
     map_sync: MapSync,
     overlay: Overlay,
     _terrain_textures: ID3D12Resource,
@@ -418,7 +386,7 @@ impl Renderer {
         let dsv = Descriptors::new(
             &device,
             D3D12_DESCRIPTOR_HEAP_TYPE_DSV,
-            MIRROR_DSV as u32 + 1,
+            (SHADOW_DSV + SHADOW_CASCADES) as u32,
         )?;
         let srv = Descriptors::new(
             &device,
@@ -538,6 +506,8 @@ impl Renderer {
             sun_shaft_quality: SunShaftQuality::default(),
             shadow_size: DEFAULT_SHADOW_SIZE,
             alpine_shadows_valid: false,
+            last_gpu_ms: [0.0; 10],
+            last_record_ms: 0.0,
             map_sync,
             overlay,
             _terrain_textures: terrain_textures,
@@ -724,38 +694,6 @@ impl Renderer {
         );
     }
 
-    unsafe fn reflection_pass(&self, targets: &Targets, alpine: &alpine::AlpineScene) {
-        let list = &self.list;
-        transition(
-            list,
-            &targets.reflection,
-            SAMPLE_STATE,
-            D3D12_RESOURCE_STATE_RENDER_TARGET,
-        );
-        let [width, height] = targets.size;
-        self.viewport(width.div_ceil(4), height.div_ceil(4));
-        let color = self.rtv.cpu(MIRROR_RTV);
-        let depth = self.dsv.cpu(MIRROR_DSV);
-        list.OMSetRenderTargets(1, Some(&color), false, None);
-        list.SetGraphicsRootDescriptorTable(TERRAIN_TEXTURES_ROOT, self.srv.gpu(CLOUD_NOISE_SRV));
-        list.SetPipelineState(alpine.sky_reflection());
-        list.DrawInstanced(3, 1, 0, 0);
-        list.ClearDepthStencilView(depth, D3D12_CLEAR_FLAG_DEPTH, CAMERA_DEPTH_CLEAR, 0, &[]);
-        list.OMSetRenderTargets(1, Some(&color), false, Some(&depth));
-        list.SetGraphicsRootDescriptorTable(
-            TERRAIN_TEXTURES_ROOT,
-            self.srv.gpu(TERRAIN_TEXTURES_SRV),
-        );
-        list.SetGraphicsRootDescriptorTable(3, self.srv.gpu(SHADOW_SRV));
-        alpine.reflection(list, &self.scene.terrain);
-        transition(
-            list,
-            &targets.reflection,
-            D3D12_RESOURCE_STATE_RENDER_TARGET,
-            SAMPLE_STATE,
-        );
-    }
-
     unsafe fn lighting_pass(&self, targets: &Targets) {
         let list = &self.list;
         list.OMSetRenderTargets(1, Some(&self.rtv.cpu(COLOR_RTV)), false, None);
@@ -776,7 +714,6 @@ impl Renderer {
         list.SetGraphicsRootDescriptorTable(3, self.srv.gpu(SHADOW_SRV));
         list.SetGraphicsRootDescriptorTable(7, self.srv.gpu(GBUFFER_SRV));
         list.SetGraphicsRootDescriptorTable(2, self.srv.gpu(CLOUD_SRV));
-        list.SetGraphicsRootDescriptorTable(REFLECTION_ROOT, self.srv.gpu(MIRROR_SRV));
         list.SetPipelineState(&self.pipes.lighting);
         list.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
         list.DrawInstanced(3, 1, 0, 0);
@@ -1049,16 +986,11 @@ impl Renderer {
                 path.display()
             );
             if let Some(timer) = timer {
-                let [prepare, grass_generate, shadows, reflection, surfaces, grass_ms, clouds, resolve, output] =
-                    timer.pass_milliseconds(self.queue.GetTimestampFrequency()?)?;
-                let scene_ms = prepare
-                    + grass_generate
-                    + shadows
-                    + reflection
-                    + surfaces
-                    + grass_ms
-                    + clouds
-                    + resolve;
+                let [lod, forest, anchor, grass_generate, shadows, surfaces, grass_ms, clouds, resolve, output] =
+                    timer.detail_milliseconds(self.queue.GetTimestampFrequency()?)?;
+                let prepare = lod + forest + anchor;
+                let scene_ms =
+                    prepare + grass_generate + shadows + surfaces + grass_ms + clouds + resolve;
                 let triangles = readback_u32(&terrain_count)?;
                 println!("Terrain: {triangles} active triangles.");
                 let (patches, blades_triangles) = grass_counts
@@ -1076,7 +1008,7 @@ impl Renderer {
                     RenderMode::WireframeOnly => "wireframe",
                 };
                 println!(", {grass_ms:.3} ms grass geometry.");
-                println!("GPU passes (ms): terrain {prepare:.3}, grass generation {grass_generate:.3}, shadows {shadows:.3}, reflection {reflection:.3}, surfaces {surfaces:.3}, grass {grass_ms:.3}, clouds {clouds:.3}, {resolve_label} {resolve:.3}, output {output:.3}, total {:.3}.", scene_ms + output);
+                println!("GPU passes (ms): terrain {prepare:.3}, grass generation {grass_generate:.3}, shadows {shadows:.3}, surfaces {surfaces:.3}, grass {grass_ms:.3}, clouds {clouds:.3}, {resolve_label} {resolve:.3}, output {output:.3}, total {:.3}.", scene_ms + output);
             }
         }
         self.check_debug()?;
@@ -1125,9 +1057,15 @@ impl Renderer {
             frame.terrain_lod_view(),
             &mut slot.lod_feedback,
         )?;
+        if let Some(timer) = timer {
+            timer.mark(list, GpuMark::LodReady);
+        }
         let alpine = &mut self.scene.alpine;
         let forest_draws_changed =
             alpine.prepare_forest_draws(list, slot.constants.GetGPUVirtualAddress(), &frame);
+        if let Some(timer) = timer {
+            timer.mark(list, GpuMark::ForestReady);
+        }
         // Tree selection and terrain LOD both affect shadow casters.
         if forest_draws_changed || terrain_changed {
             self.alpine_shadows_valid = false;
@@ -1178,12 +1116,6 @@ impl Renderer {
         if let Some(timer) = timer {
             timer.mark(list, GpuMark::ShadowsReady);
         }
-        if mode != RenderMode::WireframeOnly {
-            self.reflection_pass(targets, &self.scene.alpine);
-        }
-        if let Some(timer) = timer {
-            timer.mark(list, GpuMark::ReflectionReady);
-        }
         self.scene_pass(targets, i, mode, timer);
         Ok(terrain_changed)
     }
@@ -1232,6 +1164,18 @@ impl Renderer {
             ));
         }
         Ok(())
+    }
+
+    pub fn forest_size(&self) -> (u32, u32) {
+        self.scene.alpine.forest_size()
+    }
+
+    pub unsafe fn video_memory(&self) -> Result<(u64, u64)> {
+        let luid = self.device.GetAdapterLuid();
+        let adapter: IDXGIAdapter3 = self.factory.EnumAdapterByLuid(luid)?;
+        let mut info = DXGI_QUERY_VIDEO_MEMORY_INFO::default();
+        adapter.QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &mut info)?;
+        Ok((info.CurrentUsage, info.Budget))
     }
 
     unsafe fn idle(&mut self) -> Result<()> {

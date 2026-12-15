@@ -1,7 +1,7 @@
 #include "lighting.hlsli"
 #include "gbuffer.hlsli"
 #include "terrain_materials.hlsli"
-#include "lake_reflection.hlsli"
+#include "aerial.hlsli"
 #include "alpine_geology.hlsli"
 
 struct Vertex { float3 p : POSITION; float3 n : NORMAL; };
@@ -10,10 +10,9 @@ struct Surface {
     float3 world : WORLD;
     float3 normal : NORMAL;
     float3 base : COLOR;
-    float clipHeight : SV_ClipDistance0;
 };
 
-cbuffer AlpineDraw : register(b1) { uint drawFlags; } // Low bits: camera, shadow, mirror. Bit 2: billboard.
+cbuffer AlpineDraw : register(b1) { uint drawFlags; } // Low bits: camera, shadow. Bit 2: billboard.
 StructuredBuffer<float4> trees : register(t2);
 cbuffer ForestDraw : register(b2) { uint firstTree; }
 
@@ -23,8 +22,6 @@ Surface projectSurface(float3 world, float3 normal, float3 base) {
     o.normal = normal;
     o.base = base;
     uint pass = drawFlags & 3;
-    o.clipHeight = pass == 2 ? world.y - lakeLevel : 1;
-    if (pass == 2) world = mirrorPoint(world);
     o.position = pass == 1 ? mul(lightProjection[shadowSlice], float4(world, 1)) : mul(viewProjection, float4(world, 1));
     return o;
 }
@@ -51,7 +48,7 @@ AlpineSurface mountainSurface(Surface input) {
         base = lerp(base, distantHillside(input.world, n, footprint), join);
         rock = lerp(rock, terrainMaterials(input.world, n, footprint).rock, join);
     }
-    return alpineSurface(input.world, n, base, 0.92, rock, (drawFlags & 3) == 2 ? 0.25 : 1);
+    return alpineSurface(input.world, n, base, 0.92, rock);
 }
 
 GBuffer land_ps(Surface input) {
@@ -88,9 +85,7 @@ Surface pine_vs(Vertex v, uint instance : SV_InstanceID) {
     }
     if (bark) color = float3(0.079, 0.053, 0.034);
     if (card) {
-        bool mirror = (drawFlags & 3) == 2;
-        float3 eye = mirror ? mirrorPoint(camera.xyz) : camera.xyz;
-        float crownPixels = 0.37 * width * tree.w * terrainParams.z * (mirror ? 0.25 : 1) / max(1, distance(eye,tree.xyz));
+        float crownPixels = 0.37 * width * tree.w * terrainParams.z / max(1, distance(camera.xyz, tree.xyz));
         float cover = canopyBlend(crownPixels);
         color = lerp(color, CANOPY_COLOR, cover);
         n = normalize(lerp(n, float3(0,1,0), 0.85 * cover));
@@ -102,11 +97,6 @@ GBuffer pine_ps(Surface input) {
     return materialSample(input.base, normalize(input.normal), 0, 0.94, MATERIAL_MATTE_GROUND);
 }
 
-float4 land_reflection_ps(Surface input) : SV_Target {
-    AlpineSurface s = mountainSurface(input);
-    return reflectedLand(input.world, s.normal, s.color, s.roughness);
-}
-float4 pine_reflection_ps(Surface input) : SV_Target { return reflectedLand(input.world, input.normal, input.base, 0.94); }
 
 // The normal stores the depth of the bed, then 0 for the water plane, 1 for a
 // lake above it or 2 to 3 for a river and its foam.

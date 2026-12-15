@@ -26,11 +26,10 @@ pub const TERRAIN_TEXTURES_ROOT: u32 = 8;
 pub const GRASS_PATCHES_ROOT: u32 = 4;
 pub const INSTANCE_BASE_ROOT: u32 = 9;
 pub const GRASS_STATS_ROOT: u32 = 10;
-pub const REFLECTION_ROOT: u32 = 11;
-pub const CASCADE_ROOT: u32 = 12;
-pub const CLOUD_SHADOW_ROOT: u32 = 13;
-pub const LANDFORMS_ROOT: u32 = 14;
-pub const DETAIL_SLOPES_ROOT: u32 = 15;
+pub const CASCADE_ROOT: u32 = 11;
+pub const CLOUD_SHADOW_ROOT: u32 = 12;
+pub const LANDFORMS_ROOT: u32 = 13;
+pub const DETAIL_SLOPES_ROOT: u32 = 14;
 
 pub const INDEXED_INSTANCE_STRIDE: u32 =
     (size_of::<u32>() + size_of::<D3D12_DRAW_INDEXED_ARGUMENTS>()) as u32;
@@ -107,22 +106,15 @@ pub unsafe fn serialize_signature(
 }
 
 unsafe fn signature(device: &ID3D12Device) -> Result<ID3D12RootSignature> {
-    let ranges = [
-        (0, 1),
-        (1, 1),
-        (9, 3),
-        (12, 1),
-        (14, 1),
-        (15, 1),
-        (16, 1),
-        (17, 1),
-    ]
-    .map(|(register, count)| D3D12_DESCRIPTOR_RANGE {
-        RangeType: D3D12_DESCRIPTOR_RANGE_TYPE_SRV,
-        NumDescriptors: count,
-        BaseShaderRegister: register,
-        ..Default::default()
-    });
+    let ranges =
+        [(0, 1), (1, 1), (9, 3), (12, 1), (15, 1), (16, 1), (17, 1)].map(|(register, count)| {
+            D3D12_DESCRIPTOR_RANGE {
+                RangeType: D3D12_DESCRIPTOR_RANGE_TYPE_SRV,
+                NumDescriptors: count,
+                BaseShaderRegister: register,
+                ..Default::default()
+            }
+        });
     let table = |index: usize| D3D12_ROOT_PARAMETER {
         ParameterType: D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE,
         ShaderVisibility: D3D12_SHADER_VISIBILITY_PIXEL,
@@ -168,7 +160,6 @@ unsafe fn signature(device: &ID3D12Device) -> Result<ID3D12RootSignature> {
     });
     debug_assert_eq!(params.len() as u32, GRASS_STATS_ROOT);
     params.push(root_descriptor(D3D12_ROOT_PARAMETER_TYPE_SRV, 13));
-    params.push(table(4));
     params.push(D3D12_ROOT_PARAMETER {
         ParameterType: D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS,
         ShaderVisibility: D3D12_SHADER_VISIBILITY_VERTEX,
@@ -180,12 +171,12 @@ unsafe fn signature(device: &ID3D12Device) -> Result<ID3D12RootSignature> {
             },
         },
     });
-    params.push(table(5));
+    params.push(table(4));
     params.push(D3D12_ROOT_PARAMETER {
         ShaderVisibility: D3D12_SHADER_VISIBILITY_ALL,
-        ..table(6)
+        ..table(5)
     });
-    params.push(table(7));
+    params.push(table(6));
     let shadow_sampler = D3D12_STATIC_SAMPLER_DESC {
         Filter: D3D12_FILTER_COMPARISON_MIN_MAG_LINEAR_MIP_POINT,
         AddressU: D3D12_TEXTURE_ADDRESS_MODE_BORDER,
@@ -333,10 +324,6 @@ pub struct AlpinePipelines {
     pub pine_shadow: ID3D12PipelineState,
     pub range_shadow: ID3D12PipelineState,
     pub cloud_shadow: ID3D12PipelineState,
-    pub land_reflection: ID3D12PipelineState,
-    pub terrain_reflection: ID3D12PipelineState,
-    pub pine_reflection: ID3D12PipelineState,
-    pub sky_reflection: ID3D12PipelineState,
 }
 
 pub struct TerrainGraphics {
@@ -347,7 +334,6 @@ pub struct TerrainGraphics {
 enum RasterFaces {
     TwoSided,
     Front,
-    MirroredFront,
 }
 
 #[derive(Clone, Copy)]
@@ -443,8 +429,6 @@ impl Pipelines {
             let (cull_mode, front_counter_clockwise) = match faces {
                 RasterFaces::TwoSided => (D3D12_CULL_MODE_NONE, false),
                 RasterFaces::Front => (D3D12_CULL_MODE_BACK, true),
-                // The lake mirror flips the winding of reflected world geometry.
-                RasterFaces::MirroredFront => (D3D12_CULL_MODE_BACK, false),
             };
             let mut desc = D3D12_GRAPHICS_PIPELINE_STATE_DESC {
                 BlendState: D3D12_BLEND_DESC {
@@ -587,8 +571,6 @@ impl Pipelines {
                     |desc, pixel| graphics(desc, vs, pixel, true),
                 )
             };
-            let reflection =
-                |vs, ps, faces| graphics(states(true, false, SCENE_FORMAT, faces), vs, ps, true);
             AlpinePipelines {
                 forest_root,
                 anchor_trees: anchor_trees?,
@@ -619,28 +601,6 @@ impl Pipelines {
                     states(false, false, DXGI_FORMAT_R8_UNORM, RasterFaces::TwoSided),
                     shader!("output_vs"),
                     shader!("cloud_shadow_ps"),
-                    false,
-                )?,
-                land_reflection: reflection(
-                    shader!("land_vs"),
-                    shader!("land_reflection_ps"),
-                    RasterFaces::MirroredFront,
-                )?,
-                terrain_reflection: graphics(
-                    states(true, false, SCENE_FORMAT, RasterFaces::MirroredFront),
-                    shader!("terrain_vs"),
-                    shader!("terrain_reflection_ps"),
-                    false,
-                )?,
-                pine_reflection: reflection(
-                    shader!("pine_vs"),
-                    shader!("pine_reflection_ps"),
-                    RasterFaces::TwoSided,
-                )?,
-                sky_reflection: graphics(
-                    states(false, false, SCENE_FORMAT, RasterFaces::TwoSided),
-                    shader!("output_vs"),
-                    shader!("sky_reflection_ps"),
                     false,
                 )?,
             }

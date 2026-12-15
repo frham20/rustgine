@@ -1,8 +1,5 @@
 #include "atmosphere.hlsli"
 
-// The flat lake reflects geometry and directions about the same world-space plane.
-float3 mirrorPoint(float3 p) { return float3(p.x, 2 * lakeLevel - p.y, p.z); }
-
 float3 aerialColor(float3 eye, float3 world, float3 color) {
     float3 delta = world - eye;
     float meters = length(delta);
@@ -18,12 +15,4 @@ float3 aerialColor(float3 eye, float3 world, float3 color) {
     color = lerp(color, horizon * daylightFill(), haze);
     AtmosphereSample air = sampleAtmosphere(float3(eye.x, max(0,eye.y), eye.z) * 0.001, dir, meters * 0.001, 3);
     return air.radiance + air.transmittance * color;
-}
-
-float4 reflectedLand(float3 world, float3 normal, float3 base, float roughness) {
-    float3 color = shadeSurface(world, normalize(normal), base, 0, roughness, true);
-    float3 eye = mirrorPoint(camera.xyz);
-    float t = saturate((lakeLevel - eye.y) / max(world.y - eye.y, 0.001));
-    // The main water pass supplies the remaining leg from the lake to the camera.
-    return float4(aerialColor(lerp(eye, world, t), world, color), 1);
 }

@@ -14,8 +14,8 @@ pub struct Camera {
     pub eye: Vec3,
     pub speed_kmh: f32,
     pub draw_distance: f32,
-    yaw: f32,
-    pitch: f32,
+    pub yaw: f32,
+    pub pitch: f32,
 }
 
 impl Camera {
@@ -46,7 +46,7 @@ impl Camera {
         self.draw_distance = (2.0 * side).max(18_000.0);
     }
 
-    fn forward(&self) -> Vec3 {
+    pub fn forward(&self) -> Vec3 {
         let (sin_yaw, cos_yaw) = self.yaw.sin_cos();
         let (sin_pitch, cos_pitch) = self.pitch.sin_cos();
         Vec3::new(sin_yaw * cos_pitch, sin_pitch, -cos_yaw * cos_pitch)

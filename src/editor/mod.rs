@@ -3,6 +3,7 @@
 mod app;
 mod file_menu;
 mod generator_panel;
+mod measure;
 mod panels;
 mod sculpt;
 mod theme;

@@ -50,6 +50,8 @@ impl Renderer {
         view: Option<SceneView<'_>>,
         capture: Option<&Path>,
     ) -> AppResult<bool> {
+        let started = std::time::Instant::now();
+        let measure = std::env::var_os("RG_MEASURE").is_some();
         if self.overlay.retires_textures(&interface) {
             self.idle()?;
         }
@@ -62,6 +64,11 @@ impl Renderer {
         slot.overlay_staging.clear();
         slot.allocator.Reset()?;
         self.list.Reset(&slot.allocator, None)?;
+        let timer = if measure {
+            Some(crate::capture::SceneTimer::new(&self.device)?)
+        } else {
+            None
+        };
         let mut refining = false;
         let mut triangles = None;
         if let Some(view) = &view {
@@ -72,7 +79,7 @@ impl Renderer {
                 0.0,
                 RenderMode::Normal,
                 [0; 4],
-                None,
+                timer.as_ref(),
             )?;
             let color = &self.view.as_ref().unwrap().color;
             transition(
@@ -82,6 +89,9 @@ impl Renderer {
                 D3D12_RESOURCE_STATE_RENDER_TARGET,
             );
             self.record_output(self.rtv.cpu(VIEW_RTV));
+            if let Some(timer) = &timer {
+                timer.finish(&self.list);
+            }
             transition(
                 &self.list,
                 color,
@@ -153,6 +163,11 @@ impl Renderer {
         };
         self.swap.Present(0, present_flags).ok()?;
         self.slots[i].fence_value = self.timeline.signal(&self.queue)?;
+        if let Some(timer) = &timer {
+            self.last_record_ms = started.elapsed().as_secs_f64() * 1000.0;
+            self.timeline.wait(self.slots[i].fence_value)?;
+            self.last_gpu_ms = timer.detail_milliseconds(self.queue.GetTimestampFrequency()?)?;
+        }
         if let (Some(path), Some(readback)) = (capture, readback) {
             self.timeline.wait(self.slots[i].fence_value)?;
             readback.write_ppm(path)?;

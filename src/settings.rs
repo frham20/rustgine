@@ -404,7 +404,7 @@ fn cloud_settings(ui: &Ui, clouds: &mut CloudQuality) {
         .flags(SliderFlags::ALWAYS_CLAMP)
         .build(&mut clouds.view_steps);
     if ui.is_item_hovered() {
-        ui.tooltip_text("More samples resolve finer shapes in the sky and reflected clouds.");
+        ui.tooltip_text("More samples resolve finer shapes in the sky.");
     }
     ui.slider_config("Lighting samples", 0, 8)
         .flags(SliderFlags::ALWAYS_CLAMP)

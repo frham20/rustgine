@@ -76,7 +76,6 @@ pub struct TerrainConstants {
 pub enum Projection {
     Camera,
     Shadow,
-    Reflection,
 }
 
 /// The river settings of `map`, if it has water of its own above the water level.

@@ -15,8 +15,7 @@ cbuffer ForestCull : register(b1) { uint standCount; uint meshIndices; uint card
 static const uint COMMAND_BYTES = 24;
 static const uint BATCH_SIZE = 512;
 static const uint THREADS_PER_VIEW = 64;
-static const uint FIRST_SHADOW_VIEW = 2;
-static const uint REFLECTION_VIEW = 1;
+static const uint FIRST_SHADOW_VIEW = 1;
 static const uint CULLED = 0;
 static const uint MESH_LOD = 1;
 static const uint BILLBOARD_LOD = 2;
@@ -26,9 +25,6 @@ groupshared uint2 laneCommandOffsets[THREADS_PER_VIEW];
 
 uint classify(Stand stand, uint view, float4x4 projection) {
     float3 center = stand.center;
-    if (view == REFLECTION_VIEW) {
-        center.y = 2 * lakeLevel - center.y;
-    }
     float4 planes[6] = {
         projection[3] + projection[0], projection[3] - projection[0],
         projection[3] + projection[1], projection[3] - projection[1],

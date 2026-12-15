@@ -51,6 +51,13 @@ pub unsafe fn run(
     animation.set_day_minutes(START_MINUTES);
     let mut shell = Shell::new(Camera::alpine_overlook(), animation);
     shell.frame_map(&state);
+    let mut measure = super::measure::Measure::from_env();
+    if let Some(measure) = measure.as_mut() {
+        measure.prepare(hwnd, &mut state, renderer, &mut shell)?;
+    }
+    if measure.as_ref().is_some_and(super::measure::Measure::idle) {
+        measure = None;
+    }
     let mut side_m = state.map.side_m();
 
     let mut previous = Instant::now();
@@ -90,6 +97,9 @@ pub unsafe fn run(
             shell.animation.advance(f64::from(seconds));
             shell.animation.update_time_of_day(f64::from(seconds));
         }
+        if let Some(measure) = measure.as_mut() {
+            measure.before(&mut shell, &mut state);
+        }
         shell.scale = GetDpiForWindow(hwnd).max(96) as f32 / 96.0;
         shell.look = window.look_delta();
         let interface = panel.interface_frame(
@@ -110,6 +120,7 @@ pub unsafe fn run(
         refining = renderer.draw_editor(interface, view_panel::scene_view(&shell), capture_now)?;
         // Outside the frame, because a file dialog runs its own message loop.
         file_menu::perform(hwnd, &mut state);
+        let update_started = Instant::now();
         match std::mem::take(&mut state.change) {
             MapChange::None => {}
             MapChange::Region(rect) => renderer.update_map_region(&state.map, rect)?,
@@ -126,7 +137,18 @@ pub unsafe fn run(
             renderer.update_trees(&state.map.trees, area)?;
         }
         // The scenery follows an edit after a pause, and a capture waits for it.
+        let update_ms = update_started.elapsed().as_secs_f64() * 1000.0;
+        let settle_started = Instant::now();
         refining |= renderer.settle_map()?;
+        let settle_ms = settle_started.elapsed().as_secs_f64() * 1000.0;
+        if let Some(measure) = measure.as_mut() {
+            let wall_ms = now.elapsed().as_secs_f64() * 1000.0;
+            if measure.after(renderer, refining, update_ms, settle_ms, wall_ms) {
+                return Ok(());
+            }
+            frame += 1;
+            continue;
+        }
         if capture_now.is_some() {
             if refining {
                 eprintln!("The terrain was still changing after {frame} frames.");

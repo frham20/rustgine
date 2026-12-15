@@ -653,8 +653,7 @@ struct ForestView {
 
 // View order and stream layout match forest_cull.hlsl.
 const CAMERA_VIEW: usize = 0;
-const REFLECTION_VIEW: usize = 1;
-const FIRST_SHADOW_VIEW: usize = 2;
+const FIRST_SHADOW_VIEW: usize = 1;
 /// Beyond this many trees, the farthest shadow cascade leaves them out.
 const MAX_FAR_SHADOW_TREES: u32 = 400_000;
 const FOREST_VIEW_COUNT: usize = FIRST_SHADOW_VIEW + SHADOW_CASCADES;
@@ -958,9 +957,6 @@ pub(super) struct AlpineScene {
 }
 
 impl AlpineScene {
-    pub(super) fn sky_reflection(&self) -> &ID3D12PipelineState {
-        &self.pipes.sky_reflection
-    }
     pub(super) fn cloud_shadow(&self) -> &ID3D12PipelineState {
         &self.pipes.cloud_shadow
     }
@@ -1148,13 +1144,5 @@ impl AlpineScene {
         }
         list.SetPipelineState(&self.pipes.pine_shadow);
         self.draw_trees(list, FIRST_SHADOW_VIEW + cascade, Projection::Shadow);
-    }
-
-    pub(super) unsafe fn reflection(&self, list: &ID3D12GraphicsCommandList, terrain: &Terrain) {
-        terrain.draw(list, &self.pipes.terrain_reflection, Projection::Reflection);
-        list.SetPipelineState(&self.pipes.land_reflection);
-        self.scenery.ranges.draw(list);
-        list.SetPipelineState(&self.pipes.pine_reflection);
-        self.draw_trees(list, REFLECTION_VIEW, Projection::Reflection);
     }
 }

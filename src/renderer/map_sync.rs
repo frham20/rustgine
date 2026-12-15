@@ -97,7 +97,15 @@ impl Renderer {
             return;
         };
         let snapshot = self.scene.terrain.map().clone();
-        let worker = thread::spawn(move || Water::new(&snapshot, &rivers));
+        let worker = thread::spawn(move || {
+            let started = Instant::now();
+            let water = Water::new(&snapshot, &rivers);
+            println!(
+                "WATER_JOB ms={:.0}",
+                started.elapsed().as_secs_f64() * 1000.0
+            );
+            water
+        });
         self.map_sync.water = Some(WaterJob { worker, changes });
     }
 
