@@ -17,6 +17,12 @@ Request: <describe the change>
 
 Use the named project agents configured under `.codex/agents/`. If an assigned agent, model, or required tool is unavailable, record the blocker and continue any independent work. Keep verification pending until the required agent can run it.
 
+## Tests
+
+The project keeps no standing test suite. Write a test only when it is directly tied to the problem being solved, such as a regression test for a bug that was fixed. Do not add general tests or coverage. Verify a change by building it, linting it and running the affected paths.
+
+For work on the terrain editor, also follow [PARALLEL_WORK.md](PARALLEL_WORK.md).
+
 ## 1. Plan the request
 
 The planner reads the request and inspects the relevant repository code, assets, and tests. Limit the planner's work to analysis, planning, coordination, and recording results. The programmer and artist own implementation. The tester owns execution of the validation plan.
@@ -26,13 +32,13 @@ Before assigning work, the planner records:
 - The requested outcome, acceptance criteria, and applicable project constraints.
 - The algorithms and implementation steps, including relevant entry points, interfaces, dependencies, and edge cases.
 - Any assets to generate, with their intended use, output paths, formats, and applicable specifications such as dimensions, channels, color space, or coordinate conventions. Record when the request needs no new assets.
-- Each validation check with an ID, the criterion it covers, the exact command or manual steps, required fixtures or environment, and expected results. Include a rendering or asset integration check when the requested change affects those paths.
+- Each validation check with an ID, the criterion it covers, the exact command or manual steps, required fixtures or environment, and expected results. Include a rendering or asset integration check when the requested change affects those paths. Keep the checks limited to the change, and follow the rule under Tests.
 
 ## 2. Clarify and implement
 
 The planner sends the programmer the implementation steps, interfaces, relevant acceptance criteria, and file ownership. If the plan calls for new assets, it sends the artist the asset brief and identifies which code consumes the outputs. The two agents can work in parallel on independent files once they agree on the integration contract. Sequence any shared-file edits and any work that depends on a finished asset.
 
-- **Programmer.** Review the plan and ask the planner to confirm assumptions that affect the implementation or to resolve open questions. Once the planner responds, implement the agreed code, asset integration, and any test code the plan calls for. Report changed files, material decisions, and remaining blockers.
+- **Programmer.** Review the plan and ask the planner to confirm assumptions that affect the implementation or to resolve open questions. Once the planner responds, implement the agreed code and asset integration, plus a test only where the rule under Tests calls for one. Report changed files, material decisions, and remaining blockers.
 - **Artist.** Before generating assets, ask the planner to confirm the format, output paths, and any assumptions that affect generation or integration. Once confirmed, generate the deliverables and report their paths, actual specifications, and any integration notes or blockers.
 
 Send questions through the agent messaging tools and wait for answers before starting dependent work. If an agent ends its turn with questions, the planner supplies the answers in a follow-up to that same agent. The planner records any changes to the plan and relays changes to shared interfaces to both agents.

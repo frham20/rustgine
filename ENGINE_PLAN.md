@@ -1,6 +1,6 @@
 # Rustgine · Direct3D 12 engine plan
 
-Launch `target/release/rustgine.exe` for the alpine lake overlook. Wind-animated grass grows on the active terrain triangles around the camera. The scene uses linear floating-point lighting and the display�s SDR or HDR output transform.
+Launch `target/release/rustgine.exe` for the terrain editor, or add `--runtime` for the alpine lake overlook. Wind-animated grass grows on the active terrain triangles around the camera. The scene uses linear floating-point lighting and the display�s SDR or HDR output transform.
 
 The demo now includes procedural grass. The feature plan records how to select the render path, reproduce the captures, and verify the meadow. [Procedural grass implementation and verification](GRASS_RENDERING_PLAN.md)
 
@@ -32,17 +32,17 @@ cargo build --release --locked
 | Advance the time of day by 15 minutes | F4 |
 | Look around and aim the direction of flight | Click the scene, then move the mouse |
 | Release the mouse or close the window when released | Escape |
-| Exercise SDR presentation on an HDR desktop | `cargo run --locked -- --sdr` |
-| Use the software adapter | `cargo run --locked -- --warp` |
-| Disable grass in the shared scene | `cargo run --locked -- --grass-path off` |
-| Fly over the 5 km × 5 km terrain | `cargo run --release --locked -- --terrain` |
-| Save a repeatable SDR preview and measure scene-linear highlights | `cargo run --locked -- --time 0 --capture target/reference.ppm` |
+| Exercise SDR presentation on an HDR desktop | `cargo run --locked -- --runtime --sdr` |
+| Use the software adapter | `cargo run --locked -- --runtime --warp` |
+| Disable grass in the shared scene | `cargo run --locked -- --runtime --grass-path off` |
+| Fly over the 5 km × 5 km terrain | `cargo run --release --locked -- --runtime` |
+| Save a repeatable SDR preview and measure scene-linear highlights | `cargo run --locked -- --runtime --time 0 --capture target/reference.ppm` |
 
 ## Terrain scene
 
 The engine generates a deterministic 513 × 513 heightfield with about 9.77 m between samples. The GPU updates a bounded pool of active longest-edge bisectors using a concurrent binary tree, then writes one index buffer for the color, shadow, depth and wireframe passes. Once the GPU confirms that no splits or merges occurred, the renderer reuses the mesh until the camera position or projected pixel scale changes. The GPU resolves T-junctions by interpolating fine vertices along the coarsest active edge that crosses them. The color pass, shadow map, wireframe and grass use the same resolved terrain geometry. [Benyoub and Dupuy, HPG 2024](https://arxiv.org/abs/2407.02215) · [Lee, 2026](https://www.mdpi.com/3042-6308/2/3/12)
 
-The fly camera starts at the alpine overlook and moves at 50 km/h. Hold Shift to fly at 100 km/h. Add `--capture target/terrain.ppm` to save the initial view after refinement and report the active triangle count and GPU time for terrain preparation, shadows, opaque geometry, grass geometry, deferred lighting and the output transform. Capture timings exclude presentation and image readback.
+The fly camera starts at the alpine overlook and moves at 50 km/h. Hold Shift to fly at 100 km/h. Add `--runtime --capture target/terrain.ppm` to save the initial view after refinement and report the active triangle count and GPU time for terrain preparation, shadows, opaque geometry, grass geometry, deferred lighting and the output transform. Capture timings exclude presentation and image readback.
 
 ## Implementation milestones
 
@@ -65,6 +65,10 @@ The fly camera starts at the alpine overlook and moves at 50 km/h. Hold Shift to
 | `src/renderer.rs` | Frame slots, size-dependent targets, swap-chain reconfiguration, and pass submission. |
 | `src/pipeline.rs`, `shaders/scene.hlsl`, `build.rs` | Root signature and pipeline states, lighting and output shaders, and build-time shader compilation. |
 | `src/capture.rs` | Pitched GPU readback, RGB preview output, and scene peak measurement. |
+| `src/editor/` | Terrain editor state, loop, layout, menus and panels. |
+| `src/terrain/map.rs` | The editable heightfield and the rectangle of modified samples. |
+| `src/terrain/brush.rs`, `history.rs`, `pick.rs`, `file.rs`, `generator/` | Sculpting, undo, picking, map files and generation. Skeletons for now. |
+| `src/renderer/editor_view.rs`, `map_sync.rs` | Editor frames, and transfer of the edited map to the GPU. |
 
 1. Acquire the current swap-chain index. Wait for that slot's fence value before resetting its allocator or writing its constant buffer.
 2. Draw the terrain, distant ridges, and conifers from the light into the shadow cascades. Transition the shadow maps from depth-write to pixel-shader input.

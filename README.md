@@ -1,10 +1,12 @@
 # AI generated Rust based DX12 engine
 
-The default scene opens on a hillside above a winding alpine lake. It combines a 5 km × 5 km adaptive basin, distant mountain ranges, depth-colored water with planar reflections, and instanced conifer stands. Close trees use branch meshes and distant trees use camera-facing silhouettes.
+Rustgine opens in a terrain editor. It is at its first milestone: a menu bar, an empty dock space and a status bar. The sculpting, generation and file tools are not written yet. Run `cargo run --release --locked -- --runtime` for the fly-through demo, which the rest of this page describes.
+
+The demo scene opens on a hillside above a winding alpine lake. It combines a 5 km × 5 km adaptive basin, distant mountain ranges, depth-colored water with planar reflections, and instanced conifer stands. Close trees use branch meshes and distant trees use camera-facing silhouettes.
 
 Cliffs use triplanar limestone and shale with filtered detail normals. Sheltered gullies retain snow and loose scree collects below steep rock. Terrain textures use full mip chains and 16× anisotropic filtering. Distant stands blend into canopy cover as individual crowns shrink below a few pixels.
 
-Run `cargo run --release --locked` for the alpine overlook. To capture the same alpine viewpoint and animation time, run `cargo run --release --locked -- --time 0 --capture target/alpine-overlook.ppm`.
+Run `cargo run --release --locked -- --runtime` for the alpine overlook. To capture the same alpine viewpoint and animation time, run `cargo run --release --locked -- --runtime --time 0 --capture target/alpine-overlook.ppm`.
 
 Press F5 and open **Clouds** to change sky resolution, ray samples, lighting samples, and alpine cloud shadow samples while the scene runs. Set either lighting or cloud shadow samples to zero to skip that work.
 
