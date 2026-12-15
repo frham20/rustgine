@@ -25,6 +25,8 @@ pub(super) const CLOUD_SRV: usize = CLOUD_NOISE_SRV + 1;
 pub(super) const CLOUD_SHADOW_SRV: usize = CLOUD_SRV + 1;
 pub(super) const DETAIL_SLOPES_SRV: usize = CLOUD_SHADOW_SRV + 1;
 pub(super) const LANDFORMS_SRV: usize = DETAIL_SLOPES_SRV + 1;
-pub(super) const IMGUI_SRV: usize = LANDFORMS_SRV + 1;
+/// A copy of the lit scene that the water reflections read while they draw into it.
+pub(super) const COLOR_COPY_SRV: usize = LANDFORMS_SRV + 1;
+pub(super) const IMGUI_SRV: usize = COLOR_COPY_SRV + 1;
 
 pub(super) const SAMPLE_STATE: D3D12_RESOURCE_STATES = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;

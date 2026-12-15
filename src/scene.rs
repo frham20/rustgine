@@ -52,6 +52,38 @@ impl Default for SunShaftQuality {
     }
 }
 
+/// How the water reflects the rest of the scene on screen.
+#[derive(Clone, Copy, PartialEq)]
+pub struct WaterReflection {
+    pub enabled: bool,
+    /// Steps of the ray through the image, before the hit is refined.
+    pub steps: u32,
+    /// How far behind a surface, in metres, a ray still counts as touching it.
+    pub thickness: f32,
+    /// Share of the mirror image that the water shows, from 0 to 2.
+    pub intensity: f32,
+    /// Farthest point of the scene that a ray looks for, in metres.
+    pub max_distance: f32,
+}
+
+impl WaterReflection {
+    pub const MAX_STEPS: u32 = 96;
+    pub const MIN_DISTANCE: f32 = 100.0;
+    pub const MAX_DISTANCE: f32 = 20_000.0;
+}
+
+impl Default for WaterReflection {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            steps: 40,
+            thickness: 4.0,
+            intensity: 1.0,
+            max_distance: 8_000.0,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Default)]
 pub struct SceneOptions {
     pub grass_path: crate::grass::GrassPath,
@@ -147,6 +179,8 @@ pub struct Frame {
     pub sun_shaft_quality: SunShaftQuality,
     _sun_shaft_padding: [u32; 2],
     map_extent: [f32; 4],
+    /// Steps, thickness, intensity and farthest distance of the water reflection.
+    water_reflection: [f32; 4],
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -203,6 +237,7 @@ impl Frame {
             sun_shaft_quality: SunShaftQuality::default(),
             _sun_shaft_padding: [0; 2],
             map_extent: [0.0; 4],
+            water_reflection: [0.0; 4],
         }
     }
 
@@ -213,6 +248,15 @@ impl Frame {
         self.terrain_grid = terrain.grid;
         self.depth_projection[3] = terrain.water_level;
         self.map_extent = terrain.landforms;
+    }
+
+    pub fn set_water_reflection(&mut self, reflection: WaterReflection) {
+        self.water_reflection = [
+            reflection.steps as f32,
+            reflection.thickness,
+            reflection.intensity,
+            reflection.max_distance,
+        ];
     }
 
     pub fn pixels_at_one_meter(&self) -> f32 {

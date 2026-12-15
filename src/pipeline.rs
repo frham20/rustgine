@@ -305,6 +305,8 @@ pub struct Pipelines {
     pub hdr: ID3D12PipelineState,
     pub lighting: ID3D12PipelineState,
     pub clouds: ID3D12PipelineState,
+    /// Adds the reflection to the water pixels of the lit scene.
+    pub water_reflection: ID3D12PipelineState,
 }
 
 pub struct ScenePipelines {
@@ -622,6 +624,22 @@ impl Pipelines {
             shader!("clouds_ps"),
             false,
         )?;
+        let water_reflection = {
+            let mut desc = states(false, false, SCENE_FORMAT, RasterFaces::TwoSided);
+            // The shader returns the reflection already weighted, with its share in alpha.
+            let blend = &mut desc.BlendState.RenderTarget[0];
+            blend.BlendEnable = true.into();
+            blend.SrcBlend = D3D12_BLEND_ONE;
+            blend.DestBlend = D3D12_BLEND_INV_SRC_ALPHA;
+            blend.SrcBlendAlpha = D3D12_BLEND_ZERO;
+            blend.DestBlendAlpha = D3D12_BLEND_ONE;
+            graphics(
+                desc,
+                shader!("output_vs"),
+                shader!("water_reflection_ps"),
+                false,
+            )?
+        };
         Ok((
             Self {
                 root,
@@ -629,6 +647,7 @@ impl Pipelines {
                 hdr,
                 lighting,
                 clouds,
+                water_reflection,
             },
             scene_pipelines,
         ))

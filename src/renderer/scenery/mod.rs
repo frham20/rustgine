@@ -500,6 +500,11 @@ impl Landscape {
         }
     }
 
+    /// Whether any lake or river is drawn, which is when its reflections matter.
+    pub(super) fn has_water(&self) -> bool {
+        self.scenery.lake.is_some() || self.scenery.inland.is_some()
+    }
+
     pub(super) unsafe fn surfaces(&self, list: &ID3D12GraphicsCommandList, pass: SurfacePass) {
         list.SetGraphicsRoot32BitConstant(1, 0, 0);
         list.SetPipelineState(self.pipes.land.get(pass));

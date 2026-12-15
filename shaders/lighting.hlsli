@@ -20,6 +20,7 @@ cbuffer Frame : register(b0) {
     uint sunShaftRadialSamples;
     uint sunShaftEdgeRefinement;
     float4 mapExtent; // UV per metre of the inner and outer landform maps, then the band that blends them.
+    float4 waterReflection; // Ray steps, thickness in metres, intensity and farthest distance in metres.
 };
 cbuffer ShadowPass : register(b3) { uint shadowSlice; }
 Texture2DArray<float> shadowDepth : register(t1);

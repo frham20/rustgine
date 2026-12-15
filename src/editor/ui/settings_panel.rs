@@ -2,7 +2,7 @@
 //! to show on F5, now a docked panel of the editor made of collapsible groups.
 
 use super::{
-    panels::{count, format, label, logarithmic, section, toggle, tooltip, value_column},
+    panels::{count, format, label, logarithmic, section, slider, toggle, tooltip, value_column},
     view_panel::{MAX_CAMERA_SPEED_KMH, MIN_CAMERA_SPEED_KMH},
     Shell,
 };
@@ -11,7 +11,7 @@ use crate::{
     fps::{DEFAULT_FPS_LIMIT, MAX_FPS_LIMIT, MIN_FPS_LIMIT},
     grass::{GrassSettings, MAX_DENSITY_PERCENT, MAX_DRAW_DISTANCE, MIN_DRAW_DISTANCE},
     renderer::{Renderer, SHADOW_MAP_SIZES},
-    scene::{Animation, CloudQuality, SunShaftQuality},
+    scene::{Animation, CloudQuality, SunShaftQuality, WaterReflection},
 };
 use dear_imgui_rs::{SliderFlags, Ui, WindowFlags, WindowKey};
 
@@ -78,6 +78,9 @@ pub fn draw(ui: &Ui, key: &WindowKey, open: &mut bool, shell: &mut Shell, render
                     ui.text_disabled("Grass rendering is disabled");
                 }
             }
+            if section(ui, "Water reflections", false) {
+                water_reflection_settings(ui, renderer.water_reflection());
+            }
             if section(ui, "God rays", false) {
                 sun_shaft_settings(ui, renderer.sun_shaft_quality());
             }
@@ -133,6 +136,75 @@ fn cloud_settings(ui: &Ui, clouds: &mut CloudQuality) {
     );
     if ui.button_with_size("Reset cloud settings", [-1.0, 0.0]) {
         *clouds = CloudQuality::default();
+    }
+}
+
+fn water_reflection_settings(ui: &Ui, reflection: &mut WaterReflection) {
+    let column = value_column(ui, &["Maximum distance", "Reflection steps"]);
+    toggle(
+        ui,
+        column,
+        "Reflect the scene",
+        "##reflect",
+        &mut reflection.enabled,
+    );
+    tooltip(
+        ui,
+        "Lakes and rivers mirror the terrain, the trees and the sky that are on screen. Off, the water only shows its depth.",
+    );
+    {
+        let _disabled = ui.begin_disabled_with_cond(!reflection.enabled);
+        label(ui, column, "Reflection steps");
+        count(
+            ui,
+            "##reflection_steps",
+            4,
+            WaterReflection::MAX_STEPS,
+            &mut reflection.steps,
+        );
+        tooltip(
+            ui,
+            "Steps of each reflected ray through the image. More steps find thin objects such as trees, at a higher GPU cost.",
+        );
+        label(ui, column, "Thickness");
+        slider(
+            ui,
+            "##reflection_thickness",
+            0.5,
+            40.0,
+            "%.1f m",
+            &mut reflection.thickness,
+        );
+        tooltip(
+            ui,
+            "How far behind a surface a ray still counts as touching it. Small values lose thin objects, large ones smear the edges of what stands in front.",
+        );
+        label(ui, column, "Intensity");
+        slider(
+            ui,
+            "##reflection_intensity",
+            0.0,
+            2.0,
+            "%.2f",
+            &mut reflection.intensity,
+        );
+        tooltip(
+            ui,
+            "Scales the mirror image. The Fresnel effect still shows more of it at grazing angles.",
+        );
+        label(ui, column, "Maximum distance");
+        logarithmic(
+            ui,
+            "##reflection_distance",
+            WaterReflection::MIN_DISTANCE,
+            WaterReflection::MAX_DISTANCE,
+            "%.0f m",
+            &mut reflection.max_distance,
+        );
+        tooltip(ui, "Farthest point of the scene that a reflected ray looks for. Beyond it the water shows the sky.");
+    }
+    if ui.button_with_size("Reset water reflections", [-1.0, 0.0]) {
+        *reflection = WaterReflection::default();
     }
 }
 

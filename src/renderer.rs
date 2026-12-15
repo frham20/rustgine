@@ -30,7 +30,10 @@ use crate::{
     gpu::*,
     grass::{Grass, GrassSettings},
     pipeline::Pipelines,
-    scene::{Animation, CloudQuality, Frame, SceneOptions, SunShaftQuality, SHADOW_CASCADES},
+    scene::{
+        Animation, CloudQuality, Frame, SceneOptions, SunShaftQuality, WaterReflection,
+        SHADOW_CASCADES,
+    },
     terrain::LodFeedback,
     AppResult,
 };
@@ -100,6 +103,7 @@ pub struct Renderer {
     cloud_shadow: ID3D12Resource,
     cloud_quality: CloudQuality,
     sun_shaft_quality: SunShaftQuality,
+    water_reflection: WaterReflection,
     shadow_size: u32,
     scenery_shadows_valid: bool,
     pub last_gpu_ms: [f64; 10],
@@ -289,6 +293,7 @@ impl Renderer {
             cloud_shadow,
             cloud_quality: CloudQuality::default(),
             sun_shaft_quality: SunShaftQuality::default(),
+            water_reflection: WaterReflection::default(),
             shadow_size: DEFAULT_SHADOW_SIZE,
             scenery_shadows_valid: false,
             last_gpu_ms: [0.0; 10],
@@ -404,6 +409,10 @@ impl Renderer {
 
     pub fn sun_shaft_quality(&mut self) -> &mut SunShaftQuality {
         &mut self.sun_shaft_quality
+    }
+
+    pub fn water_reflection(&mut self) -> &mut WaterReflection {
+        &mut self.water_reflection
     }
 
     pub fn cloud_quality(&self) -> CloudQuality {

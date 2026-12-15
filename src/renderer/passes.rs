@@ -3,8 +3,8 @@
 use super::{
     layout::{
         CLOUD_NOISE_SRV, CLOUD_RTV, CLOUD_SHADOW_RTV, CLOUD_SHADOW_SIZE, CLOUD_SHADOW_SRV,
-        CLOUD_SRV, COLOR_RTV, COLOR_SRV, DEPTH_DSV, DETAIL_SLOPES_SRV, GBUFFER_RTV, GBUFFER_SRV,
-        LANDFORMS_SRV, SAMPLE_STATE, SHADOW_DSV, SHADOW_SRV, TERRAIN_TEXTURES_SRV,
+        CLOUD_SRV, COLOR_COPY_SRV, COLOR_RTV, COLOR_SRV, DEPTH_DSV, DETAIL_SLOPES_SRV, GBUFFER_RTV,
+        GBUFFER_SRV, LANDFORMS_SRV, SAMPLE_STATE, SHADOW_DSV, SHADOW_SRV, TERRAIN_TEXTURES_SRV,
     },
     scenery,
     targets::Targets,
@@ -137,12 +137,54 @@ impl Renderer {
         list.SetPipelineState(&self.pipes.lighting);
         list.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
         list.DrawInstanced(3, 1, 0, 0);
+        if self.water_reflection.enabled
+            && self.water_reflection.steps > 0
+            && self.scene.scenery.has_water()
+        {
+            self.water_reflection_pass(targets);
+        }
         transition(
             list,
             &targets.depth,
             SAMPLE_STATE,
             D3D12_RESOURCE_STATE_DEPTH_WRITE,
         );
+    }
+
+    /// Adds what the water mirrors to the lit scene, using the scene as it is
+    /// on screen. The scene is copied first, as it cannot be read and written
+    /// at once.
+    unsafe fn water_reflection_pass(&self, targets: &Targets) {
+        let list = &self.list;
+        transition(
+            list,
+            &targets.color,
+            D3D12_RESOURCE_STATE_RENDER_TARGET,
+            D3D12_RESOURCE_STATE_COPY_SOURCE,
+        );
+        transition(
+            list,
+            &targets.color_copy,
+            SAMPLE_STATE,
+            D3D12_RESOURCE_STATE_COPY_DEST,
+        );
+        list.CopyResource(&targets.color_copy, &targets.color);
+        transition(
+            list,
+            &targets.color,
+            D3D12_RESOURCE_STATE_COPY_SOURCE,
+            D3D12_RESOURCE_STATE_RENDER_TARGET,
+        );
+        transition(
+            list,
+            &targets.color_copy,
+            D3D12_RESOURCE_STATE_COPY_DEST,
+            SAMPLE_STATE,
+        );
+        list.OMSetRenderTargets(1, Some(&self.rtv.cpu(COLOR_RTV)), false, None);
+        list.SetGraphicsRootDescriptorTable(2, self.srv.gpu(COLOR_COPY_SRV));
+        list.SetPipelineState(&self.pipes.water_reflection);
+        list.DrawInstanced(3, 1, 0, 0);
     }
 
     unsafe fn scene_pass(
@@ -255,6 +297,7 @@ impl Renderer {
         frame.fps_hud = fps;
         frame.cloud_quality = self.cloud_quality;
         frame.sun_shaft_quality = self.sun_shaft_quality;
+        frame.set_water_reflection(self.water_reflection);
         frame.configure_scenery(camera, self.shadow_size);
         if let Some(grass) = &self.scene.grass {
             frame.grass[1..].copy_from_slice(&grass.settings.color_scale());

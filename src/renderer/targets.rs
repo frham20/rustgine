@@ -2,8 +2,8 @@
 
 use super::{
     layout::{
-        BUFFER_COUNT, CLOUD_RTV, CLOUD_SRV, COLOR_RTV, COLOR_SRV, DEPTH_DSV, DEPTH_SRV,
-        GBUFFER_RTV, GBUFFER_SRV, SAMPLE_STATE, SHADOW_DSV, SHADOW_SRV,
+        BUFFER_COUNT, CLOUD_RTV, CLOUD_SRV, COLOR_COPY_SRV, COLOR_RTV, COLOR_SRV, DEPTH_DSV,
+        DEPTH_SRV, GBUFFER_RTV, GBUFFER_SRV, SAMPLE_STATE, SHADOW_DSV, SHADOW_SRV,
     },
     WIREFRAME_BACKGROUND,
 };
@@ -22,6 +22,7 @@ pub(super) struct Targets {
     pub(super) clouds: ID3D12Resource,
     pub(super) back: Vec<ID3D12Resource>,
     pub(super) color: ID3D12Resource,
+    pub(super) color_copy: ID3D12Resource,
     pub(super) gbuffer: Vec<ID3D12Resource>,
     pub(super) depth: ID3D12Resource,
 }
@@ -86,6 +87,14 @@ impl Targets {
         )?;
         device.CreateRenderTargetView(&color, None, rtv.cpu(COLOR_RTV));
         device.CreateShaderResourceView(&color, None, srv.cpu(COLOR_SRV));
+        let color_copy = resource(
+            device,
+            D3D12_HEAP_TYPE_DEFAULT,
+            &texture(width, height, SCENE_FORMAT, D3D12_RESOURCE_FLAG_NONE),
+            SAMPLE_STATE,
+            None,
+        )?;
+        device.CreateShaderResourceView(&color_copy, None, srv.cpu(COLOR_COPY_SRV));
         let clouds = create_cloud_target(device, rtv, srv, [width, height], cloud_divisor)?;
         let mut gbuffer = Vec::with_capacity(GBUFFER_FORMATS.len());
         for (i, format) in GBUFFER_FORMATS.into_iter().enumerate() {
@@ -126,6 +135,7 @@ impl Targets {
             clouds,
             back,
             color,
+            color_copy,
             gbuffer,
             depth,
         })
