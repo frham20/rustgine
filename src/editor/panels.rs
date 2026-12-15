@@ -1,6 +1,7 @@
 //! The Tools and Properties panels.
 
 use super::{
+    tree_tool::{self, Mode},
     ui::Shell,
     view_panel::{MAX_CAMERA_SPEED_KMH, MIN_CAMERA_SPEED_KMH},
     EditorState,
@@ -49,22 +50,11 @@ pub fn tools(ui: &Ui, key: &WindowKey, state: &mut EditorState, shell: &mut Shel
             ui.separator_with_text("Sculpt");
             let brush = &mut state.brush;
             let column = value_column(ui, &["Strength"]);
+            let trees = &mut state.trees.settings;
             for (tool, name, help) in TOOLS {
-                let active = brush.tool == tool;
-                let highlight = |slot| {
-                    active.then(|| {
-                        ui.push_style_color(slot, ui.style_color(StyleColor::ButtonActive))
-                    })
-                };
-                // Locals are dropped in reverse order, as the style stack needs.
-                let _button = highlight(StyleColor::Button);
-                let _hovered = highlight(StyleColor::ButtonHovered);
-                let _align = ui.push_style_var(StyleVar::ButtonTextAlign([0.0, 0.5]));
-                if ui.button_with_size(name, [-1.0, 30.0]) {
+                if tool_button(ui, name, help, brush.tool == tool && !trees.mode.is_tree()) {
                     brush.tool = tool;
-                }
-                if ui.is_item_hovered() {
-                    ui.tooltip_text(help);
+                    trees.mode = Mode::Off;
                 }
             }
             ui.spacing();
@@ -101,8 +91,24 @@ pub fn tools(ui: &Ui, key: &WindowKey, state: &mut EditorState, shell: &mut Shel
             if ui.is_item_hovered() {
                 ui.tooltip_text("0 gives a hard edge, 1 fades out from the centre.");
             }
+            tree_tool::panel(ui, state);
         });
     shell.panels.tools = open;
+}
+
+/// A full-width button that stands out while its tool is the active one.
+pub(super) fn tool_button(ui: &Ui, name: &str, help: &str, active: bool) -> bool {
+    let highlight =
+        |slot| active.then(|| ui.push_style_color(slot, ui.style_color(StyleColor::ButtonActive)));
+    // Locals are dropped in reverse order, as the style stack needs.
+    let _button = highlight(StyleColor::Button);
+    let _hovered = highlight(StyleColor::ButtonHovered);
+    let _align = ui.push_style_var(StyleVar::ButtonTextAlign([0.0, 0.5]));
+    let clicked = ui.button_with_size(name, [-1.0, 30.0]);
+    if ui.is_item_hovered() {
+        ui.tooltip_text(help);
+    }
+    clicked
 }
 
 pub fn properties(ui: &Ui, key: &WindowKey, state: &EditorState, shell: &mut Shell) {
@@ -194,13 +200,13 @@ fn row(ui: &Ui, column: f32, name: &str, value: &str) {
 }
 
 // Every format here is a literal or a plain clock reading.
-fn format<'a, T: dear_imgui_rs::internal::DataTypeKind>(
+pub(super) fn format<'a, T: dear_imgui_rs::internal::DataTypeKind>(
     text: impl Into<std::borrow::Cow<'a, str>>,
 ) -> NumericFormat<'a, T> {
     NumericFormat::new(text).expect("valid slider format")
 }
 
-fn logarithmic(ui: &Ui, id: &str, min: f32, max: f32, unit: &str, value: &mut f32) {
+pub(super) fn logarithmic(ui: &Ui, id: &str, min: f32, max: f32, unit: &str, value: &mut f32) {
     ui.set_next_item_width(-1.0);
     ui.slider_config(id, min, max)
         .flags(SliderFlags::ALWAYS_CLAMP | SliderFlags::LOGARITHMIC)

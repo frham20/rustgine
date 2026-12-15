@@ -13,6 +13,7 @@ use crate::{
         self,
         alpine::{LandformPatch, Surroundings},
         map::{DirtyRect, TerrainMap},
+        trees::{Area, TreeLayer},
         water::Water,
         Changes,
     },
@@ -128,6 +129,13 @@ impl Renderer {
         Ok(())
     }
 
+    /// Shows the trees placed by hand and the erased areas of the map on screen,
+    /// which changed within `area`.
+    pub unsafe fn update_trees(&mut self, trees: &TreeLayer, area: Area) -> Result<()> {
+        self.scene.terrain.set_trees(trees);
+        self.submit(|device, list, staging, scene| scene.update_trees(device, list, staging, area))
+    }
+
     /// Brings the scenery up to date once the edits have paused. Returns whether
     /// it was still behind.
     pub unsafe fn settle_map(&mut self) -> Result<bool> {
@@ -211,6 +219,27 @@ impl Renderer {
 }
 
 impl RenderScene {
+    /// Records the refresh of the forest under `area` after its trees changed.
+    unsafe fn update_trees(
+        &mut self,
+        device: &ID3D12Device,
+        list: &ID3D12GraphicsCommandList,
+        staging: &mut Vec<ID3D12Resource>,
+        area: Area,
+    ) -> Result<()> {
+        self.alpine.update_trees(
+            device,
+            list,
+            staging,
+            &self.terrain,
+            self.water.as_ref(),
+            area,
+        )?;
+        // Anchors the trees and redraws the shadows.
+        self.terrain.restart();
+        Ok(())
+    }
+
     /// Records the refresh of what derives from the areas of `changes`.
     unsafe fn update_scenery(
         &mut self,

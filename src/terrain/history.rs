@@ -1,7 +1,10 @@
 //! Undo and redo. An edit keeps the old and new heights of the tiles that it
 //! changed; a replaced map is kept whole.
 
-use super::map::{DirtyRect, TerrainMap};
+use super::{
+    map::{DirtyRect, TerrainMap},
+    trees::{Area, TreeLayer},
+};
 use glam::UVec2;
 use std::{
     collections::{BTreeMap, VecDeque},
@@ -27,6 +30,9 @@ enum Step {
     },
     /// The map on the other side of this step, swapped with the current one.
     Map(Box<TerrainMap>),
+    /// The placed trees and erased discs on the other side of this step, swapped
+    /// with the current ones, and the part of the map plane that they changed.
+    Trees { other: TreeLayer, area: Area },
 }
 
 impl Step {
@@ -36,11 +42,23 @@ impl Step {
                 .iter()
                 .map(|tile| size_of_val(&tile.before[..]) + size_of_val(&tile.after[..]))
                 .sum(),
-            Self::Map(map) => [Some(&map.heights), map.flow.as_ref(), map.sediment.as_ref()]
-                .into_iter()
-                .flatten()
-                .map(|layer| size_of_val(&layer[..]))
-                .sum(),
+            Self::Map(map) => {
+                [Some(&map.heights), map.flow.as_ref(), map.sediment.as_ref()]
+                    .into_iter()
+                    .flatten()
+                    .map(|layer| size_of_val(&layer[..]))
+                    .sum::<usize>()
+                    + map.trees.bytes()
+            }
+            Self::Trees { other, .. } => other.bytes(),
+        }
+    }
+
+    /// The part of the map plane where the step changes trees.
+    fn tree_area(&self) -> Option<Area> {
+        match self {
+            Self::Trees { area, .. } => Some(*area),
+            _ => None,
         }
     }
 
@@ -67,6 +85,10 @@ impl Step {
             Self::Map(other) => {
                 std::mem::swap(map, other);
                 Some(DirtyRect::all(map))
+            }
+            Self::Trees { other, .. } => {
+                std::mem::swap(&mut map.trees, other);
+                Some(DirtyRect::EMPTY)
             }
         }
     }
@@ -102,6 +124,11 @@ struct Pending {
 #[derive(Default)]
 pub struct History {
     pending: Option<Pending>,
+    /// The trees as they were when the current edit began, and where it has
+    /// changed them.
+    trees: Option<(TreeLayer, Area)>,
+    /// Where undo or redo changed trees since `take_tree_change`.
+    tree_change: Option<Area>,
     undo: VecDeque<Step>,
     redo: Vec<Step>,
 }
@@ -141,8 +168,25 @@ impl History {
         }
     }
 
+    /// Saves the placed trees and erased discs before the current edit changes
+    /// them, and notes `area` as changed. Call it before every such write.
+    pub fn touch_trees(&mut self, map: &TerrainMap, area: Area) {
+        match &mut self.trees {
+            Some((_, changed)) => *changed = changed.union(area),
+            None => self.trees = Some((map.trees.clone(), area)),
+        }
+    }
+
     /// Ends the current edit, which becomes one undo step.
     pub fn commit(&mut self, map: &TerrainMap) {
+        if let Some((before, area)) = self.trees.take() {
+            if before != map.trees {
+                self.push(Step::Trees {
+                    other: before,
+                    area,
+                });
+            }
+        }
         let Some(pending) = self.pending.take() else {
             return;
         };
@@ -180,7 +224,12 @@ impl History {
 
     /// Whether an edit has started and is not committed yet.
     pub fn is_editing(&self) -> bool {
-        self.pending.is_some()
+        self.pending.is_some() || self.trees.is_some()
+    }
+
+    /// Where undo or redo changed the placed trees since the last call.
+    pub fn take_tree_change(&mut self) -> Option<Area> {
+        self.tree_change.take()
     }
 
     pub fn can_undo(&self) -> bool {
@@ -197,8 +246,10 @@ impl History {
         let Some(mut step) = self.undo.pop_back() else {
             return DirtyRect::EMPTY;
         };
+        let area = step.tree_area();
         match step.apply(map, true) {
             Some(changed) => {
+                self.note_trees(area);
                 self.redo.push(step);
                 changed
             }
@@ -211,12 +262,20 @@ impl History {
         let Some(mut step) = self.redo.pop() else {
             return DirtyRect::EMPTY;
         };
+        let area = step.tree_area();
         match step.apply(map, false) {
             Some(changed) => {
+                self.note_trees(area);
                 self.undo.push_back(step);
                 changed
             }
             None => self.forget(),
+        }
+    }
+
+    fn note_trees(&mut self, area: Option<Area>) {
+        if let Some(area) = area {
+            self.tree_change = Some(self.tree_change.map_or(area, |old| old.union(area)));
         }
     }
 

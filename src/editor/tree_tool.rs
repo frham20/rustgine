@@ -1,0 +1,338 @@
+//! The tree brush and the tree eraser. A stroke sows trees until the brush
+//! disc holds as many as the density asks for, so that holding the brush still
+//! adds nothing more, and never closer than the minimum spacing. The eraser
+//! deletes the placed trees under the disc and hides the automatic forest there.
+
+use super::{
+    panels::{format, label, logarithmic, tool_button, value_column},
+    sculpt, EditorState, ViewState,
+};
+use crate::terrain::trees::{
+    Area, PlacedTree, TreeLayer, MAX_ERASED, MAX_HEIGHT_M, MAX_PLACED, MIN_HEIGHT_M,
+};
+use dear_imgui_rs::{SliderFlags, Ui};
+use glam::Vec2;
+use std::{collections::HashMap, f32::consts::TAU};
+
+const MIN_RADIUS_M: f32 = 5.0;
+const MAX_RADIUS_M: f32 = 500.0;
+const MIN_DENSITY: f32 = 0.2;
+const MAX_DENSITY: f32 = 8.0;
+const MIN_SPACING_M: f32 = 1.0;
+const MAX_SPACING_M: f32 = 30.0;
+/// The most trees that one frame of a stroke adds, so that a large brush fills
+/// its disc over a moment instead of in one step.
+const MAX_PER_FRAME: usize = 150;
+/// The eraser hides the forest with a new disc once the brush has moved this
+/// fraction of its radius from the last one.
+const DISC_STEP: f32 = 0.2;
+/// The look shared by every tree when they do not turn at random.
+const FIXED_SEED: f32 = 0.55;
+/// Side of the cells of the index of the trees that a stroke works with.
+const CELL_M: f32 = 16.0;
+
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+pub enum Mode {
+    /// The sculpting brush is active.
+    #[default]
+    Off,
+    Plant,
+    Erase,
+}
+
+impl Mode {
+    pub fn is_tree(self) -> bool {
+        self != Self::Off
+    }
+}
+
+#[derive(Clone, Copy)]
+pub struct Settings {
+    pub mode: Mode,
+    pub radius_m: f32,
+    /// Trees per 100 m² of the brush disc.
+    pub density: f32,
+    pub spacing_m: f32,
+    pub min_height_m: f32,
+    pub max_height_m: f32,
+    pub random_rotation: bool,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            mode: Mode::Off,
+            radius_m: 40.0,
+            density: 1.5,
+            spacing_m: 4.0,
+            min_height_m: 12.0,
+            max_height_m: 24.0,
+            random_rotation: true,
+        }
+    }
+}
+
+/// What the stroke in progress remembers.
+#[derive(Default)]
+struct Stroke {
+    /// The trees already placed, to keep the spacing and to count the disc.
+    index: Option<Index>,
+    /// The centre of the last disc that the eraser hid the forest with.
+    last_disc: Option<Vec2>,
+    /// The brush moved on without a disc: where, and how large.
+    tail: Option<(Vec2, f32)>,
+}
+
+pub struct TreeTool {
+    pub settings: Settings,
+    stroke: Stroke,
+    rng: u32,
+}
+
+impl Default for TreeTool {
+    fn default() -> Self {
+        Self {
+            settings: Settings::default(),
+            stroke: Stroke::default(),
+            rng: 0x9e37_79b9,
+        }
+    }
+}
+
+impl TreeTool {
+    pub fn is_active(&self) -> bool {
+        self.settings.mode.is_tree()
+    }
+
+    /// A number in `0..1`.
+    fn random(&mut self) -> f32 {
+        self.rng ^= self.rng << 13;
+        self.rng ^= self.rng >> 17;
+        self.rng ^= self.rng << 5;
+        (self.rng >> 8) as f32 / 16_777_216.0
+    }
+}
+
+/// The positions of the placed trees by cell.
+struct Index(HashMap<(i32, i32), Vec<Vec2>>);
+
+fn cell(p: Vec2) -> (i32, i32) {
+    ((p.x / CELL_M).floor() as i32, (p.y / CELL_M).floor() as i32)
+}
+
+impl Index {
+    fn new(layer: &TreeLayer) -> Self {
+        let mut index = Self(HashMap::new());
+        for tree in &layer.placed {
+            index.insert(tree.position);
+        }
+        index
+    }
+
+    fn insert(&mut self, p: Vec2) {
+        self.0.entry(cell(p)).or_default().push(p);
+    }
+
+    /// Calls `visit` with the trees within `radius` of `center` until it says
+    /// to stop. Returns whether it did.
+    fn visit(&self, center: Vec2, radius: f32, mut visit: impl FnMut(Vec2) -> bool) -> bool {
+        let (lo, hi) = (cell(center - radius), cell(center + radius));
+        let r2 = radius * radius;
+        for z in lo.1..=hi.1 {
+            for x in lo.0..=hi.0 {
+                let Some(trees) = self.0.get(&(x, z)) else {
+                    continue;
+                };
+                for &p in trees {
+                    if p.distance_squared(center) < r2 && visit(p) {
+                        return true;
+                    }
+                }
+            }
+        }
+        false
+    }
+
+    fn count_within(&self, center: Vec2, radius: f32) -> usize {
+        let mut count = 0;
+        self.visit(center, radius, |_| {
+            count += 1;
+            false
+        });
+        count
+    }
+
+    fn any_within(&self, center: Vec2, radius: f32) -> bool {
+        self.visit(center, radius, |_| true)
+    }
+}
+
+/// Runs once per frame while a tree tool is active, with the point of the
+/// terrain under the mouse.
+pub fn update(ui: &Ui, state: &mut EditorState, view: &ViewState, center: Vec2) {
+    let settings = state.trees.settings;
+    if view.pressed {
+        let erase = settings.mode == Mode::Erase || ui.io().key_shift();
+        if erase {
+            erase_at(state, center);
+        } else {
+            plant_at(state, center);
+        }
+    }
+    sculpt::ring(ui, view, &state.map, center, settings.radius_m);
+}
+
+/// Ends the stroke: the eraser hides the forest under its last position too.
+pub fn finish_stroke(state: &mut EditorState) {
+    let stroke = std::mem::take(&mut state.trees.stroke);
+    if let Some((center, radius)) = stroke.tail {
+        let area = Area::around(center, radius);
+        state.history.touch_trees(&state.map, area);
+        if state.map.trees.erase(center, radius, true) {
+            state.mark_trees(area);
+        }
+    }
+}
+
+fn plant_at(state: &mut EditorState, center: Vec2) {
+    let settings = state.trees.settings;
+    let area = Area::around(center, settings.radius_m);
+    state.history.touch_trees(&state.map, area);
+    let mut index =
+        (state.trees.stroke.index.take()).unwrap_or_else(|| Index::new(&state.map.trees));
+    let disc = std::f32::consts::PI * settings.radius_m * settings.radius_m;
+    let target = (settings.density * disc / 100.0).round().max(1.0) as usize;
+    let room = MAX_PLACED.saturating_sub(state.map.trees.placed.len());
+    let wanted = target
+        .saturating_sub(index.count_within(center, settings.radius_m))
+        .min(MAX_PER_FRAME)
+        .min(room);
+    let half = state.map.side_m() * 0.5;
+    let mut added = false;
+    for _ in 0..wanted {
+        let tool = &mut state.trees;
+        let angle = tool.random() * TAU;
+        let distance = settings.radius_m * tool.random().sqrt();
+        let height = settings.min_height_m
+            + (settings.max_height_m - settings.min_height_m).max(0.0) * tool.random();
+        let seed = if settings.random_rotation {
+            tool.random()
+        } else {
+            FIXED_SEED
+        };
+        let p = center + distance * Vec2::from_angle(angle);
+        // Nothing grows on the map's border plane outside it, or in the water.
+        if p.abs().max_element() > half
+            || state.map.height_at(p) < state.map.water_level
+            || index.any_within(p, settings.spacing_m)
+        {
+            continue;
+        }
+        state
+            .map
+            .trees
+            .placed
+            .push(PlacedTree::with_seed(p, height, seed));
+        index.insert(p);
+        added = true;
+    }
+    state.trees.stroke.index = Some(index);
+    if added {
+        state.mark_trees(area);
+    }
+}
+
+fn erase_at(state: &mut EditorState, center: Vec2) {
+    let radius = state.trees.settings.radius_m;
+    let area = Area::around(center, radius);
+    state.history.touch_trees(&state.map, area);
+    let stroke = &mut state.trees.stroke;
+    stroke.index = None;
+    let hide = stroke
+        .last_disc
+        .is_none_or(|last| last.distance(center) >= DISC_STEP * radius);
+    if hide {
+        stroke.last_disc = Some(center);
+        stroke.tail = None;
+    } else {
+        stroke.tail = Some((center, radius));
+    }
+    if state.map.trees.erase(center, radius, hide) {
+        state.mark_trees(area);
+    }
+}
+
+/// The Trees section of the Tools panel.
+pub fn panel(ui: &Ui, state: &mut EditorState) {
+    ui.spacing();
+    ui.separator_with_text("Trees");
+    let tools = [
+        (
+            Mode::Plant,
+            "Plant",
+            "Sow trees under the brush. Hold Shift to erase instead.",
+        ),
+        (
+            Mode::Erase,
+            "Erase",
+            "Delete the placed trees under the brush and clear the forest there.",
+        ),
+    ];
+    for (mode, name, help) in tools {
+        if tool_button(ui, name, help, state.trees.settings.mode == mode) {
+            state.trees.settings.mode = mode;
+        }
+    }
+    let column = value_column(ui, &["Min spacing", "Height max"]);
+    let settings = &mut state.trees.settings;
+    label(ui, column, "Radius");
+    logarithmic(
+        ui,
+        "##tree_radius",
+        MIN_RADIUS_M,
+        MAX_RADIUS_M,
+        "%.0f m",
+        &mut settings.radius_m,
+    );
+    label(ui, column, "Density");
+    logarithmic(
+        ui,
+        "##tree_density",
+        MIN_DENSITY,
+        MAX_DENSITY,
+        "%.1f /100 m2",
+        &mut settings.density,
+    );
+    if ui.is_item_hovered() {
+        ui.tooltip_text("Trees per 100 square metres. Holding the brush still adds no more.");
+    }
+    label(ui, column, "Min spacing");
+    logarithmic(
+        ui,
+        "##tree_spacing",
+        MIN_SPACING_M,
+        MAX_SPACING_M,
+        "%.1f m",
+        &mut settings.spacing_m,
+    );
+    label(ui, column, "Height min");
+    height_slider(ui, "##tree_min", &mut settings.min_height_m);
+    label(ui, column, "Height max");
+    height_slider(ui, "##tree_max", &mut settings.max_height_m);
+    settings.max_height_m = settings.max_height_m.max(settings.min_height_m);
+    ui.checkbox("Random rotation", &mut settings.random_rotation);
+    if ui.is_item_hovered() {
+        ui.tooltip_text("Off gives every tree the same turn and shade.");
+    }
+    let trees = &state.map.trees;
+    ui.text_disabled(format!("Placed: {} / {}", trees.placed.len(), MAX_PLACED));
+    ui.text_disabled(format!("Cleared: {} / {}", trees.erased.len(), MAX_ERASED));
+}
+
+fn height_slider(ui: &Ui, id: &str, value: &mut f32) {
+    ui.set_next_item_width(-1.0);
+    ui.slider_config(id, MIN_HEIGHT_M.max(4.0), MAX_HEIGHT_M.min(40.0))
+        .flags(SliderFlags::ALWAYS_CLAMP)
+        .display_format(format("%.0f m"))
+        .build(value);
+}

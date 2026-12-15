@@ -6,6 +6,7 @@ mod generator_panel;
 mod panels;
 mod sculpt;
 mod theme;
+mod tree_tool;
 mod ui;
 mod view_panel;
 
@@ -16,6 +17,7 @@ use crate::terrain::{
     generator::GeneratorParams,
     history::History,
     map::{DirtyRect, TerrainMap},
+    trees::Area,
 };
 use glam::{Mat4, Vec3};
 use std::path::PathBuf;
@@ -59,8 +61,13 @@ pub struct EditorState {
     pub path: Option<PathBuf>,
     /// `None` while the view panel is hidden.
     pub view: Option<ViewState>,
+    /// The settings of the tree brush and eraser.
+    pub trees: tree_tool::TreeTool,
     /// Taken by the frame loop after each frame.
     pub change: MapChange,
+    /// Where the trees placed by hand changed, taken after each frame like
+    /// `change`.
+    pub tree_change: Option<Area>,
     /// The map has changed since it was last loaded or saved.
     pub unsaved: bool,
     /// The state of the File menu.
@@ -78,7 +85,9 @@ impl EditorState {
             generator: GeneratorParams::default(),
             path: None,
             view: None,
+            trees: Default::default(),
             change: MapChange::None,
+            tree_change: None,
             unsaved: false,
             files: Default::default(),
             generation: Default::default(),
@@ -94,6 +103,13 @@ impl EditorState {
             MapChange::Region(other) => MapChange::Region(other.union(rect)),
             MapChange::Replaced => MapChange::Replaced,
         };
+    }
+
+    /// Asks for the forest to be scattered again under `area`, where trees were
+    /// placed or erased.
+    pub fn mark_trees(&mut self, area: Area) {
+        self.unsaved = true;
+        self.tree_change = Some(self.tree_change.map_or(area, |old| old.union(area)));
     }
 
     /// Asks for the whole map to be shown again, for example after New or Open.
