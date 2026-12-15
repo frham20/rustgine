@@ -17,6 +17,7 @@ pub struct Panels {
     pub view: bool,
     pub tools: bool,
     pub properties: bool,
+    pub generator: bool,
     pub status: bool,
 }
 
@@ -26,6 +27,7 @@ impl Default for Panels {
             view: true,
             tools: true,
             properties: true,
+            generator: true,
             status: true,
         }
     }
@@ -54,8 +56,7 @@ struct Windows {
     view: WindowKey,
     tools: WindowKey,
     properties: WindowKey,
-    /// The generation panel docks here if its window is titled
-    /// `"...###generator"`.
+    /// The generation panel, a tab beside Properties.
     generator: WindowKey,
 }
 
@@ -98,7 +99,12 @@ pub fn draw(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
     let [tools, properties, view] = &keys;
     panels::tools(ui, tools, state, shell);
     panels::properties(ui, properties, state, shell);
-    generator_panel::draw(ui, state);
+    generator_panel::draw(
+        ui,
+        &shell.windows.generator,
+        &mut shell.panels.generator,
+        state,
+    );
     file_menu::draw(ui, state);
     // After the other panels, so that a click on the view ends their editing
     // first.
@@ -126,6 +132,7 @@ fn menu_bar(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
         ui.menu_item_toggle_no_shortcut("Viewport", &mut panels.view, true);
         ui.menu_item_toggle_no_shortcut("Tools", &mut panels.tools, true);
         ui.menu_item_toggle_no_shortcut("Properties", &mut panels.properties, true);
+        ui.menu_item_toggle_no_shortcut("Generate", &mut panels.generator, true);
         ui.menu_item_toggle_no_shortcut("Status bar", &mut panels.status, true);
         ui.separator();
         if ui.menu_item_with_shortcut("Frame the map", "Home") {
@@ -146,7 +153,7 @@ fn default_layout(windows: &Windows) -> DockLayout {
         DockLayout::tabs([&windows.tools]),
         DockLayout::split(
             DockSplit::Right,
-            0.27,
+            0.30,
             DockLayout::tabs([&windows.properties, &windows.generator]),
             DockLayout::tabs([&windows.view]),
         ),

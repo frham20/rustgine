@@ -81,8 +81,9 @@ pub fn items(ui: &Ui, state: &mut EditorState) {
 
 /// Reads the keyboard shortcuts and draws the popups, once per frame.
 pub fn draw(ui: &Ui, state: &mut EditorState) {
+    let generating = state.generation.is_running();
     let files = &mut state.files;
-    if files.error.is_none() && !ui.is_popup_open(NEW_POPUP) {
+    if !generating && files.error.is_none() && !ui.is_popup_open(NEW_POPUP) {
         let pressed = |key| ui.is_key_chord_pressed(KeyChord::new(key).with_mods(KeyMods::CTRL));
         if pressed(Key::N) {
             files.choose_new = true;

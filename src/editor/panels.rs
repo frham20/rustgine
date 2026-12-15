@@ -172,7 +172,7 @@ pub fn properties(ui: &Ui, key: &WindowKey, state: &EditorState, shell: &mut She
 }
 
 /// Where the values of a panel start, to the right of its widest names.
-fn value_column(ui: &Ui, names: &[&str]) -> f32 {
+pub(super) fn value_column(ui: &Ui, names: &[&str]) -> f32 {
     let widest = names
         .iter()
         .map(|name| ui.calc_text_size(name)[0])
@@ -181,7 +181,7 @@ fn value_column(ui: &Ui, names: &[&str]) -> f32 {
 }
 
 /// Starts a line with the name of what follows it.
-fn label(ui: &Ui, column: f32, name: &str) {
+pub(super) fn label(ui: &Ui, column: f32, name: &str) {
     ui.align_text_to_frame_padding();
     ui.text_disabled(name);
     ui.same_line_with_pos(column);
