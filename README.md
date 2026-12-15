@@ -10,6 +10,8 @@ The editor shows the map in a central panel, with Tools on the left and Properti
 - **Generate:** pick High mountains, Hills or Plateau, a seed, the map size (1 to 16 km) and the spacing (4 to 16 m), and press Generate. The Erosion and Rivers sections tune the erosion, the rivers and the lakes. A generation is one undo step.
 - **Files:** File > New (a flat map or the "Lac alpin" preset), Open, Save and Save As, as `.rgterrain` files. The editor asks before it discards unsaved changes.
 
+To time the passes of the editor on a generated map, set `RG_MEASURE=1`, `RG_SIDE_KM` and `RG_STEP_M`, and run the release build. It prints the generation, file and upload times, the video memory, and the mean and 95th percentile of each pass for a wide view, a low view, a fly-through and a brush stroke. `RG_SCENARIOS` picks `all`, `still` or `stroke`, and `RG_POSE=low` with `RG_SCENARIOS=none` and `--capture` saves a picture of the generated map. `RG_MEASURE_MAX=1` maximises the window. The GPU is waited for after every frame, so the frame times are the CPU and the GPU added up.
+
 The demo scene opens on a hillside above a winding alpine lake. It combines a 5 km × 5 km adaptive basin, distant mountain ranges, depth-colored water with planar reflections, and instanced conifer stands. Close trees use branch meshes and distant trees use camera-facing silhouettes.
 
 Cliffs use triplanar limestone and shale with filtered detail normals. Sheltered gullies retain snow and loose scree collects below steep rock. Terrain textures use full mip chains and 16× anisotropic filtering. Distant stands blend into canopy cover as individual crowns shrink below a few pixels.
