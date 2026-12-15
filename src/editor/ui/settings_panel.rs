@@ -11,7 +11,7 @@ use crate::{
     fps::{DEFAULT_FPS_LIMIT, MAX_FPS_LIMIT, MIN_FPS_LIMIT},
     grass::{GrassSettings, MAX_DENSITY_PERCENT, MAX_DRAW_DISTANCE, MIN_DRAW_DISTANCE},
     renderer::{Renderer, SHADOW_MAP_SIZES},
-    scene::{Animation, CloudQuality, SunShaftQuality, WaterReflection},
+    scene::{Animation, CloudQuality, SunShaftQuality, WaterSettings},
 };
 use dear_imgui_rs::{SliderFlags, Ui, WindowFlags, WindowKey};
 
@@ -78,8 +78,8 @@ pub fn draw(ui: &Ui, key: &WindowKey, open: &mut bool, shell: &mut Shell, render
                     ui.text_disabled("Grass rendering is disabled");
                 }
             }
-            if section(ui, "Water reflections", false) {
-                water_reflection_settings(ui, renderer.water_reflection());
+            if section(ui, "Water", false) {
+                water_settings(ui, renderer.water());
             }
             if section(ui, "God rays", false) {
                 sun_shaft_settings(ui, renderer.sun_shaft_quality());
@@ -139,28 +139,74 @@ fn cloud_settings(ui: &Ui, clouds: &mut CloudQuality) {
     }
 }
 
-fn water_reflection_settings(ui: &Ui, reflection: &mut WaterReflection) {
-    let column = value_column(ui, &["Maximum distance", "Reflection steps"]);
+fn water_settings(ui: &Ui, water: &mut WaterSettings) {
+    let column = value_column(
+        ui,
+        &["Visibility depth", "Maximum distance", "Reflection steps"],
+    );
+    label(ui, column, "Absorption");
+    slider(
+        ui,
+        "##water_absorption",
+        0.0,
+        4.0,
+        "%.2f",
+        &mut water.absorption,
+    );
+    tooltip(
+        ui,
+        "How fast the water takes the light of the bed. It takes the red first, so that shallows stay clear and depths turn blue and green.",
+    );
+    label(ui, column, "Visibility depth");
+    logarithmic(
+        ui,
+        "##water_visibility",
+        WaterSettings::MIN_VISIBILITY,
+        WaterSettings::MAX_VISIBILITY,
+        "%.1f m",
+        &mut water.visibility,
+    );
+    tooltip(
+        ui,
+        "Depth at which the bed fades into the colour of deep water. Small values give a murky water, large ones a clear one.",
+    );
+    label(ui, column, "Deep water color");
+    ui.set_next_item_width(-1.0);
+    ui.color_edit3("##water_tint", &mut water.tint);
+    tooltip(ui, "The light that deep water scatters back.");
+    label(ui, column, "Refraction");
+    slider(
+        ui,
+        "##water_refraction",
+        0.0,
+        2.0,
+        "%.2f",
+        &mut water.refraction,
+    );
+    tooltip(
+        ui,
+        "How far the waves shift the bed that is seen through them. Zero shows it where it lies.",
+    );
     toggle(
         ui,
         column,
         "Reflect the scene",
         "##reflect",
-        &mut reflection.enabled,
+        &mut water.reflect,
     );
     tooltip(
         ui,
-        "Lakes and rivers mirror the terrain, the trees and the sky that are on screen. Off, the water only shows its depth.",
+        "Lakes and rivers mirror the terrain, the trees and the sky that are on screen. Off, they only mirror the sky.",
     );
     {
-        let _disabled = ui.begin_disabled_with_cond(!reflection.enabled);
+        let _disabled = ui.begin_disabled_with_cond(!water.reflect);
         label(ui, column, "Reflection steps");
         count(
             ui,
             "##reflection_steps",
             4,
-            WaterReflection::MAX_STEPS,
-            &mut reflection.steps,
+            WaterSettings::MAX_STEPS,
+            &mut water.steps,
         );
         tooltip(
             ui,
@@ -173,38 +219,38 @@ fn water_reflection_settings(ui: &Ui, reflection: &mut WaterReflection) {
             0.5,
             40.0,
             "%.1f m",
-            &mut reflection.thickness,
+            &mut water.thickness,
         );
         tooltip(
             ui,
             "How far behind a surface a ray still counts as touching it. Small values lose thin objects, large ones smear the edges of what stands in front.",
         );
-        label(ui, column, "Intensity");
-        slider(
-            ui,
-            "##reflection_intensity",
-            0.0,
-            2.0,
-            "%.2f",
-            &mut reflection.intensity,
-        );
-        tooltip(
-            ui,
-            "Scales the mirror image. The Fresnel effect still shows more of it at grazing angles.",
-        );
         label(ui, column, "Maximum distance");
         logarithmic(
             ui,
             "##reflection_distance",
-            WaterReflection::MIN_DISTANCE,
-            WaterReflection::MAX_DISTANCE,
+            WaterSettings::MIN_DISTANCE,
+            WaterSettings::MAX_DISTANCE,
             "%.0f m",
-            &mut reflection.max_distance,
+            &mut water.max_distance,
         );
         tooltip(ui, "Farthest point of the scene that a reflected ray looks for. Beyond it the water shows the sky.");
     }
-    if ui.button_with_size("Reset water reflections", [-1.0, 0.0]) {
-        *reflection = WaterReflection::default();
+    label(ui, column, "Reflection intensity");
+    slider(
+        ui,
+        "##reflection_intensity",
+        0.0,
+        2.0,
+        "%.2f",
+        &mut water.intensity,
+    );
+    tooltip(
+        ui,
+        "Scales the mirror image. The Fresnel effect still shows more of it at grazing angles.",
+    );
+    if ui.button_with_size("Reset water", [-1.0, 0.0]) {
+        *water = WaterSettings::default();
     }
 }
 

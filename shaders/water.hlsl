@@ -2,8 +2,11 @@
 #include "aerial.hlsli"
 #include "clouds.hlsli"
 #include "gbuffer.hlsli"
+#include "terrain_materials.hlsli"
+#include "water.hlsli"
 
-// The lit scene as it stands before the water adds its reflection.
+// The lit scene as it stands before the water gives its own colour. Under the
+// water it already shows the bed, dimmed by the depth.
 Texture2D<float4> sceneColor : register(t0);
 Texture2D<float4> normalRoughMaterial : register(t10);
 Texture2D<float> cameraDepth : register(t11);
@@ -32,20 +35,26 @@ float2 screenOf(float4 clip, float2 size) {
 
 // What the water mirrors when its ray finds nothing on screen: the sky by the
 // model of the sky pass, with the clouds and the Sun taken from the picture where
-// that direction is on screen.
+// that direction is on screen. Where it is not, the Sun is a soft lobe that the
+// ripples spread into a glitter.
 float3 skyReflection(float3 eye, float3 direction, float2 size) {
     float3 atmosphereEye = float3(eye.x, max(eye.y, 0), eye.z) * 0.001;
-    float3 color = sampleAtmosphere(atmosphereEye, direction, 1e8, 8).radiance;
+    AtmosphereSample atmosphere = sampleAtmosphere(atmosphereEye, direction, 1e8, 8);
+    float3 color = atmosphere.radiance;
     float4 clip = mul(viewProjection, float4(direction, 0));
+    float onScreen = 0;
     if (clip.w > 0.05) {
         float2 ndc = clip.xy / clip.w;
         float2 uv = ndc * float2(0.5, -0.5) + 0.5;
         float edge = 1 - smoothstep(0.85, 1.0, max(abs(ndc.x), abs(ndc.y)));
         if (edge > 0 && normalRoughMaterial.Load(int3(clamp(uv * size, 0, size - 1), 0)).w == 0) {
             color = lerp(color, sceneAt(uv, size), edge);
+            onScreen = edge;
         }
     }
-    return color;
+    float separation = length(direction - sun.xyz) / 0.03;
+    float glint = exp(-separation * separation) * smoothstep(0.0, 0.11, sun.y) * (1 - onScreen);
+    return color + atmosphere.transmittance * (4.0 * sun.w * glint);
 }
 
 struct Trace {
@@ -62,6 +71,7 @@ Trace traceReflection(float3 start, float3 direction, float2 size, float2 pixel)
     result.uv = 0;
     result.fade = 0;
     float range = waterReflection.w;
+    if (waterReflection.x < 1) return result;
     float4 clip0 = mul(viewProjection, float4(start, 1));
     float4 clip1 = mul(viewProjection, float4(start + direction * range, 1));
     if (clip0.w < NEAR_VIEW_DEPTH) return result;
@@ -120,16 +130,43 @@ Trace traceReflection(float3 start, float3 direction, float2 size, float2 pixel)
     return result;
 }
 
-float4 water_reflection_ps(float4 position : SV_Position) : SV_Target {
+// Whether the picture at this place shows the bed through water, so that the
+// bed there can stand in for the one under the pixel. Anything else there, a
+// shore or a tree in front of the water, must not be taken for the bed.
+bool seesBed(float2 uv, float2 size) {
+    if (any(uv < 0) || any(uv >= 1)) return false;
+    int3 pixel = int3(uv * size, 0);
+    float surfaceDepth = waterSurface.Load(pixel).z;
+    return surfaceDepth > 0 && normalRoughMaterial.Load(pixel).w != 0
+        && surfaceDepth < viewDepthAt(uv, size);
+}
+
+float4 water_ps(float4 position : SV_Position) : SV_Target {
     int3 pixel = int3(position.xy, 0);
-    float4 surface = normalRoughMaterial.Load(pixel);
-    if (surface.w != MATERIAL_LAKE && surface.w != MATERIAL_UPLAND_WATER) discard;
+    float4 surface = waterSurface.Load(pixel);
+    bool sky = normalRoughMaterial.Load(pixel).w == 0;
+    float bedDepth = viewDepthAt(position.xy / float2(terrainParams.w, terrainParams.y), float2(terrainParams.w, terrainParams.y));
+    if (surface.z <= 0 || (!sky && surface.z >= bedDepth)) discard;
     float2 size = float2(terrainParams.w, terrainParams.y);
-    float3 ray = cameraRay(position.xy / size);
+    float2 uv = position.xy / size;
+    float3 ray = cameraRay(uv);
     float3 view = normalize(ray);
-    float viewDepth = depthProjection.y / (cameraDepth.Load(pixel) + depthProjection.x);
-    float3 world = camera.xyz + ray * viewDepth;
-    float3 n = unpackNormal(surface.xy);
+    float3 world = camera.xyz + ray * surface.z;
+    float3 n = waterNormal(surface);
+    float depth = sky ? 400 : max(world.y - (camera.y + ray.y * bedDepth), 0);
+
+    // The bed seen through the surface lies where the refracted ray reaches it,
+    // which shifts it on screen. The shift is kept when the picture shows water
+    // there, and shrunk or dropped when it would take in what is not the bed.
+    float3 through = sceneColor.Load(pixel).rgb;
+    float3 refracted = refract(view, n, 1 / WATER_INDEX);
+    float4 seabed = mul(viewProjection, float4(world + refracted * (depth / max(-refracted.y, 0.05)), 1));
+    if (!sky && depth > 0.02 && seabed.w > 0.05 && waterOptics.z > 0) {
+        float2 shift = (seabed.xy / seabed.w * float2(0.5, -0.5) + 0.5 - uv) * waterOptics.z;
+        if (seesBed(uv + shift, size)) through = sceneAt(uv + shift, size);
+        else if (seesBed(uv + 0.5 * shift, size)) through = sceneAt(uv + 0.5 * shift, size);
+    }
+
     float facing = saturate(dot(-view, n));
     float fresnel = WATER_F0 + (1 - WATER_F0) * pow(1 - facing, 5);
     float3 mirror = reflect(view, n);
@@ -139,18 +176,27 @@ float4 water_reflection_ps(float4 position : SV_Position) : SV_Target {
     // The sky is seen through the air between the camera and the water. What the
     // ray hits already carries the haze of the picture.
     float3 horizon = horizonRadiance(camera.xyz, view);
-    float3 sky = aerialColor(camera.xyz, world, skyReflection(camera.xyz, mirror, size), horizon);
+    float3 reflection = aerialColor(camera.xyz, world, skyReflection(camera.xyz, mirror, size), horizon);
     Trace trace = traceReflection(world + n * 0.05, mirror, size, position.xy);
-    float3 color = sky;
     if (trace.hit) {
         // A ray that comes back toward the camera cannot see what lies behind the water.
         float away = smoothstep(-0.2, 0.25, dot(mirror, view));
-        color = lerp(sky, sceneAt(trace.uv, size), trace.fade * away);
+        reflection = lerp(reflection, sceneAt(trace.uv, size), trace.fade * away);
     }
     float weight = saturate(fresnel * waterReflection.z);
-    // What light the water scatters back out of its depth is the part that the
-    // mirror does not take, and the lit scene shows it at full strength: dim it
-    // a little more than the mirror takes, as a real surface does at a glance.
-    float body = 1 - (1 - weight) * (1 - weight);
-    return float4(color * weight, body);
+    float3 color = lerp(through, reflection, weight);
+    // The water thins to nothing where it meets the shore.
+    color = lerp(sceneColor.Load(pixel).rgb, color, smoothstep(0.0, 0.15, depth));
+
+    // Foam, white and lit as the Sun and the sky light it, where a river falls.
+    float kind = surface.w;
+    float foam = saturate(kind - 2);
+    if (foam > 0) {
+        float detail = 1 - smoothstep(90, 760, distance(world, camera.xyz));
+        foam *= 0.35 + 0.65 * detail * mottling(world.xz * 0.45);
+        float sunlit = sun.y > 0.025 ? visibility(world, float3(0, 1, 0)) * cloudVisibility(world) : 0;
+        float3 foamColor = aerialColor(camera.xyz, world, 0.55 * daylightFill() * (0.48 + 0.52 * sunlit), horizon);
+        color = lerp(color, foamColor, foam);
+    }
+    return float4(color, 1);
 }

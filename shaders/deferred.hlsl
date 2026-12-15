@@ -2,6 +2,7 @@
 #include "aerial.hlsli"
 #include "clouds.hlsli"
 #include "gbuffer.hlsli"
+#include "water.hlsli"
 
 Texture2D<float4> cloudLayer : register(t0);
 float4 filteredClouds(float2 uv, float2 size) {
@@ -98,11 +99,15 @@ float4 deferred_ps(float4 position : SV_Position) : SV_Target {
     float3 atmosphereEye = float3(camera.x, max(camera.y, 0), camera.z) * 0.001;
     float viewDepth = 0;
     if (surface.w != 0) viewDepth = depthProjection.y / (cameraDepth.Load(pixel) + depthProjection.x);
-    float distance = rayLength * viewDepth;
+    // Water over a surface, or over the sky where nothing lies under it, is seen
+    // from its own surface, and what lies under it is dimmed by its depth.
+    float4 water = waterTint.w > 0.5 ? waterSurface.Load(pixel) : 0;
+    bool wet = water.z > 0 && (surface.w == 0 || water.z < viewDepth);
+    float distance = rayLength * (wet ? water.z : viewDepth);
     // Only air in front of a surface can scatter light into its pixel.
-    float airPath = surface.w == 0 ? 1 : smoothstep(120.0, 4200.0, distance);
+    float airPath = surface.w == 0 && !wet ? 1 : smoothstep(120.0, 4200.0, distance);
     float3 shafts = sunShafts(uv, size, direction, atmosphereEye, airPath);
-    if (surface.w == 0) {
+    if (surface.w == 0 && !wet) {
         AtmosphereSample sky = sampleAtmosphere(atmosphereEye, direction, 1e8, 8);
         float4 cloud = filteredClouds(uv, size);
         float2 deck = cloudInterval(atmosphereEye, direction, CLOUD_RANGE);
@@ -128,10 +133,17 @@ float4 deferred_ps(float4 position : SV_Position) : SV_Target {
     bool matteGround = surface.w == MATERIAL_MATTE_GROUND;
     float3 n = unpackNormal(surface.xy);
     float3 color;
-    if (surface.w == MATERIAL_LAKE || surface.w == MATERIAL_UPLAND_WATER) {
-        // Water shows its depth and the light on it, without a mirror image.
-        float sunlit = sun.y > 0.025 ? visibility(world, n) * cloudVisibility(world) : 0;
-        color = albedo.rgb * daylightFill() * (0.48 + 0.52 * sunlit);
+    if (wet) {
+        float3 surfaceWorld = camera.xyz + ray * water.z;
+        float3 bed = 0;
+        float depth = 400;
+        if (surface.w != 0) {
+            bed = shadeSurface(world, n, albedo.rgb, albedo.a, surface.z, matteGround);
+            depth = max(surfaceWorld.y - world.y, 0);
+        }
+        float sunlit = sun.y > 0.025 ? visibility(surfaceWorld, float3(0, 1, 0)) * cloudVisibility(surfaceWorld) : 0;
+        color = throughWater(bed, depth, direction, daylightFill() * (0.48 + 0.52 * sunlit), water.w);
+        world = surfaceWorld;
     } else {
         color = shadeSurface(world, n, albedo.rgb, albedo.a, surface.z, matteGround);
     }

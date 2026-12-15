@@ -52,10 +52,11 @@ impl Default for SunShaftQuality {
     }
 }
 
-/// How the water reflects the rest of the scene on screen.
+/// How the water looks: how it mirrors the rest of the scene on screen, and how
+/// much of the bed it lets through.
 #[derive(Clone, Copy, PartialEq)]
-pub struct WaterReflection {
-    pub enabled: bool,
+pub struct WaterSettings {
+    pub reflect: bool,
     /// Steps of the ray through the image, before the hit is refined.
     pub steps: u32,
     /// How far behind a surface, in metres, a ray still counts as touching it.
@@ -64,22 +65,36 @@ pub struct WaterReflection {
     pub intensity: f32,
     /// Farthest point of the scene that a ray looks for, in metres.
     pub max_distance: f32,
+    /// Scale of the absorption of light by the water, which takes the red first.
+    pub absorption: f32,
+    /// Depth in metres at which the bed fades into the colour of deep water.
+    pub visibility: f32,
+    /// Colour of deep water, the light that it scatters back.
+    pub tint: [f32; 3],
+    /// Scale of the shift that the waves give to the bed seen through them.
+    pub refraction: f32,
 }
 
-impl WaterReflection {
+impl WaterSettings {
     pub const MAX_STEPS: u32 = 96;
     pub const MIN_DISTANCE: f32 = 100.0;
     pub const MAX_DISTANCE: f32 = 20_000.0;
+    pub const MIN_VISIBILITY: f32 = 1.0;
+    pub const MAX_VISIBILITY: f32 = 80.0;
 }
 
-impl Default for WaterReflection {
+impl Default for WaterSettings {
     fn default() -> Self {
         Self {
-            enabled: true,
+            reflect: true,
             steps: 40,
             thickness: 4.0,
             intensity: 1.0,
             max_distance: 8_000.0,
+            absorption: 1.0,
+            visibility: 14.0,
+            tint: [0.012, 0.17, 0.22],
+            refraction: 1.0,
         }
     }
 }
@@ -181,6 +196,10 @@ pub struct Frame {
     map_extent: [f32; 4],
     /// Steps, thickness, intensity and farthest distance of the water reflection.
     water_reflection: [f32; 4],
+    /// Absorption scale, visibility depth and refraction scale.
+    water_optics: [f32; 4],
+    /// Colour of deep water, then whether any water is drawn.
+    water_tint: [f32; 4],
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -238,6 +257,8 @@ impl Frame {
             _sun_shaft_padding: [0; 2],
             map_extent: [0.0; 4],
             water_reflection: [0.0; 4],
+            water_optics: [0.0; 4],
+            water_tint: [0.0; 4],
         }
     }
 
@@ -250,13 +271,21 @@ impl Frame {
         self.map_extent = terrain.landforms;
     }
 
-    pub fn set_water_reflection(&mut self, reflection: WaterReflection) {
+    /// Sets the water of this frame. `drawn` is whether any water is on the map.
+    pub fn set_water(&mut self, water: WaterSettings, drawn: bool) {
         self.water_reflection = [
-            reflection.steps as f32,
-            reflection.thickness,
-            reflection.intensity,
-            reflection.max_distance,
+            if water.reflect {
+                water.steps as f32
+            } else {
+                0.0
+            },
+            water.thickness,
+            water.intensity,
+            water.max_distance,
         ];
+        self.water_optics = [water.absorption, water.visibility, water.refraction, 0.0];
+        let [r, g, b] = water.tint;
+        self.water_tint = [r, g, b, drawn as u32 as f32];
     }
 
     pub fn pixels_at_one_meter(&self) -> f32 {

@@ -99,10 +99,12 @@ GBuffer pine_ps(Surface input) {
 
 
 // The normal stores the depth of the bed, then 0 for the water plane, 1 for a
-// lake above it or 2 to 3 for a river and its foam.
+// lake above it or 2 to 3 for a river and its foam. The surface is drawn over
+// the scene without hiding it, so that the lighting can see the bed under it:
+// this writes the normal of the ripples, the distance along the view and the kind.
 Surface lake_vs(Vertex v) { return projectSurface(v.p, float3(0,1,0), v.n); }
 
-GBuffer lake_ps(Surface input) {
+float4 lake_ps(Surface input) : SV_Target {
     float2 p = input.world.xz;
     float time = grassParams.x * 0.65;
     float dist = distance(input.world, camera.xyz);
@@ -114,16 +116,5 @@ GBuffer lake_ps(Surface input) {
     float2 ripple = resolved.xy * float2(0.014 * sin(phase.x + time), 0.011 * cos(phase.y - time));
     ripple += detail * resolved.zw * float2(0.019 * cos(phase.z + time*2), 0.012 * sin(phase.w - time*2));
     float3 n = normalize(float3(ripple.x, 1, ripple.y));
-    float depth = max(input.base.x, 0);
-    float3 bed = float3(0.105, 0.37, 0.294);
-    float3 deep = float3(0.009, 0.154, 0.205);
-    // Rivers run clear and dark over their gravel, and white where they fall.
-    float river = saturate(input.base.y - 1);
-    bed = lerp(bed, float3(0.115, 0.175, 0.135), river);
-    deep = lerp(deep, float3(0.018, 0.075, 0.075), river);
-    float3 body = lerp(deep, bed, exp(-depth * float3(0.15, 0.072, 0.053) * (1 + 5 * river)));
-    float foam = saturate(input.base.y - 2);
-    body = lerp(body, 0.55, foam * (0.35 + 0.65 * detail * mottling(p * 0.45)));
-    bool upland = input.base.y > 0.5 && input.world.y > lakeLevel + 1;
-    return materialSample(body, n, 0, 0.07, upland ? MATERIAL_UPLAND_WATER : MATERIAL_LAKE);
+    return float4(n.x, n.z, input.position.w, input.base.y);
 }

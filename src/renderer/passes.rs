@@ -5,6 +5,7 @@ use super::{
         CLOUD_NOISE_SRV, CLOUD_RTV, CLOUD_SHADOW_RTV, CLOUD_SHADOW_SIZE, CLOUD_SHADOW_SRV,
         CLOUD_SRV, COLOR_COPY_SRV, COLOR_RTV, COLOR_SRV, DEPTH_DSV, DETAIL_SLOPES_SRV, GBUFFER_RTV,
         GBUFFER_SRV, LANDFORMS_SRV, SAMPLE_STATE, SHADOW_DSV, SHADOW_SRV, TERRAIN_TEXTURES_SRV,
+        WATER_RTV, WATER_SRV,
     },
     scenery,
     targets::Targets,
@@ -16,6 +17,7 @@ use crate::{
     gpu::*,
     pipeline::{
         SurfacePass, CASCADE_ROOT, CLOUD_SHADOW_ROOT, LANDFORMS_ROOT, TERRAIN_TEXTURES_ROOT,
+        WATER_SURFACE_ROOT,
     },
     scene::{Animation, Frame, SHADOW_CASCADES},
     AppResult,
@@ -134,14 +136,12 @@ impl Renderer {
         list.SetGraphicsRootDescriptorTable(3, self.srv.gpu(SHADOW_SRV));
         list.SetGraphicsRootDescriptorTable(7, self.srv.gpu(GBUFFER_SRV));
         list.SetGraphicsRootDescriptorTable(2, self.srv.gpu(CLOUD_SRV));
+        list.SetGraphicsRootDescriptorTable(WATER_SURFACE_ROOT, self.srv.gpu(WATER_SRV));
         list.SetPipelineState(&self.pipes.lighting);
         list.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
         list.DrawInstanced(3, 1, 0, 0);
-        if self.water_reflection.enabled
-            && self.water_reflection.steps > 0
-            && self.scene.scenery.has_water()
-        {
-            self.water_reflection_pass(targets);
+        if self.scene.scenery.has_water() {
+            self.water_pass(targets);
         }
         transition(
             list,
@@ -151,10 +151,32 @@ impl Renderer {
         );
     }
 
-    /// Adds what the water mirrors to the lit scene, using the scene as it is
-    /// on screen. The scene is copied first, as it cannot be read and written
-    /// at once.
-    unsafe fn water_reflection_pass(&self, targets: &Targets) {
+    /// Draws the surface of the water into its own target, over the scene that
+    /// the water lets through. The lighting reads it to tint what lies under the water.
+    unsafe fn water_surface_pass(&self, targets: &Targets) {
+        let list = &self.list;
+        transition(
+            list,
+            &targets.water,
+            SAMPLE_STATE,
+            D3D12_RESOURCE_STATE_RENDER_TARGET,
+        );
+        let water = self.rtv.cpu(WATER_RTV);
+        list.ClearRenderTargetView(water, &[0.0; 4], None);
+        list.OMSetRenderTargets(1, Some(&water), false, Some(&self.dsv.cpu(DEPTH_DSV)));
+        self.scene.draw_water(list);
+        transition(
+            list,
+            &targets.water,
+            D3D12_RESOURCE_STATE_RENDER_TARGET,
+            SAMPLE_STATE,
+        );
+    }
+
+    /// Gives the water its own colour: what it lets through, what it mirrors and
+    /// the foam. The scene is copied first, as it cannot be read and written at
+    /// once.
+    unsafe fn water_pass(&self, targets: &Targets) {
         let list = &self.list;
         transition(
             list,
@@ -183,7 +205,7 @@ impl Renderer {
         );
         list.OMSetRenderTargets(1, Some(&self.rtv.cpu(COLOR_RTV)), false, None);
         list.SetGraphicsRootDescriptorTable(2, self.srv.gpu(COLOR_COPY_SRV));
-        list.SetPipelineState(&self.pipes.water_reflection);
+        list.SetPipelineState(&self.pipes.water_pass);
         list.DrawInstanced(3, 1, 0, 0);
     }
 
@@ -244,6 +266,9 @@ impl Renderer {
             timer.mark(list, GpuMark::GeometryReady);
         }
         if mode != RenderMode::WireframeOnly {
+            if self.scene.scenery.has_water() {
+                self.water_surface_pass(targets);
+            }
             self.cloud_pass(targets);
         }
         if let Some(timer) = timer {
@@ -297,7 +322,7 @@ impl Renderer {
         frame.fps_hud = fps;
         frame.cloud_quality = self.cloud_quality;
         frame.sun_shaft_quality = self.sun_shaft_quality;
-        frame.set_water_reflection(self.water_reflection);
+        frame.set_water(self.water, self.scene.scenery.has_water());
         frame.configure_scenery(camera, self.shadow_size);
         if let Some(grass) = &self.scene.grass {
             frame.grass[1..].copy_from_slice(&grass.settings.color_scale());

@@ -62,7 +62,7 @@ fn main() {
         ("terrain_ps", "ps_6_0"),
         ("deferred_ps", "ps_6_0"),
         ("clouds_ps", "ps_6_0"),
-        ("water_reflection_ps", "ps_6_0"),
+        ("water_ps", "ps_6_0"),
         ("cloud_shadow_ps", "ps_6_0"),
         ("land_vs", "vs_6_0"),
         ("land_ps", "ps_6_0"),
@@ -77,7 +77,7 @@ fn main() {
     ] {
         let source = if matches!(entry, "deferred_ps" | "clouds_ps" | "cloud_shadow_ps") {
             "shaders/deferred.hlsl"
-        } else if entry == "water_reflection_ps" {
+        } else if entry == "water_ps" {
             "shaders/water.hlsl"
         } else if entry == "cull_forest" {
             "shaders/forest_cull.hlsl"

@@ -1,5 +1,5 @@
 use crate::{
-    gpu::{DEPTH_FORMAT, GBUFFER_FORMATS, SAMPLE, SCENE_FORMAT, SDR_FORMAT},
+    gpu::{DEPTH_FORMAT, GBUFFER_FORMATS, SAMPLE, SCENE_FORMAT, SDR_FORMAT, WATER_FORMAT},
     grass::{GrassPath, GrassPipeline},
 };
 use std::{
@@ -30,6 +30,7 @@ pub const CASCADE_ROOT: u32 = 11;
 pub const CLOUD_SHADOW_ROOT: u32 = 12;
 pub const LANDFORMS_ROOT: u32 = 13;
 pub const DETAIL_SLOPES_ROOT: u32 = 14;
+pub const WATER_SURFACE_ROOT: u32 = 15;
 
 pub const INDEXED_INSTANCE_STRIDE: u32 =
     (size_of::<u32>() + size_of::<D3D12_DRAW_INDEXED_ARGUMENTS>()) as u32;
@@ -106,15 +107,22 @@ pub unsafe fn serialize_signature(
 }
 
 unsafe fn signature(device: &ID3D12Device) -> Result<ID3D12RootSignature> {
-    let ranges =
-        [(0, 1), (1, 1), (9, 3), (12, 1), (15, 1), (16, 1), (17, 1)].map(|(register, count)| {
-            D3D12_DESCRIPTOR_RANGE {
-                RangeType: D3D12_DESCRIPTOR_RANGE_TYPE_SRV,
-                NumDescriptors: count,
-                BaseShaderRegister: register,
-                ..Default::default()
-            }
-        });
+    let ranges = [
+        (0, 1),
+        (1, 1),
+        (9, 3),
+        (12, 1),
+        (15, 1),
+        (16, 1),
+        (17, 1),
+        (18, 1),
+    ]
+    .map(|(register, count)| D3D12_DESCRIPTOR_RANGE {
+        RangeType: D3D12_DESCRIPTOR_RANGE_TYPE_SRV,
+        NumDescriptors: count,
+        BaseShaderRegister: register,
+        ..Default::default()
+    });
     let table = |index: usize| D3D12_ROOT_PARAMETER {
         ParameterType: D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE,
         ShaderVisibility: D3D12_SHADER_VISIBILITY_PIXEL,
@@ -177,6 +185,8 @@ unsafe fn signature(device: &ID3D12Device) -> Result<ID3D12RootSignature> {
         ..table(5)
     });
     params.push(table(6));
+    params.push(table(7));
+    debug_assert_eq!(params.len() as u32, WATER_SURFACE_ROOT + 1);
     let shadow_sampler = D3D12_STATIC_SAMPLER_DESC {
         Filter: D3D12_FILTER_COMPARISON_MIN_MAG_LINEAR_MIP_POINT,
         AddressU: D3D12_TEXTURE_ADDRESS_MODE_BORDER,
@@ -306,7 +316,7 @@ pub struct Pipelines {
     pub lighting: ID3D12PipelineState,
     pub clouds: ID3D12PipelineState,
     /// Adds the reflection to the water pixels of the lit scene.
-    pub water_reflection: ID3D12PipelineState,
+    pub water_pass: ID3D12PipelineState,
 }
 
 pub struct ScenePipelines {
@@ -345,6 +355,14 @@ pub enum SurfacePass {
     Wireframe,
 }
 
+/// Where the geometry variant of a surface writes.
+#[derive(Clone, Copy, PartialEq)]
+pub enum SurfaceTarget {
+    GBuffer,
+    /// The surface of the water, which is drawn over the scene without hiding it.
+    Water,
+}
+
 pub struct SurfacePipelines {
     geometry: ID3D12PipelineState,
     depth: ID3D12PipelineState,
@@ -354,6 +372,7 @@ pub struct SurfacePipelines {
 impl SurfacePipelines {
     fn new(
         surface: D3D12_GRAPHICS_PIPELINE_STATE_DESC,
+        target: SurfaceTarget,
         pixel: D3D12_SHADER_BYTECODE,
         create: impl Fn(
             D3D12_GRAPHICS_PIPELINE_STATE_DESC,
@@ -377,8 +396,15 @@ impl SurfacePipelines {
         blend.DestBlend = D3D12_BLEND_INV_SRC_ALPHA;
 
         let mut geometry = surface;
-        geometry.NumRenderTargets = GBUFFER_FORMATS.len() as u32;
-        geometry.RTVFormats[..GBUFFER_FORMATS.len()].copy_from_slice(&GBUFFER_FORMATS);
+        let formats = match target {
+            SurfaceTarget::GBuffer => &GBUFFER_FORMATS[..],
+            SurfaceTarget::Water => {
+                geometry.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ZERO;
+                &[WATER_FORMAT][..]
+            }
+        };
+        geometry.NumRenderTargets = formats.len() as u32;
+        geometry.RTVFormats[..formats.len()].copy_from_slice(formats);
         Ok(Self {
             geometry: create(geometry, pixel)?,
             depth: create(depth, Default::default())?,
@@ -508,6 +534,7 @@ impl Pipelines {
             TerrainGraphics {
                 surface: SurfacePipelines::new(
                     states(true, false, SCENE_FORMAT, RasterFaces::Front),
+                    SurfaceTarget::GBuffer,
                     shader!("terrain_ps"),
                     terrain_pipeline,
                 )?,
@@ -520,11 +547,13 @@ impl Pipelines {
         let grass = match grass_path {
             GrassPath::Mesh => Some(GrassPipeline::Mesh(SurfacePipelines::new(
                 states(true, false, SCENE_FORMAT, RasterFaces::TwoSided),
+                SurfaceTarget::GBuffer,
                 shader!("grass_ps"),
                 |desc, pixel| mesh_pipeline(device, &root, &desc, pixel),
             )?)),
             GrassPath::Instanced => Some(GrassPipeline::Instanced(SurfacePipelines::new(
                 states(true, false, SCENE_FORMAT, RasterFaces::TwoSided),
+                SurfaceTarget::GBuffer,
                 shader!("grass_ps"),
                 |desc, pixel| graphics(desc, shader!("grass_vs"), pixel, false),
             )?)),
@@ -566,9 +595,10 @@ impl Pipelines {
             anchor_desc.CS = shader!("cull_forest");
             let cull_forest = device.CreateComputePipelineState(&anchor_desc);
             ManuallyDrop::drop(&mut anchor_desc.pRootSignature);
-            let surface = |vs, ps, faces| {
+            let surface = |vs, ps, faces, target| {
                 SurfacePipelines::new(
                     states(true, false, SCENE_FORMAT, faces),
+                    target,
                     ps,
                     |desc, pixel| graphics(desc, vs, pixel, true),
                 )
@@ -578,14 +608,25 @@ impl Pipelines {
                 anchor_trees: anchor_trees?,
                 cull_forest: cull_forest?,
                 forest_draw: instance_commands(device, &root, false)?,
-                land: surface(shader!("land_vs"), shader!("land_ps"), RasterFaces::Front)?,
-                lake: surface(shader!("lake_vs"), shader!("lake_ps"), RasterFaces::Front)?,
+                land: surface(
+                    shader!("land_vs"),
+                    shader!("land_ps"),
+                    RasterFaces::Front,
+                    SurfaceTarget::GBuffer,
+                )?,
+                lake: surface(
+                    shader!("lake_vs"),
+                    shader!("lake_ps"),
+                    RasterFaces::Front,
+                    SurfaceTarget::Water,
+                )?,
                 // The trunk shares its draw with thin foliage. Both the crown and
                 // the folded billboard silhouettes need two-sided rasterization.
                 pine: surface(
                     shader!("pine_vs"),
                     shader!("pine_ps"),
                     RasterFaces::TwoSided,
+                    SurfaceTarget::GBuffer,
                 )?,
                 pine_shadow: graphics(
                     states(true, true, DXGI_FORMAT_UNKNOWN, RasterFaces::TwoSided),
@@ -624,22 +665,13 @@ impl Pipelines {
             shader!("clouds_ps"),
             false,
         )?;
-        let water_reflection = {
-            let mut desc = states(false, false, SCENE_FORMAT, RasterFaces::TwoSided);
-            // The shader returns the reflection already weighted, with its share in alpha.
-            let blend = &mut desc.BlendState.RenderTarget[0];
-            blend.BlendEnable = true.into();
-            blend.SrcBlend = D3D12_BLEND_ONE;
-            blend.DestBlend = D3D12_BLEND_INV_SRC_ALPHA;
-            blend.SrcBlendAlpha = D3D12_BLEND_ZERO;
-            blend.DestBlendAlpha = D3D12_BLEND_ONE;
-            graphics(
-                desc,
-                shader!("output_vs"),
-                shader!("water_reflection_ps"),
-                false,
-            )?
-        };
+        // The water pass writes the whole colour of the water pixels it covers.
+        let water_pass = graphics(
+            states(false, false, SCENE_FORMAT, RasterFaces::TwoSided),
+            shader!("output_vs"),
+            shader!("water_ps"),
+            false,
+        )?;
         Ok((
             Self {
                 root,
@@ -647,7 +679,7 @@ impl Pipelines {
                 hdr,
                 lighting,
                 clouds,
-                water_reflection,
+                water_pass,
             },
             scene_pipelines,
         ))

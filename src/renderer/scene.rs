@@ -161,4 +161,8 @@ impl RenderScene {
         );
         self.scenery.surfaces(list, pass);
     }
+
+    pub(super) unsafe fn draw_water(&self, list: &ID3D12GraphicsCommandList) {
+        self.scenery.water(list, SurfacePass::Geometry);
+    }
 }

@@ -500,7 +500,7 @@ impl Landscape {
         }
     }
 
-    /// Whether any lake or river is drawn, which is when its reflections matter.
+    /// Whether any lake or river is drawn, which is when the water pass has work.
     pub(super) fn has_water(&self) -> bool {
         self.scenery.lake.is_some() || self.scenery.inland.is_some()
     }
@@ -509,6 +509,17 @@ impl Landscape {
         list.SetGraphicsRoot32BitConstant(1, 0, 0);
         list.SetPipelineState(self.pipes.land.get(pass));
         self.scenery.ranges.draw(list);
+        // The geometry pass draws the water apart, over the scene that it lets through.
+        if !matches!(pass, SurfacePass::Geometry) {
+            self.water(list, pass);
+        }
+        list.SetPipelineState(self.pipes.pine.get(pass));
+        self.draw_trees(list, CAMERA_VIEW, Projection::Camera);
+    }
+
+    /// Draws the lakes and the rivers.
+    pub(super) unsafe fn water(&self, list: &ID3D12GraphicsCommandList, pass: SurfacePass) {
+        list.SetGraphicsRoot32BitConstant(1, 0, 0);
         for water in [&self.scenery.lake, &self.scenery.inland]
             .into_iter()
             .flatten()
@@ -516,8 +527,6 @@ impl Landscape {
             list.SetPipelineState(self.pipes.lake.get(pass));
             water.draw(list);
         }
-        list.SetPipelineState(self.pipes.pine.get(pass));
-        self.draw_trees(list, CAMERA_VIEW, Projection::Camera);
     }
 
     pub(super) unsafe fn shadows(&self, list: &ID3D12GraphicsCommandList, cascade: usize) {

@@ -16,6 +16,8 @@ pub const GBUFFER_FORMATS: [DXGI_FORMAT; 2] = [
     DXGI_FORMAT_R8G8B8A8_UNORM_SRGB,
     DXGI_FORMAT_R16G16B16A16_FLOAT,
 ];
+/// What the water pass of the scene writes: the normal, the distance and the kind of the water surface.
+pub const WATER_FORMAT: DXGI_FORMAT = DXGI_FORMAT_R32G32B32A32_FLOAT;
 pub const SDR_FORMAT: DXGI_FORMAT = DXGI_FORMAT_R8G8B8A8_UNORM;
 pub const DEPTH_FORMAT: DXGI_FORMAT = DXGI_FORMAT_D32_FLOAT;
 /// The states that a resource is in while the GPU writes it with a compute
