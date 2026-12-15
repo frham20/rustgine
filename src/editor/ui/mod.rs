@@ -9,7 +9,11 @@ pub mod theme;
 pub mod view_panel;
 
 use super::{tools::sculpt, EditorState};
-use crate::{camera::Camera, renderer::Renderer, scene::Animation};
+use crate::{
+    camera::Camera,
+    renderer::{RenderMode, Renderer},
+    scene::Animation,
+};
 use dear_imgui_rs::{
     Condition, DockLayout, DockLayoutApply, DockSplit, Key, MouseCursor, StyleColor, StyleVar, Ui,
     WindowFlags, WindowKey,
@@ -40,6 +44,8 @@ impl Default for Panels {
 pub struct Shell {
     pub camera: Camera,
     pub animation: Animation,
+    /// How the view draws the scene.
+    pub render_mode: RenderMode,
     pub panels: Panels,
     pub settings: settings_panel::SettingsState,
     pub view_input: ViewInput,
@@ -70,6 +76,7 @@ impl Shell {
         Self {
             camera,
             animation,
+            render_mode: RenderMode::default(),
             panels: Panels::default(),
             settings: Default::default(),
             view_input: ViewInput::default(),

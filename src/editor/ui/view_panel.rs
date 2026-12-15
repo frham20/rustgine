@@ -2,11 +2,11 @@
 //! in Unreal Editor. The right button flies the camera; the left one belongs to
 //! the tools.
 
-use super::{panels, Shell};
+use super::{panels, panels::button_grid, Shell};
 use crate::editor::{tools::tree_tool, EditorState, ViewState};
 use crate::{
     camera::view_ray,
-    renderer::{view_texture, SceneView},
+    renderer::{view_texture, RenderMode, SceneView},
     scene::Frame,
 };
 use dear_imgui_rs::{
@@ -52,7 +52,51 @@ pub fn draw(ui: &Ui, key: &WindowKey, state: &mut EditorState, shell: &mut Shell
     }
 }
 
+/// The rendering modes of the view, in the order that F1 cycles them.
+const MODES: [(RenderMode, &str, &str); 3] = [
+    (
+        RenderMode::Normal,
+        "Standard",
+        "The lit scene. F1 cycles the three modes.",
+    ),
+    (
+        RenderMode::WireframeOverlay,
+        "Wireframe",
+        "The lit scene with the wireframe over it.",
+    ),
+    (
+        RenderMode::WireframeOnly,
+        "Wireframe only",
+        "The wireframe alone on an empty background.",
+    ),
+];
+const TOOLBAR_MARGIN: f32 = 6.0;
+const TOOLBAR_BUTTON_WIDTH: f32 = 120.0;
+const TOOLBAR_BUTTON_HEIGHT: f32 = 26.0;
+
+/// A row of buttons above the image that sets the rendering mode. F1 cycles
+/// the same modes, so both stay in step.
+fn toolbar(ui: &Ui, shell: &mut Shell) {
+    if ui.is_key_pressed_with_repeat(Key::F1, false) {
+        shell.render_mode = shell.render_mode.next();
+    }
+    // The cursor starts below the tab bar of the docked window.
+    let [left, top] = ui.cursor_pos();
+    ui.set_cursor_pos([left + TOOLBAR_MARGIN, top + TOOLBAR_MARGIN]);
+    let buttons = MODES.map(|(mode, name, help)| (name, help, shell.render_mode == mode));
+    let spacing = ui.clone_style().item_spacing()[0];
+    let width = MODES.len() as f32 * TOOLBAR_BUTTON_WIDTH + (MODES.len() - 1) as f32 * spacing;
+    // In a narrow panel the buttons shrink to fit, and wrap if they must.
+    let width = width.min(ui.content_region_avail()[0] - TOOLBAR_MARGIN);
+    if let Some(picked) = button_grid(ui, &buttons, width, TOOLBAR_BUTTON_HEIGHT) {
+        shell.render_mode = MODES[picked].0;
+    }
+    let below = ui.cursor_pos()[1] + TOOLBAR_MARGIN;
+    ui.set_cursor_pos([left, below]);
+}
+
 fn contents(ui: &Ui, key: &WindowKey, state: &mut EditorState, shell: &mut Shell) {
+    toolbar(ui, shell);
     // The image covers whole pixels, so that the scene is shown one to one.
     let scale = shell.scale;
     let corner = Vec2::from(ui.cursor_screen_pos());
@@ -184,5 +228,6 @@ pub fn scene_view(shell: &Shell) -> Option<SceneView<'_>> {
         size,
         camera: &shell.camera,
         animation: shell.animation,
+        mode: shell.render_mode,
     })
 }

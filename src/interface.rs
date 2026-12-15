@@ -234,6 +234,7 @@ fn panel_key(key: VIRTUAL_KEY) -> Option<Key> {
         VK_SPACE => Key::Space,
         VK_RETURN => Key::Enter,
         VK_ESCAPE => Key::Escape,
+        VK_F1 => Key::F1,
         VK_SHIFT => Key::ModShift,
         VK_CONTROL => Key::ModCtrl,
         VK_MENU => Key::ModAlt,

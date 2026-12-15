@@ -92,17 +92,26 @@ pub fn tools(ui: &Ui, state: &mut EditorState) {
     }
 }
 
-/// A full-width button that stands out while its tool is the active one.
 /// Tool buttons side by side, in as many equal columns as their labels allow, wrapping
 /// onto further rows in a narrow panel. Returns the index of the one clicked.
 pub(in crate::editor) fn tool_buttons(ui: &Ui, buttons: &[(&str, &str, bool)]) -> Option<usize> {
+    button_grid(ui, buttons, ui.content_region_avail()[0], 30.0)
+}
+
+/// The same, in a row of the given width and height at most. The button that is
+/// active stands out; each has a tooltip.
+pub(in crate::editor) fn button_grid(
+    ui: &Ui,
+    buttons: &[(&str, &str, bool)],
+    available: f32,
+    height: f32,
+) -> Option<usize> {
     let spacing = ui.clone_style().item_spacing()[0];
     let padding = 2.0 * ui.clone_style().frame_padding()[0];
     let widest = buttons
         .iter()
         .map(|(name, ..)| ui.calc_text_size(name)[0] + padding)
         .fold(0.0, f32::max);
-    let available = ui.content_region_avail()[0];
     let columns = (((available + spacing) / (widest + spacing)) as usize).clamp(1, buttons.len());
     let width = (available - spacing * (columns - 1) as f32) / columns as f32;
     let mut picked = None;
@@ -116,7 +125,7 @@ pub(in crate::editor) fn tool_buttons(ui: &Ui, buttons: &[(&str, &str, bool)]) -
         // Locals are dropped in reverse order, as the style stack needs.
         let _button = highlight(StyleColor::Button);
         let _hovered = highlight(StyleColor::ButtonHovered);
-        if ui.button_with_size(name, [width, 30.0]) {
+        if ui.button_with_size(name, [width, height]) {
             picked = Some(index);
         }
         if ui.is_item_hovered() {

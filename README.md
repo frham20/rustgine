@@ -5,6 +5,7 @@ Rustgine opens in a terrain editor. Run `cargo run --release --locked -- --runti
 The editor shows the map in a central panel, with the Terrain panel on the left and Settings on the right. **Terrain** is one list of collapsible groups: **Tools**, **Generate** and **Infos**. View shows or hides each panel, and Reset layout docks them again.
 
 - **Camera:** hold the right button to look, WASD to fly, Q and E down and up, Shift for speed, while flying the wheel changes the speed, otherwise over the view it changes the size of the active brush, Home frames the map.
+- **Rendering mode:** the toolbar at the top of the view has three buttons, **Standard** (the lit scene), **Wireframe** (the wireframe over the lit scene) and **Wireframe only** (the wireframe alone on an empty background). F1 cycles the same three modes and the toolbar follows it.
 - **Sculpting:** Raise, Lower, Smooth, Flatten and Noise in the Tools group of the Terrain panel, with radius, strength and falloff. Hold the left button on the terrain. Ctrl+Z and Ctrl+Y undo and redo.
 - **Trees:** Plant sows trees (radius, density, spacing, size, random turn), Erase deletes placed trees and clears the automatic forest under the brush. Holding Shift while planting erases.
 - **Generate:** pick High mountains, Hills or Plateau, a seed, the map size (1 to 16 km) and the spacing (4 to 16 m), and press Generate. The Erosion and Rivers sections tune the erosion, the rivers and the lakes. A generation is one undo step.

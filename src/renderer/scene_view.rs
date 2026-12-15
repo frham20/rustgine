@@ -32,6 +32,7 @@ pub struct SceneView<'a> {
     pub size: [u32; 2],
     pub camera: &'a Camera,
     pub animation: Animation,
+    pub mode: RenderMode,
 }
 
 /// The tone mapped image of the scene, in the encoding of the swap chain.
@@ -82,7 +83,7 @@ impl Renderer {
                 view.camera,
                 view.animation,
                 0.0,
-                RenderMode::Normal,
+                view.mode,
                 [0; 4],
                 timer.as_ref(),
             )?;
