@@ -1,12 +1,14 @@
 //! Thermal and hydraulic erosion with sediment transport, and stream-power
-//! valley carving (chantier E2). Flow comes from `hydrology::drainage`.
+//! valley carving (chantier E2). Flow comes from `hydrology::drainage`, which
+//! also serves `hydrology::flow_accumulation`.
 //!
-//! The drainage network is shaped on a grid of at most `COARSE_CELLS` cells per
-//! side, where it is cheap to route water many times. Larger maps are then
-//! refined level by level, with the detail of the base relief put back. Rain
-//! and talus work on the full grid. Every parallel step reads one buffer and
-//! writes another, or writes tiles that cannot overlap, so the result does not
-//! depend on the number of threads.
+//! The rivers carve on a grid of at most `COARSE_CELLS` cells per side, where
+//! it is cheap to route water many times. Larger maps are then refined level by
+//! level, with the detail of the base relief put back: cutting single-sample
+//! channels there would only draw the grid on the ground. Rain and talus work
+//! on the full grid. Every parallel step reads one buffer and writes another, or
+//! writes tiles that cannot overlap, so the result does not depend on the number
+//! of threads.
 
 use super::{
     hydrology::{drainage, Drainage, NEIGHBOURS},
@@ -30,10 +32,15 @@ pub struct ErosionParams {
     pub talus_deg: f32,
     /// Talus passes over the finished relief. 0 to 100.
     pub talus_passes: u32,
+    /// How well the cliffs and rock faces of the base relief stand. Ground that
+    /// is already steeper than `talus_deg` counts as hard rock: at 1 it keeps
+    /// its slope, at 0 it crumbles like the rest. 0 to 1.
+    pub cliffs: f32,
     /// Variation of rock hardness, which breaks up even slopes. 0 to 1.
     pub rock_variation: f32,
-    /// Hollows at least this deep and two hectares wide stay, as lake beds. The
-    /// others are filled.
+    /// Rivers cut through the rims of shallow basins. Of the hollows that they
+    /// leave, those at least this deep and two hectares wide stay, as lake
+    /// beds; the others are filled.
     pub lake_depth_m: f32,
 }
 
@@ -45,22 +52,24 @@ impl Default for ErosionParams {
             rain: 0.6,
             talus_deg: 40.0,
             talus_passes: 12,
+            cliffs: 1.0,
             rock_variation: 0.5,
             lake_depth_m: 4.0,
         }
     }
 }
 
-/// The largest grid on which the drainage network is first shaped.
+/// The largest grid on which the rivers carve.
 const COARSE_CELLS: u32 = 1024;
-/// River carving steps on that grid, and on each finer one.
+/// River carving steps on that grid.
 const COARSE_STEPS: u32 = 40;
-const REFINE_STEPS: u32 = 3;
-/// Total erodibility of the coarse steps: `K·t` of the stream power law.
+/// Total erodibility of those steps: `K·t` of the stream power law.
 const ERODIBILITY: f32 = 0.2;
 const LAKE_AREA_M2: f32 = 20_000.0;
-/// The deepest gorge cut through the rim of a basin before the river carving.
-const MAX_BREACH_M: f32 = 150.0;
+/// The deepest gorge that rivers cut through the rim of a basin.
+const MAX_BREACH_M: f32 = 30.0;
+/// The slope of the banks along those cuts, where the rock is not a cliff.
+const BANK_SLOPE: f32 = 0.3;
 
 struct Field {
     /// Samples per side.
@@ -116,10 +125,7 @@ pub fn erode(map: &mut TerrainMap, params: &ErosionParams, seed: u32, progress: 
 
     let samples = |level: u32| ((map.cells >> level) as f32 + 1.0).powi(2);
     let mut total = COARSE_STEPS as f32 * samples(levels);
-    for level in 0..levels {
-        total += REFINE_STEPS as f32 * samples(level);
-    }
-    total += samples(0) * (params.rain * 3.0 + params.talus_passes as f32 * 0.05 + 4.0);
+    total += samples(0) * (params.rain * 3.0 + params.talus_passes as f32 * 0.05 + 3.0);
     let mut tracker = Tracker {
         progress,
         start: progress.fraction().min(0.5),
@@ -141,7 +147,7 @@ pub fn erode(map: &mut TerrainMap, params: &ErosionParams, seed: u32, progress: 
         water,
     };
 
-    let rock = Rock::new(&field, params, seed);
+    let rock = Rock::new(&field, &base[levels as usize], params, seed);
     for _ in 0..COARSE_STEPS {
         if river.erodibility > 0.0 {
             carve(&mut field, &rock, &river);
@@ -152,23 +158,20 @@ pub fn erode(map: &mut TerrainMap, params: &ErosionParams, seed: u32, progress: 
         }
     }
 
+    // Rounds off the steps that eight flow directions leave in the river beds.
+    soften(&mut field.z, &base[levels as usize], field.n);
+
     for level in (0..levels).rev() {
         refine(&mut field, &base[level as usize], &base[level as usize + 1]);
-        let rock = Rock::new(&field, params, seed);
-        for _ in 0..REFINE_STEPS {
-            thermal(&mut field, &rock.talus, 2);
-            if river.erodibility > 0.0 {
-                carve(&mut field, &rock, &river);
-            }
-            if !tracker.advance(samples(level)) {
-                return;
-            }
+        let rock = Rock::new(&field, &base[level as usize], params, seed);
+        thermal(&mut field, &rock.talus, 4);
+        if progress.is_cancelled() {
+            return;
         }
     }
+    let rock = Rock::new(&field, &base[0], params, seed);
     drop(base);
-
-    let rock = Rock::new(&field, params, seed);
-    if !rain(&mut field, params.rain, seed, water, &mut tracker) {
+    if !rain(&mut field, &rock, params.rain, seed, water, &mut tracker) {
         return;
     }
     thermal(&mut field, &rock.talus, params.talus_passes);
@@ -176,10 +179,10 @@ pub fn erode(map: &mut TerrainMap, params: &ErosionParams, seed: u32, progress: 
         return;
     }
     // Rivers clear the channels again where the rain and the talus blocked them.
-    if river.erodibility > 0.0 {
+    if levels == 0 && river.erodibility > 0.0 {
         carve(&mut field, &rock, &river);
     }
-    if !tracker.advance(samples(0) * 2.0) {
+    if !tracker.advance(samples(0)) {
         return;
     }
     fill_pits(&mut field, &rock, &river, params.lake_depth_m);
@@ -311,34 +314,57 @@ fn thermal(field: &mut Field, talus: &[f32], passes: u32) {
     }
 }
 
-/// Rock properties of every sample, from world positions and the seed.
+/// Rock properties of every sample, from the base relief, world positions and
+/// the seed.
 struct Rock {
     /// Multiplier of the river erosion.
     erodibility: Vec<f32>,
-    /// Tangent of the talus angle.
+    /// Tangent of the steepest slope that stands.
     talus: Vec<f32>,
+    /// Share of the rain erosion that the rock lets happen, `0..=1`.
+    softness: Vec<f32>,
 }
 
 impl Rock {
-    fn new(field: &Field, params: &ErosionParams, seed: u32) -> Self {
+    /// `base` is the relief before erosion on the grid of `field`.
+    fn new(field: &Field, base: &[f32], params: &ErosionParams, seed: u32) -> Self {
         let (n, cell) = (field.n, field.cell);
         let variation = params.rock_variation.clamp(0.0, 1.0);
+        let cliffs = params.cliffs.clamp(0.0, 1.0);
         let slope = params.talus_deg.clamp(5.0, 75.0).to_radians().tan();
-        let (erodibility, talus) = (0..n * n)
-            .into_par_iter()
-            .map(|i| {
-                let (x, z) = ((i % n) as f32 * cell, (i / n) as f32 * cell);
+        let mut rock = Self {
+            erodibility: vec![0.0; n * n],
+            talus: vec![0.0; n * n],
+            softness: vec![0.0; n * n],
+        };
+        rock.erodibility
+            .par_iter_mut()
+            .zip(&mut rock.talus)
+            .zip(&mut rock.softness)
+            .enumerate()
+            .for_each(|(i, ((erodibility, talus), softness))| {
+                let (column, row) = (i % n, i / n);
+                let (x, z) = (column as f32 * cell, row as f32 * cell);
                 let broad = 0.65 * noise(x / 650.0, z / 650.0, seed ^ 0x51)
                     + 0.35 * noise(x / 210.0, z / 210.0, seed ^ 0xA7);
                 let fine = 0.6 * noise(x / 130.0, z / 130.0, seed ^ 0x3D)
                     + 0.4 * noise(x / 47.0, z / 47.0, seed ^ 0xE9);
-                (
-                    (variation * 3.0 * (broad - 0.5)).exp(),
-                    slope * (1.0 + variation * 0.9 * (fine - 0.5)),
-                )
-            })
-            .unzip();
-        Self { erodibility, talus }
+                // The steepest drop or rise of the base relief here.
+                let mut steepest = 0.0f32;
+                for (k, (dx, dz)) in NEIGHBOURS.into_iter().enumerate() {
+                    let (nx, nz) = (column as isize + dx, row as isize + dz);
+                    if nx >= 0 && nz >= 0 && nx < n as isize && nz < n as isize {
+                        let distance = if k < 4 { cell } else { cell * SQRT_2 };
+                        let j = nz as usize * n + nx as usize;
+                        steepest = steepest.max((base[j] - base[i]).abs() / distance);
+                    }
+                }
+                *softness = 1.0 / (1.0 + 4.0 * cliffs * (steepest - slope).max(0.0));
+                *erodibility = (variation * 3.0 * (broad - 0.5)).exp() * *softness;
+                let loose = slope * (1.0 + variation * 0.9 * (fine - 0.5));
+                *talus = loose.max(cliffs * steepest);
+            });
+        rock
     }
 }
 
@@ -389,6 +415,7 @@ const ROUNDS: u32 = 4;
 /// it where they slow down. Returns `false` once cancelled.
 fn rain(
     field: &mut Field,
+    rock: &Rock,
     per_sample: f32,
     seed: u32,
     water: f32,
@@ -414,10 +441,9 @@ fn rain(
                     let end = |i: usize| ((i + 1) * TILE - shift).min(n);
                     let (tx, tz) = (t % tiles, t / tiles);
                     let mut window =
-                        Window::copy(field, [start(tx), start(tz)], [end(tx), end(tz)]);
-                    let mut random = Random::new(
-                        (u64::from(seed) << 32) ^ (u64::from(round) << 24) ^ t as u64,
-                    );
+                        Window::copy(field, rock, [start(tx), start(tz)], [end(tx), end(tz)]);
+                    let mut random =
+                        Random::new((u64::from(seed) << 32) ^ (u64::from(round) << 24) ^ t as u64);
                     let core = (end(tx) - start(tx)) * (end(tz) - start(tz));
                     for _ in 0..(core as f32 * per_round) as usize {
                         let x = start(tx) as f32 + random.unit() * (end(tx) - start(tx)) as f32;
@@ -441,8 +467,9 @@ fn rain(
     true
 }
 
-/// Low-passes what the rain changed. Drops steer by slopes that cannot see a
-/// checkerboard, which would otherwise grow; the relief below is left alone.
+/// Low-passes what has changed since `before`, and so removes sample-sized
+/// patterns without blurring the relief below. Drops of rain, which steer by
+/// slopes that cannot see a checkerboard, would otherwise grow one.
 fn soften(z: &mut [f32], before: &[f32], n: usize) {
     let change: Vec<f32> = z.par_iter().zip(before).map(|(a, b)| a - b).collect();
     z.par_chunks_mut(n).enumerate().for_each(|(row, z)| {
@@ -467,10 +494,11 @@ struct Window {
     size: [usize; 2],
     z: Vec<f32>,
     sediment: Vec<f32>,
+    softness: Vec<f32>,
 }
 
 impl Window {
-    fn copy(field: &Field, start: [usize; 2], end: [usize; 2]) -> Self {
+    fn copy(field: &Field, rock: &Rock, start: [usize; 2], end: [usize; 2]) -> Self {
         let n = field.n;
         let origin = [
             start[0].saturating_sub(REACH),
@@ -481,7 +509,7 @@ impl Window {
             (end[1] + REACH).min(n) - origin[1],
         ];
         let scale = 1.0 / field.cell;
-        let take = |source: &[f32]| {
+        let take = |source: &[f32], scale: f32| {
             let mut copy = Vec::with_capacity(size[0] * size[1]);
             for z in origin[1]..origin[1] + size[1] {
                 let row = z * n + origin[0];
@@ -492,8 +520,9 @@ impl Window {
         Self {
             origin,
             size,
-            z: take(&field.z),
-            sediment: take(&field.sediment),
+            z: take(&field.z, scale),
+            sediment: take(&field.sediment, scale),
+            softness: take(&rock.softness, 1.0),
         }
     }
 
@@ -582,7 +611,8 @@ impl Window {
             }
             let (next_height, next_slope_x, next_slope_z) = self.sample(next_x, next_z);
             let fall = height - next_height;
-            let capacity = fall.max(MIN_SLOPE) * speed * volume * CAPACITY;
+            // A cliff gives a drop no more than a steep slope does.
+            let capacity = fall.clamp(MIN_SLOPE, 1.0) * speed * volume * CAPACITY;
             if fall < 0.0 || carried > capacity {
                 // Fill the dip behind, or shed the excess.
                 let amount = if fall < 0.0 {
@@ -593,7 +623,8 @@ impl Window {
                 carried -= amount;
                 self.spread(x, z, amount);
             } else {
-                let amount = ((capacity - carried) * PICK_UP).min(fall);
+                let softness = self.softness[z as usize * self.size[0] + x as usize];
+                let amount = ((capacity - carried) * PICK_UP).min(fall) * softness;
                 carried += amount;
                 self.spread(x, z, -amount);
             }
@@ -675,7 +706,10 @@ fn fill_level(beds: &[f32], volume: f32) -> f32 {
     for (count, &bed) in beds.iter().enumerate() {
         below += f64::from(bed);
         let level = (below + f64::from(volume)) / (count + 1) as f64;
-        if beds.get(count + 1).is_none_or(|&next| level <= f64::from(next)) {
+        if beds
+            .get(count + 1)
+            .is_none_or(|&next| level <= f64::from(next))
+        {
             return level as f32;
         }
     }
@@ -683,7 +717,7 @@ fn fill_level(beds: &[f32], volume: f32) -> f32 {
 }
 
 /// Cuts a falling channel from the bottom of each pit to lower ground, with
-/// walls that stand at the talus angle. A basin that needs a deeper cut than the
+/// gentle banks except through cliffs. A basin that needs a deeper cut than the
 /// river allows stays. `flow` stays valid, since channels follow its paths.
 fn breach(field: &mut Field, flow: &mut Drainage, rock: &Rock, river: &River) {
     const FALL: f32 = 0.001;
@@ -727,18 +761,23 @@ fn breach(field: &mut Field, flow: &mut Drainage, rock: &Rock, river: &River) {
             path.push((c, level));
         }
         for &(c, level) in &path {
-            Field::settle(&mut field.sediment[c], level - z[c]);
-            z[c] = level;
-            channel.push(c);
+            let cut = z[c] - level;
+            if cut > 0.0 {
+                Field::settle(&mut field.sediment[c], -cut);
+                z[c] = level;
+                channel.push((c, cut));
+            }
         }
     }
     if channel.is_empty() {
         return;
     }
-    // Lay the walls back.
+    // Lay the banks back, without lowering any ground by more than the channel
+    // beside it was cut.
+    let before = z.clone();
     let mut next = 0;
     while next < channel.len() {
-        let c = channel[next];
+        let (c, cut) = channel[next];
         next += 1;
         let (x, row) = ((c % n) as isize, (c / n) as isize);
         for (k, (dx, dz)) in NEIGHBOURS.into_iter().enumerate() {
@@ -748,12 +787,18 @@ fn breach(field: &mut Field, flow: &mut Drainage, rock: &Rock, river: &River) {
             }
             let i = nz as usize * n + nx as usize;
             let distance = if k < 4 { cell } else { cell * SQRT_2 };
-            let wall = z[c] + rock.talus[i] * distance;
+            // Narrow slots would only show the grid. Cliffs keep theirs.
+            let slope = if rock.softness[i] < 0.5 {
+                rock.talus[i]
+            } else {
+                rock.talus[i].min(BANK_SLOPE)
+            };
+            let wall = (z[c] + slope * distance).max(before[i] - cut);
             // The margin ends the spreading over ground that is only just steep.
             if z[i] > wall + 0.05 {
                 Field::settle(&mut field.sediment[i], wall - z[i]);
                 z[i] = wall;
-                channel.push(i);
+                channel.push((i, cut));
             }
         }
     }

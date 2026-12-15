@@ -55,10 +55,7 @@ pub(super) fn drainage(heights: &[f32], samples: u32) -> Drainage {
             || (f32::MAX, f32::MIN),
             |(low, high), &h| (low.min(h), high.max(h)),
         )
-        .reduce(
-            || (f32::MAX, f32::MIN),
-            |a, b| (a.0.min(b.0), a.1.max(b.1)),
-        );
+        .reduce(|| (f32::MAX, f32::MIN), |a, b| (a.0.min(b.0), a.1.max(b.1)));
 
     // A queue of buckets by elevation, a few millimetres apart, which is much
     // faster than a binary heap on large maps.
@@ -89,13 +86,14 @@ pub(super) fn drainage(heights: &[f32], samples: u32) -> Drainage {
             push(i, bucket(heights[i]), &mut next, &mut head);
         }
     }
-    // Ground below the level of the flood is crossed lowest first, so that
-    // water follows the bottom of a hollow instead of a straight line.
+    // Ground at or below the level of the flood is crossed lowest first, and
+    // in a fixed random order where it is flat, so that water follows the
+    // bottom of a hollow instead of a straight line.
     let mut sunken = BinaryHeap::new();
     let mut order = Vec::with_capacity(count);
     let mut current = 0;
     while order.len() < count {
-        let c = if let Some(Reverse((_, i))) = sunken.pop() {
+        let c = if let Some(Reverse((_, _, i))) = sunken.pop() {
             i as usize
         } else {
             while head[current] == NONE {
@@ -119,8 +117,9 @@ pub(super) fn drainage(heights: &[f32], samples: u32) -> Drainage {
             }
             parent[i] = c as u32;
             filled[i] = heights[i].max(level);
-            if heights[i] < level {
-                sunken.push(Reverse((ordered(heights[i]), i as u32)));
+            if heights[i] <= level {
+                let tie = unit_hash(i as u32).to_bits();
+                sunken.push(Reverse((ordered(heights[i]), tie, i as u32)));
             } else {
                 push(i, bucket(filled[i]).max(current), &mut next, &mut head);
             }
