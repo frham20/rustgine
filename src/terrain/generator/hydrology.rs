@@ -186,8 +186,7 @@ fn unit_hash(value: u32) -> f32 {
 /// The settings of the rivers.
 #[derive(Clone)]
 pub struct RiverParams {
-    /// Scale of the beds and of the valley floors. 0 leaves the ground as the
-    /// erosion made it; up to 3.
+    /// Scale of the beds and of the valley floors, up to 3. 0 carves nothing.
     pub size: f32,
     /// The catchment at which a stream begins, in square kilometres. Smaller
     /// gives a denser network. 0.02 to 2.
@@ -246,7 +245,9 @@ pub fn route(map: &mut TerrainMap, rivers: &RiverParams, lake_depth_m: f32, prog
     for &c in &flow.order {
         let c = c as usize;
         let r = flow.receiver[c] as usize;
-        if r == c || lakes[c] != DRY || z[c] < water {
+        // Under the water level there is nothing to drain, unless the hollow
+        // rises above it: that would be a pit with a puddle in it.
+        if r == c || lakes[c] != DRY || (z[c] < water && flow.filled[c] <= water) {
             continue;
         }
         let floor = z[r] + 0.001 * (0.2 + 1.6 * unit_hash(c as u32));
@@ -420,7 +421,15 @@ fn trace(
         let (i, d) = (nodes[k], down[k]);
         let r = flow.receiver[i] as usize;
         let distance = (position(i) - position(r)).length().max(1.0) * cell;
-        let fall = (z[i] - z[r]).max(0.0) / distance;
+        // A river has no fall of its own where it leaves the map: take the
+        // one above.
+        let (above, below) = if r == i && up[k] != NONE {
+            (nodes[up[k]], i)
+        } else {
+            (i, r)
+        };
+        let run = (position(above) - position(below)).length().max(1.0) * cell;
+        let fall = (z[above] - z[below]).max(0.0) / run;
         slope[k] = if d == NONE {
             fall
         } else {
@@ -653,7 +662,9 @@ fn carve(
             (i * n, i * n + 1),
             (i * n + n - 1, i * n + n - 2),
         ] {
-            z[edge] = z[edge].min(z[inner]);
+            if guard[edge] == DRY {
+                z[edge] = z[edge].min(z[inner]);
+            }
         }
     }
 }
