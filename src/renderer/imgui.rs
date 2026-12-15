@@ -23,9 +23,21 @@ use windows::{
     },
 };
 
-const CONSTANT_COUNT: u32 = 5;
+const CONSTANT_COUNT: u32 = 6;
+// The constants before this one hold for a whole frame, and it for one command.
+const USER_CONSTANT: u32 = CONSTANT_COUNT - 1;
 // Dear ImGui keeps one font atlas and briefly a second one while the atlas grows.
-pub(super) const TEXTURE_SLOTS: usize = 8;
+const MANAGED_SLOTS: usize = 8;
+// Images that the application renders itself, such as the editor's view.
+const USER_SLOTS: usize = 4;
+pub(super) const TEXTURE_SLOTS: usize = MANAGED_SLOTS + USER_SLOTS;
+
+/// The id under which the interface draws the user texture of `slot`.
+pub(super) fn user_texture_id(slot: usize) -> TextureId {
+    assert!(slot < USER_SLOTS);
+    // Id zero means no texture.
+    TextureId::new((MANAGED_SLOTS + slot) as u64 + 1)
+}
 
 struct Texture {
     resource: ID3D12Resource,
@@ -121,6 +133,22 @@ impl Overlay {
         &self.consumer
     }
 
+    /// Makes `resource` the user texture of `slot`. Its values are drawn as
+    /// they are, so they must already be in the encoding of the swap chain. The
+    /// caller keeps the resource, and the GPU must not be using the previous
+    /// one.
+    pub(super) unsafe fn set_user_texture(
+        &self,
+        device: &ID3D12Device,
+        srv: &Descriptors,
+        slot: usize,
+        resource: &ID3D12Resource,
+    ) {
+        assert!(slot < USER_SLOTS);
+        let descriptor = srv.cpu(self.first_srv + MANAGED_SLOTS + slot);
+        device.CreateShaderResourceView(resource, None, descriptor);
+    }
+
     /// The GPU must be idle before a frame that drops or replaces a texture is drawn.
     pub(super) fn retires_textures(&self, frame: &PendingFrame<'_>) -> bool {
         frame.texture_requests().iter().any(|request| {
@@ -186,7 +214,7 @@ impl Overlay {
                 }
                 let slot = match self.textures.get(&id) {
                     Some(existing) => existing.slot,
-                    None => (0..TEXTURE_SLOTS)
+                    None => (0..MANAGED_SLOTS)
                         .find(|slot| self.textures.values().all(|t| t.slot != *slot))
                         .ok_or_else(|| failed("Dear ImGui ran out of texture slots"))?,
                 };
@@ -334,7 +362,7 @@ impl Overlay {
         ];
         list.SetGraphicsRootSignature(&self.root);
         list.SetPipelineState(if hdr { &self.hdr } else { &self.sdr });
-        list.SetGraphicsRoot32BitConstants(0, CONSTANT_COUNT, constants.as_ptr().cast(), 0);
+        list.SetGraphicsRoot32BitConstants(0, USER_CONSTANT, constants.as_ptr().cast(), 0);
         list.RSSetViewports(&[D3D12_VIEWPORT {
             Width: viewport[0],
             Height: viewport[1],
@@ -379,6 +407,8 @@ impl Overlay {
                 if clip.right > clip.left && clip.bottom > clip.top {
                     list.RSSetScissorRects(&[clip]);
                     list.SetGraphicsRootDescriptorTable(1, srv.gpu(self.first_srv + slot));
+                    let user = u32::from(slot >= MANAGED_SLOTS);
+                    list.SetGraphicsRoot32BitConstant(0, user, USER_CONSTANT);
                     list.DrawIndexedInstanced(
                         count as u32,
                         1,

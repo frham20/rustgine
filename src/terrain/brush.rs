@@ -15,7 +15,6 @@ const BAND_ROWS: usize = 512;
 
 #[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
 // The panel that selects the other tools is not written yet.
-#[allow(dead_code)]
 pub enum BrushTool {
     #[default]
     Raise,

@@ -30,6 +30,22 @@ impl Camera {
         }
     }
 
+    /// Looks over a square map of `side` metres around the origin, whose lake
+    /// or lowest ground is at `ground`, from above its southern end.
+    pub fn frame(&mut self, side: f32, ground: f32) {
+        // The clouds start at 1,500 m, so large maps are seen from no higher
+        // and no farther than medium ones.
+        let span = side.min(6_000.0);
+        let target = Vec3::new(0.0, ground, 0.04 * span);
+        self.eye = target + Vec3::new(-0.10, 0.23, 0.56) * span;
+        let toward = (target - self.eye).normalize();
+        self.yaw = toward.x.atan2(-toward.z).rem_euclid(TAU);
+        self.pitch = toward.y.asin();
+        self.speed_kmh = (side * 0.12).clamp(100.0, 2_000.0);
+        // Large maps reach past the default distance from here.
+        self.draw_distance = (2.0 * side).max(18_000.0);
+    }
+
     fn forward(&self) -> Vec3 {
         let (sin_yaw, cos_yaw) = self.yaw.sin_cos();
         let (sin_pitch, cos_pitch) = self.pitch.sin_cos();
@@ -48,7 +64,28 @@ impl Camera {
         let movement = movement.clamp_length_max(1.0);
         let (sin_yaw, cos_yaw) = self.yaw.sin_cos();
         let right = Vec3::new(cos_yaw, 0.0, sin_yaw);
-        let speed = self.speed_kmh / 3.6 * if boost { 2.0 } else { 1.0 };
+        let speed = self.speed(boost);
         self.eye += (right * movement.x + self.forward() * movement.y) * (speed * seconds);
     }
+
+    /// Moves straight up, or down when `amount` is negative.
+    pub fn rise(&mut self, amount: f32, seconds: f32, boost: bool) {
+        self.eye.y += amount * self.speed(boost) * seconds;
+    }
+
+    /// In metres per second.
+    fn speed(&self, boost: bool) -> f32 {
+        self.speed_kmh / 3.6 * if boost { 2.0 } else { 1.0 }
+    }
+}
+
+/// The direction of the world ray through a point of a perspective view, given
+/// in normalized device coordinates.
+pub fn view_ray(view_projection: Mat4, ndc: Vec2) -> Vec3 {
+    // The first two rows are the camera's right and up axes, scaled by the
+    // projection, and the last one is its forward axis.
+    let rows = view_projection.transpose();
+    let [right, up, forward] = [rows.x_axis, rows.y_axis, rows.w_axis].map(Vec4::truncate);
+    (forward + right * (ndc.x / right.length_squared()) + up * (ndc.y / up.length_squared()))
+        .normalize()
 }
