@@ -3,6 +3,7 @@
 mod app;
 mod map_file;
 mod measure;
+mod persist;
 mod tools;
 mod ui;
 

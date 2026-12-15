@@ -1,6 +1,7 @@
 //! The editor's message and frame loop.
 
 use super::{
+    persist::Persist,
     ui::{self, file_menu, theme, view_panel, Shell},
     EditorState, MapChange,
 };
@@ -56,6 +57,11 @@ pub unsafe fn run(
     camera.speed_kmh = Camera::speed_for(state.map.side_m());
     let mut shell = Shell::new(camera, animation);
     let mut measure = super::measure::Measure::from_env();
+    // A capture or a measurement does not depend on what the user chose.
+    let mut persist = Persist::open(capture.is_none() && measure.is_none());
+    if let Some(persist) = persist.as_mut() {
+        persist.load(hwnd, interface, &mut shell, &mut state, renderer);
+    }
     if let Some(measure) = measure.as_mut() {
         measure.prepare(hwnd, &mut state, renderer, &mut shell)?;
     }
@@ -69,95 +75,113 @@ pub unsafe fn run(
     let mut frame = 0u64;
     // Whether the last frame still changed the terrain mesh.
     let mut refining = true;
-    loop {
-        let mut msg = MSG::default();
-        while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
-            if msg.message == WM_QUIT {
+    let result = (|| -> AppResult<()> {
+        loop {
+            let mut msg = MSG::default();
+            while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
+                if msg.message == WM_QUIT {
+                    return Ok(());
+                }
+                let _ = TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+            if window.take_close_request() && file_menu::may_discard(hwnd, &mut state) {
                 return Ok(());
             }
-            let _ = TranslateMessage(&msg);
-            DispatchMessageW(&msg);
-        }
-        if window.take_close_request() && file_menu::may_discard(hwnd, &mut state) {
-            return Ok(());
-        }
-        let Some(size) = visible_size(hwnd)? else {
-            previous = Instant::now();
-            continue;
-        };
-        let now = Instant::now();
-        renderer.refresh(hwnd, size[0], size[1], display_check.due(now))?;
-        let seconds = now.duration_since(previous).as_secs_f32();
-        previous = now;
-        // A capture does not depend on how long its frames took.
-        if capture.is_none() {
-            shell.animation.advance(f64::from(seconds));
-            shell.animation.update_time_of_day(f64::from(seconds));
-        }
-        if let Some(measure) = measure.as_mut() {
-            measure.before(&mut shell, &mut state);
-        }
-        shell.scale = GetDpiForWindow(hwnd).max(96) as f32 / 96.0;
-        shell.look = window.look_delta();
-        let overlay = interface.frame(
-            &window.interface,
-            [size[0] as f32, size[1] as f32, shell.scale],
-            seconds,
-            renderer,
-            |ui, renderer| ui::draw(ui, &mut state, &mut shell, renderer),
-        );
-        // After the keys and the brush of this frame, so that the ground that
-        // rises under the camera lifts it before it is drawn.
-        shell.camera.keep_above(&Floor::new(&state.map));
-        if shell.view_input.flying {
-            window.begin_look(hwnd);
-        } else {
-            window.end_look();
-        }
-        window.set_ui_cursor(shell.cursor);
-        let capture_now = capture
-            .filter(|_| frame >= MIN_CAPTURE_FRAME && (!refining || frame >= MAX_CAPTURE_FRAME));
-        refining = renderer.draw_editor(overlay, view_panel::scene_view(&shell), capture_now)?;
-        // Outside the frame, because a file dialog runs its own message loop.
-        file_menu::perform(hwnd, &mut state);
-        let update_started = Instant::now();
-        match std::mem::take(&mut state.change) {
-            MapChange::None => {}
-            MapChange::Region(rect) => renderer.update_map_region(&state.map, rect)?,
-            MapChange::Replaced => {
-                renderer.load_map(&state.map)?;
-                // The camera only moves for a map of another size.
-                if state.map.side_m() != side_m {
-                    side_m = state.map.side_m();
-                    shell.frame_map(&state);
+            let Some(size) = visible_size(hwnd)? else {
+                previous = Instant::now();
+                continue;
+            };
+            let now = Instant::now();
+            renderer.refresh(hwnd, size[0], size[1], display_check.due(now))?;
+            let seconds = now.duration_since(previous).as_secs_f32();
+            previous = now;
+            // A capture does not depend on how long its frames took.
+            if capture.is_none() {
+                shell.animation.advance(f64::from(seconds));
+                shell.animation.update_time_of_day(f64::from(seconds));
+            }
+            if let Some(measure) = measure.as_mut() {
+                measure.before(&mut shell, &mut state);
+            }
+            if std::mem::take(&mut shell.reset_settings) {
+                if let Some(persist) = persist.as_mut() {
+                    persist.reset(&mut shell, &mut state, renderer);
+                }
+                shell.reset_layout();
+            }
+            shell.scale = GetDpiForWindow(hwnd).max(96) as f32 / 96.0;
+            shell.look = window.look_delta();
+            let overlay = interface.frame(
+                &window.interface,
+                [size[0] as f32, size[1] as f32, shell.scale],
+                seconds,
+                renderer,
+                |ui, renderer| ui::draw(ui, &mut state, &mut shell, renderer),
+            );
+            // After the keys and the brush of this frame, so that the ground that
+            // rises under the camera lifts it before it is drawn.
+            shell.camera.keep_above(&Floor::new(&state.map));
+            if shell.view_input.flying {
+                window.begin_look(hwnd);
+            } else {
+                window.end_look();
+            }
+            window.set_ui_cursor(shell.cursor);
+            let capture_now = capture.filter(|_| {
+                frame >= MIN_CAPTURE_FRAME && (!refining || frame >= MAX_CAPTURE_FRAME)
+            });
+            refining =
+                renderer.draw_editor(overlay, view_panel::scene_view(&shell), capture_now)?;
+            // Outside the frame, because a file dialog runs its own message loop.
+            file_menu::perform(hwnd, &mut state);
+            let update_started = Instant::now();
+            match std::mem::take(&mut state.change) {
+                MapChange::None => {}
+                MapChange::Region(rect) => renderer.update_map_region(&state.map, rect)?,
+                MapChange::Replaced => {
+                    renderer.load_map(&state.map)?;
+                    // The camera only moves for a map of another size.
+                    if state.map.side_m() != side_m {
+                        side_m = state.map.side_m();
+                        shell.frame_map(&state);
+                    }
                 }
             }
-        }
-        if let Some(area) = state.tree_change.take() {
-            renderer.update_trees(&state.map.trees, area)?;
-        }
-        // The scenery follows an edit after a pause, and a capture waits for it.
-        let update_ms = update_started.elapsed().as_secs_f64() * 1000.0;
-        let settle_started = Instant::now();
-        refining |= renderer.settle_map()?;
-        let settle_ms = settle_started.elapsed().as_secs_f64() * 1000.0;
-        if let Some(measure) = measure.as_mut() {
-            let wall_ms = now.elapsed().as_secs_f64() * 1000.0;
-            if measure.after(renderer, refining, update_ms, settle_ms, wall_ms) {
+            if let Some(area) = state.tree_change.take() {
+                renderer.update_trees(&state.map.trees, area)?;
+            }
+            // The scenery follows an edit after a pause, and a capture waits for it.
+            let update_ms = update_started.elapsed().as_secs_f64() * 1000.0;
+            let settle_started = Instant::now();
+            refining |= renderer.settle_map()?;
+            let settle_ms = settle_started.elapsed().as_secs_f64() * 1000.0;
+            if let Some(measure) = measure.as_mut() {
+                let wall_ms = now.elapsed().as_secs_f64() * 1000.0;
+                if measure.after(renderer, refining, update_ms, settle_ms, wall_ms) {
+                    return Ok(());
+                }
+                frame += 1;
+                continue;
+            }
+            if capture_now.is_some() {
+                if refining {
+                    eprintln!("The terrain was still changing after {frame} frames.");
+                }
                 return Ok(());
             }
-            frame += 1;
-            continue;
-        }
-        if capture_now.is_some() {
-            if refining {
-                eprintln!("The terrain was still changing after {frame} frames.");
+            if let Some(persist) = persist.as_mut() {
+                persist.save(false, hwnd, interface, &mut shell, &mut state, renderer);
             }
-            return Ok(());
+            if capture.is_none() {
+                pace_frame(now, shell.settings.max_fps());
+            }
+            frame += 1;
         }
-        if capture.is_none() {
-            pace_frame(now, shell.settings.max_fps());
-        }
-        frame += 1;
+    })();
+    // However the loop ended, the settings of this run are kept.
+    if let Some(persist) = persist.as_mut() {
+        persist.save(true, hwnd, interface, &mut shell, &mut state, renderer);
     }
+    result
 }

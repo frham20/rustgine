@@ -20,7 +20,7 @@ use dear_imgui_rs::{SliderFlags, Ui, WindowFlags, WindowKey};
 pub struct SettingsState {
     shadow_resize_failed: bool,
     cloud_resize_failed: bool,
-    max_fps: u32,
+    pub max_fps: u32,
 }
 
 impl Default for SettingsState {

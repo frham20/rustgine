@@ -58,6 +58,8 @@ pub struct Shell {
     pub scene_size: Option<[u32; 2]>,
     /// The mouse cursor that the interface asks for.
     pub cursor: Option<MouseCursor>,
+    /// Set by the View menu: every setting goes back to its default.
+    pub reset_settings: bool,
     windows: Windows,
     reset_layout: bool,
 }
@@ -91,7 +93,14 @@ impl Shell {
                 settings: key("settings", "Settings"),
             },
             reset_layout: false,
+            reset_settings: false,
         }
+    }
+
+    /// Puts the panels back where the editor opens them.
+    pub fn reset_layout(&mut self) {
+        self.panels = Panels::default();
+        self.reset_layout = true;
     }
 
     /// Looks over the whole map.
@@ -144,8 +153,10 @@ fn menu_bar(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
             shell.frame_map(state);
         }
         if ui.menu_item("Reset layout") {
-            shell.panels = Panels::default();
-            shell.reset_layout = true;
+            shell.reset_layout();
+        }
+        if ui.menu_item("Reset all settings") {
+            shell.reset_settings = true;
         }
     }
 }
