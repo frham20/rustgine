@@ -34,10 +34,7 @@ use crate::{
     terrain::LodFeedback,
     AppResult,
 };
-use dear_imgui_rs::{
-    render::{PendingFrame, SynchronousRendererConsumer},
-    Context,
-};
+use dear_imgui_rs::{render::SynchronousRendererConsumer, Context};
 use std::{mem::size_of, path::Path, slice};
 use windows::{
     core::{Error, Interface, Result},
@@ -84,11 +81,6 @@ struct FrameSlot {
     fence_value: u64,
     overlay_mesh: Option<ID3D12Resource>,
     overlay_staging: Vec<ID3D12Resource>,
-}
-
-pub struct Hud<'a> {
-    pub fps: [u32; 4],
-    pub settings: Option<PendingFrame<'a>>,
 }
 
 pub struct Renderer {
@@ -463,15 +455,8 @@ impl Renderer {
         exposure: f32,
         mode: RenderMode,
         capture: Option<&Path>,
-        hud: Hud<'_>,
+        fps_hud: [u32; 4],
     ) -> AppResult<()> {
-        if hud
-            .settings
-            .as_ref()
-            .is_some_and(|frame| self.overlay.retires_textures(frame))
-        {
-            self.idle()?;
-        }
         let i = self.swap.GetCurrentBackBufferIndex() as usize;
         let slot = &mut self.slots[i];
         self.timeline.wait(slot.fence_value)?;
@@ -485,7 +470,7 @@ impl Renderer {
             animation,
             exposure,
             mode,
-            hud.fps,
+            fps_hud,
             timer.as_ref(),
         )?;
         let list = &self.list;
@@ -500,18 +485,6 @@ impl Renderer {
         self.record_output(self.rtv.cpu(i));
         if let Some(timer) = &timer {
             timer.finish(list);
-        }
-        if let Some(settings) = hud.settings {
-            let slot = &mut self.slots[i];
-            self.overlay.draw(
-                &self.device,
-                list,
-                &self.srv,
-                &mut slot.overlay_mesh,
-                &mut slot.overlay_staging,
-                settings,
-                self.output.hdr,
-            )?;
         }
         let readbacks = if capture.is_some() {
             transition(

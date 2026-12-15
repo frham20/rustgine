@@ -58,6 +58,7 @@ The fly camera starts at the southern end of the default map, 40 m above the gro
 | File | Responsibility |
 | --- | --- |
 | `src/main.rs`, `src/window_input.rs` | Window messages, DPI, keyboard and raw mouse input, animation clock, minimization, and command-line options. |
+| `src/interface.rs` | The Dear ImGui context and the input that feeds it, for the editor. |
 | `src/camera.rs` | Fly-camera movement, mouse look and the view matrix. |
 | `src/display.rs` | Hardware and WARP selection, monitor HDR detection, and DXGI color-space negotiation. |
 | `src/scene.rs` | CPU geometry, camera, light transforms, and the Rust layout of the frame constants. |
@@ -65,7 +66,7 @@ The fly camera starts at the southern end of the default map, 40 m above the gro
 | `src/renderer.rs` | Frame slots, size-dependent targets, swap-chain reconfiguration, and pass submission. |
 | `src/pipeline.rs`, `shaders/scene.hlsl`, `build.rs` | Root signature and pipeline states, lighting and output shaders, and build-time shader compilation. |
 | `src/capture.rs` | Pitched GPU readback, RGB preview output, and scene peak measurement. |
-| `src/editor/` | Terrain editor state, loop, layout, menus and panels. |
+| `src/editor/` | Terrain editor state, loop, layout, menus and panels, including the Settings panel for the sky, rendering, camera, cloud, grass and god ray settings. |
 | `src/terrain/map.rs` | The editable heightfield and the rectangle of modified samples. |
 | `src/terrain/brush.rs`, `history.rs`, `pick.rs`, `file.rs`, `generator/` | Sculpting, undo, picking, map files and generation. Skeletons for now. |
 | `src/renderer/editor_view.rs`, `map_sync.rs` | Editor frames, and transfer of the edited map to the GPU. |

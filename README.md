@@ -2,20 +2,22 @@
 
 Rustgine opens in a terrain editor. Run `cargo run --release --locked -- --runtime` for the fly-through demo, which the rest of this page describes.
 
-The editor shows the map in a central panel, with Tools on the left and Properties and Generate on the right.
+The editor shows the map in a central panel, with Tools on the left and Properties, Generate and Settings docked on the right. View shows or hides each panel, and Reset layout docks them again.
 
 - **Camera:** hold the right button to look, WASD to fly, Q and E down and up, Shift for speed, the wheel changes the speed, Home frames the map.
 - **Sculpting:** Raise, Lower, Smooth, Flatten and Noise on the Tools panel, with radius, strength and falloff. Hold the left button on the terrain. Ctrl+Z and Ctrl+Y undo and redo.
 - **Trees:** Plant sows trees (radius, density, spacing, size, random turn), Erase deletes placed trees and clears the automatic forest under the brush. Holding Shift while planting erases.
 - **Generate:** pick High mountains, Hills or Plateau, a seed, the map size (1 to 16 km) and the spacing (4 to 16 m), and press Generate. The Erosion and Rivers sections tune the erosion, the rivers and the lakes. A generation is one undo step.
+- **Settings:** one scrolling list of collapsible groups, **Atmosphere** (time of day, animation), **Rendering** (maximum FPS, scene draw distance, shadow map size), **Camera** (speed), **Clouds**, **Grass** and **God rays**. They act on the 3D view at once, and Properties only describes the map. The demo has no settings.
 - **Files:** File > New (a flat map of the size and spacing that you choose), Open, Save and Save As, as `.rgterrain` files. The editor asks before it discards unsaved changes.
 
 ## Source layout
 
 - `src/main.rs`, `cli.rs`, `window.rs`, `window_input.rs`: the entry point, the command line and the window, shared by both modes.
+- `src/interface.rs`: the Dear ImGui context and the window input that feeds it. Only the editor draws with it.
 - `src/runtime.rs`: the fly-through demo (`--runtime`).
 - `src/editor/`: the terrain editor. `ui/` holds the panels and menus, `tools/` the brushes, picking and undo history, and `map_file.rs` the `.rgterrain` format. The editor depends on the engine; the engine never depends on it.
-- `src/renderer/`, `pipeline.rs`, `gpu.rs`, `display.rs`, `capture.rs`, `scene.rs`, `camera.rs`, `grass/`, `settings.rs`: the engine, which both modes draw with.
+- `src/renderer/`, `pipeline.rs`, `gpu.rs`, `display.rs`, `capture.rs`, `scene.rs`, `camera.rs`, `grass/`: the engine, which both modes draw with.
 - `src/terrain/`: the world. The map, the trees on it, the generator that the water derives from, the camera floor, and the terrain on the GPU.
 
 To time the passes of the editor on a generated map, set `RG_MEASURE=1`, `RG_SIDE_KM` and `RG_STEP_M`, and run the release build. It prints the generation, file and upload times, the video memory, and the mean and 95th percentile of each pass for a wide view, a low view, a fly-through and a brush stroke. `RG_SCENARIOS` picks `all`, `still` or `stroke`, and `RG_POSE=low` with `RG_SCENARIOS=none` and `--capture` saves a picture of the generated map. `RG_MEASURE_MAX=1` maximises the window. The GPU is waited for after every frame, so the frame times are the CPU and the GPU added up.
@@ -26,9 +28,9 @@ Cliffs use triplanar limestone and shale with filtered detail normals. Sheltered
 
 Run `cargo run --release --locked -- --runtime` for the fly-through of the default map. To capture the same viewpoint and animation time, run `cargo run --release --locked -- --runtime --time 0 --capture target/default-map.ppm`.
 
-Press F5 and open **Clouds** to change sky resolution, ray samples, lighting samples, and cloud shadow samples while the scene runs. Set either lighting or cloud shadow samples to zero to skip that work.
+In the editor, open **Clouds** in the Settings panel to change sky resolution, ray samples, lighting samples, and cloud shadow samples while the scene runs. Set either lighting or cloud shadow samples to zero to skip that work.
 
-In the F5 **God rays** tab, adjust **Radial samples** to resolve finer shafts and **Edge refinement** to smooth them near silhouettes. Set radial samples to zero to turn off god rays. Reset restores 12 radial samples and 5 edge refinement steps.
+In the **God rays** group of the Settings panel, adjust **Radial samples** to resolve finer shafts and **Edge refinement** to smooth them near silhouettes. Set radial samples to zero to turn off god rays. Reset restores 12 radial samples and 5 edge refinement steps.
 
 - PBR Rendering
 - HDR Rendering

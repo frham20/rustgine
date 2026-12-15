@@ -8,18 +8,18 @@ mod editor;
 mod fps;
 mod gpu;
 mod grass;
+mod interface;
 mod pipeline;
 mod renderer;
 mod runtime;
 mod scene;
-mod settings;
 mod terrain;
 mod window;
 mod window_input;
 
 use cli::Options;
+use interface::Interface;
 use renderer::Renderer;
-use settings::SettingsPanel;
 use std::env;
 use window::OwnedWindow;
 use windows::{
@@ -42,25 +42,25 @@ unsafe fn run(options: &Options) -> AppResult<()> {
             EDITOR_CLIENT_SIZE
         },
     )?;
-    let mut panel = SettingsPanel::new();
+    let mut interface = Interface::new();
     let mut renderer = Renderer::new(
         window.handle,
         window.client_size()?,
         options.warp,
         options.sdr || options.capture.is_some(),
         options.scene,
-        &mut panel.context,
+        &mut interface.context,
     )?;
     if options.capture.is_none() {
         let _ = ShowWindow(window.handle, SW_SHOW);
     }
     if options.runtime {
-        runtime::run(options, &window, &mut panel, &mut renderer)
+        runtime::run(options, &window, &mut renderer)
     } else {
         editor::run(
             window.handle,
             &window.input,
-            &mut panel,
+            &mut interface,
             &mut renderer,
             options.capture.as_deref(),
         )

@@ -1,9 +1,6 @@
 //! The Tools and Properties panels.
 
-use super::{
-    view_panel::{MAX_CAMERA_SPEED_KMH, MIN_CAMERA_SPEED_KMH},
-    Shell,
-};
+use super::Shell;
 use crate::editor::{
     tools::{
         brush::BrushTool,
@@ -130,7 +127,7 @@ pub fn properties(ui: &Ui, key: &WindowKey, state: &EditorState, shell: &mut She
         .flags(WindowFlags::NO_COLLAPSE)
         .build(|| {
             let map = &state.map;
-            let column = value_column(ui, &["Water level", "Time of day"]);
+            let column = value_column(ui, &["Water level"]);
             ui.separator_with_text("Terrain");
             let side_km = map.side_m() / 1000.0;
             row(
@@ -154,34 +151,6 @@ pub fn properties(ui: &Ui, key: &WindowKey, state: &EditorState, shell: &mut She
                 }
                 None => row(ui, column, "File", "Not saved"),
             }
-
-            ui.spacing();
-            ui.separator_with_text("Camera");
-            label(ui, column, "Speed");
-            logarithmic(
-                ui,
-                "##speed",
-                MIN_CAMERA_SPEED_KMH,
-                MAX_CAMERA_SPEED_KMH,
-                "%.0f km/h",
-                &mut shell.camera.speed_kmh,
-            );
-
-            ui.spacing();
-            ui.separator_with_text("Sky");
-            label(ui, column, "Time of day");
-            let mut minutes = shell.animation.day_minutes() as i32;
-            let time = format!("{:02}:{:02}", minutes / 60, minutes % 60);
-            ui.set_next_item_width(-1.0);
-            if ui
-                .slider_config("##time", 0, 1439)
-                .flags(SliderFlags::NO_INPUT)
-                .display_format(format(time))
-                .build(&mut minutes)
-            {
-                shell.animation.set_day_minutes(f64::from(minutes));
-            }
-            ui.checkbox("Animate", shell.animation.time_of_day_running());
         });
     shell.panels.properties = open;
 }

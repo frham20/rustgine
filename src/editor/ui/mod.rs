@@ -3,11 +3,12 @@
 pub mod file_menu;
 pub mod generator_panel;
 pub mod panels;
+pub mod settings_panel;
 pub mod theme;
 pub mod view_panel;
 
 use super::{tools::sculpt, EditorState};
-use crate::{camera::Camera, scene::Animation};
+use crate::{camera::Camera, renderer::Renderer, scene::Animation};
 use dear_imgui_rs::{
     Condition, DockLayout, DockLayoutApply, DockSplit, Key, MouseCursor, StyleColor, StyleVar, Ui,
     WindowFlags, WindowKey,
@@ -21,6 +22,7 @@ pub struct Panels {
     pub tools: bool,
     pub properties: bool,
     pub generator: bool,
+    pub settings: bool,
     pub status: bool,
 }
 
@@ -31,6 +33,7 @@ impl Default for Panels {
             tools: true,
             properties: true,
             generator: true,
+            settings: true,
             status: true,
         }
     }
@@ -41,6 +44,7 @@ pub struct Shell {
     pub camera: Camera,
     pub animation: Animation,
     pub panels: Panels,
+    pub settings: settings_panel::SettingsState,
     pub view_input: ViewInput,
     /// Physical pixels per interface unit.
     pub scale: f32,
@@ -61,6 +65,8 @@ struct Windows {
     properties: WindowKey,
     /// The generation panel, a tab beside Properties.
     generator: WindowKey,
+    /// The rendering settings, another tab beside them.
+    settings: WindowKey,
 }
 
 impl Shell {
@@ -70,6 +76,7 @@ impl Shell {
             camera,
             animation,
             panels: Panels::default(),
+            settings: Default::default(),
             view_input: ViewInput::default(),
             scale: 1.0,
             look: None,
@@ -80,6 +87,7 @@ impl Shell {
                 tools: key("tools", "Tools"),
                 properties: key("properties", "Properties"),
                 generator: key("generator", "Generate"),
+                settings: key("settings", "Settings"),
             },
             reset_layout: false,
         }
@@ -91,7 +99,7 @@ impl Shell {
     }
 }
 
-pub fn draw(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
+pub fn draw(ui: &Ui, state: &mut EditorState, shell: &mut Shell, renderer: &mut Renderer) {
     menu_bar(ui, state, shell);
     dock_space(ui, state, shell);
     let keys = [
@@ -108,6 +116,10 @@ pub fn draw(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
         &mut shell.panels.generator,
         state,
     );
+    let settings = shell.windows.settings.clone();
+    let mut open = shell.panels.settings;
+    settings_panel::draw(ui, &settings, &mut open, shell, renderer);
+    shell.panels.settings = open;
     file_menu::draw(ui, state);
     // After the other panels, so that a click on the view ends their editing
     // first.
@@ -136,6 +148,7 @@ fn menu_bar(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
         ui.menu_item_toggle_no_shortcut("Tools", &mut panels.tools, true);
         ui.menu_item_toggle_no_shortcut("Properties", &mut panels.properties, true);
         ui.menu_item_toggle_no_shortcut("Generate", &mut panels.generator, true);
+        ui.menu_item_toggle_no_shortcut("Settings", &mut panels.settings, true);
         ui.menu_item_toggle_no_shortcut("Status bar", &mut panels.status, true);
         ui.separator();
         if ui.menu_item_with_shortcut("Frame the map", "Home") {
@@ -148,7 +161,8 @@ fn menu_bar(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
     }
 }
 
-/// Tools on the left, properties on the right, the view in the rest.
+/// Tools on the left, properties, generation and settings as tabs on the right,
+/// the view in the rest.
 fn default_layout(windows: &Windows) -> DockLayout {
     DockLayout::split(
         DockSplit::Left,
@@ -157,7 +171,7 @@ fn default_layout(windows: &Windows) -> DockLayout {
         DockLayout::split(
             DockSplit::Right,
             0.30,
-            DockLayout::tabs([&windows.properties, &windows.generator]),
+            DockLayout::tabs([&windows.properties, &windows.generator, &windows.settings]),
             DockLayout::tabs([&windows.view]),
         ),
     )

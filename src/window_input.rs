@@ -1,4 +1,4 @@
-use crate::settings::PanelInput;
+use crate::interface::InterfaceInput;
 use dear_imgui_rs::MouseCursor;
 use glam::Vec2;
 use std::{cell::Cell, mem::size_of};
@@ -19,12 +19,12 @@ use windows::{
     },
 };
 
-pub const IDLE_TITLE: PCWSTR = w!("Rustgine  |  Click for mouse look  |  F5 settings");
-const LOOK_TITLE: PCWSTR =
-    w!("Rustgine  |  WASD to fly  |  Shift to boost  |  Esc releases mouse  |  F5 settings");
+pub const IDLE_TITLE: PCWSTR = w!("Rustgine  |  Click for mouse look");
+const LOOK_TITLE: PCWSTR = w!("Rustgine  |  WASD to fly  |  Shift to boost  |  Esc releases mouse");
 
 pub struct WindowInput {
-    pub panel: PanelInput,
+    /// The editor's interface, which takes every message while it is open.
+    pub interface: InterfaceInput,
     interactive: bool,
     cursor: HCURSOR,
     captured: Cell<bool>,
@@ -43,7 +43,7 @@ pub struct WindowInput {
 impl WindowInput {
     pub fn new(interactive: bool, cursor: HCURSOR) -> Self {
         Self {
-            panel: PanelInput::default(),
+            interface: InterfaceInput::default(),
             interactive,
             cursor,
             captured: Cell::new(false),
@@ -84,7 +84,7 @@ impl WindowInput {
     }
 
     pub unsafe fn sample(&self, hwnd: HWND) -> (Vec2, Vec2, bool) {
-        if self.panel.is_open() {
+        if self.interface.is_open() {
             return (Vec2::ZERO, Vec2::ZERO, false);
         }
         let keys = self.keys.get();
@@ -233,11 +233,11 @@ impl WindowInput {
         true
     }
 
-    pub unsafe fn set_panel_open(&self, hwnd: HWND, open: bool) {
+    pub unsafe fn set_interface_open(&self, hwnd: HWND, open: bool) {
         self.keys.set([false; 4]);
         self.pressed.set([false; 4]);
         self.release_mouse(hwnd);
-        self.panel.set_open(hwnd, open);
+        self.interface.set_open(hwnd, open);
     }
 
     unsafe fn read_mouse(&self, lparam: LPARAM) {
@@ -275,7 +275,7 @@ impl WindowInput {
             self.close_requested.set(true);
             return Some(LRESULT(0));
         }
-        if self.panel.is_open() {
+        if self.interface.is_open() {
             match message {
                 WM_INPUT if self.captured.get() => self.read_mouse(lparam),
                 WM_SETCURSOR if self.captured.get() => {
@@ -294,7 +294,7 @@ impl WindowInput {
                 }
                 _ => {}
             }
-            return self.panel.handle_message(hwnd, message, wparam, lparam);
+            return self.interface.handle_message(hwnd, message, wparam, lparam);
         }
         if !self.interactive {
             return None;

@@ -7,9 +7,9 @@ use super::{
 use crate::{
     camera::Camera,
     fps::pace_frame,
+    interface::Interface,
     renderer::Renderer,
     scene::Animation,
-    settings::SettingsPanel,
     terrain::floor::Floor,
     window::{visible_size, DisplayCheck},
     window_input::WindowInput,
@@ -36,17 +36,17 @@ const START_MINUTES: f64 = 9.75 * 60.0;
 pub unsafe fn run(
     hwnd: HWND,
     window: &WindowInput,
-    panel: &mut SettingsPanel,
+    interface: &mut Interface,
     renderer: &mut Renderer,
     capture: Option<&Path>,
 ) -> AppResult<()> {
     // Docking has to be enabled before the first frame.
-    let flags = panel.context.io().config_flags() | ConfigFlags::DOCKING_ENABLE;
-    panel.context.io_mut().set_config_flags(flags);
-    theme::apply(&mut panel.context);
+    let flags = interface.context.io().config_flags() | ConfigFlags::DOCKING_ENABLE;
+    interface.context.io_mut().set_config_flags(flags);
+    theme::apply(&mut interface.context);
     SetWindowTextW(hwnd, w!("Rustgine  |  Terrain editor"))?;
     // In the editor the interface receives every input message.
-    window.set_panel_open(hwnd, true);
+    window.set_interface_open(hwnd, true);
     window.hold_close();
     let mut state = EditorState::new();
     renderer.load_map(&state.map)?;
@@ -99,12 +99,12 @@ pub unsafe fn run(
         }
         shell.scale = GetDpiForWindow(hwnd).max(96) as f32 / 96.0;
         shell.look = window.look_delta();
-        let interface = panel.interface_frame(
-            &window.panel,
+        let overlay = interface.frame(
+            &window.interface,
             [size[0] as f32, size[1] as f32, shell.scale],
             seconds,
             renderer,
-            |ui| ui::draw(ui, &mut state, &mut shell),
+            |ui, renderer| ui::draw(ui, &mut state, &mut shell, renderer),
         );
         // After the keys and the brush of this frame, so that the ground that
         // rises under the camera lifts it before it is drawn.
@@ -117,7 +117,7 @@ pub unsafe fn run(
         window.set_ui_cursor(shell.cursor);
         let capture_now = capture
             .filter(|_| frame >= MIN_CAPTURE_FRAME && (!refining || frame >= MAX_CAPTURE_FRAME));
-        refining = renderer.draw_editor(interface, view_panel::scene_view(&shell), capture_now)?;
+        refining = renderer.draw_editor(overlay, view_panel::scene_view(&shell), capture_now)?;
         // Outside the frame, because a file dialog runs its own message loop.
         file_menu::perform(hwnd, &mut state);
         let update_started = Instant::now();
@@ -156,7 +156,7 @@ pub unsafe fn run(
             return Ok(());
         }
         if capture.is_none() {
-            pace_frame(now, panel.max_fps());
+            pace_frame(now, shell.settings.max_fps());
         }
         frame += 1;
     }

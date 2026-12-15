@@ -3,10 +3,9 @@
 use crate::{
     camera::Camera,
     cli::Options,
-    fps::{pace_frame, FpsCounter},
-    renderer::{Hud, RenderMode, Renderer},
+    fps::{pace_frame, FpsCounter, DEFAULT_FPS_LIMIT},
+    renderer::{RenderMode, Renderer},
     scene::Animation,
-    settings::SettingsPanel,
     terrain::{self, floor::Floor},
     window::{visible_size, DisplayCheck, OwnedWindow},
     AppResult,
@@ -15,8 +14,7 @@ use std::time::Instant;
 use windows::Win32::UI::{
     HiDpi::GetDpiForWindow,
     Input::KeyboardAndMouse::{
-        VK_DELETE, VK_ESCAPE, VK_F1, VK_F3, VK_F4, VK_F5, VK_INSERT, VK_OEM_MINUS, VK_OEM_PLUS,
-        VK_SPACE,
+        VK_DELETE, VK_ESCAPE, VK_F1, VK_F3, VK_F4, VK_INSERT, VK_OEM_MINUS, VK_OEM_PLUS, VK_SPACE,
     },
     WindowsAndMessaging::*,
 };
@@ -24,7 +22,6 @@ use windows::Win32::UI::{
 pub unsafe fn run(
     options: &Options,
     window: &OwnedWindow,
-    panel: &mut SettingsPanel,
     renderer: &mut Renderer,
 ) -> AppResult<()> {
     let hwnd = window.handle;
@@ -47,30 +44,14 @@ pub unsafe fn run(
             }
             if msg.message == WM_KEYDOWN {
                 let key = msg.wParam.0 as u16;
-                let panel_open = window.input.panel.is_open();
                 let first_press = msg.lParam.0 & (1 << 30) == 0;
-                if key == VK_F5.0 {
-                    if first_press {
-                        window.input.set_panel_open(hwnd, !panel_open);
-                    }
-                    continue;
-                }
-                if panel_open && panel.context.io().want_text_input() {
-                    let _ = TranslateMessage(&msg);
-                    DispatchMessageW(&msg);
-                    continue;
-                }
                 if key == VK_ESCAPE.0 {
-                    if first_press {
-                        if panel_open {
-                            window.input.set_panel_open(hwnd, false);
-                        } else if !window.input.release_mouse(hwnd) {
-                            DestroyWindow(hwnd)?;
-                        }
+                    if first_press && !window.input.release_mouse(hwnd) {
+                        DestroyWindow(hwnd)?;
                     }
                     continue;
                 }
-                if key == VK_SPACE.0 && first_press && !panel_open {
+                if key == VK_SPACE.0 && first_press {
                     playing = !playing;
                 }
                 if key == VK_F1.0 {
@@ -133,31 +114,13 @@ pub unsafe fn run(
         } else {
             [0; 4]
         };
-        let settings = panel.frame(
-            &window.input.panel,
-            [size[0] as f32, size[1] as f32, dpi.max(96) as f32 / 96.0],
-            seconds as f32,
-            &mut animation,
-            &mut camera,
-            renderer,
-        );
-        renderer.draw(
-            &camera,
-            animation,
-            exposure,
-            mode,
-            capture,
-            Hud {
-                fps: fps_hud,
-                settings,
-            },
-        )?;
+        renderer.draw(&camera, animation, exposure, mode, capture, fps_hud)?;
         fps.frame_presented(Instant::now());
         if capture.is_some() {
             return Ok(());
         }
         if options.capture.is_none() {
-            pace_frame(now, panel.max_fps());
+            pace_frame(now, DEFAULT_FPS_LIMIT);
         }
         frame += 1u64;
     }
