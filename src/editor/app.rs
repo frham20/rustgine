@@ -118,6 +118,8 @@ pub unsafe fn run(
                 }
             }
         }
+        // The scenery follows an edit after a pause, and a capture waits for it.
+        refining |= renderer.settle_map()?;
         if capture_now.is_some() {
             if refining {
                 eprintln!("The terrain was still changing after {frame} frames.");

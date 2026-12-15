@@ -3,9 +3,9 @@
 
 use super::{
     heightfield::{fractal, noise},
-    map::{TerrainMap, DEFAULT_SIDE_M},
+    map::{DirtyRect, TerrainMap, DEFAULT_SIDE_M},
 };
-use glam::Vec2;
+use glam::{UVec2, Vec2};
 use rayon::prelude::*;
 
 pub const LAKE_LEVEL: f32 = 165.0;
@@ -124,8 +124,8 @@ pub struct Surroundings<'a> {
 }
 
 impl<'a> Surroundings<'a> {
-    pub fn new(map: &'a TerrainMap, water_level: f32) -> Self {
-        let preset = has_own_ranges(map);
+    /// `preset` is `has_own_ranges`, as recognised when the map was loaded.
+    pub fn new(map: &'a TerrainMap, water_level: f32, preset: bool) -> Self {
         let edge: Vec<f32> = (0..4 * map.cells)
             .map(|i| {
                 let (x, z) = Self::edge_sample(map, i);
@@ -289,22 +289,45 @@ pub fn outer_span(side_m: f32) -> f32 {
     side_m + 27_000.0
 }
 
-// Texel centers cover the basin and the outer ranges independently. Channels
-// record shelter, uphill scree sources and the density used to scatter trees.
-// Returns the texels per side of both maps, then their data.
-pub fn landform_maps(
-    map: &TerrainMap,
-    around: &Surroundings,
-    water_level: f32,
-) -> (usize, [Vec<u8>; 2]) {
-    let side_m = map.side_m();
-    let side = ((side_m / INNER_TEXEL_M) as u32)
-        .next_power_of_two()
-        .clamp(256, 1024) as i32;
-    let clearing = clearing(map);
-    let layers = [(side_m, true), (outer_span(side_m), false)].map(|(span, inner)| {
+/// The CPU side of the two landform maps, kept so that an edit only computes the
+/// texels that it can change. Texel centers cover the basin and the outer ranges
+/// independently. Channels record shelter, uphill scree sources and the density
+/// used to scatter trees.
+pub struct Landforms {
+    /// Texels per side of both maps.
+    pub side: u32,
+    /// Elevation at each texel center of the inner and outer maps.
+    heights: [Vec<f32>; 2],
+}
+
+/// Texels of one map and their data, row by row.
+pub struct LandformPatch {
+    /// 0 for the inner map, 1 for the outer one.
+    pub layer: usize,
+    pub texels: DirtyRect,
+    pub rgba: Vec<u8>,
+}
+
+// Where the texels of one map are, and how far their analysis reaches.
+struct Grid {
+    side: i32,
+    span: f32,
+    step: f32,
+    inner: bool,
+    // Sample offsets in texels that keep their reach in metres.
+    near: i32,
+    far: i32,
+}
+
+impl Grid {
+    fn new(map: &TerrainMap, side: u32, layer: usize) -> Self {
+        let inner = layer == 0;
+        let span = if inner {
+            map.side_m()
+        } else {
+            outer_span(map.side_m())
+        };
         let step = span / side as f32;
-        // Sample offsets in texels that keep their reach in metres.
         let (near_m, far_m) = if inner {
             (3.0 * INNER_TEXEL_M, 8.0 * INNER_TEXEL_M)
         } else {
@@ -312,24 +335,87 @@ pub fn landform_maps(
         };
         let near = ((near_m / step).round() as i32).max(1);
         let far = ((far_m / step).round() as i32).max(near + 1);
-        let world = |x, z| (Vec2::new(x as f32, z as f32) + 0.5) * step - span * 0.5;
-        let heights: Vec<f32> = (0..side * side)
-            .into_par_iter()
-            .map(|i| {
-                let p = world(i % side, i / side);
-                if p.abs().max_element() <= side_m * 0.5 {
-                    map.height_at(p)
-                } else {
-                    around.height(p)
+        Self {
+            side: side as i32,
+            span,
+            step,
+            inner,
+            near,
+            far,
+        }
+    }
+
+    fn world(&self, x: i32, z: i32) -> Vec2 {
+        (Vec2::new(x as f32, z as f32) + 0.5) * self.step - self.span * 0.5
+    }
+
+    fn all(&self) -> DirtyRect {
+        DirtyRect {
+            min: UVec2::ZERO,
+            max: UVec2::splat(self.side as u32),
+        }
+    }
+
+    // The texels whose elevation can depend on the samples of `rect`.
+    fn texels_under(&self, map: &TerrainMap, rect: DirtyRect) -> DirtyRect {
+        let lo = map.position(rect.min.x, rect.min.y) - map.step_m;
+        let hi = map.position(rect.max.x - 1, rect.max.y - 1) + map.step_m;
+        let texel = |p: Vec2| (p + self.span * 0.5) / self.step - 0.5;
+        let limit = Vec2::splat(self.side as f32);
+        DirtyRect {
+            min: texel(lo).floor().clamp(Vec2::ZERO, limit).as_uvec2(),
+            max: (texel(hi).ceil() + 1.0).clamp(Vec2::ZERO, limit).as_uvec2(),
+        }
+    }
+
+    // The texels whose analysis reads an elevation of `texels`.
+    fn analysis_of(&self, texels: DirtyRect) -> DirtyRect {
+        DirtyRect {
+            min: texels.min.saturating_sub(UVec2::splat(self.far as u32)),
+            max: (texels.max + self.far as u32).min(UVec2::splat(self.side as u32)),
+        }
+    }
+
+    fn sample(
+        &self,
+        heights: &mut [f32],
+        map: &TerrainMap,
+        around: &Surroundings,
+        texels: DirtyRect,
+    ) {
+        let side = self.side as usize;
+        let half = map.side_m() * 0.5;
+        heights[texels.min.y as usize * side..texels.max.y as usize * side]
+            .par_chunks_mut(side)
+            .enumerate()
+            .for_each(|(row, heights)| {
+                let z = texels.min.y as i32 + row as i32;
+                for x in texels.min.x..texels.max.x {
+                    let p = self.world(x as i32, z);
+                    heights[x as usize] = if p.abs().max_element() <= half {
+                        map.height_at(p)
+                    } else {
+                        around.height(p)
+                    };
                 }
-            })
-            .collect();
+            });
+    }
+
+    fn analyse(
+        &self,
+        heights: &[f32],
+        around: &Surroundings,
+        clearing: Option<Vec2>,
+        texels: DirtyRect,
+    ) -> Vec<u8> {
+        let (side, step, near, far) = (self.side, self.step, self.near, self.far);
         let height =
             |x: i32, z: i32| heights[(z.clamp(0, side - 1) * side + x.clamp(0, side - 1)) as usize];
-        (0..side * side)
+        let (min, size) = (texels.min.as_ivec2(), (texels.max - texels.min).as_ivec2());
+        (0..size.x * size.y)
             .into_par_iter()
             .flat_map_iter(|i| {
-                let (x, z) = (i % side, i / side);
+                let (x, z) = (min.x + i % size.x, min.y + i / size.x);
                 let center = height(x, z);
                 let mut hollow = 0.0;
                 let mut cliff = 0.0_f32;
@@ -355,17 +441,76 @@ pub fn landform_maps(
                 let shelter = smooth(-0.04, 0.20, hollow / 8.0);
                 let source = smooth(0.47, 1.02, cliff);
                 // The preset's outer ranges are drawn without forest.
-                let canopy = if inner || !around.preset {
+                let canopy = if self.inner || !around.preset {
                     let dx = height(x + 1, z) - height(x - 1, z);
                     let dz = height(x, z + 1) - height(x, z - 1);
                     let slope = dx.hypot(dz) / (2.0 * step);
-                    forest_density(world(x, z), center, slope, water_level, clearing)
+                    let water_level = around.water_level;
+                    forest_density(self.world(x, z), center, slope, water_level, clearing)
                 } else {
                     0.0
                 };
                 [shelter, source, canopy, 0.0].map(|v| (255.0 * v).round() as u8)
             })
             .collect()
-    });
-    (side as usize, layers)
+    }
+}
+
+impl Landforms {
+    /// Builds both maps and returns the data of each.
+    pub fn new(
+        map: &TerrainMap,
+        around: &Surroundings,
+        clearing: Option<Vec2>,
+    ) -> (Self, [Vec<u8>; 2]) {
+        let side = ((map.side_m() / INNER_TEXEL_M) as u32)
+            .next_power_of_two()
+            .clamp(256, 1024);
+        let mut heights = [(); 2].map(|_| vec![0.0; (side * side) as usize]);
+        let layers = [0, 1].map(|layer| {
+            let grid = Grid::new(map, side, layer);
+            grid.sample(&mut heights[layer], map, around, grid.all());
+            grid.analyse(&heights[layer], around, clearing, grid.all())
+        });
+        (Self { side, heights }, layers)
+    }
+
+    /// Returns the texels to replace after the samples of `rects` changed, which
+    /// gives the same data as building the maps again. `edge` says that samples
+    /// on the boundary changed, and with them the surroundings of the map.
+    pub fn update(
+        &mut self,
+        map: &TerrainMap,
+        around: &Surroundings,
+        clearing: Option<Vec2>,
+        rects: &[DirtyRect],
+        edge: bool,
+    ) -> Vec<LandformPatch> {
+        let mut patches = Vec::new();
+        for (layer, heights) in self.heights.iter_mut().enumerate() {
+            let grid = Grid::new(map, self.side, layer);
+            let changed: Vec<DirtyRect> = if edge && !grid.inner {
+                vec![grid.all()]
+            } else {
+                rects
+                    .iter()
+                    .map(|&rect| grid.texels_under(map, rect))
+                    .collect()
+            };
+            // Every elevation first: the analysis of one area reads its neighbours.
+            for &texels in &changed {
+                grid.sample(heights, map, around, texels);
+            }
+            patches.extend(changed.into_iter().map(|texels| {
+                let texels = grid.analysis_of(texels);
+                let rgba = grid.analyse(heights, around, clearing, texels);
+                LandformPatch {
+                    layer,
+                    texels,
+                    rgba,
+                }
+            }));
+        }
+        patches
+    }
 }

@@ -1,16 +1,16 @@
 use crate::{
-    gpu::{buffer_with_flags, transition, upload_to_gpu, upload_to_gpu_with_flags},
+    gpu::{buffer, buffer_with_flags, transition, upload, upload_to_gpu, upload_to_gpu_with_flags},
     pipeline::{AlpinePipelines, SurfacePass, INDEXED_INSTANCE_STRIDE},
     scene::{Frame, Vertex, SHADOW_CASCADES},
     terrain::{
         alpine::{self, Surroundings},
-        map::TerrainMap,
-        Projection, Terrain,
+        map::{DirtyRect, TerrainMap},
+        Changes, Projection, Terrain,
     },
 };
-use glam::{Vec2, Vec3};
+use glam::{UVec2, Vec2, Vec3};
 use rayon::prelude::*;
-use std::f32::consts::TAU;
+use std::{collections::BTreeSet, f32::consts::TAU};
 use windows::{
     core::Result,
     Win32::Graphics::{Direct3D12::*, Dxgi::Common::DXGI_FORMAT_R32_UINT},
@@ -109,16 +109,45 @@ fn ground_vertex(p: Vec2, spacing: f32, height: impl Fn(Vec2) -> f32) -> Vertex 
 
 // Water that reaches the edge of a map continues this far into its surroundings.
 const WATER_MARGIN: f32 = 2_000.0;
+// Spacing of the water mesh, which larger maps than the preset keep.
+const WATER_CELL: f32 = 5_000.0 / 192.0;
+// The mesh keeps ground this far above the water around its shores.
+const WATER_DRY_MARGIN: f32 = 25.0;
+
+// Whether water reaches the boundary of the map.
+fn water_spills(map: &TerrainMap, water_level: f32) -> bool {
+    (0..4 * map.cells).any(|i| {
+        let (x, z) = Surroundings::edge_sample(map, i);
+        map.height(x, z) < water_level
+    })
+}
+
+fn on_edge(map: &TerrainMap, rect: DirtyRect) -> bool {
+    rect.min.min_element() == 0 || rect.max.max_element() == map.samples()
+}
+
+// Whether `changes` can move any part of the water mesh. It only depends on the
+// ground near its cells, and on the edge of the map if the water goes past it.
+fn water_changed(map: &TerrainMap, water_level: f32, spills: bool, changes: &Changes) -> bool {
+    let near = water_level + WATER_DRY_MARGIN;
+    // Samples within two cells of the mesh of a changed one.
+    let reach = (2.0 * WATER_CELL / map.step_m).ceil() as u32 + 1;
+    changes.iter().any(|change| {
+        let rect = change.rect;
+        let min = rect.min.saturating_sub(UVec2::splat(reach));
+        let max = (rect.max + reach).min(UVec2::splat(map.samples()));
+        change.low <= near
+            || (spills && on_edge(map, rect))
+            || (min.y..max.y).any(|z| (min.x..max.x).any(|x| map.height(x, z) <= near))
+    })
+}
 
 // The water mesh stores signed bed depth in the first auxiliary vertex channel.
 fn lake_mesh(map: &TerrainMap, around: &Surroundings, water_level: f32) -> Mesh {
     let side = map.side_m();
-    let spills = (0..4 * map.cells).any(|i| {
-        let (x, z) = Surroundings::edge_sample(map, i);
-        map.height(x, z) < water_level
-    });
+    let spills = water_spills(map, water_level);
     let span = side + if spills { 2.0 * WATER_MARGIN } else { 0.0 };
-    let cells = ((span / (5_000.0 / 192.0)).round() as u32).max(192);
+    let cells = ((span / WATER_CELL).round() as u32).max(192);
     let step = span / cells as f32;
     let position = |x: u32, z: u32| Vec2::new(x as f32, z as f32) * step - span * 0.5;
     let inside = |p: Vec2| p.abs().max_element() <= side * 0.5;
@@ -161,7 +190,7 @@ fn lake_mesh(map: &TerrainMap, around: &Surroundings, water_level: f32) -> Mesh 
             // Allow dry margin for the active terrain LOD to define the shoreline.
             if [a, b, i - 1, i]
                 .iter()
-                .any(|&j| lake.vertices[j as usize].normal[0] > -25.0)
+                .any(|&j| lake.vertices[j as usize].normal[0] > -WATER_DRY_MARGIN)
                 || wet_inside(x - 1, z - 1)
             {
                 lake.quad(a, i - 1, i, b);
@@ -363,64 +392,113 @@ fn hash(mut h: u32) -> u32 {
     h ^ (h >> 16)
 }
 
-// Trees and stands on square tiles of about 125 m.
-fn scatter(map: &TerrainMap, water_level: f32) -> (Vec<[f32; 4]>, Vec<Stand>) {
-    const CELLS: u32 = 16;
+// Trees and stands on square tiles of about 125 m, each sown on a grid.
+const TILE_CELLS: u32 = 16;
+
+// Tiles per side of the forest and their size.
+fn forest_grid(map: &TerrainMap) -> (u32, f32) {
     let side = map.side_m();
     // More tiles could give the anchoring pass too many trees for one dispatch.
     let tiles = ((side / 125.0).round() as u32).clamp(1, 127);
-    let tile_size = side / tiles as f32;
-    let spacing = tile_size / CELLS as f32;
-    let clearing = alpine::clearing(map);
-    let scattered: Vec<_> = (0..tiles * tiles)
-        .into_par_iter()
-        .map(|tile| {
-            let (tx, tz) = (tile % tiles, tile / tiles);
-            let origin = Vec2::new(tx as f32, tz as f32) * tile_size - side * 0.5;
-            let (mut lo, mut hi) = (f32::MAX, f32::MIN);
-            let mut trees = Vec::new();
-            for z in 0..CELLS {
-                for x in 0..CELLS {
-                    let seed = hash((tz * CELLS + z) * (tiles * CELLS) + tx * CELLS + x);
-                    let rand = |salt| (hash(seed ^ salt) >> 8) as f32 / 16_777_216.0;
-                    let p = origin
-                        + (Vec2::new(x as f32, z as f32) + Vec2::new(rand(3), rand(5))) * spacing;
-                    let y = map.height_at(p);
-                    let dx = map.height_at(p + Vec2::X * 4.0) - y;
-                    let dz = map.height_at(p + Vec2::Y * 4.0) - y;
-                    let slope = dx.hypot(dz) * 0.25;
-                    let density = alpine::forest_density(p, y, slope, water_level, clearing);
-                    if rand(7) >= density {
-                        continue;
-                    }
-                    let h = (11.0 + 15.0 * rand(11)) * (0.58 + 0.42 * density);
-                    trees.push([p.x, y - 0.8, p.y, h]);
-                    lo = lo.min(y - 1.0);
-                    hi = hi.max(y + h);
-                }
-            }
-            (trees, origin + tile_size * 0.5, lo, hi)
-        })
-        .collect();
+    (tiles, side / tiles as f32)
+}
+
+/// The trees of one tile and the elevations that they span.
+struct Tile {
+    trees: Vec<[f32; 4]>,
+    lo: f32,
+    hi: f32,
+}
+
+fn scatter_tile(map: &TerrainMap, water_level: f32, clearing: Option<Vec2>, tile: u32) -> Tile {
+    let (tiles, tile_size) = forest_grid(map);
+    let spacing = tile_size / TILE_CELLS as f32;
+    let (tx, tz) = (tile % tiles, tile / tiles);
+    let origin = Vec2::new(tx as f32, tz as f32) * tile_size - map.side_m() * 0.5;
+    let (mut lo, mut hi) = (f32::MAX, f32::MIN);
     let mut trees = Vec::new();
+    for z in 0..TILE_CELLS {
+        for x in 0..TILE_CELLS {
+            let seed = hash((tz * TILE_CELLS + z) * (tiles * TILE_CELLS) + tx * TILE_CELLS + x);
+            let rand = |salt| (hash(seed ^ salt) >> 8) as f32 / 16_777_216.0;
+            let p =
+                origin + (Vec2::new(x as f32, z as f32) + Vec2::new(rand(3), rand(5))) * spacing;
+            let y = map.height_at(p);
+            let dx = map.height_at(p + Vec2::X * 4.0) - y;
+            let dz = map.height_at(p + Vec2::Y * 4.0) - y;
+            let slope = dx.hypot(dz) * 0.25;
+            let density = alpine::forest_density(p, y, slope, water_level, clearing);
+            if rand(7) >= density {
+                continue;
+            }
+            let h = (11.0 + 15.0 * rand(11)) * (0.58 + 0.42 * density);
+            trees.push([p.x, y - 0.8, p.y, h]);
+            lo = lo.min(y - 1.0);
+            hi = hi.max(y + h);
+        }
+    }
+    Tile { trees, lo, hi }
+}
+
+// One stand for each tile with trees, which follow each other in the instance
+// buffer.
+fn stands_of(map: &TerrainMap, forest: &[Tile]) -> Vec<Stand> {
+    let (tiles, tile_size) = forest_grid(map);
+    let mut first = 0;
     let mut stands = Vec::new();
-    for (tile_trees, mid, lo, hi) in scattered {
-        if tile_trees.is_empty() {
+    for (i, tile) in (0..).zip(forest) {
+        if tile.trees.is_empty() {
             continue;
         }
+        let at = Vec2::new((i % tiles) as f32, (i / tiles) as f32);
+        let mid = at * tile_size - map.side_m() * 0.5 + tile_size * 0.5;
+        let count = tile.trees.len() as u32;
         stands.push(Stand {
-            first: trees.len() as u32,
-            count: tile_trees.len() as u32,
-            center: [mid.x, (lo + hi) * 0.5, mid.y],
+            first,
+            count,
+            center: [mid.x, (tile.lo + tile.hi) * 0.5, mid.y],
             extent: [
                 tile_size * 0.5 + 9.0,
-                (hi - lo) * 0.5 + 28.0, // Allow for grounding on coarser terrain triangles.
+                (tile.hi - tile.lo) * 0.5 + 28.0, // Allow for grounding on coarser terrain triangles.
                 tile_size * 0.5 + 9.0,
             ],
         });
-        trees.extend(tile_trees);
+        first += count;
     }
-    (trees, stands)
+    stands
+}
+
+// The stand list and the draw streams that culling fills from it. A map may
+// have no forest, and a buffer cannot be empty.
+unsafe fn stand_buffers(
+    device: &ID3D12Device,
+    list: &ID3D12GraphicsCommandList,
+    staging: &mut Vec<ID3D12Resource>,
+    mut stands: Vec<Stand>,
+) -> Result<(ID3D12Resource, ID3D12Resource)> {
+    if stands.is_empty() {
+        stands.push(Stand {
+            center: [0.0; 3],
+            first: 0,
+            extent: [0.0; 3],
+            count: 0,
+        });
+    }
+    let commands = buffer_with_flags(
+        device,
+        (FOREST_VIEW_COUNT * LODS_PER_VIEW) as u64 * stream_size(stands.len() as u32),
+        D3D12_HEAP_TYPE_DEFAULT,
+        D3D12_RESOURCE_STATE_COMMON,
+        D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
+    )?;
+    let stands = upload_to_gpu(
+        device,
+        list,
+        &stands,
+        D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
+        staging,
+    )?;
+    Ok((stands, commands))
 }
 
 #[derive(PartialEq)]
@@ -446,12 +524,30 @@ fn stream_size(stands: u32) -> u64 {
 /// The parts of the scenery that follow the map.
 struct Scenery {
     lake: Option<GpuMesh>,
+    /// The water goes on past the edge of the map.
+    lake_spills: bool,
     ranges: GpuMesh,
+    /// Every tile of the map, whose trees the instance buffer holds in order.
+    forest: Vec<Tile>,
     instances: ID3D12Resource,
     tree_count: u32,
     stands: ID3D12Resource,
     stand_count: u32,
     commands: ID3D12Resource,
+}
+
+unsafe fn upload_lake(
+    device: &ID3D12Device,
+    list: &ID3D12GraphicsCommandList,
+    staging: &mut Vec<ID3D12Resource>,
+    map: &TerrainMap,
+    around: &Surroundings,
+    water_level: f32,
+) -> Result<Option<GpuMesh>> {
+    let lake = lake_mesh(map, around, water_level);
+    (!lake.indices.is_empty())
+        .then(|| GpuMesh::upload(lake, device, list, staging))
+        .transpose()
 }
 
 impl Scenery {
@@ -464,18 +560,22 @@ impl Scenery {
     ) -> Result<Self> {
         let map = terrain.map();
         let water_level = terrain.constants().water_level;
-        let (mut trees, mut stands) = scatter(map, water_level);
+        let clearing = terrain.clearing();
+        let (tiles, _) = forest_grid(map);
+        let forest: Vec<Tile> = (0..tiles * tiles)
+            .into_par_iter()
+            .map(|tile| scatter_tile(map, water_level, clearing, tile))
+            .collect();
+        let mut trees: Vec<[f32; 4]> = forest
+            .iter()
+            .flat_map(|tile| &tile.trees)
+            .copied()
+            .collect();
         let tree_count = trees.len() as u32;
+        let stands = stands_of(map, &forest);
         let stand_count = stands.len() as u32;
-        // A map may have no forest, and a buffer cannot be empty.
         if trees.is_empty() {
             trees.push([0.0; 4]);
-            stands.push(Stand {
-                center: [0.0; 3],
-                first: 0,
-                extent: [0.0; 3],
-                count: 0,
-            });
         }
         let instances = upload_to_gpu_with_flags(
             device,
@@ -485,33 +585,149 @@ impl Scenery {
             D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
             staging,
         )?;
-        let commands = buffer_with_flags(
-            device,
-            (FOREST_VIEW_COUNT * LODS_PER_VIEW) as u64 * stream_size(stands.len() as u32),
-            D3D12_HEAP_TYPE_DEFAULT,
-            D3D12_RESOURCE_STATE_COMMON,
-            D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
-        )?;
-        let stands = upload_to_gpu(
-            device,
-            list,
-            &stands,
-            D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
-            staging,
-        )?;
-        let lake = lake_mesh(map, around, water_level);
-        let lake = (!lake.indices.is_empty())
-            .then(|| GpuMesh::upload(lake, device, list, staging))
-            .transpose()?;
+        let (stands, commands) = stand_buffers(device, list, staging, stands)?;
         Ok(Self {
-            lake,
+            lake: upload_lake(device, list, staging, map, around, water_level)?,
+            lake_spills: water_spills(map, water_level),
             ranges: GpuMesh::upload(outer_ranges(map, around), device, list, staging)?,
+            forest,
             instances,
             tree_count,
             stands,
             stand_count,
             commands,
         })
+    }
+
+    /// Follows an edit of the areas of `changes`. Replaced buffers move to
+    /// `staging`, since frames in flight may still read them.
+    unsafe fn update(
+        &mut self,
+        device: &ID3D12Device,
+        list: &ID3D12GraphicsCommandList,
+        staging: &mut Vec<ID3D12Resource>,
+        terrain: &Terrain,
+        around: &Surroundings,
+        changes: &Changes,
+    ) -> Result<()> {
+        let map = terrain.map();
+        let water_level = terrain.constants().water_level;
+        self.update_forest(device, list, staging, terrain, changes)?;
+        if water_changed(map, water_level, self.lake_spills, changes) {
+            let lake = upload_lake(device, list, staging, map, around, water_level)?;
+            if let Some(old) = std::mem::replace(&mut self.lake, lake) {
+                staging.extend([old.vertices, old.indices]);
+            }
+            self.lake_spills = water_spills(map, water_level);
+        }
+        // The surroundings only depend on the boundary of the map.
+        if changes.iter().any(|change| on_edge(map, change.rect)) {
+            let ranges = GpuMesh::upload(outer_ranges(map, around), device, list, staging)?;
+            let old = std::mem::replace(&mut self.ranges, ranges);
+            staging.extend([old.vertices, old.indices]);
+        }
+        Ok(())
+    }
+
+    // Scatters the tiles under `changes` again. The trees of the others are
+    // copied from the old instance buffer on the GPU.
+    unsafe fn update_forest(
+        &mut self,
+        device: &ID3D12Device,
+        list: &ID3D12GraphicsCommandList,
+        staging: &mut Vec<ID3D12Resource>,
+        terrain: &Terrain,
+        changes: &Changes,
+    ) -> Result<()> {
+        let map = terrain.map();
+        let (tiles, tile_size) = forest_grid(map);
+        let half = map.side_m() * 0.5;
+        let tile_of = |v: f32| (((v + half) / tile_size).max(0.0) as u32).min(tiles - 1);
+        let mut touched = BTreeSet::new();
+        for change in changes.iter() {
+            // A tree also reads the ground 4 m further along each axis.
+            let lo = map.position(change.rect.min.x, change.rect.min.y) - map.step_m - 4.0;
+            let hi = map.position(change.rect.max.x - 1, change.rect.max.y - 1) + map.step_m;
+            for z in tile_of(lo.y)..=tile_of(hi.y) {
+                touched.extend((tile_of(lo.x)..=tile_of(hi.x)).map(|x| z * tiles + x));
+            }
+        }
+        let water_level = terrain.constants().water_level;
+        let clearing = terrain.clearing();
+        let touched: Vec<u32> = touched.into_iter().collect();
+        let scattered: Vec<(usize, Tile)> = touched
+            .into_par_iter()
+            .map(|i| (i as usize, scatter_tile(map, water_level, clearing, i)))
+            .filter(|(i, tile)| tile.trees != self.forest[*i].trees)
+            .collect();
+        if scattered.is_empty() {
+            return Ok(());
+        }
+
+        let old_counts: Vec<u64> = self
+            .forest
+            .iter()
+            .map(|tile| tile.trees.len() as u64)
+            .collect();
+        let mut fresh = Vec::new();
+        let mut changed = vec![false; self.forest.len()];
+        for (i, tile) in scattered {
+            fresh.extend_from_slice(&tile.trees);
+            changed[i] = true;
+            self.forest[i] = tile;
+        }
+        let tree_count: usize = self.forest.iter().map(|tile| tile.trees.len()).sum();
+        let instances = buffer_with_flags(
+            device,
+            tree_count.max(1) as u64 * 16,
+            D3D12_HEAP_TYPE_DEFAULT,
+            D3D12_RESOURCE_STATE_COMMON,
+            D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
+        )?;
+        let source = buffer(
+            device,
+            fresh.len().max(1) as u64 * 16,
+            D3D12_HEAP_TYPE_UPLOAD,
+            D3D12_RESOURCE_STATE_GENERIC_READ,
+        )?;
+        upload(&source, &fresh)?;
+        // Ranges of the new buffer, in trees: whether they are fresh, where they
+        // come from, where they go and their length. Neighbours are joined.
+        let mut copies: Vec<(bool, u64, u64, u64)> = Vec::new();
+        let (mut old, mut new, mut staged) = (0, 0, 0);
+        for ((tile, &old_count), &changed) in self.forest.iter().zip(&old_counts).zip(&changed) {
+            let count = tile.trees.len() as u64;
+            let from = if changed { staged } else { old };
+            match copies.last_mut() {
+                Some(last) if last.0 == changed && last.1 + last.3 == from => last.3 += count,
+                _ if count > 0 => copies.push((changed, from, new, count)),
+                _ => {}
+            }
+            old += old_count;
+            new += count;
+            if changed {
+                staged += count;
+            }
+        }
+        for (fresh, from, to, count) in copies {
+            let from_buffer = if fresh { &source } else { &self.instances };
+            list.CopyBufferRegion(&instances, to * 16, from_buffer, from * 16, count * 16);
+        }
+        transition(
+            list,
+            &instances,
+            D3D12_RESOURCE_STATE_COPY_DEST,
+            D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
+        );
+        staging.push(source);
+        staging.push(std::mem::replace(&mut self.instances, instances));
+        let stands = stands_of(map, &self.forest);
+        self.tree_count = tree_count as u32;
+        self.stand_count = stands.len() as u32;
+        let (stands, commands) = stand_buffers(device, list, staging, stands)?;
+        staging.push(std::mem::replace(&mut self.stands, stands));
+        staging.push(std::mem::replace(&mut self.commands, commands));
+        Ok(())
     }
 }
 
@@ -557,6 +773,23 @@ impl AlpineScene {
         around: &Surroundings,
     ) -> Result<()> {
         self.scenery = Scenery::new(device, list, staging, terrain, around)?;
+        self.last_view = None;
+        Ok(())
+    }
+
+    /// Follows an edit of the areas of `changes` of the terrain on screen. The
+    /// trees settle on the ground with the next refinement of the terrain.
+    pub(super) unsafe fn update(
+        &mut self,
+        device: &ID3D12Device,
+        list: &ID3D12GraphicsCommandList,
+        staging: &mut Vec<ID3D12Resource>,
+        terrain: &Terrain,
+        around: &Surroundings,
+        changes: &Changes,
+    ) -> Result<()> {
+        self.scenery
+            .update(device, list, staging, terrain, around, changes)?;
         self.last_view = None;
         Ok(())
     }

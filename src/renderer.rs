@@ -8,7 +8,7 @@ mod scene;
 mod terrain_textures;
 
 pub use self::editor_view::{view_texture, SceneView};
-use self::{editor_view::ViewTarget, imgui::Overlay, scene::RenderScene};
+use self::{editor_view::ViewTarget, imgui::Overlay, map_sync::MapSync, scene::RenderScene};
 use crate::{
     camera::Camera,
     capture::{GpuMark, Readback, SceneTimer},
@@ -351,6 +351,7 @@ pub struct Renderer {
     sun_shaft_quality: SunShaftQuality,
     shadow_size: u32,
     alpine_shadows_valid: bool,
+    map_sync: MapSync,
     overlay: Overlay,
     _terrain_textures: ID3D12Resource,
     _detail_slopes: ID3D12Resource,
@@ -387,6 +388,7 @@ impl Renderer {
         }
         let factory: IDXGIFactory4 = CreateDXGIFactory2(DXGI_CREATE_FACTORY_FLAGS(0))?;
         let device = choose_device(&factory, warp)?;
+        let map_sync = MapSync::new(&device)?;
         let grass_path = options.grass_path.resolve(supports_mesh_shaders(&device))?;
         let queue: ID3D12CommandQueue =
             device.CreateCommandQueue(&D3D12_COMMAND_QUEUE_DESC::default())?;
@@ -536,6 +538,7 @@ impl Renderer {
             sun_shaft_quality: SunShaftQuality::default(),
             shadow_size: DEFAULT_SHADOW_SIZE,
             alpine_shadows_valid: false,
+            map_sync,
             overlay,
             _terrain_textures: terrain_textures,
             _detail_slopes: detail_slopes,
