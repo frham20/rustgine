@@ -512,6 +512,8 @@ struct ForestView {
 const CAMERA_VIEW: usize = 0;
 const REFLECTION_VIEW: usize = 1;
 const FIRST_SHADOW_VIEW: usize = 2;
+/// Beyond this many trees, the farthest shadow cascade leaves them out.
+const MAX_FAR_SHADOW_TREES: u32 = 400_000;
 const FOREST_VIEW_COUNT: usize = FIRST_SHADOW_VIEW + SHADOW_CASCADES;
 const LODS_PER_VIEW: usize = 2;
 const COMMAND_COUNT_BYTES: u64 = size_of::<u32>() as u64;
@@ -905,6 +907,11 @@ impl AlpineScene {
         list.SetGraphicsRoot32BitConstant(1, Projection::Shadow as u32, 0);
         list.SetPipelineState(&self.pipes.range_shadow);
         self.scenery.ranges.draw(list);
+        // On a very large map the trees of the farthest cascade cost about half
+        // of the frame and change almost nothing on screen.
+        if cascade + 1 == SHADOW_CASCADES && self.scenery.tree_count > MAX_FAR_SHADOW_TREES {
+            return;
+        }
         list.SetPipelineState(&self.pipes.pine_shadow);
         self.draw_trees(list, FIRST_SHADOW_VIEW + cascade, Projection::Shadow);
     }
