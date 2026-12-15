@@ -20,8 +20,11 @@ use std::{
     path::{Path, PathBuf},
 };
 use windows::{
-    core::{PCWSTR, PWSTR},
-    Win32::{Foundation::HWND, UI::Controls::Dialogs::*},
+    core::{w, PCWSTR, PWSTR},
+    Win32::{
+        Foundation::HWND,
+        UI::{Controls::Dialogs::*, WindowsAndMessaging::*},
+    },
 };
 
 /// A new flat map lies dry, a little above its water level.
@@ -180,6 +183,13 @@ pub fn perform(hwnd: HWND, state: &mut EditorState) {
     let Some(request) = state.files.request.take() else {
         return;
     };
+    let replaces = matches!(
+        request,
+        Request::Flat { .. } | Request::AlpineLake | Request::Open
+    );
+    if replaces && !may_discard(hwnd, state) {
+        return;
+    }
     let result = match request {
         Request::Flat { side_m, step_m } => {
             let map = TerrainMap::from_fn(side_m, step_m, FLAT_WATER_M, |_| FLAT_HEIGHT_M);
@@ -207,6 +217,42 @@ fn replace(state: &mut EditorState, map: TerrainMap, path: Option<PathBuf>) {
     state.history = History::default();
     state.path = path;
     state.mark_replaced();
+    state.unsaved = false;
+}
+
+/// Whether the current map may be thrown away. If it has unsaved changes, this
+/// asks first and saves on request. Call it between frames.
+pub fn may_discard(hwnd: HWND, state: &mut EditorState) -> bool {
+    if !state.unsaved {
+        return true;
+    }
+    // A message box of a minimised window stays hidden.
+    let answer = unsafe {
+        if IsIconic(hwnd).as_bool() {
+            let _ = ShowWindow(hwnd, SW_RESTORE);
+        }
+        MessageBoxW(
+            hwnd,
+            w!("The map has unsaved changes. Save them first?"),
+            w!("Rustgine"),
+            MB_YESNOCANCEL | MB_ICONWARNING,
+        )
+    };
+    match answer {
+        IDYES => {
+            let result = match state.path.clone() {
+                Some(path) => save(state, path),
+                None => save_as(hwnd, state),
+            };
+            if let Err(message) = result {
+                state.files.error = Some(message);
+            }
+            // Still set if the save failed or was cancelled.
+            !state.unsaved
+        }
+        IDNO => true,
+        _ => false,
+    }
 }
 
 fn open(hwnd: HWND, state: &mut EditorState) -> Result<(), String> {
@@ -230,6 +276,7 @@ fn save(state: &mut EditorState, path: PathBuf) -> Result<(), String> {
     file::save(&state.map, &path)
         .map_err(|error| format!("Could not save {}\n\n{error}", path.display()))?;
     state.path = Some(path);
+    state.unsaved = false;
     Ok(())
 }
 

@@ -44,6 +44,7 @@ pub unsafe fn run(
     SetWindowTextW(hwnd, w!("Rustgine  |  Terrain editor"))?;
     // In the editor the interface receives every input message.
     window.set_panel_open(hwnd, true);
+    window.hold_close();
     let mut state = EditorState::new();
     renderer.load_map(&state.map)?;
     let mut animation = Animation::new(0.0);
@@ -65,6 +66,9 @@ pub unsafe fn run(
             }
             let _ = TranslateMessage(&msg);
             DispatchMessageW(&msg);
+        }
+        if window.take_close_request() && file_menu::may_discard(hwnd, &mut state) {
+            return Ok(());
         }
         let mut rect = RECT::default();
         GetClientRect(hwnd, &mut rect)?;

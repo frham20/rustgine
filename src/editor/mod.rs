@@ -61,6 +61,8 @@ pub struct EditorState {
     pub view: Option<ViewState>,
     /// Taken by the frame loop after each frame.
     pub change: MapChange,
+    /// The map has changed since it was last loaded or saved.
+    pub unsaved: bool,
     /// The state of the File menu.
     files: file_menu::FileMenu,
     /// The state of the generation panel.
@@ -77,6 +79,7 @@ impl EditorState {
             path: None,
             view: None,
             change: MapChange::None,
+            unsaved: false,
             files: Default::default(),
             generation: Default::default(),
         }
@@ -84,6 +87,7 @@ impl EditorState {
 
     /// Asks for `rect` to be refreshed on screen.
     pub fn mark_region(&mut self, rect: DirtyRect) {
+        self.unsaved |= !rect.is_empty();
         self.change = match self.change {
             _ if rect.is_empty() => self.change,
             MapChange::None => MapChange::Region(rect),
@@ -94,6 +98,7 @@ impl EditorState {
 
     /// Asks for the whole map to be shown again, for example after New or Open.
     pub fn mark_replaced(&mut self) {
+        self.unsaved = true;
         self.change = MapChange::Replaced;
     }
 }

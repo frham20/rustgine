@@ -35,6 +35,9 @@ pub struct WindowInput {
     cursor_center: Cell<POINT>,
     /// The cursor that the editor's interface asks for, if not the arrow.
     ui_cursor: Cell<Option<HCURSOR>>,
+    /// Set by the editor, which asks before it lets the window close.
+    holds_close: Cell<bool>,
+    close_requested: Cell<bool>,
 }
 
 impl WindowInput {
@@ -50,7 +53,19 @@ impl WindowInput {
             relative_mouse: Cell::new(false),
             cursor_center: Cell::new(POINT::default()),
             ui_cursor: Cell::new(None),
+            holds_close: Cell::new(false),
+            close_requested: Cell::new(false),
         }
+    }
+
+    /// From now on a request to close the window is only recorded.
+    pub fn hold_close(&self) {
+        self.holds_close.set(true);
+    }
+
+    /// Whether the window was asked to close since the last call.
+    pub fn take_close_request(&self) -> bool {
+        self.close_requested.replace(false)
     }
 
     pub unsafe fn register_mouse(&self, hwnd: HWND) -> Result<()> {
@@ -256,6 +271,10 @@ impl WindowInput {
         wparam: WPARAM,
         lparam: LPARAM,
     ) -> Option<LRESULT> {
+        if message == WM_CLOSE && self.holds_close.get() {
+            self.close_requested.set(true);
+            return Some(LRESULT(0));
+        }
         if self.panel.is_open() {
             match message {
                 WM_INPUT if self.captured.get() => self.read_mouse(lparam),
