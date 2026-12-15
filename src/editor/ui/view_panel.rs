@@ -2,8 +2,8 @@
 //! in Unreal Editor. The right button flies the camera; the left one belongs to
 //! the tools.
 
-use super::Shell;
-use crate::editor::{EditorState, ViewState};
+use super::{panels, Shell};
+use crate::editor::{tools::tree_tool, EditorState, ViewState};
 use crate::{
     camera::view_ray,
     renderer::{view_texture, SceneView},
@@ -19,6 +19,7 @@ pub const MIN_CAMERA_SPEED_KMH: f32 = 10.0;
 pub const MAX_CAMERA_SPEED_KMH: f32 = 5_000.0;
 // One notch of the wheel while flying.
 const WHEEL_SPEED_STEP: f32 = 1.2;
+const WHEEL_BRUSH_STEP: f32 = 1.1;
 
 /// What the view keeps from one frame to the next.
 #[derive(Default)]
@@ -90,6 +91,9 @@ fn contents(ui: &Ui, key: &WindowKey, state: &mut EditorState, shell: &mut Shell
     if shell.view_input.flying {
         fly(ui, shell);
     }
+    if hovered && !shell.view_input.flying {
+        resize_brush(ui, state);
+    }
     let input = &mut shell.view_input;
     input.flying &= ui.is_mouse_down(MouseButton::Right);
     input.stroke &= ui.is_mouse_down(MouseButton::Left);
@@ -121,6 +125,27 @@ fn contents(ui: &Ui, key: &WindowKey, state: &mut EditorState, shell: &mut Shell
         ray,
         pressed: input.stroke,
     });
+}
+
+/// The wheel over the view sizes the brush of the active tool.
+fn resize_brush(ui: &Ui, state: &mut EditorState) {
+    let wheel = ui.io().mouse_wheel();
+    if wheel == 0.0 {
+        return;
+    }
+    let factor = WHEEL_BRUSH_STEP.powf(wheel);
+    let (radius, range) = if state.trees.is_active() {
+        (
+            &mut state.trees.settings.radius_m,
+            tree_tool::MIN_RADIUS_M..=tree_tool::MAX_RADIUS_M,
+        )
+    } else {
+        (
+            &mut state.brush.radius_m,
+            panels::MIN_RADIUS_M..=panels::MAX_RADIUS_M,
+        )
+    };
+    *radius = (*radius * factor).clamp(*range.start(), *range.end());
 }
 
 /// Moves the camera with the mouse and the keys of this frame.

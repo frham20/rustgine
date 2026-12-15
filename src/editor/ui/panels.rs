@@ -33,8 +33,8 @@ const TOOLS: [(BrushTool, &str, &str); 5] = [
     (BrushTool::Noise, "Noise", "Roughen the ground."),
 ];
 
-const MIN_RADIUS_M: f32 = 5.0;
-const MAX_RADIUS_M: f32 = 2_000.0;
+pub(in crate::editor) const MIN_RADIUS_M: f32 = 5.0;
+pub(in crate::editor) const MAX_RADIUS_M: f32 = 2_000.0;
 const MIN_STRENGTH: f32 = 0.1;
 const MAX_STRENGTH: f32 = 200.0;
 

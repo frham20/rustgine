@@ -227,7 +227,7 @@ fn status_bar(ui: &Ui, state: &EditorState, shell: &Shell) {
         )
     } else {
         format!(
-            "Hold the right button to fly   |   {:.0} FPS",
+            "Wheel brush size   Hold the right button to fly   |   {:.0} FPS",
             ui.io().framerate()
         )
     };

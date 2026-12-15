@@ -15,8 +15,8 @@ use dear_imgui_rs::{SliderFlags, Ui};
 use glam::Vec2;
 use std::{collections::HashMap, f32::consts::TAU};
 
-const MIN_RADIUS_M: f32 = 5.0;
-const MAX_RADIUS_M: f32 = 500.0;
+pub(in crate::editor) const MIN_RADIUS_M: f32 = 5.0;
+pub(in crate::editor) const MAX_RADIUS_M: f32 = 500.0;
 const MIN_DENSITY: f32 = 0.2;
 const MAX_DENSITY: f32 = 8.0;
 const MIN_SPACING_M: f32 = 1.0;
