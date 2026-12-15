@@ -2,6 +2,7 @@ cbuffer Overlay : register(b0) {
     float2 scale;
     float2 offset;
     float hdr;
+    uint userTexture;
 };
 
 Texture2D<float4> atlas : register(t0);
@@ -28,7 +29,10 @@ Pixel imgui_vs(Vertex vertex) {
 }
 
 float4 imgui_ps(Pixel input) : SV_Target {
-    float4 color = input.color * atlas.Sample(atlasSampler, input.uv);
+    float4 texel = atlas.Sample(atlasSampler, input.uv);
+    // Images that the application renders are already encoded for the swap chain.
+    if (userTexture != 0) return float4(texel.rgb, input.color.a);
+    float4 color = input.color * texel;
     float3 rgb = color.rgb;
     if (hdr > 0.5) {
         // Convert Dear ImGui's sRGB style colors to scRGB at 160 nits paper white.

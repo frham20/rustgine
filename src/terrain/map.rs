@@ -2,7 +2,6 @@
 //! the file format write it; the renderer and the derived maps read it. Nothing
 //! here touches Direct3D.
 // Parts of this contract have no caller until the tools are written.
-#![allow(dead_code)]
 
 use glam::{UVec2, Vec2};
 use rayon::prelude::*;

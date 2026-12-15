@@ -1,33 +1,240 @@
-//! Undo and redo. Chantier C fills in the bodies, keeping the old and new values
-//! of the tiles that an edit touched.
-// Nothing calls these yet.
-#![allow(dead_code)]
+//! Undo and redo. An edit keeps the old and new heights of the tiles that it
+//! changed; a replaced map is kept whole.
 
 use super::map::{DirtyRect, TerrainMap};
+use glam::UVec2;
+use std::{
+    collections::{BTreeMap, VecDeque},
+    mem::size_of_val,
+};
+
+/// Samples per tile side.
+const TILE: u32 = 64;
+/// The oldest steps are forgotten beyond this. The latest one is always kept.
+const MEMORY_LIMIT: usize = 512 * 1024 * 1024;
+
+struct Tile {
+    rect: DirtyRect,
+    before: Vec<f32>,
+    after: Vec<f32>,
+}
+
+enum Step {
+    Edit {
+        cells: u32,
+        step_m: f32,
+        tiles: Vec<Tile>,
+    },
+    /// The map on the other side of this step, swapped with the current one.
+    Map(Box<TerrainMap>),
+}
+
+impl Step {
+    fn bytes(&self) -> usize {
+        match self {
+            Self::Edit { tiles, .. } => tiles
+                .iter()
+                .map(|tile| size_of_val(&tile.before[..]) + size_of_val(&tile.after[..]))
+                .sum(),
+            Self::Map(map) => [Some(&map.heights), map.flow.as_ref(), map.sediment.as_ref()]
+                .into_iter()
+                .flatten()
+                .map(|layer| size_of_val(&layer[..]))
+                .sum(),
+        }
+    }
+
+    /// Writes the old or the new side of the step into `map`. Returns `None` when
+    /// `map` does not have the grid that the step was made on.
+    fn apply(&mut self, map: &mut TerrainMap, old: bool) -> Option<DirtyRect> {
+        match self {
+            Self::Edit {
+                cells,
+                step_m,
+                tiles,
+            } => {
+                if (*cells, *step_m) != (map.cells, map.step_m) {
+                    return None;
+                }
+                let mut changed = DirtyRect::EMPTY;
+                for tile in tiles {
+                    let values = if old { &tile.before } else { &tile.after };
+                    write(map, tile.rect, values);
+                    changed = changed.union(tile.rect);
+                }
+                Some(changed)
+            }
+            Self::Map(other) => {
+                std::mem::swap(map, other);
+                Some(DirtyRect::all(map))
+            }
+        }
+    }
+}
+
+/// The samples of `rect`, row by row.
+fn read(map: &TerrainMap, rect: DirtyRect) -> Vec<f32> {
+    let width = (rect.max.x - rect.min.x) as usize;
+    let mut values = Vec::with_capacity(width * (rect.max.y - rect.min.y) as usize);
+    for z in rect.min.y..rect.max.y {
+        let start = map.index(rect.min.x, z);
+        values.extend_from_slice(&map.heights[start..start + width]);
+    }
+    values
+}
+
+fn write(map: &mut TerrainMap, rect: DirtyRect, values: &[f32]) {
+    let width = (rect.max.x - rect.min.x) as usize;
+    for (z, row) in (rect.min.y..).zip(values.chunks_exact(width)) {
+        let start = map.index(rect.min.x, z);
+        map.heights[start..start + width].copy_from_slice(row);
+    }
+}
+
+/// The edit in progress: the grid it started on and the tiles it has touched, by
+/// row and column, with their old heights.
+struct Pending {
+    cells: u32,
+    step_m: f32,
+    tiles: BTreeMap<(u32, u32), (DirtyRect, Vec<f32>)>,
+}
 
 #[derive(Default)]
-pub struct History {}
+pub struct History {
+    pending: Option<Pending>,
+    undo: VecDeque<Step>,
+    redo: Vec<Step>,
+}
 
 impl History {
     /// Saves the samples of `rect` before they change. Call it before every write
     /// of the current edit.
-    pub fn touch(&mut self, _map: &TerrainMap, _rect: DirtyRect) {}
+    pub fn touch(&mut self, map: &TerrainMap, rect: DirtyRect) {
+        let max = rect.max.min(UVec2::splat(map.samples()));
+        if rect.is_empty() || rect.min.cmpge(max).any() {
+            return;
+        }
+        // Tiles saved on another grid no longer mean anything.
+        if self
+            .pending
+            .as_ref()
+            .is_some_and(|pending| (pending.cells, pending.step_m) != (map.cells, map.step_m))
+        {
+            self.pending = None;
+        }
+        let pending = self.pending.get_or_insert_with(|| Pending {
+            cells: map.cells,
+            step_m: map.step_m,
+            tiles: BTreeMap::new(),
+        });
+        for z in rect.min.y / TILE..=(max.y - 1) / TILE {
+            for x in rect.min.x / TILE..=(max.x - 1) / TILE {
+                pending.tiles.entry((z, x)).or_insert_with(|| {
+                    let min = UVec2::new(x, z) * TILE;
+                    let tile = DirtyRect {
+                        min,
+                        max: (min + TILE).min(UVec2::splat(map.samples())),
+                    };
+                    (tile, read(map, tile))
+                });
+            }
+        }
+    }
 
     /// Ends the current edit, which becomes one undo step.
-    pub fn commit(&mut self, _map: &TerrainMap) {}
+    pub fn commit(&mut self, map: &TerrainMap) {
+        let Some(pending) = self.pending.take() else {
+            return;
+        };
+        if (pending.cells, pending.step_m) != (map.cells, map.step_m) {
+            return;
+        }
+        let tiles: Vec<Tile> = pending
+            .tiles
+            .into_values()
+            .filter_map(|(rect, before)| {
+                let after = read(map, rect);
+                (before != after).then_some(Tile {
+                    rect,
+                    before,
+                    after,
+                })
+            })
+            .collect();
+        if !tiles.is_empty() {
+            self.push(Step::Edit {
+                cells: pending.cells,
+                step_m: pending.step_m,
+                tiles,
+            });
+        }
+    }
 
     /// Replaces the whole map as one undo step, for a generated or preset map.
+    // Waits for the generation panel and the File menu.
+    #[allow(dead_code)]
     pub fn replace(&mut self, map: &mut TerrainMap, new: TerrainMap) -> DirtyRect {
-        *map = new;
+        self.commit(map);
+        let old = std::mem::replace(map, new);
+        self.push(Step::Map(Box::new(old)));
         DirtyRect::all(map)
     }
 
+    /// Whether an edit has started and is not committed yet.
+    pub fn is_editing(&self) -> bool {
+        self.pending.is_some()
+    }
+
+    pub fn can_undo(&self) -> bool {
+        !self.undo.is_empty()
+    }
+
+    pub fn can_redo(&self) -> bool {
+        !self.redo.is_empty()
+    }
+
     /// Reverts the last step and returns the samples to refresh.
-    pub fn undo(&mut self, _map: &mut TerrainMap) -> DirtyRect {
+    pub fn undo(&mut self, map: &mut TerrainMap) -> DirtyRect {
+        self.commit(map);
+        let Some(mut step) = self.undo.pop_back() else {
+            return DirtyRect::EMPTY;
+        };
+        match step.apply(map, true) {
+            Some(changed) => {
+                self.redo.push(step);
+                changed
+            }
+            None => self.forget(),
+        }
+    }
+
+    pub fn redo(&mut self, map: &mut TerrainMap) -> DirtyRect {
+        self.commit(map);
+        let Some(mut step) = self.redo.pop() else {
+            return DirtyRect::EMPTY;
+        };
+        match step.apply(map, false) {
+            Some(changed) => {
+                self.undo.push_back(step);
+                changed
+            }
+            None => self.forget(),
+        }
+    }
+
+    /// Drops every step, after the map was replaced without `replace`.
+    fn forget(&mut self) -> DirtyRect {
+        self.undo.clear();
+        self.redo.clear();
         DirtyRect::EMPTY
     }
 
-    pub fn redo(&mut self, _map: &mut TerrainMap) -> DirtyRect {
-        DirtyRect::EMPTY
+    fn push(&mut self, step: Step) {
+        self.redo.clear();
+        self.undo.push_back(step);
+        let mut bytes: usize = self.undo.iter().map(Step::bytes).sum();
+        while bytes > MEMORY_LIMIT && self.undo.len() > 1 {
+            bytes -= self.undo.pop_front().map_or(0, |oldest| oldest.bytes());
+        }
     }
 }

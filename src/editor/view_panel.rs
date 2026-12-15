@@ -1,0 +1,162 @@
+//! The 3D view: the image of the scene, and the camera controls, which work as
+//! in Unreal Editor. The right button flies the camera; the left one belongs to
+//! the tools.
+
+use super::{ui::Shell, EditorState, ViewState};
+use crate::{
+    camera::view_ray,
+    renderer::{view_texture, SceneView},
+    scene::Frame,
+};
+use dear_imgui_rs::{
+    InvisibleButtonMouseButtons, InvisibleButtonOptions, Key, MouseButton, StyleVar, Ui,
+    WindowFlags, WindowHoveredFlags, WindowKey,
+};
+use glam::{Mat4, Vec2};
+
+pub const MIN_CAMERA_SPEED_KMH: f32 = 10.0;
+pub const MAX_CAMERA_SPEED_KMH: f32 = 5_000.0;
+// One notch of the wheel while flying.
+const WHEEL_SPEED_STEP: f32 = 1.2;
+
+/// What the view keeps from one frame to the next.
+#[derive(Default)]
+pub struct ViewInput {
+    /// The right button went down over the view and is still held.
+    pub flying: bool,
+    /// The same for the left button.
+    stroke: bool,
+}
+
+pub fn draw(ui: &Ui, key: &WindowKey, state: &mut EditorState, shell: &mut Shell) {
+    state.view = None;
+    shell.scene_size = None;
+    let mut open = shell.panels.view;
+    if open {
+        let _padding = ui.push_style_var(StyleVar::WindowPadding([0.0, 0.0]));
+        ui.window(key)
+            .opened(&mut open)
+            .flags(
+                WindowFlags::NO_SCROLLBAR
+                    | WindowFlags::NO_SCROLL_WITH_MOUSE
+                    | WindowFlags::NO_COLLAPSE
+                    | WindowFlags::NO_NAV_INPUTS,
+            )
+            .build(|| contents(ui, key, state, shell));
+        shell.panels.view = open;
+    }
+    if shell.scene_size.is_none() {
+        shell.view_input = ViewInput::default();
+    }
+}
+
+fn contents(ui: &Ui, key: &WindowKey, state: &mut EditorState, shell: &mut Shell) {
+    // The image covers whole pixels, so that the scene is shown one to one.
+    let scale = shell.scale;
+    let corner = Vec2::from(ui.cursor_screen_pos());
+    let available = Vec2::from(ui.content_region_avail());
+    let min = (corner * scale).ceil();
+    let pixels = ((corner + available) * scale).floor() - min;
+    if pixels.x < 1.0 || pixels.y < 1.0 {
+        return;
+    }
+    let (position, size) = (min / scale, pixels / scale);
+    let scene_size = [pixels.x as u32, pixels.y as u32];
+    shell.scene_size = Some(scene_size);
+    ui.with_window_draw_list(|list| {
+        list.add_image(
+            view_texture(),
+            position.to_array(),
+            (position + size).to_array(),
+            [0.0, 0.0],
+            [1.0, 1.0],
+            [1.0, 1.0, 1.0, 1.0],
+        );
+    });
+    ui.set_cursor_screen_pos(position.to_array());
+    // Taking every button also ends text editing in another panel.
+    let options = InvisibleButtonOptions::new().mouse_buttons(InvisibleButtonMouseButtons::all());
+    ui.invisible_button_options("##scene", size.to_array(), options);
+    let hovered = ui.is_item_hovered();
+    let mouse = Vec2::from(ui.mouse_pos());
+    let over = ui
+        .is_window_hovered_with_flags(WindowHoveredFlags::ALLOW_WHEN_BLOCKED_BY_ACTIVE_ITEM)
+        && mouse.cmpge(position).all()
+        && mouse.cmplt(position + size).all();
+
+    // Only once the button is down: the click frame still holds the mouse
+    // movement that led to it.
+    if shell.view_input.flying {
+        fly(ui, shell);
+    }
+    let input = &mut shell.view_input;
+    input.flying &= ui.is_mouse_down(MouseButton::Right);
+    input.stroke &= ui.is_mouse_down(MouseButton::Left);
+    if !input.flying && !input.stroke {
+        if over && ui.is_mouse_clicked(MouseButton::Right) {
+            input.flying = true;
+            // Keys go to the camera, not to a field that was being edited.
+            ui.set_window_focus(Some(&format!(
+                "{}###{}",
+                key.default_title(),
+                key.stable_id()
+            )));
+        } else if hovered && ui.is_mouse_clicked(MouseButton::Left) {
+            input.stroke = true;
+        }
+    }
+
+    // The same matrix as the one the renderer draws this frame with.
+    let frame = Frame::new(scene_size, &shell.camera, shell.animation, 0.0, false, 80.0);
+    let view_projection = Mat4::from_cols_array(&frame.view_projection);
+    let ray = (hovered && !input.flying).then(|| {
+        let ndc = (mouse - position) / size * Vec2::new(2.0, -2.0) + Vec2::new(-1.0, 1.0);
+        (shell.camera.eye, view_ray(view_projection, ndc))
+    });
+    state.view = Some(ViewState {
+        view_projection,
+        position: position.to_array(),
+        size: size.to_array(),
+        ray,
+        pressed: input.stroke,
+    });
+}
+
+/// Moves the camera with the mouse and the keys of this frame.
+fn fly(ui: &Ui, shell: &mut Shell) {
+    let io = ui.io();
+    let seconds = io.delta_time().min(0.1);
+    // Physical pixels: from the held cursor, or else from the interface.
+    let look = shell
+        .look
+        .unwrap_or_else(|| Vec2::from(io.mouse_delta()) * shell.scale);
+    let wheel = io.mouse_wheel();
+    let boost = io.key_shift();
+    // Ctrl combinations are shortcuts, not movement.
+    let ctrl = io.key_ctrl();
+    let axis = |positive, negative| {
+        if ctrl {
+            0.0
+        } else {
+            f32::from(u8::from(ui.is_key_down(positive)))
+                - f32::from(u8::from(ui.is_key_down(negative)))
+        }
+    };
+    let camera = &mut shell.camera;
+    if wheel != 0.0 {
+        camera.speed_kmh = (camera.speed_kmh * WHEEL_SPEED_STEP.powf(wheel))
+            .clamp(MIN_CAMERA_SPEED_KMH, MAX_CAMERA_SPEED_KMH);
+    }
+    let movement = Vec2::new(axis(Key::D, Key::A), axis(Key::W, Key::S));
+    camera.update(movement, look, seconds, boost);
+    camera.rise(axis(Key::E, Key::Q), seconds, boost);
+}
+
+/// The renderer's description of the view that this frame's interface shows.
+pub fn scene_view(shell: &Shell) -> Option<SceneView<'_>> {
+    shell.scene_size.map(|size| SceneView {
+        size,
+        camera: &shell.camera,
+        animation: shell.animation,
+    })
+}

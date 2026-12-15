@@ -164,7 +164,6 @@ impl Frame {
         exposure_ev: f32,
         hdr: bool,
         peak_nits: f32,
-        terrain: TerrainConstants,
     ) -> Self {
         let aspect = width as f32 / height as f32;
         // Reverse camera depth so D32_FLOAT keeps enough precision for world-space
@@ -184,33 +183,44 @@ impl Frame {
             sun: sun.extend(5.0).to_array(),
             grass: [animation.wind_time as f32, 1.0, 1.0, 1.0],
             output: [exposure_ev.exp2(), hdr as u8 as f32, 160.0, peak_nits],
+            // The zeros of the terrain's fields are filled by `set_terrain`.
             terrain_params: [
-                terrain.step_m,
+                0.0,
                 height as f32,
                 0.5 * height as f32 * projection.y_axis.y,
                 width as f32,
             ],
-            terrain_grid: terrain.grid,
+            terrain_grid: [0; 4],
             fps_hud: [0; 4],
             depth_projection: [
                 projection.z_axis.z,
                 projection.w_axis.z,
                 animation.cloud_wind as f32,
-                terrain.water_level,
+                0.0,
             ],
             terrain_frustum: frustum_planes(view_projection).map(|plane| plane.to_array()),
             shadow_ranges: [0.0; SHADOW_CASCADES],
             cloud_quality: CloudQuality::default(),
             sun_shaft_quality: SunShaftQuality::default(),
             _sun_shaft_padding: [0; 2],
-            map_extent: terrain.landforms,
-            map_clearing: [
-                terrain.clearing[0],
-                terrain.clearing[1],
-                terrain.ranges_follow_map as u8 as f32,
-                0.0,
-            ],
+            map_extent: [0.0; 4],
+            map_clearing: [0.0; 4],
         }
+    }
+
+    /// Describes the terrain on screen. A frame that is rendered needs it; one
+    /// that only gives the view's matrices does not.
+    pub fn set_terrain(&mut self, terrain: TerrainConstants) {
+        self.terrain_params[0] = terrain.step_m;
+        self.terrain_grid = terrain.grid;
+        self.depth_projection[3] = terrain.water_level;
+        self.map_extent = terrain.landforms;
+        self.map_clearing = [
+            terrain.clearing[0],
+            terrain.clearing[1],
+            terrain.ranges_follow_map as u8 as f32,
+            0.0,
+        ];
     }
 
     pub fn pixels_at_one_meter(&self) -> f32 {

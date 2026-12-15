@@ -7,7 +7,8 @@ mod sampled_texture;
 mod scene;
 mod terrain_textures;
 
-use self::{imgui::Overlay, scene::RenderScene};
+pub use self::editor_view::{view_texture, SceneView};
+use self::{editor_view::ViewTarget, imgui::Overlay, scene::RenderScene};
 use crate::{
     camera::Camera,
     capture::{GpuMark, Readback, SceneTimer},
@@ -45,6 +46,7 @@ const GBUFFER_RTV: usize = COLOR_RTV + 1;
 const CLOUD_RTV: usize = GBUFFER_RTV + GBUFFER_FORMATS.len();
 const MIRROR_RTV: usize = CLOUD_RTV + 1;
 const CLOUD_SHADOW_RTV: usize = MIRROR_RTV + 1;
+const VIEW_RTV: usize = CLOUD_SHADOW_RTV + 1;
 const CLOUD_SHADOW_SIZE: u32 = 256;
 const DEPTH_DSV: usize = 0;
 const SHADOW_DSV: usize = 1;
@@ -106,6 +108,8 @@ pub struct Hud<'a> {
 }
 
 struct Targets {
+    /// Size of the scene, which in the editor is smaller than the window.
+    size: [u32; 2],
     reflection: ID3D12Resource,
     _reflection_depth: ID3D12Resource,
     clouds: ID3D12Resource,
@@ -238,6 +242,7 @@ impl Targets {
         )?;
         create_depth_views(device, &depth, dsv.cpu(DEPTH_DSV), srv.cpu(DEPTH_SRV));
         Ok(Self {
+            size: [width, height],
             reflection,
             _reflection_depth: reflection_depth,
             clouds,
@@ -352,6 +357,8 @@ pub struct Renderer {
     _cloud_noise: ID3D12Resource,
     pipes: Pipelines,
     scene: RenderScene,
+    /// The image of the scene that the editor shows in a panel.
+    view: Option<ViewTarget>,
     width: u32,
     height: u32,
     output: Output,
@@ -405,11 +412,7 @@ impl Renderer {
             .CreateSwapChainForHwnd(&queue, hwnd, &desc, None, None)?
             .cast()?;
         factory.MakeWindowAssociation(hwnd, DXGI_MWA_NO_ALT_ENTER)?;
-        let rtv = Descriptors::new(
-            &device,
-            D3D12_DESCRIPTOR_HEAP_TYPE_RTV,
-            CLOUD_SHADOW_RTV as u32 + 1,
-        )?;
+        let rtv = Descriptors::new(&device, D3D12_DESCRIPTOR_HEAP_TYPE_RTV, VIEW_RTV as u32 + 1)?;
         let dsv = Descriptors::new(
             &device,
             D3D12_DESCRIPTOR_HEAP_TYPE_DSV,
@@ -539,6 +542,7 @@ impl Renderer {
             _cloud_noise: noise,
             pipes,
             scene,
+            view: None,
             width: 0,
             height: 0,
             force_sdr,
@@ -601,15 +605,7 @@ impl Renderer {
             output = Output::SDR;
             configure_swap(output)?;
         }
-        self.targets = Some(Targets::new(
-            &self.device,
-            &self.swap,
-            &self.rtv,
-            &self.dsv,
-            &self.srv,
-            [width, height],
-            self.cloud_quality.resolution_divisor,
-        )?);
+        self.create_targets([width, height])?;
         if self.width == 0 || self.output != output {
             println!(
                 "Presentation: {} ({} nits)",
@@ -619,6 +615,22 @@ impl Renderer {
         }
         (self.width, self.height, self.output, self.requested_output) =
             (width, height, output, requested);
+        Ok(())
+    }
+
+    /// Creates the targets for a swap chain of the `window` size. The GPU must
+    /// be idle.
+    unsafe fn create_targets(&mut self, window: [u32; 2]) -> Result<()> {
+        self.targets.take();
+        self.targets = Some(Targets::new(
+            &self.device,
+            &self.swap,
+            &self.rtv,
+            &self.dsv,
+            &self.srv,
+            self.view.as_ref().map_or(window, |view| view.size),
+            self.cloud_quality.resolution_divisor,
+        )?);
         Ok(())
     }
 
@@ -672,7 +684,8 @@ impl Renderer {
         );
         list.OMSetRenderTargets(1, Some(&self.rtv.cpu(CLOUD_RTV)), false, None);
         let divisor = self.cloud_quality.resolution_divisor;
-        self.viewport(self.width.div_ceil(divisor), self.height.div_ceil(divisor));
+        let [width, height] = targets.size;
+        self.viewport(width.div_ceil(divisor), height.div_ceil(divisor));
         list.SetGraphicsRootDescriptorTable(TERRAIN_TEXTURES_ROOT, self.srv.gpu(CLOUD_NOISE_SRV));
         list.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
         list.SetPipelineState(&self.pipes.clouds);
@@ -683,7 +696,7 @@ impl Renderer {
             D3D12_RESOURCE_STATE_RENDER_TARGET,
             SAMPLE_STATE,
         );
-        self.viewport(self.width, self.height);
+        self.viewport(width, height);
     }
 
     unsafe fn cloud_shadow_pass(&self, alpine: &alpine::AlpineScene) {
@@ -716,7 +729,8 @@ impl Renderer {
             SAMPLE_STATE,
             D3D12_RESOURCE_STATE_RENDER_TARGET,
         );
-        self.viewport(self.width.div_ceil(4), self.height.div_ceil(4));
+        let [width, height] = targets.size;
+        self.viewport(width.div_ceil(4), height.div_ceil(4));
         let color = self.rtv.cpu(MIRROR_RTV);
         let depth = self.dsv.cpu(MIRROR_DSV);
         list.OMSetRenderTargets(1, Some(&color), false, None);
@@ -785,7 +799,7 @@ impl Renderer {
             SAMPLE_STATE,
             D3D12_RESOURCE_STATE_RENDER_TARGET,
         );
-        self.viewport(self.width, self.height);
+        self.viewport(targets.size[0], targets.size[1]);
         let color = self.rtv.cpu(COLOR_RTV);
         let depth = self.dsv.cpu(DEPTH_DSV);
         list.ClearDepthStencilView(depth, D3D12_CLEAR_FLAG_DEPTH, CAMERA_DEPTH_CLEAR, 0, &[]);
@@ -876,11 +890,12 @@ impl Renderer {
         if quality.resolution_divisor != self.cloud_quality.resolution_divisor {
             // The descriptors and old target may still be in use by the GPU.
             self.idle()?;
-            self.targets.as_mut().unwrap().clouds = create_cloud_target(
+            let targets = self.targets.as_mut().unwrap();
+            targets.clouds = create_cloud_target(
                 &self.device,
                 &self.rtv,
                 &self.srv,
-                [self.width, self.height],
+                targets.size,
                 quality.resolution_divisor,
             )?;
         }
@@ -929,96 +944,20 @@ impl Renderer {
         let slot = &mut self.slots[i];
         self.timeline.wait(slot.fence_value)?;
         slot.overlay_staging.clear();
-        let mut frame = Frame::new(
-            [self.width, self.height],
+        let timer = capture.map(|_| SceneTimer::new(&self.device)).transpose()?;
+        slot.allocator.Reset()?;
+        self.list.Reset(&slot.allocator, None)?;
+        self.record_scene(
+            i,
             camera,
             animation,
             exposure,
-            self.output.hdr,
-            self.output.peak_nits,
-            self.scene.terrain.constants(),
-        );
-        frame.fps_hud = hud.fps;
-        frame.cloud_quality = self.cloud_quality;
-        frame.sun_shaft_quality = self.sun_shaft_quality;
-        frame.configure_alpine(camera, self.shadow_size);
-        if let Some(grass) = &self.scene.grass {
-            frame.grass[1..].copy_from_slice(&grass.settings.color_scale());
-        }
-        upload(&slot.constants, slice::from_ref(&frame))?;
-        let timer = capture.map(|_| SceneTimer::new(&self.device)).transpose()?;
-        slot.allocator.Reset()?;
-        let list = &self.list;
-        list.Reset(&slot.allocator, None)?;
-        if let Some(timer) = &timer {
-            timer.mark(list, GpuMark::Start);
-        }
-        let terrain_changed = self.scene.terrain.prepare(
-            list,
-            slot.constants.GetGPUVirtualAddress(),
-            frame.terrain_lod_view(),
-            &mut slot.lod_feedback,
+            mode,
+            hud.fps,
+            timer.as_ref(),
         )?;
-        let alpine = &mut self.scene.alpine;
-        let forest_draws_changed =
-            alpine.prepare_forest_draws(list, slot.constants.GetGPUVirtualAddress(), &frame);
-        // Tree selection and terrain LOD both affect shadow casters.
-        if forest_draws_changed || terrain_changed {
-            self.alpine_shadows_valid = false;
-        }
-        if terrain_changed {
-            alpine.anchor_trees(
-                list,
-                slot.constants.GetGPUVirtualAddress(),
-                &self.scene.terrain,
-            );
-        }
-        if let Some(timer) = &timer {
-            timer.mark(list, GpuMark::TerrainReady);
-        }
-        if let Some(grass) = &mut self.scene.grass {
-            grass.prepare(
-                &self.device,
-                list,
-                i,
-                slot.constants.GetGPUVirtualAddress(),
-                &self.scene.terrain,
-            )?;
-        }
-        if let Some(timer) = &timer {
-            timer.mark(list, GpuMark::GrassReady);
-        }
-        list.SetGraphicsRootSignature(&self.pipes.root);
-        list.SetDescriptorHeaps(&[Some(self.srv.heap.clone())]);
-        list.SetGraphicsRootConstantBufferView(0, slot.constants.GetGPUVirtualAddress());
-        list.SetGraphicsRoot32BitConstant(CASCADE_ROOT, 0, 0);
-        list.SetGraphicsRootDescriptorTable(
-            crate::pipeline::DETAIL_SLOPES_ROOT,
-            self.srv.gpu(DETAIL_SLOPES_SRV),
-        );
-        list.SetGraphicsRootDescriptorTable(LANDFORMS_ROOT, self.srv.gpu(LANDFORMS_SRV));
-        list.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        let list = &self.list;
         let targets = self.targets.as_ref().unwrap();
-        if mode != RenderMode::WireframeOnly && frame.sun[1] > 0.0 {
-            if !self.alpine_shadows_valid {
-                self.shadow_pass();
-                self.alpine_shadows_valid = true;
-            }
-            if self.cloud_quality.shadow_steps > 0 && frame.sun[1] > 0.025 {
-                self.cloud_shadow_pass(&self.scene.alpine);
-            }
-        }
-        list.SetGraphicsRootDescriptorTable(CLOUD_SHADOW_ROOT, self.srv.gpu(CLOUD_SHADOW_SRV));
-        if let Some(timer) = &timer {
-            timer.mark(list, GpuMark::ShadowsReady);
-        }
-        if mode != RenderMode::WireframeOnly {
-            self.reflection_pass(targets, &self.scene.alpine);
-        }
-        if let Some(timer) = &timer {
-            timer.mark(list, GpuMark::ReflectionReady);
-        }
-        self.scene_pass(targets, i, mode, timer.as_ref());
         let back = &targets.back[i];
         transition(
             list,
@@ -1026,14 +965,7 @@ impl Renderer {
             D3D12_RESOURCE_STATE_PRESENT,
             D3D12_RESOURCE_STATE_RENDER_TARGET,
         );
-        list.OMSetRenderTargets(1, Some(&self.rtv.cpu(i)), false, None);
-        list.SetPipelineState(if self.output.hdr {
-            &self.pipes.hdr
-        } else {
-            &self.pipes.sdr
-        });
-        list.SetGraphicsRootDescriptorTable(2, self.srv.gpu(COLOR_SRV));
-        list.DrawInstanced(3, 1, 0, 0);
+        self.record_output(self.rtv.cpu(i));
         if let Some(timer) = &timer {
             timer.finish(list);
         }
@@ -1146,6 +1078,125 @@ impl Renderer {
         }
         self.check_debug()?;
         Ok(())
+    }
+
+    /// Records the scene into the scene targets, for `record_output` to tone
+    /// map, on the open command list of frame slot `i`. Returns whether the
+    /// terrain mesh is still changing.
+    #[allow(clippy::too_many_arguments)]
+    unsafe fn record_scene(
+        &mut self,
+        i: usize,
+        camera: &Camera,
+        animation: Animation,
+        exposure: f32,
+        mode: RenderMode,
+        fps: [u32; 4],
+        timer: Option<&SceneTimer>,
+    ) -> AppResult<bool> {
+        let slot = &mut self.slots[i];
+        let mut frame = Frame::new(
+            self.targets.as_ref().unwrap().size,
+            camera,
+            animation,
+            exposure,
+            self.output.hdr,
+            self.output.peak_nits,
+        );
+        frame.set_terrain(self.scene.terrain.constants());
+        frame.fps_hud = fps;
+        frame.cloud_quality = self.cloud_quality;
+        frame.sun_shaft_quality = self.sun_shaft_quality;
+        frame.configure_alpine(camera, self.shadow_size);
+        if let Some(grass) = &self.scene.grass {
+            frame.grass[1..].copy_from_slice(&grass.settings.color_scale());
+        }
+        upload(&slot.constants, slice::from_ref(&frame))?;
+        let list = &self.list;
+        if let Some(timer) = timer {
+            timer.mark(list, GpuMark::Start);
+        }
+        let terrain_changed = self.scene.terrain.prepare(
+            list,
+            slot.constants.GetGPUVirtualAddress(),
+            frame.terrain_lod_view(),
+            &mut slot.lod_feedback,
+        )?;
+        let alpine = &mut self.scene.alpine;
+        let forest_draws_changed =
+            alpine.prepare_forest_draws(list, slot.constants.GetGPUVirtualAddress(), &frame);
+        // Tree selection and terrain LOD both affect shadow casters.
+        if forest_draws_changed || terrain_changed {
+            self.alpine_shadows_valid = false;
+        }
+        if terrain_changed {
+            alpine.anchor_trees(
+                list,
+                slot.constants.GetGPUVirtualAddress(),
+                &self.scene.terrain,
+            );
+        }
+        if let Some(timer) = timer {
+            timer.mark(list, GpuMark::TerrainReady);
+        }
+        if let Some(grass) = &mut self.scene.grass {
+            grass.prepare(
+                &self.device,
+                list,
+                i,
+                slot.constants.GetGPUVirtualAddress(),
+                &self.scene.terrain,
+            )?;
+        }
+        if let Some(timer) = timer {
+            timer.mark(list, GpuMark::GrassReady);
+        }
+        list.SetGraphicsRootSignature(&self.pipes.root);
+        list.SetDescriptorHeaps(&[Some(self.srv.heap.clone())]);
+        list.SetGraphicsRootConstantBufferView(0, slot.constants.GetGPUVirtualAddress());
+        list.SetGraphicsRoot32BitConstant(CASCADE_ROOT, 0, 0);
+        list.SetGraphicsRootDescriptorTable(
+            crate::pipeline::DETAIL_SLOPES_ROOT,
+            self.srv.gpu(DETAIL_SLOPES_SRV),
+        );
+        list.SetGraphicsRootDescriptorTable(LANDFORMS_ROOT, self.srv.gpu(LANDFORMS_SRV));
+        list.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        let targets = self.targets.as_ref().unwrap();
+        if mode != RenderMode::WireframeOnly && frame.sun[1] > 0.0 {
+            if !self.alpine_shadows_valid {
+                self.shadow_pass();
+                self.alpine_shadows_valid = true;
+            }
+            if self.cloud_quality.shadow_steps > 0 && frame.sun[1] > 0.025 {
+                self.cloud_shadow_pass(&self.scene.alpine);
+            }
+        }
+        list.SetGraphicsRootDescriptorTable(CLOUD_SHADOW_ROOT, self.srv.gpu(CLOUD_SHADOW_SRV));
+        if let Some(timer) = timer {
+            timer.mark(list, GpuMark::ShadowsReady);
+        }
+        if mode != RenderMode::WireframeOnly {
+            self.reflection_pass(targets, &self.scene.alpine);
+        }
+        if let Some(timer) = timer {
+            timer.mark(list, GpuMark::ReflectionReady);
+        }
+        self.scene_pass(targets, i, mode, timer);
+        Ok(terrain_changed)
+    }
+
+    /// Tone maps the recorded scene into a target of its size, in the format of
+    /// the swap chain.
+    unsafe fn record_output(&self, target: D3D12_CPU_DESCRIPTOR_HANDLE) {
+        let list = &self.list;
+        list.OMSetRenderTargets(1, Some(&target), false, None);
+        list.SetPipelineState(if self.output.hdr {
+            &self.pipes.hdr
+        } else {
+            &self.pipes.sdr
+        });
+        list.SetGraphicsRootDescriptorTable(2, self.srv.gpu(COLOR_SRV));
+        list.DrawInstanced(3, 1, 0, 0);
     }
 
     unsafe fn check_debug(&self) -> Result<()> {

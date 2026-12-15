@@ -1,7 +1,299 @@
 //! New, Open, Save and Save As (chantier G).
+//!
+//! A Windows file dialog runs its own message loop, so none opens while the
+//! interface is being built: the menu and the shortcuts record a request, and
+//! `perform` carries it out after the frame.
 
 use super::EditorState;
-use dear_imgui_rs::Ui;
+use crate::terrain::{
+    file,
+    history::History,
+    map::{
+        grid_for, TerrainMap, DEFAULT_SIDE_M, DEFAULT_STEP_M, MAX_SIDE_M, MAX_STEP_M, MIN_SIDE_M,
+        MIN_STEP_M,
+    },
+};
+use dear_imgui_rs::{Key, KeyChord, KeyMods, NumericFormat, SliderFlags, Ui, WindowFlags};
+use std::{
+    ffi::OsString,
+    os::windows::ffi::{OsStrExt, OsStringExt},
+    path::{Path, PathBuf},
+};
+use windows::{
+    core::{PCWSTR, PWSTR},
+    Win32::{Foundation::HWND, UI::Controls::Dialogs::*},
+};
+
+/// A new flat map lies dry, a little above its water level.
+const FLAT_HEIGHT_M: f32 = 200.0;
+const FLAT_WATER_M: f32 = 165.0;
+const NEW_POPUP: &str = "New map";
+const ERROR_POPUP: &str = "File error";
+
+#[derive(Clone, Copy)]
+enum Request {
+    Flat { side_m: f32, step_m: f32 },
+    AlpineLake,
+    Open,
+    Save,
+    SaveAs,
+}
+
+/// What the File menu keeps between frames.
+pub struct FileMenu {
+    request: Option<Request>,
+    /// Opens the "New map" popup on this frame.
+    choose_new: bool,
+    side_km: f32,
+    step_m: f32,
+    /// Shown in a popup until it is dismissed.
+    error: Option<String>,
+}
+
+impl Default for FileMenu {
+    fn default() -> Self {
+        Self {
+            request: None,
+            choose_new: false,
+            side_km: DEFAULT_SIDE_M / 1000.0,
+            step_m: DEFAULT_STEP_M,
+            error: None,
+        }
+    }
+}
 
 /// Draws the items of the File menu, while it is open.
-pub fn items(_ui: &Ui, _state: &mut EditorState) {}
+pub fn items(ui: &Ui, state: &mut EditorState) {
+    let files = &mut state.files;
+    if ui.menu_item_with_shortcut("New...", "Ctrl+N") {
+        files.choose_new = true;
+    }
+    if ui.menu_item_with_shortcut("Open...", "Ctrl+O") {
+        files.request = Some(Request::Open);
+    }
+    if ui.menu_item_with_shortcut("Save", "Ctrl+S") {
+        files.request = Some(Request::Save);
+    }
+    if ui.menu_item("Save As...") {
+        files.request = Some(Request::SaveAs);
+    }
+}
+
+/// Reads the keyboard shortcuts and draws the popups, once per frame.
+pub fn draw(ui: &Ui, state: &mut EditorState) {
+    let files = &mut state.files;
+    if files.error.is_none() && !ui.is_popup_open(NEW_POPUP) {
+        let pressed = |key| ui.is_key_chord_pressed(KeyChord::new(key).with_mods(KeyMods::CTRL));
+        if pressed(Key::N) {
+            files.choose_new = true;
+        } else if pressed(Key::O) {
+            files.request = Some(Request::Open);
+        } else if pressed(Key::S) {
+            files.request = Some(Request::Save);
+        }
+    }
+    new_popup(ui, files);
+    error_popup(ui, files);
+}
+
+fn new_popup(ui: &Ui, files: &mut FileMenu) {
+    if std::mem::take(&mut files.choose_new) {
+        ui.open_popup(NEW_POPUP);
+    }
+    let Some(_popup) = ui
+        .begin_modal_popup_config(NEW_POPUP)
+        .flags(WindowFlags::ALWAYS_AUTO_RESIZE)
+        .begin()
+    else {
+        return;
+    };
+    let mut chosen = None;
+    ui.separator_with_text("Flat map");
+    {
+        let _width = ui.push_item_width(220.0);
+        ui.slider_config("Size", MIN_SIDE_M / 1000.0, MAX_SIDE_M / 1000.0)
+            .flags(SliderFlags::ALWAYS_CLAMP)
+            .display_format(format("%.1f km"))
+            .build(&mut files.side_km);
+        ui.slider_config("Spacing", MIN_STEP_M, MAX_STEP_M)
+            .flags(SliderFlags::ALWAYS_CLAMP)
+            .display_format(format("%.2f m"))
+            .build(&mut files.step_m);
+    }
+    let side_m = files.side_km * 1000.0;
+    let (cells, step_m) = grid_for(side_m, files.step_m);
+    ui.text_disabled(format!(
+        "{samples} x {samples} samples, {step_m:.2} m spacing",
+        samples = cells + 1
+    ));
+    if ui.button("Create flat map") {
+        chosen = Some(Request::Flat {
+            side_m,
+            step_m: files.step_m,
+        });
+    }
+    ui.separator_with_text("Preset");
+    if ui.button("Lac alpin") {
+        chosen = Some(Request::AlpineLake);
+    }
+    ui.separator();
+    let cancel = ui.button("Cancel") || ui.is_key_pressed_with_repeat(Key::Escape, false);
+    if chosen.is_some() {
+        files.request = chosen;
+    }
+    if chosen.is_some() || cancel {
+        ui.close_current_popup();
+    }
+}
+
+fn error_popup(ui: &Ui, files: &mut FileMenu) {
+    let Some(message) = &files.error else {
+        return;
+    };
+    if !ui.is_popup_open(ERROR_POPUP) {
+        ui.open_popup(ERROR_POPUP);
+    }
+    let Some(_popup) = ui
+        .begin_modal_popup_config(ERROR_POPUP)
+        .flags(WindowFlags::ALWAYS_AUTO_RESIZE)
+        .begin()
+    else {
+        return;
+    };
+    {
+        let _wrap = ui.push_text_wrap_pos(460.0);
+        ui.text(message);
+    }
+    if ui.button("OK") || ui.is_key_pressed_with_repeat(Key::Escape, false) {
+        files.error = None;
+        ui.close_current_popup();
+    }
+}
+
+fn format(text: &'static str) -> NumericFormat<'static, f32> {
+    NumericFormat::new(text).expect("valid slider format")
+}
+
+/// Carries out what the menu or a shortcut asked for. Call it between frames.
+pub fn perform(hwnd: HWND, state: &mut EditorState) {
+    let Some(request) = state.files.request.take() else {
+        return;
+    };
+    let result = match request {
+        Request::Flat { side_m, step_m } => {
+            let map = TerrainMap::from_fn(side_m, step_m, FLAT_WATER_M, |_| FLAT_HEIGHT_M);
+            replace(state, map, None);
+            Ok(())
+        }
+        Request::AlpineLake => {
+            replace(state, TerrainMap::alpine_lake(), None);
+            Ok(())
+        }
+        Request::Open => open(hwnd, state),
+        Request::Save => match state.path.clone() {
+            Some(path) => save(state, path),
+            None => save_as(hwnd, state),
+        },
+        Request::SaveAs => save_as(hwnd, state),
+    };
+    if let Err(message) = result {
+        state.files.error = Some(message);
+    }
+}
+
+fn replace(state: &mut EditorState, map: TerrainMap, path: Option<PathBuf>) {
+    state.map = map;
+    state.history = History::default();
+    state.path = path;
+    state.mark_replaced();
+}
+
+fn open(hwnd: HWND, state: &mut EditorState) -> Result<(), String> {
+    let Some(path) = choose_path(hwnd, Dialog::Open, state.path.as_deref())? else {
+        return Ok(());
+    };
+    let map = file::load(&path)
+        .map_err(|error| format!("Could not open {}\n\n{error}", path.display()))?;
+    replace(state, map, Some(path));
+    Ok(())
+}
+
+fn save_as(hwnd: HWND, state: &mut EditorState) -> Result<(), String> {
+    match choose_path(hwnd, Dialog::Save, state.path.as_deref())? {
+        Some(path) => save(state, path),
+        None => Ok(()),
+    }
+}
+
+fn save(state: &mut EditorState, path: PathBuf) -> Result<(), String> {
+    file::save(&state.map, &path)
+        .map_err(|error| format!("Could not save {}\n\n{error}", path.display()))?;
+    state.path = Some(path);
+    Ok(())
+}
+
+#[derive(Clone, Copy)]
+enum Dialog {
+    Open,
+    Save,
+}
+
+/// Shows the Windows file dialog. Returns `None` if the user cancelled it.
+fn choose_path(
+    hwnd: HWND,
+    dialog: Dialog,
+    current: Option<&Path>,
+) -> Result<Option<PathBuf>, String> {
+    let wide = |text: &str| text.encode_utf16().chain(Some(0)).collect::<Vec<u16>>();
+    let extension = file::EXTENSION;
+    let filter = wide(&format!(
+        "Rustgine terrain (*.{extension})\0*.{extension}\0All files (*.*)\0*.*\0"
+    ));
+    let default_extension = wide(extension);
+    // Save As starts from the current file, Open from its folder.
+    let mut buffer = vec![0u16; 32_768];
+    if let (Dialog::Save, Some(path)) = (dialog, current) {
+        let path: Vec<u16> = path.as_os_str().encode_wide().collect();
+        if path.len() < buffer.len() {
+            buffer[..path.len()].copy_from_slice(&path);
+        }
+    }
+    let folder: Option<Vec<u16>> = current
+        .and_then(Path::parent)
+        .map(|folder| folder.as_os_str().encode_wide().chain(Some(0)).collect());
+    let mut options = OPENFILENAMEW {
+        lStructSize: size_of::<OPENFILENAMEW>() as u32,
+        hwndOwner: hwnd,
+        lpstrFilter: PCWSTR(filter.as_ptr()),
+        nFilterIndex: 1,
+        lpstrFile: PWSTR(buffer.as_mut_ptr()),
+        nMaxFile: buffer.len() as u32,
+        lpstrInitialDir: folder
+            .as_ref()
+            .map_or(PCWSTR::null(), |folder| PCWSTR(folder.as_ptr())),
+        lpstrDefExt: PCWSTR(default_extension.as_ptr()),
+        Flags: OFN_EXPLORER | OFN_NOCHANGEDIR | OFN_HIDEREADONLY | OFN_PATHMUSTEXIST,
+        ..Default::default()
+    };
+    options.Flags |= match dialog {
+        Dialog::Open => OFN_FILEMUSTEXIST,
+        Dialog::Save => OFN_OVERWRITEPROMPT,
+    };
+    // Every pointer in `options` refers to a buffer that outlives the call.
+    let (accepted, failure) = unsafe {
+        let accepted = match dialog {
+            Dialog::Open => GetOpenFileNameW(&mut options),
+            Dialog::Save => GetSaveFileNameW(&mut options),
+        }
+        .as_bool();
+        (accepted, CommDlgExtendedError().0)
+    };
+    if !accepted {
+        return match failure {
+            0 => Ok(None),
+            code => Err(format!("The file dialog failed (error 0x{code:04X}).")),
+        };
+    }
+    let length = buffer.iter().position(|&c| c == 0).unwrap_or(buffer.len());
+    Ok(Some(OsString::from_wide(&buffer[..length]).into()))
+}

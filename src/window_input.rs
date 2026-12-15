@@ -1,11 +1,12 @@
 use crate::settings::PanelInput;
+use dear_imgui_rs::MouseCursor;
 use glam::Vec2;
 use std::{cell::Cell, mem::size_of};
 use windows::{
     core::{w, Error, Result, PCWSTR},
     Win32::{
         Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
-        Graphics::Gdi::ClientToScreen,
+        Graphics::Gdi::{ClientToScreen, PtInRect},
         UI::{
             Input::{
                 GetRawInputData,
@@ -32,6 +33,8 @@ pub struct WindowInput {
     mouse: Cell<Vec2>,
     relative_mouse: Cell<bool>,
     cursor_center: Cell<POINT>,
+    /// The cursor that the editor's interface asks for, if not the arrow.
+    ui_cursor: Cell<Option<HCURSOR>>,
 }
 
 impl WindowInput {
@@ -46,6 +49,7 @@ impl WindowInput {
             mouse: Cell::new(Vec2::ZERO),
             relative_mouse: Cell::new(false),
             cursor_center: Cell::new(POINT::default()),
+            ui_cursor: Cell::new(None),
         }
     }
 
@@ -94,6 +98,76 @@ impl WindowInput {
         let boost =
             self.interactive && GetFocus() == hwnd && GetKeyState(i32::from(VK_SHIFT.0)) < 0;
         (movement, look, boost)
+    }
+
+    /// Hides the cursor and holds it where it is, for mouse look in the editor.
+    /// This does nothing unless the window is in front and under the cursor.
+    pub unsafe fn begin_look(&self, hwnd: HWND) {
+        if self.captured.get() || !self.interactive || GetForegroundWindow() != hwnd {
+            return;
+        }
+        let Ok(client) = client_on_screen(hwnd) else {
+            return;
+        };
+        let mut point = POINT::default();
+        if GetCursorPos(&mut point).is_err()
+            || !PtInRect(&client, point).as_bool()
+            || ClipCursor(Some(&client)).is_err()
+        {
+            return;
+        }
+        self.cursor_center.set(point);
+        self.mouse.set(Vec2::ZERO);
+        self.relative_mouse.set(false);
+        self.captured.set(true);
+        SetCursor(None);
+    }
+
+    /// The mouse movement since the last call, while the editor holds the
+    /// cursor.
+    pub unsafe fn look_delta(&self) -> Option<Vec2> {
+        if !self.captured.get() {
+            return None;
+        }
+        let center = self.cursor_center.get();
+        let mut point = center;
+        let _ = GetCursorPos(&mut point);
+        if point != center {
+            let _ = SetCursorPos(center.x, center.y);
+        }
+        let raw = self.mouse.replace(Vec2::ZERO);
+        // Absolute and remote pointers may only move the Windows cursor.
+        Some(if self.relative_mouse.get() {
+            raw
+        } else {
+            Vec2::new((point.x - center.x) as f32, (point.y - center.y) as f32)
+        })
+    }
+
+    /// Gives back the cursor that `begin_look` took.
+    pub unsafe fn end_look(&self) {
+        if self.captured.replace(false) {
+            self.mouse.set(Vec2::ZERO);
+            self.relative_mouse.set(false);
+            let _ = ClipCursor(None);
+            SetCursor(self.ui_cursor.get().unwrap_or(self.cursor));
+        }
+    }
+
+    /// Shows the cursor that the editor's interface asks for.
+    pub unsafe fn set_ui_cursor(&self, cursor: Option<MouseCursor>) {
+        let shape = match cursor {
+            Some(MouseCursor::TextInput) => IDC_IBEAM,
+            Some(MouseCursor::ResizeAll) => IDC_SIZEALL,
+            Some(MouseCursor::ResizeNS) => IDC_SIZENS,
+            Some(MouseCursor::ResizeEW) => IDC_SIZEWE,
+            Some(MouseCursor::ResizeNESW) => IDC_SIZENESW,
+            Some(MouseCursor::ResizeNWSE) => IDC_SIZENWSE,
+            Some(MouseCursor::Hand) => IDC_HAND,
+            Some(MouseCursor::NotAllowed) => IDC_NO,
+            _ => IDC_ARROW,
+        };
+        self.ui_cursor.set(LoadCursorW(None, shape).ok());
     }
 
     unsafe fn clip_to_client(&self, hwnd: HWND) -> Result<()> {
@@ -183,6 +257,24 @@ impl WindowInput {
         lparam: LPARAM,
     ) -> Option<LRESULT> {
         if self.panel.is_open() {
+            match message {
+                WM_INPUT if self.captured.get() => self.read_mouse(lparam),
+                WM_SETCURSOR if self.captured.get() => {
+                    SetCursor(None);
+                    return Some(LRESULT(1));
+                }
+                // The low word of `lparam` says which part of the window it is.
+                WM_SETCURSOR if lparam.0 as u16 == HTCLIENT as u16 => {
+                    if let Some(cursor) = self.ui_cursor.get() {
+                        SetCursor(cursor);
+                        return Some(LRESULT(1));
+                    }
+                }
+                WM_KILLFOCUS | WM_CANCELMODE | WM_ENTERSIZEMOVE | WM_SIZE | WM_NCDESTROY => {
+                    self.end_look();
+                }
+                _ => {}
+            }
             return self.panel.handle_message(hwnd, message, wparam, lparam);
         }
         if !self.interactive {
@@ -239,4 +331,29 @@ impl WindowInput {
         }
         None
     }
+}
+
+/// The client area in screen coordinates.
+unsafe fn client_on_screen(hwnd: HWND) -> Result<RECT> {
+    let mut client = RECT::default();
+    GetClientRect(hwnd, &mut client)?;
+    let mut top_left = POINT {
+        x: client.left,
+        y: client.top,
+    };
+    let mut bottom_right = POINT {
+        x: client.right,
+        y: client.bottom,
+    };
+    if !ClientToScreen(hwnd, &mut top_left).as_bool()
+        || !ClientToScreen(hwnd, &mut bottom_right).as_bool()
+    {
+        return Err(Error::from_win32());
+    }
+    Ok(RECT {
+        left: top_left.x,
+        top: top_left.y,
+        right: bottom_right.x,
+        bottom: bottom_right.y,
+    })
 }
