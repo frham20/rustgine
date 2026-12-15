@@ -709,16 +709,19 @@ impl Scenery {
                 staged += count;
             }
         }
-        for (fresh, from, to, count) in copies {
+        for &(fresh, from, to, count) in &copies {
             let from_buffer = if fresh { &source } else { &self.instances };
             list.CopyBufferRegion(&instances, to * 16, from_buffer, from * 16, count * 16);
         }
-        transition(
-            list,
-            &instances,
-            D3D12_RESOURCE_STATE_COPY_DEST,
-            D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
-        );
+        // With no tree left, nothing was copied and nothing reads the buffer.
+        if !copies.is_empty() {
+            transition(
+                list,
+                &instances,
+                D3D12_RESOURCE_STATE_COPY_DEST,
+                D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
+            );
+        }
         staging.push(source);
         staging.push(std::mem::replace(&mut self.instances, instances));
         let stands = stands_of(map, &self.forest);

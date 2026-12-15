@@ -136,7 +136,6 @@ impl Renderer {
         result?;
         self.queue.ExecuteCommandLists(&[Some(self.list.cast()?)]);
         slot.fence_value = self.timeline.signal(&self.queue)?;
-        self.alpine_shadows_valid = false;
         Ok(())
     }
 
