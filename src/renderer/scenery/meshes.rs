@@ -127,10 +127,17 @@ pub(super) fn water_spills(map: &TerrainMap, water_level: f32) -> bool {
         })
 }
 
-// The outer water reaches this far, past the farthest ground that is drawn.
+// The sea around a map reaches this far from its edge, in metres.
 const OPEN_WATER_REACH: f32 = 150_000.0;
-// Each cell of the open water is this much larger than the one before it.
+// Each ring of the open water is this much wider than the one before it, and
+// the first is this wide, in metres.
 const OPEN_WATER_GROWTH: f32 = 1.25;
+const OPEN_WATER_FIRST_M: f32 = 60.0;
+// Past this distance from the edge of the map, the rings have few vertices.
+const COARSE_WATER_FROM_M: f32 = 4_000.0;
+// Under this much water the bed is out of sight, even in the clearest water the
+// settings allow: the light that it sends back is below one thousandth.
+const SEA_FLOOR_HIDDEN_M: f32 = 1_200.0;
 
 pub(super) fn on_edge(map: &TerrainMap, rect: DirtyRect) -> bool {
     rect.min.min_element() == 0 || rect.max.max_element() == map.samples()
@@ -161,25 +168,19 @@ pub(super) fn water_changed(
 pub(super) fn lake_mesh(map: &TerrainMap, around: &Surroundings, water_level: f32) -> Mesh {
     let side = map.side_m();
     let spills = water_spills(map, water_level);
-    let span = side + if spills { 2.0 * WATER_MARGIN } else { 0.0 };
+    // A sea around the map is not a grid: rings that widen to the horizon
+    // follow the one that holds the map.
+    let open = map.vista.kind == VistaKind::Water;
+    let span = side
+        + if spills && !open {
+            2.0 * WATER_MARGIN
+        } else {
+            0.0
+        };
     let cells = ((span / WATER_CELL).round() as u32).max(192);
     let step = span / cells as f32;
-    // Lines of the grid along each axis. Open water goes on beyond the fine
-    // grid with cells that grow, to the horizon.
-    let mut axis: Vec<f32> = (0..=cells).map(|i| i as f32 * step - span * 0.5).collect();
-    let mut extra = 0;
-    if map.vista.kind == VistaKind::Water {
-        let (mut width, mut reach) = (step, span * 0.5);
-        while reach < OPEN_WATER_REACH {
-            width *= OPEN_WATER_GROWTH;
-            reach += width;
-            axis.insert(0, -reach);
-            axis.push(reach);
-            extra += 1;
-        }
-    }
-    let lines = cells + 1 + 2 * extra;
-    let position = |x: u32, z: u32| Vec2::new(axis[x as usize], axis[z as usize]);
+    let lines = cells + 1;
+    let position = |x: u32, z: u32| Vec2::new(x as f32, z as f32) * step - span * 0.5;
     let inside = |p: Vec2| p.abs().max_element() <= side * 0.5;
     let mut lake = Mesh {
         vertices: (0..lines * lines)
@@ -227,7 +228,65 @@ pub(super) fn lake_mesh(map: &TerrainMap, around: &Surroundings, water_level: f3
             }
         }
     }
+    if open {
+        add_open_water(&mut lake, around, water_level, side, cells);
+    }
     lake
+}
+
+// Rings of water around the grid that holds the map, from the vertices on the
+// edge of the grid out to the horizon, each wider than the one before.
+fn add_open_water(lake: &mut Mesh, around: &Surroundings, water_level: f32, side: f32, cells: u32) {
+    let lines = cells + 1;
+    // The vertex of the grid at each place along its edge, in the order of the
+    // rings: south, east, north, then west.
+    let edge_vertex = |k: u32| {
+        let (side, i) = (k / cells, k % cells);
+        match side {
+            0 => i,
+            1 => i * lines + cells,
+            2 => cells * lines + cells - i,
+            _ => (cells - i) * lines,
+        }
+    };
+    let half = side * 0.5;
+    let mut radius = half;
+    let mut width = OPEN_WATER_FIRST_M;
+    let mut inner: Option<(u32, u32)> = None;
+    while radius < half + OPEN_WATER_REACH {
+        radius += width;
+        width *= OPEN_WATER_GROWTH;
+        // Far from the map the water is a plane that nothing shows through, and
+        // its waves come from the pixels: a few vertices are enough.
+        let sides = if radius - half < COARSE_WATER_FROM_M {
+            128
+        } else {
+            16
+        };
+        let start = lake.vertices.len() as u32;
+        for k in 0..4 * sides {
+            let (s, i) = (k / sides, k % sides);
+            let t = 2.0 * i as f32 / sides as f32 - 1.0;
+            let edge = match s {
+                0 => Vec2::new(t, -1.0),
+                1 => Vec2::new(1.0, t),
+                2 => Vec2::new(-t, 1.0),
+                _ => Vec2::new(-1.0, -t),
+            };
+            let p = edge * radius;
+            lake.vertices.push(Vertex {
+                position: Vec3::new(p.x, water_level, p.y).to_array(),
+                normal: (Vec3::X * (water_level - around.height(p))).to_array(),
+            });
+        }
+        match inner {
+            None => stitch_rings(lake, cells, sides, edge_vertex, |k| start + k),
+            Some((previous, count)) => {
+                stitch_rings(lake, count, sides, |k| previous + k, |k| start + k)
+            }
+        }
+        inner = Some((start, sides));
+    }
 }
 
 // The lakes above the water level and the rivers, over the samples that carry
@@ -315,6 +374,25 @@ pub(super) fn outer_ranges(map: &TerrainMap, around: &Surroundings) -> Mesh {
         if ring >= FINE_RINGS && radius > map.side_m() * 0.5 + REACH_M {
             break;
         }
+        // The floor of a sea that is deep enough shows nothing: stop there.
+        if map.vista.kind == VistaKind::Water && ring >= 2 {
+            let shallowest = (0..64)
+                .map(|i| {
+                    let t = 2.0 * (i % 16) as f32 / 16.0 - 1.0;
+                    let edge = match i / 16 {
+                        0 => Vec2::new(t, -1.0),
+                        1 => Vec2::new(1.0, t),
+                        2 => Vec2::new(-t, 1.0),
+                        _ => Vec2::new(-1.0, -t),
+                    };
+                    around.height(edge * radius)
+                })
+                .fold(f32::MIN, f32::max);
+            if map.water_level - shallowest >= SEA_FLOOR_HIDDEN_M {
+                radii.push(radius);
+                break;
+            }
+        }
     }
     let rings = radii.len() as u32;
     let vertices = (0..rings)
@@ -351,31 +429,42 @@ pub(super) fn outer_ranges(map: &TerrainMap, around: &Surroundings) -> Mesh {
     for ring in 1..rings {
         let (m, n) = (ring_side(ring - 1), ring_side(ring));
         let outer = inner + 4 * m;
-        for side in 0..4 {
-            let below = |i| inner + (side * m + i) % (4 * m);
-            let above = |j| outer + (side * n + j) % (4 * n);
-            if m == n {
-                for i in 0..n {
-                    mesh.quad(below(i), below(i + 1), above(i + 1), above(i));
-                }
-                continue;
-            }
-            // Zip two rings with different vertex counts, advancing whichever
-            // comes first along the side.
-            let (mut i, mut j) = (0, 0);
-            while i < m || j < n {
-                if j == n || (i < m && (i + 1) * n <= (j + 1) * m) {
-                    mesh.indices.extend([below(i), below(i + 1), above(j)]);
-                    i += 1;
-                } else {
-                    mesh.indices.extend([below(i), above(j + 1), above(j)]);
-                    j += 1;
-                }
-            }
-        }
+        stitch_rings(&mut mesh, m, n, |k| inner + k, |k| outer + k);
         inner = outer;
     }
     mesh
+}
+
+// Joins two rings of vertices around the map, `m` and `n` per side, given the
+// vertex of each position along them, with triangles that zip them together.
+fn stitch_rings(
+    mesh: &mut Mesh,
+    m: u32,
+    n: u32,
+    inner: impl Fn(u32) -> u32,
+    outer: impl Fn(u32) -> u32,
+) {
+    for side in 0..4 {
+        let below = |i| inner((side * m + i) % (4 * m));
+        let above = |j| outer((side * n + j) % (4 * n));
+        if m == n {
+            for i in 0..n {
+                mesh.quad(below(i), below(i + 1), above(i + 1), above(i));
+            }
+            continue;
+        }
+        // Advance whichever ring comes first along the side.
+        let (mut i, mut j) = (0, 0);
+        while i < m || j < n {
+            if j == n || (i < m && (i + 1) * n <= (j + 1) * m) {
+                mesh.indices.extend([below(i), below(i + 1), above(j)]);
+                i += 1;
+            } else {
+                mesh.indices.extend([below(i), above(j + 1), above(j)]);
+                j += 1;
+            }
+        }
+    }
 }
 
 // A shared mesh with overlapping, ragged whorls. The normal length tags bark.

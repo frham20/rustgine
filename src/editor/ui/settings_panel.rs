@@ -123,7 +123,10 @@ fn cloud_settings(ui: &Ui, clouds: &mut CloudQuality) {
         if index > 0 {
             ui.same_line();
         }
-        if ui.radio_button(label, clouds.resolution_divisor == divisor) {
+        if ui.radio_button(
+            format!("{label}##cloud_resolution"),
+            clouds.resolution_divisor == divisor,
+        ) {
             clouds.resolution_divisor = divisor;
         }
     }

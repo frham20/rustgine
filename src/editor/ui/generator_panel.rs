@@ -47,7 +47,9 @@ pub fn settings(ui: &Ui, state: &mut EditorState) {
 
     ui.separator_with_text("Landscape");
     for (preset, name) in PRESETS {
-        if ui.radio_button(name, params.preset == preset) {
+        // The label shows only the name; the part after ## gives the button
+        // its own identity, apart from the vista's button of the same name.
+        if ui.radio_button(format!("{name}##landscape"), params.preset == preset) {
             params.preset = preset;
             params.relief_m = preset.typical_relief_m();
         }
@@ -145,7 +147,7 @@ fn vista(ui: &Ui, params: &mut VistaParams) {
         if index % 2 == 1 {
             ui.same_line();
         }
-        if ui.radio_button(name, params.kind == kind) {
+        if ui.radio_button(format!("{name}##vista"), params.kind == kind) {
             params.kind = kind;
         }
     }

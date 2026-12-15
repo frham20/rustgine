@@ -43,6 +43,11 @@ fn farther_belts(crest: &impl Fn(f32, f32) -> f32, rugged: f32, amp: f32) -> f32
     sum
 }
 
+/// How much deeper the floor of the Water vista lies, in metres, once it is
+/// this far from the map, in metres. It sinks gently from the edge on.
+const SEA_FLOOR_SINKING_M: f32 = 3_000.0;
+const SEA_FLOOR_SINKING_RANGE_M: f32 = 9_000.0;
+
 /// The ground around a map, which starts at the elevation of its edge.
 pub struct Surroundings<'a> {
     pub(super) map: &'a TerrainMap,
@@ -174,7 +179,11 @@ impl<'a> Surroundings<'a> {
             }
             VistaKind::Flat => self.edge_mean + v.height * 20.0 * (fractal(at(0.0013), 617) - 0.5),
             VistaKind::Water => {
-                water - v.depth_m + v.roughness * 8.0 * (fractal(at(0.002), 619) - 0.5)
+                // The sea floor sinks ever deeper away from the map, until no
+                // light reaches it and it need not be drawn at all.
+                let sinking =
+                    SEA_FLOOR_SINKING_M * (beyond / SEA_FLOOR_SINKING_RANGE_M).min(1.0).powf(1.5);
+                water - v.depth_m - sinking + v.roughness * 8.0 * (fractal(at(0.002), 619) - 0.5)
             }
         };
         // The noise keeps shores and slopes from following the outline of the map.
