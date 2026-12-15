@@ -34,10 +34,12 @@ impl Camera {
     /// or lowest ground is at `ground`, from above its southern end.
     pub fn frame(&mut self, side: f32, ground: f32) {
         // The clouds start at 1,500 m, so large maps are seen from no higher
-        // and no farther than medium ones.
+        // and no farther than medium ones. Shading ground through the clouds
+        // costs several times more than through clear air.
         let span = side.min(6_000.0);
         let target = Vec3::new(0.0, ground, 0.04 * span);
         self.eye = target + Vec3::new(-0.10, 0.23, 0.56) * span;
+        self.eye.y = self.eye.y.min(1_380.0);
         let toward = (target - self.eye).normalize();
         self.yaw = toward.x.atan2(-toward.z).rem_euclid(TAU);
         self.pitch = toward.y.asin();
