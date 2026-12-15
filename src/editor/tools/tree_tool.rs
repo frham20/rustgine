@@ -3,7 +3,7 @@
 //! adds nothing more, and never closer than the minimum spacing. The eraser
 //! deletes the placed trees under the disc and hides the automatic forest there.
 
-use super::sculpt;
+use super::gizmo;
 use crate::editor::{
     ui::{
         icons::Icon,
@@ -181,7 +181,7 @@ pub fn update(ui: &Ui, state: &mut EditorState, view: &ViewState, center: Vec2) 
             plant_at(state, center);
         }
     }
-    sculpt::ring(ui, view, &state.map, center, settings.radius_m);
+    gizmo::trees(ui, view, &state.map, &settings, ui.io().key_shift(), center);
 }
 
 /// Ends the stroke: the eraser hides the forest under its last position too.

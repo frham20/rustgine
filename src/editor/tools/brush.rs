@@ -27,6 +27,17 @@ pub enum BrushTool {
     Noise,
 }
 
+impl BrushTool {
+    /// What the strength of this tool is measured in.
+    pub fn strength_unit(self) -> &'static str {
+        match self {
+            // These blend toward a goal; the others move the ground.
+            Self::Smooth | Self::Flatten => "/s",
+            _ => "m/s",
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 pub struct Brush {
     pub tool: BrushTool,
@@ -138,6 +149,21 @@ fn blend(rate: f32) -> f32 {
     -(-rate).exp_m1()
 }
 
+/// The strength of a brush with this `falloff` at `distance`, given as a fraction
+/// of its radius: full up to where the falloff starts, then fading to nothing at
+/// the radius. The gizmo draws the same curve.
+pub fn falloff_weight(distance: f32, falloff: f32) -> f32 {
+    if distance > 1.0 {
+        return 0.0;
+    }
+    let inner = 1.0 - falloff;
+    if distance <= inner {
+        return 1.0;
+    }
+    let t = (distance - inner) / falloff;
+    1.0 - t * t * (3.0 - 2.0 * t)
+}
+
 /// One application of the brush.
 struct Stamp {
     rect: DirtyRect,
@@ -149,15 +175,7 @@ struct Stamp {
 impl Stamp {
     /// The strength of the brush at `distance`, given as a fraction of the radius.
     fn weight(&self, distance: f32) -> f32 {
-        if distance > 1.0 {
-            return 0.0;
-        }
-        let inner = 1.0 - self.falloff;
-        if distance <= inner {
-            return 1.0;
-        }
-        let t = (distance - inner) / self.falloff;
-        1.0 - t * t * (3.0 - 2.0 * t)
+        falloff_weight(distance, self.falloff)
     }
 
     /// Calls `edit` on every sample that the brush reaches, with the sample's

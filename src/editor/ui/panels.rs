@@ -10,54 +10,45 @@ use crate::editor::{
 };
 use dear_imgui_rs::{NumericFormat, SliderFlags, StyleColor, TreeNodeFlags, Ui};
 
-const TOOLS: [(BrushTool, Icon, &str, &str); 5] = [
+const TOOLS: [(BrushTool, &str, &str); 5] = [
     (
         BrushTool::Raise,
-        Icon::Raise,
         "Raise",
         "Lift the ground under the brush.",
     ),
     (
         BrushTool::Lower,
-        Icon::Lower,
         "Lower",
         "Dig into the ground under the brush.",
     ),
     (
         BrushTool::Smooth,
-        Icon::Smooth,
         "Smooth",
         "Even out bumps and sharp edges.",
     ),
     (
         BrushTool::Flatten,
-        Icon::Flatten,
         "Flatten",
         "Level toward the height where the stroke starts.",
     ),
-    (
-        BrushTool::Noise,
-        Icon::Noise,
-        "Noise",
-        "Roughen the ground.",
-    ),
+    (BrushTool::Noise, "Noise", "Roughen the ground."),
 ];
 
 pub(in crate::editor) const MIN_RADIUS_M: f32 = 5.0;
 pub(in crate::editor) const MAX_RADIUS_M: f32 = 2_000.0;
-const MIN_STRENGTH: f32 = 0.1;
-const MAX_STRENGTH: f32 = 200.0;
+pub(in crate::editor) const MIN_STRENGTH: f32 = 0.1;
+pub(in crate::editor) const MAX_STRENGTH: f32 = 200.0;
 
 /// The sculpting and tree tools in one grid, and the settings of the active one.
 pub fn tools(ui: &Ui, state: &mut EditorState) {
     let brush = &mut state.brush;
     let column = value_column(ui, &["Strength"]);
     let trees = &mut state.trees.settings;
-    let sculpt = TOOLS.map(|(tool, icon, name, help)| ToolButton {
+    let sculpt = TOOLS.map(|(tool, name, help)| ToolButton {
         name,
         help,
         active: brush.tool == tool && !trees.mode.is_tree(),
-        icon: Some(icon),
+        icon: Some(Icon::from(tool)),
     });
     let planting = tree_tool::TOOLS.map(|(mode, icon, name, help)| ToolButton {
         name,
@@ -93,16 +84,13 @@ pub fn tools(ui: &Ui, state: &mut EditorState) {
     );
     label(ui, column, "Strength");
     // Smooth and Flatten blend toward their goal; the others move ground.
-    let unit = match brush.tool {
-        BrushTool::Smooth | BrushTool::Flatten => "%.1f /s",
-        _ => "%.1f m/s",
-    };
+    let unit = format!("%.1f {}", brush.tool.strength_unit());
     logarithmic(
         ui,
         "##strength",
         MIN_STRENGTH,
         MAX_STRENGTH,
-        unit,
+        &unit,
         &mut brush.strength,
     );
     label(ui, column, "Falloff");

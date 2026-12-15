@@ -2,15 +2,15 @@
 
 use super::{
     brush::{self, BrushTool},
+    gizmo,
     history::History,
     pick::pick,
     tree_tool,
 };
-use crate::editor::{EditorState, ViewState};
+use crate::editor::EditorState;
 use crate::terrain::map::{DirtyRect, TerrainMap};
 use dear_imgui_rs::{Key, Ui};
-use glam::{Vec2, Vec3, Vec4};
-use std::f32::consts::TAU;
+use glam::Vec2;
 
 /// The longest time that one frame applies, so that a stall does not leave a
 /// spike in the terrain.
@@ -41,22 +41,28 @@ pub fn update(ui: &Ui, state: &mut EditorState) {
         tree_tool::update(ui, state, &view, center);
         return;
     }
+    if view.pressed && !state.history.is_editing() {
+        state.brush.target_height = hit.y;
+    }
+    let mut brush = state.brush;
+    if ui.io().key_shift() {
+        brush.tool = BrushTool::Smooth;
+    }
     if view.pressed {
-        if !state.history.is_editing() {
-            state.brush.target_height = hit.y;
-        }
-        let mut brush = state.brush;
-        if ui.io().key_shift() {
-            brush.tool = BrushTool::Smooth;
-        }
         let area = brush::footprint(&state.map, &brush, center);
         state.history.touch(&state.map, area);
         let seconds = ui.io().delta_time().min(MAX_FRAME_SECONDS);
         let changed = brush::apply(&mut state.map, &brush, center, seconds);
         state.mark_region(changed);
     }
-    let radius = brush::radius(&state.map, &state.brush);
-    ring(ui, &view, &state.map, center, radius);
+    // Flatten works toward the height where the stroke began, and before that,
+    // toward the one that a click here would start with.
+    let target = if view.pressed {
+        brush.target_height
+    } else {
+        hit.y
+    };
+    gizmo::brush(ui, &view, &state.map, &brush, center, target);
 }
 
 /// Draws the items of the Edit menu, while it is open.
@@ -97,53 +103,4 @@ fn travel(state: &mut EditorState, step: fn(&mut History, &mut TerrainMap) -> Di
     if let Some(area) = state.history.take_tree_change() {
         state.mark_trees(area);
     }
-}
-
-/// Outlines the brush on the terrain, over the 3D view.
-pub(super) fn ring(ui: &Ui, view: &ViewState, map: &TerrainMap, center: Vec2, radius: f32) {
-    let segments = ((radius / map.step_m * 4.0) as usize).clamp(64, 256);
-    let half = map.side_m() * 0.5;
-    // Points outside the map have no terrain to lie on.
-    let points: Vec<Option<Vec4>> = (0..=segments)
-        .map(|i| {
-            let p = center + radius * Vec2::from_angle(TAU * i as f32 / segments as f32);
-            (p.abs().max_element() <= half)
-                .then(|| view.view_projection * Vec3::new(p.x, map.height_at(p), p.y).extend(1.0))
-        })
-        .collect();
-    let [left, top] = view.position;
-    let [width, height] = view.size;
-    let screen = |clip: Vec4| {
-        [
-            left + (0.5 + 0.5 * clip.x / clip.w) * width,
-            top + (0.5 - 0.5 * clip.y / clip.w) * height,
-        ]
-    };
-    let lines: Vec<_> = points
-        .windows(2)
-        .filter_map(|pair| in_front(pair[0]?, pair[1]?))
-        .map(|(a, b)| (screen(a), screen(b)))
-        .collect();
-    let draw = ui.get_foreground_draw_list();
-    draw.with_clip_rect(view.position, [left + width, top + height], || {
-        // A dark edge keeps the ring readable on snow.
-        for (color, thickness) in [([0.0, 0.0, 0.0, 0.6], 4.0), ([1.0, 1.0, 1.0, 0.95], 2.0)] {
-            for &(a, b) in &lines {
-                draw.add_line(a, b, color).thickness(thickness).build();
-            }
-        }
-    });
-}
-
-/// The part of a clip-space segment that is in front of the camera.
-fn in_front(a: Vec4, b: Vec4) -> Option<(Vec4, Vec4)> {
-    const NEAR: f32 = 0.1;
-    if a.w >= NEAR && b.w >= NEAR {
-        return Some((a, b));
-    }
-    if a.w < NEAR && b.w < NEAR {
-        return None;
-    }
-    let cut = a.lerp(b, (NEAR - a.w) / (b.w - a.w));
-    Some(if a.w >= NEAR { (a, cut) } else { (cut, b) })
 }

@@ -1,8 +1,11 @@
 //! The icons of the buttons. They come from one picture, `icons_atlas.png`,
 //! whose cells `assets/editor/icons_atlas.md` lists.
 
-use crate::renderer::{icon_texture, ICON_ATLAS_SIZE};
-use dear_imgui_rs::Ui;
+use crate::{
+    editor::tools::brush::BrushTool,
+    renderer::{icon_texture, ICON_ATLAS_SIZE},
+};
+use dear_imgui_rs::{DrawListMut, Ui};
 
 /// The side of a cell of the picture, in texels.
 const CELL: f32 = 128.0;
@@ -40,6 +43,11 @@ impl Icon {
 
     /// Draws the icon in the square `min`..`max` of the window being built.
     pub fn draw(self, ui: &Ui, min: [f32; 2], max: [f32; 2]) {
+        ui.with_window_draw_list(|list| self.draw_on(list, min, max));
+    }
+
+    /// The same on any draw list.
+    pub fn draw_on(self, list: &DrawListMut<'_>, min: [f32; 2], max: [f32; 2]) {
         let [column, row] = self.cell();
         let size = ICON_ATLAS_SIZE.map(|side| side as f32);
         let uv0 = [column * CELL / size[0], row * CELL / size[1]];
@@ -47,8 +55,18 @@ impl Icon {
             (column + 1.0) * CELL / size[0],
             (row + 1.0) * CELL / size[1],
         ];
-        ui.with_window_draw_list(|list| {
-            list.add_image(icon_texture(), min, max, uv0, uv1, [1.0, 1.0, 1.0, 1.0]);
-        });
+        list.add_image(icon_texture(), min, max, uv0, uv1, [1.0, 1.0, 1.0, 1.0]);
+    }
+}
+
+impl From<BrushTool> for Icon {
+    fn from(tool: BrushTool) -> Self {
+        match tool {
+            BrushTool::Raise => Self::Raise,
+            BrushTool::Lower => Self::Lower,
+            BrushTool::Smooth => Self::Smooth,
+            BrushTool::Flatten => Self::Flatten,
+            BrushTool::Noise => Self::Noise,
+        }
     }
 }
