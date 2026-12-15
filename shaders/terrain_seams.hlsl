@@ -6,6 +6,8 @@ RWStructuredBuffer<uint> edgeConstraints : register(u6);
 RWStructuredBuffer<float4> vertexOutput : register(u7);
 RWStructuredBuffer<uint3> triangleIndices : register(u8);
 
+// The stride of a resolve pass. A mark pass with a zero stride only lists the
+// active triangles and leaves the edges for a later pass.
 cbuffer SeamPass : register(b1) { uint stride; }
 
 [numthreads(8, 8, 1)]
@@ -36,6 +38,7 @@ void terrain_seam_mark(uint rank : SV_DispatchThreadID) {
     uint3 corners = nodeCorners(activePool[slot]);
     // The index is the packed grid position consumed by the terrain vertex shader.
     triangleIndices[rank] = corners;
+    if (stride == 0) return;
     markEdge(corners.x, corners.y);
     markEdge(corners.y, corners.z);
     markEdge(corners.z, corners.x);

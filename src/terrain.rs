@@ -518,8 +518,9 @@ impl Terrain {
         // level so that the new relief shows in this frame.
         if std::mem::take(&mut self.catch_up) {
             for _ in 1..MAX_DEPTH {
-                // Each pass reads the slots that marking the seams lists.
-                self.mark_seams(list);
+                // Each pass reads the slots that marking the seams lists. Only
+                // the last mesh needs its edges.
+                self.mark_seams(list, false);
                 self.update_lod(list, frame);
             }
         }
@@ -598,7 +599,7 @@ impl Terrain {
         let groups = (cells + 1).div_ceil(SEAM_CLEAR_THREADS);
         list.Dispatch(groups, groups, 1);
         uav_barrier(list);
-        self.mark_seams(list);
+        self.mark_seams(list, true);
 
         list.SetPipelineState(&self.pipeline.resolve_vertices);
         let mut stride = ROOT_CELLS;
@@ -613,8 +614,9 @@ impl Terrain {
         }
     }
 
-    unsafe fn mark_seams(&self, list: &ID3D12GraphicsCommandList) {
+    unsafe fn mark_seams(&self, list: &ID3D12GraphicsCommandList, edges: bool) {
         list.SetPipelineState(&self.pipeline.mark_seams);
+        list.SetComputeRoot32BitConstant(SEAM_STRIDE_PARAM, u32::from(edges), 0);
         list.ExecuteIndirect(&self.pipeline.dispatch, 1, &self.arguments, 0, None, 0);
         uav_barrier(list);
     }
