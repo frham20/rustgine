@@ -2,7 +2,8 @@ use std::time::{Duration, Instant};
 
 pub const MIN_FPS_LIMIT: u32 = 30;
 pub const MAX_FPS_LIMIT: u32 = 2_000;
-pub const DEFAULT_FPS_LIMIT: u32 = 300;
+/// The limit that the editor starts with, and that its Max FPS setting gives back.
+pub const DEFAULT_FPS_LIMIT: u32 = 60;
 
 pub fn pace_frame(start: Instant, max_fps: u32) {
     const SPIN_MARGIN: Duration = Duration::from_micros(150);

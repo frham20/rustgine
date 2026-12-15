@@ -3,7 +3,7 @@
 use crate::{
     camera::Camera,
     cli::Options,
-    fps::{pace_frame, FpsCounter, DEFAULT_FPS_LIMIT},
+    fps::{pace_frame, FpsCounter},
     renderer::{RenderMode, Renderer},
     scene::Animation,
     terrain::{self, floor::Floor},
@@ -18,6 +18,9 @@ use windows::Win32::UI::{
     },
     WindowsAndMessaging::*,
 };
+
+/// The frame rate that the demo is held to. It has no setting for it.
+const FPS_LIMIT: u32 = 300;
 
 pub unsafe fn run(
     options: &Options,
@@ -120,7 +123,7 @@ pub unsafe fn run(
             return Ok(());
         }
         if options.capture.is_none() {
-            pace_frame(now, DEFAULT_FPS_LIMIT);
+            pace_frame(now, FPS_LIMIT);
         }
         frame += 1u64;
     }
