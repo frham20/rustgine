@@ -25,6 +25,22 @@ fn far_height(k: Vec2, radius: f32, amp: f32) -> f32 {
         + crest(4.7, 0.85) * (260.0 + 900.0 * rugged) * amp
         + crest(8.0, 1.1) * (650.0 + 1800.0 * rugged) * amp
         + crest(12.8, 1.35) * (1060.0 + 2350.0 * rugged) * amp
+        + farther_belts(&crest, rugged, amp)
+}
+
+// The belts beyond the third, each farther, broader and lower than the one
+// before, so that the ranges go on to the horizon instead of ending.
+fn farther_belts(crest: &impl Fn(f32, f32) -> f32, rugged: f32, amp: f32) -> f32 {
+    let (mut distance, mut width, mut low, mut high) = (12.8, 1.35, 1060.0, 2350.0);
+    let mut sum = 0.0;
+    for _ in 0..6 {
+        distance *= 1.45;
+        width *= 1.45;
+        low *= 0.82;
+        high *= 0.82;
+        sum += crest(distance, width) * (low + high * rugged) * amp;
+    }
+    sum
 }
 
 /// The ground around a map, which starts at the elevation of its edge.

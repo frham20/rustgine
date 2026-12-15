@@ -8,13 +8,18 @@ const PITCH_LIMIT: f32 = 89.0_f32.to_radians();
 pub fn frustum_planes(view_projection: Mat4) -> [Vec4; 6] {
     let rows = view_projection.transpose();
     let (x, y, z, w) = (rows.x_axis, rows.y_axis, rows.z_axis, rows.w_axis);
-    [w + x, w - x, w + y, w - y, z, w - z].map(|plane| plane / plane.truncate().length())
+    // The far plane of an infinite projection is no plane at all: it keeps
+    // everything, at any distance.
+    let unit = |plane: Vec4| match plane.truncate().length() {
+        length if length > 1e-6 => plane / length,
+        _ => Vec4::new(0.0, 0.0, 0.0, 1.0),
+    };
+    [w + x, w - x, w + y, w - y, z, w - z].map(unit)
 }
 
 pub struct Camera {
     pub eye: Vec3,
     pub speed_kmh: f32,
-    pub draw_distance: f32,
     pub yaw: f32,
     pub pitch: f32,
 }
@@ -28,7 +33,6 @@ impl Camera {
             yaw: 0.0,
             pitch: -0.06,
             speed_kmh: 50.0,
-            draw_distance: 18_000.0,
         }
     }
 
@@ -46,8 +50,6 @@ impl Camera {
         self.yaw = toward.x.atan2(-toward.z).rem_euclid(TAU);
         self.pitch = toward.y.asin();
         self.speed_kmh = Self::speed_for(side);
-        // Large maps reach past the default distance from here.
-        self.draw_distance = (2.0 * side).max(18_000.0);
     }
 
     /// A comfortable flying speed over a square map of `side` metres.

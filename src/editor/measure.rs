@@ -61,7 +61,6 @@ fn low_pose(shell: &mut Shell, state: &EditorState) {
     shell.camera.eye = Vec3::new(xz.x, y, xz.y);
     shell.camera.yaw = 0.0;
     shell.camera.pitch = -0.05;
-    shell.camera.draw_distance = (2.0 * side).max(18_000.0);
 }
 
 fn env_f32(name: &str) -> Option<f32> {

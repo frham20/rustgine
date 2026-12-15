@@ -61,7 +61,7 @@ pub fn draw(ui: &Ui, key: &WindowKey, open: &mut bool, shell: &mut Shell, render
                 atmosphere_settings(ui, animation);
             }
             if section(ui, "Rendering", true) {
-                rendering_settings(ui, camera, &mut shadow_size, &mut state.max_fps);
+                rendering_settings(ui, &mut shadow_size, &mut state.max_fps);
                 if state.shadow_resize_failed {
                     ui.text_wrapped("Could not allocate the selected shadow map.");
                 }
@@ -316,25 +316,14 @@ fn atmosphere_settings(ui: &Ui, animation: &mut Animation) {
     );
 }
 
-fn rendering_settings(ui: &Ui, camera: &mut Camera, shadow_size: &mut u32, max_fps: &mut u32) {
-    let column = value_column(ui, &["Scene draw distance"]);
+fn rendering_settings(ui: &Ui, shadow_size: &mut u32, max_fps: &mut u32) {
+    let column = value_column(ui, &["Shadow map size"]);
     label(ui, column, "Max FPS");
     ui.set_next_item_width(-1.0);
     ui.slider_config("##max_fps", MIN_FPS_LIMIT, MAX_FPS_LIMIT)
         .flags(SliderFlags::ALWAYS_CLAMP)
         .display_format(format("%u FPS"))
         .build(max_fps);
-    label(ui, column, "Scene draw distance");
-    let mut scene_km = camera.draw_distance / 1000.0;
-    ui.set_next_item_width(-1.0);
-    if ui
-        .slider_config("##scene_distance", 0.1, 18.0)
-        .flags(SliderFlags::ALWAYS_CLAMP)
-        .display_format(format("%.2f km"))
-        .build(&mut scene_km)
-    {
-        camera.draw_distance = scene_km * 1000.0;
-    }
     label(ui, column, "Shadow map size");
     let mut choice = SHADOW_MAP_SIZES
         .iter()

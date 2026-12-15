@@ -9,6 +9,8 @@ use std::f64::consts::TAU;
 const WIND_PERIOD: f64 = TAU / 0.65;
 const MINUTES_PER_DAY: f64 = 24.0 * 60.0;
 const CAMERA_NEAR: f32 = 0.12;
+/// Outer radius of the farthest shadow cascade.
+const SHADOW_RANGE_M: f32 = 18_000.0;
 pub const SHADOW_CASCADES: usize = 4;
 
 #[repr(C)]
@@ -220,14 +222,11 @@ impl Frame {
         peak_nits: f32,
     ) -> Self {
         let aspect = width as f32 / height as f32;
-        // Reverse camera depth so D32_FLOAT keeps enough precision for world-space
-        // reconstruction on distant terrain. Light projections stay conventional.
-        let projection = Mat4::perspective_rh(
-            56f32.to_radians(),
-            aspect,
-            camera.draw_distance,
-            CAMERA_NEAR,
-        );
+        // Reverse camera depth, with no far plane, so that D32_FLOAT keeps its
+        // precision for world-space reconstruction on distant terrain and nothing
+        // is cut at a distance. Light projections stay conventional.
+        let projection =
+            Mat4::perspective_infinite_reverse_rh(56f32.to_radians(), aspect, CAMERA_NEAR);
         let view_projection = projection * camera.view();
         let sun = animation.sun_direction();
         Self {
@@ -296,13 +295,10 @@ impl Frame {
     }
 
     pub fn configure_scenery(&mut self, camera: &Camera, shadow_size: u32) {
-        let far = camera.draw_distance;
-        self.shadow_ranges = [
-            (0.20 * far).min(120.0),
-            (0.45 * far).min(650.0),
-            (0.72 * far).min(3_200.0),
-            far,
-        ];
+        // Beyond the last cascade the ground is lit as if nothing shaded it. The
+        // haze has taken over by then: it hides all but 3 % of the ground at
+        // this distance, even in clear valley air.
+        self.shadow_ranges = [120.0, 650.0, 3_200.0, SHADOW_RANGE_M];
         let sun = Vec3::from_array([self.sun[0], self.sun[1], self.sun[2]]);
         let up = if sun.y.abs() > 0.99 { Vec3::Z } else { Vec3::Y };
         let basis = Mat4::look_to_rh(Vec3::ZERO, -sun, up);

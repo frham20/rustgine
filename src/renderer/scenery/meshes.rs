@@ -128,7 +128,7 @@ pub(super) fn water_spills(map: &TerrainMap, water_level: f32) -> bool {
 }
 
 // The outer water reaches this far, past the farthest ground that is drawn.
-const OPEN_WATER_REACH: f32 = 40_000.0;
+const OPEN_WATER_REACH: f32 = 150_000.0;
 // Each cell of the open water is this much larger than the one before it.
 const OPEN_WATER_GROWTH: f32 = 1.25;
 
@@ -293,17 +293,31 @@ pub(super) fn inland_mesh(map: &TerrainMap, water: &Water) -> Mesh {
 // ring lies on the edge itself.
 pub(super) fn outer_ranges(map: &TerrainMap, around: &Surroundings) -> Mesh {
     const SIDE: u32 = 128;
-    const RINGS: u32 = 74;
+    // The first rings grow by a few metres each, then by a share of their
+    // width, out to where the haze has hidden everything.
+    const FINE_RINGS: u32 = 74;
+    const REACH_M: f32 = 140_000.0;
+    const GROWTH: f32 = 1.06;
     // The two rings at the edge follow every sample of it, so that nothing shows
     // between them and the terrain.
     let ring_side = |ring: u32| if ring < 2 { map.cells } else { SIDE };
     let mut radius = map.side_m() * 0.5 - 30.0;
     let mut radii = Vec::new();
-    for ring in 0..RINGS {
+    let mut step = 0.0;
+    for ring in 0.. {
         radii.push(radius);
-        radius += 30.0 + ring as f32 * 4.1;
+        step = if ring < FINE_RINGS {
+            30.0 + ring as f32 * 4.1
+        } else {
+            step * GROWTH
+        };
+        radius += step;
+        if ring >= FINE_RINGS && radius > map.side_m() * 0.5 + REACH_M {
+            break;
+        }
     }
-    let vertices = (0..RINGS)
+    let rings = radii.len() as u32;
+    let vertices = (0..rings)
         .into_par_iter()
         .flat_map_iter(|ring| (0..4 * ring_side(ring)).map(move |i| (ring, i)))
         .map(|(ring, i)| {
@@ -334,7 +348,7 @@ pub(super) fn outer_ranges(map: &TerrainMap, around: &Surroundings) -> Mesh {
         indices: Vec::new(),
     };
     let mut inner = 0;
-    for ring in 1..RINGS {
+    for ring in 1..rings {
         let (m, n) = (ring_side(ring - 1), ring_side(ring));
         let outer = inner + 4 * m;
         for side in 0..4 {

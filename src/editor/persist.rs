@@ -182,9 +182,6 @@ fn visit(v: &mut dyn Visitor, shell: &mut Shell, state: &mut EditorState, render
         MIN_FPS_LIMIT,
         MAX_FPS_LIMIT,
     );
-    let mut scene_km = shell.camera.draw_distance / 1000.0;
-    v.float("scene_draw_distance_km", &mut scene_km, 0.1, 18.0);
-    shell.camera.draw_distance = scene_km * 1000.0;
     let mut shadow = renderer.shadow_size();
     v.choice(
         "shadow_map_size",
