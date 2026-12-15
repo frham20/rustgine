@@ -30,7 +30,10 @@ pub use heightfield::MAX_DEPTH;
 
 const UPDATE_THREADS: u32 = 128;
 const REDUCE_THREADS: u32 = 64;
-const BITMAP_WORDS: u32 = REDUCE_THREADS * REDUCE_THREADS;
+// The occupancy bitmap is reduced in blocks, then their totals in one group.
+// `ROOT_THREADS` in terrain_lod.hlsl is the number of blocks.
+const ROOT_THREADS: u32 = 256;
+const BITMAP_WORDS: u32 = REDUCE_THREADS * ROOT_THREADS;
 const POOL_CAPACITY: u32 = 32 * BITMAP_WORDS;
 // Large maps have more nodes than one row of dispatched groups can initialise.
 const INIT_ROW_GROUPS: u32 = 32_768;
@@ -58,6 +61,8 @@ pub struct TerrainConstants {
     pub landforms: [f32; 4],
     /// Centre of the meadow that stays clear of trees, far away if there is none.
     pub clearing: [f32; 2],
+    /// The ranges around the map have no look of their own and take after it.
+    pub ranges_follow_map: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -89,6 +94,7 @@ fn constants(map: &TerrainMap) -> TerrainConstants {
             half,
         ],
         clearing: clearing.map_or([1.0e7; 2], |center| center.to_array()),
+        ranges_follow_map: !alpine::has_own_ranges(map),
     }
 }
 
@@ -498,7 +504,9 @@ impl Terrain {
         }
         if !self.initialized {
             list.SetPipelineState(&self.pipeline.init);
-            let groups = (self.constants.grid[1] * NODES_PER_ROOT).div_ceil(UPDATE_THREADS);
+            // One thread per node, and at least one per word of the bitmap.
+            let nodes = self.constants.grid[1] * NODES_PER_ROOT;
+            let groups = nodes.max(BITMAP_WORDS).div_ceil(UPDATE_THREADS);
             list.Dispatch(
                 groups.min(INIT_ROW_GROUPS),
                 groups.div_ceil(INIT_ROW_GROUPS),

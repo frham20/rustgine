@@ -611,6 +611,9 @@ impl AlpineScene {
         frame: u64,
         terrain: &Terrain,
     ) {
+        if self.scenery.tree_count == 0 {
+            return;
+        }
         let srv = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
         let uav = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
         transition(list, &self.scenery.instances, srv, uav);

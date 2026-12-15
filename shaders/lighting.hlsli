@@ -20,7 +20,7 @@ cbuffer Frame : register(b0) {
     uint sunShaftRadialSamples;
     uint sunShaftEdgeRefinement;
     float4 mapExtent; // UV per metre of the inner and outer landform maps, then the band that blends them.
-    float4 mapClearing; // XZ centre of the meadow that stays clear of trees.
+    float4 mapClearing; // XZ centre of the treeless meadow; z is 1 if the ranges take after the map.
 };
 cbuffer ShadowPass : register(b3) { uint shadowSlice; }
 Texture2DArray<float> shadowDepth : register(t1);

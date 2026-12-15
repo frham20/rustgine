@@ -204,7 +204,12 @@ impl Frame {
             sun_shaft_quality: SunShaftQuality::default(),
             _sun_shaft_padding: [0; 2],
             map_extent: terrain.landforms,
-            map_clearing: [terrain.clearing[0], terrain.clearing[1], 0.0, 0.0],
+            map_clearing: [
+                terrain.clearing[0],
+                terrain.clearing[1],
+                terrain.ranges_follow_map as u8 as f32,
+                0.0,
+            ],
         }
     }
 

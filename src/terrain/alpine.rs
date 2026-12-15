@@ -74,6 +74,12 @@ pub fn clearing(map: &TerrainMap) -> Option<Vec2> {
     is_preset(map).then_some(OVERLOOK)
 }
 
+/// The preset at its own size has ranges with a formula that continues beyond
+/// its edge, and a look of their own.
+pub fn has_own_ranges(map: &TerrainMap) -> bool {
+    map.side_m() == DEFAULT_SIDE_M && is_preset(map)
+}
+
 // The far ranges around the preset. Each belt has its own crest and saddles, so
 // the near and far silhouettes separate as the camera moves.
 fn far_height(k: Vec2, radius: f32) -> f32 {
@@ -103,7 +109,7 @@ fn outer_height(p: Vec2) -> f32 {
 pub struct Surroundings<'a> {
     map: &'a TerrainMap,
     water_level: f32,
-    /// The preset at its own size has a formula that continues beyond its edge.
+    /// See `has_own_ranges`.
     preset: bool,
     /// Elevations along the boundary in the order of `edge_sample`. For the
     /// preset, their differences from the formula.
@@ -112,11 +118,14 @@ pub struct Surroundings<'a> {
     integral: Vec<f64>,
     /// The formula alone still meets the edge of the preset.
     pristine: bool,
+    /// Mean elevation of the edge, and its mean departure from that.
+    edge_mean: f32,
+    edge_spread: f32,
 }
 
 impl<'a> Surroundings<'a> {
     pub fn new(map: &'a TerrainMap, water_level: f32) -> Self {
-        let preset = map.side_m() == DEFAULT_SIDE_M && is_preset(map);
+        let preset = has_own_ranges(map);
         let edge: Vec<f32> = (0..4 * map.cells)
             .map(|i| {
                 let (x, z) = Self::edge_sample(map, i);
@@ -135,6 +144,9 @@ impl<'a> Surroundings<'a> {
             integral.push(sum);
         }
         let pristine = preset && edge.iter().all(|&difference| difference == 0.0);
+        let count = edge.len() as f32;
+        let edge_mean = edge.iter().sum::<f32>() / count;
+        let edge_spread = edge.iter().map(|h| (h - edge_mean).abs()).sum::<f32>() / count;
         Self {
             map,
             water_level,
@@ -142,6 +154,8 @@ impl<'a> Surroundings<'a> {
             edge,
             integral,
             pristine,
+            edge_mean,
+            edge_spread,
         }
     }
 
@@ -204,15 +218,16 @@ impl<'a> Surroundings<'a> {
     /// Elevation at `p`, outside the map or on its boundary.
     pub fn height(&self, p: Vec2) -> f32 {
         let half = self.map.side_m() * 0.5;
-        let beyond = p.abs().max_element() - half;
         if self.preset {
             let base = outer_height(p);
             if self.pristine {
                 return base;
             }
-            let fade = 1.0 - smooth(0.0, 680.0, beyond);
+            let fade = 1.0 - smooth(0.0, 680.0, p.abs().max_element() - half);
             return base + fade * self.edge_at(self.edge_position(p), 0.0);
         }
+        // Distance to the square of the map, which rounds its corners.
+        let beyond = (p.abs() - half).max(Vec2::ZERO).length();
         if beyond <= 0.0 {
             return self.map.height_at(p);
         }
@@ -220,12 +235,25 @@ impl<'a> Surroundings<'a> {
         // extend outwards as parallel ridges.
         let window = (0.6 * beyond).min(half * 0.5) / self.map.step_m;
         let edge = self.edge_at(self.edge_position(p), window);
-        let far = far_height(p * 0.001, beyond * 0.001 + 2.5) + self.water_level - LAKE_LEVEL;
-        let reach = (2.0 * (edge - far).abs()).clamp(680.0, 2000.0);
-        let blend = smooth(0.0, reach, beyond);
-        let detail =
-            (fractal(p * 0.005, 133) - 0.5) * 90.0 * smooth(0.0, 200.0, beyond) * (1.0 - blend);
-        edge + (far - edge) * blend + detail
+        // Foothills as high and as rough as the edge lead to the far ranges.
+        let range = p.abs().max_element() - half;
+        let water = self.water_level;
+        let lift =
+            (self.edge_mean - water - 90.0).max(0.0) * (1.0 - smooth(1500.0, 6000.0, beyond));
+        let hills = (fractal(p * 0.0011, 61) - 0.5)
+            * 2.5
+            * self.edge_spread
+            * (1.0 - smooth(3000.0, 8000.0, beyond));
+        let far = far_height(p * 0.001, range * 0.001 + 2.5) + water - LAKE_LEVEL;
+        let target = (far + lift + hills).max(water + 10.0);
+        // The noise keeps shores and slopes from following the outline of the map.
+        let wander = (fractal(p * 0.003, 133) - 0.5) * 900.0 * smooth(0.0, 400.0, beyond);
+        let reach = (2.0 * (edge - target).abs()).clamp(680.0, 2000.0);
+        let blend = smooth(0.0, reach, beyond + wander);
+        let detail = (fractal(p * 0.006, 211) - 0.5)
+            * (0.4 * self.edge_spread).max(60.0)
+            * smooth(0.0, 200.0, beyond);
+        edge + (target - edge) * blend + detail
     }
 }
 
@@ -326,7 +354,8 @@ pub fn landform_maps(
                 }
                 let shelter = smooth(-0.04, 0.20, hollow / 8.0);
                 let source = smooth(0.47, 1.02, cliff);
-                let canopy = if inner {
+                // The preset's outer ranges are drawn without forest.
+                let canopy = if inner || !around.preset {
                     let dx = height(x + 1, z) - height(x - 1, z);
                     let dz = height(x, z + 1) - height(x, z - 1);
                     let slope = dx.hypot(dz) / (2.0 * step);

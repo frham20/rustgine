@@ -40,8 +40,18 @@ AlpineSurface mountainSurface(Surface input) {
     float grain = filteredMottling(grainUV, max(length(ddx(grainUV)),length(ddy(grainUV))));
     float3 base = lerp(float3(0.043, 0.083, 0.043), float3(0.24, 0.23, 0.195),
                        smoothstep(0.25, 0.85, alpine + 0.18 * grain));
-    return alpineSurface(input.world, n, base * (0.8 + 0.4 * grain), 0.92, smoothstep(0.48, 0.90, alpine),
-                         (drawFlags & 3) == 2 ? 0.25 : 1);
+    base *= 0.8 + 0.4 * grain;
+    float rock = smoothstep(0.48, 0.90, alpine);
+    // Around a map without ranges of its own, start from the terrain's palette at
+    // the edge, so that its border does not show.
+    float footprint = max(length(ddx(input.world.xz)), length(ddy(input.world.xz)));
+    float beyond = length(max(abs(input.world.xz) - mapExtent.w, 0));
+    float join = mapClearing.z * (1 - smoothstep(600, 2500, beyond));
+    if (join > 0) {
+        base = lerp(base, distantHillside(input.world, n, footprint), join);
+        rock = lerp(rock, terrainMaterials(input.world, n, footprint).rock, join);
+    }
+    return alpineSurface(input.world, n, base, 0.92, rock, (drawFlags & 3) == 2 ? 0.25 : 1);
 }
 
 GBuffer land_ps(Surface input) {

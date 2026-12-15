@@ -13,6 +13,7 @@ RWByteAddressBuffer arguments : register(u5);
 static const uint KEEP = 0, SPLIT = 1, MERGE = 2;
 static const uint UPDATE_THREADS = 128;
 static const uint REDUCE_THREADS = 64;
+static const uint ROOT_THREADS = 256; // Blocks of REDUCE_THREADS bitmap words.
 static const float SPLIT_PIXELS = 6.0, MERGE_PIXELS = 3.9;
 // Threads in one row of the initialisation dispatch.
 static const uint INIT_ROW_THREADS = 32768 * UPDATE_THREADS;
@@ -170,11 +171,11 @@ void terrain_apply(uint rank : SV_DispatchThreadID) {
     }
 }
 
-groupshared uint counts[REDUCE_THREADS];
+groupshared uint counts[ROOT_THREADS];
 
-void reduceSubtree(uint base, uint lane) {
+void reduceSubtree(uint base, uint lane, uint width) {
     GroupMemoryBarrierWithGroupSync();
-    [unroll] for (uint step = 1; step < REDUCE_THREADS; step *= 2) {
+    [unroll] for (uint step = 1; step < width; step *= 2) {
         base /= 2;
         if (lane % (step * 2) == 0) {
             counts[lane] += counts[lane + step];
@@ -192,13 +193,13 @@ void terrain_reduce_blocks(uint id : SV_DispatchThreadID, uint lane : SV_GroupIn
     sumTree[words * 2 + id] = bits;
     sumTree[words + id] = count;
     counts[lane] = count;
-    reduceSubtree(words + id - lane, lane);
+    reduceSubtree(words + id - lane, lane, REDUCE_THREADS);
 }
 
-[numthreads(REDUCE_THREADS, 1, 1)]
+[numthreads(ROOT_THREADS, 1, 1)]
 void terrain_reduce_root(uint lane : SV_GroupIndex) {
-    counts[lane] = sumTree[REDUCE_THREADS + lane];
-    reduceSubtree(REDUCE_THREADS, lane);
+    counts[lane] = sumTree[ROOT_THREADS + lane];
+    reduceSubtree(ROOT_THREADS, lane, ROOT_THREADS);
     if (lane == 0) {
         uint active = counts[0];
         arguments.Store3(0, uint3((active + UPDATE_THREADS - 1) / UPDATE_THREADS, 1, 1));
