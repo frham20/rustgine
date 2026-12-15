@@ -51,6 +51,7 @@ GBuffer terrain_ps(TerrainVertex input) {
     float2 dx = ddx(xz), dy = ddy(xz);
     float footprint = max(length(dx), length(dy));
     TerrainMaterials material = terrainMaterials(input.world, n, footprint);
+    float dry = dryGround(input.world.y);
 
     float3 base = 0;
     if (material.organic > 0.0) {
@@ -61,11 +62,16 @@ GBuffer terrain_ps(TerrainVertex input) {
     if (material.mineral > 0.0) {
         float variation = filteredMottling(xz * 0.058 + float2(34, 12), footprint * 0.058);
         float gravel = 1.4 * variation + 0.42 * material.slope - 0.24;
+        // Under the water, the sand and the gravel only: not the compacted earth.
+        gravel = lerp(lerp(0.34, 1.0, saturate(gravel)), gravel, dry);
         base += material.mineral * sampleFamily(8, gravel, 1.35, xz, dx, dy);
     }
     if (material.rock > 0.0) {
         float variation = filteredMottling(xz * 0.034 + float2(8, 56), footprint * 0.034);
-        base += material.rock * sampleFamily(12, 1.5 * variation - 0.25, 3.6, xz, dx, dy);
+        // Under the water, the limestone and the shale only: not the lichen.
+        float stone = 1.5 * variation - 0.25;
+        stone = lerp(min(stone, 0.30), stone, dry);
+        base += material.rock * sampleFamily(12, stone, 3.6, xz, dx, dy);
     }
 
     // Retain broad color variation past the distance where the texture mips average out.

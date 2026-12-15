@@ -48,6 +48,7 @@ GeologySurface mountainSurface(Surface input) {
         base = lerp(base, distantHillside(input.world, n, footprint), join);
         rock = lerp(rock, terrainMaterials(input.world, n, footprint).rock, join);
     }
+    base = lerp(SUBMERGED_GROUND, base, dryGround(input.world.y));
     return geologySurface(input.world, n, base, 0.92, rock);
 }
 

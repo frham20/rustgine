@@ -108,7 +108,7 @@ GeologySurface geologySurface(float3 p, float3 n, float3 groundColor, float grou
     s.roughness = lerp(s.roughness, 0.85, shingle);
     // Replace the mottled gaps between subpixel crowns with mean stand cover.
     float crownPixels = 6.5 * terrainParams.z / max(1, distance(camera.xyz, p));
-    float canopy = land.b * canopyBlend(crownPixels) * (1 - deposit.y);
+    float canopy = land.b * canopyBlend(crownPixels) * (1 - deposit.y) * dryGround(p.y);
     s.color = lerp(s.color, CANOPY_COLOR, canopy * 0.90);
     s.normal = normalize(lerp(s.normal, float3(0,1,0), canopy * 0.65));
     return s;

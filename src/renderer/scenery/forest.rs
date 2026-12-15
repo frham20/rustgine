@@ -137,6 +137,12 @@ pub(super) fn scatter_tile(
     // The placed trees come last, and stand on the ground as it is now.
     for tree in placed {
         let y = map.height_at(tree.position);
+        // A tree stands on dry ground, as the tree tool plants it. One that the
+        // ground fell away under stays in the map, out of sight, and comes back
+        // if the ground rises.
+        if y < water_level {
+            continue;
+        }
         trees.push([tree.position.x, y - 0.8, tree.position.y, tree.height]);
         lo = lo.min(y - 1.0);
         hi = hi.max(y + tree.height);

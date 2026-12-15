@@ -51,6 +51,16 @@ float2 depositsAt(float3 world, float3 n, float2 terrain, float footprint) {
     return float2(scree, snow);
 }
 
+// Ground under the water has no plants, only sand, gravel and rock. This is the
+// share of the ground that is dry enough for them, from the waterline of the
+// map up: none until 0.3 m above it, all of it from 4.5 m, so that a bank of
+// wet sand and pebbles borders the water.
+static const float SHORE_WET_M = 0.3;
+static const float SHORE_DRY_M = 4.5;
+float dryGround(float y) { return smoothstep(lakeLevel + SHORE_WET_M, lakeLevel + SHORE_DRY_M, y); }
+// What a bed looks like from afar, once its sand and gravel are too small to see.
+static const float3 SUBMERGED_GROUND = float3(0.24, 0.215, 0.165);
+
 struct TerrainMaterials {
     float slope;
     float moisture;
@@ -105,6 +115,7 @@ float3 distantHillside(float3 world, float3 n, float footprint) {
     float bare = smoothstep(0.32, 0.78, length(n.xz) + 0.45 * (1 - timber));
     float3 hillside = lerp(float3(0.086, 0.141, 0.042), rock, bare);
     hillside = lerp(hillside, float3(0.030,0.068,0.039), timber * (1 - bare) * 0.86);
+    hillside = lerp(SUBMERGED_GROUND, hillside, dryGround(world.y));
     return hillside * (0.86 + 0.25 * grain);
 }
 
@@ -129,8 +140,10 @@ TerrainMaterials terrainMaterials(float3 world, float3 normal, float footprint) 
     material.organic = (1.0 - material.rock - material.mineral) * smoothstep(0.62, 0.93, material.moisture)
                      * smoothstep(0.24, 0.82, groundCover);
     material.meadow = 1.0 - material.rock - material.mineral - material.organic;
-    float bank = smoothstep(lakeLevel + 0.3, lakeLevel + 4.5, world.y);
-    material.mineral += material.meadow * (1 - bank);
-    material.meadow *= bank;
+    // Plants and moss give way to sand and gravel at the water.
+    float dry = dryGround(world.y);
+    material.mineral += (material.meadow + material.organic) * (1 - dry);
+    material.meadow *= dry;
+    material.organic *= dry;
     return material;
 }
