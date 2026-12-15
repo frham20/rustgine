@@ -22,10 +22,11 @@ Texture2DArray<float4> landforms : register(t16);
 SamplerState landformSampler : register(s3);
 
 float3 alpineLandforms(float2 p, float2 dx, float2 dy) {
-    float blend = smoothstep(2250, 2500, max(abs(p.x), abs(p.y)));
+    float blend = smoothstep(mapExtent.z, mapExtent.w, max(abs(p.x), abs(p.y)));
     float3 inner = 0, outer = 0;
-    if (blend < 1) inner = landforms.SampleGrad(landformSampler, float3(p / 5000 + 0.5, 0), dx / 5000, dy / 5000).rgb;
-    if (blend > 0) outer = landforms.SampleGrad(landformSampler, float3(p / 32000 + 0.5, 1), dx / 32000, dy / 32000).rgb;
+    float near = mapExtent.x, far = mapExtent.y;
+    if (blend < 1) inner = landforms.SampleGrad(landformSampler, float3(p * near + 0.5, 0), dx * near, dy * near).rgb;
+    if (blend > 0) outer = landforms.SampleGrad(landformSampler, float3(p * far + 0.5, 1), dx * far, dy * far).rgb;
     return lerp(inner, outer, blend);
 }
 
@@ -92,6 +93,19 @@ float3 tintMeadow(float3 base, float3 scale) {
         tinted = lerp(luminance.xxx, tinted, (1.0 - luminance) / (peak - luminance));
     }
     return tinted;
+}
+
+// The colour that slopes take once the individual tiles are too small to see.
+float3 distantHillside(float3 world, float3 n, float footprint) {
+    float2 xz = world.xz;
+    float timber = 1 - smoothstep(lakeLevel + 350, lakeLevel + 510, world.y);
+    float clear = smoothstep(105, 275, length(xz - mapClearing.xy));
+    float grain = filteredMottling(xz * 0.004, footprint * 0.004);
+    float3 rock = lerp(float3(0.15,0.155,0.145), float3(0.31,0.30,0.255), grain);
+    float bare = smoothstep(0.32, 0.78, length(n.xz) + 0.45 * (1 - timber));
+    float3 hillside = lerp(float3(0.086, 0.141, 0.042), rock, bare);
+    hillside = lerp(hillside, float3(0.030,0.068,0.039), clear * timber * (1 - bare) * 0.86);
+    return hillside * (0.86 + 0.25 * grain);
 }
 
 TerrainMaterials terrainMaterials(float3 world, float3 normal, float footprint) {

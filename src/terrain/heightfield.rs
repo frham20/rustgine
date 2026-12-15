@@ -1,23 +1,24 @@
+//! Noise, and the data that the level of detail derives from a map.
+
+use super::map::{TerrainMap, CELL_BLOCK};
 use glam::{IVec2, Vec2, Vec3};
+use rayon::prelude::*;
 
-pub const SIDE_METERS: f32 = 5_000.0;
-pub const ROOT_GRID: u32 = 8;
-pub const MAX_DEPTH: u32 = 12;
-pub const ROOT_COUNT: u32 = 2 * ROOT_GRID * ROOT_GRID;
+/// Cells along each side of the square that one pair of level-of-detail roots
+/// covers. Every map is a whole number of these, so the depth of the roots stays
+/// the same and only their number follows the size of the map.
+/// `ROOT_CELLS` in terrain_common.hlsli has the same value.
+pub const ROOT_CELLS: u32 = CELL_BLOCK;
+/// Bisections from a root down to a triangle of one cell.
+pub const MAX_DEPTH: u32 = 2 * ROOT_CELLS.ilog2();
+/// Node IDs of one root: a binary heap that starts at 1.
 pub const NODES_PER_ROOT: u32 = 2 << MAX_DEPTH;
-pub const GRID_CELLS: u32 = ROOT_GRID << (MAX_DEPTH / 2);
-pub const GRID_STEP: f32 = SIDE_METERS / GRID_CELLS as f32;
+/// Only the nodes above the finest level have an error to store. The finest ones
+/// are exact, and the shaders derive the corners of any node from its ID.
+pub const ERRORS_PER_ROOT: u32 = 1 << MAX_DEPTH;
 
-#[repr(C)]
-#[derive(Clone, Copy, Default)]
-pub struct Node {
-    pub(super) corners: [u32; 3],
-    error: f32,
-}
-
-pub struct Heightfield {
-    pub samples: Vec<f32>,
-    pub nodes: Vec<Node>,
+pub fn root_count(cells: u32) -> u32 {
+    2 * (cells / ROOT_CELLS).pow(2)
 }
 
 fn smooth(t: f32) -> f32 {
@@ -54,74 +55,64 @@ pub(super) fn fractal(mut p: Vec2, seed: u32) -> f32 {
     elevation
 }
 
-impl Heightfield {
-    pub fn generate() -> Self {
-        let mut field = Self {
-            samples: (0..=GRID_CELLS)
-                .flat_map(|z| {
-                    (0..=GRID_CELLS).map(move |x| {
-                        let p = Vec2::new(x as f32, z as f32) * GRID_STEP;
-                        super::alpine::height(p - Vec2::splat(SIDE_METERS * 0.5))
-                    })
-                })
-                .collect(),
-            nodes: vec![Node::default(); (ROOT_COUNT * NODES_PER_ROOT) as usize],
-        };
-        let tile = (GRID_CELLS / ROOT_GRID) as i32;
-        for z in 0..ROOT_GRID {
-            for x in 0..ROOT_GRID {
-                let nw = IVec2::new(x as i32, z as i32) * tile;
-                let sw = nw + IVec2::new(0, tile);
-                let se = nw + IVec2::splat(tile);
-                let ne = nw + IVec2::new(tile, 0);
-                let root = 2 * (z * ROOT_GRID + x);
-                field.build(root * NODES_PER_ROOT, 1, [nw, sw, se]);
-                field.build((root + 1) * NODES_PER_ROOT, 1, [se, ne, nw]);
+/// Writes height and normal of every sample, in the order of `map.heights`.
+/// `vertices` is only written, so it may be write-combined memory.
+pub(super) fn write_vertices(map: &TerrainMap, vertices: &mut [[f32; 4]]) {
+    let last = IVec2::splat(map.cells as i32);
+    let sample = |x: i32, z: i32| map.height(x as u32, z as u32);
+    vertices
+        .par_chunks_mut(map.samples() as usize)
+        .enumerate()
+        .for_each(|(z, row)| {
+            for (x, vertex) in row.iter_mut().enumerate() {
+                let p = IVec2::new(x as i32, z as i32);
+                let lo = (p - IVec2::ONE).max(IVec2::ZERO);
+                let hi = (p + IVec2::ONE).min(last);
+                let dx = sample(hi.x, p.y) - sample(lo.x, p.y);
+                let dz = sample(p.x, hi.y) - sample(p.x, lo.y);
+                let normal = Vec3::new(
+                    -dx / (hi.x - lo.x) as f32,
+                    map.step_m,
+                    -dz / (hi.y - lo.y) as f32,
+                )
+                .normalize();
+                *vertex = [sample(p.x, p.y), normal.x, normal.y, normal.z];
             }
-        }
-        field
-    }
+        });
+}
 
-    fn sample(&self, p: IVec2) -> f32 {
-        self.samples[(p.y as u32 * (GRID_CELLS + 1) + p.x as u32) as usize]
-    }
+/// Writes the world-space error of every node that can split, `ERRORS_PER_ROOT`
+/// per root, indexed by the node's place in the root's heap. Like the vertices,
+/// `errors` is only written.
+pub(super) fn write_node_errors(map: &TerrainMap, errors: &mut [f32]) {
+    let tiles = map.cells / ROOT_CELLS;
+    let span = ROOT_CELLS as i32;
+    errors
+        .par_chunks_mut(ERRORS_PER_ROOT as usize)
+        .enumerate()
+        .for_each(|(root, errors)| {
+            let tile = root as u32 / 2;
+            let nw = IVec2::new((tile % tiles) as i32, (tile / tiles) as i32) * span;
+            let se = nw + IVec2::splat(span);
+            let corners = if root % 2 == 0 {
+                [nw, nw + IVec2::new(0, span), se]
+            } else {
+                [se, nw + IVec2::new(span, 0), nw]
+            };
+            node_error(map, errors, 1, corners);
+        });
+}
 
-    pub fn vertices(&self) -> Vec<[f32; 4]> {
-        let last = IVec2::splat(GRID_CELLS as i32);
-        (0..=last.y)
-            .flat_map(|z| {
-                (0..=last.x).map(move |x| {
-                    let p = IVec2::new(x, z);
-                    let lo = (p - IVec2::ONE).max(IVec2::ZERO);
-                    let hi = (p + IVec2::ONE).min(last);
-                    let dx = self.sample(IVec2::new(hi.x, z)) - self.sample(IVec2::new(lo.x, z));
-                    let dz = self.sample(IVec2::new(x, hi.y)) - self.sample(IVec2::new(x, lo.y));
-                    let normal = Vec3::new(
-                        -dx / (hi.x - lo.x) as f32,
-                        GRID_STEP,
-                        -dz / (hi.y - lo.y) as f32,
-                    )
-                    .normalize();
-                    [self.sample(p), normal.x, normal.y, normal.z]
-                })
-            })
-            .collect()
+fn node_error(map: &TerrainMap, errors: &mut [f32], index: usize, [a, b, c]: [IVec2; 3]) -> f32 {
+    if index >= errors.len() {
+        return 0.0;
     }
-
-    fn build(&mut self, root: u32, index: u32, [a, b, c]: [IVec2; 3]) -> f32 {
-        let mut error = 0.0;
-        if index < 1 << MAX_DEPTH {
-            let m = (a + c) / 2;
-            let left = self.build(root, index * 2, [b, m, a]);
-            let right = self.build(root, index * 2 + 1, [c, m, b]);
-            // A split only moves the new midpoint away from the parent's plane.
-            error =
-                left.max(right) + (self.sample(m) - 0.5 * (self.sample(a) + self.sample(c))).abs();
-        }
-        self.nodes[(root + index) as usize] = Node {
-            corners: [a, b, c].map(|p| p.x as u32 | ((p.y as u32) << 16)),
-            error,
-        };
-        error
-    }
+    let sample = |p: IVec2| map.height(p.x as u32, p.y as u32);
+    let m = (a + c) / 2;
+    let left = node_error(map, errors, index * 2, [b, m, a]);
+    let right = node_error(map, errors, index * 2 + 1, [c, m, b]);
+    // A split only moves the new midpoint away from the parent's plane.
+    let error = left.max(right) + (sample(m) - 0.5 * (sample(a) + sample(c))).abs();
+    errors[index] = error;
+    error
 }

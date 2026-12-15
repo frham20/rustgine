@@ -349,7 +349,6 @@ pub struct Renderer {
     cloud_shadow: ID3D12Resource,
     cloud_quality: CloudQuality,
     sun_shaft_quality: SunShaftQuality,
-    _landforms: ID3D12Resource,
     shadow_size: u32,
     alpine_shadows_valid: bool,
     overlay: Overlay,
@@ -472,6 +471,7 @@ impl Renderer {
             scene_pipelines,
             slots.len(),
             options,
+            srv.cpu(LANDFORMS_SRV),
             &mut staging,
         )?;
         println!("Grass path: {grass_path}");
@@ -490,25 +490,6 @@ impl Renderer {
         )?;
         device.CreateRenderTargetView(&cloud_shadow, None, rtv.cpu(CLOUD_SHADOW_RTV));
         device.CreateShaderResourceView(&cloud_shadow, None, srv.cpu(CLOUD_SHADOW_SRV));
-        let landform_side = crate::terrain::alpine::LANDFORM_SIDE;
-        let landforms = crate::terrain::alpine::landform_maps(&scene.terrain);
-        let layers = landforms.map(|rgba| sampled_texture::rgba_mips(rgba, landform_side, false));
-        let mut desc = texture(
-            landform_side as u32,
-            landform_side as u32,
-            DXGI_FORMAT_R8G8B8A8_UNORM,
-            D3D12_RESOURCE_FLAG_NONE,
-        );
-        desc.DepthOrArraySize = layers.len() as u16;
-        desc.MipLevels = (landform_side.ilog2() + 1) as u16;
-        let landforms = sampled_texture::upload_mips(
-            &device,
-            &list,
-            srv.cpu(LANDFORMS_SRV),
-            &mut staging,
-            &desc,
-            &layers.each_ref().map(Vec::as_slice),
-        )?;
         device.CreateShaderResourceView(
             None,
             Some(&D3D12_SHADER_RESOURCE_VIEW_DESC {
@@ -553,7 +534,6 @@ impl Renderer {
             cloud_shadow,
             cloud_quality: CloudQuality::default(),
             sun_shaft_quality: SunShaftQuality::default(),
-            _landforms: landforms,
             shadow_size: DEFAULT_SHADOW_SIZE,
             alpine_shadows_valid: false,
             overlay,
@@ -1123,6 +1103,7 @@ impl Renderer {
             self.output.hdr,
             self.output.peak_nits,
         );
+        frame.set_terrain(self.scene.terrain.constants());
         frame.fps_hud = fps;
         frame.cloud_quality = self.cloud_quality;
         frame.sun_shaft_quality = self.sun_shaft_quality;

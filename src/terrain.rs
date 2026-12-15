@@ -9,13 +9,15 @@ pub mod pick;
 mod update;
 
 use crate::{
-    gpu::{buffer, buffer_with_flags, readback_u32, transition, uav_barrier, upload_to_gpu},
+    gpu::{buffer, buffer_with_flags, readback_u32, transition, uav_barrier},
     pipeline::{root_descriptor, serialize_signature, shader},
     scene::TerrainLodView,
 };
-use heightfield::{Heightfield, GRID_CELLS, NODES_PER_ROOT, ROOT_COUNT, ROOT_GRID};
+use heightfield::{
+    root_count, write_node_errors, write_vertices, ERRORS_PER_ROOT, NODES_PER_ROOT, ROOT_CELLS,
+};
 use map::TerrainMap;
-use std::mem::ManuallyDrop;
+use std::{mem::ManuallyDrop, ptr, slice};
 use windows::{
     core::Result,
     Win32::Graphics::{
@@ -24,14 +26,18 @@ use windows::{
     },
 };
 
-pub use heightfield::{GRID_STEP, MAX_DEPTH, SIDE_METERS};
+pub use heightfield::MAX_DEPTH;
 
 const UPDATE_THREADS: u32 = 128;
 const REDUCE_THREADS: u32 = 64;
-const BITMAP_WORDS: u32 = REDUCE_THREADS * REDUCE_THREADS;
+// The occupancy bitmap is reduced in blocks, then their totals in one group.
+// `ROOT_THREADS` in terrain_lod.hlsl is the number of blocks.
+const ROOT_THREADS: u32 = 256;
+const BITMAP_WORDS: u32 = REDUCE_THREADS * ROOT_THREADS;
 const POOL_CAPACITY: u32 = 32 * BITMAP_WORDS;
-const NODE_COUNT: u32 = ROOT_COUNT * NODES_PER_ROOT;
-const VERTEX_COUNT: u32 = (GRID_CELLS + 1) * (GRID_CELLS + 1);
+// Large maps have more nodes than one row of dispatched groups can initialise.
+const INIT_ROW_GROUPS: u32 = 32_768;
+const SEAM_CLEAR_THREADS: u32 = 8;
 const SEAM_STRIDE_PARAM: u32 = 13;
 const INDEX_BYTES: u32 = POOL_CAPACITY * 3 * size_of::<u32>() as u32;
 const INDEX: D3D12_RESOURCE_STATES = D3D12_RESOURCE_STATE_INDEX_BUFFER;
@@ -42,7 +48,22 @@ const SRV: D3D12_RESOURCE_STATES = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURC
 const INDIRECT: D3D12_RESOURCE_STATES = D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT;
 const COPY_SOURCE: D3D12_RESOURCE_STATES = D3D12_RESOURCE_STATE_COPY_SOURCE;
 
-pub const GRID: [u32; 4] = [GRID_CELLS, ROOT_COUNT, NODES_PER_ROOT, POOL_CAPACITY];
+/// What the frame constants need to know about the terrain on screen.
+#[derive(Clone, Copy)]
+pub struct TerrainConstants {
+    pub step_m: f32,
+    /// Cells per side, root count, nodes per root and pool capacity.
+    pub grid: [u32; 4],
+    /// The elevation that the lake, the haze and the material bands start from.
+    pub water_level: f32,
+    /// UV per metre of the inner and outer landform maps, then the band that
+    /// blends them. Reciprocals, as the shader compiler uses for constants.
+    pub landforms: [f32; 4],
+    /// Centre of the meadow that stays clear of trees, far away if there is none.
+    pub clearing: [f32; 2],
+    /// The ranges around the map have no look of their own and take after it.
+    pub ranges_follow_map: bool,
+}
 
 #[derive(Clone, Copy)]
 #[repr(u32)]
@@ -50,6 +71,29 @@ pub enum Projection {
     Camera,
     Shadow,
     Reflection,
+}
+
+fn constants(map: &TerrainMap) -> TerrainConstants {
+    let half = map.side_m() * 0.5;
+    let clearing = alpine::clearing(map);
+    TerrainConstants {
+        step_m: map.step_m,
+        grid: [
+            map.cells,
+            root_count(map.cells),
+            NODES_PER_ROOT,
+            POOL_CAPACITY,
+        ],
+        water_level: map.water_level,
+        landforms: [
+            1.0 / map.side_m(),
+            1.0 / alpine::outer_span(map.side_m()),
+            half - half / 10.0,
+            half,
+        ],
+        clearing: clearing.map_or([1.0e7; 2], |center| center.to_array()),
+        ranges_follow_map: !alpine::has_own_ranges(map),
+    }
 }
 
 // One per frame slot. The renderer waits for the slot's existing fence before reuse.
@@ -176,20 +220,81 @@ impl LodPipeline {
     }
 }
 
-pub struct Terrain {
-    pipeline: LodPipeline,
-    nodes: ID3D12Resource,
+/// The buffers whose size follows the number of cells.
+struct Relief {
+    cells: u32,
+    node_errors: ID3D12Resource,
     base_vertices: ID3D12Resource,
     edge_constraints: ID3D12Resource,
     resolved_vertices: ID3D12Resource,
+    leaf_slots: ID3D12Resource,
+}
+
+unsafe fn storage(device: &ID3D12Device, bytes: u64) -> Result<ID3D12Resource> {
+    buffer_with_flags(
+        device,
+        bytes,
+        D3D12_HEAP_TYPE_DEFAULT,
+        D3D12_RESOURCE_STATE_COMMON,
+        D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
+    )
+}
+
+impl Relief {
+    unsafe fn new(device: &ID3D12Device, cells: u32) -> Result<Self> {
+        let samples = u64::from(cells + 1).pow(2);
+        let roots = u64::from(root_count(cells));
+        Ok(Self {
+            cells,
+            node_errors: storage(device, roots * u64::from(ERRORS_PER_ROOT) * 4)?,
+            base_vertices: storage(device, samples * 16)?,
+            edge_constraints: storage(device, samples * 4)?,
+            resolved_vertices: storage(device, samples * 16)?,
+            leaf_slots: storage(device, roots * u64::from(NODES_PER_ROOT) * 4)?,
+        })
+    }
+}
+
+// Fills a staging buffer in place, so that large maps are not copied twice.
+// `target` is in the common state, either new or decayed after its last use.
+unsafe fn upload_filled<T>(
+    device: &ID3D12Device,
+    list: &ID3D12GraphicsCommandList,
+    target: &ID3D12Resource,
+    len: usize,
+    staging: &mut Vec<ID3D12Resource>,
+    fill: impl FnOnce(&mut [T]),
+) -> Result<()> {
+    let bytes = (len * size_of::<T>()) as u64;
+    let source = buffer(
+        device,
+        bytes,
+        D3D12_HEAP_TYPE_UPLOAD,
+        D3D12_RESOURCE_STATE_GENERIC_READ,
+    )?;
+    let mut mapped = ptr::null_mut();
+    source.Map(0, Some(&D3D12_RANGE::default()), Some(&mut mapped))?;
+    // New committed resources are zeroed, so every element is a valid value.
+    fill(slice::from_raw_parts_mut(mapped.cast::<T>(), len));
+    source.Unmap(0, None);
+    list.CopyBufferRegion(target, 0, &source, 0, bytes);
+    transition(list, target, D3D12_RESOURCE_STATE_COPY_DEST, SRV);
+    staging.push(source);
+    Ok(())
+}
+
+pub struct Terrain {
+    pipeline: LodPipeline,
+    relief: Relief,
     indices: ID3D12Resource,
     pool: ID3D12Resource,
-    leaf_slots: ID3D12Resource,
     commands: ID3D12Resource,
     occupancy: ID3D12Resource,
     tree: ID3D12Resource,
     arguments: ID3D12Resource,
-    samples: Vec<f32>,
+    /// The map on screen, without the layers that only the tools read.
+    map: TerrainMap,
+    constants: TerrainConstants,
     initialized: bool,
     lod_view: Option<TerrainLodView>,
     generation: u64,
@@ -202,71 +307,104 @@ impl Terrain {
         list: &ID3D12GraphicsCommandList,
         staging: &mut Vec<ID3D12Resource>,
     ) -> Result<Self> {
-        let field = Heightfield::generate();
-        let nodes = upload_to_gpu(device, list, &field.nodes, SRV, staging)?;
-        let base_vertices = upload_to_gpu(device, list, &field.vertices(), SRV, staging)?;
-        let storage = |bytes| {
-            buffer_with_flags(
-                device,
-                bytes,
-                D3D12_HEAP_TYPE_DEFAULT,
-                D3D12_RESOURCE_STATE_COMMON,
-                D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
-            )
-        };
-        Ok(Self {
+        let map = TerrainMap::alpine_lake();
+        let mut terrain = Self {
             pipeline: LodPipeline::new(device)?,
-            nodes,
-            base_vertices,
-            edge_constraints: storage(u64::from(VERTEX_COUNT) * 4)?,
-            resolved_vertices: storage(u64::from(VERTEX_COUNT) * 16)?,
-            indices: storage(u64::from(INDEX_BYTES))?,
+            relief: Relief::new(device, map.cells)?,
+            indices: storage(device, u64::from(INDEX_BYTES))?,
             // Node IDs by slot, followed by the compact list of occupied slots.
-            pool: storage(u64::from(POOL_CAPACITY) * 2 * 4)?,
-            leaf_slots: storage(u64::from(NODE_COUNT) * 4)?,
-            commands: storage(u64::from(POOL_CAPACITY) * 16)?,
+            pool: storage(device, u64::from(POOL_CAPACITY) * 2 * 4)?,
+            commands: storage(device, u64::from(POOL_CAPACITY) * 16)?,
             occupancy: storage(
+                device,
                 u64::from(BITMAP_WORDS + POOL_CAPACITY.div_ceil(UPDATE_THREADS) + 1) * 4,
             )?,
-            tree: storage(u64::from(3 * BITMAP_WORDS) * 4)?,
-            arguments: storage(STABLE_OFFSET + 4)?,
-            samples: field.samples,
+            tree: storage(device, u64::from(3 * BITMAP_WORDS) * 4)?,
+            arguments: storage(device, STABLE_OFFSET + 4)?,
+            constants: constants(&map),
+            map: TerrainMap {
+                heights: Vec::new(),
+                flow: None,
+                sediment: None,
+                ..map
+            },
             initialized: false,
             lod_view: None,
             generation: 0,
             settled: false,
-        })
+        };
+        terrain.rebuild(device, list, staging, &map)?;
+        Ok(terrain)
     }
 
-    /// Replaces the whole terrain with `map`, which may have another size
-    /// (chantier A). The skeleton does nothing: the startup terrain stays.
+    /// Replaces the whole terrain with `map`, which may have another size. The
+    /// GPU must be idle. Buffers are kept when the number of cells is unchanged.
     pub unsafe fn rebuild(
         &mut self,
-        _device: &ID3D12Device,
-        _list: &ID3D12GraphicsCommandList,
-        _staging: &mut Vec<ID3D12Resource>,
-        _map: &TerrainMap,
+        device: &ID3D12Device,
+        list: &ID3D12GraphicsCommandList,
+        staging: &mut Vec<ID3D12Resource>,
+        map: &TerrainMap,
     ) -> Result<()> {
+        if self.relief.cells != map.cells {
+            self.relief = Relief::new(device, map.cells)?;
+        }
+        upload_filled(
+            device,
+            list,
+            &self.relief.base_vertices,
+            (map.samples() as usize).pow(2),
+            staging,
+            |vertices| write_vertices(map, vertices),
+        )?;
+        upload_filled(
+            device,
+            list,
+            &self.relief.node_errors,
+            (root_count(map.cells) * ERRORS_PER_ROOT) as usize,
+            staging,
+            |errors| write_node_errors(map, errors),
+        )?;
+        self.map.cells = map.cells;
+        self.map.step_m = map.step_m;
+        self.map.water_level = map.water_level;
+        self.map.heights.clone_from(&map.heights);
+        self.constants = constants(map);
+        // Start again from the roots; feedback about the previous map is stale.
+        self.initialized = false;
+        self.lod_view = None;
+        self.settled = false;
         Ok(())
     }
 
+    /// Whether `map` has the size, water and relief that are on screen.
+    pub fn shows(&self, map: &TerrainMap) -> bool {
+        self.map.cells == map.cells
+            && self.map.step_m == map.step_m
+            && self.map.water_level == map.water_level
+            && self.map.heights == map.heights
+    }
+
+    /// The map on screen.
+    pub fn map(&self) -> &TerrainMap {
+        &self.map
+    }
+
+    pub fn constants(&self) -> TerrainConstants {
+        self.constants
+    }
+
+    // The scenery samples the map itself, from several threads.
+    #[allow(dead_code)]
     pub fn approximate_height(&self, xz: glam::Vec2) -> f32 {
-        let p = (xz / GRID_STEP + glam::Vec2::splat(GRID_CELLS as f32 * 0.5))
-            .clamp(glam::Vec2::ZERO, glam::Vec2::splat(GRID_CELLS as f32));
-        let col = (p.x as u32).min(GRID_CELLS - 1);
-        let row = (p.y as u32).min(GRID_CELLS - 1);
-        let i = (row * (GRID_CELLS + 1) + col) as usize;
-        let stride = (GRID_CELLS + 1) as usize;
-        let u = p.x - col as f32;
-        let v = p.y - row as f32;
-        let h = &self.samples;
-        let a = h[i] + u * (h[i + 1] - h[i]);
-        let b = h[i + stride] + u * (h[i + stride + 1] - h[i + stride]);
-        a + v * (b - a)
+        self.map.height_at(xz)
     }
 
     pub unsafe fn bind_base_samples(&self, list: &ID3D12GraphicsCommandList, root: u32) {
-        list.SetComputeRootShaderResourceView(root, self.base_vertices.GetGPUVirtualAddress());
+        list.SetComputeRootShaderResourceView(
+            root,
+            self.relief.base_vertices.GetGPUVirtualAddress(),
+        );
     }
 
     pub unsafe fn bind_active_surface(
@@ -275,10 +413,13 @@ impl Terrain {
         leaves: u32,
         vertices: u32,
     ) {
-        list.SetComputeRootShaderResourceView(leaves, self.leaf_slots.GetGPUVirtualAddress());
+        list.SetComputeRootShaderResourceView(
+            leaves,
+            self.relief.leaf_slots.GetGPUVirtualAddress(),
+        );
         list.SetComputeRootShaderResourceView(
             vertices,
-            self.resolved_vertices.GetGPUVirtualAddress(),
+            self.relief.resolved_vertices.GetGPUVirtualAddress(),
         );
     }
 
@@ -314,22 +455,26 @@ impl Terrain {
     unsafe fn update_mesh(&mut self, list: &ID3D12GraphicsCommandList, frame: u64) {
         if self.initialized {
             transition(list, &self.indices, INDEX, UAV);
-            transition(list, &self.leaf_slots, SRV, UAV);
-            transition(list, &self.resolved_vertices, SRV, UAV);
+            transition(list, &self.relief.leaf_slots, SRV, UAV);
+            transition(list, &self.relief.resolved_vertices, SRV, UAV);
         }
         self.update_lod(list, frame);
         self.resolve_vertices(list);
         transition(list, &self.indices, UAV, INDEX);
-        transition(list, &self.leaf_slots, UAV, SRV);
-        transition(list, &self.resolved_vertices, UAV, SRV);
+        transition(list, &self.relief.leaf_slots, UAV, SRV);
+        transition(list, &self.relief.resolved_vertices, UAV, SRV);
     }
 
     unsafe fn update_lod(&mut self, list: &ID3D12GraphicsCommandList, frame: u64) {
         list.SetComputeRootSignature(&self.pipeline.root);
         list.SetComputeRootConstantBufferView(0, frame);
-        for (index, resource) in [&self.nodes, &self.base_vertices, &self.tree]
-            .into_iter()
-            .enumerate()
+        for (index, resource) in [
+            &self.relief.node_errors,
+            &self.relief.base_vertices,
+            &self.tree,
+        ]
+        .into_iter()
+        .enumerate()
         {
             list.SetComputeRootShaderResourceView(
                 index as u32 + 1,
@@ -338,13 +483,13 @@ impl Terrain {
         }
         for (index, resource) in [
             &self.pool,
-            &self.leaf_slots,
+            &self.relief.leaf_slots,
             &self.commands,
             &self.occupancy,
             &self.tree,
             &self.arguments,
-            &self.edge_constraints,
-            &self.resolved_vertices,
+            &self.relief.edge_constraints,
+            &self.relief.resolved_vertices,
             &self.indices,
         ]
         .into_iter()
@@ -357,7 +502,14 @@ impl Terrain {
         }
         if !self.initialized {
             list.SetPipelineState(&self.pipeline.init);
-            list.Dispatch(NODE_COUNT.div_ceil(UPDATE_THREADS), 1, 1);
+            // One thread per node, and at least one per word of the bitmap.
+            let nodes = self.constants.grid[1] * NODES_PER_ROOT;
+            let groups = nodes.max(BITMAP_WORDS).div_ceil(UPDATE_THREADS);
+            list.Dispatch(
+                groups.min(INIT_ROW_GROUPS),
+                groups.div_ceil(INIT_ROW_GROUPS),
+                1,
+            );
             uav_barrier(list);
             self.reduce(list);
             self.initialized = true;
@@ -378,7 +530,9 @@ impl Terrain {
 
     unsafe fn resolve_vertices(&self, list: &ID3D12GraphicsCommandList) {
         list.SetPipelineState(&self.pipeline.clear_seams);
-        list.Dispatch(VERTEX_COUNT.div_ceil(UPDATE_THREADS), 1, 1);
+        let cells = self.relief.cells;
+        let groups = (cells + 1).div_ceil(SEAM_CLEAR_THREADS);
+        list.Dispatch(groups, groups, 1);
         uav_barrier(list);
 
         list.SetPipelineState(&self.pipeline.mark_seams);
@@ -386,9 +540,9 @@ impl Terrain {
         uav_barrier(list);
 
         list.SetPipelineState(&self.pipeline.resolve_vertices);
-        let mut stride = GRID_CELLS / ROOT_GRID;
+        let mut stride = ROOT_CELLS;
         while stride != 0 {
-            let groups = (GRID_CELLS / stride + 1).div_ceil(8);
+            let groups = (cells / stride + 1).div_ceil(8);
             list.SetComputeRoot32BitConstant(SEAM_STRIDE_PARAM, stride, 0);
             list.Dispatch(groups, groups, 1);
             stride /= 2;
@@ -417,7 +571,7 @@ impl Terrain {
     ) {
         list.SetPipelineState(pipeline);
         list.SetGraphicsRoot32BitConstant(1, projection as u32, 0);
-        for (index, resource) in [&self.leaf_slots, &self.resolved_vertices]
+        for (index, resource) in [&self.relief.leaf_slots, &self.relief.resolved_vertices]
             .into_iter()
             .enumerate()
         {
