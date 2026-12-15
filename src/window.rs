@@ -9,6 +9,10 @@ use windows::{
     core::{w, Error},
     Win32::{
         Foundation::*,
+        Graphics::Dwm::{
+            DwmSetWindowAttribute, DWMWA_BORDER_COLOR, DWMWA_CAPTION_COLOR,
+            DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWINDOWATTRIBUTE,
+        },
         System::LibraryLoader::GetModuleHandleW,
         UI::{
             HiDpi::{SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2},
@@ -52,6 +56,29 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
         }
         _ => DefWindowProcW(hwnd, message, w, l),
     }
+}
+
+/// The grey of the title bar and of the border, the same as the chrome of the
+/// editor, in levels of 0 to 255.
+pub const CAPTION_GRAY: u8 = 21;
+
+/// Makes the title bar dark, to go with the interface. The dark mode is for
+/// Windows 10 and later, the colours for Windows 11; a system that does not
+/// know an attribute leaves it, which is why the results are not looked at.
+unsafe fn dress_title_bar(hwnd: HWND) {
+    let set = |attribute: DWMWINDOWATTRIBUTE, value: u32| {
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            attribute,
+            std::ptr::from_ref(&value).cast(),
+            std::mem::size_of::<u32>() as u32,
+        );
+    };
+    set(DWMWA_USE_IMMERSIVE_DARK_MODE, 1);
+    let gray = u32::from(CAPTION_GRAY);
+    let colour = gray | gray << 8 | gray << 16;
+    set(DWMWA_CAPTION_COLOR, colour);
+    set(DWMWA_BORDER_COLOR, colour);
 }
 
 pub struct OwnedWindow {
@@ -128,6 +155,7 @@ impl OwnedWindow {
             instance,
             Some(std::ptr::from_ref(input.as_ref()).cast()),
         )?;
+        dress_title_bar(hwnd);
         let window = OwnedWindow {
             handle: hwnd,
             input,
