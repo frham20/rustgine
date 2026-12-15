@@ -1,7 +1,7 @@
 //! Applies the active brush to the map under the mouse, and undo and redo
 //! (chantier C).
 
-use super::{EditorState, ViewState};
+use super::{tree_tool, EditorState, ViewState};
 use crate::terrain::{
     brush::{self, BrushTool},
     history::History,
@@ -22,6 +22,7 @@ pub fn update(ui: &Ui, state: &mut EditorState) {
     // history has an open edit for exactly that long.
     let held = state.view.is_some_and(|view| view.pressed);
     if !held && state.history.is_editing() {
+        tree_tool::finish_stroke(state);
         state.history.commit(&state.map);
     }
     shortcuts(ui, state);
@@ -36,6 +37,10 @@ pub fn update(ui: &Ui, state: &mut EditorState) {
         return;
     };
     let center = Vec2::new(hit.x, hit.z);
+    if state.trees.is_active() {
+        tree_tool::update(ui, state, &view, center);
+        return;
+    }
     if view.pressed {
         if !state.history.is_editing() {
             state.brush.target_height = hit.y;
@@ -89,10 +94,13 @@ fn travel(state: &mut EditorState, step: fn(&mut History, &mut TerrainMap) -> Di
     } else {
         state.mark_region(changed);
     }
+    if let Some(area) = state.history.take_tree_change() {
+        state.mark_trees(area);
+    }
 }
 
 /// Outlines the brush on the terrain, over the 3D view.
-fn ring(ui: &Ui, view: &ViewState, map: &TerrainMap, center: Vec2, radius: f32) {
+pub(super) fn ring(ui: &Ui, view: &ViewState, map: &TerrainMap, center: Vec2, radius: f32) {
     let segments = ((radius / map.step_m * 4.0) as usize).clamp(64, 256);
     let half = map.side_m() * 0.5;
     // Points outside the map have no terrain to lie on.

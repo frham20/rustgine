@@ -5,6 +5,7 @@ use crate::{
     terrain::{
         alpine::{self, Surroundings},
         map::{DirtyRect, TerrainMap},
+        trees::{Area, ErasedDisc, PlacedTree},
         water::{Water, DRY, LAKE},
         Changes, Projection, Terrain,
     },
@@ -470,13 +471,65 @@ struct Tile {
     hi: f32,
 }
 
+/// The tile that holds the coordinate `v` of the map plane.
+fn tile_of(map: &TerrainMap, v: f32) -> u32 {
+    let (tiles, tile_size) = forest_grid(map);
+    (((v + map.side_m() * 0.5) / tile_size).max(0.0) as u32).min(tiles - 1)
+}
+
+/// The trees placed by hand and the erased discs, sorted by the tiles that they
+/// touch. Both are empty for a map with none.
+#[derive(Default)]
+struct TileTrees {
+    placed: Vec<Vec<PlacedTree>>,
+    erased: Vec<Vec<ErasedDisc>>,
+}
+
+impl TileTrees {
+    fn new(map: &TerrainMap) -> Self {
+        let layer = &map.trees;
+        if layer.is_empty() {
+            return Self::default();
+        }
+        let (tiles, _) = forest_grid(map);
+        let count = (tiles * tiles) as usize;
+        let mut sorted = Self {
+            placed: vec![Vec::new(); count],
+            erased: vec![Vec::new(); count],
+        };
+        for tree in &layer.placed {
+            let (x, z) = (tile_of(map, tree.position.x), tile_of(map, tree.position.y));
+            sorted.placed[(z * tiles + x) as usize].push(*tree);
+        }
+        for disc in &layer.erased {
+            let (lo, hi) = (disc.center - disc.radius, disc.center + disc.radius);
+            for z in tile_of(map, lo.y)..=tile_of(map, hi.y) {
+                for x in tile_of(map, lo.x)..=tile_of(map, hi.x) {
+                    sorted.erased[(z * tiles + x) as usize].push(*disc);
+                }
+            }
+        }
+        sorted
+    }
+
+    fn of(&self, tile: u32) -> (&[PlacedTree], &[ErasedDisc]) {
+        let tile = tile as usize;
+        (
+            self.placed.get(tile).map_or(&[], Vec::as_slice),
+            self.erased.get(tile).map_or(&[], Vec::as_slice),
+        )
+    }
+}
+
 fn scatter_tile(
     map: &TerrainMap,
     water_level: f32,
     clearing: Option<Vec2>,
     water: Option<&Water>,
+    by_hand: &TileTrees,
     tile: u32,
 ) -> Tile {
+    let (placed, erased) = by_hand.of(tile);
     let (tiles, tile_size) = forest_grid(map);
     let spacing = tile_size / TILE_CELLS as f32;
     let (tx, tz) = (tile % tiles, tile / tiles);
@@ -489,6 +542,9 @@ fn scatter_tile(
             let rand = |salt| (hash(seed ^ salt) >> 8) as f32 / 16_777_216.0;
             let p =
                 origin + (Vec2::new(x as f32, z as f32) + Vec2::new(rand(3), rand(5))) * spacing;
+            if erased.iter().any(|disc| disc.covers(p)) {
+                continue;
+            }
             let y = map.height_at(p);
             let dx = map.height_at(p + Vec2::X * 4.0) - y;
             let dz = map.height_at(p + Vec2::Y * 4.0) - y;
@@ -507,7 +563,24 @@ fn scatter_tile(
             hi = hi.max(y + h);
         }
     }
+    // The placed trees come last, and stand on the ground as it is now.
+    for tree in placed {
+        let y = map.height_at(tree.position);
+        trees.push([tree.position.x, y - 0.8, tree.position.y, tree.height]);
+        lo = lo.min(y - 1.0);
+        hi = hi.max(y + tree.height);
+    }
     Tile { trees, lo, hi }
+}
+
+/// The tiles that a rectangle of the map plane touches.
+fn tiles_under(map: &TerrainMap, lo: Vec2, hi: Vec2) -> impl Iterator<Item = u32> {
+    let (tiles, _) = forest_grid(map);
+    let (x, z) = (
+        tile_of(map, lo.x)..=tile_of(map, hi.x),
+        tile_of(map, lo.y)..=tile_of(map, hi.y),
+    );
+    z.flat_map(move |z| x.clone().map(move |x| z * tiles + x))
 }
 
 // One stand for each tile with trees, which follow each other in the instance
@@ -661,9 +734,10 @@ impl Scenery {
         let water_level = terrain.constants().water_level;
         let clearing = terrain.clearing();
         let (tiles, _) = forest_grid(map);
+        let by_hand = TileTrees::new(map);
         let forest: Vec<Tile> = (0..tiles * tiles)
             .into_par_iter()
-            .map(|tile| scatter_tile(map, water_level, clearing, water, tile))
+            .map(|tile| scatter_tile(map, water_level, clearing, water, &by_hand, tile))
             .collect();
         let mut trees: Vec<[f32; 4]> = forest
             .iter()
@@ -752,27 +826,51 @@ impl Scenery {
         changes: &Changes,
     ) -> Result<()> {
         let map = terrain.map();
-        let (tiles, tile_size) = forest_grid(map);
-        let half = map.side_m() * 0.5;
-        let tile_of = |v: f32| (((v + half) / tile_size).max(0.0) as u32).min(tiles - 1);
         let mut touched = BTreeSet::new();
         for change in changes.iter() {
             // A tree also reads the ground 4 m further along each axis.
             let lo = map.position(change.rect.min.x, change.rect.min.y) - map.step_m - 4.0;
             let hi = map.position(change.rect.max.x - 1, change.rect.max.y - 1) + map.step_m;
-            for z in tile_of(lo.y)..=tile_of(hi.y) {
-                touched.extend((tile_of(lo.x)..=tile_of(hi.x)).map(|x| z * tiles + x));
-            }
+            touched.extend(tiles_under(map, lo, hi));
         }
+        self.scatter_again(device, list, staging, terrain, water, touched)
+    }
+
+    // Scatters the tiles under `area` again, after the trees placed by hand or
+    // the erased discs changed there.
+    unsafe fn update_trees(
+        &mut self,
+        device: &ID3D12Device,
+        list: &ID3D12GraphicsCommandList,
+        staging: &mut Vec<ID3D12Resource>,
+        terrain: &Terrain,
+        water: Option<&Water>,
+        area: Area,
+    ) -> Result<()> {
+        let touched = tiles_under(terrain.map(), area.min, area.max).collect();
+        self.scatter_again(device, list, staging, terrain, water, touched)
+    }
+
+    unsafe fn scatter_again(
+        &mut self,
+        device: &ID3D12Device,
+        list: &ID3D12GraphicsCommandList,
+        staging: &mut Vec<ID3D12Resource>,
+        terrain: &Terrain,
+        water: Option<&Water>,
+        touched: BTreeSet<u32>,
+    ) -> Result<()> {
+        let map = terrain.map();
         let water_level = terrain.constants().water_level;
         let clearing = terrain.clearing();
+        let by_hand = TileTrees::new(map);
         let touched: Vec<u32> = touched.into_iter().collect();
         let scattered: Vec<(usize, Tile)> = touched
             .into_par_iter()
             .map(|i| {
                 (
                     i as usize,
-                    scatter_tile(map, water_level, clearing, water, i),
+                    scatter_tile(map, water_level, clearing, water, &by_hand, i),
                 )
             })
             .filter(|(i, tile)| tile.trees != self.forest[*i].trees)
@@ -915,6 +1013,22 @@ impl AlpineScene {
         Ok(())
     }
 
+    /// Follows an edit of the trees placed by hand, in the tiles under `area`.
+    pub(super) unsafe fn update_trees(
+        &mut self,
+        device: &ID3D12Device,
+        list: &ID3D12GraphicsCommandList,
+        staging: &mut Vec<ID3D12Resource>,
+        terrain: &Terrain,
+        water: Option<&Water>,
+        area: Area,
+    ) -> Result<()> {
+        self.scenery
+            .update_trees(device, list, staging, terrain, water, area)?;
+        self.last_view = None;
+        Ok(())
+    }
+
     /// Trees and stands of the forest, for the startup report.
     pub(super) fn forest_size(&self) -> (u32, u32) {
         (self.scenery.tree_count, self.scenery.stand_count)
@@ -977,7 +1091,8 @@ impl AlpineScene {
         list.SetComputeRootUnorderedAccessView(3, self.scenery.instances.GetGPUVirtualAddress());
         list.SetComputeRoot32BitConstant(4, self.scenery.tree_count, 0);
         list.SetPipelineState(&self.pipes.anchor_trees);
-        list.Dispatch(self.scenery.tree_count.div_ceil(64), 1, 1);
+        // A dispatch has at most 65535 groups.
+        list.Dispatch(self.scenery.tree_count.div_ceil(64).min(65_535), 1, 1);
         transition(list, &self.scenery.instances, uav, srv);
     }
 

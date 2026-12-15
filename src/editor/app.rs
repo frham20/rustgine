@@ -122,6 +122,9 @@ pub unsafe fn run(
                 }
             }
         }
+        if let Some(area) = state.tree_change.take() {
+            renderer.update_trees(&state.map.trees, area)?;
+        }
         // The scenery follows an edit after a pause, and a capture waits for it.
         refining |= renderer.settle_map()?;
         if capture_now.is_some() {

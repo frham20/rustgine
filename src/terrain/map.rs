@@ -3,7 +3,7 @@
 //! here touches Direct3D.
 // Parts of this contract have no caller until the tools are written.
 
-use super::generator::hydrology::RiverParams;
+use super::{generator::hydrology::RiverParams, trees::TreeLayer};
 use glam::{UVec2, Vec2};
 use rayon::prelude::*;
 
@@ -34,6 +34,8 @@ pub struct TerrainMap {
     pub rivers: RiverParams,
     /// Deposited sediment depth per sample, filled by the generator's erosion.
     pub sediment: Option<Vec<f32>>,
+    /// The trees placed by hand and the areas where the automatic forest is erased.
+    pub trees: TreeLayer,
 }
 
 /// Returns the cell count and sample spacing for a requested size. The side is
@@ -64,6 +66,7 @@ impl TerrainMap {
             flow: None,
             rivers: RiverParams::default(),
             sediment: None,
+            trees: TreeLayer::default(),
         };
         let samples = map.samples();
         map.heights = (0..samples * samples)

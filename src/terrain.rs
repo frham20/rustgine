@@ -6,6 +6,7 @@ mod heightfield;
 pub mod history;
 pub mod map;
 pub mod pick;
+pub mod trees;
 mod update;
 pub mod water;
 
@@ -348,6 +349,7 @@ impl Terrain {
                 heights: Vec::new(),
                 flow: None,
                 sediment: None,
+                trees: Default::default(),
                 ..map
             },
             initialized: false,
@@ -392,6 +394,7 @@ impl Terrain {
         self.map.step_m = map.step_m;
         self.map.water_level = map.water_level;
         self.map.heights.clone_from(&map.heights);
+        self.map.trees.clone_from(&map.trees);
         self.hydrology = hydrology(map);
         self.clearing = alpine::clearing(map);
         self.own_ranges = alpine::has_own_ranges(map);
@@ -417,6 +420,13 @@ impl Terrain {
             && self.map.water_level == map.water_level
             && self.hydrology == hydrology(map)
             && self.map.heights == map.heights
+            && self.map.trees == map.trees
+    }
+
+    /// Follows an edit of the trees placed by hand. The scenery has to scatter
+    /// the forest again where they changed.
+    pub fn set_trees(&mut self, trees: &trees::TreeLayer) {
+        self.map.trees.clone_from(trees);
     }
 
     /// The map on screen.

@@ -5,12 +5,19 @@
 //! - with bit 2, the river size and stream source in km² as two `f32`, which
 //!   go with flow. Files without it use the default settings;
 //! - `(cells + 1)²` heights as `f32`, then each optional layer of the same size;
+//! - with bit 3, the trees placed by hand: a `u32` count of trees, a `u32` count
+//!   of erased discs, then each tree as world X, world Z and height and each disc
+//!   as world X, world Z and radius, all `f32`. Files without it have none;
 //! - a `u64` checksum (FNV-1a over the 32-bit words) of everything before it.
 
 use super::{
     generator::hydrology::RiverParams,
     map::{grid_for, TerrainMap, CELL_BLOCK, MAX_SIDE_M, MAX_STEP_M, MIN_SIDE_M, MIN_STEP_M},
+    trees::{
+        ErasedDisc, PlacedTree, TreeLayer, MAX_ERASED, MAX_HEIGHT_M, MAX_PLACED, MIN_HEIGHT_M,
+    },
 };
+use glam::Vec2;
 use std::{
     fs::{self, File},
     io::{Error, ErrorKind, Read, Result, Write},
@@ -27,6 +34,9 @@ const FLOW: u32 = 1;
 const SEDIMENT: u32 = 2;
 const RIVERS: u32 = 4;
 const RIVERS_BYTES: usize = 8;
+const TREES: u32 = 8;
+const TREES_HEADER_BYTES: usize = 8;
+const TREE_BYTES: usize = 12;
 const CHUNK_BYTES: usize = 1 << 16;
 
 /// Writes `map` next to `path` first and then renames it over `path`, so a failed
@@ -40,6 +50,7 @@ pub fn save(map: &TerrainMap, path: &Path) -> Result<()> {
         }
         check_finite(layer)?;
     }
+    check_trees(&map.trees)?;
     let mut name = path
         .file_name()
         .ok_or_else(|| Error::new(ErrorKind::InvalidInput, "the path names no file"))?
@@ -62,7 +73,8 @@ fn layers(map: &TerrainMap) -> impl Iterator<Item = &Vec<f32>> {
 
 fn write(map: &TerrainMap, path: &Path) -> Result<()> {
     let flags = if map.flow.is_some() { FLOW | RIVERS } else { 0 }
-        | if map.sediment.is_some() { SEDIMENT } else { 0 };
+        | if map.sediment.is_some() { SEDIMENT } else { 0 }
+        | if map.trees.is_empty() { 0 } else { TREES };
     let mut header = Vec::with_capacity(HEADER_BYTES);
     header.extend(MAGIC);
     header.extend(VERSION.to_le_bytes());
@@ -87,6 +99,30 @@ fn write(map: &TerrainMap, path: &Path) -> Result<()> {
             checksum.add(&chunk);
             file.write_all(&chunk)?;
         }
+    }
+    if flags & TREES != 0 {
+        let trees = &map.trees;
+        let mut bytes = Vec::with_capacity(
+            TREES_HEADER_BYTES + TREE_BYTES * (trees.placed.len() + trees.erased.len()),
+        );
+        bytes.extend((trees.placed.len() as u32).to_le_bytes());
+        bytes.extend((trees.erased.len() as u32).to_le_bytes());
+        for tree in &trees.placed {
+            bytes.extend(
+                [tree.position.x, tree.position.y, tree.height]
+                    .map(f32::to_le_bytes)
+                    .concat(),
+            );
+        }
+        for disc in &trees.erased {
+            bytes.extend(
+                [disc.center.x, disc.center.y, disc.radius]
+                    .map(f32::to_le_bytes)
+                    .concat(),
+            );
+        }
+        checksum.add(&bytes);
+        file.write_all(&bytes)?;
     }
     file.write_all(&checksum.0.to_le_bytes())?;
     // The data has to be on disk before the rename replaces the previous file.
@@ -119,13 +155,21 @@ pub fn load(path: &Path) -> Result<TerrainMap> {
     let water_level = f32::from_le_bytes(word(20));
     let flags = u32::from_le_bytes(word(24));
     let samples = check_grid(cells, step_m, water_level)?;
-    if flags & !(FLOW | SEDIMENT | RIVERS) != 0 {
+    if flags & !(FLOW | SEDIMENT | RIVERS | TREES) != 0 {
         return Err(invalid("the file has unknown layers"));
     }
     let arrays = 1 + u64::from((flags & (FLOW | SEDIMENT)).count_ones());
     let settings = if flags & RIVERS != 0 { RIVERS_BYTES } else { 0 };
     let expected = (HEADER_BYTES + settings + CHECKSUM_BYTES) as u64 + arrays * samples as u64 * 4;
-    if length != expected {
+    // The trees follow the arrays; their counts say how long the file has to be.
+    let with_trees = flags & TREES != 0;
+    let shortest = expected
+        + if with_trees {
+            TREES_HEADER_BYTES as u64
+        } else {
+            0
+        };
+    if length < shortest || (!with_trees && length != expected) {
         return Err(invalid(format!(
             "the file is truncated or damaged: {length} bytes instead of {expected}"
         )));
@@ -147,6 +191,11 @@ pub fn load(path: &Path) -> Result<TerrainMap> {
     let heights = layer()?;
     let flow = (flags & FLOW != 0).then(&mut layer).transpose()?;
     let sediment = (flags & SEDIMENT != 0).then(&mut layer).transpose()?;
+    let trees = if with_trees {
+        read_trees(&mut file, &mut checksum, length - expected)?
+    } else {
+        TreeLayer::default()
+    };
     let mut stored = [0; CHECKSUM_BYTES];
     file.read_exact(&mut stored)?;
     if u64::from_le_bytes(stored) != checksum.0 {
@@ -160,6 +209,7 @@ pub fn load(path: &Path) -> Result<TerrainMap> {
         flow,
         rivers,
         sediment,
+        trees,
     };
     for values in layers(&map) {
         check_finite(values)?;
@@ -178,6 +228,66 @@ fn read_layer(file: &mut File, checksum: &mut Checksum, samples: usize) -> Resul
         values.extend(words.iter().map(|&word| f32::from_le_bytes(word)));
     }
     Ok(values)
+}
+
+/// Reads the trees section, which is `section` bytes long. Its counts are checked
+/// against that length before anything is allocated.
+fn read_trees(file: &mut File, checksum: &mut Checksum, section: u64) -> Result<TreeLayer> {
+    let mut counts = [0; TREES_HEADER_BYTES];
+    file.read_exact(&mut counts)?;
+    checksum.add(&counts);
+    let [a, b, c, d, e, f, g, h] = counts;
+    let placed = u32::from_le_bytes([a, b, c, d]) as usize;
+    let erased = u32::from_le_bytes([e, f, g, h]) as usize;
+    let length = (TREES_HEADER_BYTES + TREE_BYTES * (placed + erased)) as u64;
+    if placed > MAX_PLACED || erased > MAX_ERASED || length != section {
+        return Err(invalid("the trees of the file are damaged"));
+    }
+    let mut bytes = vec![0; TREE_BYTES * (placed + erased)];
+    file.read_exact(&mut bytes)?;
+    checksum.add(&bytes);
+    let mut values = bytes
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|&word| f32::from_le_bytes(word));
+    let mut next = || values.next().unwrap_or_default();
+    let layer = TreeLayer {
+        placed: (0..placed)
+            .map(|_| PlacedTree {
+                position: Vec2::new(next(), next()),
+                height: next(),
+            })
+            .collect(),
+        erased: (0..erased)
+            .map(|_| ErasedDisc {
+                center: Vec2::new(next(), next()),
+                radius: next(),
+            })
+            .collect(),
+    };
+    check_trees(&layer)?;
+    Ok(layer)
+}
+
+/// Checks that the trees are numbers that the renderer can place.
+fn check_trees(trees: &TreeLayer) -> Result<()> {
+    let placed = trees.placed.iter().all(|tree| {
+        tree.position.is_finite()
+            && tree.position.abs().max_element() < 2.0 * MAX_SIDE_M
+            && (MIN_HEIGHT_M * 0.5..=MAX_HEIGHT_M * 1.5).contains(&tree.height)
+    });
+    let erased = trees.erased.iter().all(|disc| {
+        disc.center.is_finite()
+            && disc.center.abs().max_element() < 2.0 * MAX_SIDE_M
+            && disc.radius.is_finite()
+            && disc.radius > 0.0
+            && disc.radius < 2.0 * MAX_SIDE_M
+    });
+    if trees.placed.len() > MAX_PLACED || trees.erased.len() > MAX_ERASED || !placed || !erased {
+        return Err(invalid("the trees of the map are not valid"));
+    }
+    Ok(())
 }
 
 /// Checks that a grid is one the editor can have, and returns its sample count.
