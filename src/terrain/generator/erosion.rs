@@ -1,6 +1,5 @@
 //! Thermal and hydraulic erosion with sediment transport, and stream-power
-//! valley carving (chantier E2). Flow comes from `hydrology::drainage`, which
-//! also serves `hydrology::flow_accumulation`.
+//! valley carving (chantier E2). Flow comes from `hydrology::drainage`.
 //!
 //! The rivers carve on a grid of at most `COARSE_CELLS` cells per side, where
 //! it is cheap to route water many times. Larger maps are then refined level by
@@ -65,7 +64,7 @@ const COARSE_CELLS: u32 = 1024;
 const COARSE_STEPS: u32 = 40;
 /// Total erodibility of those steps: `K·t` of the stream power law.
 const ERODIBILITY: f32 = 0.2;
-const LAKE_AREA_M2: f32 = 20_000.0;
+pub(super) const LAKE_AREA_M2: f32 = 20_000.0;
 /// The deepest gorge that rivers cut through the rim of a basin.
 const MAX_BREACH_M: f32 = 30.0;
 /// The slope of the banks along those cuts, where the rock is not a cliff.
@@ -369,7 +368,7 @@ impl Rock {
 }
 
 /// Value noise in `0..1`.
-fn noise(x: f32, z: f32, seed: u32) -> f32 {
+pub(super) fn noise(x: f32, z: f32, seed: u32) -> f32 {
     let (ix, iz) = (x.floor(), z.floor());
     let (u, v) = (x - ix, z - iz);
     let (u, v) = (u * u * (3.0 - 2.0 * u), v * v * (3.0 - 2.0 * v));
@@ -642,7 +641,7 @@ impl Window {
 }
 
 /// Connected areas that water has to fill before it can leave.
-struct Hollows {
+pub(super) struct Hollows {
     label: Vec<u32>,
     cells: Vec<usize>,
     /// Where each hollow starts in `cells`, and the end of the last one.
@@ -652,7 +651,7 @@ struct Hollows {
 impl Hollows {
     const NONE: u32 = u32::MAX;
 
-    fn find(flow: &Drainage, z: &[f32], n: usize) -> Self {
+    pub(super) fn find(flow: &Drainage, z: &[f32], n: usize) -> Self {
         // Films of less than a centimetre do not count as water.
         let under = |i: usize| flow.filled[i] > z[i] + 0.01;
         let mut label = vec![Self::NONE; z.len()];
@@ -687,7 +686,7 @@ impl Hollows {
         }
     }
 
-    fn count(&self) -> usize {
+    pub(super) fn count(&self) -> usize {
         self.starts.len() - 1
     }
 
@@ -695,7 +694,7 @@ impl Hollows {
         (self.label[i] != Self::NONE).then_some(self.label[i] as usize)
     }
 
-    fn members(&self, hollow: usize) -> &[usize] {
+    pub(super) fn members(&self, hollow: usize) -> &[usize] {
         &self.cells[self.starts[hollow]..self.starts[hollow + 1]]
     }
 }

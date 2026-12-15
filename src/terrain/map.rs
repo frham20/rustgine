@@ -26,7 +26,8 @@ pub struct TerrainMap {
     /// `(cells + 1)²` elevations in metres, row by row along +Z, each row along +X.
     pub heights: Vec<f32>,
     pub water_level: f32,
-    /// Water flow per sample, filled by the generator's hydrology.
+    /// Catchment of each sample in square metres, filled by the generator's
+    /// hydrology.
     pub flow: Option<Vec<f32>>,
     /// Deposited sediment depth per sample, filled by the generator's erosion.
     pub sediment: Option<Vec<f32>>,

@@ -27,6 +27,7 @@ pub struct GeneratorParams {
     pub relief_m: f32,
     pub water_level: f32,
     pub erosion: erosion::ErosionParams,
+    pub rivers: hydrology::RiverParams,
 }
 
 impl Default for GeneratorParams {
@@ -39,6 +40,7 @@ impl Default for GeneratorParams {
             relief_m: 900.0,
             water_level: 165.0,
             erosion: erosion::ErosionParams::default(),
+            rivers: hydrology::RiverParams::default(),
         }
     }
 }
@@ -75,7 +77,8 @@ pub fn generate(params: &GeneratorParams, progress: &Progress) -> Option<Terrain
     let mut map = TerrainMap::from_fn(params.side_m, params.step_m, params.water_level, |_| 0.0);
     base::shape(&mut map, params, progress);
     erosion::erode(&mut map, &params.erosion, params.seed, progress);
-    hydrology::route(&mut map, progress);
+    let lake_depth = params.erosion.lake_depth_m;
+    hydrology::route(&mut map, &params.rivers, lake_depth, progress);
     if progress.is_cancelled() {
         return None;
     }
