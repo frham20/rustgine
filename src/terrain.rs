@@ -1,6 +1,7 @@
 pub mod alpine;
 pub mod brush;
 pub mod file;
+pub mod floor;
 pub mod generator;
 mod heightfield;
 pub mod history;

@@ -1166,6 +1166,11 @@ impl Renderer {
         Ok(())
     }
 
+    /// The map on screen.
+    pub fn terrain_map(&self) -> &crate::terrain::map::TerrainMap {
+        self.scene.terrain.map()
+    }
+
     pub fn forest_size(&self) -> (u32, u32) {
         self.scene.alpine.forest_size()
     }

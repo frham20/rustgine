@@ -7,7 +7,7 @@ use super::{
 };
 use crate::{
     camera::Camera, fps::pace_frame, renderer::Renderer, scene::Animation, settings::SettingsPanel,
-    window_input::WindowInput, AppResult,
+    terrain::floor::Floor, window_input::WindowInput, AppResult,
 };
 use dear_imgui_rs::ConfigFlags;
 use std::{
@@ -109,6 +109,9 @@ pub unsafe fn run(
             renderer,
             |ui| ui::draw(ui, &mut state, &mut shell),
         );
+        // After the keys and the brush of this frame, so that the ground that
+        // rises under the camera lifts it before it is drawn.
+        shell.camera.keep_above(&Floor::new(&state.map));
         if shell.view_input.flying {
             window.begin_look(hwnd);
         } else {

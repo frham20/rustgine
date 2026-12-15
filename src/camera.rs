@@ -1,3 +1,4 @@
+use crate::terrain::floor::Floor;
 use glam::{Mat4, Vec2, Vec3, Vec4};
 use std::f32::consts::TAU;
 
@@ -52,6 +53,13 @@ impl Camera {
         let (sin_yaw, cos_yaw) = self.yaw.sin_cos();
         let (sin_pitch, cos_pitch) = self.pitch.sin_cos();
         Vec3::new(sin_yaw * cos_pitch, sin_pitch, -cos_yaw * cos_pitch)
+    }
+
+    /// Lifts the camera to the lowest place for the eyes, if the ground has
+    /// come up to it, either by flying into it or by an edit under it.
+    pub fn keep_above(&mut self, floor: &Floor) {
+        let lowest = floor.eye_level(Vec2::new(self.eye.x, self.eye.z));
+        self.eye.y = self.eye.y.max(lowest);
     }
 
     pub fn view(&self) -> Mat4 {

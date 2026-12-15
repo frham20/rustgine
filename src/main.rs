@@ -25,6 +25,7 @@ use std::{
     path::PathBuf,
     time::{Duration, Instant},
 };
+use terrain::floor::Floor;
 use window_input::{WindowInput, IDLE_TITLE};
 use windows::{
     core::{w, Error, PCWSTR},
@@ -327,6 +328,7 @@ unsafe fn run(options: &Options) -> AppResult<()> {
         let seconds = now.duration_since(previous).as_secs_f64();
         let (movement, mouse, boost) = window.input.sample(hwnd);
         camera.update(movement, mouse, seconds.min(0.1) as f32, boost);
+        camera.keep_above(&Floor::new(renderer.terrain_map()));
         if options.capture.is_none() {
             if playing {
                 animation.advance(seconds);
