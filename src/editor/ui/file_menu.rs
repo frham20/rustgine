@@ -1,4 +1,4 @@
-//! New, Open, Save and Save As (chantier G).
+//! New, Open, Save and Save As.
 //!
 //! A Windows file dialog runs its own message loop, so none opens while the
 //! interface is being built: the menu and the shortcuts record a request, and

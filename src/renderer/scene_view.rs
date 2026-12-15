@@ -1,5 +1,6 @@
-//! Frames of the editor: the scene, rendered off screen at the size of the view
-//! panel, and the interface around it.
+//! Frames with the scene rendered off screen, at the size of a panel of the
+//! interface, and the interface drawn around it. The editor draws its frames
+//! this way.
 
 use super::{
     imgui::user_texture_id,

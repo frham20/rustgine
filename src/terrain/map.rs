@@ -1,7 +1,6 @@
-//! The heightfield that the whole editor works on. The generator, the brushes and
-//! the file format write it; the renderer and the derived maps read it. Nothing
-//! here touches Direct3D.
-// Parts of this contract have no caller until the tools are written.
+//! The heightfield of the world. The generator, the brushes and the file format
+//! write it; the renderer and the derived maps read it. Nothing here touches
+//! Direct3D.
 
 use super::{generator::hydrology::RiverParams, trees::TreeLayer};
 use glam::{UVec2, Vec2};

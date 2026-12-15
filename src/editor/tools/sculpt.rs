@@ -1,5 +1,4 @@
-//! Applies the active brush to the map under the mouse, and undo and redo
-//! (chantier C).
+//! Applies the active brush to the map under the mouse, and undo and redo.
 
 use super::{
     brush::{self, BrushTool},

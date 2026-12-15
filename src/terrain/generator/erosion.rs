@@ -1,5 +1,5 @@
 //! Thermal and hydraulic erosion with sediment transport, and stream-power
-//! valley carving (chantier E2). Flow comes from `hydrology::drainage`.
+//! valley carving. Flow comes from `hydrology::drainage`.
 //!
 //! The rivers carve on a grid of at most `COARSE_CELLS` cells per side, where
 //! it is cheap to route water many times. Larger maps are then refined level by

@@ -1,5 +1,4 @@
-//! Depression filling, runoff direction and accumulation, rivers and lakes
-//! (chantier E3).
+//! Depression filling, runoff direction and accumulation, rivers and lakes.
 
 use super::{
     erosion::{noise, Hollows, LAKE_AREA_M2},

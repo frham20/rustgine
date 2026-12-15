@@ -1,5 +1,5 @@
 //! Base relief: ridged multifractal noise, domain warping, uplift mask and
-//! presets (chantier E1).
+//! presets.
 //!
 //! The massifs, main valleys and crests are noise. Spurs and ravines are then
 //! laid along their slopes, so that erosion starts from ground that already

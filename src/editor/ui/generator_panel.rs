@@ -1,4 +1,4 @@
-//! The generation panel: parameters, progress and cancellation (chantier F).
+//! The generation panel: parameters, progress and cancellation.
 
 use super::panels::{label, value_column};
 use crate::editor::EditorState;

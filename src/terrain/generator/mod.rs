@@ -1,6 +1,6 @@
-//! Whole-map generation: base relief (chantier E1), erosion (E2) and hydrology
-//! (E3). It runs on a worker thread, uses rayon, and gives the same map for the
-//! same parameters.
+//! Whole-map generation: base relief, erosion and hydrology. It runs on a worker
+//! thread, uses rayon, and gives the same map for the same parameters. The
+//! water of a map is derived from the same drainage and hollows.
 
 pub mod base;
 pub mod erosion;

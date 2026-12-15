@@ -1,18 +1,17 @@
 mod alpine;
 mod cloud_noise;
-mod editor_view;
 mod imgui;
 mod layout;
 mod map_sync;
 mod passes;
 mod sampled_texture;
 mod scene;
+mod scene_view;
 mod targets;
 mod terrain_textures;
 
-pub use self::editor_view::{view_texture, SceneView};
+pub use self::scene_view::{view_texture, SceneView};
 use self::{
-    editor_view::ViewTarget,
     imgui::Overlay,
     layout::{
         BUFFER_COUNT, CLOUD_NOISE_SRV, CLOUD_SHADOW_RTV, CLOUD_SHADOW_SIZE, CLOUD_SHADOW_SRV,
@@ -21,6 +20,7 @@ use self::{
     },
     map_sync::MapSync,
     scene::RenderScene,
+    scene_view::ViewTarget,
     targets::{create_cloud_target, create_shadow, Targets},
 };
 use crate::{
