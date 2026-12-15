@@ -12,7 +12,7 @@ struct Surface {
     float3 base : COLOR;
 };
 
-cbuffer AlpineDraw : register(b1) { uint drawFlags; } // Low bits: camera, shadow. Bit 2: billboard.
+cbuffer AlpineDraw : register(b1) { uint drawFlags; } // Low bits: camera, shadow. Higher bits: level of detail, 0 for the mesh.
 StructuredBuffer<float4> trees : register(t2);
 cbuffer ForestDraw : register(b2) { uint firstTree; }
 
@@ -60,7 +60,7 @@ Surface pine_vs(Vertex v, uint instance : SV_InstanceID) {
     float4 tree = trees[firstTree + instance];
     float seed = frac(tree.w * 13.198);
     bool bark = dot(v.n, v.n) > 2;
-    bool card = (drawFlags & 4) != 0;
+    bool card = (drawFlags >> 2) != 0;
     float2 forward;
     if (card) {
         float2 facing = (drawFlags & 3) == 1 ? sun.xz : camera.xz - tree.xz;

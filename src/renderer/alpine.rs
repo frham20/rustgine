@@ -402,6 +402,18 @@ fn pine_mesh() -> Mesh {
     mesh
 }
 
+// The silhouette of a tree seen from afar: one triangle, as wide at its base
+// as the stepped outline of the billboard is on average.
+fn pine_far() -> Mesh {
+    let mut mesh = Mesh::default();
+    let normal = |side: f32| Vec3::new(side * 0.75, 0.48, 0.7).normalize();
+    let left = mesh.vertex(Vec3::new(-0.17, 0.05, 0.0), normal(-1.0));
+    let right = mesh.vertex(Vec3::new(0.17, 0.05, 0.0), normal(1.0));
+    let top = mesh.vertex(Vec3::new(0.0, 1.0, 0.0), normal(0.0));
+    mesh.indices.extend([left, right, top]);
+    mesh
+}
+
 // A camera-facing silhouette. Its stepped outline retains individual boughs
 // until the whole tree is only a few pixels wide.
 fn pine_billboard() -> Mesh {
@@ -654,10 +666,8 @@ struct ForestView {
 // View order and stream layout match forest_cull.hlsl.
 const CAMERA_VIEW: usize = 0;
 const FIRST_SHADOW_VIEW: usize = 1;
-/// Beyond this many trees, the farthest shadow cascade leaves them out.
-const MAX_FAR_SHADOW_TREES: u32 = 400_000;
 const FOREST_VIEW_COUNT: usize = FIRST_SHADOW_VIEW + SHADOW_CASCADES;
-const LODS_PER_VIEW: usize = 2;
+const LODS_PER_VIEW: usize = 3;
 const COMMAND_COUNT_BYTES: u64 = size_of::<u32>() as u64;
 
 // Each stream starts with its ExecuteIndirect count, followed by indexed commands.
@@ -952,6 +962,7 @@ pub(super) struct AlpineScene {
     pipes: AlpinePipelines,
     pine: GpuMesh,
     billboard: GpuMesh,
+    far_pine: GpuMesh,
     scenery: Scenery,
     last_view: Option<ForestView>,
 }
@@ -972,6 +983,7 @@ impl AlpineScene {
             scenery: Scenery::new(device, list, staging, terrain, around, None)?,
             pine: GpuMesh::upload(pine_mesh(), device, list, staging)?,
             billboard: GpuMesh::upload(pine_billboard(), device, list, staging)?,
+            far_pine: GpuMesh::upload(pine_far(), device, list, staging)?,
             pipes,
             last_view: None,
         })
@@ -1060,8 +1072,9 @@ impl AlpineScene {
             self.scenery.stand_count,
             self.pine.count,
             self.billboard.count,
+            self.far_pine.count,
         ];
-        list.SetComputeRoot32BitConstants(4, 3, params.as_ptr().cast(), 0);
+        list.SetComputeRoot32BitConstants(4, 4, params.as_ptr().cast(), 0);
         list.SetPipelineState(&self.pipes.cull_forest);
         list.Dispatch(FOREST_VIEW_COUNT as u32, 1, 1);
         transition(list, &self.scenery.commands, uav, indirect);
@@ -1102,7 +1115,10 @@ impl AlpineScene {
             return;
         }
         list.SetGraphicsRootShaderResourceView(4, self.scenery.instances.GetGPUVirtualAddress());
-        for (lod, mesh) in [&self.pine, &self.billboard].into_iter().enumerate() {
+        for (lod, mesh) in [&self.pine, &self.billboard, &self.far_pine]
+            .into_iter()
+            .enumerate()
+        {
             mesh.bind(list);
             list.SetGraphicsRoot32BitConstant(1, projection as u32 | ((lod as u32) << 2), 0);
             let count_offset =
@@ -1137,11 +1153,6 @@ impl AlpineScene {
         list.SetGraphicsRoot32BitConstant(1, Projection::Shadow as u32, 0);
         list.SetPipelineState(&self.pipes.range_shadow);
         self.scenery.ranges.draw(list);
-        // On a very large map the trees of the farthest cascade cost about half
-        // of the frame and change almost nothing on screen.
-        if cascade + 1 == SHADOW_CASCADES && self.scenery.tree_count > MAX_FAR_SHADOW_TREES {
-            return;
-        }
         list.SetPipelineState(&self.pipes.pine_shadow);
         self.draw_trees(list, FIRST_SHADOW_VIEW + cascade, Projection::Shadow);
     }
