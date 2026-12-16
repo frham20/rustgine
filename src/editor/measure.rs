@@ -196,6 +196,20 @@ impl Measure {
             map.cells,
             map.step_m
         );
+        // Tells whether two builds generate the same map.
+        let hash = |values: &[f32]| {
+            values
+                .iter()
+                .fold(0xcbf2_9ce4_8422_2325_u64, |hash, value| {
+                    (hash ^ u64::from(value.to_bits())).wrapping_mul(0x0100_0000_01b3)
+                })
+        };
+        println!(
+            "MAP_HASH heights={:016x} sediment={:016x} flow={:016x}",
+            hash(&map.heights),
+            map.sediment.as_deref().map_or(0, hash),
+            map.flow.as_deref().map_or(0, hash)
+        );
         if let Ok(path) = std::env::var("RG_FILE") {
             let path = PathBuf::from(path);
             let t = Instant::now();
