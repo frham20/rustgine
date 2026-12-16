@@ -31,7 +31,7 @@ The editor shows the map in a central panel, with the Terrain panel on the left 
 - **Tools:** the editor starts with no tool selected, so a click in the view changes nothing. Click a tool to select it, click the tool in use again, or press Escape, to put it down: no button is lit, the brush is not drawn, the wheel leaves the brush alone and a click or a drag does not edit. Escape does nothing while a dialog is open, a field is being edited or a stroke is going. Shift still smooths or erases, with a tool selected. The tool is not kept between runs; the size, strength and falloff of the brush are.
 - **Trees:** Plant sows trees (radius, density, spacing, size, random turn), Erase deletes placed trees and clears the automatic forest under the brush. Holding Shift while planting erases.
 - **Generate:** pick High mountains, Hills or Plateau, a seed, the map size (1 to 16 km) and the spacing (4 to 16 m), and press Generate. The Erosion and Rivers sections tune the erosion, the rivers and the lakes. A generation is one undo step.
-- **Settings:** one scrolling list of collapsible groups, **Atmosphere** (time of day, animation, the look of the air: size of the Sun, its glow, haze, depth of the sky, bloom, sun rays and their softness, vignette and film grain, with a reset), **Rendering** (maximum FPS, shadow map size), **Camera** (speed), **Clouds** (with the cloud cover), **Grass** and **God rays**. Clouds, grass and god rays each have an **Enabled** box: off, they are not computed at all. They act on the 3D view at once, and Infos in the Terrain panel only describes the map. The demo has no settings.
+- **Settings:** one scrolling list of collapsible groups, **Atmosphere** (time of day, animation, the look of the air: size of the Sun, its glow, haze, depth of the sky, bloom, sun rays and their softness, vignette and film grain, with a reset), **Rendering** (maximum FPS, shadow map size), **Camera** (speed), **Clouds** (see [Clouds](#clouds)), **Grass** and **God rays**. Clouds, grass and god rays each have an **Enabled** box: off, they are not computed at all. They act on the 3D view at once, and Infos in the Terrain panel only describes the map. The demo has no settings.
 - **View distance:** there is none to set. The camera has no far plane, the ranges around the map and the open sea go on for 140 km and more, past which the sky takes over, and the haze of the atmosphere hides the far ground as it does the near. The shadows of the Sun reach 18 km, the trees keep their own distances and the grass its own setting in the Settings panel. An old settings file with a scene draw distance in it still loads; the value is ignored.
 - **Vista:** what lies beyond the edge of the map is set in **Generate > Vista**: Mountains (the default), Hills, Flat, or Water, a sea that reaches the horizon. Each has a seed, a height, a scale, a roughness and a blend width, and Hills and Mountains a foot height above the water level. The edge of the map joins it smoothly, never cut square. With Water, **Generate** also lowers the map under the water near its sides, over the shore width, with a noisy coastline and rounded corners, and the depth sets the sea floor beyond, which sinks ever deeper with the distance until no light reaches it: under 1.2 km of water it is not drawn at all, and the far sea is a few coarse rings of plain water out to the horizon. The vista is saved in the `.rgterrain` file (a file without one, as the older files, shows Mountains) and follows its settings in the editor a moment after they stop moving, without generating the map again. Changing the type of an existing map only changes what lies beyond it: the lowering of its own sides needs Generate.
 - **Water:** lakes and rivers are transparent and mirror the scene, in proportions that the Fresnel term sets from the angle of view. The surface of the water is drawn into a target of its own and does not hide the terrain: the lighting shades the bed under it as usual, then dims it by the depth of water above it with Beer-Lambert absorption per channel (red goes first), along the refracted view and Sun paths, and adds the light that the water scatters back, which is all that remains of a deep bed. A pass after the lighting then gives the water its colour: the bed seen through the waves, shifted by refraction (index 1.33) where the picture shows water there and not what stands in front of it, plus the mirror image by screen space reflection. A reflected ray is marched through the depth buffer and its hit refined. A ray that leaves the screen or finds nothing falls back to the sky of the atmosphere model, with its clouds taken from the picture where that direction is on screen. The Sun on the water is a column of glitter of its own, wider the farther the waves are, gone in the shade of the land and of the clouds. Seen from above the water shows its bed, at a grazing angle almost only the mirror. It shows only what is on screen: what hides behind the camera, behind a ridge or past the screen edge is not mirrored. The pass costs nothing when no water is drawn. The **Water** group of the Settings panel sets the absorption, the visibility depth, the colour of deep water, the refraction, and whether the scene is reflected with its steps, thickness, intensity and farthest distance.
@@ -50,9 +50,40 @@ Cliffs use triplanar limestone and shale with filtered detail normals. Sheltered
 
 Run `cargo run --release --locked -- --runtime` for the fly-through of the default map. To capture the same viewpoint and animation time, run `cargo run --release --locked -- --runtime --time 0 --capture target/default-map.ppm`.
 
-In the editor, open **Clouds** in the Settings panel to change sky resolution, ray samples, lighting samples, and cloud shadow samples while the scene runs. Set either lighting or cloud shadow samples to zero to skip that work.
-
 In the **God rays** group of the Settings panel, adjust **Radial samples** to resolve finer shafts and **Edge refinement** to smooth them near silhouettes. Set radial samples to zero to turn off god rays. Reset restores 12 radial samples and 5 edge refinement steps.
+
+## Clouds
+
+The sky has two layers of clouds. Each one has a **shape**, a **base altitude** above sea level (200 m to 12 km), a **thickness**, a **cover**, a **density**, a **size** and a **detail**, and can be shown or hidden. The nearer layer stands in front, so they look right from below, from between them and from above. The settings are in the **Clouds** group of the Settings panel, apply at once and are kept between runs.
+
+**Cloud type** fills both layers from a preset; it reads *Custom* once anything in a layer differs.
+
+| Preset | Shape | Base | Thickness |
+| --- | --- | --- | --- |
+| Fair cumulus (default) | heaps | 1500 m | 1800 m |
+| Tall cumulus | heaps | 1200 m | 3800 m |
+| Cumulonimbus | towers | 1000 m | 10000 m |
+| Stratus | sheet | 1100 m | 600 m |
+| Stratocumulus | sheet | 1200 m | 700 m |
+| Altocumulus | puffs | 4000 m | 500 m |
+| Cirrocumulus | puffs | 7500 m | 300 m |
+| Cirrus | streaks | 8500 m | 900 m |
+| Cirrostratus | streaks | 7000 m | 1200 m |
+| Mixed sky | heaps and streaks | 1500 m and 8500 m | 1800 m and 900 m |
+
+The shapes, in `shaders/clouds.hlsli`:
+
+- **Heaps** (cumulus): a flat base and domed, eroded tops, from one 64³ noise.
+- **Towers** (cumulonimbus): towers stand in some cells of a grid as wide as the size of the layer, with lower turrets on their flanks, and spread into an anvil that the wind draws out. The march skips the air between them.
+- **Sheet** (stratus, stratocumulus): a nearly even layer, deeper and heavier in places; the detail lays rolls across the wind.
+- **Puffs** (altocumulus, cirrocumulus): small cells gathered in patches.
+- **Streaks** (cirrus, cirrostratus): one thin shell, noise stretched and bent along the wind, translucent, with the halo of ice at 22° from the Sun. It takes a few samples per pixel.
+
+For the whole sky: **wind** speed and direction (the clouds drift, and it draws out cirrus and anvils), **seed** (another sky of the same kind, with a random button), **silver lining**, **ambient light**, **base darkening** and **scattering**. Under **Quality** are the sky resolution and the three sample counts; lighting or shadow samples at zero skip that work.
+
+The ground shadows add up both layers, and streaks shade very little. The haze, the god rays, the water and the Sun's disk read the composited sky; seen from above, the clouds also stand in front of the water. From above the lowest base, the march of the sky stops at the depth of the land, at the resolution of the sky, so that looking down costs no more than looking up. The constants of the shader are built in `src/clouds.rs`.
+
+`RG_CLOUDS=<preset>`, with dashes for spaces (`RG_CLOUDS=Mixed-sky`), starts a measurement or a capture with that sky.
 
 ## Source layout
 
@@ -66,7 +97,7 @@ In the **God rays** group of the Settings panel, adjust **Radial samples** to re
 
 ## Measuring
 
-To time the passes of the editor on a generated map, set `RG_MEASURE=1`, `RG_SIDE_KM` and `RG_STEP_M`, and run the release build. It prints the generation, file and upload times, the video memory, and the mean and 95th percentile of each pass for a wide view, a low view, a fly-through and a brush stroke. `RG_SCENARIOS` picks `all`, `still`, `stroke`, `plant` (sowing trees) or `play` (standing in Play mode), and `RG_POSE=low` with `RG_SCENARIOS=none` and `--capture` saves a picture of the generated map. `RG_MEASURE_MAX=1` maximises the window. The GPU is waited for after every frame, so the frame times are the CPU and the GPU added up. `RG_SEED`, `RG_PRESET` (`hills`), `RG_VISTA` (`kind,seed,height,scale,roughness,blend,foot,depth,shore`, kind being `mountains`, `hills`, `flat` or `water`), `RG_FLATMAP` and `RG_LOAD=file.rgterrain` choose the map; `RG_CAM=x,z,height,yaw,pitch` and `RG_TIME` (minutes of the day) the view of the still phases and of a capture; `RG_WATER=absorption,visibility,refraction,reflect` the water, and `RG_LOOK=sun_size,sun_glow,haze,sky_depth,cloud_cover,bloom,sun_rays,vignette,grain,ray_softness` the look of the air (the first values given are enough), and `RG_OFF=clouds,god_rays,grass` turns effects off. The report also gives the time of each stage of the generation (`GEN_STAGE`) and the CPU time of the interface (`ui_mean`). With `--capture`, the picture of the map as the phases left it is saved at the end, and `RG_FLY_SHOT=frame:path` saves one of the frame of the fly-through (with `--capture`, the animation is frozen, so two runs give the same picture). The far shadow cascades are drawn every other frame while the camera moves; `RG_SHADOWS_EVERY_FRAME=1` draws them every frame, as before.
+To time the passes of the editor on a generated map, set `RG_MEASURE=1`, `RG_SIDE_KM` and `RG_STEP_M`, and run the release build. It prints the generation, file and upload times, the video memory, and the mean and 95th percentile of each pass for a wide view, a low view, a fly-through and a brush stroke. `RG_SCENARIOS` picks `all`, `still`, `stroke`, `plant` (sowing trees) or `play` (standing in Play mode), and `RG_POSE=low` with `RG_SCENARIOS=none` and `--capture` saves a picture of the generated map. `RG_MEASURE_MAX=1` maximises the window. The GPU is waited for after every frame, so the frame times are the CPU and the GPU added up. `RG_SEED`, `RG_PRESET` (`hills`), `RG_VISTA` (`kind,seed,height,scale,roughness,blend,foot,depth,shore`, kind being `mountains`, `hills`, `flat` or `water`), `RG_FLATMAP` and `RG_LOAD=file.rgterrain` choose the map; `RG_CAM=x,z,height,yaw,pitch` and `RG_TIME` (minutes of the day) the view of the still phases and of a capture; `RG_WATER=absorption,visibility,refraction,reflect` the water, and `RG_LOOK=sun_size,sun_glow,haze,sky_depth,cloud_cover,bloom,sun_rays,vignette,grain,ray_softness` the look of the air (the first values given are enough), and `RG_OFF=clouds,god_rays,grass` turns effects off, and `RG_CLOUDS` picks a sky (see [Clouds](#clouds)). The report also gives the time of each stage of the generation (`GEN_STAGE`) and the CPU time of the interface (`ui_mean`). With `--capture`, the picture of the map as the phases left it is saved at the end, and `RG_FLY_SHOT=frame:path` saves one of the frame of the fly-through (with `--capture`, the animation is frozen, so two runs give the same picture). The far shadow cascades are drawn every other frame while the camera moves; `RG_SHADOWS_EVERY_FRAME=1` draws them every frame, as before.
 
 ## Features at a glance
 
@@ -77,7 +108,7 @@ To time the passes of the editor on a generated map, set `RG_MEASURE=1`, `RG_SID
 - GPU grass
 - Four cascaded shadow maps for terrain and conifers
 - Rayleigh scattering and altitude-dependent valley haze, which fades distant terrain and clouds into the colour of the sky at the horizon
-- Raymarched clouds with moving shadows on land and water
+- Two layers of raymarched clouds, from cumulus to cumulonimbus and cirrus, with moving shadows on land and water
 - ImGUI integration for debug operations
 
 ## Other documents

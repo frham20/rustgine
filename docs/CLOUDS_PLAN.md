@@ -35,9 +35,11 @@ from below, from between them and from above.
 | Puffs | altocumulus, cirrocumulus | small cells from the erosion noise in a thin layer |
 | Streaks | cirrus, cirrostratus | one thin shell, noise stretched and bent along the wind, translucent, with a faint 22° halo |
 
-**Presets** fill both layers: fair cumulus (default), cumulus congestus,
-cumulonimbus, stratus, stratocumulus, altocumulus, cirrus, cumulus and cirrus.
-Any change afterwards reads as "Custom".
+**Presets** fill both layers: fair cumulus (default), tall cumulus,
+cumulonimbus, stratus, stratocumulus, altocumulus, cirrocumulus, cirrus,
+cirrostratus and a mixed sky (cumulus under cirrus). Any change afterwards
+reads as "Custom". Ground fog was left out: it belongs with the valley haze,
+not with the layers.
 
 **For the whole sky:** wind speed and direction, seed (with a random button),
 silver lining, ambient light, base darkening and forward scattering.
@@ -69,3 +71,42 @@ can be lowered in the settings.
 5. Streaks.
 6. Settings panel and saved settings.
 7. Measurements and documentation.
+
+## Results
+
+Built as planned, with these differences:
+
+- The march of the sky stops at the depth of the land where the land stands in
+  the clouds, or is seen from above them. The lighting pass no longer marches
+  clouds itself, which also makes the view from above about 6 ms cheaper than
+  before.
+- Clouds seen from above now stand in front of the water as well.
+- Distant towers are hazed by their own distance, not by where the ray enters
+  their layer.
+- With the default sky, the picture is the same as before but for the edges of
+  the far peaks that reach into the clouds.
+
+Cost of the cloud pass at default quality, 16 km map with a lake, RTX 3080,
+the worst of the wide, low, flying and facing-the-Sun views:
+
+| Preset | ms |
+| --- | --- |
+| Before this work | 1.03 |
+| Fair cumulus | 1.10 |
+| Tall cumulus | 1.41 |
+| Cumulonimbus | 1.47 |
+| Stratus | 0.93 |
+| Stratocumulus | 0.85 |
+| Altocumulus | 1.22 |
+| Cirrocumulus | 0.64 |
+| Cirrus | 0.10 |
+| Cirrostratus | 0.08 |
+| Mixed sky | 1.14 |
+
+Limits:
+
+- Two layers, and no clouds that reach across them.
+- The reflection in the water takes its clouds from what is on screen.
+- From within a thick layer, the picture is a uniform fog.
+- Night is as dark under clouds as without them.
+
