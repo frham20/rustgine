@@ -5,14 +5,17 @@ pub mod generator_panel;
 pub mod hdr_panel;
 pub mod icons;
 pub mod panels;
+pub mod play;
 pub mod settings_panel;
 pub mod terrain_panel;
 pub mod theme;
+pub mod toolbar;
 pub mod view_panel;
 
 use super::{tools::sculpt, EditorState};
 use crate::{
     camera::Camera,
+    player::Player,
     renderer::{RenderMode, Renderer},
     scene::Animation,
 };
@@ -61,6 +64,12 @@ pub struct Shell {
     pub cursor: Option<MouseCursor>,
     /// Set by the View menu: every setting goes back to its default.
     pub reset_settings: bool,
+    /// The person that the camera is while the game plays.
+    pub playing: Option<Player>,
+    /// Escape was pressed in the game, which ends it after this frame.
+    pub stop_play: bool,
+    /// The size of the window's client area in pixels, which the game fills.
+    pub window_pixels: [u32; 2],
     windows: Windows,
     reset_layout: bool,
 }
@@ -95,6 +104,9 @@ impl Shell {
             },
             reset_layout: false,
             reset_settings: false,
+            playing: None,
+            stop_play: false,
+            window_pixels: [1, 1],
         }
     }
 
@@ -111,7 +123,16 @@ impl Shell {
 }
 
 pub fn draw(ui: &Ui, state: &mut EditorState, shell: &mut Shell, renderer: &mut Renderer) {
+    if shell.stop_play {
+        play::stop(shell);
+    }
+    // In the game nothing else is drawn: not the menu, not the panels.
+    if shell.playing.is_some() {
+        play::frame(ui, state, shell);
+        return;
+    }
     menu_bar(ui, state, shell);
+    toolbar::draw(ui, state, shell);
     dock_space(ui, state, shell);
     let (terrain, view) = (shell.windows.terrain.clone(), shell.windows.view.clone());
     let mut open = shell.panels.terrain;
@@ -182,7 +203,17 @@ fn default_layout(windows: &Windows) -> DockLayout {
 /// the bottom for the status bar.
 fn dock_space(ui: &Ui, state: &EditorState, shell: &mut Shell) {
     let viewport = ui.main_viewport();
-    let (position, size) = (viewport.work_pos(), viewport.work_size());
+    // Under the toolbar.
+    let (position, size) = (
+        [
+            viewport.work_pos()[0],
+            viewport.work_pos()[1] + toolbar::HEIGHT,
+        ],
+        [
+            viewport.work_size()[0],
+            viewport.work_size()[1] - toolbar::HEIGHT,
+        ],
+    );
     let _padding = ui.push_style_var(StyleVar::WindowPadding([0.0, 0.0]));
     let _rounding = ui.push_style_var(StyleVar::WindowRounding(0.0));
     let _border = ui.push_style_var(StyleVar::WindowBorderSize(0.0));

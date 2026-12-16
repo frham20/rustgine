@@ -25,6 +25,8 @@ const ACCENT: [f32; 4] = rgb(0, 112, 224);
 const ACCENT_BRIGHT: [f32; 4] = rgb(38, 148, 255);
 /// The colour of window chrome: menu bar, tab strips and status bar.
 pub const CHROME: [f32; 4] = gray(crate::window::CAPTION_GRAY);
+/// The thin lines between parts of the window.
+pub const SEPARATOR: [f32; 4] = gray(52);
 const PANEL: [f32; 4] = gray(36);
 const FIELD: [f32; 4] = gray(15);
 const CONTROL: [f32; 4] = gray(56);
@@ -64,7 +66,7 @@ pub fn apply(context: &mut Context) {
         (StyleColor::WindowBg, PANEL),
         (StyleColor::ChildBg, alpha(PANEL, 0.0)),
         (StyleColor::PopupBg, gray(26)),
-        (StyleColor::Border, gray(52)),
+        (StyleColor::Border, SEPARATOR),
         (StyleColor::BorderShadow, alpha(FIELD, 0.0)),
         (StyleColor::FrameBg, FIELD),
         (StyleColor::FrameBgHovered, gray(28)),
@@ -87,7 +89,7 @@ pub fn apply(context: &mut Context) {
         (StyleColor::Header, gray(50)),
         (StyleColor::HeaderHovered, gray(62)),
         (StyleColor::HeaderActive, ACCENT),
-        (StyleColor::Separator, gray(52)),
+        (StyleColor::Separator, SEPARATOR),
         (StyleColor::SeparatorHovered, ACCENT),
         (StyleColor::SeparatorActive, ACCENT_BRIGHT),
         (StyleColor::ResizeGrip, alpha(CONTROL, 0.6)),

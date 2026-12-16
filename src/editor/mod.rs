@@ -113,6 +113,11 @@ impl EditorState {
         self.brush.enabled || self.trees.is_active()
     }
 
+    /// Whether the map is being generated, which keeps the game from starting.
+    pub fn generation_running(&self) -> bool {
+        self.generation.is_running()
+    }
+
     /// Leaves the tool in use, so that no tool is selected.
     pub fn deselect_tool(&mut self) {
         self.brush.enabled = false;

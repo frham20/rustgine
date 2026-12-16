@@ -118,6 +118,16 @@ impl WindowInput {
     /// Hides the cursor and holds it where it is, for mouse look in the editor.
     /// This does nothing unless the window is in front and under the cursor.
     pub unsafe fn begin_look(&self, hwnd: HWND) {
+        self.hold_cursor(hwnd, false);
+    }
+
+    /// The same for the game, which holds the cursor wherever it is, at the
+    /// middle of the window, and again when the window gets the focus back.
+    pub unsafe fn begin_play_look(&self, hwnd: HWND) {
+        self.hold_cursor(hwnd, true);
+    }
+
+    unsafe fn hold_cursor(&self, hwnd: HWND, centered: bool) {
         if self.captured.get() || !self.interactive || GetForegroundWindow() != hwnd {
             return;
         }
@@ -125,10 +135,18 @@ impl WindowInput {
             return;
         };
         let mut point = POINT::default();
-        if GetCursorPos(&mut point).is_err()
-            || !PtInRect(&client, point).as_bool()
-            || ClipCursor(Some(&client)).is_err()
-        {
+        if centered {
+            point = POINT {
+                x: (client.left + client.right) / 2,
+                y: (client.top + client.bottom) / 2,
+            };
+            if SetCursorPos(point.x, point.y).is_err() {
+                return;
+            }
+        } else if GetCursorPos(&mut point).is_err() || !PtInRect(&client, point).as_bool() {
+            return;
+        }
+        if ClipCursor(Some(&client)).is_err() {
             return;
         }
         self.cursor_center.set(point);

@@ -42,7 +42,9 @@ float projectedError(uint nodeId) {
     uint3 corners = nodeCorners(nodeId);
     uint perRoot = terrainGrid.z / 2, index = nodeId % terrainGrid.z;
     // The finest triangles have no midpoint left to move.
-    float nodeError = index < perRoot ? nodeErrors[nodeId / terrainGrid.z * perRoot + index] : 0.0;
+    // The compiler may load before it tests the index, and a read past the end of a
+    // root descriptor is undefined, so the address never leaves the root's entries.
+    float nodeError = index < perRoot ? nodeErrors[nodeId / terrainGrid.z * perRoot + min(index, perRoot - 1)] : 0.0;
     uint2 pa = gridPosition(corners.x), pb = gridPosition(corners.y), pc = gridPosition(corners.z);
     float3 a = terrainPosition(pa, terrainSamples[gridIndex(pa)].x);
     float3 b = terrainPosition(pb, terrainSamples[gridIndex(pb)].x);

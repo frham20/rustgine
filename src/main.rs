@@ -10,6 +10,7 @@ mod gpu;
 mod grass;
 mod interface;
 mod pipeline;
+mod player;
 mod renderer;
 mod runtime;
 mod scene;

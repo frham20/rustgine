@@ -331,6 +331,9 @@ pub struct Persist {
     /// The last placement of the window that could be read, for the last save,
     /// after the window is gone.
     window: Option<String>,
+    /// The layout of the panels to save in place of the one on screen, while the
+    /// game hides them all.
+    held_layout: Option<String>,
 }
 
 impl Persist {
@@ -355,6 +358,7 @@ impl Persist {
             pending_since: None,
             checked: Instant::now(),
             window: None,
+            held_layout: None,
         })
     }
 
@@ -389,8 +393,14 @@ impl Persist {
         state: &mut EditorState,
         renderer: &mut Renderer,
     ) -> String {
-        let mut layout = String::new();
-        interface.context.save_ini_settings(&mut layout);
+        let layout = match &self.held_layout {
+            Some(layout) => layout.clone(),
+            None => {
+                let mut layout = String::new();
+                interface.context.save_ini_settings(&mut layout);
+                layout
+            }
+        };
         let mut writer = Writer::default();
         writer.line("version", VERSION);
         visit(&mut writer, shell, state, renderer);
@@ -438,6 +448,12 @@ impl Persist {
                 Err(error) => eprintln!("Settings could not be saved: {error}"),
             }
         }
+    }
+
+    /// Saves `layout` as the layout of the panels, until `None` lifts it. The
+    /// game hides the panels, and the file keeps them as they were.
+    pub fn hold_layout(&mut self, layout: Option<String>) {
+        self.held_layout = layout;
     }
 
     /// Puts every setting back to its default, and the panels back to their

@@ -29,6 +29,12 @@ impl<'a> Floor<'a> {
     /// The elevation below which the eyes may not go at `xz`: the highest
     /// ground within reach, plus the height of the eyes.
     pub fn eye_level(&self, xz: Vec2) -> f32 {
+        self.standing_level(xz) + EYE_HEIGHT_M
+    }
+
+    /// The elevation that the feet of a person at `xz` stand on: the highest
+    /// ground within reach of the body.
+    pub fn standing_level(&self, xz: Vec2) -> f32 {
         let around = (0..8).map(|i| {
             let angle = i as f32 * std::f32::consts::FRAC_PI_4;
             xz + Vec2::from_angle(angle) * REACH_M
@@ -37,7 +43,6 @@ impl<'a> Floor<'a> {
             .chain(around)
             .map(|p| self.ground(p))
             .fold(f32::MIN, f32::max)
-            + EYE_HEIGHT_M
     }
 
     /// The elevation of the ground, never under the surface that is drawn: of

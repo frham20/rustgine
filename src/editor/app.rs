@@ -77,6 +77,7 @@ pub unsafe fn run(
     let mut vista_seen = (state.map.vista, Instant::now());
 
     let mut previous = Instant::now();
+    let mut was_playing = false;
     let mut display_check = DisplayCheck::new();
     let mut frame = 0u64;
     // Whether the last frame still changed the terrain mesh.
@@ -117,6 +118,7 @@ pub unsafe fn run(
                 shell.reset_layout();
             }
             shell.scale = GetDpiForWindow(hwnd).max(96) as f32 / 96.0;
+            shell.window_pixels = size;
             shell.look = window.look_delta();
             let overlay = interface.frame(
                 &window.interface,
@@ -128,7 +130,11 @@ pub unsafe fn run(
             // After the keys and the brush of this frame, so that the ground that
             // rises under the camera lifts it before it is drawn.
             shell.camera.keep_above(&Floor::new(&state.map));
-            if shell.view_input.flying {
+            let playing = shell.playing.is_some();
+            if playing {
+                // The mouse is the camera's, from the first frame of the game.
+                window.begin_play_look(hwnd);
+            } else if shell.view_input.flying {
                 window.begin_look(hwnd);
             } else {
                 window.end_look();
@@ -141,6 +147,19 @@ pub unsafe fn run(
                 renderer.draw_editor(overlay, view_panel::scene_view(&shell), capture_now)?;
             // Outside the frame, because a file dialog runs its own message loop.
             file_menu::perform(hwnd, &mut state);
+            if playing != was_playing {
+                was_playing = playing;
+                if let Some(persist) = persist.as_mut() {
+                    // The layout of the panels as the frame that started the game
+                    // drew them; the game itself shows none.
+                    let layout = playing.then(|| {
+                        let mut layout = String::new();
+                        interface.context.save_ini_settings(&mut layout);
+                        layout
+                    });
+                    persist.hold_layout(layout);
+                }
+            }
             let update_started = Instant::now();
             match std::mem::take(&mut state.change) {
                 MapChange::None => {}
