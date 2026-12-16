@@ -83,6 +83,8 @@ For the whole sky: **wind** speed and direction (the clouds drift, and it draws 
 
 The ground shadows add up both layers, and streaks shade very little. The haze, the god rays, the water and the Sun's disk read the composited sky; seen from above, the clouds also stand in front of the water. From above the lowest base, the march of the sky stops at the depth of the land, at the resolution of the sky, so that looking down costs no more than looking up. The constants of the shader are built in `src/clouds.rs`.
 
+The Sun's disk is hundreds of times as bright as a cloud, so it goes away much faster than what else lies behind one (`sunBeam` in `shaders/lighting.hlsli`): a thin veil leaves it whole, a thick cloud hides it, and its star and bloom follow. The glitter on the water goes by the cloud shadows the same way, and past their 12 km reach by their average. Right at the horizon, where far clouds dissolve into the haze, the Sun can still show.
+
 `RG_CLOUDS=<preset>`, with dashes for spaces (`RG_CLOUDS=Mixed-sky`), starts a measurement or a capture with that sky.
 
 ## Source layout

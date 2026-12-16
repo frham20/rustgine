@@ -243,7 +243,7 @@ float4 water_ps(float4 position : SV_Position) : SV_Target {
     // Where the ray meets the land, the Sun is hidden behind it.
     float3 glitter = sunGlitter(n, view, waterRoughness(meters)) * (trace.hit ? 1 - trace.fade : 1);
     [branch] if (any(glitter > 0.001)) {
-        float sunlit = visibility(world, float3(0, 1, 0)) * cloudVisibility(world);
+        float sunlit = visibility(world, float3(0, 1, 0)) * sunOnWater(world);
         color += glitter * (sunlit * behindClouds * waterReflection.z * 0.7
                             * (1 - 0.8 * aerosolHaze(camera.xyz, world)));
     }

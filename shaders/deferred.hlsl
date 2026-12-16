@@ -164,7 +164,7 @@ float4 deferred_ps(float4 position : SV_Position) : SV_Target {
                 float height = camera.y - lakeLevel;
                 if (direction.y < -1e-4 && height > 0) {
                     float3 world = camera.xyz + direction * (height / -direction.y);
-                    ground += sunGlitter(float3(0, 1, 0), direction, 0.20) * cloudVisibility(world)
+                    ground += sunGlitter(float3(0, 1, 0), direction, 0.20) * sunOnWater(world)
                         * 0.7 * (1 - 0.8 * aerosolHaze(camera.xyz, world))
                         * (1 - exp(-abs(direction.y) / 0.022));
                 }
@@ -181,7 +181,8 @@ float4 deferred_ps(float4 position : SV_Position) : SV_Target {
         // The centre is brighter than the rim.
         float limb = 0.75 + 0.25 * sqrt(saturate(1 - separation * separation / (sunRadius * sunRadius)));
         float3 sunlight = sky.transmittance * (SUN_DISK_RADIANCE * sun.w * disk * limb);
-        return float4(cloud.rgb + cloud.a * (sky.radiance + sunlight) + shafts, 1);
+        // The disk goes behind the clouds faster than the sky around it.
+        return float4(cloud.rgb + cloud.a * sky.radiance + sunBeam(cloud.a) * sunlight + shafts, 1);
     }
 
     float3 view = ray * viewDepth;

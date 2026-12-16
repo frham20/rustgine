@@ -90,6 +90,43 @@ float cloudVisibility(float3 world) {
     return lerp(1, transmission, weight);
 }
 
+// How much of the Sun's own light, its disk and its glitter, comes through
+// clouds that let `transmission` of a ray pass. The disk is hundreds of times
+// as bright as a cloud, so that it goes much faster than what lies behind
+// does: a thin veil leaves it whole, a thick cloud hides it. The march of the
+// sky stops at 0.012, which is as thick as a cloud gets.
+float sunBeam(float transmission) {
+    float open = saturate((transmission - 0.012) / 0.988);
+    return open * open * open;
+}
+
+// The beam at a place of the cloud shadows, which keep a fifth of the light
+// under any cloud.
+float shadowBeam(float2 uv) {
+    return sunBeam(saturate((cloudShadowMap.SampleLevel(cloudSampler, uv, 0) - 0.2) / 0.8));
+}
+
+// The same toward the Sun from a point on the water. Beyond the reach of the
+// cloud shadows, the sky is taken to be as covered as it is on average within.
+float sunOnWater(float3 world) {
+    if (cloudShadowSteps == 0 || sun.y <= 0) return 1;
+    uint w, h;
+    cloudShadowMap.GetDimensions(w, h);
+    float2 reference = world.xz - (world.y - lakeLevel) * sun.xz / max(sun.y, 0.025);
+    float2 uv = 0.5 + (reference - cloudShadowOrigin()) / (CLOUD_SHADOW_TEXEL * float2(w,h));
+    float beyond = smoothstep(0.91, 1, max(abs(2 * uv.x - 1), abs(2 * uv.y - 1)));
+    float beam = 1;
+    if (beyond < 1) beam = shadowBeam(uv);
+    [branch] if (beyond > 0) {
+        float mean = 0;
+        [unroll] for (uint i = 0; i < 16; ++i) mean += shadowBeam((float2(i % 4, i / 4) + 0.5) / 4) / 16;
+        beam = lerp(beam, mean, beyond);
+    }
+    float below = 1 - smoothstep(cloudParams[7].z, cloudParams[7].w, world.y);
+    // Unlike the shadows on the land, the glitter keeps no light under a low Sun.
+    return lerp(1, beam, below);
+}
+
 float3 fresnel(float cosTheta, float3 f0) {
     return f0 + (1 - f0) * pow(1 - saturate(cosTheta), 5);
 }

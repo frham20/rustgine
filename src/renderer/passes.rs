@@ -463,7 +463,8 @@ impl Renderer {
                 self.shadow_pass(shadow_plan.draw);
                 self.scenery_shadows_valid = true;
             }
-            if frame.cloud_quality.shadow_steps > 0 && frame.sun[1] > 0.025 {
+            // Down to the horizon: the glitter on the water goes by it too.
+            if frame.cloud_quality.shadow_steps > 0 {
                 self.cloud_shadow_pass(&self.scene.scenery);
             }
         }
