@@ -24,3 +24,5 @@ Where to start for a change:
 | Speed | PERFORMANCE | `src/editor/measure.rs`, `src/capture.rs` |
 
 **Keep these pages true:** a change that adds or alters a feature updates the page that describes it, in the same commit. They describe the present code; history belongs to git. The documents that they replaced (a developer guide, plans, a code review and a long performance log) are in the history of `docs/`.
+
+For the owner, a snapshot in French of all the features on 2026-12-16, with pictures: [rapports/Rustgine-fonctionnalites.html](../rapports/Rustgine-fonctionnalites.html). It is not kept up to date.
