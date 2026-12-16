@@ -9,7 +9,8 @@
 // water it already shows the bed, dimmed by the depth.
 Texture2D<float4> sceneColor : register(t0);
 Texture2D<float4> normalRoughMaterial : register(t10);
-Texture2D<float> cameraDepth : register(t11);
+// What the clouds add along each ray and how much they let through.
+Texture2D<float4> cloudSky : register(t19);
 
 static const float WATER_F0 = 0.02;
 static const float NEAR_VIEW_DEPTH = 0.1;
@@ -224,6 +225,18 @@ float4 water_ps(float4 position : SV_Position) : SV_Target {
         float away = smoothstep(-0.2, 0.25, dot(mirror, view));
         reflection = lerp(reflection, sceneAt(trace.standUv, size), away);
     }
+    // From above the clouds, they stand in front of the water. The bed already
+    // lies behind them; what the surface mirrors must too.
+    float behindClouds = 1;
+    float3 cloudLight = 0;
+    if (cloudViewSteps > 0 && cloudsAbove()) {
+        float4 cloud = cloudSky.SampleLevel(cloudSampler, uv, 0);
+        float2 deck = cloudExtent(camera.xyz * 0.001, view);
+        if (deck.y > deck.x) cloud = hazedCloud(camera.xyz * 0.001, view, deck.x, cloud, horizon);
+        reflection = cloud.rgb + cloud.a * reflection;
+        behindClouds = cloud.a;
+        cloudLight = cloud.rgb;
+    }
     float weight = saturate(fresnel * waterReflection.z);
     float3 color = lerp(through, reflection, weight);
     float meters = distance(world, camera.xyz);
@@ -231,7 +244,8 @@ float4 water_ps(float4 position : SV_Position) : SV_Target {
     float3 glitter = sunGlitter(n, view, waterRoughness(meters)) * (trace.hit ? 1 - trace.fade : 1);
     [branch] if (any(glitter > 0.001)) {
         float sunlit = visibility(world, float3(0, 1, 0)) * cloudVisibility(world);
-        color += glitter * (sunlit * waterReflection.z * 0.7 * (1 - 0.8 * aerosolHaze(camera.xyz, world)));
+        color += glitter * (sunlit * behindClouds * waterReflection.z * 0.7
+                            * (1 - 0.8 * aerosolHaze(camera.xyz, world)));
     }
     // The water thins to nothing where it meets the shore.
     color = lerp(sceneColor.Load(pixel).rgb, color, smoothstep(0.0, 0.15, depth));
@@ -251,5 +265,5 @@ float4 water_ps(float4 position : SV_Position) : SV_Target {
     // Only far off: a lake or a river near at hand is also seen at a low angle,
     // and its shore must not turn pale.
     float band = exp(-abs(view.y) / 0.022) * smoothstep(3000, 9000, meters) * saturate(lookSky.z);
-    return float4(lerp(color, horizon, band), 1);
+    return float4(lerp(color, cloudLight + behindClouds * horizon, band), 1);
 }

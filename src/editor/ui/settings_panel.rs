@@ -9,12 +9,13 @@ use super::{
 };
 use crate::{
     camera::Camera,
+    clouds::{CloudLayer, CloudSettings, Shape, CUSTOM, PRESETS},
     fps::{DEFAULT_FPS_LIMIT, MAX_FPS_LIMIT, MIN_FPS_LIMIT},
     grass::{GrassSettings, MAX_DENSITY_PERCENT, MAX_DRAW_DISTANCE, MIN_DRAW_DISTANCE},
     renderer::{Renderer, SHADOW_MAP_SIZES},
     scene::{Animation, CloudQuality, LookSettings, SunShaftQuality, WaterSettings},
 };
-use dear_imgui_rs::{SliderFlags, Ui, WindowFlags, WindowKey};
+use dear_imgui_rs::{SliderFlags, StyleVar, Ui, WindowFlags, WindowKey};
 
 /// What the panel keeps between frames. The values themselves live in the
 /// renderer, the camera and the animation.
@@ -74,10 +75,8 @@ pub fn draw(ui: &Ui, key: &WindowKey, open: &mut bool, shell: &mut Shell, render
             }
             if section(ui, "Clouds", false) {
                 let mut enabled = renderer.effects().clouds;
-                let mut cover = renderer.look().cloud_cover;
-                cloud_settings(ui, &mut enabled, &mut cover, &mut clouds);
+                cloud_settings(ui, &mut enabled, renderer.clouds(), &mut clouds);
                 renderer.effects().clouds = enabled;
-                renderer.look().cloud_cover = cover;
                 if state.cloud_resize_failed {
                     ui.text_wrapped("Could not allocate the selected cloud resolution.");
                 }
@@ -115,14 +114,18 @@ pub fn draw(ui: &Ui, key: &WindowKey, open: &mut bool, shell: &mut Shell, render
     }
 }
 
-fn cloud_settings(ui: &Ui, enabled: &mut bool, cover: &mut f32, clouds: &mut CloudQuality) {
-    let column = value_column(ui, &["Cloud shadow samples"]);
+fn cloud_settings(ui: &Ui, enabled: &mut bool, sky: &mut CloudSettings, clouds: &mut CloudQuality) {
+    // Short labels leave the presets room to show their names.
+    let column = value_column(ui, &["Light samples", "Shadow samples", "Base darkening"]);
     toggle(ui, column, "Enabled", "##clouds_enabled", enabled);
     tooltip(ui, "Clouds and their shadows. Off, they cost nothing.");
     let disabled = ui.begin_disabled_with_cond(!*enabled);
-    label(ui, column, "Cloud cover");
-    slider(ui, "##cloud_cover", 0.0, 1.5, "%.2f", cover);
-    tooltip(ui, "How much of the sky the clouds take.");
+    cloud_preset(ui, column, sky);
+    for (number, layer) in (1..).zip(&mut sky.layers) {
+        cloud_layer(ui, column, number, layer);
+    }
+    cloud_wind_and_light(ui, column, sky);
+    ui.separator_with_text("Quality");
     ui.text("Sky resolution");
     tooltip(
         ui,
@@ -145,13 +148,13 @@ fn cloud_settings(ui: &Ui, enabled: &mut bool, cover: &mut f32, clouds: &mut Clo
     label(ui, column, "Ray samples");
     count(ui, "##view_steps", 12, 128, &mut clouds.view_steps);
     tooltip(ui, "More samples resolve finer shapes in the sky.");
-    label(ui, column, "Lighting samples");
+    label(ui, column, "Light samples");
     count(ui, "##light_steps", 0, 8, &mut clouds.light_steps);
     tooltip(
         ui,
         "Samples toward the sun. Set to 0 to skip shading within clouds.",
     );
-    label(ui, column, "Cloud shadow samples");
+    label(ui, column, "Shadow samples");
     count(ui, "##shadow_steps", 0, 48, &mut clouds.shadow_steps);
     tooltip(
         ui,
@@ -160,9 +163,199 @@ fn cloud_settings(ui: &Ui, enabled: &mut bool, cover: &mut f32, clouds: &mut Clo
     drop(disabled);
     if ui.button_with_size("Reset cloud settings", [-1.0, 0.0]) {
         *enabled = true;
-        *cover = LookSettings::default().cloud_cover;
+        *sky = CloudSettings::default();
         *clouds = CloudQuality::default();
     }
+}
+
+/// The kind of sky to start from. It reads as custom once a layer differs.
+fn cloud_preset(ui: &Ui, column: f32, sky: &mut CloudSettings) {
+    let mut names: Vec<&str> = PRESETS.iter().map(|preset| preset.name).collect();
+    names.push(CUSTOM);
+    let current = sky.preset_name();
+    let mut choice = names.iter().position(|&name| name == current).unwrap_or(0);
+    label(ui, column, "Cloud type");
+    ui.set_next_item_width(-1.0);
+    // Less padding leaves the longest name room to show whole.
+    let y = ui.clone_style().frame_padding()[1];
+    let padding = ui.push_style_var(StyleVar::FramePadding([2.0, y]));
+    let picked = ui.combo_simple_string("##cloud_preset", &mut choice, &names);
+    drop(padding);
+    if picked {
+        if let Some(preset) = PRESETS.get(choice) {
+            sky.layers = preset.layers;
+        }
+    }
+    tooltip(
+        ui,
+        "Fills both layers below, which can then be changed at will.",
+    );
+}
+
+fn cloud_layer(ui: &Ui, column: f32, number: u32, layer: &mut CloudLayer) {
+    let id = |name: &str| format!("##cloud_{name}_{number}");
+    ui.separator_with_text(format!("Layer {number}"));
+    toggle(ui, column, "Show layer", &id("shown"), &mut layer.enabled);
+    let disabled = ui.begin_disabled_with_cond(!layer.enabled);
+    label(ui, column, "Shape");
+    let mut shape = layer.shape as usize;
+    ui.set_next_item_width(-1.0);
+    if ui.combo_simple_string(id("shape"), &mut shape, &Shape::NAMES) {
+        layer.shape = Shape::ALL[shape];
+    }
+    tooltip(
+        ui,
+        "Heaps: cumulus. Towers: cumulonimbus. Sheet: stratus. Puffs: altocumulus. Streaks: cirrus.",
+    );
+    label(ui, column, "Base altitude");
+    logarithmic(
+        ui,
+        &id("base"),
+        CloudLayer::MIN_BASE_M,
+        CloudLayer::MAX_BASE_M,
+        "%.0f m",
+        &mut layer.base_m,
+    );
+    tooltip(ui, "Height of the underside above sea level.");
+    label(ui, column, "Thickness");
+    logarithmic(
+        ui,
+        &id("thickness"),
+        CloudLayer::MIN_THICKNESS_M,
+        CloudLayer::MAX_THICKNESS_M,
+        "%.0f m",
+        &mut layer.thickness_m,
+    );
+    tooltip(ui, "From the underside to the highest tops.");
+    label(ui, column, "Cloud cover");
+    slider(
+        ui,
+        &id("cover"),
+        0.0,
+        CloudLayer::MAX_COVER,
+        "%.2f",
+        &mut layer.cover,
+    );
+    tooltip(ui, "How much of the sky the clouds take.");
+    label(ui, column, "Density");
+    slider(
+        ui,
+        &id("density"),
+        CloudLayer::MIN_DENSITY,
+        CloudLayer::MAX_DENSITY,
+        "%.2f",
+        &mut layer.density,
+    );
+    tooltip(ui, "How opaque the clouds are.");
+    label(ui, column, "Size");
+    logarithmic(
+        ui,
+        &id("size"),
+        CloudLayer::MIN_SIZE_KM,
+        CloudLayer::MAX_SIZE_KM,
+        "%.1f km",
+        &mut layer.size_km,
+    );
+    tooltip(
+        ui,
+        "Width of the pattern of the clouds. For towers, the distance between them.",
+    );
+    label(ui, column, "Detail");
+    slider(
+        ui,
+        &id("detail"),
+        0.0,
+        CloudLayer::MAX_DETAIL,
+        "%.2f",
+        &mut layer.detail,
+    );
+    tooltip(ui, "How much finer noise eats into the shapes.");
+    drop(disabled);
+}
+
+fn cloud_wind_and_light(ui: &Ui, column: f32, sky: &mut CloudSettings) {
+    ui.separator_with_text("Wind and seed");
+    label(ui, column, "Wind speed");
+    slider(
+        ui,
+        "##cloud_wind_speed",
+        0.0,
+        CloudSettings::MAX_WIND_SPEED,
+        "%.0f m/s",
+        &mut sky.wind_speed,
+    );
+    label(ui, column, "Wind direction");
+    slider(
+        ui,
+        "##cloud_wind_direction",
+        0.0,
+        360.0,
+        "%.0f deg",
+        &mut sky.wind_direction,
+    );
+    tooltip(
+        ui,
+        "Where the clouds drift to, from +x toward +z. It also draws out cirrus and anvils.",
+    );
+    label(ui, column, "Seed");
+    count(
+        ui,
+        "##cloud_seed",
+        0,
+        CloudSettings::MAX_SEED,
+        &mut sky.seed,
+    );
+    tooltip(ui, "Another seed gives another sky of the same kind.");
+    if ui.button_with_size("Random seed", [-1.0, 0.0]) {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |time| time.subsec_nanos());
+        sky.seed = nanos % (CloudSettings::MAX_SEED + 1);
+    }
+    ui.separator_with_text("Lighting");
+    label(ui, column, "Silver lining");
+    slider(
+        ui,
+        "##cloud_silver",
+        0.0,
+        CloudSettings::MAX_SILVER_LINING,
+        "%.2f",
+        &mut sky.silver_lining,
+    );
+    tooltip(ui, "Bright rim of the clouds that stand against the Sun.");
+    label(ui, column, "Ambient light");
+    slider(
+        ui,
+        "##cloud_ambient",
+        0.0,
+        CloudSettings::MAX_AMBIENT,
+        "%.2f",
+        &mut sky.ambient,
+    );
+    tooltip(ui, "Light from the rest of the sky, which fills the shade.");
+    label(ui, column, "Base darkening");
+    slider(
+        ui,
+        "##cloud_darkening",
+        0.0,
+        1.0,
+        "%.2f",
+        &mut sky.base_darkening,
+    );
+    tooltip(ui, "Darkens the underside of the clouds.");
+    label(ui, column, "Scattering");
+    slider(
+        ui,
+        "##cloud_forward",
+        0.0,
+        CloudSettings::MAX_FORWARD_SCATTER,
+        "%.2f",
+        &mut sky.forward_scatter,
+    );
+    tooltip(
+        ui,
+        "How narrowly droplets send sunlight on ahead: higher brightens the clouds around the Sun.",
+    );
 }
 
 fn water_settings(ui: &Ui, water: &mut WaterSettings) {
@@ -428,11 +621,7 @@ fn atmosphere_settings(ui: &Ui, animation: &mut Animation, look: &mut LookSettin
         "A fine grain over the picture.",
     );
     if ui.button_with_size("Reset atmosphere", [-1.0, 0.0]) {
-        // The cloud cover is set, and reset, with the clouds.
-        *look = LookSettings {
-            cloud_cover: look.cloud_cover,
-            ..LookSettings::default()
-        };
+        *look = LookSettings::default();
     }
 }
 

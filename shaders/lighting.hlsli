@@ -9,7 +9,7 @@ cbuffer Frame : register(b0) {
     uint4 terrainGrid; // Grid cells per side, root count, nodes per root and pool capacity.
     uint4 fpsHud; // Glyph pixel scale (zero hides the HUD), then eight packed glyph indices.
     float2 depthProjection; // Perspective matrix Z coefficients for reconstructing view depth.
-    float cloudWind; // Wrapped horizontal displacement in cloud texture coordinates.
+    float unusedDepth;
     float lakeLevel; // Lake elevation in metres.
     float4 terrainFrustum[6]; // World-space inward planes for terrain LOD selection.
     float4 shadowRanges; // Outer radius of each shadow cascade, in metres.
@@ -26,7 +26,8 @@ cbuffer Frame : register(b0) {
     float4 waterTint; // Colour of deep water, then 1 if any water is drawn, 2 if open water reaches the horizon.
     float4 lookSky; // Angular radius of the Sun in radians, aureole, haze and sky depth.
     float4 lookLens; // Bloom, starburst, vignette and grain.
-    float4 lookClouds; // Cloud cover.
+    float4 lookClouds; // Unused, then the softness of the Sun's rays.
+    float4 cloudParams[9]; // The layers of clouds and their sky: see `src/clouds.rs`.
 };
 cbuffer ShadowPass : register(b3) { uint shadowSlice; }
 Texture2DArray<float> shadowDepth : register(t1);
@@ -84,7 +85,7 @@ float cloudVisibility(float3 world) {
     if (edge >= 1) return 1;
     float transmission = cloudShadowMap.SampleLevel(cloudSampler, uv, 0);
     // Above the deck only the cloud column above the receiver can block sunlight.
-    float below = 1 - smoothstep(1500, 3300, world.y);
+    float below = 1 - smoothstep(cloudParams[7].z, cloudParams[7].w, world.y);
     float weight = below * (1 - smoothstep(0.91, 1, edge)) * smoothstep(0.025, 0.12, sun.y);
     return lerp(1, transmission, weight);
 }

@@ -1,5 +1,6 @@
 use crate::{
     camera::{frustum_planes, Camera},
+    clouds::CloudSettings,
     terrain::TerrainConstants,
 };
 use glam::{Mat4, Vec3};
@@ -127,8 +128,6 @@ pub struct LookSettings {
     pub haze: f32,
     /// How much deeper and darker the sky is away from the Sun.
     pub sky_depth: f32,
-    /// Scale of the cloud cover.
-    pub cloud_cover: f32,
     /// Share of the light that the lens spreads around bright places.
     pub bloom: f32,
     /// Length, width and brightness of the star of rays around the Sun.
@@ -154,7 +153,6 @@ impl Default for LookSettings {
             sun_glow: 1.0,
             haze: 1.0,
             sky_depth: 0.7,
-            cloud_cover: 0.65,
             bloom: 0.5,
             starburst: 0.5,
             ray_softness: 0.6,
@@ -191,6 +189,11 @@ impl Animation {
     pub fn advance(&mut self, seconds: f64) {
         self.wind_time = (self.wind_time + seconds).rem_euclid(WIND_PERIOD);
         self.cloud_wind = (self.cloud_wind + seconds * 0.001).rem_euclid(2.0);
+    }
+
+    /// The clock of the clouds' drift, which wraps at 2.
+    pub fn cloud_wind(&self) -> f64 {
+        self.cloud_wind
     }
 
     pub fn toggle_time_of_day(&mut self) {
@@ -302,8 +305,10 @@ pub struct Frame {
     look_sky: [f32; 4],
     /// Bloom, starburst, vignette and grain.
     look_lens: [f32; 4],
-    /// Cloud cover.
+    /// Unused, then the softness of the Sun's rays.
     look_clouds: [f32; 4],
+    /// The layers of clouds and their sky.
+    cloud_params: [[f32; 4]; 9],
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -346,12 +351,7 @@ impl Frame {
             ],
             terrain_grid: [0; 4],
             fps_hud: [0; 4],
-            depth_projection: [
-                projection.z_axis.z,
-                projection.w_axis.z,
-                animation.cloud_wind as f32,
-                0.0,
-            ],
+            depth_projection: [projection.z_axis.z, projection.w_axis.z, 0.0, 0.0],
             terrain_frustum: frustum_planes(view_projection).map(|plane| plane.to_array()),
             shadow_ranges: [0.0; SHADOW_CASCADES],
             cloud_quality: CloudQuality::default(),
@@ -365,6 +365,7 @@ impl Frame {
             look_sky: [0.0; 4],
             look_lens: [0.0; 4],
             look_clouds: [0.0; 4],
+            cloud_params: [[0.0; 4]; 9],
         }
     }
 
@@ -376,7 +377,12 @@ impl Frame {
             look.sky_depth,
         ];
         self.look_lens = [look.bloom, look.starburst, look.vignette, look.grain];
-        self.look_clouds = [look.cloud_cover, look.ray_softness, 0.0, 0.0];
+        self.look_clouds = [0.0, look.ray_softness, 0.0, 0.0];
+    }
+
+    /// `drift_km` is how far the wind has carried the clouds.
+    pub fn set_clouds(&mut self, clouds: &CloudSettings, drift_km: [f64; 2]) {
+        self.cloud_params = clouds.constants(drift_km);
     }
 
     /// Describes the terrain on screen. A frame that is rendered needs it; one

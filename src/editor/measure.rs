@@ -283,25 +283,40 @@ impl Measure {
         if let Some(t) = env_f32("RG_TIME") {
             shell.animation.set_day_minutes(t as f64);
         }
+        // A preset of the sky, by its name with dashes for spaces.
+        if let Ok(name) = std::env::var("RG_CLOUDS") {
+            let found = crate::clouds::PRESETS
+                .iter()
+                .find(|preset| preset.name.replace(' ', "-").eq_ignore_ascii_case(&name));
+            match found {
+                Some(preset) => renderer.clouds().layers = preset.layers,
+                None => eprintln!("RG_CLOUDS: no preset is named {name}"),
+            }
+        }
         if let Ok(l) = std::env::var("RG_LOOK") {
             let v: Vec<f32> = l.split(',').filter_map(|x| x.trim().parse().ok()).collect();
+            if let Some(&cover) = v.get(4) {
+                renderer.clouds().layers[0].cover = cover;
+            }
             let look = renderer.look();
             for (value, set) in [
-                &mut look.sun_size,
-                &mut look.sun_glow,
-                &mut look.haze,
-                &mut look.sky_depth,
-                &mut look.cloud_cover,
-                &mut look.bloom,
-                &mut look.starburst,
-                &mut look.vignette,
-                &mut look.grain,
-                &mut look.ray_softness,
+                Some(&mut look.sun_size),
+                Some(&mut look.sun_glow),
+                Some(&mut look.haze),
+                Some(&mut look.sky_depth),
+                None,
+                Some(&mut look.bloom),
+                Some(&mut look.starburst),
+                Some(&mut look.vignette),
+                Some(&mut look.grain),
+                Some(&mut look.ray_softness),
             ]
             .into_iter()
             .zip(v)
             {
-                *value = set;
+                if let Some(value) = value {
+                    *value = set;
+                }
             }
         }
         if let Ok(off) = std::env::var("RG_OFF") {

@@ -12,9 +12,39 @@ float4 filteredClouds(float2 uv, float2 size) {
     return cloudLayer.SampleLevel(cloudSampler, clamp(uv, inset, 1 - inset), 0);
 }
 
+// The clouds in front of what lies `surface` km away. Where the land stands in
+// them, or is seen from above, a texel of their layer stops at the land of one
+// of the pixels that it covers: those that stop near where this pixel does count
+// most.
+float4 cloudsBefore(float2 uv, float2 size, float surface) {
+    if (cloudViewSteps == 0) return float4(0, 0, 0, 1);
+    float2 cloudSize = cloudRenderSize(size);
+    float2 at = uv * cloudSize - 0.5;
+    int2 first = int2(floor(at));
+    float2 part = at - first;
+    int2 texels[4];
+    float limits[4];
+    bool open = true;
+    [unroll] for (uint i = 0; i < 4; ++i) {
+        texels[i] = clamp(first + int2(i & 1, i >> 1), 0, int2(cloudSize) - 1);
+        limits[i] = marchLimit(min(int2((texels[i] + 0.5) / cloudSize * size), int2(size) - 1), size);
+        open = open && limits[i] >= 1e8;
+    }
+    // Over the open sky the layer holds the whole of every ray.
+    if (open) return filteredClouds(uv, size);
+    float4 sum = 0;
+    float total = 0;
+    [unroll] for (uint j = 0; j < 4; ++j) {
+        float2 share = lerp(1 - part, part, float2(j & 1, j >> 1));
+        float weight = (share.x * share.y + 0.001) / (0.02 + abs(log(limits[j]) - log(surface)));
+        sum += weight * cloudLayer.Load(int3(texels[j], 0));
+        total += weight;
+    }
+    return sum / total;
+}
+
 Texture2D<float4> albedoMetal : register(t9);
 Texture2D<float4> normalRoughMaterial : register(t10);
-Texture2D<float> cameraDepth : register(t11);
 
 static const float SUN_SHAFT_STRENGTH = 0.070;
 
@@ -115,14 +145,14 @@ float4 deferred_ps(float4 position : SV_Position) : SV_Target {
     if (surface.w == 0 && !wet) shafts *= lerp(1.0, 0.12, saturate(lookSky.z * lookSky.y));
     if (surface.w == 0 && !wet) {
         AtmosphereSample sky = sampleAtmosphere(atmosphereEye, direction, 1e8, 8);
-        float4 cloud = filteredClouds(uv, size);
+        float4 cloud = cloudsBefore(uv, size, 1e9);
         // Just above the horizon the sky takes the colour that the haze of the
         // land tends to, so that the two meet without a line.
         float band = exp(-max(direction.y, 0.0) / 0.035) * saturate(lookSky.z);
         [branch] if (band > 0.01) {
             sky.radiance = lerp(sky.radiance, horizonRadiance(camera.xyz, direction), band);
         }
-        float2 deck = cloudInterval(atmosphereEye, direction, CLOUD_RANGE);
+        float2 deck = cloudExtent(atmosphereEye, direction);
         if (deck.y > deck.x) cloud = hazedCloud(atmosphereEye, direction, deck.x, cloud, sky.radiance);
         // The procedural scene covers only a small part of the planet.
         if (sky.hitsGround) {
@@ -177,13 +207,15 @@ float4 deferred_ps(float4 position : SV_Position) : SV_Target {
     float3 horizon = horizonRadiance(camera.xyz, direction);
     color = aerialColor(camera.xyz, world, color, horizon);
     float3 eye = camera.xyz * 0.001;
-    if (cloudViewSteps > 0 && max(radialOffsetSquared(eye), radialOffsetSquared(world * 0.001))
-            >= CLOUD_BASE * (2 * EARTH_RADIUS + CLOUD_BASE)) {
-        float2 span = cloudInterval(eye, direction, CLOUD_RANGE);
+    float lowest = cloudFloor();
+    if (cloudViewSteps > 0 && (cloudsAbove()
+            || radialOffsetSquared(world * 0.001) >= lowest * (2 * EARTH_RADIUS + lowest))) {
+        float2 span = cloudExtent(eye, direction);
         float limit = distance * 0.001;
         if (min(span.y, limit) > span.x) {
-            float4 cloud = limit >= span.y ? filteredClouds(uv, size)
-                : marchClouds(eye, direction, float2(span.x, limit), 1 / terrainParams.z);
+            float4 cloud = cloudsBefore(uv, size, limit);
+            // Clouds that stand partly in front of the land are not hazed: the
+            // haze of their nearest part would be too much for them.
             if (limit >= span.y) cloud = hazedCloud(eye, direction, span.x, cloud, horizon);
             color = cloud.rgb + cloud.a * color;
         }

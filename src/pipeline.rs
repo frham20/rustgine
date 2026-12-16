@@ -31,6 +31,8 @@ pub const CLOUD_SHADOW_ROOT: u32 = 12;
 pub const LANDFORMS_ROOT: u32 = 13;
 pub const DETAIL_SLOPES_ROOT: u32 = 14;
 pub const WATER_SURFACE_ROOT: u32 = 15;
+/// The sky's clouds, for the water that is seen through them.
+pub const WATER_CLOUDS_ROOT: u32 = 16;
 /// The root constant of the passes that have no cascade to name: the size of a
 /// bloom level, or the number of levels that the output adds.
 pub const PASS_CONSTANT_ROOT: u32 = 1;
@@ -119,6 +121,7 @@ unsafe fn signature(device: &ID3D12Device) -> Result<ID3D12RootSignature> {
         (16, 1),
         (17, 1),
         (18, 1),
+        (19, 1),
     ]
     .map(|(register, count)| D3D12_DESCRIPTOR_RANGE {
         RangeType: D3D12_DESCRIPTOR_RANGE_TYPE_SRV,
@@ -189,7 +192,8 @@ unsafe fn signature(device: &ID3D12Device) -> Result<ID3D12RootSignature> {
     });
     params.push(table(6));
     params.push(table(7));
-    debug_assert_eq!(params.len() as u32, WATER_SURFACE_ROOT + 1);
+    params.push(table(8));
+    debug_assert_eq!(params.len() as u32, WATER_CLOUDS_ROOT + 1);
     let shadow_sampler = D3D12_STATIC_SAMPLER_DESC {
         Filter: D3D12_FILTER_COMPARISON_MIN_MAG_LINEAR_MIP_POINT,
         AddressU: D3D12_TEXTURE_ADDRESS_MODE_BORDER,

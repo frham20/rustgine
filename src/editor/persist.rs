@@ -17,6 +17,7 @@ use super::{
     EditorState,
 };
 use crate::{
+    clouds::{CloudLayer, CloudSettings, Shape},
     display::{MAX_PEAK_NITS, MAX_WHITE_NITS, MIN_PEAK_NITS, MIN_WHITE_NITS},
     fps::{MAX_FPS_LIMIT, MIN_FPS_LIMIT},
     grass::{MAX_DENSITY_PERCENT, MAX_DRAW_DISTANCE, MIN_DRAW_DISTANCE},
@@ -199,6 +200,7 @@ fn visit(v: &mut dyn Visitor, shell: &mut Shell, state: &mut EditorState, render
 
     // Clouds.
     v.flag("clouds_enabled", &mut renderer.effects().clouds);
+    visit_clouds(v, renderer.clouds());
     let mut clouds = renderer.cloud_quality();
     v.choice(
         "cloud_resolution_divisor",
@@ -271,7 +273,6 @@ fn visit(v: &mut dyn Visitor, shell: &mut Shell, state: &mut EditorState, render
     v.float("atmosphere_sun_glow", &mut look.sun_glow, 0.0, 3.0);
     v.float("atmosphere_haze", &mut look.haze, 0.0, 3.0);
     v.float("atmosphere_sky_depth", &mut look.sky_depth, 0.0, 1.0);
-    v.float("atmosphere_cloud_cover", &mut look.cloud_cover, 0.0, 1.5);
     v.float("atmosphere_bloom", &mut look.bloom, 0.0, 1.0);
     v.float(
         "atmosphere_sun_rays",
@@ -347,6 +348,85 @@ fn visit(v: &mut dyn Visitor, shell: &mut Shell, state: &mut EditorState, render
             eprintln!("Cloud target resize failed: {error}");
         }
     }
+}
+
+fn visit_clouds(v: &mut dyn Visitor, clouds: &mut CloudSettings) {
+    for (number, layer) in (1..).zip(&mut clouds.layers) {
+        let key = |name: &str| format!("cloud_layer{number}_{name}");
+        v.flag(&key("enabled"), &mut layer.enabled);
+        let mut shape = layer.shape as u32;
+        v.uint(&key("shape"), &mut shape, 0, Shape::ALL.len() as u32 - 1);
+        layer.shape = Shape::ALL[shape as usize];
+        v.float(
+            &key("base_m"),
+            &mut layer.base_m,
+            CloudLayer::MIN_BASE_M,
+            CloudLayer::MAX_BASE_M,
+        );
+        v.float(
+            &key("thickness_m"),
+            &mut layer.thickness_m,
+            CloudLayer::MIN_THICKNESS_M,
+            CloudLayer::MAX_THICKNESS_M,
+        );
+        // The first cover keeps the name that it had with the atmosphere.
+        let cover = if number == 1 {
+            "atmosphere_cloud_cover".to_string()
+        } else {
+            key("cover")
+        };
+        v.float(&cover, &mut layer.cover, 0.0, CloudLayer::MAX_COVER);
+        v.float(
+            &key("density"),
+            &mut layer.density,
+            CloudLayer::MIN_DENSITY,
+            CloudLayer::MAX_DENSITY,
+        );
+        v.float(
+            &key("size_km"),
+            &mut layer.size_km,
+            CloudLayer::MIN_SIZE_KM,
+            CloudLayer::MAX_SIZE_KM,
+        );
+        v.float(
+            &key("detail"),
+            &mut layer.detail,
+            0.0,
+            CloudLayer::MAX_DETAIL,
+        );
+    }
+    v.float(
+        "cloud_wind_speed",
+        &mut clouds.wind_speed,
+        0.0,
+        CloudSettings::MAX_WIND_SPEED,
+    );
+    v.float(
+        "cloud_wind_direction",
+        &mut clouds.wind_direction,
+        0.0,
+        360.0,
+    );
+    v.uint("cloud_seed", &mut clouds.seed, 0, CloudSettings::MAX_SEED);
+    v.float(
+        "cloud_silver_lining",
+        &mut clouds.silver_lining,
+        0.0,
+        CloudSettings::MAX_SILVER_LINING,
+    );
+    v.float(
+        "cloud_ambient",
+        &mut clouds.ambient,
+        0.0,
+        CloudSettings::MAX_AMBIENT,
+    );
+    v.float("cloud_base_darkening", &mut clouds.base_darkening, 0.0, 1.0);
+    v.float(
+        "cloud_forward_scatter",
+        &mut clouds.forward_scatter,
+        0.0,
+        CloudSettings::MAX_FORWARD_SCATTER,
+    );
 }
 
 /// The settings file of this run: where it is, what it held last, and when it

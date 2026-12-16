@@ -29,6 +29,7 @@ use self::{
 use crate::{
     camera::Camera,
     capture::{Readback, SceneTimer},
+    clouds::{CloudSettings, Drift},
     display::{
         choose_device, supports_mesh_shaders, supports_tearing, windows_white_nits, HdrLevels,
         HdrSettings, Output, DEFAULT_WHITE_NITS, FALLBACK_WHITE_NITS,
@@ -117,6 +118,8 @@ pub struct Renderer {
     cloud_quality: CloudQuality,
     sun_shaft_quality: SunShaftQuality,
     effects: Effects,
+    clouds: CloudSettings,
+    cloud_drift: Drift,
     water: WaterSettings,
     look: LookSettings,
     shadow_size: u32,
@@ -328,6 +331,8 @@ impl Renderer {
             cloud_quality: CloudQuality::default(),
             sun_shaft_quality: SunShaftQuality::default(),
             effects: Effects::default(),
+            clouds: CloudSettings::default(),
+            cloud_drift: Drift::default(),
             water: WaterSettings::default(),
             look: LookSettings::default(),
             shadow_size: DEFAULT_SHADOW_SIZE,
@@ -459,6 +464,10 @@ impl Renderer {
 
     pub fn effects(&mut self) -> &mut Effects {
         &mut self.effects
+    }
+
+    pub fn clouds(&mut self) -> &mut CloudSettings {
+        &mut self.clouds
     }
 
     pub fn water(&mut self) -> &mut WaterSettings {

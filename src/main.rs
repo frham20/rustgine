@@ -5,6 +5,7 @@ mod alloc_stats;
 mod camera;
 mod capture;
 mod cli;
+mod clouds;
 mod display;
 mod editor;
 mod fps;

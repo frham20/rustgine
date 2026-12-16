@@ -17,7 +17,7 @@ use crate::{
     gpu::*,
     pipeline::{
         SurfacePass, CASCADE_ROOT, CLOUD_SHADOW_ROOT, LANDFORMS_ROOT, PASS_CONSTANT_ROOT,
-        TERRAIN_TEXTURES_ROOT, WATER_SURFACE_ROOT,
+        TERRAIN_TEXTURES_ROOT, WATER_CLOUDS_ROOT, WATER_SURFACE_ROOT,
     },
     scene::{Animation, Frame, SHADOW_CASCADES},
     terrain::vista::VistaKind,
@@ -83,6 +83,8 @@ impl Renderer {
         let [width, height] = targets.size;
         self.viewport(width.div_ceil(divisor), height.div_ceil(divisor));
         list.SetGraphicsRootDescriptorTable(TERRAIN_TEXTURES_ROOT, self.srv.gpu(CLOUD_NOISE_SRV));
+        // The depth, where the clouds stop when they are seen from above.
+        list.SetGraphicsRootDescriptorTable(7, self.srv.gpu(GBUFFER_SRV));
         list.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
         list.SetPipelineState(&self.pipes.clouds);
         list.DrawInstanced(3, 1, 0, 0);
@@ -128,12 +130,6 @@ impl Renderer {
                 SAMPLE_STATE,
             );
         }
-        transition(
-            list,
-            &targets.depth,
-            D3D12_RESOURCE_STATE_DEPTH_WRITE,
-            SAMPLE_STATE,
-        );
         list.SetGraphicsRootDescriptorTable(3, self.srv.gpu(SHADOW_SRV));
         list.SetGraphicsRootDescriptorTable(7, self.srv.gpu(GBUFFER_SRV));
         list.SetGraphicsRootDescriptorTable(2, self.srv.gpu(CLOUD_SRV));
@@ -206,6 +202,7 @@ impl Renderer {
         );
         list.OMSetRenderTargets(1, Some(&self.rtv.cpu(COLOR_RTV)), false, None);
         list.SetGraphicsRootDescriptorTable(2, self.srv.gpu(COLOR_COPY_SRV));
+        list.SetGraphicsRootDescriptorTable(WATER_CLOUDS_ROOT, self.srv.gpu(CLOUD_SRV));
         list.SetPipelineState(&self.pipes.water_pass);
         list.DrawInstanced(3, 1, 0, 0);
     }
@@ -270,6 +267,14 @@ impl Renderer {
             if self.scene.scenery.has_water() {
                 self.water_surface_pass(targets);
             }
+            // The clouds and the lighting read the depth; the lighting pass
+            // gives it back.
+            transition(
+                list,
+                &targets.depth,
+                D3D12_RESOURCE_STATE_DEPTH_WRITE,
+                SAMPLE_STATE,
+            );
             if self.effects.clouds {
                 self.cloud_pass(targets);
             }
@@ -379,6 +384,10 @@ impl Renderer {
             frame.sun_shaft_quality.radial_samples = 0;
         }
         frame.set_look(self.look);
+        let drift = self
+            .cloud_drift
+            .advance(animation.cloud_wind(), &self.clouds);
+        frame.set_clouds(&self.clouds, drift);
         let open = self.scene.terrain.map().vista.kind == VistaKind::Water;
         self.scene.scenery.see_water(open, &frame.sight());
         frame.set_water(self.water, self.scene.scenery.has_water(), open);
