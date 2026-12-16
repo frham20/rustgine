@@ -110,6 +110,12 @@ float4 deferred_ps(float4 position : SV_Position) : SV_Target {
     if (surface.w == 0 && !wet) {
         AtmosphereSample sky = sampleAtmosphere(atmosphereEye, direction, 1e8, 8);
         float4 cloud = filteredClouds(uv, size);
+        // Just above the horizon the sky takes the colour that the haze of the
+        // land tends to, so that the two meet without a line.
+        float band = exp(-max(direction.y, 0.0) / 0.035) * saturate(lookSky.z);
+        [branch] if (band > 0.01) {
+            sky.radiance = lerp(sky.radiance, horizonRadiance(camera.xyz, direction), band);
+        }
         float2 deck = cloudInterval(atmosphereEye, direction, CLOUD_RANGE);
         if (deck.y > deck.x) cloud = hazedCloud(atmosphereEye, direction, deck.x, cloud, sky.radiance);
         // The procedural scene covers only a small part of the planet.
