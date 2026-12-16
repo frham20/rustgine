@@ -37,7 +37,7 @@ use crate::{
     grass::{Grass, GrassSettings},
     pipeline::Pipelines,
     scene::{
-        Animation, CloudQuality, Frame, SceneOptions, SunShaftQuality, WaterSettings,
+        Animation, CloudQuality, Frame, LookSettings, SceneOptions, SunShaftQuality, WaterSettings,
         SHADOW_CASCADES,
     },
     terrain::LodFeedback,
@@ -117,6 +117,7 @@ pub struct Renderer {
     cloud_quality: CloudQuality,
     sun_shaft_quality: SunShaftQuality,
     water: WaterSettings,
+    look: LookSettings,
     shadow_size: u32,
     scenery_shadows_valid: bool,
     far_shadows: far_shadows::FarShadows,
@@ -326,6 +327,7 @@ impl Renderer {
             cloud_quality: CloudQuality::default(),
             sun_shaft_quality: SunShaftQuality::default(),
             water: WaterSettings::default(),
+            look: LookSettings::default(),
             shadow_size: DEFAULT_SHADOW_SIZE,
             scenery_shadows_valid: false,
             far_shadows: far_shadows::FarShadows::new(),
@@ -455,6 +457,10 @@ impl Renderer {
 
     pub fn water(&mut self) -> &mut WaterSettings {
         &mut self.water
+    }
+
+    pub fn look(&mut self) -> &mut LookSettings {
+        &mut self.look
     }
 
     pub fn cloud_quality(&self) -> CloudQuality {

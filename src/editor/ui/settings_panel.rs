@@ -12,7 +12,7 @@ use crate::{
     fps::{DEFAULT_FPS_LIMIT, MAX_FPS_LIMIT, MIN_FPS_LIMIT},
     grass::{GrassSettings, MAX_DENSITY_PERCENT, MAX_DRAW_DISTANCE, MIN_DRAW_DISTANCE},
     renderer::{Renderer, SHADOW_MAP_SIZES},
-    scene::{Animation, CloudQuality, SunShaftQuality, WaterSettings},
+    scene::{Animation, CloudQuality, LookSettings, SunShaftQuality, WaterSettings},
 };
 use dear_imgui_rs::{SliderFlags, Ui, WindowFlags, WindowKey};
 
@@ -58,7 +58,7 @@ pub fn draw(ui: &Ui, key: &WindowKey, open: &mut bool, shell: &mut Shell, render
         .flags(WindowFlags::NO_COLLAPSE)
         .build(|| {
             if section(ui, "Atmosphere", true) {
-                atmosphere_settings(ui, animation);
+                atmosphere_settings(ui, animation, renderer.look());
             }
             if section(ui, "Rendering", true) {
                 rendering_settings(ui, &mut shadow_size, &mut state.max_fps);
@@ -296,8 +296,8 @@ fn sun_shaft_settings(ui: &Ui, quality: &mut SunShaftQuality) {
     }
 }
 
-fn atmosphere_settings(ui: &Ui, animation: &mut Animation) {
-    let column = value_column(ui, &["Animate time of day"]);
+fn atmosphere_settings(ui: &Ui, animation: &mut Animation, look: &mut LookSettings) {
+    let column = value_column(ui, &["Animate time of day", "Sky depth"]);
     let mut minutes = animation.day_minutes() as i32;
     let time = format!("{:02}:{:02}", minutes / 60, minutes % 60);
     label(ui, column, "Time of day");
@@ -317,6 +317,96 @@ fn atmosphere_settings(ui: &Ui, animation: &mut Animation) {
         "##animate",
         animation.time_of_day_running(),
     );
+    let row =
+        |name: &str, id: &str, min: f32, max: f32, unit: &str, value: &mut f32, help: &str| {
+            label(ui, column, name);
+            slider(ui, id, min, max, unit, value);
+            tooltip(ui, help);
+        };
+    row(
+        "Sun size",
+        "##sun_size",
+        LookSettings::MIN_SUN_SIZE,
+        LookSettings::MAX_SUN_SIZE,
+        "%.2f deg",
+        &mut look.sun_size,
+        "Apparent diameter of the Sun. The real one is 0.53 degrees.",
+    );
+    row(
+        "Sun glow",
+        "##sun_glow",
+        0.0,
+        3.0,
+        "%.2f",
+        &mut look.sun_glow,
+        "The bright aureole that the haze scatters around the Sun.",
+    );
+    row(
+        "Haze",
+        "##haze",
+        0.0,
+        3.0,
+        "%.2f",
+        &mut look.haze,
+        "How much aerosol the air holds: the aureole, and how soon the land fades into the horizon. Zero is perfectly clear air.",
+    );
+    row(
+        "Sky depth",
+        "##sky_depth",
+        0.0,
+        1.0,
+        "%.2f",
+        &mut look.sky_depth,
+        "How much deeper and darker the sky is away from the Sun.",
+    );
+    row(
+        "Cloud cover",
+        "##cloud_cover",
+        0.0,
+        1.5,
+        "%.2f",
+        &mut look.cloud_cover,
+        "How much of the sky the clouds take.",
+    );
+    row(
+        "Bloom",
+        "##bloom",
+        0.0,
+        1.0,
+        "%.2f",
+        &mut look.bloom,
+        "The light that a lens spreads around bright places. Zero turns it off.",
+    );
+    row(
+        "Sun rays",
+        "##starburst",
+        0.0,
+        1.0,
+        "%.2f",
+        &mut look.starburst,
+        "The star of thin rays around the Sun, shown while the Sun is in view.",
+    );
+    row(
+        "Vignette",
+        "##vignette",
+        0.0,
+        1.0,
+        "%.2f",
+        &mut look.vignette,
+        "Darkening of the corners of the picture.",
+    );
+    row(
+        "Film grain",
+        "##grain",
+        0.0,
+        1.0,
+        "%.2f",
+        &mut look.grain,
+        "A fine grain over the picture.",
+    );
+    if ui.button_with_size("Reset atmosphere", [-1.0, 0.0]) {
+        *look = LookSettings::default();
+    }
 }
 
 fn rendering_settings(ui: &Ui, shadow_size: &mut u32, max_fps: &mut u32) {

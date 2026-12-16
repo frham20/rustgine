@@ -325,6 +325,7 @@ impl Renderer {
         frame.fps_hud = fps;
         frame.cloud_quality = self.cloud_quality;
         frame.sun_shaft_quality = self.sun_shaft_quality;
+        frame.set_look(self.look);
         let open = self.scene.terrain.map().vista.kind == VistaKind::Water;
         self.scene.scenery.see_water(open, &frame.sight());
         frame.set_water(self.water, self.scene.scenery.has_water(), open);

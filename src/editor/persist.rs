@@ -22,7 +22,7 @@ use crate::{
     grass::{MAX_DENSITY_PERCENT, MAX_DRAW_DISTANCE, MIN_DRAW_DISTANCE},
     interface::Interface,
     renderer::{RenderMode, Renderer, SHADOW_MAP_SIZES},
-    scene::{SunShaftQuality, WaterSettings},
+    scene::{LookSettings, SunShaftQuality, WaterSettings},
 };
 use std::{
     collections::HashMap,
@@ -257,6 +257,23 @@ fn visit(v: &mut dyn Visitor, shell: &mut Shell, state: &mut EditorState, render
     );
     v.rgb("water_deep_color", &mut water.tint);
     v.float("water_refraction", &mut water.refraction, 0.0, 2.0);
+
+    // The air, the sky and the lens.
+    let look = renderer.look();
+    v.float(
+        "atmosphere_sun_size",
+        &mut look.sun_size,
+        LookSettings::MIN_SUN_SIZE,
+        LookSettings::MAX_SUN_SIZE,
+    );
+    v.float("atmosphere_sun_glow", &mut look.sun_glow, 0.0, 3.0);
+    v.float("atmosphere_haze", &mut look.haze, 0.0, 3.0);
+    v.float("atmosphere_sky_depth", &mut look.sky_depth, 0.0, 1.0);
+    v.float("atmosphere_cloud_cover", &mut look.cloud_cover, 0.0, 1.5);
+    v.float("atmosphere_bloom", &mut look.bloom, 0.0, 1.0);
+    v.float("atmosphere_sun_rays", &mut look.starburst, 0.0, 1.0);
+    v.float("atmosphere_vignette", &mut look.vignette, 0.0, 1.0);
+    v.float("atmosphere_grain", &mut look.grain, 0.0, 1.0);
 
     // God rays.
     let shafts = renderer.sun_shaft_quality();

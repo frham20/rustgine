@@ -101,6 +101,50 @@ impl Default for WaterSettings {
     }
 }
 
+/// The look of the air, the sky and the lens.
+#[derive(Clone, Copy, PartialEq)]
+pub struct LookSettings {
+    /// Apparent diameter of the Sun's disk in degrees. The real one is 0.53.
+    pub sun_size: f32,
+    /// Strength of the bright aureole that the aerosol scatters around the Sun.
+    pub sun_glow: f32,
+    /// Scale of the aerosol in the air: the aureole, the haze and its reach.
+    pub haze: f32,
+    /// How much deeper and darker the sky is away from the Sun.
+    pub sky_depth: f32,
+    /// Scale of the cloud cover.
+    pub cloud_cover: f32,
+    /// Share of the light that the lens spreads around bright places.
+    pub bloom: f32,
+    /// Strength of the star of rays around the Sun.
+    pub starburst: f32,
+    /// Darkening of the corners of the picture.
+    pub vignette: f32,
+    /// Film grain.
+    pub grain: f32,
+}
+
+impl LookSettings {
+    pub const MIN_SUN_SIZE: f32 = 0.5;
+    pub const MAX_SUN_SIZE: f32 = 3.0;
+}
+
+impl Default for LookSettings {
+    fn default() -> Self {
+        Self {
+            sun_size: 1.0,
+            sun_glow: 1.0,
+            haze: 1.0,
+            sky_depth: 0.7,
+            cloud_cover: 0.85,
+            bloom: 0.5,
+            starburst: 0.5,
+            vignette: 0.4,
+            grain: 0.25,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Default)]
 pub struct SceneOptions {
     pub grass_path: crate::grass::GrassPath,
@@ -233,6 +277,12 @@ pub struct Frame {
     /// Colour of deep water, then 1 if any water is drawn, or 2 if open water
     /// reaches the horizon.
     water_tint: [f32; 4],
+    /// Angular radius of the Sun in radians, aureole, haze and sky depth.
+    look_sky: [f32; 4],
+    /// Bloom, starburst, vignette and grain.
+    look_lens: [f32; 4],
+    /// Cloud cover.
+    look_clouds: [f32; 4],
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -290,7 +340,21 @@ impl Frame {
             water_reflection: [0.0; 4],
             water_optics: [0.0; 4],
             water_tint: [0.0; 4],
+            look_sky: [0.0; 4],
+            look_lens: [0.0; 4],
+            look_clouds: [0.0; 4],
         }
+    }
+
+    pub fn set_look(&mut self, look: LookSettings) {
+        self.look_sky = [
+            (0.5 * look.sun_size).to_radians(),
+            look.sun_glow,
+            look.haze,
+            look.sky_depth,
+        ];
+        self.look_lens = [look.bloom, look.starburst, look.vignette, look.grain];
+        self.look_clouds = [look.cloud_cover, 0.0, 0.0, 0.0];
     }
 
     /// Describes the terrain on screen. A frame that is rendered needs it; one
