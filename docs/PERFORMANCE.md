@@ -1,8 +1,8 @@
 # Performance
 
-Measured on one machine: Intel Core i9-12900K (16 cores, 24 threads), NVIDIA GeForce RTX 3080, Windows 11, HDR scRGB output. The editor window is maximised, so the 3D view is 2299 × 1837 pixels (4.2 Mpixels). Release build, `RG_MEASURE=1` (see the README). The GPU is waited for after every frame, so `wall` is the CPU and the GPU added up; in normal use they overlap and the frame rate is capped at 60 by default. Each phase is 120 frames (180 for the fly-through) after the terrain has settled; the means vary by about ±0.1 ms from run to run and the 95th percentiles are within 0.5 ms of them. Numbers are in milliseconds.
+Measured on one machine: Intel Core i9-12900K (16 cores, 24 threads), NVIDIA GeForce RTX 3080, Windows 11, HDR scRGB output. The editor window is maximised, so the 3D view is 2299 × 1837 pixels (4.2 Mpixels). Release build, `RG_MEASURE=1` (see the [developer guide](DEVELOPER.md#measuring)). The GPU is waited for after every frame, so `wall` is the CPU and the GPU added up; in normal use they overlap and the frame rate is capped at 60 by default. Each phase is 120 frames (180 for the fly-through) after the terrain has settled; the means vary by about ±0.1 ms from run to run and the 95th percentiles are within 0.5 ms of them. Numbers are in milliseconds.
 
-Reproduce: `pwsh` with `RG_MEASURE=1 RG_SIDE_KM=5 RG_SCENARIOS=all RG_MEASURE_MAX=1 target\release\rustgine.exe`, plus `RG_SEED`, `RG_CAM`, `RG_WATER` and the other variables of the README to pick the scenario. The `MAP_HASH` line tells whether two builds generate the same map. `cargo build --release --features alloc-stats` adds the allocations per frame to the report.
+Reproduce: `pwsh` with `RG_MEASURE=1 RG_SIDE_KM=5 RG_SCENARIOS=all RG_MEASURE_MAX=1 target\release\rustgine.exe`, plus `RG_SEED`, `RG_CAM`, `RG_WATER` and the other variables of the [developer guide](DEVELOPER.md#measuring) to pick the scenario. The `MAP_HASH` line tells whether two builds generate the same map. `cargo build --release --features alloc-stats` adds the allocations per frame to the report.
 
 ## Where the frame goes (GPU, ms per pass)
 

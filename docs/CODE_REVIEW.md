@@ -31,7 +31,7 @@ Ranked by impact, then by effort.
 ## Robustness and untrusted input
 
 * **`.rgterrain` files** (`editor/map_file.rs`): the magic, the version, the size of the grid, the flags, the length of the file against what the header announces, a checksum, and the finiteness of every float are checked before the arrays are read, and a damaged file gives an error message and leaves the open map alone. No path found where a file makes the loader allocate more than its own length.
-* **`settings.ini`** (`editor/persist.rs`): every value is clamped to its range or falls back to its default, as the README says (this part was read, not attacked with damaged files).
+* **`settings.ini`** (`editor/persist.rs`): every value is clamped to its range or falls back to its default, as the [developer guide](DEVELOPER.md#settings-file) says (this part was read, not attacked with damaged files).
 * **Panics:** 17 `unwrap` and 8 `expect` outside the measurement. Those on D3D12 results (`gpu.rs:148`, `pipeline.rs:80, 102`, `capture.rs:46`, `display.rs:57`) are creation calls that return a value whenever they report success. The `targets.as_ref().unwrap()` calls follow the construction of the targets. The one that depends on a thread is finding 7.
 * **Resource lifetime:** the frame slots wait on their fence before reuse; `idle()` precedes anything that replaces a target. The video memory is flat across brush strokes (528 MB after the wide view, 525 MB after the strokes), the Direct3D 12 debug layer prints nothing, and the working set peaks at 141, 149 and 318 MB for 2, 5 and 16 km.
 
@@ -47,4 +47,4 @@ Ranked by impact, then by effort.
 
 * The generator and the terrain upload still carry their sizes as `u32` and `usize` mixed in several places (`cells`, `samples`, offsets); harmless at 1024 cells and a reason to look before going to 2048.
 * `src/terrain/generator/erosion.rs` (921 lines), `renderer.rs`, `pipeline.rs`, `hydrology.rs` and `terrain.rs` are the largest files; `erosion.rs` holds the stream power erosion, the rain, the talus, the lakes and the multigrid, and would read better as three files.
-* The measurement harness (`editor/measure.rs`) is the only part that reads many environment variables; the README lists them.
+* The measurement harness (`editor/measure.rs`) is the only part that reads many environment variables; the [developer guide](DEVELOPER.md#measuring) lists them.
