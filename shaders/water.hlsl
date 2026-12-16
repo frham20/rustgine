@@ -61,6 +61,15 @@ struct Trace {
     bool hit;
     float2 uv;
     float fade;
+    // Where the ray found nothing to touch, the surface that stands for what it
+    // went on to see, if there is one: the one that it went behind least, or else
+    // the one at the edge of the picture where it left. The ray may not touch it,
+    // and what lies past it is unknown, but a gap in a crown or at the edge of the
+    // picture is far more likely to be more of the same than the bright sky that
+    // fills the rest of a miss.
+    bool stand;
+    float2 standUv;
+    float passedBehind;
 };
 
 // Marches the ray through the depth of the picture in steps of equal length on
@@ -70,6 +79,9 @@ Trace traceReflection(float3 start, float3 direction, float2 size, float2 pixel)
     result.hit = false;
     result.uv = 0;
     result.fade = 0;
+    result.stand = false;
+    result.standUv = 0;
+    result.passedBehind = 0;
     float range = waterReflection.w;
     if (waterReflection.x < 1) return result;
     float4 clip0 = mul(viewProjection, float4(start, 1));
@@ -116,16 +128,27 @@ Trace traceReflection(float3 start, float3 direction, float2 size, float2 pixel)
         float thickness = waterReflection.y + 0.02 * hitScene;
         bool surface = normalRoughMaterial.Load(int3(clamp(hitUv * size, 0, size - 1), 0)).w != 0;
         if (surface && hitRay - hitScene < thickness) {
-            float2 border = min(hitUv, 1 - hitUv);
             float metres = range * reach * (hitRay - clip0.w) / max(1e-4, (1 / k1 - clip0.w));
             result.hit = true;
             result.uv = hitUv;
-            result.fade = smoothstep(0, 0.008, min(border.x, border.y))
-                        * (1 - smoothstep(0.6, 1.0, metres / range));
+            result.fade = 1 - smoothstep(0.6, 1.0, metres / range);
             return result;
         }
         // A surface that the ray only passed behind: go on from here.
+        float behind = hitRay - hitScene;
+        if (surface && (result.passedBehind == 0 || behind < result.passedBehind)) {
+            result.stand = true;
+            result.standUv = hitUv;
+            result.passedBehind = behind;
+        }
         inFront = false;
+    }
+    if (!result.stand && last < 1 && inFront) {
+        float2 edgeUv = clamp((from + step * last) / size, 0, 1);
+        if (normalRoughMaterial.Load(int3(clamp(edgeUv * size, 0, size - 1), 0)).w != 0) {
+            result.stand = true;
+            result.standUv = edgeUv;
+        }
     }
     return result;
 }
@@ -199,6 +222,9 @@ float4 water_ps(float4 position : SV_Position) : SV_Target {
         // A ray that comes back toward the camera cannot see what lies behind the water.
         float away = smoothstep(-0.2, 0.25, dot(mirror, view));
         reflection = lerp(reflection, sceneAt(trace.uv, size), trace.fade * away);
+    } else if (trace.stand) {
+        float away = smoothstep(-0.2, 0.25, dot(mirror, view));
+        reflection = lerp(reflection, sceneAt(trace.standUv, size), away);
     }
     float weight = saturate(fresnel * waterReflection.z);
     float3 color = lerp(through, reflection, weight);
