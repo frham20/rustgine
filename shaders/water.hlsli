@@ -50,5 +50,5 @@ float3 sunGlitter(float3 n, float3 view, float rough) {
 // The farther the water, the more waves share a pixel, and the wider they
 // spread the Sun.
 float waterRoughness(float meters) {
-    return lerp(0.07, 0.20, smoothstep(50.0, 5000.0, meters));
+    return lerp(0.035, 0.20, smoothstep(50.0, 5000.0, meters));
 }

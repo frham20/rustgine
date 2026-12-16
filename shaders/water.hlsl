@@ -248,6 +248,8 @@ float4 water_ps(float4 position : SV_Position) : SV_Target {
     }
     // Toward the horizon the water fades into the colour that the sky above it
     // fades into, so that no line parts them.
-    float band = exp(-abs(view.y) / 0.022) * saturate(lookSky.z);
+    // Only far off: a lake or a river near at hand is also seen at a low angle,
+    // and its shore must not turn pale.
+    float band = exp(-abs(view.y) / 0.022) * smoothstep(3000, 9000, meters) * saturate(lookSky.z);
     return float4(lerp(color, horizon, band), 1);
 }
