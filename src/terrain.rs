@@ -49,6 +49,8 @@ const SEAM_STRIDE_PARAM: u32 = 13;
 const INDEX_BYTES: u32 = POOL_CAPACITY * 3 * size_of::<u32>() as u32;
 const INDEX: D3D12_RESOURCE_STATES = D3D12_RESOURCE_STATE_INDEX_BUFFER;
 const DRAW_OFFSET: u64 = size_of::<D3D12_DISPATCH_ARGUMENTS>() as u64;
+/// Passes of a catch-up that are run beyond the first one that changes nothing.
+const CATCH_UP_SPARE: u32 = 2;
 const STABLE_OFFSET: u64 = DRAW_OFFSET + size_of::<D3D12_DRAW_INDEXED_ARGUMENTS>() as u64;
 const INDIRECT: D3D12_RESOURCE_STATES = D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT;
 
@@ -101,6 +103,10 @@ fn constants(map: &TerrainMap) -> TerrainConstants {
 pub struct LodFeedback {
     readback: ID3D12Resource,
     generation: Option<u64>,
+    /// For each pass of the last catch-up of this slot, whether it changed nothing.
+    passes: ID3D12Resource,
+    /// How many passes that catch-up ran, or 0 when it did not.
+    passes_run: u32,
 }
 
 impl LodFeedback {
@@ -113,7 +119,41 @@ impl LodFeedback {
                 D3D12_RESOURCE_STATE_COPY_DEST,
             )?,
             generation: None,
+            passes: buffer(
+                device,
+                u64::from(MAX_DEPTH) * 4,
+                D3D12_HEAP_TYPE_READBACK,
+                D3D12_RESOURCE_STATE_COPY_DEST,
+            )?,
+            passes_run: 0,
         })
+    }
+
+    /// The number of passes that the last catch-up of this slot needed, and no
+    /// more than `MAX_DEPTH`, if it ran any: those before the first one that
+    /// changed nothing, and two to spare.
+    unsafe fn passes_needed(&mut self) -> Result<Option<u32>> {
+        let run = std::mem::take(&mut self.passes_run);
+        if run == 0 {
+            return Ok(None);
+        }
+        let mut map = ptr::null_mut();
+        let bytes = run as usize * 4;
+        self.passes.Map(
+            0,
+            Some(&D3D12_RANGE {
+                Begin: 0,
+                End: bytes,
+            }),
+            Some(&mut map),
+        )?;
+        let flags = std::slice::from_raw_parts(map.cast::<u32>(), run as usize);
+        let quiet = flags.iter().position(|&stable| stable != 0);
+        self.passes.Unmap(0, Some(&D3D12_RANGE::default()));
+        // Without a quiet pass the catch-up was cut short: it needs all of them.
+        Ok(Some(quiet.map_or(MAX_DEPTH, |first| {
+            (first as u32 + CATCH_UP_SPARE).min(MAX_DEPTH)
+        })))
     }
 }
 
@@ -301,6 +341,9 @@ pub struct Terrain {
     initialized: bool,
     /// The relief was edited: refine all the way in the next frame.
     catch_up: bool,
+    /// The passes of the next catch-up after an edit, which the last ones
+    /// that were measured size.
+    catch_up_passes: u32,
     lod_view: Option<TerrainLodView>,
     generation: u64,
     settled: bool,
@@ -337,6 +380,7 @@ impl Terrain {
             },
             initialized: false,
             catch_up: false,
+            catch_up_passes: MAX_DEPTH,
             lod_view: None,
             generation: 0,
             settled: false,
@@ -385,6 +429,7 @@ impl Terrain {
         // Start again from the roots; feedback about the previous map is stale.
         self.initialized = false;
         self.catch_up = false;
+        self.catch_up_passes = MAX_DEPTH;
         self.restart();
         Ok(())
     }
@@ -472,8 +517,11 @@ impl Terrain {
         if feedback.generation.take() == Some(self.generation) && !self.settled {
             self.settled = readback_u32(&feedback.readback)? != 0;
         }
+        if let Some(passes) = feedback.passes_needed()? {
+            self.catch_up_passes = passes;
+        }
         if !self.settled {
-            self.update_mesh(list, frame);
+            self.update_mesh(list, frame, feedback);
             if same_view {
                 transition(list, &self.arguments, INDIRECT, COPY_SOURCE);
                 list.CopyBufferRegion(&feedback.readback, 0, &self.arguments, STABLE_OFFSET, 4);
@@ -484,27 +532,56 @@ impl Terrain {
         Ok(!self.settled)
     }
 
-    unsafe fn update_mesh(&mut self, list: &ID3D12GraphicsCommandList, frame: u64) {
+    unsafe fn update_mesh(
+        &mut self,
+        list: &ID3D12GraphicsCommandList,
+        frame: u64,
+        feedback: &mut LodFeedback,
+    ) {
         if self.initialized {
             transition(list, &self.indices, INDEX, UAV);
             transition(list, &self.relief.leaf_slots, SRV, UAV);
             transition(list, &self.relief.resolved_vertices, SRV, UAV);
         }
         self.update_lod(list, frame);
-        // One pass splits or merges one level. After an edit, run a pass per
-        // level so that the new relief shows in this frame.
+        // One pass splits or merges one level. After an edit, run the passes
+        // that the last edits needed so that the new relief shows in this frame;
+        // what they leave undone, the next frames do.
         if std::mem::take(&mut self.catch_up) {
-            for _ in 1..MAX_DEPTH {
+            let passes = self.catch_up_passes.clamp(1, MAX_DEPTH);
+            self.note_pass(list, feedback, 0);
+            for pass in 1..passes {
                 // Each pass reads the slots that marking the seams lists. Only
                 // the last mesh needs its edges.
                 self.mark_seams(list, false);
                 self.update_lod(list, frame);
+                self.note_pass(list, feedback, pass);
             }
+            feedback.passes_run = passes;
         }
         self.resolve_vertices(list);
         transition(list, &self.indices, UAV, INDEX);
         transition(list, &self.relief.leaf_slots, UAV, SRV);
         transition(list, &self.relief.resolved_vertices, UAV, SRV);
+    }
+
+    /// Asks the GPU to tell, a few frames later, whether pass `pass` of the
+    /// catch-up changed nothing.
+    unsafe fn note_pass(
+        &self,
+        list: &ID3D12GraphicsCommandList,
+        feedback: &LodFeedback,
+        pass: u32,
+    ) {
+        transition(list, &self.arguments, INDIRECT, COPY_SOURCE);
+        list.CopyBufferRegion(
+            &feedback.passes,
+            u64::from(pass) * 4,
+            &self.arguments,
+            STABLE_OFFSET,
+            4,
+        );
+        transition(list, &self.arguments, COPY_SOURCE, INDIRECT);
     }
 
     unsafe fn update_lod(&mut self, list: &ID3D12GraphicsCommandList, frame: u64) {
