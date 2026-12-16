@@ -118,6 +118,5 @@ To time the passes of the editor on a generated map, set `RG_MEASURE=1`, `RG_SID
 - [Performance measurements](PERFORMANCE.md)
 - [Code review](CODE_REVIEW.md)
 - [Atmosphere look: plan and results](ATMOSPHERE_PLAN.md)
-- [Engine plan](../ENGINE_PLAN.md)
-- [Working on the editor in parallel](../PARALLEL_WORK.md)
-- [Multi-agent development workflow](../MULTI_AGENT_WORKFLOW.md)
+- [Cloud types: plan and results](CLOUDS_PLAN.md)
+- [Instructions for coding agents](../AGENTS.md)
