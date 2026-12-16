@@ -47,6 +47,20 @@ float4 output_vs(uint id : SV_VertexID) : SV_Position {
     return float4(uv * float2(2, -2) + float2(-1, 1), 0, 1);
 }
 
+// What a camera lens and its film add to the light: darker corners.
+float lensVignette(float2 uv) {
+    float corner = length(uv * 2 - 1) * 0.7071;
+    return 1 - 0.65 * lookLens.z * smoothstep(0.35, 1.05, corner);
+}
+
+// Grain of film, about zero, that changes as the animation runs.
+float filmGrain(float2 pixel) {
+    uint2 at = uint2(pixel);
+    uint hash = at.x * 1597334673u ^ at.y * 3812015801u ^ uint(grassParams.x * 977.0) * 2912667907u;
+    hash *= 1274126177u;
+    return (hash >> 8) / 16777215.0 - 0.5;
+}
+
 float3 srgb(float3 x) {
     return lerp(12.92 * x, 1.055 * pow(max(x, 0), 1.0 / 2.4) - 0.055, step(0.0031308, x));
 }
@@ -101,7 +115,7 @@ float4 output_ps(float4 position : SV_Position) : SV_Target {
         seen = lerp(seen, spread, BLOOM_SHARE * lookLens.x);
     }
     seen += sunRays(position.xy, size);
-    float3 x = max(0, seen * outputParams.x);
+    float3 x = max(0, seen * outputParams.x * lensVignette(position.xy / size));
     if (outputParams.y > 0.5) {
         float3 nits = x * outputParams.z;
         float peak = outputParams.w, knee = peak * 0.55;
@@ -110,8 +124,16 @@ float4 output_ps(float4 position : SV_Position) : SV_Target {
             float rolled = knee + (peak - knee) * (1 - exp(-(brightest - knee) / (peak - knee)));
             nits *= rolled / brightest;
         }
+        nits *= 1 + 0.035 * lookLens.w * filmGrain(position.xy) * 2;
         return float4(nits / 80, 1); // Linear scRGB, 1.0 represents 80 cd/m².
     }
     float3 mapped = saturate(x * (2.51 * x + 0.03) / (x * (2.43 * x + 0.59) + 0.14));
-    return float4(srgb(mapped), 1);
+    // Highlights roll off to cream rather than to a hard white.
+    float bright = smoothstep(0.65, 1.0, dot(mapped, float3(0.21, 0.72, 0.07)));
+    mapped *= lerp(1.0, float3(0.995, 0.965, 0.915), bright);
+    float3 encoded = srgb(mapped);
+    // A gentle curve of contrast, as a print has, and the grain.
+    encoded = lerp(encoded, encoded * encoded * (3 - 2 * encoded), 0.18);
+    encoded += 0.035 * lookLens.w * filmGrain(position.xy);
+    return float4(saturate(encoded), 1);
 }
