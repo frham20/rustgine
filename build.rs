@@ -38,7 +38,7 @@ fn main() {
     println!("cargo:rerun-if-changed=shaders");
     let dxc = find_dxc();
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
-    for (entry, profile) in [
+    let entries = [
         ("wireframe_ps", "ps_6_0"),
         ("output_vs", "vs_6_0"),
         ("output_ps", "ps_6_0"),
@@ -74,7 +74,10 @@ fn main() {
         ("lake_ps", "ps_6_0"),
         ("imgui_vs", "vs_6_0"),
         ("imgui_ps", "ps_6_0"),
-    ] {
+    ];
+    // Every entry point is its own run of the compiler, and they do not depend
+    // on each other: compile them all at once.
+    let compile = |entry: &str, profile: &str| {
         let source = if matches!(entry, "deferred_ps" | "clouds_ps" | "cloud_shadow_ps") {
             "shaders/deferred.hlsl"
         } else if entry == "water_ps" {
@@ -110,5 +113,15 @@ fn main() {
             .status()
             .expect("launch the DirectX Shader Compiler");
         assert!(status.success(), "DXC failed to compile {entry}");
-    }
+    };
+    std::thread::scope(|scope| {
+        let compile = &compile;
+        let jobs: Vec<_> = entries
+            .into_iter()
+            .map(|(entry, profile)| scope.spawn(move || compile(entry, profile)))
+            .collect();
+        for job in jobs {
+            job.join().expect("a shader failed to compile");
+        }
+    });
 }
