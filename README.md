@@ -50,6 +50,8 @@ starts a fly-through of the default map.
 - [Atmosphere look: plan and results](docs/ATMOSPHERE_PLAN.md)
 
 ## Screenshots
+<img width="2968" height="1609" alt="Rustgine  _  Terrain editor 12_16_2026 4_09_29 PM" src="https://github.com/user-attachments/assets/acc2c635-2842-43a2-ba0b-a6cd10ac86b1" />
+<img width="2968" height="1609" alt="Rustgine  _  Terrain editor 12_16_2026 4_03_54 PM" src="https://github.com/user-attachments/assets/1b4d87a6-d59b-4d58-b9bc-0f6df62b9d5c" />
 <img width="2638" height="1609" alt="Rustgine  _  Terrain editor 12_16_2026 10_46_44 AM" src="https://github.com/user-attachments/assets/e7d9d5f0-da40-4296-a5c1-ee65f58b7b72" />
 
 
