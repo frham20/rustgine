@@ -74,6 +74,32 @@ The video memory does not grow with the brush strokes (528 MB after the wide vie
 |---|---|---|
 | Release build after a change to a shader (3 runs) | 6.93, 6.69, 6.75 s | 5.60, 5.44, 5.60 s |
 
+## Second pass: before and after
+
+Release build, same machine and scenarios (`RG_SCENARIOS`), maps generated with the default seed. Mean GPU ms per frame, wall time per frame between brackets. "Before" is the first pass of this branch (e514b5e), "after" is the head of the branch.
+
+| Scenario | Before | After |
+|---|---|---|
+| 2 km, still, high view | 3.37 | 3.05 |
+| 2 km, fly-through | 4.75 (6.97) | 4.35 (6.20) |
+| 2 km, stroke, small brush | 3.91 (6.20) | 3.36 (5.41) |
+| 5 km, still, high view | 5.22 | 4.76 |
+| 5 km, still, low view | 4.71 | 4.42 |
+| 5 km, fly-through | 5.94 (8.61) | 5.25 (7.76) |
+| 5 km, stroke, small brush | 6.10 (8.98) | 5.34 (8.05) |
+| 5 km, stroke, large brush | 6.05 (12.22) | 5.17 (10.74) |
+| 5 km, sowing trees | 5.60 | 5.01 |
+| 5 km, standing in Play mode | 7.65 (9.97) | 6.75 (8.81) |
+| 16 km, still, high view | 5.39 | 4.58 |
+| 16 km, still, low view | 5.43 | 4.67 |
+| 16 km, fly-through | 8.23 (11.29) | 6.43 (9.63) |
+| 16 km, stroke, small brush | 8.86 (13.22) | 6.47 (9.55) |
+| 16 km, stroke, large brush | 8.83 (16.13) | 6.39 (11.87) |
+| Water vista 5 km, high / low / fly | 3.65 / 3.28 / 4.65 | 3.15 / 3.05 / 3.96 |
+| Hills vista 5 km, high / low / fly | 4.10 / 3.35 / 4.71 | 3.13 / 3.02 / 4.11 |
+
+Same views before and after, compared pixel by pixel (8-bit, status bar ignored): most are identical, the others differ by 1 to 16 pixels of 8.3 M, by 1/255 at most, except one low view of the 16 km map (19 pixels, up to 20/255). While the camera flies, a few hundred pixels differ (<= 3/255 at 2 and 5 km, < 20/255 at 16 km) because the far shadow cascades are one frame old; every settled image is identical. The D3D12 debug layer stayed silent in the scenarios all, plant, play and still. The real editor window was driven through generate, sculpt, undo, redo, plant, save, open, Play, Escape and the settings: the screens match the first-pass build.
+
 ## What was changed
 
 | Commit | Change | Gain | Image |
@@ -81,6 +107,12 @@ The video memory does not grow with the brush strokes (528 MB after the wide vie
 | Compile the shaders at the same time in build.rs | 35 compiler runs on 35 threads | 1.2 s of 6.8 s per release build after a shader change | none (same shaders) |
 | Read RG_MEASURE once | one environment lookup less per frame | 3 allocations per frame of 61 | none |
 | Measurement instrumentation | stage times, UI time, allocations, map hash, scenario variables | none: it is what finds the next gains | none |
+| Run only the passes that the terrain needs after an edit | the GPU tells the CPU, two frames later, how many refinement passes were needed; the next edit runs that many plus 2 | terrain LOD 0.54 to 0.16 ms (5 km), 2.11 to 0.65 ms (16 km) per stroke frame; GPU 6.1 to 5.8 and 8.8 to 7.4-7.6 | none: same triangle counts once settled (92 124 and 203 631), pixels identical |
+| Reuse the upload buffer of the terrain updates | one kept buffer per frame slot, 1 to 32 MB, power of two | update 1.10/0.78/0.96 to 0.71/0.71/0.64 ms (small), 2.22/2.11/1.86 to 1.83/1.82/1.01 ms (large) | none |
+| Skip the water passes when no water can be on screen | 16 x 16 cell boxes of each lake tested against the frustum and the view cone; the open sea always counts as visible | 0.14 ms of GPU when no water is in view (nothing when it is) | identical |
+| Draw the far shadow cascades every other frame while the camera moves | near cascades every frame; the far ones alternate and keep their last matrix; everything is redrawn when the view stands still, the sun moves, the map or the shadow size changes, or the camera jumps. `RG_SHADOWS_EVERY_FRAME=1` turns it off | fly-through: shadows 1.28 to 0.84 ms (5 km), 2.15 to 1.31 ms (16 km) | <= 3/255 on a few hundred pixels while moving |
+| Work out the rock, gravel and snow of the terrain only where they show | `[branch]` around the cliff, gravel, grit and fold work of the ground material | terrain surfaces 2.51 to 1.98 ms (5 km wide), 3.27 to 2.34 ms (16 km wide); GPU 16 km 5.49 to 4.60 | 1 to 16 pixels differ by 1/255 in 5 views, 8 pixels by <= 9/255 in one |
+| Measure sowing trees and standing in Play mode | `RG_SCENARIOS=plant` and `play` | none: more of the editor is covered by the measurements | none |
 
 ## What was tried and dropped
 
@@ -88,14 +120,13 @@ The video memory does not grow with the brush strokes (528 MB after the wide vie
 * **The binary heap of the flood**: only 2 % of the samples go through it (24 000 of 1 M per call), so it is not the cost.
 * **Water target in 16-bit float**: the view distance goes to 140 km, and half floats give 8 m of resolution at 8 km, which would show in the ripples and in the test of the bed. The four channels stay in 32 bits.
 * **A depth pre-pass for the terrain**: the geometry costs 0.5 ms, and the shading could save only the overdraw of the 2 ms; no gain expected.
+* **Branches on the noise weights and on the distant hillside in the ground shader**: no gain (1.98/1.57/1.65 ms became 2.02/1.73/1.68 ms); the GPU already skips the work. Reverted.
+* **Fewer texture families per pixel**: the texture reads cost only 0.15 to 0.2 ms of the ground pass, the landforms and deposits 0.2 ms (and they are needed). What is left of the ground pass, about 1.3 ms, is spread over many small things and the raster (0.5 ms).
 
 ## Leads, with an estimate
 
 | Lead | Estimate | Cost and risk |
 |---|---|---|
-| Skip the scene copy, the clear and the full-screen pass of the water when no water is in the frustum | 0.1 to 0.25 ms on maps with water, whenever it is out of view | Needs the bounds of the lakes and of the sea; exact |
-| Pool the upload buffers of the edits (a new committed resource is made at every update) | 0.3 to 0.4 ms of CPU per edit frame (hidden by the GPU unless the CPU is slower) | Small; lifetimes follow the existing fences |
-| Restart the refinement of the terrain only in the edited tiles | up to 2 ms of GPU per stroke frame at 16 km | Shader work; the passes after an edit run the whole depth of the tree |
 | Parallel flood for the drainage (by tiles, with a merge) | up to 2 s of 5 s at 16 km | Changes the order of the samples, so the generated maps change (they are deterministic today); needs Frank's agreement |
-| Cascade shadows of the far trees every other frame | 0.5 to 1 ms in the fly-through | Changes the image slightly; would be an option |
-| Terrain pixel shader: fewer texture families per pixel, or a cheaper far material | the 2 ms of the terrain pass | Changes the image |
+| Stagger the far cascades during edits as well | 0.5 ms while sculpting | The edit already redraws everything on purpose, because the terrain shape changes the shadows |
+| Ground pass: the remaining 1.3 ms | maybe 0.3 ms | Many small costs, no single dominant one; each needs a visual check |
