@@ -6,6 +6,13 @@ static const float3 RAYLEIGH = float3(0.005802, 0.013558, 0.033100);
 // The radiance of the Sun's disk, per unit of the light that reaches the ground.
 static const float SUN_DISK_RADIANCE = 40.0;
 
+// The aerosol, a low layer of haze that scatters mostly forward. It draws the
+// aureole around the Sun and the warm, thick air along the horizon.
+static const float AEROSOL_HEIGHT = 1.2;
+static const float AEROSOL_SCATTER = 0.018; // Per kilometre at sea level.
+// The farthest a level ray runs inside the layer before the planet curves away.
+static const float AEROSOL_REACH = 110.0;
+
 struct AtmosphereSample {
     float3 radiance;
     float3 transmittance;
@@ -49,6 +56,43 @@ float2 earthShadowInterval(float2 ray, float radialOffset, float projection,
     float q = -b - (b >= 0 ? 1 : -1) * sqrt(discriminant);
     float2 roots = float2(q / a, c / q);
     return clamp(float2(min(roots.x, roots.y), max(roots.x, roots.y)), ray.x, ray.y);
+}
+
+// The share of the light that a lobe of forward scattering sends toward the eye.
+float cornetteShanks(float mu, float g) {
+    float g2 = g * g;
+    return 3.0 / (8.0 * 3.14159265) * (1 - g2) * (1 + mu * mu)
+        / ((2 + g2) * pow(abs(1 + g2 - 2 * g * mu), 1.5));
+}
+
+// Adds the aerosol between the eye and `end` to the light of the clean air.
+void addAerosol(inout AtmosphereSample air, float3 eye, float3 direction, float end,
+                float mu, float sunProjection, float share) {
+    float height = max(0, eye.y);
+    float reach = min(end, AEROSOL_REACH);
+    // A ray above the horizon leaves the layer by its slope.
+    float slope = air.hitsGround || end < AEROSOL_REACH ? direction.y : max(direction.y, 0.0);
+    float fall = slope * reach / AEROSOL_HEIGHT;
+    float path = reach * (abs(fall) < 1e-3 ? 1 - 0.5 * fall : (1 - exp(-fall)) / fall);
+    float depth = AEROSOL_SCATTER * share * lookSky.z * exp(-height / AEROSOL_HEIGHT) * path;
+    if (depth <= 0) return;
+    float scattered = 1 - exp(-depth);
+    float phase = lerp(cornetteShanks(mu, 0.76), cornetteShanks(mu, 0.94), 0.10);
+    float3 light = sunTransmittance(EARTH_RADIUS + height, sunProjection, exp(-height / RAYLEIGH_HEIGHT))
+        * float3(0.42, 0.31, 0.20) * sun.w * smoothstep(-0.04, 0.08, sun.y)
+        // The longer the path in the haze, the warmer what comes out of it,
+        // and the band that lies along the horizon under the Sun most of all.
+        * pow(float3(0.98, 0.84, 0.66), min(depth, 4.0))
+        * lerp(1.0, float3(1.10, 0.62, 0.36),
+               exp(-abs(direction.y) / 0.11) * smoothstep(0.2, 1.0, mu) * saturate(lookSky.z));
+    // What the haze scatters from the rest of the sky, bluish in the shade.
+    float3 fill = float3(0.042, 0.048, 0.092) * smoothstep(-0.12, 0.25, sun.y);
+    // The finer aerosol of the higher air keeps the aureole wide high in the sky.
+    float high = 0.14 * share * (1 - exp(-reach / 8.0)) * saturate(lookSky.z);
+    float kept = exp(-0.6 * depth);
+    air.radiance = air.radiance * kept + light * (phase * lookSky.y * (scattered + high))
+        + fill * scattered;
+    air.transmittance *= kept;
 }
 
 AtmosphereSample sampleAtmosphere(float3 eye, float3 direction, float limit, uint steps) {
@@ -108,5 +152,11 @@ AtmosphereSample sampleAtmosphere(float3 eye, float3 direction, float limit, uin
     }
     float phase = (3.0 / (16.0 * 3.14159265)) * (1.0 + mu * mu);
     result.radiance *= sun.w * phase;
+    // Away from the Sun the blue goes deeper, mostly while the Sun is low.
+    float deep = lookSky.w * smoothstep(0.9, -0.6, mu) * lerp(1.0, 0.5, saturate(sun.y));
+    result.radiance *= lerp(1.0, float3(0.30, 0.45, 0.72), deep);
+    // A path that ends on a surface takes less of it: the valley haze that is
+    // laid over the surfaces is the same air.
+    addAerosol(result, eye, direction, end, mu, sunProjection, limit < 1e7 ? 0.22 : 1.0);
     return result;
 }

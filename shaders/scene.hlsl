@@ -35,7 +35,7 @@ float3 sunRays(float2 pixel, float2 size) {
                + 0.35 * pow(abs(cos(6 * angle + 0.5)), 80) * exp(-reach / 0.014);
     // Nothing is added inside the disk, which is white already.
     rays *= smoothstep(0.6 * disk, 1.6 * disk, length(offset));
-    return float3(1.0, 0.9, 0.72) * (rays * shows * 1.6 * lookLens.y);
+    return float3(1.0, 0.86, 0.62) * (rays * shows * 5.0 * lookLens.y);
 }
 
 float4 wireframe_ps() : SV_Target {
