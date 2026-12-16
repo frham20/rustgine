@@ -38,7 +38,7 @@ use crate::{
     grass::{Grass, GrassSettings},
     pipeline::Pipelines,
     scene::{
-        Animation, CloudQuality, Effects, Frame, LookSettings, SceneOptions, SunShaftQuality,
+        Animation, CloudQuality, Effects, Frame, GodRaySettings, LookSettings, SceneOptions,
         WaterSettings, SHADOW_CASCADES,
     },
     terrain::LodFeedback,
@@ -116,7 +116,7 @@ pub struct Renderer {
     shadow: ID3D12Resource,
     cloud_shadow: ID3D12Resource,
     cloud_quality: CloudQuality,
-    sun_shaft_quality: SunShaftQuality,
+    god_rays: GodRaySettings,
     effects: Effects,
     clouds: CloudSettings,
     cloud_drift: Drift,
@@ -329,7 +329,7 @@ impl Renderer {
             shadow,
             cloud_shadow,
             cloud_quality: CloudQuality::default(),
-            sun_shaft_quality: SunShaftQuality::default(),
+            god_rays: GodRaySettings::default(),
             effects: Effects::default(),
             clouds: CloudSettings::default(),
             cloud_drift: Drift::default(),
@@ -458,8 +458,8 @@ impl Renderer {
         self.scene.grass.as_mut().map(|grass| &mut grass.settings)
     }
 
-    pub fn sun_shaft_quality(&mut self) -> &mut SunShaftQuality {
-        &mut self.sun_shaft_quality
+    pub fn god_rays(&mut self) -> &mut GodRaySettings {
+        &mut self.god_rays
     }
 
     pub fn effects(&mut self) -> &mut Effects {

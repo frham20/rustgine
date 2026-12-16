@@ -322,6 +322,10 @@ pub struct Pipelines {
     pub hdr: ID3D12PipelineState,
     pub lighting: ID3D12PipelineState,
     pub clouds: ID3D12PipelineState,
+    /// Marches the air for the beams of sunlight.
+    pub god_rays_march: ID3D12PipelineState,
+    /// Lays the beams over the lit scene, which they light or darken.
+    pub god_rays: ID3D12PipelineState,
     /// Adds the reflection to the water pixels of the lit scene.
     pub water_pass: ID3D12PipelineState,
     /// Halves the picture into the next level of the bloom.
@@ -676,6 +680,20 @@ impl Pipelines {
             shader!("clouds_ps"),
             false,
         )?;
+        let god_rays_march = graphics(
+            states(false, false, SCENE_FORMAT, RasterFaces::TwoSided),
+            shader!("output_vs"),
+            shader!("god_rays_march_ps"),
+            false,
+        )?;
+        // The scene is scaled by the alpha that the pass writes, then its light added.
+        let mut over = states(false, false, SCENE_FORMAT, RasterFaces::TwoSided);
+        let target = &mut over.BlendState.RenderTarget[0];
+        target.BlendEnable = true.into();
+        target.DestBlend = D3D12_BLEND_SRC_ALPHA;
+        target.SrcBlendAlpha = D3D12_BLEND_ZERO;
+        target.DestBlendAlpha = D3D12_BLEND_ONE;
+        let god_rays = graphics(over, shader!("output_vs"), shader!("god_rays_ps"), false)?;
         let bloom_down = graphics(
             states(false, false, SCENE_FORMAT, RasterFaces::TwoSided),
             shader!("output_vs"),
@@ -701,6 +719,8 @@ impl Pipelines {
                 hdr,
                 lighting,
                 clouds,
+                god_rays_march,
+                god_rays,
                 water_pass,
                 bloom_down,
                 bloom_up,

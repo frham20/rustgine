@@ -63,6 +63,8 @@ fn main() {
         ("terrain_vs", "vs_6_0"),
         ("terrain_ps", "ps_6_0"),
         ("deferred_ps", "ps_6_0"),
+        ("god_rays_march_ps", "ps_6_0"),
+        ("god_rays_ps", "ps_6_0"),
         ("clouds_ps", "ps_6_0"),
         ("water_ps", "ps_6_0"),
         ("cloud_shadow_ps", "ps_6_0"),
@@ -93,6 +95,8 @@ fn main() {
             || entry.starts_with("lake_")
         {
             "shaders/scenery.hlsl"
+        } else if entry.starts_with("god_rays_") {
+            "shaders/god_rays.hlsl"
         } else if entry.starts_with("bloom_") {
             "shaders/bloom.hlsl"
         } else if entry.starts_with("imgui_") {

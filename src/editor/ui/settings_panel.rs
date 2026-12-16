@@ -13,7 +13,7 @@ use crate::{
     fps::{DEFAULT_FPS_LIMIT, MAX_FPS_LIMIT, MIN_FPS_LIMIT},
     grass::{GrassSettings, MAX_DENSITY_PERCENT, MAX_DRAW_DISTANCE, MIN_DRAW_DISTANCE},
     renderer::{Renderer, SHADOW_MAP_SIZES},
-    scene::{Animation, CloudQuality, LookSettings, SunShaftQuality, WaterSettings},
+    scene::{Animation, CloudQuality, GodRaySettings, LookSettings, WaterSettings},
 };
 use dear_imgui_rs::{SliderFlags, StyleVar, Ui, WindowFlags, WindowKey};
 
@@ -93,7 +93,7 @@ pub fn draw(ui: &Ui, key: &WindowKey, open: &mut bool, shell: &mut Shell, render
             }
             if section(ui, "God rays", false) {
                 let mut enabled = renderer.effects().god_rays;
-                sun_shaft_settings(ui, &mut enabled, renderer.sun_shaft_quality());
+                god_ray_settings(ui, &mut enabled, renderer.god_rays());
                 renderer.effects().god_rays = enabled;
             }
         });
@@ -473,42 +473,43 @@ fn water_settings(ui: &Ui, water: &mut WaterSettings) {
     }
 }
 
-fn sun_shaft_settings(ui: &Ui, enabled: &mut bool, quality: &mut SunShaftQuality) {
-    let column = value_column(ui, &["Edge refinement"]);
+fn god_ray_settings(ui: &Ui, enabled: &mut bool, rays: &mut GodRaySettings) {
+    let column = value_column(ui, &["Intensity"]);
     toggle(ui, column, "Enabled", "##god_rays_enabled", enabled);
     tooltip(
         ui,
-        "The shafts of light through the air. Off, they cost nothing.",
+        "Beams of sunlight in the haze, shaded by the clouds and the land. Off, they cost nothing.",
     );
     let disabled = ui.begin_disabled_with_cond(!*enabled);
-    label(ui, column, "Radial samples");
-    count(
+    label(ui, column, "Intensity");
+    slider(
         ui,
-        "##radial",
-        0,
-        SunShaftQuality::MAX_RADIAL_SAMPLES,
-        &mut quality.radial_samples,
+        "##ray_intensity",
+        0.0,
+        GodRaySettings::MAX_INTENSITY,
+        "%.2f",
+        &mut rays.intensity,
     );
     tooltip(
         ui,
-        "More samples resolve smaller openings in clouds and terrain at a higher GPU cost. Set to 0 to disable god rays.",
+        "How much the air in the Sun glows and the air in shadow darkens.",
     );
-    label(ui, column, "Edge refinement");
+    label(ui, column, "Samples");
     count(
         ui,
-        "##edges",
+        "##ray_samples",
         0,
-        SunShaftQuality::MAX_EDGE_REFINEMENT,
-        &mut quality.edge_refinement,
+        GodRaySettings::MAX_SAMPLES,
+        &mut rays.samples,
     );
     tooltip(
         ui,
-        "More steps smooth shafts near silhouettes at a higher GPU cost. Set to 0 for a linear edge estimate.",
+        "Steps through the air along each view. More give finer beams at a higher GPU cost.",
     );
     drop(disabled);
     if ui.button_with_size("Reset god rays settings", [-1.0, 0.0]) {
         *enabled = true;
-        *quality = SunShaftQuality::default();
+        *rays = GodRaySettings::default();
     }
 }
 

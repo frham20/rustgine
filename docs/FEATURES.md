@@ -48,9 +48,9 @@ Transparent with depth colour, refraction (IOR 1.33), screen-space reflection wi
 
 Enabled (on), density 0 to 500 % (100), height 10 to 300 % (100), colour, draw distance 5 to 1 000 m (1 000), LOD ends (96, 224, 640, 1 000 m). RG: `RG_OFF=grass`.
 
-## God rays — `SunShaftQuality` (`scene.rs`), `sunShafts` (`deferred.hlsl`)
+## God rays — `GodRaySettings` (`scene.rs`), `god_rays.hlsl`
 
-Enabled (on), radial samples 0 to 48 (12), edge refinement 0 to 8 (5). Screen-space. RG: `RG_OFF=god_rays`.
+Enabled (on), intensity 0 to 3 (1), samples 0 to 96 (32). Beams of sunlight in the haze, up to 14 km: each view ray is marched at a quarter of the scene's size against the shadow cascades and the cloud shadow map, then the air that gets more of the Sun than the clouds let through on average brightens and the air in shadow darkens. They work with the Sun out of view. No pass runs with them off or the Sun at the horizon. RG: `RG_OFF=god_rays`.
 
 ## Rendering, camera, HDR
 

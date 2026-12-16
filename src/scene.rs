@@ -36,21 +36,22 @@ impl Default for CloudQuality {
 
 #[repr(C)]
 #[derive(Clone, Copy)]
-pub struct SunShaftQuality {
-    pub radial_samples: u32,
-    pub edge_refinement: u32,
+pub struct GodRaySettings {
+    /// Steps of the march through the air along each view ray.
+    pub samples: u32,
+    pub intensity: f32,
 }
 
-impl SunShaftQuality {
-    pub const MAX_RADIAL_SAMPLES: u32 = 48;
-    pub const MAX_EDGE_REFINEMENT: u32 = 8;
+impl GodRaySettings {
+    pub const MAX_SAMPLES: u32 = 96;
+    pub const MAX_INTENSITY: f32 = 3.0;
 }
 
-impl Default for SunShaftQuality {
+impl Default for GodRaySettings {
     fn default() -> Self {
         Self {
-            radial_samples: 12,
-            edge_refinement: 5,
+            samples: 32,
+            intensity: 1.0,
         }
     }
 }
@@ -289,10 +290,10 @@ pub struct Frame {
     terrain_frustum: [[f32; 4]; 6],
     shadow_ranges: [f32; SHADOW_CASCADES],
     pub cloud_quality: CloudQuality,
-    pub sun_shaft_quality: SunShaftQuality,
+    pub god_rays: GodRaySettings,
     /// One when the user turned the blades of grass off.
     pub grass_off: u32,
-    _sun_shaft_padding: u32,
+    _god_rays_padding: u32,
     map_extent: [f32; 4],
     /// Steps, thickness, intensity and farthest distance of the water reflection.
     water_reflection: [f32; 4],
@@ -355,9 +356,9 @@ impl Frame {
             terrain_frustum: frustum_planes(view_projection).map(|plane| plane.to_array()),
             shadow_ranges: [0.0; SHADOW_CASCADES],
             cloud_quality: CloudQuality::default(),
-            sun_shaft_quality: SunShaftQuality::default(),
+            god_rays: GodRaySettings::default(),
             grass_off: 0,
-            _sun_shaft_padding: 0,
+            _god_rays_padding: 0,
             map_extent: [0.0; 4],
             water_reflection: [0.0; 4],
             water_optics: [0.0; 4],

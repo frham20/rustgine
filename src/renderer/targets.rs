@@ -3,7 +3,8 @@
 use super::{
     layout::{
         BLOOM_LEVELS, BLOOM_RTV, BLOOM_SRV, BUFFER_COUNT, CLOUD_RTV, CLOUD_SRV, COLOR_COPY_SRV,
-        COLOR_RTV, COLOR_SRV, DEPTH_DSV, DEPTH_SRV, GBUFFER_RTV, GBUFFER_SRV, SAMPLE_STATE,
+        COLOR_RTV, COLOR_SRV, DEPTH_DSV, DEPTH_SRV, GBUFFER_RTV, GBUFFER_SRV, GOD_RAYS_DIVISOR,
+        GOD_RAYS_RTV, GOD_RAYS_SRV, SAMPLE_STATE,
         SHADOW_DSV, SHADOW_SRV, WATER_RTV, WATER_SRV,
     },
     WIREFRAME_BACKGROUND,
@@ -21,6 +22,8 @@ pub(super) struct Targets {
     /// Size of the scene, which in the editor is smaller than the window.
     pub(super) size: [u32; 2],
     pub(super) clouds: ID3D12Resource,
+    /// The beams of sunlight, before they are laid over the scene.
+    pub(super) god_rays: ID3D12Resource,
     pub(super) back: Vec<ID3D12Resource>,
     pub(super) color: ID3D12Resource,
     pub(super) color_copy: ID3D12Resource,
@@ -167,6 +170,20 @@ impl Targets {
         device.CreateRenderTargetView(&water, None, rtv.cpu(WATER_RTV));
         device.CreateShaderResourceView(&water, None, srv.cpu(WATER_SRV));
         let clouds = create_cloud_target(device, rtv, srv, [width, height], cloud_divisor)?;
+        let god_rays = resource(
+            device,
+            D3D12_HEAP_TYPE_DEFAULT,
+            &texture(
+                width.div_ceil(GOD_RAYS_DIVISOR),
+                height.div_ceil(GOD_RAYS_DIVISOR),
+                SCENE_FORMAT,
+                D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET,
+            ),
+            SAMPLE_STATE,
+            None,
+        )?;
+        device.CreateRenderTargetView(&god_rays, None, rtv.cpu(GOD_RAYS_RTV));
+        device.CreateShaderResourceView(&god_rays, None, srv.cpu(GOD_RAYS_SRV));
         let mut gbuffer = Vec::with_capacity(GBUFFER_FORMATS.len());
         for (i, format) in GBUFFER_FORMATS.into_iter().enumerate() {
             let attachment = resource(
@@ -205,6 +222,7 @@ impl Targets {
         Ok(Self {
             size: [width, height],
             clouds,
+            god_rays,
             back,
             color,
             color_copy,

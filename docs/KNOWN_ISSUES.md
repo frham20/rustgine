@@ -8,7 +8,9 @@ Remove an entry in the commit that fixes it.
 * Right at the horizon the Sun can show through far clouds.
 * Night is very dark, under clouds or not.
 * Water mirrors only what is on screen, clouds included. The far sea can show faint hatching.
-* The horizon is flat (no curvature of the land), and clouds cast no light shafts (god rays are separate and screen-space).
+* The horizon is flat (no curvature of the land).
+* The beams of sunlight reach 14 km, and those of the clouds come from the cloud shadow map (24 km square). Under a clear or an even sky, only the land casts them.
+* A thin layer of cloud seen nearly edge-on shows faint horizontal bands.
 * Moving the running window between an HDR and an SDR screen has not been verified.
 
 ## Robustness

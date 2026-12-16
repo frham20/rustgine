@@ -425,7 +425,9 @@ float3 silverLining(CloudLayer layer, float3 dir, float transmission) {
     float a = saturate(transmission);
     float thin = 2.5 * a * a * (1 - a); // At most 0.37.
     CloudLight lighting = cloudLighting(layer, dir);
-    return lighting.sunlight * (cloudPhase(dot(dir, sun.xyz), 0.8) * thin * cloudParams[6].z * 0.55);
+    // Rays that skim a layer take few steps in it, and its bands would show.
+    float skim = lerp(0.3, 1.0, smoothstep(0.03, 0.2, abs(dir.y)));
+    return lighting.sunlight * (cloudPhase(dot(dir, sun.xyz), 0.66) * thin * skim * cloudParams[6].z * 0.55);
 }
 
 // Premultiplied in-scattered radiance and remaining transmittance of the sky's

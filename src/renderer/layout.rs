@@ -13,7 +13,11 @@ pub(super) const WATER_RTV: usize = CLOUD_SHADOW_RTV + 1;
 pub(super) const BLOOM_RTV: usize = WATER_RTV + 1;
 /// The most levels of the bloom, the first one half the size of the scene.
 pub(super) const BLOOM_LEVELS: usize = 6;
-pub(super) const VIEW_RTV: usize = BLOOM_RTV + BLOOM_LEVELS;
+pub(super) const GOD_RAYS_RTV: usize = BLOOM_RTV + BLOOM_LEVELS;
+pub(super) const VIEW_RTV: usize = GOD_RAYS_RTV + 1;
+/// The beams of sunlight are marched at this fraction of the scene's size, as
+/// `RAYS_DIVISOR` in `god_rays.hlsl`.
+pub(super) const GOD_RAYS_DIVISOR: u32 = 4;
 pub(super) const CLOUD_SHADOW_SIZE: u32 = 256;
 pub(super) const DEPTH_DSV: usize = 0;
 pub(super) const SHADOW_DSV: usize = 1;
@@ -35,6 +39,7 @@ pub(super) const COLOR_COPY_SRV: usize = LANDFORMS_SRV + 1;
 pub(super) const WATER_SRV: usize = COLOR_COPY_SRV + 1;
 /// One view of each level of the bloom.
 pub(super) const BLOOM_SRV: usize = WATER_SRV + 1;
-pub(super) const IMGUI_SRV: usize = BLOOM_SRV + BLOOM_LEVELS;
+pub(super) const GOD_RAYS_SRV: usize = BLOOM_SRV + BLOOM_LEVELS;
+pub(super) const IMGUI_SRV: usize = GOD_RAYS_SRV + 1;
 
 pub(super) const SAMPLE_STATE: D3D12_RESOURCE_STATES = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;

@@ -46,81 +46,6 @@ float4 cloudsBefore(float2 uv, float2 size, float surface) {
 Texture2D<float4> albedoMetal : register(t9);
 Texture2D<float4> normalRoughMaterial : register(t10);
 
-static const float SUN_SHAFT_STRENGTH = 0.070;
-
-float shaftOcclusion(float2 uv, float2 inset) {
-    return saturate(normalRoughMaterial.SampleLevel(cloudSampler, clamp(uv, inset, 1 - inset), 0).w);
-}
-
-float3 sunShafts(float2 uv, float2 size, float3 direction, float3 eye, float airPath) {
-    // Keep the GPU work bounded to the ranges in SunShaftQuality.
-    uint segments = min(sunShaftRadialSamples, 48u);
-    if (segments == 0) return 0;
-    uint refinement = min(sunShaftEdgeRefinement, 8u);
-    float daylight = smoothstep(0.015, 0.14, sun.y);
-    float forward = smoothstep(0.70, 1.0, dot(direction, sun.xyz));
-    forward *= forward;
-    if (daylight * forward * airPath <= 0) return 0;
-
-    // Project an infinite direction using the same perspective as the solar disk.
-    float4 clip = mul(viewProjection, float4(sun.xyz, 0));
-    if (clip.w <= 0.05) return 0;
-    float2 ndc = clip.xy / clip.w;
-    float screenFade = 1 - smoothstep(0.80, 1.0, max(abs(ndc.x), abs(ndc.y)));
-    if (screenFade <= 0) return 0;
-    float2 sunUv = ndc * float2(0.5, -0.5) + 0.5;
-
-    const float falloff = 0.65;
-    float segmentWidth = 1.0 / segments;
-    float2 radialSpan = 0.88 * (sunUv - uv);
-    float2 inset = 0.5 / size;
-    float visible = 0;
-    float start = 0;
-    float startMask = shaftOcclusion(uv, inset);
-    [loop] for (uint i = 1; i <= segments; ++i) {
-        float end = i * segmentWidth;
-        float endMask = shaftOcclusion(uv + end * radialSpan, inset);
-        bool startOpen = startMask < 0.5;
-        bool endOpen = endMask < 0.5;
-        [branch] if (startOpen || endOpen) {
-            float2 open = float2(start, end);
-            [branch] if (startOpen != endOpen) {
-                // Resolve the skyline within the interval so crossing a tap cannot
-                // add or remove an entire interval of light at once.
-                float lo = start, hi = end;
-                float loMask = startMask, hiMask = endMask;
-                [loop] for (uint j = 0; j < refinement; ++j) {
-                    float mid = (lo + hi) * 0.5;
-                    float mask = shaftOcclusion(uv + mid * radialSpan, inset);
-                    if ((mask < 0.5) == startOpen) {
-                        lo = mid;
-                        loMask = mask;
-                    } else {
-                        hi = mid;
-                        hiMask = mask;
-                    }
-                }
-                float crossing = lerp(lo, hi, (0.5 - loMask) / (hiMask - loMask));
-                if (startOpen) open.y = crossing;
-                else open.x = crossing;
-            }
-            float center = (open.x + open.y) * 0.5;
-            float weight = (open.y - open.x) * (1 - falloff * center);
-            visible += weight * filteredClouds(uv + center * radialSpan, size).a;
-        }
-        start = end;
-        startMask = endMask;
-    }
-    float transmission = saturate(visible / (1 - 0.5 * falloff));
-    float radial = radialOffsetSquared(eye);
-    float radius = sqrt(EARTH_RADIUS * EARTH_RADIUS + radial);
-    float height = max(0, radial / (radius + EARTH_RADIUS));
-    float3 tint = sunTransmittance(radius, dot(eye, sun.xyz) + EARTH_RADIUS * sun.y,
-                                  exp(-height / RAYLEIGH_HEIGHT));
-    return tint * (SUN_SHAFT_STRENGTH * sun.w * daylight * forward * screenFade * airPath
-                   * transmission * transmission);
-}
-
 float4 deferred_ps(float4 position : SV_Position) : SV_Target {
     float2 size = float2(terrainParams.w, terrainParams.y);
     float2 uv = position.xy / size;
@@ -137,12 +62,6 @@ float4 deferred_ps(float4 position : SV_Position) : SV_Target {
     float4 water = waterTint.w > 0.5 ? waterSurface.Load(pixel) : 0;
     bool wet = water.z > 0 && (surface.w == 0 || water.z < viewDepth);
     float distance = rayLength * (wet ? water.z : viewDepth);
-    // Only air in front of a surface can scatter light into its pixel.
-    float airPath = surface.w == 0 && !wet ? 1 : smoothstep(120.0, 4200.0, distance);
-    float3 shafts = sunShafts(uv, size, direction, atmosphereEye, airPath);
-    // Over the open sky the aureole of the haze carries the glow by itself:
-    // the shafts would lay a second one there, with a visible rim.
-    if (surface.w == 0 && !wet) shafts *= lerp(1.0, 0.12, saturate(lookSky.z * lookSky.y));
     if (surface.w == 0 && !wet) {
         AtmosphereSample sky = sampleAtmosphere(atmosphereEye, direction, 1e8, 8);
         float4 cloud = cloudsBefore(uv, size, 1e9);
@@ -169,7 +88,7 @@ float4 deferred_ps(float4 position : SV_Position) : SV_Target {
                         * (1 - exp(-abs(direction.y) / 0.022));
                 }
             }
-            return float4(cloud.rgb + cloud.a * ground + shafts, 1);
+            return float4(cloud.rgb + cloud.a * ground, 1);
         }
 
         // Filter the edge of the Sun's disk over roughly one pixel. The real
@@ -182,7 +101,7 @@ float4 deferred_ps(float4 position : SV_Position) : SV_Target {
         float limb = 0.75 + 0.25 * sqrt(saturate(1 - separation * separation / (sunRadius * sunRadius)));
         float3 sunlight = sky.transmittance * (SUN_DISK_RADIANCE * sun.w * disk * limb);
         // The disk goes behind the clouds faster than the sky around it.
-        return float4(cloud.rgb + cloud.a * sky.radiance + sunBeam(cloud.a) * sunlight + shafts, 1);
+        return float4(cloud.rgb + cloud.a * sky.radiance + sunBeam(cloud.a) * sunlight, 1);
     }
 
     float3 view = ray * viewDepth;
@@ -221,5 +140,5 @@ float4 deferred_ps(float4 position : SV_Position) : SV_Target {
             color = cloud.rgb + cloud.a * color;
         }
     }
-    return float4(color + shafts, 1);
+    return float4(color, 1);
 }

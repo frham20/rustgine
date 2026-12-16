@@ -4,8 +4,9 @@ use super::{
     layout::{
         BLOOM_RTV, BLOOM_SRV, CLOUD_NOISE_SRV, CLOUD_RTV, CLOUD_SHADOW_RTV, CLOUD_SHADOW_SIZE,
         CLOUD_SHADOW_SRV, CLOUD_SRV, COLOR_COPY_SRV, COLOR_RTV, COLOR_SRV, DEPTH_DSV,
-        DETAIL_SLOPES_SRV, GBUFFER_RTV, GBUFFER_SRV, LANDFORMS_SRV, SAMPLE_STATE, SHADOW_DSV,
-        SHADOW_SRV, TERRAIN_TEXTURES_SRV, WATER_RTV, WATER_SRV,
+        DETAIL_SLOPES_SRV, GBUFFER_RTV, GBUFFER_SRV, GOD_RAYS_DIVISOR, GOD_RAYS_RTV, GOD_RAYS_SRV,
+        LANDFORMS_SRV, SAMPLE_STATE, SHADOW_DSV, SHADOW_SRV, TERRAIN_TEXTURES_SRV, WATER_RTV,
+        WATER_SRV,
     },
     scenery,
     targets::Targets,
@@ -119,7 +120,38 @@ impl Renderer {
         );
     }
 
-    unsafe fn lighting_pass(&self, targets: &Targets) {
+    /// Marches the air for the beams of sunlight at a fraction of the scene's
+    /// size, then lays them over the lit scene.
+    unsafe fn god_ray_passes(&self, targets: &Targets) {
+        let list = &self.list;
+        let [width, height] = targets.size;
+        transition(
+            list,
+            &targets.god_rays,
+            SAMPLE_STATE,
+            D3D12_RESOURCE_STATE_RENDER_TARGET,
+        );
+        list.OMSetRenderTargets(1, Some(&self.rtv.cpu(GOD_RAYS_RTV)), false, None);
+        self.viewport(
+            width.div_ceil(GOD_RAYS_DIVISOR),
+            height.div_ceil(GOD_RAYS_DIVISOR),
+        );
+        list.SetPipelineState(&self.pipes.god_rays_march);
+        list.DrawInstanced(3, 1, 0, 0);
+        transition(
+            list,
+            &targets.god_rays,
+            D3D12_RESOURCE_STATE_RENDER_TARGET,
+            SAMPLE_STATE,
+        );
+        self.viewport(width, height);
+        list.OMSetRenderTargets(1, Some(&self.rtv.cpu(COLOR_RTV)), false, None);
+        list.SetGraphicsRootDescriptorTable(2, self.srv.gpu(GOD_RAYS_SRV));
+        list.SetPipelineState(&self.pipes.god_rays);
+        list.DrawInstanced(3, 1, 0, 0);
+    }
+
+    unsafe fn lighting_pass(&self, targets: &Targets, beams: bool) {
         let list = &self.list;
         list.OMSetRenderTargets(1, Some(&self.rtv.cpu(COLOR_RTV)), false, None);
         for attachment in &targets.gbuffer {
@@ -139,6 +171,9 @@ impl Renderer {
         list.DrawInstanced(3, 1, 0, 0);
         if self.scene.scenery.has_water() {
             self.water_pass(targets);
+        }
+        if beams {
+            self.god_ray_passes(targets);
         }
         transition(
             list,
@@ -212,6 +247,7 @@ impl Renderer {
         targets: &Targets,
         frame_index: usize,
         mode: RenderMode,
+        beams: bool,
         timer: Option<&SceneTimer>,
     ) {
         let list = &self.list;
@@ -283,7 +319,7 @@ impl Renderer {
             timer.mark(list, GpuMark::CloudsReady);
         }
         if mode != RenderMode::WireframeOnly {
-            self.lighting_pass(targets);
+            self.lighting_pass(targets, beams);
         }
         if mode != RenderMode::Normal {
             list.OMSetRenderTargets(1, Some(&color), false, Some(&depth));
@@ -373,15 +409,15 @@ impl Renderer {
         frame.set_terrain(self.scene.terrain.constants());
         frame.fps_hud = fps;
         frame.cloud_quality = self.cloud_quality;
-        frame.sun_shaft_quality = self.sun_shaft_quality;
+        frame.god_rays = self.god_rays;
         // The shaders take zero samples to mean that there is nothing to do.
         if !self.effects.clouds {
             frame.cloud_quality.view_steps = 0;
             frame.cloud_quality.light_steps = 0;
             frame.cloud_quality.shadow_steps = 0;
         }
-        if !self.effects.god_rays {
-            frame.sun_shaft_quality.radial_samples = 0;
+        if !self.effects.god_rays || self.god_rays.intensity <= 0.0 {
+            frame.god_rays.samples = 0;
         }
         frame.set_look(self.look);
         let drift = self
@@ -472,7 +508,9 @@ impl Renderer {
         if let Some(timer) = timer {
             timer.mark(list, GpuMark::ShadowsReady);
         }
-        self.scene_pass(targets, i, mode, timer);
+        // Below the horizon, the Sun draws no beams.
+        let beams = frame.god_rays.samples > 0 && frame.sun[1] > 0.015;
+        self.scene_pass(targets, i, mode, beams, timer);
         let bloom = self.look.bloom > 0.0 && mode != RenderMode::WireframeOnly;
         if bloom {
             self.bloom_pass(targets);

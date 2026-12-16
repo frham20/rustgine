@@ -25,15 +25,18 @@
 | 10 | Clouds at reduced resolution | `cloud_pass` | `clouds_ps` | clouds off | `clouds` |
 | 11 | Deferred lighting and sky | `lighting_pass` | `deferred_ps` | wireframe only | `lighting` |
 | 12 | Water colour | `water_pass` (copies the scene first) | `water_ps` | no water in view | `lighting` |
-| 13 | Wireframe over the picture | `scene_pass` | `wireframe_ps` | mode Standard | `lighting` |
-| 14 | Bloom down and up (≤ 6 levels) | `bloom_pass` | `bloom.hlsl` | bloom 0 | `output` |
-| 15 | Output: bloom, sun rays, vignette, tone map, grain, FPS HUD | `record_output` | `output_ps` | | `output` |
+| 13 | Beams of sunlight: march, then lay over the scene | `god_ray_passes` | `god_rays_march_ps`, `god_rays_ps` | god rays off, intensity or samples 0, Sun at the horizon, wireframe only | `lighting` |
+| 14 | Wireframe over the picture | `scene_pass` | `wireframe_ps` | mode Standard | `lighting` |
+| 15 | Bloom down and up (≤ 6 levels) | `bloom_pass` | `bloom.hlsl` | bloom 0 | `output` |
+| 16 | Output: bloom, sun rays, vignette, tone map, grain, FPS HUD | `record_output` | `output_ps` | | `output` |
 
 The editor then draws the interface over the back buffer (`draw_editor`, `renderer/imgui.rs`, `imgui.hlsl`), and the HDR calibration patches. **`draw` and `draw_editor` each record the output and the capture: change both.** They end with the same `present_frame`.
 
 What each shader does, briefly:
 
-* `deferred_ps`: sky (atmosphere, clouds, Sun disk, sea or ground below the horizon) or surface (`shadeSurface`: GGX sun, sky fill, shadows × cloud shadows), bed seen through water (`throughWater`, Beer-Lambert per channel), aerial perspective, clouds in front, god rays (`sunShafts`).
+* `deferred_ps`: sky (atmosphere, clouds, Sun disk, sea or ground below the horizon) or surface (`shadeSurface`: GGX sun, sky fill, shadows × cloud shadows), bed seen through water (`throughWater`, Beer-Lambert per channel), aerial perspective, clouds in front.
+* `god_rays_march_ps`: at a quarter of the scene's size, the haze along each view ray and how much of it the Sun reaches (shadow cascades, cloud shadow map), in a 2 × 2 pattern of offsets.
+* `god_rays_ps`: a tent filter over that pattern, then `colour × share + light` blended over the lit scene: air lit more than the clouds' mean brightens, air in shadow darkens, never by more than the air makes of the pixel.
 * `clouds_ps`: each layer is marched with a few samples toward the Sun; `silverLining` then adds, from the ray's transmittance alone, the light that a thin fringe sends on near the Sun.
 * `water_ps`: refraction of the bed, Fresnel, screen-space reflection with the sky as fallback, clouds, Sun glitter, shore fade, foam, horizon blend.
 * `output_ps`: the only place with tone mapping.
@@ -49,6 +52,7 @@ What each shader does, briefly:
 | `depth` | `D32_FLOAT` | scene |
 | `water`: normal x/z, distance along view, kind | `R32G32B32A32_FLOAT` | scene |
 | `clouds`: premultiplied light, transmittance | RGBA16F | scene / divisor (8, 4, 2, 1) |
+| `god_rays`: lit and whole scattering, distance, mean sunlight | RGBA16F | scene / 4 |
 | `bloom` mips | RGBA16F | half and down |
 | shadow array | `D32_FLOAT`, 4 layers | 512 to 4096 |
 | cloud shadow | `R8_UNORM` | 256², 96 m per texel, on the water-level plane |
@@ -104,6 +108,7 @@ HLSL trap: `condition ? f() : g()` evaluates both sides. Put costly work under `
 | Grass blades and groups | `grass.rs` `MAX_BLADES`, `grass/compute.rs` `GROUP_WIDTH` | `grass_common.hlsli`, `grass_generate.hlsl` |
 | Grass wind period | `scene.rs` `WIND_PERIOD` | `grass.hlsl` (0.65 rad/s) |
 | Tree seed scale 13.198 | `terrain/trees.rs` `SEED_SCALE` | `scenery.hlsl` |
+| Scale of the beams of sunlight 4 | `renderer/layout.rs` `GOD_RAYS_DIVISOR` | `god_rays.hlsl` `RAYS_DIVISOR` |
 | Cloud shapes and constants | `clouds.rs` `Shape`, `CloudSettings::constants` | `clouds.hlsli` |
 | Root and slot indices | `pipeline.rs`, `renderer/layout.rs` | the `register(...)` of each shader |
 

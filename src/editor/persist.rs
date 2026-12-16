@@ -23,7 +23,7 @@ use crate::{
     grass::{MAX_DENSITY_PERCENT, MAX_DRAW_DISTANCE, MIN_DRAW_DISTANCE},
     interface::Interface,
     renderer::{RenderMode, Renderer, SHADOW_MAP_SIZES},
-    scene::{LookSettings, SunShaftQuality, WaterSettings},
+    scene::{GodRaySettings, LookSettings, WaterSettings},
 };
 use std::{
     collections::HashMap,
@@ -291,18 +291,18 @@ fn visit(v: &mut dyn Visitor, shell: &mut Shell, state: &mut EditorState, render
 
     // God rays.
     v.flag("god_rays_enabled", &mut renderer.effects().god_rays);
-    let shafts = renderer.sun_shaft_quality();
+    let rays = renderer.god_rays();
     v.uint(
-        "god_rays_radial_samples",
-        &mut shafts.radial_samples,
+        "god_rays_samples",
+        &mut rays.samples,
         0,
-        SunShaftQuality::MAX_RADIAL_SAMPLES,
+        GodRaySettings::MAX_SAMPLES,
     );
-    v.uint(
-        "god_rays_edge_refinement",
-        &mut shafts.edge_refinement,
-        0,
-        SunShaftQuality::MAX_EDGE_REFINEMENT,
+    v.float(
+        "god_rays_intensity",
+        &mut rays.intensity,
+        0.0,
+        GodRaySettings::MAX_INTENSITY,
     );
 
     // HDR calibration. A level that was never changed follows the display.
