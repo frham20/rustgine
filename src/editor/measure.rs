@@ -296,6 +296,7 @@ impl Measure {
                 &mut look.starburst,
                 &mut look.vignette,
                 &mut look.grain,
+                &mut look.ray_softness,
             ]
             .into_iter()
             .zip(v)

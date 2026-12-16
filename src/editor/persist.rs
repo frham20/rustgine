@@ -271,7 +271,18 @@ fn visit(v: &mut dyn Visitor, shell: &mut Shell, state: &mut EditorState, render
     v.float("atmosphere_sky_depth", &mut look.sky_depth, 0.0, 1.0);
     v.float("atmosphere_cloud_cover", &mut look.cloud_cover, 0.0, 1.5);
     v.float("atmosphere_bloom", &mut look.bloom, 0.0, 1.0);
-    v.float("atmosphere_sun_rays", &mut look.starburst, 0.0, 1.0);
+    v.float(
+        "atmosphere_sun_rays",
+        &mut look.starburst,
+        0.0,
+        LookSettings::MAX_SUN_RAYS,
+    );
+    v.float(
+        "atmosphere_sun_ray_softness",
+        &mut look.ray_softness,
+        0.0,
+        1.0,
+    );
     v.float("atmosphere_vignette", &mut look.vignette, 0.0, 1.0);
     v.float("atmosphere_grain", &mut look.grain, 0.0, 1.0);
 

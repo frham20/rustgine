@@ -116,8 +116,10 @@ pub struct LookSettings {
     pub cloud_cover: f32,
     /// Share of the light that the lens spreads around bright places.
     pub bloom: f32,
-    /// Strength of the star of rays around the Sun.
+    /// Length, width and brightness of the star of rays around the Sun.
     pub starburst: f32,
+    /// How soft the edges of those rays are: 0 narrow, 1 very soft.
+    pub ray_softness: f32,
     /// Darkening of the corners of the picture.
     pub vignette: f32,
     /// Film grain.
@@ -127,6 +129,7 @@ pub struct LookSettings {
 impl LookSettings {
     pub const MIN_SUN_SIZE: f32 = 0.5;
     pub const MAX_SUN_SIZE: f32 = 3.0;
+    pub const MAX_SUN_RAYS: f32 = 6.0;
 }
 
 impl Default for LookSettings {
@@ -139,6 +142,7 @@ impl Default for LookSettings {
             cloud_cover: 0.65,
             bloom: 0.5,
             starburst: 0.5,
+            ray_softness: 0.6,
             vignette: 0.4,
             grain: 0.25,
         }
@@ -354,7 +358,7 @@ impl Frame {
             look.sky_depth,
         ];
         self.look_lens = [look.bloom, look.starburst, look.vignette, look.grain];
-        self.look_clouds = [look.cloud_cover, 0.0, 0.0, 0.0];
+        self.look_clouds = [look.cloud_cover, look.ray_softness, 0.0, 0.0];
     }
 
     /// Describes the terrain on screen. A frame that is rendered needs it; one

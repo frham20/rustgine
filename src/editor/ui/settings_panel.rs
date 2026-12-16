@@ -381,10 +381,19 @@ fn atmosphere_settings(ui: &Ui, animation: &mut Animation, look: &mut LookSettin
         "Sun rays",
         "##starburst",
         0.0,
-        1.0,
+        LookSettings::MAX_SUN_RAYS,
         "%.2f",
         &mut look.starburst,
-        "The star of thin rays around the Sun, shown while the Sun is in view.",
+        "The star of rays around the Sun, shown while the Sun is in view: higher is longer, wider and brighter.",
+    );
+    row(
+        "Ray softness",
+        "##ray_softness",
+        0.0,
+        1.0,
+        "%.2f",
+        &mut look.ray_softness,
+        "How soft the edges of the Sun rays are. Zero is narrow and crisp.",
     );
     row(
         "Vignette",

@@ -8,34 +8,63 @@ cbuffer OutputPass : register(b1) { uint bloomLevels; }
 // The share of the light that a lens at full bloom spreads.
 static const float BLOOM_SHARE = 0.12;
 
-// The thin star that the blades of an aperture draw around the Sun, only as
-// far as its disk shows in the picture.
+// One line of the star through the Sun, a ray on each side: soft across.
+float rayLine(float2 offset, float angle, float width) {
+    float2 along;
+    sincos(angle, along.y, along.x);
+    float aside = (offset.x * along.y - offset.y * along.x) / width;
+    return exp(-aside * aside);
+}
+
+// Six rays that a lens draws around the Sun, and six short ones between them,
+// shown while the disk itself shows. `lookLens.y` sets how long, wide and
+// bright they are, and `lookClouds.y` how soft.
 float3 sunRays(float2 pixel, float2 size) {
-    if (lookLens.y <= 0 || sun.y <= 0) return 0;
+    float strength = lookLens.y, softness = lookClouds.y;
+    if (strength <= 0 || sun.y <= 0) return 0;
     float4 clip = mul(viewProjection, float4(sun.xyz, 0));
     if (clip.w <= 0.05) return 0;
     float2 centre = (clip.xy / clip.w * float2(0.5, -0.5) + 0.5) * size;
-    float disk = lookSky.x * terrainParams.z;
-    float shows = 0;
-    static const float2 taps[5] = {
-        float2(0, 0), float2(0.6, 0), float2(-0.6, 0), float2(0, 0.6), float2(0, -0.6)
-    };
-    [unroll] for (uint i = 0; i < 5; ++i) {
-        float2 at = centre + taps[i] * disk;
-        if (all(at >= 0) && all(at < size)) {
-            float3 seen = sceneColor.Load(int3(at, 0)).rgb;
-            shows += 0.2 * saturate((dot(seen, float3(0.21, 0.72, 0.07)) - 6) / 40);
-        }
-    }
-    if (shows <= 0) return 0;
+    // The rays die out as the Sun nears the edge of the picture, so that they
+    // do not vanish at once when it leaves.
+    float2 inside = min(centre, size - centre);
+    float framed = smoothstep(0, 0.12 * size.y, min(inside.x, inside.y));
+    if (framed <= 0) return 0;
     float2 offset = pixel - centre;
-    float reach = length(offset) / size.y;
-    float angle = atan2(offset.y, offset.x);
-    float rays = pow(abs(cos(3 * angle - 0.8)), 260) * exp(-reach / 0.032)
-               + 0.35 * pow(abs(cos(6 * angle + 0.5)), 80) * exp(-reach / 0.014);
-    // Nothing is added inside the disk, which is white already.
-    rays *= smoothstep(0.6 * disk, 1.6 * disk, length(offset));
-    return float3(1.0, 0.86, 0.62) * (rays * shows * 5.0 * lookLens.y);
+    float radius = length(offset);
+    float span = size.y * (0.025 + 0.033 * strength);
+    if (radius >= 5 * span) return 0;
+    float width = size.y * (0.0010 + 0.0007 * strength) * (1 + 2.5 * softness);
+    width = max(1.5, width * (1 + 0.35 * radius / span));
+    float longRays = 1 - (1 - rayLine(offset, 0.267, width))
+                   * (1 - rayLine(offset, 1.314, width))
+                   * (1 - rayLine(offset, 2.361, width));
+    float shortRays = 1 - (1 - rayLine(offset, 0.790, 0.8 * width))
+                      * (1 - rayLine(offset, 1.838, 0.8 * width))
+                      * (1 - rayLine(offset, 2.885, 0.8 * width));
+    // The fall along a ray, brought to zero where the rays end.
+    static const float end = 0.0067; // exp(-5)
+    float rays = longRays * max(0, exp(-radius / span) - end)
+               + 0.3 * shortRays * max(0, exp(-2.2 * radius / span) - end);
+    // The rays start under the rim of the disk, so that no gap rings it.
+    float disk = lookSky.x * terrainParams.z;
+    rays *= smoothstep(0.3 * disk, 0.55 * disk + 0.25 * width, radius);
+    if (rays <= 0.0005) return 0;
+    // How much of the disk shows: taps spread evenly over it. A low Sun is dim
+    // and red, and still draws a fainter, warmer star.
+    float high = saturate((sun.y - 0.17) / 0.15);
+    float shows = 0;
+    [unroll] for (uint i = 0; i < 12; ++i) {
+        float2 tap;
+        sincos(2.39996 * i, tap.y, tap.x);
+        float2 at = centre + tap * (0.75 * disk * sqrt((i + 0.5) / 12));
+        float3 seen = sceneColor.Load(int3(clamp(at, 0, size - 1), 0)).rgb;
+        float light = dot(seen, float3(0.21, 0.72, 0.07));
+        shows += saturate((light - lerp(1.5, 6, high)) / lerp(3, 30, high)) / 12;
+    }
+    float bright = 2.3 * sqrt(strength) * (1 - 0.3 * softness) * lerp(0.35, 1.0, high);
+    float3 tint = lerp(float3(1.0, 0.62, 0.32), float3(1.0, 0.86, 0.62), high);
+    return tint * (rays * shows * framed * bright);
 }
 
 float4 wireframe_ps() : SV_Target {
