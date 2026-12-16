@@ -120,6 +120,7 @@ pub unsafe fn run(
             shell.scale = GetDpiForWindow(hwnd).max(96) as f32 / 96.0;
             shell.window_pixels = size;
             shell.look = window.look_delta();
+            let ui_started = Instant::now();
             let overlay = interface.frame(
                 &window.interface,
                 [size[0] as f32, size[1] as f32, shell.scale],
@@ -127,6 +128,9 @@ pub unsafe fn run(
                 renderer,
                 |ui, renderer| ui::draw(ui, &mut state, &mut shell, renderer),
             );
+            if let Some(measure) = measure.as_mut() {
+                measure.ui_ms = ui_started.elapsed().as_secs_f64() * 1000.0;
+            }
             // After the keys and the brush of this frame, so that the ground that
             // rises under the camera lifts it before it is drawn.
             shell.camera.keep_above(&Floor::new(&state.map));

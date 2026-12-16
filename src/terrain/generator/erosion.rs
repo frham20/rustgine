@@ -146,6 +146,7 @@ pub fn erode(map: &mut TerrainMap, params: &ErosionParams, seed: u32, progress: 
         water,
     };
 
+    let mut clock = super::StageClock::new();
     let rock = Rock::new(&field, &base[levels as usize], params, seed);
     for _ in 0..COARSE_STEPS {
         if river.erodibility > 0.0 {
@@ -158,6 +159,7 @@ pub fn erode(map: &mut TerrainMap, params: &ErosionParams, seed: u32, progress: 
     }
 
     // Rounds off the steps that eight flow directions leave in the river beds.
+    clock.stage("erosion coarse");
     soften(&mut field.z, &base[levels as usize], field.n);
 
     for level in (0..levels).rev() {
@@ -168,12 +170,15 @@ pub fn erode(map: &mut TerrainMap, params: &ErosionParams, seed: u32, progress: 
             return;
         }
     }
+    clock.stage("erosion refine");
     let rock = Rock::new(&field, &base[0], params, seed);
     drop(base);
     if !rain(&mut field, &rock, params.rain, seed, water, &mut tracker) {
         return;
     }
+    clock.stage("erosion rain");
     thermal(&mut field, &rock.talus, params.talus_passes);
+    clock.stage("erosion talus");
     if !tracker.advance(samples(0) * params.talus_passes as f32 * 0.05) {
         return;
     }
@@ -184,7 +189,9 @@ pub fn erode(map: &mut TerrainMap, params: &ErosionParams, seed: u32, progress: 
     if !tracker.advance(samples(0)) {
         return;
     }
+    clock.stage("erosion carve");
     fill_pits(&mut field, &rock, &river, params.lake_depth_m);
+    clock.stage("erosion fill_pits");
     tracker.advance(samples(0) * 2.0);
 
     map.heights = field.z;

@@ -38,6 +38,7 @@ struct Sample {
     update: f64,
     settle: f64,
     wall: f64,
+    ui: f64,
 }
 
 pub struct Measure {
@@ -51,6 +52,8 @@ pub struct Measure {
     last_edit: Option<Instant>,
     settle_cpu: f64,
     settled_at: Option<f64>,
+    /// CPU time of the interface in the last frame, in milliseconds.
+    pub ui_ms: f64,
 }
 
 /// Flies 250 m above the ground, a third of the way up the map, facing north.
@@ -61,6 +64,21 @@ fn low_pose(shell: &mut Shell, state: &EditorState) {
     shell.camera.eye = Vec3::new(xz.x, y, xz.y);
     shell.camera.yaw = 0.0;
     shell.camera.pitch = -0.05;
+}
+
+/// `RG_CAM=x,z,height,yaw,pitch` places the camera, over the pose of the phase.
+fn env_camera(shell: &mut Shell) {
+    if let Ok(cam) = std::env::var("RG_CAM") {
+        let v: Vec<f32> = cam
+            .split(',')
+            .filter_map(|x| x.trim().parse().ok())
+            .collect();
+        if let [x, z, height, yaw, pitch] = v[..] {
+            shell.camera.eye = Vec3::new(x, height, z);
+            shell.camera.yaw = yaw;
+            shell.camera.pitch = pitch;
+        }
+    }
 }
 
 fn env_f32(name: &str) -> Option<f32> {
@@ -99,6 +117,7 @@ impl Measure {
             last_edit: None,
             settle_cpu: 0.0,
             settled_at: None,
+            ui_ms: 0.0,
         })
     }
 
@@ -126,10 +145,51 @@ impl Measure {
         let params = GeneratorParams {
             side_m: side_km * 1000.0,
             step_m,
+            seed: std::env::var("RG_SEED")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(1),
+            preset: match std::env::var("RG_PRESET").as_deref() {
+                Ok("hills") => crate::terrain::generator::Preset::Hills,
+                _ => crate::terrain::generator::Preset::default(),
+            },
+            vista: {
+                use crate::terrain::vista::{VistaKind, VistaParams};
+                let mut v = VistaParams::default();
+                if let Ok(t) = std::env::var("RG_VISTA") {
+                    let f: Vec<&str> = t.split(',').collect();
+                    let n = |i: usize, d: f32| f.get(i).and_then(|x| x.parse().ok()).unwrap_or(d);
+                    v.kind = match f[0] {
+                        "hills" => VistaKind::Hills,
+                        "flat" => VistaKind::Flat,
+                        "water" => VistaKind::Water,
+                        _ => VistaKind::Mountains,
+                    };
+                    v.seed = n(1, 0.0) as u32;
+                    v.height = n(2, v.height);
+                    v.scale = n(3, v.scale);
+                    v.roughness = n(4, v.roughness);
+                    v.blend = n(5, v.blend);
+                    v.foot_m = n(6, v.foot_m);
+                    v.depth_m = n(7, v.depth_m);
+                    v.shore_m = n(8, v.shore_m);
+                }
+                v
+            },
             ..Default::default()
         };
         let t = Instant::now();
-        let map = generate(&params, &Progress::default()).expect("generation was cancelled");
+        let map = if let Ok(f) = std::env::var("RG_LOAD") {
+            let m = file::load(std::path::Path::new(&f))?;
+            println!("LOADED vista={:?} cells={}", m.vista, m.cells);
+            m
+        } else if std::env::var_os("RG_FLATMAP").is_some() {
+            let mut m = crate::terrain::map::TerrainMap::flat(params.side_m, params.step_m);
+            m.vista = params.vista;
+            m
+        } else {
+            generate(&params, &Progress::default()).expect("generation was cancelled")
+        };
         println!(
             "GENERATE ms={:.0} cells={} step={:.3}",
             t.elapsed().as_secs_f64() * 1000.0,
@@ -145,11 +205,16 @@ impl Measure {
             let t = Instant::now();
             let again = file::load(&path)?;
             println!(
-                "FILE save_ms={save:.0} load_ms={:.0} bytes={bytes} same_cells={}",
+                "FILE save_ms={save:.0} load_ms={:.0} bytes={bytes} same_cells={} same_vista={} same_heights={} vista={:?}",
                 t.elapsed().as_secs_f64() * 1000.0,
-                again.cells == map.cells
+                again.cells == map.cells,
+                again.vista == map.vista,
+                again.heights == map.heights,
+                again.vista
             );
-            let _ = std::fs::remove_file(&path);
+            if std::env::var_os("RG_KEEP").is_none() {
+                let _ = std::fs::remove_file(&path);
+            }
         }
         state.map = map;
         let t = Instant::now();
@@ -160,6 +225,18 @@ impl Measure {
         shell.frame_map(state);
         if std::env::var("RG_POSE").is_ok_and(|pose| pose == "low") {
             low_pose(shell, state);
+        }
+        env_camera(shell);
+        if let Some(t) = env_f32("RG_TIME") {
+            shell.animation.set_day_minutes(t as f64);
+        }
+        if let Ok(w) = std::env::var("RG_WATER") {
+            let v: Vec<f32> = w.split(',').filter_map(|x| x.trim().parse().ok()).collect();
+            let water = renderer.water();
+            water.absorption = v[0];
+            water.visibility = v[1];
+            water.refraction = v[2];
+            water.reflect = v[3] > 0.5;
         }
         let span = state.map.side_m().min(6_000.0);
         self.center = Vec2::new(0.0, 0.04 * span);
@@ -179,6 +256,9 @@ impl Measure {
             }
             Kind::StillLow => low_pose(shell, state),
             Kind::Fly => {}
+        }
+        if kind == Kind::StillHigh || kind == Kind::StillLow {
+            env_camera(shell);
         }
         if matches!(kind, Kind::StrokeSmall | Kind::StrokeLarge) {
             state.brush.enabled = true;
@@ -279,6 +359,7 @@ impl Measure {
             update: update_ms,
             settle: settle_ms,
             wall: wall_ms,
+            ui: self.ui_ms,
         });
         let wanted = if kind == Kind::Fly {
             FLY_FRAMES
@@ -310,7 +391,7 @@ impl Measure {
         };
         let total = |s: &Sample| s.gpu.iter().sum::<f64>();
         let mut line = format!(
-            "RESULT {kind:?} n={n} wall_mean={:.2} wall_p95={:.2} gpu_mean={:.2} gpu_p95={:.2} record_mean={:.2} update_mean={:.2} update_max={:.2} settle_mean={:.2}",
+            "RESULT {kind:?} n={n} wall_mean={:.2} wall_p95={:.2} gpu_mean={:.2} gpu_p95={:.2} record_mean={:.2} update_mean={:.2} update_max={:.2} settle_mean={:.2} ui_mean={:.2}",
             mean(&|s| s.wall),
             p95(&|s| s.wall),
             mean(&total),
@@ -319,6 +400,7 @@ impl Measure {
             mean(&|s| s.update),
             self.samples.iter().map(|s| s.update).fold(0.0, f64::max),
             mean(&|s| s.settle),
+            mean(&|s| s.ui),
         );
         let names = [
             "lod",

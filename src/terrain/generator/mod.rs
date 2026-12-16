@@ -85,13 +85,36 @@ impl Progress {
 pub fn generate(params: &GeneratorParams, progress: &Progress) -> Option<TerrainMap> {
     let mut map = TerrainMap::from_fn(params.side_m, params.step_m, params.water_level, |_| 0.0);
     map.vista = params.vista.clamped();
+    let mut clock = StageClock::new();
     base::shape(&mut map, params, progress);
+    clock.stage("shape");
     erosion::erode(&mut map, &params.erosion, params.seed, progress);
+    clock.stage("erosion");
     let lake_depth = params.erosion.lake_depth_m;
     hydrology::route(&mut map, &params.rivers, lake_depth, progress);
+    clock.stage("hydrology");
     if progress.is_cancelled() {
         return None;
     }
     progress.set(1.0);
     Some(map)
+}
+
+/// Prints how long each stage of a generation took, when `RG_MEASURE` is set.
+pub(super) struct StageClock(Option<std::time::Instant>);
+
+impl StageClock {
+    pub(super) fn new() -> Self {
+        Self(std::env::var_os("RG_MEASURE").map(|_| std::time::Instant::now()))
+    }
+
+    pub(super) fn stage(&mut self, name: &str) {
+        if let Some(started) = &mut self.0 {
+            println!(
+                "GEN_STAGE {name} ms={:.0}",
+                started.elapsed().as_secs_f64() * 1000.0
+            );
+            *started = std::time::Instant::now();
+        }
+    }
 }
