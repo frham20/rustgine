@@ -57,12 +57,18 @@ float cloudDensity(float3 p, bool detailed, float3 dx, float3 dy) {
     float4 shape = cloudNoise.SampleGrad(cloudVolumeSampler, uv, dx, dy);
     float weather = cloudNoise.SampleGrad(cloudVolumeSampler, float3(uv.xz * 0.5, 0.37),
                                          float3(dx.xz * 0.5, 0), float3(dy.xz * 0.5, 0)).b;
-    float field = shape.r + 0.48 * (weather - 0.5) - 0.39 - 0.42 * (1 - profile);
+    float field = shape.r + 0.48 * (weather - 0.5) - 0.39 - 0.42 * (1 - profile)
+                - 0.25 * (1 - lookClouds.x);
     if (detailed && field > 0) {
         float4 erosion = cloudNoise.SampleGrad(cloudVolumeSampler, uv * 3, dx * 3, dy * 3);
         field -= 0.16 * (1 - erosion.g) + 0.05 * (1 - shape.a);
     }
     return saturate(field * 4.0) * profile;
+}
+
+// The share of the light that turns by an angle of cosine `cosine` in a droplet.
+float cloudPhase(float cosine, float g) {
+    return (1 - g*g) / (12.56637 * pow(abs(1 + g*g - 2*g*cosine), 1.5));
 }
 
 // Premultiplied in-scattered radiance and remaining transmittance.
@@ -71,12 +77,14 @@ float4 marchClouds(float3 eye, float3 dir, float2 span, float pixelAngle) {
     if (span.y <= span.x) return cloud;
     float stepKm = max(2.6, span.y - span.x) / cloudViewSteps;
     float cosine = dot(dir, sun.xyz);
-    const float g = 0.60;
-    float phase = (1 - g*g) / (12.56637 * pow(1 + g*g - 2*g*cosine, 1.5));
+    // Two lobes: the body of the cloud scatters widely, and the thin edges
+    // send the Sun on ahead, which lines them with light against it.
+    float phase = lerp(cloudPhase(cosine, 0.55), cloudPhase(cosine, -0.2), 0.2);
+    float rim = min(cloudPhase(cosine, 0.86), 1.2);
     float daylight = smoothstep(-0.025, 0.09, sun.y);
     float3 sunlight = sunTransmittance(EARTH_RADIUS + CLOUD_BASE,
         EARTH_RADIUS * sun.y, exp(-CLOUD_BASE / RAYLEIGH_HEIGHT)) * sun.w * daylight;
-    float3 ambient = float3(0.09, 0.12, 0.17) * daylightFill();
+    float3 ambient = float3(0.070, 0.105, 0.175) * daylightFill();
     // Redistribute samples over the same 1.8 km of cloud toward the sun.
     float lightGrowth = exp2(4.0 / max(1u, cloudLightSteps));
     float firstLightStep = 0.12 * (lightGrowth - 1);
@@ -101,7 +109,12 @@ float4 marchClouds(float3 eye, float3 dir, float2 span, float pixelAngle) {
                 }
             }
             float attenuation = exp(-3.6 * opticalDepth);
-            float3 light = ambient + sunlight * (0.085 + phase) * (0.15 + 0.85 * attenuation);
+            // The bellies turn away from the sky too, and go darker and bluer.
+            float height = saturate((radialOffsetSquared(p) / (2 * EARTH_RADIUS) - CLOUD_BASE)
+                                    / (CLOUD_TOP - CLOUD_BASE));
+            float3 light = ambient * (0.65 + 0.7 * height)
+                + sunlight * ((0.060 + phase) * (0.10 + 0.90 * attenuation)
+                              + rim * exp(-9.0 * opticalDepth));
             float opacity = 1 - exp(-3.6 * density * ds);
             // Distant clouds dissolve into the existing atmospheric horizon.
             opacity *= 1 - smoothstep(24.0, CLOUD_RANGE, t);

@@ -136,7 +136,7 @@ impl Default for LookSettings {
             sun_glow: 1.0,
             haze: 1.0,
             sky_depth: 0.7,
-            cloud_cover: 0.85,
+            cloud_cover: 0.65,
             bloom: 0.5,
             starburst: 0.5,
             vignette: 0.4,
