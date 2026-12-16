@@ -47,7 +47,7 @@ CPU and memory (5 km / 16 km): idle frame about 1 ms CPU and 58 allocations; ter
 
 ## Where the time goes
 
-GPU bound everywhere. The terrain G-buffer is the largest pass (about 2 ms of shading, 0.5 ms of geometry at 5 km). A lake in view adds 0.45 ms of reflection. Shadows cost 0.8 to 1.3 ms while the camera moves and 0.08 ms when it is still. A stroke restarts the refinement and redraws the shadows.
+GPU bound everywhere. The terrain G-buffer is the largest pass (about 2 ms of shading, 0.5 ms of geometry at 5 km). A lake in view adds 0.45 ms of reflection. Shadows cost 0.8 to 1.3 ms while the camera moves and 0.08 ms when it is still. A stroke restarts the refinement and redraws the shadows. The beams of sunlight add 0.25 to 0.45 ms at 16 km (`lighting` interval), at a quarter of the scene's size with 32 samples.
 
 ## Done, so do not redo
 
