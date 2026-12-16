@@ -34,27 +34,25 @@ float2 screenOf(float4 clip, float2 size) {
 }
 
 // What the water mirrors when its ray finds nothing on screen: the sky by the
-// model of the sky pass, with the clouds and the Sun taken from the picture where
-// that direction is on screen. Where it is not, the Sun is a soft lobe that the
-// ripples spread into a glitter.
+// model of the sky pass, with the clouds taken from the picture where that
+// direction is on screen. The Sun itself is left out: its glitter is added on
+// its own.
 float3 skyReflection(float3 eye, float3 direction, float2 size) {
     float3 atmosphereEye = float3(eye.x, max(eye.y, 0), eye.z) * 0.001;
     AtmosphereSample atmosphere = sampleAtmosphere(atmosphereEye, direction, 1e8, 8);
     float3 color = atmosphere.radiance;
     float4 clip = mul(viewProjection, float4(direction, 0));
-    float onScreen = 0;
+    // The disk is kept out of what is taken from the picture.
+    float clear = smoothstep(2.0 * lookSky.x, 4.0 * lookSky.x, length(direction - sun.xyz));
     if (clip.w > 0.05) {
         float2 ndc = clip.xy / clip.w;
         float2 uv = ndc * float2(0.5, -0.5) + 0.5;
         float edge = 1 - smoothstep(0.85, 1.0, max(abs(ndc.x), abs(ndc.y)));
         if (edge > 0 && normalRoughMaterial.Load(int3(clamp(uv * size, 0, size - 1), 0)).w == 0) {
-            color = lerp(color, sceneAt(uv, size), edge);
-            onScreen = edge;
+            color = lerp(color, sceneAt(uv, size), edge * clear);
         }
     }
-    float separation = length(direction - sun.xyz) / 0.03;
-    float glint = exp(-separation * separation) * smoothstep(0.0, 0.11, sun.y) * (1 - onScreen);
-    return color + atmosphere.transmittance * (4.0 * sun.w * glint);
+    return color;
 }
 
 struct Trace {
@@ -228,6 +226,13 @@ float4 water_ps(float4 position : SV_Position) : SV_Target {
     }
     float weight = saturate(fresnel * waterReflection.z);
     float3 color = lerp(through, reflection, weight);
+    float meters = distance(world, camera.xyz);
+    // Where the ray meets the land, the Sun is hidden behind it.
+    float3 glitter = sunGlitter(n, view, waterRoughness(meters)) * (trace.hit ? 1 - trace.fade : 1);
+    [branch] if (any(glitter > 0.001)) {
+        float sunlit = visibility(world, float3(0, 1, 0)) * cloudVisibility(world);
+        color += glitter * (sunlit * waterReflection.z * 0.7 * (1 - 0.8 * aerosolHaze(camera.xyz, world)));
+    }
     // The water thins to nothing where it meets the shore.
     color = lerp(sceneColor.Load(pixel).rgb, color, smoothstep(0.0, 0.15, depth));
 
@@ -241,5 +246,8 @@ float4 water_ps(float4 position : SV_Position) : SV_Target {
         float3 foamColor = aerialColor(camera.xyz, world, 0.55 * daylightFill() * (0.48 + 0.52 * sunlit), horizon);
         color = lerp(color, foamColor, foam);
     }
-    return float4(color, 1);
+    // Toward the horizon the water fades into the colour that the sky above it
+    // fades into, so that no line parts them.
+    float band = exp(-abs(view.y) / 0.022) * saturate(lookSky.z);
+    return float4(lerp(color, horizon, band), 1);
 }

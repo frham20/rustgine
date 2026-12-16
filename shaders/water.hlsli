@@ -30,3 +30,25 @@ float3 throughWater(float3 bed, float depth, float3 view, float lighting, float 
     float3 tint = lerp(waterTint.rgb, RIVER_TINT, riverShare(kind));
     return bed * transmittance + tint * lighting * scatter;
 }
+
+// The Sun on the waves: a lobe around the mirrored direction whose width is the
+// spread of their slopes, `rough`. Seen at a grazing angle it draws the long
+// column of glitter that leads to the Sun. `view` points from the eye.
+float3 sunGlitter(float3 n, float3 view, float rough) {
+    if (sun.y <= 0) return 0;
+    float3 halfway = normalize(sun.xyz - view);
+    float nh = max(dot(n, halfway), 0.05);
+    float nv = max(dot(n, -view), 0.04);
+    float a2 = rough * rough;
+    float spread = exp((nh * nh - 1) / (a2 * nh * nh)) / (3.14159265 * a2 * nh * nh * nh * nh);
+    float mirrored = 0.02 + 0.98 * pow(1 - saturate(dot(-view, halfway)), 5);
+    float3 light = sunTransmittance(EARTH_RADIUS, EARTH_RADIUS * sun.y, 1.0)
+        * sun.w * smoothstep(0.0, 0.11, sun.y);
+    return light * min(mirrored * spread / (4 * nv), 40.0);
+}
+
+// The farther the water, the more waves share a pixel, and the wider they
+// spread the Sun.
+float waterRoughness(float meters) {
+    return lerp(0.07, 0.20, smoothstep(50.0, 5000.0, meters));
+}
