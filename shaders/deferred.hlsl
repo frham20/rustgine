@@ -121,12 +121,15 @@ float4 deferred_ps(float4 position : SV_Position) : SV_Target {
             return float4(cloud.rgb + cloud.a * ground + shafts, 1);
         }
 
-        // The Sun spans about 0.53 degrees. Filter its edge over roughly one pixel.
-        const float sunRadius = 2.0 * sin(radians(0.265) * 0.5);
+        // Filter the edge of the Sun's disk over roughly one pixel. The real
+        // disk spans 0.53 degrees, and the setting may show it larger.
+        float sunRadius = 2.0 * sin(lookSky.x * 0.5);
         float edge = 0.5 / (terrainParams.z * rayLength);
         float separation = length(direction - sun.xyz);
         float disk = 1.0 - smoothstep(sunRadius - edge, sunRadius + edge, separation);
-        float3 sunlight = sky.transmittance * (4.0 * sun.w * disk);
+        // The centre is brighter than the rim.
+        float limb = 0.75 + 0.25 * sqrt(saturate(1 - separation * separation / (sunRadius * sunRadius)));
+        float3 sunlight = sky.transmittance * (SUN_DISK_RADIANCE * sun.w * disk * limb);
         return float4(cloud.rgb + cloud.a * (sky.radiance + sunlight) + shafts, 1);
     }
 

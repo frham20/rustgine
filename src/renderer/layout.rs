@@ -10,7 +10,10 @@ pub(super) const GBUFFER_RTV: usize = COLOR_RTV + 1;
 pub(super) const CLOUD_RTV: usize = GBUFFER_RTV + GBUFFER_FORMATS.len();
 pub(super) const CLOUD_SHADOW_RTV: usize = CLOUD_RTV + 1;
 pub(super) const WATER_RTV: usize = CLOUD_SHADOW_RTV + 1;
-pub(super) const VIEW_RTV: usize = WATER_RTV + 1;
+pub(super) const BLOOM_RTV: usize = WATER_RTV + 1;
+/// The most levels of the bloom, the first one half the size of the scene.
+pub(super) const BLOOM_LEVELS: usize = 6;
+pub(super) const VIEW_RTV: usize = BLOOM_RTV + BLOOM_LEVELS;
 pub(super) const CLOUD_SHADOW_SIZE: u32 = 256;
 pub(super) const DEPTH_DSV: usize = 0;
 pub(super) const SHADOW_DSV: usize = 1;
@@ -30,6 +33,8 @@ pub(super) const LANDFORMS_SRV: usize = DETAIL_SLOPES_SRV + 1;
 pub(super) const COLOR_COPY_SRV: usize = LANDFORMS_SRV + 1;
 /// The surface of the water on screen: its normal, its distance and its kind.
 pub(super) const WATER_SRV: usize = COLOR_COPY_SRV + 1;
-pub(super) const IMGUI_SRV: usize = WATER_SRV + 1;
+/// One view of each level of the bloom.
+pub(super) const BLOOM_SRV: usize = WATER_SRV + 1;
+pub(super) const IMGUI_SRV: usize = BLOOM_SRV + BLOOM_LEVELS;
 
 pub(super) const SAMPLE_STATE: D3D12_RESOURCE_STATES = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;

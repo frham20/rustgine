@@ -294,13 +294,30 @@ pub unsafe fn transition(
     before: D3D12_RESOURCE_STATES,
     after: D3D12_RESOURCE_STATES,
 ) {
+    transition_level(
+        list,
+        res,
+        D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES,
+        before,
+        after,
+    );
+}
+
+/// The same as `transition`, for one level of a texture with several.
+pub unsafe fn transition_level(
+    list: &ID3D12GraphicsCommandList,
+    res: &ID3D12Resource,
+    level: u32,
+    before: D3D12_RESOURCE_STATES,
+    after: D3D12_RESOURCE_STATES,
+) {
     let mut barrier = D3D12_RESOURCE_BARRIER {
         Type: D3D12_RESOURCE_BARRIER_TYPE_TRANSITION,
         Flags: D3D12_RESOURCE_BARRIER_FLAG_NONE,
         Anonymous: D3D12_RESOURCE_BARRIER_0 {
             Transition: ManuallyDrop::new(D3D12_RESOURCE_TRANSITION_BARRIER {
                 pResource: ManuallyDrop::new(Some(res.clone())),
-                Subresource: D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES,
+                Subresource: level,
                 StateBefore: before,
                 StateAfter: after,
             }),

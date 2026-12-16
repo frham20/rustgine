@@ -3,6 +3,8 @@ static const float EARTH_RADIUS = 6360.0;
 static const float ATMOSPHERE_HEIGHT = 60.0;
 static const float RAYLEIGH_HEIGHT = 8.0;
 static const float3 RAYLEIGH = float3(0.005802, 0.013558, 0.033100);
+// The radiance of the Sun's disk, per unit of the light that reaches the ground.
+static const float SUN_DISK_RADIANCE = 40.0;
 
 struct AtmosphereSample {
     float3 radiance;

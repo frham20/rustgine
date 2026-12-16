@@ -42,6 +42,8 @@ fn main() {
         ("wireframe_ps", "ps_6_0"),
         ("output_vs", "vs_6_0"),
         ("output_ps", "ps_6_0"),
+        ("bloom_down_ps", "ps_6_0"),
+        ("bloom_up_ps", "ps_6_0"),
         ("grass_vs", "vs_6_0"),
         ("grass_ps", "ps_6_0"),
         ("grass_ms", "ms_6_5"),
@@ -91,6 +93,8 @@ fn main() {
             || entry.starts_with("lake_")
         {
             "shaders/scenery.hlsl"
+        } else if entry.starts_with("bloom_") {
+            "shaders/bloom.hlsl"
         } else if entry.starts_with("imgui_") {
             "shaders/imgui.hlsl"
         } else if entry.starts_with("grass_") && profile == "cs_6_0" {

@@ -1,6 +1,42 @@
 #include "lighting.hlsli"
 
 Texture2D<float4> sceneColor : register(t0);
+Texture2D<float4> bloomSum : register(t18);
+SamplerState clampSampler : register(s3);
+cbuffer OutputPass : register(b1) { uint bloomLevels; }
+
+// The share of the light that a lens at full bloom spreads.
+static const float BLOOM_SHARE = 0.12;
+
+// The thin star that the blades of an aperture draw around the Sun, only as
+// far as its disk shows in the picture.
+float3 sunRays(float2 pixel, float2 size) {
+    if (lookLens.y <= 0 || sun.y <= 0) return 0;
+    float4 clip = mul(viewProjection, float4(sun.xyz, 0));
+    if (clip.w <= 0.05) return 0;
+    float2 centre = (clip.xy / clip.w * float2(0.5, -0.5) + 0.5) * size;
+    float disk = lookSky.x * terrainParams.z;
+    float shows = 0;
+    static const float2 taps[5] = {
+        float2(0, 0), float2(0.6, 0), float2(-0.6, 0), float2(0, 0.6), float2(0, -0.6)
+    };
+    [unroll] for (uint i = 0; i < 5; ++i) {
+        float2 at = centre + taps[i] * disk;
+        if (all(at >= 0) && all(at < size)) {
+            float3 seen = sceneColor.Load(int3(at, 0)).rgb;
+            shows += 0.2 * saturate((dot(seen, float3(0.21, 0.72, 0.07)) - 6) / 40);
+        }
+    }
+    if (shows <= 0) return 0;
+    float2 offset = pixel - centre;
+    float reach = length(offset) / size.y;
+    float angle = atan2(offset.y, offset.x);
+    float rays = pow(abs(cos(3 * angle - 0.8)), 260) * exp(-reach / 0.032)
+               + 0.35 * pow(abs(cos(6 * angle + 0.5)), 80) * exp(-reach / 0.014);
+    // Nothing is added inside the disk, which is white already.
+    rays *= smoothstep(0.6 * disk, 1.6 * disk, length(offset));
+    return float3(1.0, 0.9, 0.72) * (rays * shows * 1.6 * lookLens.y);
+}
 
 float4 wireframe_ps() : SV_Target {
     return float4(0.017, 0.125, 0.185, 0.76);
@@ -58,7 +94,14 @@ float4 output_ps(float4 position : SV_Position) : SV_Target {
     [branch] if (all(hudPixel >= 0) && all(hudPixel < scale * float2(55, 13))) {
         return fpsColor(uint2(hudPixel / scale));
     }
-    float3 x = max(0, sceneColor.Load(int3(int2(position.xy), 0)).rgb * outputParams.x);
+    float2 size = float2(terrainParams.w, terrainParams.y);
+    float3 seen = sceneColor.Load(int3(int2(position.xy), 0)).rgb;
+    [branch] if (bloomLevels > 0) {
+        float3 spread = bloomSum.SampleLevel(clampSampler, position.xy / size, 0).rgb / bloomLevels;
+        seen = lerp(seen, spread, BLOOM_SHARE * lookLens.x);
+    }
+    seen += sunRays(position.xy, size);
+    float3 x = max(0, seen * outputParams.x);
     if (outputParams.y > 0.5) {
         float3 nits = x * outputParams.z;
         float peak = outputParams.w, knee = peak * 0.55;

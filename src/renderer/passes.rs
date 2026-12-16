@@ -2,10 +2,10 @@
 
 use super::{
     layout::{
-        CLOUD_NOISE_SRV, CLOUD_RTV, CLOUD_SHADOW_RTV, CLOUD_SHADOW_SIZE, CLOUD_SHADOW_SRV,
-        CLOUD_SRV, COLOR_COPY_SRV, COLOR_RTV, COLOR_SRV, DEPTH_DSV, DETAIL_SLOPES_SRV, GBUFFER_RTV,
-        GBUFFER_SRV, LANDFORMS_SRV, SAMPLE_STATE, SHADOW_DSV, SHADOW_SRV, TERRAIN_TEXTURES_SRV,
-        WATER_RTV, WATER_SRV,
+        BLOOM_RTV, BLOOM_SRV, CLOUD_NOISE_SRV, CLOUD_RTV, CLOUD_SHADOW_RTV, CLOUD_SHADOW_SIZE,
+        CLOUD_SHADOW_SRV, CLOUD_SRV, COLOR_COPY_SRV, COLOR_RTV, COLOR_SRV, DEPTH_DSV,
+        DETAIL_SLOPES_SRV, GBUFFER_RTV, GBUFFER_SRV, LANDFORMS_SRV, SAMPLE_STATE, SHADOW_DSV,
+        SHADOW_SRV, TERRAIN_TEXTURES_SRV, WATER_RTV, WATER_SRV,
     },
     scenery,
     targets::Targets,
@@ -16,8 +16,8 @@ use crate::{
     capture::{GpuMark, SceneTimer},
     gpu::*,
     pipeline::{
-        SurfacePass, CASCADE_ROOT, CLOUD_SHADOW_ROOT, LANDFORMS_ROOT, TERRAIN_TEXTURES_ROOT,
-        WATER_SURFACE_ROOT,
+        SurfacePass, CASCADE_ROOT, CLOUD_SHADOW_ROOT, LANDFORMS_ROOT, PASS_CONSTANT_ROOT,
+        TERRAIN_TEXTURES_ROOT, WATER_SURFACE_ROOT,
     },
     scene::{Animation, Frame, SHADOW_CASCADES},
     terrain::vista::VistaKind,
@@ -296,6 +296,48 @@ impl Renderer {
         }
     }
 
+    /// Spreads the bright parts of the scene down a chain of half sizes and
+    /// back up, leaving their sum in the first level.
+    unsafe fn bloom_pass(&self, targets: &Targets) {
+        let list = &self.list;
+        let levels = targets.bloom_sizes.len();
+        let draw = |level: usize, source: usize, pipeline| {
+            let [width, height] = targets.bloom_sizes[level];
+            transition_level(
+                list,
+                &targets.bloom,
+                level as u32,
+                SAMPLE_STATE,
+                D3D12_RESOURCE_STATE_RENDER_TARGET,
+            );
+            list.OMSetRenderTargets(1, Some(&self.rtv.cpu(BLOOM_RTV + level)), false, None);
+            self.viewport(width, height);
+            list.SetGraphicsRootDescriptorTable(2, self.srv.gpu(source));
+            list.SetGraphicsRoot32BitConstant(PASS_CONSTANT_ROOT, width | height << 16, 0);
+            list.SetPipelineState(pipeline);
+            list.DrawInstanced(3, 1, 0, 0);
+            transition_level(
+                list,
+                &targets.bloom,
+                level as u32,
+                D3D12_RESOURCE_STATE_RENDER_TARGET,
+                SAMPLE_STATE,
+            );
+        };
+        list.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        for level in 0..levels {
+            let source = match level {
+                0 => COLOR_SRV,
+                _ => BLOOM_SRV + level - 1,
+            };
+            draw(level, source, &self.pipes.bloom_down);
+        }
+        for level in (0..levels - 1).rev() {
+            draw(level, BLOOM_SRV + level + 1, &self.pipes.bloom_up);
+        }
+        self.viewport(targets.size[0], targets.size[1]);
+    }
+
     /// Records the scene into the scene targets, for `record_output` to tone
     /// map, on the open command list of frame slot `i`. Returns whether the
     /// terrain mesh is still changing.
@@ -409,6 +451,13 @@ impl Renderer {
             timer.mark(list, GpuMark::ShadowsReady);
         }
         self.scene_pass(targets, i, mode, timer);
+        let bloom = self.look.bloom > 0.0 && mode != RenderMode::WireframeOnly;
+        if bloom {
+            self.bloom_pass(targets);
+        }
+        // The output adds the levels that it is told of.
+        let levels = if bloom { targets.bloom_sizes.len() } else { 0 };
+        list.SetGraphicsRoot32BitConstant(PASS_CONSTANT_ROOT, levels as u32, 0);
         Ok(terrain_changed)
     }
 
@@ -423,6 +472,7 @@ impl Renderer {
             &self.pipes.sdr
         });
         list.SetGraphicsRootDescriptorTable(2, self.srv.gpu(COLOR_SRV));
+        list.SetGraphicsRootDescriptorTable(WATER_SURFACE_ROOT, self.srv.gpu(BLOOM_SRV));
         list.DrawInstanced(3, 1, 0, 0);
     }
 }

@@ -2,9 +2,9 @@
 
 use super::{
     layout::{
-        BUFFER_COUNT, CLOUD_RTV, CLOUD_SRV, COLOR_COPY_SRV, COLOR_RTV, COLOR_SRV, DEPTH_DSV,
-        DEPTH_SRV, GBUFFER_RTV, GBUFFER_SRV, SAMPLE_STATE, SHADOW_DSV, SHADOW_SRV, WATER_RTV,
-        WATER_SRV,
+        BLOOM_LEVELS, BLOOM_RTV, BLOOM_SRV, BUFFER_COUNT, CLOUD_RTV, CLOUD_SRV, COLOR_COPY_SRV,
+        COLOR_RTV, COLOR_SRV, DEPTH_DSV, DEPTH_SRV, GBUFFER_RTV, GBUFFER_SRV, SAMPLE_STATE,
+        SHADOW_DSV, SHADOW_SRV, WATER_RTV, WATER_SRV,
     },
     WIREFRAME_BACKGROUND,
 };
@@ -27,6 +27,58 @@ pub(super) struct Targets {
     pub(super) water: ID3D12Resource,
     pub(super) gbuffer: Vec<ID3D12Resource>,
     pub(super) depth: ID3D12Resource,
+    pub(super) bloom: ID3D12Resource,
+    /// The size of each level of the bloom.
+    pub(super) bloom_sizes: Vec<[u32; 2]>,
+}
+
+/// A chain of ever smaller copies of the scene, for the bloom.
+unsafe fn create_bloom_target(
+    device: &ID3D12Device,
+    rtv: &Descriptors,
+    srv: &Descriptors,
+    [width, height]: [u32; 2],
+) -> Result<(ID3D12Resource, Vec<[u32; 2]>)> {
+    let first = [(width / 2).max(1), (height / 2).max(1)];
+    let levels = (first[0].min(first[1]).ilog2() as usize + 1).min(BLOOM_LEVELS);
+    let sizes: Vec<[u32; 2]> = (0..levels)
+        .map(|level| first.map(|side| (side >> level).max(1)))
+        .collect();
+    let mut desc = texture(
+        first[0],
+        first[1],
+        SCENE_FORMAT,
+        D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET,
+    );
+    desc.MipLevels = levels as u16;
+    let bloom = resource(device, D3D12_HEAP_TYPE_DEFAULT, &desc, SAMPLE_STATE, None)?;
+    for level in 0..levels {
+        let target = D3D12_RENDER_TARGET_VIEW_DESC {
+            Format: SCENE_FORMAT,
+            ViewDimension: D3D12_RTV_DIMENSION_TEXTURE2D,
+            Anonymous: D3D12_RENDER_TARGET_VIEW_DESC_0 {
+                Texture2D: D3D12_TEX2D_RTV {
+                    MipSlice: level as u32,
+                    PlaneSlice: 0,
+                },
+            },
+        };
+        device.CreateRenderTargetView(&bloom, Some(&target), rtv.cpu(BLOOM_RTV + level));
+        let view = D3D12_SHADER_RESOURCE_VIEW_DESC {
+            Format: SCENE_FORMAT,
+            ViewDimension: D3D12_SRV_DIMENSION_TEXTURE2D,
+            Shader4ComponentMapping: D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING,
+            Anonymous: D3D12_SHADER_RESOURCE_VIEW_DESC_0 {
+                Texture2D: D3D12_TEX2D_SRV {
+                    MostDetailedMip: level as u32,
+                    MipLevels: 1,
+                    ..Default::default()
+                },
+            },
+        };
+        device.CreateShaderResourceView(&bloom, Some(&view), srv.cpu(BLOOM_SRV + level));
+    }
+    Ok((bloom, sizes))
 }
 
 pub(super) unsafe fn create_cloud_target(
@@ -149,6 +201,7 @@ impl Targets {
             Some(&depth_clear(CAMERA_DEPTH_CLEAR)),
         )?;
         create_depth_views(device, &depth, dsv.cpu(DEPTH_DSV), srv.cpu(DEPTH_SRV));
+        let (bloom, bloom_sizes) = create_bloom_target(device, rtv, srv, [width, height])?;
         Ok(Self {
             size: [width, height],
             clouds,
@@ -158,6 +211,8 @@ impl Targets {
             water,
             gbuffer,
             depth,
+            bloom,
+            bloom_sizes,
         })
     }
 }

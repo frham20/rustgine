@@ -31,6 +31,9 @@ pub const CLOUD_SHADOW_ROOT: u32 = 12;
 pub const LANDFORMS_ROOT: u32 = 13;
 pub const DETAIL_SLOPES_ROOT: u32 = 14;
 pub const WATER_SURFACE_ROOT: u32 = 15;
+/// The root constant of the passes that have no cascade to name: the size of a
+/// bloom level, or the number of levels that the output adds.
+pub const PASS_CONSTANT_ROOT: u32 = 1;
 
 pub const INDEXED_INSTANCE_STRIDE: u32 =
     (size_of::<u32>() + size_of::<D3D12_DRAW_INDEXED_ARGUMENTS>()) as u32;
@@ -317,6 +320,10 @@ pub struct Pipelines {
     pub clouds: ID3D12PipelineState,
     /// Adds the reflection to the water pixels of the lit scene.
     pub water_pass: ID3D12PipelineState,
+    /// Halves the picture into the next level of the bloom.
+    pub bloom_down: ID3D12PipelineState,
+    /// Adds a blurred level of the bloom onto the larger one above it.
+    pub bloom_up: ID3D12PipelineState,
 }
 
 pub struct ScenePipelines {
@@ -665,6 +672,17 @@ impl Pipelines {
             shader!("clouds_ps"),
             false,
         )?;
+        let bloom_down = graphics(
+            states(false, false, SCENE_FORMAT, RasterFaces::TwoSided),
+            shader!("output_vs"),
+            shader!("bloom_down_ps"),
+            false,
+        )?;
+        let mut added = states(false, false, SCENE_FORMAT, RasterFaces::TwoSided);
+        added.BlendState.RenderTarget[0].BlendEnable = true.into();
+        added.BlendState.RenderTarget[0].DestBlend = D3D12_BLEND_ONE;
+        added.BlendState.RenderTarget[0].DestBlendAlpha = D3D12_BLEND_ONE;
+        let bloom_up = graphics(added, shader!("output_vs"), shader!("bloom_up_ps"), false)?;
         // The water pass writes the whole colour of the water pixels it covers.
         let water_pass = graphics(
             states(false, false, SCENE_FORMAT, RasterFaces::TwoSided),
@@ -680,6 +698,8 @@ impl Pipelines {
                 lighting,
                 clouds,
                 water_pass,
+                bloom_down,
+                bloom_up,
             },
             scene_pipelines,
         ))
