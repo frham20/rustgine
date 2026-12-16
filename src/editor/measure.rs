@@ -283,6 +283,26 @@ impl Measure {
         if let Some(t) = env_f32("RG_TIME") {
             shell.animation.set_day_minutes(t as f64);
         }
+        if let Ok(l) = std::env::var("RG_LOOK") {
+            let v: Vec<f32> = l.split(',').filter_map(|x| x.trim().parse().ok()).collect();
+            let look = renderer.look();
+            for (value, set) in [
+                &mut look.sun_size,
+                &mut look.sun_glow,
+                &mut look.haze,
+                &mut look.sky_depth,
+                &mut look.cloud_cover,
+                &mut look.bloom,
+                &mut look.starburst,
+                &mut look.vignette,
+                &mut look.grain,
+            ]
+            .into_iter()
+            .zip(v)
+            {
+                *value = set;
+            }
+        }
         if let Ok(w) = std::env::var("RG_WATER") {
             let v: Vec<f32> = w.split(',').filter_map(|x| x.trim().parse().ok()).collect();
             let water = renderer.water();
