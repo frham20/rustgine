@@ -77,6 +77,7 @@ The map of the source is in [Source layout](docs/ARCHITECTURE.md#source-layout).
 
 - One branch per task, from an up-to-date `origin/main`. Push that branch; no pull request unless asked.
 - When the owner asks to put it in `main`: fast-forward only (rebase locally first if `main` moved), never force. If asked to recompile, build the release executable from `origin/main` and check that it starts.
+- Once the work is in `main`, you may delete the branch you worked on, on GitHub and locally, after checking that `main` holds all of its commits. Never delete `main` or a branch that you did not work on.
 - A report says what changed, what was checked, what was skipped on purpose, the limits, and the GPU cost when it matters.
 
 ## Known limits and open work
