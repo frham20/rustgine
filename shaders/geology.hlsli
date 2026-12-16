@@ -57,53 +57,65 @@ GeologySurface geologySurface(float3 p, float3 n, float3 groundColor, float grou
     float4 land = landformsAt(p.xz, dx.xz, dy.xz);
     float2 deposit = depositsAt(p, n, land.rg, max(length(dx.xz),length(dy.xz)));
 
+    // Only what a pixel shows is worked out: the rock for a cliff, the gravel for
+    // a scree or a shingle, the snow for a snow field. A weight of exactly 0 takes
+    // nothing from a term, so skipping it leaves the colour as it was.
     // Tilted bedding is visible at valley scale. A second, oblique family of
     // joints breaks it into blocks. Remove subpixel bands before differencing.
     float4 strike = 0.83*x - 0.56*z;
     float4 bed = 0.44*x + y - 0.26*z + 85 * (massField - float4(0,0,0,0.5));
-    float4 foldField = geologyNoise(strike * 0.014, bed * 0.014, dx, dy);
+    float4 foldField = 0;
+    [branch] if (cliff > 0 || deposit.y > 0) foldField = geologyNoise(strike * 0.014, bed * 0.014, dx, dy);
     float fold = foldField.w;
-    float4 beds = geologyNoise(strike * 0.012 + 1.3*foldField, bed * 0.051 + 2.6*foldField, dx, dy);
-    float4 joint = geologyNoise((strike + 0.34*y)*0.035 + foldField*1.9, (bed - 0.15*strike)*0.009 + massField*1.9, dx, dy);
-    float edge = saturate((abs(joint.w - 0.48) - 0.018) / 0.112);
-    float jointWidth = abs(dot(joint.xyz,dx)) + abs(dot(joint.xyz,dy));
-    float broken = (1 - smoothstep(0.045, 0.19, jointWidth))
-                 * (1 - smoothstep(5, 26, footprint)) * smoothstep(0.18, 0.70, fold);
-    float joints = (1 - edge*edge*(3-2*edge)) * broken;
-    float3 limestone = triplanarRock(12, 8, p, dx, dy, w);
-    float3 shale = triplanarRock(13, 15, p, dx, dy, w);
-    // Metre-scale grain disappears naturally in the mips. Broader fractured
-    // slabs retain relief on the same faces when seen from across the lake.
-    float3 macro = p + float3(24 * fold, 17 * mass, 0);
-    float3 macroDx = dx + float3(24 * dot(foldField.xyz,dx), 17 * dot(massField.xyz,dx), 0);
-    float3 macroDy = dy + float3(24 * dot(foldField.xyz,dy), 17 * dot(massField.xyz,dy), 0);
-    float3 blocks = triplanarRock(13, 185, macro, macroDx, macroDy, w);
-    float relief = dot(blocks, float3(0.22, 0.70, 0.08));
-    float lithology = smoothstep(0.22, 0.82, 0.48 * beds.w + 0.32 * mass + 0.20 * fold);
-    float3 stone = lerp(shale * float3(0.93,0.95,0.98), limestone * 1.22, lithology);
-    stone *= (0.69 + 2.5 * relief + 0.26 * fold) * (1 - 0.29 * joints);
+    float3 stone = 0, rockGradient = 0;
+    [branch] if (cliff > 0) {
+        float4 beds = geologyNoise(strike * 0.012 + 1.3*foldField, bed * 0.051 + 2.6*foldField, dx, dy);
+        float4 joint = geologyNoise((strike + 0.34*y)*0.035 + foldField*1.9, (bed - 0.15*strike)*0.009 + massField*1.9, dx, dy);
+        float edge = saturate((abs(joint.w - 0.48) - 0.018) / 0.112);
+        float jointWidth = abs(dot(joint.xyz,dx)) + abs(dot(joint.xyz,dy));
+        float broken = (1 - smoothstep(0.045, 0.19, jointWidth))
+                     * (1 - smoothstep(5, 26, footprint)) * smoothstep(0.18, 0.70, fold);
+        float joints = (1 - edge*edge*(3-2*edge)) * broken;
+        float3 limestone = triplanarRock(12, 8, p, dx, dy, w);
+        float3 shale = triplanarRock(13, 15, p, dx, dy, w);
+        // Metre-scale grain disappears naturally in the mips. Broader fractured
+        // slabs retain relief on the same faces when seen from across the lake.
+        float3 macro = p + float3(24 * fold, 17 * mass, 0);
+        float3 macroDx = dx + float3(24 * dot(foldField.xyz,dx), 17 * dot(massField.xyz,dx), 0);
+        float3 macroDy = dy + float3(24 * dot(foldField.xyz,dy), 17 * dot(massField.xyz,dy), 0);
+        float3 blocks = triplanarRock(13, 185, macro, macroDx, macroDy, w);
+        float relief = dot(blocks, float3(0.22, 0.70, 0.08));
+        float lithology = smoothstep(0.22, 0.82, 0.48 * beds.w + 0.32 * mass + 0.20 * fold);
+        stone = lerp(shale * float3(0.93,0.95,0.98), limestone * 1.22, lithology);
+        stone *= (0.69 + 2.5 * relief + 0.26 * fold) * (1 - 0.29 * joints);
 
-    float3 gravel = terrainTiles.SampleGrad(terrainSampler, float3(p.xz / 3.2, 15), dx.xz / 3.2, dy.xz / 3.2).rgb;
-    float fan = geologyNoise(strike * 0.022, bed * 0.006, dx, dy).w;
-    gravel *= lerp(float3(0.75,0.77,0.80), float3(1.18,1.11,0.98), fan);
+        rockGradient = 1.9 * beds.xyz + 5.0 * foldField.xyz
+            + 2.7 * broken * sign(joint.w - 0.48) * (6*edge*(1-edge) / 0.112) * joint.xyz;
+        rockGradient += triplanarSlope(1, 185, macro, macroDx, macroDy, w);
+        rockGradient += 0.75 * lerp(triplanarSlope(1,15,p,dx,dy,w), triplanarSlope(0,8,p,dx,dy,w), lithology);
+    }
+
+    // Shingle along rivers and lakes, broken up at its edges and dark when wet.
+    float patches = filteredMottling(p.xz * 0.09, footprint * 0.09);
+    float shingle = smoothstep(0.04, 0.50, land.a * (0.45 + 1.1 * patches))
+                  * (1 - smoothstep(0.55, 0.85, slope)) * (1 - deposit.y);
+    float3 gravel = 0;
+    [branch] if (deposit.x > 0 || shingle > 0) {
+        gravel = terrainTiles.SampleGrad(terrainSampler, float3(p.xz / 3.2, 15), dx.xz / 3.2, dy.xz / 3.2).rgb;
+        float fan = geologyNoise(strike * 0.022, bed * 0.006, dx, dy).w;
+        gravel *= lerp(float3(0.75,0.77,0.80), float3(1.18,1.11,0.98), fan);
+    }
     float3 snow = lerp(float3(0.69,0.76,0.82), float3(0.90,0.92,0.92), 0.65 * fold + 0.35 * mass);
     GeologySurface s;
     s.color = lerp(lerp(lerp(groundColor, stone, cliff), gravel, deposit.x), snow, deposit.y);
     s.roughness = lerp(lerp(lerp(groundRoughness, 0.78, cliff), 0.94, deposit.x), 0.72, deposit.y);
 
-    float3 rockGradient = 1.9 * beds.xyz + 5.0 * foldField.xyz
-        + 2.7 * broken * sign(joint.w - 0.48) * (6*edge*(1-edge) / 0.112) * joint.xyz;
-    rockGradient += triplanarSlope(1, 185, macro, macroDx, macroDy, w);
-    rockGradient += 0.75 * lerp(triplanarSlope(1,15,p,dx,dy,w), triplanarSlope(0,8,p,dx,dy,w), lithology);
-    float2 grit = rockSlopes.SampleGrad(terrainSampler, float3(p.xz / 3.2,2), dx.xz / 3.2, dy.xz / 3.2);
+    float2 grit = 0;
+    [branch] if (deposit.x > 0) grit = rockSlopes.SampleGrad(terrainSampler, float3(p.xz / 3.2,2), dx.xz / 3.2, dy.xz / 3.2);
     float3 gradient = lerp(cliff * rockGradient, float3(grit.x,0,grit.y), deposit.x) * (1 - deposit.y);
     gradient -= n * dot(n,gradient);
     gradient /= max(1.0, length(gradient) / 1.35);
     s.normal = normalize(n - gradient);
-    // Shingle along rivers and lakes, broken up at its edges and dark when wet.
-    float patches = filteredMottling(p.xz * 0.09, footprint * 0.09);
-    float shingle = smoothstep(0.04, 0.50, land.a * (0.45 + 1.1 * patches))
-                  * (1 - smoothstep(0.55, 0.85, slope)) * (1 - deposit.y);
     s.color = lerp(s.color, gravel * (1.0 - 0.4 * smoothstep(0.55, 1.0, land.a)), shingle);
     s.roughness = lerp(s.roughness, 0.85, shingle);
     // Replace the mottled gaps between subpixel crowns with mean stand cover.
