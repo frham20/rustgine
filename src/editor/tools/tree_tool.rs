@@ -196,7 +196,7 @@ pub fn finish_stroke(state: &mut EditorState) {
     }
 }
 
-fn plant_at(state: &mut EditorState, center: Vec2) {
+pub(in crate::editor) fn plant_at(state: &mut EditorState, center: Vec2) {
     let settings = state.trees.settings;
     let area = Area::around(center, settings.radius_m);
     state.history.touch_trees(&state.map, area);

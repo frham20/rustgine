@@ -5,8 +5,11 @@
 
 use super::{
     map_file as file,
-    tools::brush::{self, BrushTool},
-    ui::Shell,
+    tools::{
+        brush::{self, BrushTool},
+        tree_tool,
+    },
+    ui::{play, Shell},
     EditorState,
 };
 use crate::{
@@ -30,6 +33,10 @@ enum Kind {
     StrokeSmall,
     StrokeLarge,
     Settle,
+    /// Sows trees under a tool that goes around the map.
+    Plant,
+    /// Stands on the ground in Play mode.
+    Play,
 }
 
 struct Sample {
@@ -123,6 +130,12 @@ impl Measure {
         let mut kinds = vec![Kind::StillHigh, Kind::StillLow, Kind::Fly];
         if which == "none" {
             kinds.clear();
+        }
+        if which == "plant" {
+            kinds = vec![Kind::Plant, Kind::Settle];
+        }
+        if which == "play" {
+            kinds = vec![Kind::Play];
         }
         if which == "all" || which == "stroke" {
             kinds.extend([Kind::StrokeSmall, Kind::StrokeLarge, Kind::Settle]);
@@ -291,10 +304,14 @@ impl Measure {
         self.samples.clear();
         match kind {
             Kind::Settle => {}
-            Kind::StillHigh | Kind::StrokeSmall | Kind::StrokeLarge => {
+            Kind::StillHigh | Kind::StrokeSmall | Kind::StrokeLarge | Kind::Plant => {
                 shell.frame_map(state);
             }
             Kind::StillLow => low_pose(shell, state),
+            Kind::Play => {
+                low_pose(shell, state);
+                play::start(state, shell);
+            }
             Kind::Fly => {}
         }
         if kind == Kind::StillHigh || kind == Kind::StillLow {
@@ -338,6 +355,14 @@ impl Measure {
             Kind::Fly if !self.waiting => {
                 let step = shell.camera.forward() * (300.0 * DT);
                 shell.camera.eye += step;
+            }
+            Kind::Plant if !self.waiting => {
+                let t = Instant::now();
+                let angle = self.samples.len() as f32 * 0.07;
+                let center = self.center + 250.0 * Vec2::from_angle(angle);
+                tree_tool::plant_at(state, center);
+                println!("PLANT_APPLY ms={:.2}", t.elapsed().as_secs_f64() * 1000.0);
+                self.last_edit = Some(Instant::now());
             }
             Kind::StrokeSmall | Kind::StrokeLarge if !self.waiting => {
                 let t = Instant::now();
