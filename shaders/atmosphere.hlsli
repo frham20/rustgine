@@ -13,6 +13,10 @@ static const float AEROSOL_SCATTER = 0.018; // Per kilometre at sea level.
 // The farthest a level ray runs inside the layer before the planet curves away.
 static const float AEROSOL_REACH = 110.0;
 
+// How near the Sun the aerosol sees: the haze laid over the land keeps clear
+// of the core of the aureole, or a low Sun would paint a column under itself.
+static float aureoleLimit = 1.0;
+
 struct AtmosphereSample {
     float3 radiance;
     float3 transmittance;
@@ -77,7 +81,8 @@ void addAerosol(inout AtmosphereSample air, float3 eye, float3 direction, float 
     float depth = AEROSOL_SCATTER * share * lookSky.z * exp(-height / AEROSOL_HEIGHT) * path;
     if (depth <= 0) return;
     float scattered = 1 - exp(-depth);
-    float phase = lerp(cornetteShanks(mu, 0.76), cornetteShanks(mu, 0.94), 0.10);
+    float toward = min(mu, aureoleLimit);
+    float phase = lerp(cornetteShanks(toward, 0.76), cornetteShanks(toward, 0.94), 0.10);
     float3 light = sunTransmittance(EARTH_RADIUS + height, sunProjection, exp(-height / RAYLEIGH_HEIGHT))
         * float3(0.42, 0.31, 0.20) * sun.w * smoothstep(-0.04, 0.08, sun.y)
         // The longer the path in the haze, the warmer what comes out of it,

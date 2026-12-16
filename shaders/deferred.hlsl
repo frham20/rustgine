@@ -26,7 +26,8 @@ float3 sunShafts(float2 uv, float2 size, float3 direction, float3 eye, float air
     if (segments == 0) return 0;
     uint refinement = min(sunShaftEdgeRefinement, 8u);
     float daylight = smoothstep(0.015, 0.14, sun.y);
-    float forward = smoothstep(0.76, 0.995, dot(direction, sun.xyz));
+    float forward = smoothstep(0.70, 1.0, dot(direction, sun.xyz));
+    forward *= forward;
     if (daylight * forward * airPath <= 0) return 0;
 
     // Project an infinite direction using the same perspective as the solar disk.
@@ -107,6 +108,9 @@ float4 deferred_ps(float4 position : SV_Position) : SV_Target {
     // Only air in front of a surface can scatter light into its pixel.
     float airPath = surface.w == 0 && !wet ? 1 : smoothstep(120.0, 4200.0, distance);
     float3 shafts = sunShafts(uv, size, direction, atmosphereEye, airPath);
+    // Over the open sky the aureole of the haze carries the glow by itself:
+    // the shafts would lay a second one there, with a visible rim.
+    if (surface.w == 0 && !wet) shafts *= lerp(1.0, 0.12, saturate(lookSky.z * lookSky.y));
     if (surface.w == 0 && !wet) {
         AtmosphereSample sky = sampleAtmosphere(atmosphereEye, direction, 1e8, 8);
         float4 cloud = filteredClouds(uv, size);

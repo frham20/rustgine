@@ -4,7 +4,9 @@
 // Distant haze converges to exactly this colour, so terrain meets the sky without a seam.
 float3 horizonRadiance(float3 eye, float3 dir) {
     float3 level = normalize(float3(dir.x, max(dir.y, 0.0) + 0.06, dir.z));
+    aureoleLimit = 0.93;
     float3 air = sampleAtmosphere(float3(eye.x, max(0, eye.y), eye.z) * 0.001, level, 1e8, 8).radiance;
+    aureoleLimit = 1.0;
     // Away from the Sun the haze turns from green-grey to blue-violet.
     float shade = smoothstep(0.9, 0.1, dot(dir, sun.xyz)) * saturate(lookSky.z);
     return air * lerp(1.0, float3(0.98, 0.90, 1.08), shade);
@@ -26,7 +28,9 @@ float3 aerialColor(float3 eye, float3 world, float3 color, float3 horizon) {
     float3 delta = world - eye;
     float meters = length(delta);
     float3 dir = delta / max(meters, 0.001);
+    aureoleLimit = 0.93;
     AtmosphereSample air = sampleAtmosphere(float3(eye.x, max(0,eye.y), eye.z) * 0.001, dir, meters * 0.001, 3);
+    aureoleLimit = 1.0;
     return lerp(air.radiance + air.transmittance * color, horizon, aerosolHaze(eye, world));
 }
 
