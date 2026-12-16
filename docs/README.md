@@ -1,0 +1,26 @@
+# Developer documentation
+
+Written for whoever changes the engine next. The rules of work (language, tests, builds, git) are in [AGENTS.md](../AGENTS.md); these pages describe the code.
+
+| Page | Read it for |
+|---|---|
+| [ARCHITECTURE.md](ARCHITECTURE.md) | Modules, startup, the two frame loops, how an edit reaches the screen, threads, GPU synchronisation |
+| [RENDERING.md](RENDERING.md) | Passes of a frame, targets, root signatures and registers, shaders, values shared between Rust and HLSL |
+| [TERRAIN.md](TERRAIN.md) | The map, level of detail, surroundings, water, forest, grass, generator, `.rgterrain` |
+| [EDITOR.md](EDITOR.md) | Controls, panels, tools, undo, Play mode, settings file, command line |
+| [FEATURES.md](FEATURES.md) | Every feature, where its code is and what its settings are |
+| [EXTENDING.md](EXTENDING.md) | Recipes to add a setting, an effect, a pass, a shader, a tool, and how to check it |
+| [PERFORMANCE.md](PERFORMANCE.md) | How to measure, the reference numbers, what was tried |
+| [KNOWN_ISSUES.md](KNOWN_ISSUES.md) | Limits, defects and technical debt |
+
+Where to start for a change:
+
+| The change is about | Read | Then open |
+|---|---|---|
+| A look or an effect | RENDERING, then EXTENDING | `src/scene.rs`, `src/renderer/passes.rs`, the shader |
+| The shape of the land | TERRAIN | `src/terrain/` |
+| An editing tool or a panel | EDITOR, then EXTENDING | `src/editor/` |
+| A file or a saved setting | EDITOR, TERRAIN | `src/editor/persist.rs`, `src/editor/map_file.rs` |
+| Speed | PERFORMANCE | `src/editor/measure.rs`, `src/capture.rs` |
+
+**Keep these pages true:** a change that adds or alters a feature updates the page that describes it, in the same commit. They describe the present code; history belongs to git. The documents that they replaced (a developer guide, plans, a code review and a long performance log) are in the history of `docs/`.

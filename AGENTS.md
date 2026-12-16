@@ -1,6 +1,6 @@
 # Working on Rustgine
 
-Rustgine is a terrain editor and renderer written in Rust on Direct3D 12, for x64 Windows only. The editor is the default mode; `--runtime` is a fly-through of the default map. The user-facing summary is in [README.md](README.md), and the behaviour, command line and measurements are in the [developer guide](docs/DEVELOPER.md). Read its section on what you are about to change.
+Rustgine is a terrain editor and renderer written in Rust on Direct3D 12, for x64 Windows only. The editor is the default mode; `--runtime` is a fly-through of the default map. The user-facing summary is in [README.md](README.md), and the code is documented in [docs/](docs/README.md). Before a change, read the page on what you are about to touch.
 
 ## Rules agreed with the owner
 
@@ -9,6 +9,7 @@ Rustgine is a terrain editor and renderer written in Rust on Direct3D 12, for x6
 - **Run the build checks once**, when the work is finished, not after each edit.
 - **On a crash** (panic, device hung, D3D12 validation error, black or frozen screen), diagnose it without being asked: reproduce it, read the debug layer, fix the cause, then rerun only the checks related to it, not areas you did not touch.
 - **Keep the editor open** while no code changes, and run several checks in that one instance. Restart it after a rebuild, to check that settings are read back, or after a crash.
+- **Keep the documentation true:** a change that adds or alters a feature updates its page in `docs/`, in the same commit.
 - **`main` moves only when the owner asks** for that piece of work.
 
 ## Build, run and check
@@ -33,18 +34,18 @@ cargo build --release --locked
 - A debug build (`cargo build --locked`) turns on the D3D12 debug layer and prints its messages.
 - The editor keeps its settings in `%APPDATA%\Rustgine\settings.ini`. Set `RG_SETTINGS=none` (or a path) so that a check neither depends on the owner's settings nor changes them.
 - Pictures: `--capture FILE.ppm` renders in a hidden window and saves one frame. The reference picture of the flat default map is `--runtime --time 0 --capture target/reference.ppm`; compare its pixels with the same capture from a build of `main`.
-- `RG_*` variables choose the map, the view, the time, the sky and the timings: see [Measuring](docs/DEVELOPER.md#measuring).
+- `RG_*` variables choose the map, the view, the time, the sky and the timings: see [Measuring](docs/PERFORMANCE.md#measuring).
 - One GPU: run one window, capture or measurement at a time.
 
 ## Where things are
 
-The map of the source is in [Source layout](docs/DEVELOPER.md#source-layout). In short:
+The map of the source is in [Source layout](docs/ARCHITECTURE.md#source-layout). In short:
 
 - `src/editor/`: state, panels and menus (`ui/`), brushes, picking and undo (`tools/`), `.rgterrain` files, saved settings (`persist.rs`), measurement runs (`measure.rs`). The editor depends on the engine, never the reverse.
 - `src/renderer.rs`, `src/renderer/`, `pipeline.rs`, `gpu.rs`, `scene.rs`: the engine that both modes draw with.
 - `src/terrain/`: the map, the generator, water, trees, vista, and the terrain on the GPU.
 - `shaders/`: HLSL, compiled by DXC in `build.rs` with warnings as errors and embedded in the executable.
-- `tools/`: scripts that bake assets. `docs/`: guide, measurements, code review, plans of past features.
+- `tools/`: scripts that bake assets. `docs/`: architecture, rendering, terrain, editor, features, recipes, performance, known issues.
 
 ## Architecture notes
 
@@ -68,7 +69,7 @@ The map of the source is in [Source layout](docs/DEVELOPER.md#source-layout). In
 
 ## Adding things
 
-- **A setting:** the field with its default and range; the control in `src/editor/ui/settings_panel.rs`; one line in `visit` in `src/editor/persist.rs`; the frame constants if a shader reads it; the developer guide.
+- **A setting:** the field with its default and range; the control in `src/editor/ui/settings_panel.rs`; one line in `visit` in `src/editor/persist.rs`; the frame constants if a shader reads it; `docs/FEATURES.md`. Recipes: [Adding things](docs/EXTENDING.md).
 - **An effect:** the same, plus an **Enabled** box that skips its passes entirely, and a name in `RG_OFF`.
 - **An editing tool:** its entry in the `TOOLS` table (`ui/panels.rs` or `tools/tree_tool.rs`), an icon in `assets/editor/icons_atlas.png` and its description, and a tooltip.
 
@@ -85,4 +86,4 @@ The map of the source is in [Source layout](docs/DEVELOPER.md#source-layout). In
 - At most two cloud layers. Right at the horizon the Sun can show through far clouds. Night is very dark, with or without clouds.
 - Reflections in water show only what is on screen. Far sea can show faint hatching.
 - Moving the running window between HDR and SDR screens has not been verified.
-- More in the [code review](docs/CODE_REVIEW.md), whose findings on upload buffers and water passes have since been fixed.
+- More in [Known issues](docs/KNOWN_ISSUES.md).

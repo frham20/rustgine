@@ -1,0 +1,77 @@
+# Terrain
+
+## The map (`src/terrain/map.rs`)
+
+`TerrainMap` is the only source of relief: `cells` per side, `step_m`, `heights` as `(cells + 1)²` `f32` rows along +Z (each row along +X), `water_level`, `forest` flag, optional `flow` (catchment in m²) and `sediment`, `rivers` (`RiverParams`), `trees` (`TreeLayer`), `vista` (`VistaParams`).
+
+* Side 1 to 16 km, spacing 4 to 16 m. `grid_for(side, step)` keeps the side and adjusts the spacing so that `cells` is a multiple of `CELL_BLOCK` = 64.
+* Default map: flat, dry, 2 km, 256 cells (7.8125 m), ground 200 m, water level 165 m, no automatic forest.
+* `height_at` is bilinear and clamped. `floor::Floor::ground` is the highest of the bilinear surface and both triangulations, and uses `Surroundings` outside the map.
+* **Every write returns a `DirtyRect`** (`min` included, `max` excluded); readers refresh only that. A change of `cells` or `step_m` needs a full rebuild.
+
+## Level of detail on the GPU (`terrain.rs`, `terrain_lod.hlsl`)
+
+The map is covered by pairs of right triangles (roots), one pair per 64×64 cells. A node splits by bisecting its longest edge, down to `MAX_DEPTH` = 12 (one cell). Node ids are a binary heap inside each root; corners are derived from the id (`nodeCorners`). Active leaves live in a fixed pool (`POOL_CAPACITY` = 524 288) with an occupancy bitmap and a sum tree.
+
+Each update: `terrain_evaluate` classifies every leaf as split, merge or keep from its projected error (split above 6 pixels, merge below 3.9, weaker off screen) → `terrain_split_offsets` → `terrain_apply` → reduction → seam passes, which force edge vertices onto coarser neighbours so that no crack opens → `ExecuteIndirect` draw.
+
+* One update moves one level. The GPU reports through `LodFeedback` whether anything changed; when nothing does, updates stop (`settled`).
+* After an edit (`catch_up`), several updates run in one frame, as many as the last edits needed plus two.
+* Node errors (`heightfield.rs`) are the bound of the height departure of the whole subtree.
+* Trees are re-anchored on the refined surface after it changes (`forest_anchor.hlsl`).
+
+`terrain/update.rs` handles `DirtyRect` edits: it recomputes vertices and the errors of the touched roots, uploads them, and records `Changes` by 64-sample blocks for the scenery.
+
+## Beyond the edge (`vista.rs`, `surroundings.rs`, `renderer/scenery/meshes.rs`)
+
+`VistaKind`: Mountains (default), Hills, Flat, Water. `VistaParams`: `seed` (0 = original), `height`, `scale`, `roughness`, `blend`, `foot_m` (above water, land vistas), `depth_m` (sea floor), `shore_m` (band where the generator lowers the map itself into the water). Each has a range constant; `clamped()` sanitises.
+
+`Surroundings::height` continues the ground from the elevation of the edge to the chosen landscape; `outer_ranges` meshes it in rings. With Water, open water goes out to 150 km in growing rings, and ground deeper than 1 200 m out is not drawn. There is no view distance and no far plane.
+
+Changing the type on an existing map only changes what lies beyond it; `shore_m` acts at generation.
+
+## Water (`water.rs`, meshes, shaders)
+
+* **Sea level water** is drawn wherever the ground is below `water_level` (`lake_mesh`).
+* **Lakes and rivers above it** exist on maps with `flow`. `Water::new(map, rivers)` derives them from the current heights: hollows at least 1 m deep and large enough become lakes with a shore of shingle; river courses follow the drainage. An edit can therefore move or drain water. It runs on a worker thread.
+* `Water::cover_at` keeps trees and grass off water and banks; `LandformMaps` carry it to the ground materials.
+* The water passes run only when a water box is in view (`Landscape::see_water`; the open sea always).
+
+## Forest (`renderer/scenery/forest.rs`, `forest_cull.hlsl`)
+
+* Tiles of about 125 m (at most 127 per side), each sown on a 16×16 jittered grid. `landforms::forest_density` depends on height above water (timberline near +410 to +555 m), slope (none above about 1.0 rise/run) and a stand noise; water cover removes trees. Deterministic.
+* Hand-placed trees come after the automatic ones of their tile; erased discs hide automatic ones. A placed tree under water is kept in the map but not drawn.
+* Stands are culled by the GPU for the camera and each cascade, with three meshes: full (under 240 m), billboard, one triangle (beyond 2 500 m, 700 m for shadows). No shadows beyond 6 000 m in the last cascade.
+
+## Grass (`grass.rs`, `grass/compute.rs`, `grass_generate.hlsl`, `grass.hlsl`)
+
+Blades are generated on the GPU every frame around the camera: four LOD grids (cells of 0.56 m and multiples), classify → scan → commands → scatter → indirect draw with mesh shaders or instancing. Settings: density, height, colour, draw distance, the end of each LOD. Off, nothing is generated and the ground stops blending toward the blade colour (`grassOff`). `terrain_surface.hlsli` puts blades on the drawn triangles.
+
+## Ground materials (`landforms.rs`, `terrain_materials.hlsli`)
+
+Two RGBA8 maps with mips (inner: the map; outer: `outer_span`), channels shelter, scree sources, forest density, water. The terrain shader chooses meadow, soil, mineral and rock from them, height and slope; snow and talus come from `depositsAt`. Tiles are 16 sRGB BC1 textures plus three slope textures for rock relief.
+
+## Generator (`terrain/generator/`)
+
+`generate(&GeneratorParams, &Progress) -> Option<TerrainMap>` (None when cancelled). Same parameters, same map, whatever the thread count.
+
+1. `base::shape` — noise massifs, valleys, spurs; preset (`HighMountains`, `Hills`, `Plateau`); `relief_m` limited to 0.6 × side; with the Water vista the edges sink (`sink_into_water`). The large forms depend on seed, preset and side only, not on the spacing.
+2. `erosion::erode` — river carving and talus on a grid of at most 1 024 cells (40 steps), refinement level by level, rain droplets, talus, pit filling. Fills `sediment`. Parameters `ErosionParams`: carving, deposition, rain, talus_deg, talus_passes, cliffs, hardness, lake_depth_m.
+3. `hydrology::route` — priority flood from the edges (`drainage`), river beds and valley floors (`RiverParams`: size, source_km2), fills places where water would stop, stores `flow`.
+
+`StageClock` prints `GEN_STAGE` lines when `RG_MEASURE` is set. The drainage flood is sequential and dominates large maps.
+
+## File format `.rgterrain` (`editor/map_file.rs`, version 1, little-endian)
+
+Magic `RGTERRAN`, `u32` version, `u32` cells, `f32` spacing, `f32` water level, `u32` flags; optional river settings and vista; heights, then optional flow and sediment; optional trees; `u64` FNV-1a checksum.
+
+| Flag | Meaning | Absent means |
+|---|---|---|
+| 1 | flow | no hydrology |
+| 2 | sediment | none |
+| 4 | river size and source (2 × `f32`) | default river settings |
+| 8 | placed trees and erased discs | none |
+| 16 | no automatic forest | forest |
+| 32 | vista (2 × `u32`, 7 × `f32`) | default vista |
+
+A new field takes a new flag, is written only when it differs from the default, and keeps old files readable. Unknown flags are refused. `load` checks magic, version, grid, flags, length, checksum and finite values before allocating much; `save` writes a temporary file and renames it.

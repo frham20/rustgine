@@ -1,0 +1,117 @@
+# Rendering
+
+## Conventions
+
+* World in metres, +Y up, the map centred on the origin. Camera yaw 0 looks toward −Z (`Camera::forward`), yaw grows toward +X.
+* **Camera depth is reversed**, `D32_FLOAT`, infinite far plane (`Mat4::perspective_infinite_reverse_rh`, near 0.12 m, 56° vertical). Nearer is greater, the clear value is 0, the test is `GREATER_EQUAL`. **Shadow maps are conventional** (clear 1, `LESS_EQUAL`).
+* The sky is where the normal target has material class 0, not where depth is 0.
+* The atmosphere and the clouds work in **kilometres**, with sea level at y = 0 and the Earth radius 6360 km.
+* The scene is linear `R16G16B16A16_FLOAT`. HDR presents linear scRGB (1.0 = 80 nits); SDR applies a filmic curve and encodes sRGB once, in `output_ps`.
+* Matrices are column-major in `cbuffer`; `glam` arrays go in as they are.
+
+## A frame (`Renderer::record_scene` in `renderer/passes.rs`)
+
+| # | Pass | Code | Shaders | Skipped when | Timer (`GpuMark` interval) |
+|---|---|---|---|---|---|
+| 1 | Terrain level of detail (compute) | `Terrain::prepare` | `terrain_lod.hlsl`, `terrain_seams.hlsl` | the mesh is settled for this view | `lod` |
+| 2 | Forest culling (compute) | `Landscape::prepare_forest_draws` | `forest_cull.hlsl` | views unchanged | `forest_draws` |
+| 3 | Trees settle on the refined ground | `Landscape::anchor_trees` | `forest_anchor.hlsl` | terrain unchanged | `anchor` |
+| 4 | Grass generation (compute) | `Grass::prepare` | `grass_generate.hlsl` | grass off | `grass_gen` |
+| 5 | Shadow cascades (4) | `shadow_pass` | `terrain_vs`, `land_vs`, `pine_vs` | Sun below horizon, wireframe only, or nothing changed | `shadows` |
+| 6 | Cloud shadow map, 256² `R8` | `cloud_shadow_pass` | `cloud_shadow_ps` | Sun below horizon, shadow samples 0 | `shadows` |
+| 7 | G-buffer: terrain, ranges, trees | `scene_pass` → `RenderScene::draw_surfaces` | `terrain_ps`, `land_ps`, `pine_ps` | | `surfaces` |
+| 8 | G-buffer: grass | `Grass::draw` | `grass.hlsl` | grass off | `grass` |
+| 9 | Water surface target | `water_surface_pass` | `lake_vs`, `lake_ps` | no water in view (`see_water`) | `clouds` |
+| 10 | Clouds at reduced resolution | `cloud_pass` | `clouds_ps` | clouds off | `clouds` |
+| 11 | Deferred lighting and sky | `lighting_pass` | `deferred_ps` | wireframe only | `lighting` |
+| 12 | Water colour | `water_pass` (copies the scene first) | `water_ps` | no water in view | `lighting` |
+| 13 | Wireframe over the picture | `scene_pass` | `wireframe_ps` | mode Standard | `lighting` |
+| 14 | Bloom down and up (≤ 6 levels) | `bloom_pass` | `bloom.hlsl` | bloom 0 | `output` |
+| 15 | Output: bloom, sun rays, vignette, tone map, grain, FPS HUD | `record_output` | `output_ps` | | `output` |
+
+The editor then draws the interface over the back buffer (`draw_editor`, `renderer/imgui.rs`, `imgui.hlsl`), and the HDR calibration patches. **`draw` and `draw_editor` both record output, capture and present: change both.**
+
+What each shader does, briefly:
+
+* `deferred_ps`: sky (atmosphere, clouds, Sun disk, sea or ground below the horizon) or surface (`shadeSurface`: GGX sun, sky fill, shadows × cloud shadows), bed seen through water (`throughWater`, Beer-Lambert per channel), aerial perspective, clouds in front, god rays (`sunShafts`).
+* `water_ps`: refraction of the bed, Fresnel, screen-space reflection with the sky as fallback, clouds, Sun glitter, shore fade, foam, horizon blend.
+* `output_ps`: the only place with tone mapping.
+* `terrain_ps`: materials from height, slope and the landform maps (`terrain_materials.hlsli`), rock detail (`geology.hlsli`), meadow tint shared with the blades.
+
+## Targets (`renderer/targets.rs`)
+
+| Target | Format | Size |
+|---|---|---|
+| `color`, `color_copy` | `SCENE_FORMAT` (RGBA16F) | scene |
+| G-buffer 0: albedo (sRGB), metallic | `R8G8B8A8_UNORM_SRGB` | scene |
+| G-buffer 1: octahedral normal, roughness, material class | RGBA16F | scene |
+| `depth` | `D32_FLOAT` | scene |
+| `water`: normal x/z, distance along view, kind | `R32G32B32A32_FLOAT` | scene |
+| `clouds`: premultiplied light, transmittance | RGBA16F | scene / divisor (8, 4, 2, 1) |
+| `bloom` mips | RGBA16F | half and down |
+| shadow array | `D32_FLOAT`, 4 layers | 512 to 4096 |
+| cloud shadow | `R8_UNORM` | 256², 96 m per texel, on the water-level plane |
+| view (editor) | swap chain format | viewport |
+
+Material classes (`gbuffer.hlsli`): 1 standard, 2 matte ground. Water kinds: 0 lake or sea, 1 river, 2 to 3 foam.
+
+## Descriptors and root signatures
+
+`renderer/layout.rs` gives every slot of the three heaps (RTV, DSV, shader resources); the last ones belong to ImGui (`IMGUI_SRV`, 8 managed + 4 user textures).
+
+Main graphics root signature (`pipeline.rs`, `signature`):
+
+| Root index | Constant | Content |
+|---|---|---|
+| 0 | | CBV `b0`: `Frame` |
+| 1 | `PASS_CONSTANT_ROOT` | one constant `b1` (projection, draw flags, bloom level size or count, cloud shadow size) |
+| 2 | | table `t0` (scene colour, cloud layer, bloom source) |
+| 3 | | table `t1` shadow array |
+| 4 | `GRASS_PATCHES_ROOT` | root SRV `t2` (grass patches or tree instances) |
+| 5, 6 | | root SRV `t7`, `t8` (active leaves, resolved vertices) |
+| 7 | | table `t9`–`t11` G-buffer and depth |
+| 8 | `TERRAIN_TEXTURES_ROOT` | table `t12` terrain tiles **or** cloud noise (rebound by the cloud passes) |
+| 9 | `INSTANCE_BASE_ROOT` | constant `b2` |
+| 10 | `GRASS_STATS_ROOT` | root SRV `t13` |
+| 11 | `CASCADE_ROOT` | constant `b3` |
+| 12 to 16 | `CLOUD_SHADOW_ROOT`, `LANDFORMS_ROOT`, `DETAIL_SLOPES_ROOT`, `WATER_SURFACE_ROOT`, `WATER_CLOUDS_ROOT` | tables `t15`, `t16`, `t17`, `t18`, `t19` |
+
+Static samplers: `s0` shadow comparison, `s1` anisotropic wrap, `s2` linear wrap (clouds), `s3` anisotropic clamp (landforms, bloom).
+
+Other root signatures: terrain LOD (`LodPipeline` in `terrain.rs`), forest compute (`Pipelines::new`, `forest_root`), grass compute (`grass/compute.rs`), ImGui (`renderer/imgui.rs`).
+
+Surface pipelines come in three variants (`SurfacePipelines`: geometry, depth, wireframe). Grass uses mesh shaders when supported, else instancing (`--grass-path`).
+
+## Shaders and the build
+
+`build.rs` compiles each entry point with `-WX -O3`, all in parallel, into `OUT_DIR`; `shader!("name")` embeds it. **The source file is chosen from the entry name** by the chain of `if`s in the `compile` closure: a new entry needs a line in `entries` and a name that maps to the right file (or a new branch).
+
+HLSL trap: `condition ? f() : g()` evaluates both sides. Put costly work under `[branch] if`.
+
+## Frame constants
+
+`Frame` in `src/scene.rs` and `cbuffer Frame` in `shaders/lighting.hlsli` are the same block written twice, **in the same order**, under HLSL packing rules (a `float4` starts a new 16-byte row). Add fields at the end, or use a free component. The ImGui and compute passes have their own constants.
+
+## Values kept equal by hand
+
+| Value | Rust | HLSL |
+|---|---|---|
+| Frame block | `scene.rs` `Frame` | `lighting.hlsli` |
+| Cascade count 4 | `scene.rs` `SHADOW_CASCADES` | `lighting.hlsli`, `forest_cull.hlsl` |
+| Root cells 64 | `terrain/heightfield.rs` `ROOT_CELLS` | `terrain_common.hlsli` |
+| LOD thread counts | `terrain.rs` `UPDATE_THREADS`, `REDUCE_THREADS`, `ROOT_THREADS` | `terrain_lod.hlsl` |
+| Grass blades and groups | `grass.rs` `MAX_BLADES`, `grass/compute.rs` `GROUP_WIDTH` | `grass_common.hlsli`, `grass_generate.hlsl` |
+| Grass wind period | `scene.rs` `WIND_PERIOD` | `grass.hlsl` (0.65 rad/s) |
+| Tree seed scale 13.198 | `terrain/trees.rs` `SEED_SCALE` | `scenery.hlsl` |
+| Cloud shapes and constants | `clouds.rs` `Shape`, `CloudSettings::constants` | `clouds.hlsli` |
+| Root and slot indices | `pipeline.rs`, `renderer/layout.rs` | the `register(...)` of each shader |
+
+A mismatch compiles and runs: it shows as a wrong picture or a device removal.
+
+## Shadows
+
+Four cascades of radius 120, 650, 3 200 and 18 000 m around the camera (`Frame::configure_scenery`), snapped to texels in a fixed light basis, 3×3 PCF, blended over the last 14 %. They are redrawn only when casters or views change (`scenery_shadows_valid`); **a new source of change in casters must clear that flag.** While the camera moves, the two far cascades are drawn on alternate frames and keep their last matrix (`renderer/far_shadows.rs`).
+
+## HDR
+
+`Output::detect` asks DXGI about the monitor under the window once a second (`DisplayCheck`). HDR uses an RGBA16F swap chain. `HdrSettings` holds what the user calibrated (interface white, scene white, peak); unset values follow the display. The editor takes the Windows SDR content brightness as white; the runtime 160 nits. `--sdr` and `--capture` force SDR.

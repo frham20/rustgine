@@ -1,0 +1,69 @@
+# Features and their settings
+
+Defaults are in brackets. The editor's controls are in `editor/ui/settings_panel.rs`; "RG" names the measurement override (only with `RG_MEASURE`, see [PERFORMANCE.md](PERFORMANCE.md)). The runtime has no settings panel.
+
+## Atmosphere and lens — `LookSettings`, `Animation` (`scene.rs`)
+
+Time of day (editor opens at 09:45; animation at 2 minutes per second), Sun size 0.5 to 3 degrees of diameter (1), Sun glow 0 to 3 (1), haze 0 to 3 (1), sky depth 0 to 1 (0.7), bloom 0 to 1 (0.5), Sun rays 0 to 6 (0.5), ray softness 0 to 1 (0.6), vignette 0 to 1 (0.4), grain 0 to 1 (0.25). RG: `RG_TIME`, `RG_LOOK`.
+
+* Sun path (`Animation::sun_direction`): noon elevation 75°, sunset at 18:00, fixed azimuth.
+* Air (`atmosphere.hlsli`, `aerial.hlsli`): single-scattering Rayleigh with a low aerosol layer (aureole, valley haze); land and clouds fade to `horizonRadiance` so that no line appears.
+* Sun disk (`deferred_ps`), 6-ray star (`sunRays` in `scene.hlsl`, only while the disk shows), bloom (`bloom.hlsl`).
+* The disk and the glitter on water fade much faster behind cloud than the sky does (`sunBeam`: cube of the transmission).
+
+## Clouds — `CloudSettings` (`clouds.rs`), `CloudQuality` (`scene.rs`), `clouds.hlsli`
+
+Enabled (on; off skips the passes and shadows). Two layers, each: shown, shape, base 200 to 12 000 m above sea level, thickness 100 to 12 000 m, cover 0 to 1.5, density 0.1 to 3, size 1 to 60 km, detail 0 to 2. Sky: wind speed 0 to 80 m/s (12) and direction, seed, silver lining, ambient, base darkening, scattering. Quality: resolution 1/8, 1/4, 1/2, full (1/4); ray samples 12 to 128 (40); light samples 0 to 8 (4); shadow samples 0 to 48 (16). RG: `RG_CLOUDS`, `RG_OFF=clouds`.
+
+| Shape | Look | Implementation |
+|---|---|---|
+| Heaps | cumulus, flat base, domed tops | volume march, 64³ noise |
+| Towers | cumulonimbus with anvil | grid of towers as wide as the layer size; the march skips air |
+| Sheet | stratus, stratocumulus | nearly even, rolls across the wind |
+| Puffs | altocumulus, cirrocumulus | small cells in patches |
+| Streaks | cirrus, cirrostratus, 22° halo | one thin shell, no march |
+
+| Preset (`PRESETS`) | Shape, base/thickness m |
+|---|---|
+| Fair cumulus (default) | Heaps 1500/1800 |
+| Tall cumulus | Heaps 1200/3800 |
+| Cumulonimbus | Towers 1000/10000 |
+| Stratus | Sheet 1100/600 |
+| Stratocumulus | Sheet 1200/700 |
+| Altocumulus | Puffs 4000/500 |
+| Cirrocumulus | Puffs 7500/300 |
+| Cirrus | Streaks 8500/900 |
+| Cirrostratus | Streaks 7000/1200 |
+| Mixed sky | Heaps + Streaks |
+
+Editing a layer makes the preset read "Custom".
+
+## Water — `WaterSettings` (`scene.rs`), `water.hlsl`, `water.hlsli`
+
+Absorption 0 to 4 (1), visibility depth 1 to 80 m (14), deep colour, refraction 0 to 2 (1), reflect the scene (on), steps 4 to 96 (40), thickness 0.5 to 40 m (4), intensity 0 to 2 (1), farthest distance 100 to 20 000 m (8 000). RG: `RG_WATER`.
+
+Transparent with depth colour, refraction (IOR 1.33), screen-space reflection with sky and cloud fallback, Sun glitter, foam on falling rivers. Only what is on screen is mirrored. No cost without water in view.
+
+## Grass — `GrassSettings` (`grass.rs`)
+
+Enabled (on), density 0 to 500 % (100), height 10 to 300 % (100), colour, draw distance 5 to 1 000 m (1 000), LOD ends (96, 224, 640, 1 000 m). RG: `RG_OFF=grass`.
+
+## God rays — `SunShaftQuality` (`scene.rs`), `sunShafts` (`deferred.hlsl`)
+
+Enabled (on), radial samples 0 to 48 (12), edge refinement 0 to 8 (5). Screen-space. RG: `RG_OFF=god_rays`.
+
+## Rendering, camera, HDR
+
+Max FPS 30 to 2 000 (60), shadow map 512 to 4096 (2048), camera speed (from the map size), HDR interface white and scene white 80 to 480 nits, peak 200 to 10 000 nits, with a calibration window (`ui/hdr_panel.rs`). Rendering mode Standard, Wireframe, Wireframe only.
+
+## Editing and world
+
+| Feature | Where | Page |
+|---|---|---|
+| Sculpt brushes, undo/redo | `editor/tools/` | [EDITOR](EDITOR.md) |
+| Plant and erase trees | `editor/tools/tree_tool.rs`, `terrain/trees.rs` | [EDITOR](EDITOR.md) |
+| Generate: presets, erosion, rivers, lakes | `terrain/generator/` | [TERRAIN](TERRAIN.md) |
+| Vista beyond the edge | `terrain/vista.rs`, `surroundings.rs` | [TERRAIN](TERRAIN.md) |
+| Automatic conifer forest | `renderer/scenery/`, `terrain/landforms.rs` | [TERRAIN](TERRAIN.md) |
+| New, Open, Save | `editor/map_file.rs` | [TERRAIN](TERRAIN.md) |
+| Play mode | `player.rs`, `editor/ui/play.rs` | [EDITOR](EDITOR.md) |

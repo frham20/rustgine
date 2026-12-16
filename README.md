@@ -44,10 +44,11 @@ starts a fly-through of the default map.
 
 ## Documentation
 
-- [Developer guide](docs/DEVELOPER.md): controls, command line, settings file, source layout and measuring
+- [Developer documentation](docs/README.md): architecture, rendering, terrain, and how to add to them
+- [Controls, command line and settings file](docs/EDITOR.md)
+- [Features and their settings](docs/FEATURES.md)
 - [Performance measurements](docs/PERFORMANCE.md)
-- [Code review](docs/CODE_REVIEW.md)
-- [Atmosphere look: plan and results](docs/ATMOSPHERE_PLAN.md)
+- [Known issues](docs/KNOWN_ISSUES.md)
 
 ## Screenshots
 <img width="2968" height="1609" alt="Rustgine  _  Terrain editor 12_16_2026 4_09_29 PM" src="https://github.com/user-attachments/assets/acc2c635-2842-43a2-ba0b-a6cd10ac86b1" />

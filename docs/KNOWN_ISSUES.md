@@ -1,0 +1,30 @@
+# Known issues and limits
+
+Remove an entry in the commit that fixes it.
+
+## Rendering
+
+* At most two cloud layers, and no cloud crosses both. Inside a thick layer the fog is uniform. There is no ground fog.
+* Right at the horizon the Sun can show through far clouds.
+* Night is very dark, under clouds or not.
+* Water mirrors only what is on screen, clouds included. The far sea can show faint hatching.
+* The horizon is flat (no curvature of the land), clouds cast no light shafts (god rays are separate and screen-space), cloud rims are faint, and the air takes a yellow-green cast with a low Sun around 18:00.
+* Moving the running window between an HDR and an SDR screen has not been verified.
+
+## Robustness
+
+* A panic in the water worker ends the editor (`settle_map` joins it with `expect`).
+* `RG_WATER` with fewer than four values panics (measurement only).
+* Damaged `.rgterrain` files are refused and the open map is kept; settings values are clamped.
+
+## Technical debt
+
+* `Renderer::draw` and `draw_editor` duplicate about a hundred lines of output, capture and present.
+* Values shared by Rust and HLSL are kept equal by comments only (table in [RENDERING.md](RENDERING.md)); generating an HLSL header from `build.rs` would remove the risk.
+* The drainage flood of the generator is sequential and dominates large maps.
+* Long functions: `Pipelines::new`, `hydrology::trace`, `Renderer::new`, `editor::app::run`, `persist::visit`, `draw_editor`.
+* `RG_*` variables are read in several places rather than from one struct.
+* The generator mixes `u32` and `usize` indices: check before maps beyond 2 048 cells.
+* `generator/erosion.rs` would read better split in three.
+* About 190 `unsafe` sites, accepted: they are Direct3D calls.
+* Stale comments: `BrushTool` says that the panel selecting the other tools is not written; `renderer/layout.rs` calls the terrain table three entries long; the header of `editor/measure.rs` refers to `README.md` for the variables, which are in [PERFORMANCE.md](PERFORMANCE.md).
