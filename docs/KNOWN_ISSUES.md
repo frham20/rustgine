@@ -8,7 +8,7 @@ Remove an entry in the commit that fixes it.
 * Right at the horizon the Sun can show through far clouds.
 * Night is very dark, under clouds or not.
 * Water mirrors only what is on screen, clouds included. The far sea can show faint hatching.
-* The horizon is flat (no curvature of the land), clouds cast no light shafts (god rays are separate and screen-space), cloud rims are faint, and the air takes a yellow-green cast with a low Sun around 18:00.
+* The horizon is flat (no curvature of the land), clouds cast no light shafts (god rays are separate and screen-space), and cloud rims are faint.
 * Moving the running window between an HDR and an SDR screen has not been verified.
 
 ## Robustness

@@ -3,6 +3,10 @@ static const float EARTH_RADIUS = 6360.0;
 static const float ATMOSPHERE_HEIGHT = 60.0;
 static const float RAYLEIGH_HEIGHT = 8.0;
 static const float3 RAYLEIGH = float3(0.005802, 0.013558, 0.033100);
+// The ozone layer, as the optical depth of a vertical ray through it. It takes
+// green and orange out of a Sun that crosses it at a slant, which leaves the
+// twilight its rose and blue instead of a yellow green.
+static const float3 OZONE = float3(0.0098, 0.0282, 0.0013);
 // The radiance of the Sun's disk, per unit of the light that reaches the ground.
 static const float SUN_DISK_RADIANCE = 40.0;
 
@@ -34,7 +38,15 @@ float3 sunTransmittance(float radius, float sunProjection, float density) {
     float cosSquared = zenithCos * zenithCos;
     float tangentCorrection = (2.0 * RAYLEIGH_HEIGHT) / (3.14159265 * radius);
     float column = density * RAYLEIGH_HEIGHT * rsqrt(lerp(tangentCorrection, 1.0, cosSquared));
-    return exp(-RAYLEIGH * column);
+    // How many times the vertical ozone a slanting ray crosses, for a layer 25 km
+    // up. The high Sun keeps the colour that it had without it.
+    float ozonePath = rsqrt(cosSquared + 0.0079);
+    return exp(-RAYLEIGH * column - OZONE * max(ozonePath - 1.0, 0.0));
+}
+
+// How low the Sun stands, for what only the twilight does.
+float twilight() {
+    return 1.0 - smoothstep(0.04, 0.40, sun.y);
 }
 
 float2 earthShadowInterval(float2 ray, float radialOffset, float projection,
@@ -90,6 +102,8 @@ void addAerosol(inout AtmosphereSample air, float3 eye, float3 direction, float 
         * pow(float3(0.98, 0.84, 0.66), min(depth, 4.0))
         * lerp(1.0, float3(1.10, 0.62, 0.36),
                exp(-abs(direction.y) / 0.11) * smoothstep(0.2, 1.0, mu) * saturate(lookSky.z));
+    // Under a low Sun the haze turns from amber to rose.
+    light *= lerp(1.0, float3(1.04, 0.84, 1.02), twilight());
     // What the haze scatters from the rest of the sky, bluish in the shade.
     float3 fill = float3(0.042, 0.048, 0.092) * smoothstep(-0.12, 0.25, sun.y);
     // The finer aerosol of the higher air keeps the aureole wide high in the sky.
@@ -163,5 +177,9 @@ AtmosphereSample sampleAtmosphere(float3 eye, float3 direction, float limit, uin
     // A path that ends on a surface takes less of it: the valley haze that is
     // laid over the surfaces is the same air.
     addAerosol(result, eye, direction, end, mu, sunProjection, limit < 1e7 ? 0.22 : 1.0);
+    // Warm haze over the blue of the air adds up to green, which the sky at
+    // dusk never shows: single scattering misses what would prevent it.
+    float excess = max(result.radiance.g - 0.5 * (result.radiance.r + result.radiance.b), 0.0);
+    result.radiance.g -= excess * twilight();
     return result;
 }

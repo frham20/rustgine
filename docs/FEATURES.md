@@ -7,7 +7,7 @@ Defaults are in brackets. The editor's controls are in `editor/ui/settings_panel
 Time of day (editor opens at 09:45; animation at 2 minutes per second), Sun size 0.5 to 3 degrees of diameter (1), Sun glow 0 to 3 (1), haze 0 to 3 (1), sky depth 0 to 1 (0.7), bloom 0 to 1 (0.5), Sun rays 0 to 6 (0.5), ray softness 0 to 1 (0.6), vignette 0 to 1 (0.4), grain 0 to 1 (0.25). RG: `RG_TIME`, `RG_LOOK`.
 
 * Sun path (`Animation::sun_direction`): noon elevation 75°, sunset at 18:00, fixed azimuth.
-* Air (`atmosphere.hlsli`, `aerial.hlsli`): single-scattering Rayleigh with a low aerosol layer (aureole, valley haze); land and clouds fade to `horizonRadiance` so that no line appears.
+* Air (`atmosphere.hlsli`, `aerial.hlsli`): single-scattering Rayleigh with a low aerosol layer (aureole, valley haze); land and clouds fade to `horizonRadiance` so that no line appears. Ozone takes green out of a slanting Sun, and `twilight()` turns the haze to rose and removes what green is left: keep dusk orange, rose and blue.
 * Sun disk (`deferred_ps`), 6-ray star (`sunRays` in `scene.hlsl`, only while the disk shows), bloom (`bloom.hlsl`).
 * The disk and the glitter on water fade much faster behind cloud than the sky does (`sunBeam`: cube of the transmission).
 
