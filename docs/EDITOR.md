@@ -22,6 +22,7 @@
 | Viewport | Left button | Apply the tool; Shift smooths (or erases with a tree tool) |
 | Anywhere | Home | Frame the map |
 | Anywhere | F1 | Standard → Wireframe → Wireframe only |
+| Anywhere | Ctrl+N, Ctrl+O, Ctrl+S | New, Open, Save |
 | Anywhere | Ctrl+Z, Ctrl+Y or Ctrl+Shift+Z | Undo, redo |
 | Anywhere | Escape | Put the tool down (ignored in a dialog, a text field or a stroke); leaves Play |
 | Runtime | WASD, Shift (50/100 km/h), click for mouse look, F1, F3 animate time, F4 +15 min, Insert/Delete grass distance, Space pause, +/− exposure, Escape | |
