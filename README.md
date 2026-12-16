@@ -53,13 +53,15 @@ In the **God rays** group of the Settings panel, adjust **Radial samples** to re
 - ImGUI integration for debug operations
 
 ## Screenshots
+<img width="2638" height="1609" alt="Rustgine  _  Terrain editor 12_16_2026 10_46_44 AM" src="https://github.com/user-attachments/assets/e7d9d5f0-da40-4296-a5c1-ee65f58b7b72" />
+
+
+## Old Screenshots
 <img width="1268" height="781" alt="image" src="https://github.com/user-attachments/assets/188aa959-4a7a-4e1e-bae3-06fa935b4ce3" />
 <img width="959" height="620" alt="image" src="https://github.com/user-attachments/assets/2a5f15e4-466d-460e-8f30-eaed3183c2b3" />
 <img width="1352" height="851" alt="image" src="https://github.com/user-attachments/assets/b674f046-298e-4db3-aa3f-f201bc1e2e59" />
 <img width="1110" height="702" alt="image" src="https://github.com/user-attachments/assets/3f567091-91cd-4084-96ff-e9e7df1332a1" />
 <img width="1272" height="800" alt="image" src="https://github.com/user-attachments/assets/fe949310-a115-490a-8bd5-9b7ee915588d" />
-
-## Old Screenshots
 <img width="638" height="360" alt="image" src="https://github.com/user-attachments/assets/01488493-b052-4a34-be4b-ccd731965ec7" />
 <img width="1131" height="689" alt="image" src="https://github.com/user-attachments/assets/28d1b891-58cb-42ab-abfd-0848413ffd9e" />
 <img width="833" height="520" alt="image" src="https://github.com/user-attachments/assets/8edefe45-0260-4e7a-9c90-75b8007a7dc0" />
