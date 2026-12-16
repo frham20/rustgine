@@ -1,5 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+#[cfg(feature = "alloc-stats")]
+mod alloc_stats;
 mod camera;
 mod capture;
 mod cli;
@@ -17,6 +19,10 @@ mod scene;
 mod terrain;
 mod window;
 mod window_input;
+
+#[cfg(feature = "alloc-stats")]
+#[global_allocator]
+static ALLOCATOR: alloc_stats::Counting = alloc_stats::Counting;
 
 use cli::Options;
 use interface::Interface;

@@ -39,6 +39,8 @@ struct Sample {
     settle: f64,
     wall: f64,
     ui: f64,
+    /// Allocations and bytes allocated during the frame.
+    allocations: (u64, u64),
 }
 
 pub struct Measure {
@@ -54,6 +56,7 @@ pub struct Measure {
     settled_at: Option<f64>,
     /// CPU time of the interface in the last frame, in milliseconds.
     pub ui_ms: f64,
+    frame_allocations: (u64, u64),
 }
 
 /// Flies 250 m above the ground, a third of the way up the map, facing north.
@@ -78,6 +81,22 @@ fn env_camera(shell: &mut Shell) {
             shell.camera.yaw = yaw;
             shell.camera.pitch = pitch;
         }
+    }
+}
+
+/// What was allocated since the last call, with `--features alloc-stats`.
+fn alloc_delta(last: &mut (u64, u64)) -> (u64, u64) {
+    #[cfg(feature = "alloc-stats")]
+    {
+        let now = crate::alloc_stats::totals();
+        let delta = (now.0 - last.0, now.1 - last.1);
+        *last = now;
+        delta
+    }
+    #[cfg(not(feature = "alloc-stats"))]
+    {
+        let _ = last;
+        (0, 0)
     }
 }
 
@@ -118,6 +137,7 @@ impl Measure {
             settle_cpu: 0.0,
             settled_at: None,
             ui_ms: 0.0,
+            frame_allocations: (0, 0),
         })
     }
 
@@ -300,6 +320,10 @@ impl Measure {
         {
             self.begin(shell, state);
         }
+        if self.waiting {
+            // Only the frames that are timed count.
+            alloc_delta(&mut self.frame_allocations);
+        }
         let kind = self.kinds[self.index];
         if kind == Kind::StillHigh && !self.waiting && self.samples.is_empty() {
             println!("VIEW size={:?}", shell.scene_size);
@@ -374,6 +398,7 @@ impl Measure {
             settle: settle_ms,
             wall: wall_ms,
             ui: self.ui_ms,
+            allocations: alloc_delta(&mut self.frame_allocations),
         });
         let wanted = if kind == Kind::Fly {
             FLY_FRAMES
@@ -430,6 +455,13 @@ impl Measure {
         ];
         for (i, name) in names.iter().enumerate() {
             line += &format!(" {name}={:.3}", mean(&|s| s.gpu[i]));
+        }
+        if cfg!(feature = "alloc-stats") {
+            line += &format!(
+                " allocs_mean={:.0} alloc_kb_mean={:.1}",
+                mean(&|s| s.allocations.0 as f64),
+                mean(&|s| s.allocations.1 as f64 / 1024.0)
+            );
         }
         println!("{line}");
     }

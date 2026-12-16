@@ -16,3 +16,7 @@ windows = { version = "0.58", features = [
     "Win32_UI_HiDpi", "Win32_UI_Input", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging",
 ] }
 png = { version = "0.17", default-features = false }
+
+[features]
+# Counts the allocations of a measurement run (see `src/alloc_stats.rs`).
+alloc-stats = []
