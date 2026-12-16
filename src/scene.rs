@@ -178,6 +178,36 @@ pub struct Vertex {
     pub normal: [f32; 3],
 }
 
+/// What a frame sees, in the form that tests a box quickly and never misses
+/// a box that is in view.
+pub struct Sight {
+    planes: [[f32; 4]; 6],
+    eye: Vec3,
+    /// The directions of the corners of the view.
+    rays: [Vec3; 4],
+}
+
+impl Sight {
+    /// Whether a box may touch the view: no side of the frustum has it wholly
+    /// outside, nor does the whole box lie above or below the view, to within
+    /// a few metres.
+    pub fn sees_box(&self, lo: Vec3, hi: Vec3) -> bool {
+        const MARGIN: f32 = 4.0;
+        let above = self.eye.y > hi.y + MARGIN && self.rays.iter().all(|ray| ray.y >= 0.0);
+        let below = self.eye.y < lo.y - MARGIN && self.rays.iter().all(|ray| ray.y <= 0.0);
+        !above
+            && !below
+            && self.planes.iter().all(|&[a, b, c, d]| {
+                let far = Vec3::new(
+                    if a > 0.0 { hi.x } else { lo.x },
+                    if b > 0.0 { hi.y } else { lo.y },
+                    if c > 0.0 { hi.z } else { lo.z },
+                );
+                a * far.x + b * far.y + c * far.z + d >= -MARGIN
+            })
+    }
+}
+
 #[repr(C)]
 pub struct Frame {
     pub view_projection: [f32; 16],
@@ -270,6 +300,21 @@ impl Frame {
         self.terrain_grid = terrain.grid;
         self.depth_projection[3] = terrain.water_level;
         self.map_extent = terrain.landforms;
+    }
+
+    /// The view as a cone and a frustum, to test boxes against.
+    pub fn sight(&self) -> Sight {
+        let view_projection = Mat4::from_cols_array(&self.view_projection);
+        let inverse = view_projection.inverse();
+        let eye = Vec3::from_array([self.camera[0], self.camera[1], self.camera[2]]);
+        // Reverse depth: the near plane is at 1.
+        let rays = [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)]
+            .map(|(x, y)| inverse.project_point3(Vec3::new(x, y, 1.0)) - eye);
+        Sight {
+            planes: self.terrain_frustum,
+            eye,
+            rays,
+        }
     }
 
     /// Sets the water of this frame. `drawn` is whether any water is on the map,

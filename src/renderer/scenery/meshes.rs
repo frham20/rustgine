@@ -36,6 +36,37 @@ impl Mesh {
         id
     }
 
+    /// Boxes around the triangles, one per cell of a grid of `BOUND_CELLS` over
+    /// the mesh, in which a triangle belongs to the cell of its middle.
+    fn bounds(&self) -> Vec<(Vec3, Vec3)> {
+        const BOUND_CELLS: usize = 16;
+        let corner = |i: u32| Vec3::from_array(self.vertices[i as usize].position);
+        let all = self.indices.iter().fold(
+            (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN)),
+            |(lo, hi), &i| (lo.min(corner(i)), hi.max(corner(i))),
+        );
+        let size = (all.1 - all.0).max(Vec3::splat(1e-3));
+        let mut cells =
+            vec![(Vec3::splat(f32::MAX), Vec3::splat(f32::MIN)); BOUND_CELLS * BOUND_CELLS];
+        for triangle in self.indices.as_chunks::<3>().0 {
+            let points = [
+                corner(triangle[0]),
+                corner(triangle[1]),
+                corner(triangle[2]),
+            ];
+            let lo = points[0].min(points[1]).min(points[2]);
+            let hi = points[0].max(points[1]).max(points[2]);
+            let middle = (points[0] + points[1] + points[2]) / 3.0 - all.0;
+            let cell = |axis: f32, extent: f32| {
+                ((axis / extent * BOUND_CELLS as f32) as usize).min(BOUND_CELLS - 1)
+            };
+            let cell = &mut cells[cell(middle.z, size.z) * BOUND_CELLS + cell(middle.x, size.x)];
+            *cell = (cell.0.min(lo), cell.1.max(hi));
+        }
+        cells.retain(|cell| cell.0.x <= cell.1.x);
+        cells
+    }
+
     fn quad(&mut self, a: u32, b: u32, c: u32, d: u32) {
         self.indices.extend([a, b, c, a, c, d]);
     }
@@ -46,6 +77,8 @@ pub(super) struct GpuMesh {
     pub(super) indices: ID3D12Resource,
     vertex_bytes: u32,
     pub(super) count: u32,
+    /// Boxes that hold all the triangles, one per cell of a grid over the mesh.
+    pub(super) bounds: Vec<(Vec3, Vec3)>,
 }
 
 impl GpuMesh {
@@ -55,6 +88,7 @@ impl GpuMesh {
         list: &ID3D12GraphicsCommandList,
         staging: &mut Vec<ID3D12Resource>,
     ) -> Result<Self> {
+        let bounds = mesh.bounds();
         Ok(Self {
             vertices: upload_to_gpu(
                 device,
@@ -72,6 +106,7 @@ impl GpuMesh {
             )?,
             vertex_bytes: size_of_val(mesh.vertices.as_slice()) as u32,
             count: mesh.indices.len() as u32,
+            bounds,
         })
     }
 

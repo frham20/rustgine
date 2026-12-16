@@ -326,6 +326,7 @@ impl Renderer {
         frame.cloud_quality = self.cloud_quality;
         frame.sun_shaft_quality = self.sun_shaft_quality;
         let open = self.scene.terrain.map().vista.kind == VistaKind::Water;
+        self.scene.scenery.see_water(open, &frame.sight());
         frame.set_water(self.water, self.scene.scenery.has_water(), open);
         frame.configure_scenery(camera, self.shadow_size);
         if let Some(grass) = &self.scene.grass {

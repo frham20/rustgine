@@ -354,6 +354,8 @@ pub(super) struct Landscape {
     far_pine: GpuMesh,
     scenery: Scenery,
     last_view: Option<ForestView>,
+    /// Whether any water may be on screen in the frame that is recorded.
+    water_visible: bool,
 }
 
 impl Landscape {
@@ -375,6 +377,7 @@ impl Landscape {
             far_pine: GpuMesh::upload(pine_far(), device, list, staging)?,
             pipes,
             last_view: None,
+            water_visible: false,
         })
     }
 
@@ -538,9 +541,21 @@ impl Landscape {
         }
     }
 
-    /// Whether any lake or river is drawn, which is when the water pass has work.
+    /// Whether any lake or river may be on screen, which is when the water
+    /// passes have work: the last `see_water` said so.
     pub(super) fn has_water(&self) -> bool {
-        self.scenery.lake.is_some() || self.scenery.inland.is_some()
+        self.water_visible
+    }
+
+    /// Decides for the frame that is recorded whether the water passes run.
+    /// `open` is a sea to the horizon, which is always in view. Otherwise the
+    /// water is in view if a box around a part of a lake or the rivers
+    /// touches the view, as `sees_box` tells.
+    pub(super) fn see_water(&mut self, open: bool, sight: &crate::scene::Sight) {
+        self.water_visible = [&self.scenery.lake, &self.scenery.inland]
+            .into_iter()
+            .flatten()
+            .any(|water| open || water.bounds.iter().any(|&(lo, hi)| sight.sees_box(lo, hi)));
     }
 
     pub(super) unsafe fn surfaces(&self, list: &ID3D12GraphicsCommandList, pass: SurfacePass) {
