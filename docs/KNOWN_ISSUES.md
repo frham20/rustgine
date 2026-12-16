@@ -19,7 +19,7 @@ Remove an entry in the commit that fixes it.
 
 ## Technical debt
 
-* `Renderer::draw` and `draw_editor` duplicate about a hundred lines of output, capture and present.
+* `Renderer::draw` and `draw_editor` duplicate the recording of the output and of the capture.
 * Values shared by Rust and HLSL are kept equal by comments only (table in [RENDERING.md](RENDERING.md)); generating an HLSL header from `build.rs` would remove the risk.
 * The drainage flood of the generator is sequential and dominates large maps.
 * Long functions: `Pipelines::new`, `hydrology::trace`, `Renderer::new`, `editor::app::run`, `persist::visit`, `draw_editor`.

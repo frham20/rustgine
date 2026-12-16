@@ -17,11 +17,8 @@ use crate::{
 use dear_imgui_rs::{render::PendingFrame, TextureId};
 use std::path::Path;
 use windows::{
-    core::{Interface, Result},
-    Win32::{
-        Foundation::RECT,
-        Graphics::{Direct3D12::*, Dxgi::*},
-    },
+    core::Result,
+    Win32::{Foundation::RECT, Graphics::Direct3D12::*},
 };
 
 // Display-referred sRGB.
@@ -169,32 +166,18 @@ impl Renderer {
                 D3D12_RESOURCE_STATE_RENDER_TARGET,
                 D3D12_RESOURCE_STATE_COPY_SOURCE,
             );
-            let readback = Readback::record(&self.device, list, back)?;
-            transition(
-                list,
-                back,
-                D3D12_RESOURCE_STATE_COPY_SOURCE,
-                D3D12_RESOURCE_STATE_PRESENT,
-            );
-            Some(readback)
+            Some(Readback::record(&self.device, list, back)?)
         } else {
-            transition(
-                list,
-                back,
-                D3D12_RESOURCE_STATE_RENDER_TARGET,
-                D3D12_RESOURCE_STATE_PRESENT,
-            );
             None
         };
-        list.Close()?;
-        self.queue.ExecuteCommandLists(&[Some(list.cast()?)]);
-        let present_flags = if self.swap_flags.contains(DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING) {
-            DXGI_PRESENT_ALLOW_TEARING
-        } else {
-            DXGI_PRESENT(0)
-        };
-        self.swap.Present(0, present_flags).ok()?;
-        self.slots[i].fence_value = self.timeline.signal(&self.queue)?;
+        self.present_frame(
+            i,
+            if capture.is_some() {
+                D3D12_RESOURCE_STATE_COPY_SOURCE
+            } else {
+                D3D12_RESOURCE_STATE_RENDER_TARGET
+            },
+        )?;
         if let Some(timer) = &timer {
             self.last_record_ms = started.elapsed().as_secs_f64() * 1000.0;
             self.timeline.wait(self.slots[i].fence_value)?;

@@ -621,31 +621,18 @@ impl Renderer {
                 D3D12_RESOURCE_STATE_COPY_SOURCE,
                 SAMPLE_STATE,
             );
-            transition(
-                list,
-                back,
-                D3D12_RESOURCE_STATE_COPY_SOURCE,
-                D3D12_RESOURCE_STATE_PRESENT,
-            );
             Some((scene, display, terrain_count, grass_counts))
         } else {
-            transition(
-                list,
-                back,
-                D3D12_RESOURCE_STATE_RENDER_TARGET,
-                D3D12_RESOURCE_STATE_PRESENT,
-            );
             None
         };
-        list.Close()?;
-        self.queue.ExecuteCommandLists(&[Some(list.cast()?)]);
-        let present_flags = if self.swap_flags.contains(DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING) {
-            DXGI_PRESENT_ALLOW_TEARING
-        } else {
-            DXGI_PRESENT(0)
-        };
-        self.swap.Present(0, present_flags).ok()?;
-        self.slots[i].fence_value = self.timeline.signal(&self.queue)?;
+        self.present_frame(
+            i,
+            if capture.is_some() {
+                D3D12_RESOURCE_STATE_COPY_SOURCE
+            } else {
+                D3D12_RESOURCE_STATE_RENDER_TARGET
+            },
+        )?;
         if let (Some(path), Some((scene, display, terrain_count, grass_counts))) =
             (capture, readbacks)
         {
@@ -683,6 +670,24 @@ impl Renderer {
             }
         }
         self.check_debug()?;
+        Ok(())
+    }
+
+    /// Ends a frame: hands back buffer `i`, left in `state`, to the swap chain,
+    /// submits the command list, presents, and records the fence value that the
+    /// slot waits for before it is reused.
+    unsafe fn present_frame(&mut self, i: usize, state: D3D12_RESOURCE_STATES) -> Result<()> {
+        let back = &self.targets.as_ref().unwrap().back[i];
+        transition(&self.list, back, state, D3D12_RESOURCE_STATE_PRESENT);
+        self.list.Close()?;
+        self.queue.ExecuteCommandLists(&[Some(self.list.cast()?)]);
+        let present_flags = if self.swap_flags.contains(DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING) {
+            DXGI_PRESENT_ALLOW_TEARING
+        } else {
+            DXGI_PRESENT(0)
+        };
+        self.swap.Present(0, present_flags).ok()?;
+        self.slots[i].fence_value = self.timeline.signal(&self.queue)?;
         Ok(())
     }
 

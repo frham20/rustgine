@@ -29,7 +29,7 @@
 | 14 | Bloom down and up (≤ 6 levels) | `bloom_pass` | `bloom.hlsl` | bloom 0 | `output` |
 | 15 | Output: bloom, sun rays, vignette, tone map, grain, FPS HUD | `record_output` | `output_ps` | | `output` |
 
-The editor then draws the interface over the back buffer (`draw_editor`, `renderer/imgui.rs`, `imgui.hlsl`), and the HDR calibration patches. **`draw` and `draw_editor` both record output, capture and present: change both.**
+The editor then draws the interface over the back buffer (`draw_editor`, `renderer/imgui.rs`, `imgui.hlsl`), and the HDR calibration patches. **`draw` and `draw_editor` each record the output and the capture: change both.** They end with the same `present_frame`.
 
 What each shader does, briefly:
 
