@@ -145,7 +145,9 @@ pub unsafe fn run(
             }
             window.set_ui_cursor(shell.cursor);
             let capture_now = capture.filter(|_| {
-                frame >= MIN_CAPTURE_FRAME && (!refining || frame >= MAX_CAPTURE_FRAME)
+                measure.is_none()
+                    && frame >= MIN_CAPTURE_FRAME
+                    && (!refining || frame >= MAX_CAPTURE_FRAME)
             });
             refining =
                 renderer.draw_editor(overlay, view_panel::scene_view(&shell), capture_now)?;
@@ -191,10 +193,17 @@ pub unsafe fn run(
             let settle_started = Instant::now();
             refining |= renderer.settle_map()?;
             let settle_ms = settle_started.elapsed().as_secs_f64() * 1000.0;
-            if let Some(measure) = measure.as_mut() {
+            if let Some(running) = measure.as_mut() {
                 let wall_ms = now.elapsed().as_secs_f64() * 1000.0;
-                if measure.after(renderer, refining, update_ms, settle_ms, wall_ms) {
-                    return Ok(());
+                if running.after(renderer, refining, update_ms, settle_ms, wall_ms) {
+                    // With a capture, the picture of the map as the phases left it
+                    // follows, once it stops changing.
+                    if capture.is_none() {
+                        return Ok(());
+                    }
+                    measure = None;
+                    frame = 0;
+                    refining = true;
                 }
                 frame += 1;
                 continue;
