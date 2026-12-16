@@ -235,6 +235,7 @@ impl Renderer {
         let done = self.timeline.signal(&self.queue)?;
         self.timeline.wait(done)?;
         self.scenery_shadows_valid = false;
+        self.far_shadows.redraw();
         Ok(())
     }
 }

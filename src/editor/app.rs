@@ -149,8 +149,12 @@ pub unsafe fn run(
                     && frame >= MIN_CAPTURE_FRAME
                     && (!refining || frame >= MAX_CAPTURE_FRAME)
             });
-            refining =
-                renderer.draw_editor(overlay, view_panel::scene_view(&shell), capture_now)?;
+            let shot = measure.as_ref().and_then(|measure| measure.fly_shot());
+            refining = renderer.draw_editor(
+                overlay,
+                view_panel::scene_view(&shell),
+                capture_now.or(shot),
+            )?;
             // Outside the frame, because a file dialog runs its own message loop.
             file_menu::perform(hwnd, &mut state);
             if playing != was_playing {

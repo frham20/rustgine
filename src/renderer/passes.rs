@@ -45,7 +45,7 @@ impl Renderer {
         }]);
     }
 
-    unsafe fn shadow_pass(&self) {
+    unsafe fn shadow_pass(&self, draw: [bool; SHADOW_CASCADES]) {
         let list = &self.list;
         transition(
             list,
@@ -55,7 +55,7 @@ impl Renderer {
         );
         self.viewport(self.shadow_size, self.shadow_size);
         let layers = SHADOW_CASCADES;
-        for cascade in 0..layers {
+        for cascade in (0..layers).filter(|&cascade| draw[cascade]) {
             let depth = self.dsv.cpu(SHADOW_DSV + cascade);
             list.OMSetRenderTargets(0, None, false, Some(&depth));
             list.ClearDepthStencilView(depth, D3D12_CLEAR_FLAG_DEPTH, SHADOW_DEPTH_CLEAR, 0, &[]);
@@ -329,6 +329,7 @@ impl Renderer {
         self.scene.scenery.see_water(open, &frame.sight());
         frame.set_water(self.water, self.scene.scenery.has_water(), open);
         frame.configure_scenery(camera, self.shadow_size);
+        let shadow_plan = self.far_shadows.plan(&mut frame);
         if let Some(grass) = &self.scene.grass {
             frame.grass[1..].copy_from_slice(&grass.settings.color_scale());
         }
@@ -353,7 +354,7 @@ impl Renderer {
             timer.mark(list, GpuMark::ForestReady);
         }
         // Tree selection and terrain LOD both affect shadow casters.
-        if forest_draws_changed || terrain_changed {
+        if forest_draws_changed || terrain_changed || shadow_plan.behind {
             self.scenery_shadows_valid = false;
         }
         if terrain_changed {
@@ -389,9 +390,13 @@ impl Renderer {
         list.SetGraphicsRootDescriptorTable(LANDFORMS_ROOT, self.srv.gpu(LANDFORMS_SRV));
         list.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
         let targets = self.targets.as_ref().unwrap();
+        if mode == RenderMode::WireframeOnly || frame.sun[1] <= 0.0 {
+            // No cascade is drawn, so the held matrices match nothing.
+            self.far_shadows.redraw();
+        }
         if mode != RenderMode::WireframeOnly && frame.sun[1] > 0.0 {
             if !self.scenery_shadows_valid {
-                self.shadow_pass();
+                self.shadow_pass(shadow_plan.draw);
                 self.scenery_shadows_valid = true;
             }
             if self.cloud_quality.shadow_steps > 0 && frame.sun[1] > 0.025 {

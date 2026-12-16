@@ -57,6 +57,8 @@ pub struct Measure {
     /// CPU time of the interface in the last frame, in milliseconds.
     pub ui_ms: f64,
     frame_allocations: (u64, u64),
+    /// `RG_FLY_SHOT=frame:path`: a picture of this frame of the flight.
+    fly_shot: Option<(usize, std::path::PathBuf)>,
 }
 
 /// Flies 250 m above the ground, a third of the way up the map, facing north.
@@ -126,6 +128,10 @@ impl Measure {
             kinds.extend([Kind::StrokeSmall, Kind::StrokeLarge, Kind::Settle]);
         }
         Some(Self {
+            fly_shot: std::env::var("RG_FLY_SHOT").ok().and_then(|v| {
+                let (frame, path) = v.split_once(':')?;
+                Some((frame.parse().ok()?, path.into()))
+            }),
             kinds,
             index: 0,
             waiting: true,
@@ -342,6 +348,16 @@ impl Measure {
             }
             _ => {}
         }
+    }
+
+    /// Where to save a picture of the frame that is drawn, if it is the frame
+    /// of the flight that `RG_FLY_SHOT` names.
+    pub fn fly_shot(&self) -> Option<&std::path::Path> {
+        let (frame, path) = self.fly_shot.as_ref()?;
+        (self.kinds.get(self.index) == Some(&Kind::Fly)
+            && !self.waiting
+            && self.samples.len() == *frame)
+            .then_some(path.as_path())
     }
 
     fn last_phase_fresh(&self) -> bool {

@@ -1,4 +1,5 @@
 mod cloud_noise;
+mod far_shadows;
 mod icon_atlas;
 mod imgui;
 mod layout;
@@ -118,6 +119,7 @@ pub struct Renderer {
     water: WaterSettings,
     shadow_size: u32,
     scenery_shadows_valid: bool,
+    far_shadows: far_shadows::FarShadows,
     pub last_gpu_ms: [f64; 10],
     pub last_record_ms: f64,
     /// Whether `RG_MEASURE` is set: the frames are timed, and wait for the GPU.
@@ -326,6 +328,7 @@ impl Renderer {
             water: WaterSettings::default(),
             shadow_size: DEFAULT_SHADOW_SIZE,
             scenery_shadows_valid: false,
+            far_shadows: far_shadows::FarShadows::new(),
             last_gpu_ms: [0.0; 10],
             last_record_ms: 0.0,
             measuring: std::env::var_os("RG_MEASURE").is_some(),
@@ -487,6 +490,7 @@ impl Renderer {
             self.shadow = create_shadow(&self.device, &self.dsv, &self.srv, size, layers)?;
             self.shadow_size = size;
             self.scenery_shadows_valid = false;
+            self.far_shadows.redraw();
             println!("Shadow map: {size} x {size}.");
         }
         Ok(())
