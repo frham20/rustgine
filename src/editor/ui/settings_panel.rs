@@ -322,7 +322,7 @@ fn cloud_wind_and_light(ui: &Ui, column: f32, sky: &mut CloudSettings) {
         "%.2f",
         &mut sky.silver_lining,
     );
-    tooltip(ui, "Bright rim of the clouds that stand against the Sun.");
+    tooltip(ui, "Bright fringe of the clouds that stand near the Sun.");
     label(ui, column, "Ambient light");
     slider(
         ui,

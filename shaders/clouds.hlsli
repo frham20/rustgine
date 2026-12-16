@@ -417,6 +417,17 @@ float4 shadeStreaks(CloudLayer layer, float3 eye, float3 dir, float2 span, float
     return float4(light * opacity, 1 - opacity);
 }
 
+// The silver lining: the Sun sent on ahead by the thin edges of a cloud that
+// stands near it. It goes to the fringe of a cloud, where the ray still lets two
+// thirds of the light pass, and leaves the clear air and the thick heart as
+// they are, whatever the march found toward the Sun.
+float3 silverLining(CloudLayer layer, float3 dir, float transmission) {
+    float a = saturate(transmission);
+    float thin = 2.5 * a * a * (1 - a); // At most 0.37.
+    CloudLight lighting = cloudLighting(layer, dir);
+    return lighting.sunlight * (cloudPhase(dot(dir, sun.xyz), 0.8) * thin * cloudParams[6].z * 0.55);
+}
+
 // Premultiplied in-scattered radiance and remaining transmittance of the sky's
 // layers up to `limit`, the nearer one over the farther one.
 float4 marchSky(float3 eye, float3 dir, float limit, float pixelAngle) {
@@ -435,6 +446,7 @@ float4 marchSky(float3 eye, float3 dir, float limit, float pixelAngle) {
         else {
             float mean;
             found = marchVolume(layer, eye, dir, spans[i], pixelAngle, mean);
+            found.rgb += silverLining(layer, dir, found.a);
             // A tower can stand far beyond where the ray enters its layer.
             if (layer.shape == SHAPE_TOWERS) depth = mean;
         }

@@ -34,6 +34,7 @@ The editor then draws the interface over the back buffer (`draw_editor`, `render
 What each shader does, briefly:
 
 * `deferred_ps`: sky (atmosphere, clouds, Sun disk, sea or ground below the horizon) or surface (`shadeSurface`: GGX sun, sky fill, shadows × cloud shadows), bed seen through water (`throughWater`, Beer-Lambert per channel), aerial perspective, clouds in front, god rays (`sunShafts`).
+* `clouds_ps`: each layer is marched with a few samples toward the Sun; `silverLining` then adds, from the ray's transmittance alone, the light that a thin fringe sends on near the Sun.
 * `water_ps`: refraction of the bed, Fresnel, screen-space reflection with the sky as fallback, clouds, Sun glitter, shore fade, foam, horizon blend.
 * `output_ps`: the only place with tone mapping.
 * `terrain_ps`: materials from height, slope and the landform maps (`terrain_materials.hlsli`), rock detail (`geology.hlsli`), meadow tint shared with the blades.
