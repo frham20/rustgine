@@ -304,6 +304,20 @@ impl Measure {
                 *value = set;
             }
         }
+        if let Ok(off) = std::env::var("RG_OFF") {
+            for name in off.split(',') {
+                match name.trim() {
+                    "clouds" => renderer.effects().clouds = false,
+                    "god_rays" => renderer.effects().god_rays = false,
+                    "grass" => {
+                        if let Some(grass) = renderer.grass_settings() {
+                            grass.enabled = false;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
         if let Ok(w) = std::env::var("RG_WATER") {
             let v: Vec<f32> = w.split(',').filter_map(|x| x.trim().parse().ok()).collect();
             let water = renderer.water();

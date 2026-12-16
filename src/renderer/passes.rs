@@ -270,7 +270,9 @@ impl Renderer {
             if self.scene.scenery.has_water() {
                 self.water_surface_pass(targets);
             }
-            self.cloud_pass(targets);
+            if self.effects.clouds {
+                self.cloud_pass(targets);
+            }
         }
         if let Some(timer) = timer {
             timer.mark(list, GpuMark::CloudsReady);
@@ -367,6 +369,15 @@ impl Renderer {
         frame.fps_hud = fps;
         frame.cloud_quality = self.cloud_quality;
         frame.sun_shaft_quality = self.sun_shaft_quality;
+        // The shaders take zero samples to mean that there is nothing to do.
+        if !self.effects.clouds {
+            frame.cloud_quality.view_steps = 0;
+            frame.cloud_quality.light_steps = 0;
+            frame.cloud_quality.shadow_steps = 0;
+        }
+        if !self.effects.god_rays {
+            frame.sun_shaft_quality.radial_samples = 0;
+        }
         frame.set_look(self.look);
         let open = self.scene.terrain.map().vista.kind == VistaKind::Water;
         self.scene.scenery.see_water(open, &frame.sight());
@@ -375,6 +386,7 @@ impl Renderer {
         let shadow_plan = self.far_shadows.plan(&mut frame);
         if let Some(grass) = &self.scene.grass {
             frame.grass[1..].copy_from_slice(&grass.settings.color_scale());
+            frame.grass_off = u32::from(!grass.settings.enabled);
         }
         upload(&slot.constants, slice::from_ref(&frame))?;
         let list = &self.list;
@@ -442,7 +454,7 @@ impl Renderer {
                 self.shadow_pass(shadow_plan.draw);
                 self.scenery_shadows_valid = true;
             }
-            if self.cloud_quality.shadow_steps > 0 && frame.sun[1] > 0.025 {
+            if frame.cloud_quality.shadow_steps > 0 && frame.sun[1] > 0.025 {
                 self.cloud_shadow_pass(&self.scene.scenery);
             }
         }

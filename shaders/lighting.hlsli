@@ -19,6 +19,7 @@ cbuffer Frame : register(b0) {
     uint cloudShadowSteps;
     uint sunShaftRadialSamples;
     uint sunShaftEdgeRefinement;
+    uint grassOff; // One when the blades of grass are turned off.
     float4 mapExtent; // UV per metre of the inner and outer landform maps, then the band that blends them.
     float4 waterReflection; // Ray steps, thickness in metres, intensity and farthest distance in metres.
     float4 waterOptics; // Absorption scale, visibility depth in metres and refraction scale.

@@ -54,6 +54,21 @@ impl Default for SunShaftQuality {
     }
 }
 
+/// Effects that can be turned off altogether. One that is off is not computed.
+pub struct Effects {
+    pub clouds: bool,
+    pub god_rays: bool,
+}
+
+impl Default for Effects {
+    fn default() -> Self {
+        Self {
+            clouds: true,
+            god_rays: true,
+        }
+    }
+}
+
 /// How the water looks: how it mirrors the rest of the scene on screen, and how
 /// much of the bed it lets through.
 #[derive(Clone, Copy, PartialEq)]
@@ -272,7 +287,9 @@ pub struct Frame {
     shadow_ranges: [f32; SHADOW_CASCADES],
     pub cloud_quality: CloudQuality,
     pub sun_shaft_quality: SunShaftQuality,
-    _sun_shaft_padding: [u32; 2],
+    /// One when the user turned the blades of grass off.
+    pub grass_off: u32,
+    _sun_shaft_padding: u32,
     map_extent: [f32; 4],
     /// Steps, thickness, intensity and farthest distance of the water reflection.
     water_reflection: [f32; 4],
@@ -339,7 +356,8 @@ impl Frame {
             shadow_ranges: [0.0; SHADOW_CASCADES],
             cloud_quality: CloudQuality::default(),
             sun_shaft_quality: SunShaftQuality::default(),
-            _sun_shaft_padding: [0; 2],
+            grass_off: 0,
+            _sun_shaft_padding: 0,
             map_extent: [0.0; 4],
             water_reflection: [0.0; 4],
             water_optics: [0.0; 4],

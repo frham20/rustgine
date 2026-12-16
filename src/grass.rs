@@ -140,6 +140,8 @@ pub struct Grass {
 }
 
 pub struct GrassSettings {
+    /// Off, no blade is generated or drawn.
+    pub enabled: bool,
     pub density_percent: u32,
     pub draw_distance: f32,
     pub height_percent: u32,
@@ -150,6 +152,7 @@ pub struct GrassSettings {
 impl Default for GrassSettings {
     fn default() -> Self {
         Self {
+            enabled: true,
             density_percent: 100,
             draw_distance: MAX_DRAW_DISTANCE,
             height_percent: 100,

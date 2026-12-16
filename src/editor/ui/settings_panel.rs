@@ -73,7 +73,11 @@ pub fn draw(ui: &Ui, key: &WindowKey, open: &mut bool, shell: &mut Shell, render
                 camera_settings(ui, camera);
             }
             if section(ui, "Clouds", false) {
-                cloud_settings(ui, &mut clouds);
+                let mut enabled = renderer.effects().clouds;
+                let mut cover = renderer.look().cloud_cover;
+                cloud_settings(ui, &mut enabled, &mut cover, &mut clouds);
+                renderer.effects().clouds = enabled;
+                renderer.look().cloud_cover = cover;
                 if state.cloud_resize_failed {
                     ui.text_wrapped("Could not allocate the selected cloud resolution.");
                 }
@@ -89,7 +93,9 @@ pub fn draw(ui: &Ui, key: &WindowKey, open: &mut bool, shell: &mut Shell, render
                 water_settings(ui, renderer.water());
             }
             if section(ui, "God rays", false) {
-                sun_shaft_settings(ui, renderer.sun_shaft_quality());
+                let mut enabled = renderer.effects().god_rays;
+                sun_shaft_settings(ui, &mut enabled, renderer.sun_shaft_quality());
+                renderer.effects().god_rays = enabled;
             }
         });
     hdr_panel::calibration(ui, renderer, &mut state.calibrating);
@@ -109,8 +115,14 @@ pub fn draw(ui: &Ui, key: &WindowKey, open: &mut bool, shell: &mut Shell, render
     }
 }
 
-fn cloud_settings(ui: &Ui, clouds: &mut CloudQuality) {
+fn cloud_settings(ui: &Ui, enabled: &mut bool, cover: &mut f32, clouds: &mut CloudQuality) {
     let column = value_column(ui, &["Cloud shadow samples"]);
+    toggle(ui, column, "Enabled", "##clouds_enabled", enabled);
+    tooltip(ui, "Clouds and their shadows. Off, they cost nothing.");
+    let disabled = ui.begin_disabled_with_cond(!*enabled);
+    label(ui, column, "Cloud cover");
+    slider(ui, "##cloud_cover", 0.0, 1.5, "%.2f", cover);
+    tooltip(ui, "How much of the sky the clouds take.");
     ui.text("Sky resolution");
     tooltip(
         ui,
@@ -145,7 +157,10 @@ fn cloud_settings(ui: &Ui, clouds: &mut CloudQuality) {
         ui,
         "Samples for cloud shadows on land and water. Set to 0 to disable them.",
     );
+    drop(disabled);
     if ui.button_with_size("Reset cloud settings", [-1.0, 0.0]) {
+        *enabled = true;
+        *cover = LookSettings::default().cloud_cover;
         *clouds = CloudQuality::default();
     }
 }
@@ -265,8 +280,14 @@ fn water_settings(ui: &Ui, water: &mut WaterSettings) {
     }
 }
 
-fn sun_shaft_settings(ui: &Ui, quality: &mut SunShaftQuality) {
+fn sun_shaft_settings(ui: &Ui, enabled: &mut bool, quality: &mut SunShaftQuality) {
     let column = value_column(ui, &["Edge refinement"]);
+    toggle(ui, column, "Enabled", "##god_rays_enabled", enabled);
+    tooltip(
+        ui,
+        "The shafts of light through the air. Off, they cost nothing.",
+    );
+    let disabled = ui.begin_disabled_with_cond(!*enabled);
     label(ui, column, "Radial samples");
     count(
         ui,
@@ -291,7 +312,9 @@ fn sun_shaft_settings(ui: &Ui, quality: &mut SunShaftQuality) {
         ui,
         "More steps smooth shafts near silhouettes at a higher GPU cost. Set to 0 for a linear edge estimate.",
     );
+    drop(disabled);
     if ui.button_with_size("Reset god rays settings", [-1.0, 0.0]) {
+        *enabled = true;
         *quality = SunShaftQuality::default();
     }
 }
@@ -360,15 +383,6 @@ fn atmosphere_settings(ui: &Ui, animation: &mut Animation, look: &mut LookSettin
         "How much deeper and darker the sky is away from the Sun.",
     );
     row(
-        "Cloud cover",
-        "##cloud_cover",
-        0.0,
-        1.5,
-        "%.2f",
-        &mut look.cloud_cover,
-        "How much of the sky the clouds take.",
-    );
-    row(
         "Bloom",
         "##bloom",
         0.0,
@@ -414,7 +428,11 @@ fn atmosphere_settings(ui: &Ui, animation: &mut Animation, look: &mut LookSettin
         "A fine grain over the picture.",
     );
     if ui.button_with_size("Reset atmosphere", [-1.0, 0.0]) {
-        *look = LookSettings::default();
+        // The cloud cover is set, and reset, with the clouds.
+        *look = LookSettings {
+            cloud_cover: look.cloud_cover,
+            ..LookSettings::default()
+        };
     }
 }
 
@@ -453,6 +471,9 @@ fn camera_settings(ui: &Ui, camera: &mut Camera) {
 
 fn grass_settings(ui: &Ui, grass: &mut GrassSettings) {
     let column = value_column(ui, &["Grass draw distance"]);
+    toggle(ui, column, "Enabled", "##grass_enabled", &mut grass.enabled);
+    tooltip(ui, "The blades of grass. Off, they cost nothing.");
+    let disabled = ui.begin_disabled_with_cond(!grass.enabled);
     label(ui, column, "Grass density");
     ui.set_next_item_width(-1.0);
     ui.slider_config("##density", 0, MAX_DENSITY_PERCENT)
@@ -489,5 +510,9 @@ fn grass_settings(ui: &Ui, grass: &mut GrassSettings) {
         {
             grass.set_lod_end(level, end);
         }
+    }
+    drop(disabled);
+    if ui.button_with_size("Reset grass settings", [-1.0, 0.0]) {
+        *grass = GrassSettings::default();
     }
 }

@@ -74,7 +74,7 @@ float cloudPhase(float cosine, float g) {
 // Premultiplied in-scattered radiance and remaining transmittance.
 float4 marchClouds(float3 eye, float3 dir, float2 span, float pixelAngle) {
     float4 cloud = float4(0, 0, 0, 1);
-    if (span.y <= span.x) return cloud;
+    if (span.y <= span.x || cloudViewSteps == 0) return cloud;
     float stepKm = max(2.6, span.y - span.x) / cloudViewSteps;
     float cosine = dot(dir, sun.xyz);
     // Two lobes: the body of the cloud scatters widely, and the thin edges

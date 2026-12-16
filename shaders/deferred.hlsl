@@ -6,6 +6,8 @@
 
 Texture2D<float4> cloudLayer : register(t0);
 float4 filteredClouds(float2 uv, float2 size) {
+    // With the clouds off their layer is not drawn, and holds an old picture.
+    if (cloudViewSteps == 0) return float4(0, 0, 0, 1);
     float2 inset = 0.5 / cloudRenderSize(size);
     return cloudLayer.SampleLevel(cloudSampler, clamp(uv, inset, 1 - inset), 0);
 }
@@ -175,7 +177,7 @@ float4 deferred_ps(float4 position : SV_Position) : SV_Target {
     float3 horizon = horizonRadiance(camera.xyz, direction);
     color = aerialColor(camera.xyz, world, color, horizon);
     float3 eye = camera.xyz * 0.001;
-    if (max(radialOffsetSquared(eye), radialOffsetSquared(world * 0.001))
+    if (cloudViewSteps > 0 && max(radialOffsetSquared(eye), radialOffsetSquared(world * 0.001))
             >= CLOUD_BASE * (2 * EARTH_RADIUS + CLOUD_BASE)) {
         float2 span = cloudInterval(eye, direction, CLOUD_RANGE);
         float limit = distance * 0.001;

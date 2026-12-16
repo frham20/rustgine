@@ -44,7 +44,7 @@ impl GrassWork {
         let mut group_ends = [0; LOD_COUNT];
         // Round up density here to bound floating-point blade counts in the shader.
         let density_ceiling = settings.density_percent.div_ceil(100);
-        if density_ceiling != 0 {
+        if settings.enabled && density_ceiling != 0 {
             for (level, lod) in LODS.iter().enumerate() {
                 // Include both the half-cell camera rounding and the half-cell patch jitter.
                 let side = 2

@@ -24,7 +24,7 @@ A 16 km map takes about 4.5 to 6.5 ms of GPU time per frame on an RTX 3080.
 - **Undo and redo**, and save and open maps (`.rgterrain`).
 - **Look around** with a fly camera, in lit, wireframe overlay or wireframe only mode.
 - **Play:** walk, run and jump on the map, with gravity.
-- **Tune** the atmosphere, clouds, water, grass and display while the scene runs; the settings are kept between runs.
+- **Tune** the atmosphere, clouds, water, grass and display while the scene runs (clouds, grass and god rays can be turned off); the settings are kept between runs.
 
 ## Quick start
 

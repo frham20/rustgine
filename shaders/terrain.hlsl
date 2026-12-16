@@ -83,7 +83,8 @@ GBuffer terrain_ps(TerrainVertex input) {
         float3 meadow = sampleFamily(0, dry, 2.0, xz, dx, dy);
         // Give the surface the same meadow palette as the blades as their coverage thins.
         float distanceBlend = smoothstep(8.0, 38.0, distance(camera.xyz, input.world));
-        float canopy = meadowCoverage(material);
+        // This blend stands for the blades at a distance, and goes with them.
+        float canopy = grassOff != 0 ? 0 : meadowCoverage(material);
         float3 canopyColor = meadowCanopyColor(variation);
         float3 meadowBase = lerp(meadow, canopyColor, 0.58 * distanceBlend * canopy) * broadVariation;
         base += material.meadow * tintMeadow(meadowBase, grassParams.yzw);

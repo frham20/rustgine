@@ -198,6 +198,7 @@ fn visit(v: &mut dyn Visitor, shell: &mut Shell, state: &mut EditorState, render
     );
 
     // Clouds.
+    v.flag("clouds_enabled", &mut renderer.effects().clouds);
     let mut clouds = renderer.cloud_quality();
     v.choice(
         "cloud_resolution_divisor",
@@ -210,6 +211,7 @@ fn visit(v: &mut dyn Visitor, shell: &mut Shell, state: &mut EditorState, render
 
     // Grass.
     if let Some(grass) = renderer.grass_settings() {
+        v.flag("grass_enabled", &mut grass.enabled);
         v.uint(
             "grass_density_percent",
             &mut grass.density_percent,
@@ -287,6 +289,7 @@ fn visit(v: &mut dyn Visitor, shell: &mut Shell, state: &mut EditorState, render
     v.float("atmosphere_grain", &mut look.grain, 0.0, 1.0);
 
     // God rays.
+    v.flag("god_rays_enabled", &mut renderer.effects().god_rays);
     let shafts = renderer.sun_shaft_quality();
     v.uint(
         "god_rays_radial_samples",
