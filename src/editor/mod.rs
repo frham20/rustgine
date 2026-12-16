@@ -35,6 +35,9 @@ pub enum MapChange {
 pub struct ViewState {
     /// World to clip space of the camera that drew the view.
     pub view_projection: Mat4,
+    /// Metres that the view lowers a point per square metre of its distance, for
+    /// the curve of the Earth.
+    pub curve: f32,
     /// The image, in interface coordinates.
     pub position: [f32; 2],
     pub size: [f32; 2],

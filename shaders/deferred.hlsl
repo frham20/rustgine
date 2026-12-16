@@ -63,11 +63,11 @@ float4 deferred_ps(float4 position : SV_Position) : SV_Target {
     bool wet = water.z > 0 && (surface.w == 0 || water.z < viewDepth);
     float distance = rayLength * (wet ? water.z : viewDepth);
     if (surface.w == 0 && !wet) {
-        AtmosphereSample sky = sampleAtmosphere(atmosphereEye, direction, 1e8, 8);
+        AtmosphereSample sky = sampleAtmosphere(atmosphereEye, skyDirection(direction), 1e8, 8);
         float4 cloud = cloudsBefore(uv, size, 1e9);
         // Just above the horizon the sky takes the colour that the haze of the
         // land tends to, so that the two meet without a line.
-        float band = exp(-max(direction.y, 0.0) / 0.035) * saturate(lookSky.z);
+        float band = exp(-max(direction.y + horizonDip(), 0.0) / 0.035) * saturate(lookSky.z);
         [branch] if (band > 0.01) {
             sky.radiance = lerp(sky.radiance, horizonRadiance(camera.xyz, direction), band);
         }
@@ -105,13 +105,13 @@ float4 deferred_ps(float4 position : SV_Position) : SV_Target {
     }
 
     float3 view = ray * viewDepth;
-    float3 world = camera.xyz + view;
+    float3 world = flattened(camera.xyz + view);
     float4 albedo = albedoMetal.Load(pixel);
     bool matteGround = surface.w == MATERIAL_MATTE_GROUND;
     float3 n = unpackNormal(surface.xy);
     float3 color;
     if (wet) {
-        float3 surfaceWorld = camera.xyz + ray * water.z;
+        float3 surfaceWorld = flattened(camera.xyz + ray * water.z);
         float3 bed = 0;
         float depth = 400;
         if (surface.w != 0) {
@@ -129,7 +129,7 @@ float4 deferred_ps(float4 position : SV_Position) : SV_Target {
     float3 eye = camera.xyz * 0.001;
     float lowest = cloudFloor();
     if (cloudViewSteps > 0 && (cloudsAbove()
-            || radialOffsetSquared(world * 0.001) >= lowest * (2 * EARTH_RADIUS + lowest))) {
+            || radialOffsetSquared(bent(world) * 0.001) >= lowest * (2 * EARTH_RADIUS + lowest))) {
         float2 span = cloudExtent(eye, direction);
         float limit = distance * 0.001;
         if (min(span.y, limit) > span.x) {

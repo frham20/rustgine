@@ -577,6 +577,15 @@ fn atmosphere_settings(ui: &Ui, animation: &mut Animation, look: &mut LookSettin
         "How much deeper and darker the sky is away from the Sun.",
     );
     row(
+        "Curvature",
+        "##curvature",
+        0.0,
+        LookSettings::MAX_CURVATURE,
+        "%.1f",
+        &mut look.curvature,
+        "How round the Earth looks: 1 is its real size, which shows little from low down, and 0 is flat. The land is lit and edited the same.",
+    );
+    row(
         "Bloom",
         "##bloom",
         0.0,

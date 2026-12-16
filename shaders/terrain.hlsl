@@ -20,7 +20,7 @@ TerrainVertex terrain_vs(uint corner : SV_VertexID) {
     output.world = world;
     output.normal = vertex.yzw;
     output.position = projectionPass == 1 ? mul(lightProjection[shadowSlice], float4(world, 1))
-                                         : mul(viewProjection, float4(world, 1));
+                                         : projectView(world);
     return output;
 }
 

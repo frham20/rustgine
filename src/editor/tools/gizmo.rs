@@ -170,6 +170,9 @@ impl<'a> Canvas<'a> {
     /// Where a point of the world is in the interface, if it is in front of the
     /// camera.
     fn screen(&self, p: Vec3) -> Option<[f32; 2]> {
+        // As the view draws it, lowered by the curve of the Earth.
+        let away = Vec2::new(p.x - self.eye.x, p.z - self.eye.z);
+        let p = p - Vec3::Y * (self.view.curve * away.length_squared());
         let clip: Vec4 = self.view.view_projection * p.extend(1.0);
         if clip.w < NEAR {
             return None;

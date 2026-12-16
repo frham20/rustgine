@@ -35,7 +35,7 @@ pub fn update(ui: &Ui, state: &mut EditorState) {
     }
     let Some(hit) = view
         .ray
-        .and_then(|(origin, direction)| pick(&state.map, origin, direction))
+        .and_then(|(origin, direction)| pick(&state.map, origin, direction, view.curve))
     else {
         return;
     };

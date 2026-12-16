@@ -6,6 +6,7 @@
 * **Camera depth is reversed**, `D32_FLOAT`, infinite far plane (`Mat4::perspective_infinite_reverse_rh`, near 0.12 m, 56° vertical). Nearer is greater, the clear value is 0, the test is `GREATER_EQUAL`. **Shadow maps are conventional** (clear 1, `LESS_EQUAL`).
 * The sky is where the normal target has material class 0, not where depth is 0.
 * The atmosphere and the clouds work in **kilometres**, with sea level at y = 0 and the Earth radius 6360 km.
+* **The land and the water are flat, and drawn round.** The vertex stages of the camera project a point lowered by `curvature × horizontal distance²` (`projectView`, `lighting.hlsli`); shadow maps, lighting, materials and the editor keep the flat place (`flattened`, `bent`). Whatever rebuilds a place from the depth must flatten it, and whatever projects a flat place with `viewProjection` must use `projectView`. The sea then ends `horizonDip()` below level: the sky lifts the rays under level (`skyDirection`) and the horizon blends follow. `pick.rs` and the gizmo apply the same drop.
 * The scene is linear `R16G16B16A16_FLOAT`. HDR presents linear scRGB (1.0 = 80 nits); SDR applies a filmic curve and encodes sRGB once, in `output_ps`.
 * Matrices are column-major in `cbuffer`; `glam` arrays go in as they are.
 

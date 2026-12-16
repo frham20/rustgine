@@ -9,7 +9,7 @@ cbuffer Frame : register(b0) {
     uint4 terrainGrid; // Grid cells per side, root count, nodes per root and pool capacity.
     uint4 fpsHud; // Glyph pixel scale (zero hides the HUD), then eight packed glyph indices.
     float2 depthProjection; // Perspective matrix Z coefficients for reconstructing view depth.
-    float unusedDepth;
+    float curvature; // How much a point drops per square metre of its distance to the camera.
     float lakeLevel; // Lake elevation in metres.
     float4 terrainFrustum[6]; // World-space inward planes for terrain LOD selection.
     float4 shadowRanges; // Outer radius of each shadow cascade, in metres.
@@ -30,6 +30,30 @@ cbuffer Frame : register(b0) {
     float4 cloudParams[9]; // The layers of clouds and their sky: see `src/clouds.rs`.
 };
 cbuffer ShadowPass : register(b3) { uint shadowSlice; }
+
+// The land and the water are flat in the world, where they are lit, shaded and
+// edited. The camera sees them as they lie on a round Earth: lowered with the
+// distance. `bent` is a place as it is seen, `flattened` gives it back.
+float earthDrop(float3 world) {
+    float2 away = world.xz - camera.xz;
+    return dot(away, away) * curvature;
+}
+float3 bent(float3 world) { return float3(world.x, world.y - earthDrop(world), world.z); }
+float3 flattened(float3 world) { return float3(world.x, world.y + earthDrop(world), world.z); }
+float4 projectView(float3 world) { return mul(viewProjection, float4(bent(world), 1)); }
+
+// The angle below level at which a sea meets the sky.
+float horizonDip() { return sqrt(4 * curvature * max(camera.y - lakeLevel, 0)); }
+
+// The direction in which the model of the air is asked for what is seen along
+// `direction`. Its planet has the horizon of the real Earth: when the land is
+// drawn rounder than that, the rays below level are lifted to match.
+float3 skyDirection(float3 direction) {
+    float dip = horizonDip();
+    float real = sqrt(max(camera.y, 0) / 3180000.0); // sqrt(2 h / radius)
+    if (direction.y >= 0 || dip <= real) return direction;
+    return normalize(float3(direction.x, direction.y * real / dip, direction.z));
+}
 Texture2DArray<float> shadowDepth : register(t1);
 SamplerComparisonState shadowSampler : register(s0);
 Texture2D<float> cloudShadowMap : register(t15);

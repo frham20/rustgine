@@ -139,12 +139,22 @@ pub struct LookSettings {
     pub vignette: f32,
     /// Film grain.
     pub grain: f32,
+    /// How round the Earth looks: 1 its real size, 0 flat. The land is only
+    /// drawn lower with the distance; it is lit and edited flat.
+    pub curvature: f32,
 }
 
 impl LookSettings {
     pub const MIN_SUN_SIZE: f32 = 0.5;
     pub const MAX_SUN_SIZE: f32 = 3.0;
     pub const MAX_SUN_RAYS: f32 = 6.0;
+    pub const MAX_CURVATURE: f32 = 10.0;
+
+    /// Metres that a point drops per square metre of its distance to the camera.
+    pub fn drop_per_square_metre(&self) -> f32 {
+        const EARTH_RADIUS_M: f32 = 6_360_000.0;
+        self.curvature * 0.5 / EARTH_RADIUS_M
+    }
 }
 
 impl Default for LookSettings {
@@ -159,6 +169,7 @@ impl Default for LookSettings {
             ray_softness: 0.6,
             vignette: 0.4,
             grain: 0.25,
+            curvature: 1.0,
         }
     }
 }
@@ -379,6 +390,7 @@ impl Frame {
         ];
         self.look_lens = [look.bloom, look.starburst, look.vignette, look.grain];
         self.look_clouds = [0.0, look.ray_softness, 0.0, 0.0];
+        self.depth_projection[2] = look.drop_per_square_metre();
     }
 
     /// `drift_km` is how far the wind has carried the clouds.

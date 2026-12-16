@@ -35,7 +35,7 @@ pub struct ViewInput {
     stroke: bool,
 }
 
-pub fn draw(ui: &Ui, key: &WindowKey, state: &mut EditorState, shell: &mut Shell) {
+pub fn draw(ui: &Ui, key: &WindowKey, state: &mut EditorState, shell: &mut Shell, curve: f32) {
     state.view = None;
     shell.scene_size = None;
     let mut open = shell.panels.view;
@@ -49,7 +49,7 @@ pub fn draw(ui: &Ui, key: &WindowKey, state: &mut EditorState, shell: &mut Shell
                     | WindowFlags::NO_COLLAPSE
                     | WindowFlags::NO_NAV_INPUTS,
             )
-            .build(|| contents(ui, key, state, shell));
+            .build(|| contents(ui, key, state, shell, curve));
         shell.panels.view = open;
     }
     if shell.scene_size.is_none() {
@@ -105,7 +105,7 @@ fn toolbar(ui: &Ui, shell: &mut Shell) {
     ui.set_cursor_pos([left, below]);
 }
 
-fn contents(ui: &Ui, key: &WindowKey, state: &mut EditorState, shell: &mut Shell) {
+fn contents(ui: &Ui, key: &WindowKey, state: &mut EditorState, shell: &mut Shell, curve: f32) {
     toolbar(ui, shell);
     // The image covers whole pixels, so that the scene is shown one to one.
     let scale = shell.scale;
@@ -182,6 +182,7 @@ fn contents(ui: &Ui, key: &WindowKey, state: &mut EditorState, shell: &mut Shell
     });
     state.view = Some(ViewState {
         view_projection,
+        curve,
         position: position.to_array(),
         size: size.to_array(),
         ray,

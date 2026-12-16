@@ -83,8 +83,8 @@ Trace traceReflection(float3 start, float3 direction, float2 size, float2 pixel)
     result.passedBehind = 0;
     float range = waterReflection.w;
     if (waterReflection.x < 1) return result;
-    float4 clip0 = mul(viewProjection, float4(start, 1));
-    float4 clip1 = mul(viewProjection, float4(start + direction * range, 1));
+    float4 clip0 = projectView(start);
+    float4 clip1 = projectView(start + direction * range);
     if (clip0.w < NEAR_VIEW_DEPTH) return result;
     float reach = 1;
     if (clip1.w < NEAR_VIEW_DEPTH) reach = (clip0.w - NEAR_VIEW_DEPTH) / (clip0.w - clip1.w);
@@ -176,9 +176,9 @@ float4 water_ps(float4 position : SV_Position) : SV_Target {
     float2 uv = position.xy / size;
     float3 ray = cameraRay(uv);
     float3 view = normalize(ray);
-    float3 world = camera.xyz + ray * surface.z;
+    float3 world = flattened(camera.xyz + ray * surface.z);
     float3 n = waterNormal(surface);
-    float depth = sky ? 400 : max(world.y - (camera.y + ray.y * bedDepth), 0);
+    float depth = sky ? 400 : max(world.y - flattened(camera.xyz + ray * bedDepth).y, 0);
 
     // What the water lets through is the lit scene under it, already dimmed by its depth.
     float3 through = sceneColor.Load(pixel).rgb;
@@ -188,10 +188,10 @@ float4 water_ps(float4 position : SV_Position) : SV_Target {
     // that is applied, and no more than a few pixels, so that the sample stays
     // near the pixel and never takes in what is not the bed.
     if (!sky && depth > 0.02 && waterOptics.z > 0) {
-        float3 bent = refract(view, n, 1 / WATER_INDEX);
+        float3 refracted = refract(view, n, 1 / WATER_INDEX);
         float3 flat = refract(view, float3(0, 1, 0), 1 / WATER_INDEX);
-        float4 bedBent = mul(viewProjection, float4(world + bent * (depth / max(-bent.y, 0.05)), 1));
-        float4 bedFlat = mul(viewProjection, float4(world + flat * (depth / max(-flat.y, 0.05)), 1));
+        float4 bedBent = projectView(world + refracted * (depth / max(-refracted.y, 0.05)));
+        float4 bedFlat = projectView(world + flat * (depth / max(-flat.y, 0.05)));
         if (bedBent.w > 0.05 && bedFlat.w > 0.05) {
             float2 shift = (bedBent.xy / bedBent.w - bedFlat.xy / bedFlat.w) * float2(0.5, -0.5) * waterOptics.z;
             float reach = 8.0 / size.y;
@@ -264,6 +264,6 @@ float4 water_ps(float4 position : SV_Position) : SV_Target {
     // fades into, so that no line parts them.
     // Only far off: a lake or a river near at hand is also seen at a low angle,
     // and its shore must not turn pale.
-    float band = exp(-abs(view.y) / 0.022) * smoothstep(3000, 9000, meters) * saturate(lookSky.z);
+    float band = exp(-abs(view.y + horizonDip()) / 0.022) * smoothstep(3000, 9000, meters) * saturate(lookSky.z);
     return float4(lerp(color, cloudLight + behindClouds * horizon, band), 1);
 }

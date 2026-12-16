@@ -22,7 +22,7 @@ Surface projectSurface(float3 world, float3 normal, float3 base) {
     o.normal = normal;
     o.base = base;
     uint pass = drawFlags & 3;
-    o.position = pass == 1 ? mul(lightProjection[shadowSlice], float4(world, 1)) : mul(viewProjection, float4(world, 1));
+    o.position = pass == 1 ? mul(lightProjection[shadowSlice], float4(world, 1)) : projectView(world);
     return o;
 }
 

@@ -72,7 +72,7 @@ float4 god_rays_march_ps(float4 position : SV_Position) : SV_Target {
         // Steps lengthen with the distance.
         float u = (i + offset) / steps;
         float t = reach * u * u;
-        float3 world = camera.xyz + direction * t;
+        float3 world = flattened(camera.xyz + direction * t);
         float density = exp(-max(world.y - lakeLevel, 0) / 1200);
         float passed = exp(-perMetre * density * reach * 2 * u / steps);
         float scattered = clear * (1 - passed);

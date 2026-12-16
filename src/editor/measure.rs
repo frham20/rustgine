@@ -310,6 +310,7 @@ impl Measure {
                 Some(&mut look.vignette),
                 Some(&mut look.grain),
                 Some(&mut look.ray_softness),
+                Some(&mut look.curvature),
             ]
             .into_iter()
             .zip(v)

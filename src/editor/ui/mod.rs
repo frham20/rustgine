@@ -145,7 +145,13 @@ pub fn draw(ui: &Ui, state: &mut EditorState, shell: &mut Shell, renderer: &mut 
     file_menu::draw(ui, state);
     // After the other panels, so that a click on the view ends their editing
     // first.
-    view_panel::draw(ui, &view, state, shell);
+    view_panel::draw(
+        ui,
+        &view,
+        state,
+        shell,
+        renderer.look().drop_per_square_metre(),
+    );
     // After the panels, so that it sees the view of this frame.
     sculpt::update(ui, state);
     shell.cursor = ui.mouse_cursor();

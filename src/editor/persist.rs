@@ -288,6 +288,12 @@ fn visit(v: &mut dyn Visitor, shell: &mut Shell, state: &mut EditorState, render
     );
     v.float("atmosphere_vignette", &mut look.vignette, 0.0, 1.0);
     v.float("atmosphere_grain", &mut look.grain, 0.0, 1.0);
+    v.float(
+        "atmosphere_curvature",
+        &mut look.curvature,
+        0.0,
+        LookSettings::MAX_CURVATURE,
+    );
 
     // God rays.
     v.flag("god_rays_enabled", &mut renderer.effects().god_rays);

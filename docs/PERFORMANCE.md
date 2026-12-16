@@ -15,7 +15,7 @@ The code is `editor/measure.rs`. `RG_MEASURE=1` with a release build: the editor
 | `RG_CAM` | `x,z,height,yaw,pitch` for still phases and captures |
 | `RG_TIME` | Minutes of the day |
 | `RG_CLOUDS` | A preset name, with dashes for spaces |
-| `RG_LOOK` | `sun_size,sun_glow,haze,sky_depth,cloud_cover,bloom,sun_rays,vignette,grain,ray_softness` (leading values suffice) |
+| `RG_LOOK` | `sun_size,sun_glow,haze,sky_depth,cloud_cover,bloom,sun_rays,vignette,grain,ray_softness,curvature` (leading values suffice) |
 | `RG_WATER` | `absorption,visibility,refraction,reflect` (all four) |
 | `RG_OFF` | `clouds,god_rays,grass` |
 | `RG_MEASURE_MAX` | Maximise the window |

@@ -8,8 +8,10 @@ use glam::Vec3;
 /// Longest distance searched, in metres. It only bounds vertical rays.
 const MAX_DISTANCE: f64 = 1.0e7;
 
-/// Returns the first point where the world-space ray meets the map.
-pub fn pick(map: &TerrainMap, origin: Vec3, direction: Vec3) -> Option<Vec3> {
+/// Returns the first point of the map that the ray from the camera meets. The
+/// map is seen lowered by `drop` metres per square metre of distance to the
+/// camera; the point returned is that of the flat map.
+pub fn pick(map: &TerrainMap, origin: Vec3, direction: Vec3, drop: f32) -> Option<Vec3> {
     let direction = direction.normalize_or_zero();
     if direction == Vec3::ZERO || !origin.is_finite() {
         return None;
@@ -20,6 +22,8 @@ pub fn pick(map: &TerrainMap, origin: Vec3, direction: Vec3) -> Option<Vec3> {
     // The ray in cell units along X and Z; heights and distances stay in metres.
     let start = [origin.x, origin.z].map(|v| v / step + cells as f64 * 0.5);
     let slope = [direction.x, direction.z].map(|v| v / step);
+    // Seen from the flat map, the ray rises by this times its length squared.
+    let rise = f64::from(drop) * (direction.x * direction.x + direction.z * direction.z);
 
     // The distances at which the ray is over the map.
     let (mut near, mut far) = (0.0f64, MAX_DISTANCE);
@@ -64,14 +68,19 @@ pub fn pick(map: &TerrainMap, origin: Vec3, direction: Vec3) -> Option<Vec3> {
         let u = start[0] + slope[0] * t - cell[0] as f64;
         let v = start[1] + slope[1] * t - cell[1] as f64;
         // The height of the ray above it at t + s is k2 s² + k1 s + k0.
-        let k0 = origin.y + direction.y * t - (h00 + a * u + b * v + c * u * v);
-        let k1 = direction.y - a * slope[0] - b * slope[1] - c * (u * slope[1] + v * slope[0]);
-        let k2 = -c * slope[0] * slope[1];
+        let k0 = origin.y + direction.y * t + rise * t * t - (h00 + a * u + b * v + c * u * v);
+        let k1 = direction.y + 2.0 * rise * t
+            - a * slope[0]
+            - b * slope[1]
+            - c * (u * slope[1] + v * slope[0]);
+        let k2 = rise - c * slope[0] * slope[1];
         if side == 0.0 {
             side = if k0 < 0.0 { -1.0 } else { 1.0 };
         }
         if let Some(s) = first_crossing(k2 * side, k1 * side, k0 * side, end - t) {
-            return Some((origin + direction * (t + s)).as_vec3());
+            let mut point = origin + direction * (t + s);
+            point.y += rise * (t + s) * (t + s);
+            return Some(point.as_vec3());
         }
 
         if end >= far {

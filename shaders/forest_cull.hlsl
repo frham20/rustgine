@@ -34,7 +34,8 @@ groupshared uint standLods[BATCH_SIZE + 2]; // Invisible sentinels on both sides
 groupshared uint3 laneCommandOffsets[THREADS_PER_VIEW];
 
 uint classify(Stand stand, uint view, float4x4 projection) {
-    float3 center = stand.center;
+    // The camera sees the stands lowered by the curve of the Earth.
+    float3 center = view < FIRST_SHADOW_VIEW ? bent(stand.center) : stand.center;
     float4 planes[6] = {
         projection[3] + projection[0], projection[3] - projection[0],
         projection[3] + projection[1], projection[3] - projection[1],

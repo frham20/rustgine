@@ -108,7 +108,7 @@ GrassVertex ribbonVertex(Blade blade, uint localIndex) {
     float3 tangent = lerp(blade.middle, blade.tip - blade.middle, t);
     GrassVertex output;
     output.world = blade.root + center + sideSign * width * blade.side;
-    output.position = mul(viewProjection, float4(output.world, 1));
+    output.position = projectView(output.world);
     output.normal = normalize(cross(blade.side, tangent));
     output.bladeHeight = center.y / blade.tip.y;
     output.tint = blade.tint;
