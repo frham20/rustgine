@@ -99,6 +99,40 @@ fn join(a: Span, b: Span) -> Span {
 }
 
 impl Terrain {
+    /// An upload buffer of at least `bytes` for the update that is recorded now.
+    /// Each of the two slots of the submissions between frames keeps one, which
+    /// is idle when the slot is used again, as the slot waits for its fence
+    /// first. A buffer too small is replaced, and one too big is not kept.
+    unsafe fn upload_buffer(
+        &mut self,
+        device: &ID3D12Device,
+        staging: &mut Vec<ID3D12Resource>,
+        bytes: u64,
+    ) -> Result<ID3D12Resource> {
+        /// The least size of a kept buffer, and the most.
+        const KEPT: std::ops::RangeInclusive<u64> = (1 << 20)..=(32 << 20);
+        let kept = &mut self.uploads[self.upload_slot];
+        if let Some(buffer) = kept.as_ref().filter(|b| b.GetDesc().Width >= bytes) {
+            return Ok(buffer.clone());
+        }
+        if let Some(old) = kept.take() {
+            staging.push(old);
+        }
+        let size = bytes.next_power_of_two().max(*KEPT.start());
+        let source = buffer(
+            device,
+            if KEPT.contains(&size) { size } else { bytes },
+            D3D12_HEAP_TYPE_UPLOAD,
+            D3D12_RESOURCE_STATE_GENERIC_READ,
+        )?;
+        if KEPT.contains(&size) {
+            *kept = Some(source.clone());
+        } else {
+            staging.push(source.clone());
+        }
+        Ok(source)
+    }
+
     /// Brings the copy of the map up to date within `rect` and returns the span
     /// of each row from `rect.min.y` that changed.
     fn take_heights(
@@ -203,15 +237,11 @@ impl Terrain {
         let tile_bytes = (tile_errors * size_of::<f32>()) as u64;
         let error_bytes = tiles.len() as u64 * tile_bytes;
         let vertex_count: usize = rows.iter().map(|&(_, x0, x1)| (x1 - x0) as usize).sum();
-        let source = buffer(
-            device,
-            error_bytes + vertex_count as u64 * 16,
-            D3D12_HEAP_TYPE_UPLOAD,
-            D3D12_RESOURCE_STATE_GENERIC_READ,
-        )?;
+        let source = self.upload_buffer(device, staging, error_bytes + vertex_count as u64 * 16)?;
         let mut mapped = ptr::null_mut();
         source.Map(0, Some(&D3D12_RANGE::default()), Some(&mut mapped))?;
-        // New committed resources are zeroed, so every element is a valid value.
+        // The buffer may hold what the last update left in it, and every element
+        // that the GPU reads is written below.
         let errors = slice::from_raw_parts_mut(mapped.cast::<f32>(), tiles.len() * tile_errors);
         let vertices = slice::from_raw_parts_mut(
             mapped
@@ -225,6 +255,8 @@ impl Terrain {
             .zip(&tiles)
             .for_each(|(errors, &tile)| {
                 for (side, errors) in errors.chunks_mut(ERRORS_PER_ROOT as usize).enumerate() {
+                    // Entry 0 belongs to no node and is never read.
+                    errors[0] = 0.0;
                     write_root_errors(map, 2 * tile + side as u32, errors);
                 }
             });
@@ -270,7 +302,6 @@ impl Terrain {
         for target in [&relief.node_errors, &relief.base_vertices] {
             transition(list, target, D3D12_RESOURCE_STATE_COPY_DEST, SRV);
         }
-        staging.push(source);
         self.catch_up = true;
         self.restart();
         Ok(true)

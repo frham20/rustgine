@@ -198,6 +198,7 @@ impl Renderer {
         ) -> Result<()>,
     ) -> Result<()> {
         let slot = &mut self.map_sync.uploads[self.map_sync.next];
+        self.scene.terrain.upload_slot = self.map_sync.next;
         self.map_sync.next ^= 1;
         self.timeline.wait(slot.fence_value)?;
         slot.staging.clear();

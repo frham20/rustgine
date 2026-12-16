@@ -344,6 +344,10 @@ pub struct Terrain {
     /// The passes of the next catch-up after an edit, which the last ones
     /// that were measured size.
     catch_up_passes: u32,
+    /// The upload buffers that the updates between frames reuse, by slot.
+    uploads: [Option<ID3D12Resource>; 2],
+    /// The slot of the submission that records the next update.
+    pub upload_slot: usize,
     lod_view: Option<TerrainLodView>,
     generation: u64,
     settled: bool,
@@ -381,6 +385,8 @@ impl Terrain {
             initialized: false,
             catch_up: false,
             catch_up_passes: MAX_DEPTH,
+            uploads: [None, None],
+            upload_slot: 0,
             lod_view: None,
             generation: 0,
             settled: false,
