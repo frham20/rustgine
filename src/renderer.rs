@@ -120,6 +120,8 @@ pub struct Renderer {
     scenery_shadows_valid: bool,
     pub last_gpu_ms: [f64; 10],
     pub last_record_ms: f64,
+    /// Whether `RG_MEASURE` is set: the frames are timed, and wait for the GPU.
+    measuring: bool,
     map_sync: MapSync,
     overlay: Overlay,
     _terrain_textures: ID3D12Resource,
@@ -326,6 +328,7 @@ impl Renderer {
             scenery_shadows_valid: false,
             last_gpu_ms: [0.0; 10],
             last_record_ms: 0.0,
+            measuring: std::env::var_os("RG_MEASURE").is_some(),
             map_sync,
             overlay,
             _terrain_textures: terrain_textures,

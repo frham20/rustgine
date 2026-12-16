@@ -60,7 +60,7 @@ impl Renderer {
         capture: Option<&Path>,
     ) -> AppResult<bool> {
         let started = std::time::Instant::now();
-        let measure = std::env::var_os("RG_MEASURE").is_some();
+        let measure = self.measuring;
         if self.overlay.retires_textures(&interface) {
             self.idle()?;
         }
