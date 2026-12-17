@@ -76,13 +76,21 @@ fn main() {
         ("pine_ps", "ps_6_0"),
         ("lake_vs", "vs_6_0"),
         ("lake_ps", "ps_6_0"),
+        ("tree_vs", "vs_6_0"),
+        ("tree_ps", "ps_6_0"),
+        ("tree_wire_ps", "ps_6_0"),
+        ("tree_line_vs", "vs_6_0"),
+        ("tree_line_ps", "ps_6_0"),
+        ("tree_background_ps", "ps_6_0"),
         ("imgui_vs", "vs_6_0"),
         ("imgui_ps", "ps_6_0"),
     ];
     // Every entry point is its own run of the compiler, and they do not depend
     // on each other: compile them all at once.
     let compile = |entry: &str, profile: &str| {
-        let source = if matches!(entry, "deferred_ps" | "clouds_ps" | "cloud_shadow_ps") {
+        let source = if entry.starts_with("tree_") {
+            "shaders/tree_preview.hlsl"
+        } else if matches!(entry, "deferred_ps" | "clouds_ps" | "cloud_shadow_ps") {
             "shaders/deferred.hlsl"
         } else if entry == "water_ps" {
             "shaders/water.hlsl"

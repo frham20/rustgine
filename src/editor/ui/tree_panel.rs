@@ -11,7 +11,7 @@ use crate::{
             ConiferParams, MAX_BRANCHES, MAX_HEIGHT_M, MAX_SPRAYS, MAX_WHORLS, MIN_HEIGHT_M,
             PRESETS,
         },
-        raster::ViewMode,
+        view::ViewMode,
     },
 };
 use dear_imgui_rs::{Ui, WindowFlags, WindowKey};

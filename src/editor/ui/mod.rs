@@ -205,6 +205,7 @@ fn trees_workspace(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
         windows.tree_view.clone(),
     );
     let editor = &mut state.tree_editor;
+    editor.hide_preview();
     let panels = &mut shell.panels;
     tree_panel::parameters(ui, &tree, &mut panels.tree, editor);
     tree_panel::view_settings(ui, &view, &mut panels.tree_view, editor);

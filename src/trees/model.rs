@@ -5,13 +5,8 @@ use super::{params::ConiferParams, texture::Random};
 use glam::{Vec2, Vec3};
 use std::f32::consts::TAU;
 
-/// What a triangle is made of.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Material {
-    Bark,
-    Needles,
-}
-
+/// Laid out as the preview's vertex buffer reads it: 36 bytes.
+#[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct Vertex {
     pub position: Vec3,

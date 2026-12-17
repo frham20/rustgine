@@ -4,14 +4,14 @@ The tree editor makes conifers from a list of parameters. It lives in the **Tree
 
 ## Generation (`src/trees/`)
 
-CPU only, no Direct3D; the same code feeds the preview and, later, the export.
+CPU only, no Direct3D; the same code feeds the preview (which draws the mesh on the GPU) and, later, the export.
 
 | File | Holds |
 |---|---|
 | `params.rs` | `ConiferParams` (every parameter, its range in `clamped`) and `PRESETS` (Pine, Spruce, Fir, Larch) |
 | `model.rs` | `generate(&ConiferParams) -> TreeMesh` |
-| `texture.rs` | `needle_spray()`, the 128 × 256 picture of a spray of needles; `Random` (splitmix64), `Texture::sample` |
-| `raster.rs` | The software renderer of the preview: `render`, `OrbitCamera`, `ViewSettings`, `ViewMode` |
+| `texture.rs` | `needle_spray()`, the 128 × 256 picture of a spray of needles; `Random` (splitmix64) |
+| `view.rs` | What the preview looks from: `OrbitCamera`, `ViewSettings`, `ViewMode` |
 
 **Determinism:** the parameters, seed included, decide the mesh and nothing else.
 
@@ -21,14 +21,17 @@ CPU only, no Direct3D; the same code feeds the preview and, later, the export.
 
 **Adding a parameter:** the field in `ConiferParams` with its range in `clamped` and in every preset; the use in `model.rs`; the control in `editor/ui/tree_panel.rs` (same range); this page. The parameters are not saved yet (they start from the Pine preset); the file that will keep them is planned with the library.
 
-## Preview (`raster.rs`, `editor/tree_editor.rs`)
+## Preview (`renderer/tree_preview.rs`, `shaders/tree_preview.hlsl`, `editor/tree_editor.rs`)
 
-The preview is not a Direct3D pass: the picture is rendered on the CPU and shown by the interface like an icon. This keeps it independent of the map, and the same renderer will make the thumbnails of the library and the picture inside a package.
+The preview is a small Direct3D pass of its own. It does not use the scene, so it needs no map and does not depend on the terrain settings: it draws into a 4× multisampled RGBA8 target with its own depth (`PREVIEW_RTV`, `PREVIEW_DSV`), resolves it into a texture, and the interface shows that texture from user slot `PREVIEW_SLOT`. That slot is drawn like the icons (in the colours of the style), so HDR needs no special case, which is why the shader does its own tone mapping and gamma (`sqrt`).
 
-* **Rasteriser:** triangles are projected, sorted into bands of 16 rows, and the bands are filled in parallel (rayon) with a depth buffer. Needle cards are alpha-tested against `needle_spray`. Light is one Sun (direction from the azimuth and elevation of the view settings) and a sky ambient, scaled by `occlusion`; foliage is lit with a wrap so that light passes through needles. Gamma 2 stands for sRGB. The ground is not geometry: each pixel above the horizon line meets the plane `y = 0`, with a soft shadow of the crown and haze with distance.
-* **Modes:** Lit, Wireframe (dimmed lit image under the edges of the triangles), Skeleton (the trunk and branches as lines).
-* **Quality:** while something changes (a slider, the camera, the turntable) the picture is drawn at one sample per pixel; 150 ms after it stops, at 2 × 2 samples (`TreeEditor::refresh`, `REFINE_AFTER`). Pictures over 1.8 million pixels stay at one sample.
-* **To the screen:** `TreeEditor::picture()` gives a `PreviewPicture` (size, RGBA, `serial`). `Renderer::draw_editor` takes it as its third argument; `renderer/preview_image.rs` keeps an RGBA8 texture of that size (recreated after an `idle`, like the view texture), copies a new picture into it from a per-frame-slot upload buffer, and the interface draws it from user slot `PREVIEW_SLOT`. That slot is drawn like the icons (in the colours of the style), so HDR needs no special case.
+* **When:** `Renderer::draw_editor` takes an `Option<TreePreviewFrame>` as its third argument (size in pixels, the mesh with a `mesh_serial`, the camera, the view settings, the tone). `TreeEditor::preview_frame()` gives it while the Trees workspace shows the preview panel; the panel tells its size each frame (`show_preview`). The pass is recorded at the start of the frame, before the interface.
+* **Targets:** `fit_tree_preview` recreates them (after an `idle`, like the view texture) when the size changes.
+* **Mesh:** `mesh_serial` changes whenever the tree grows again; the renderer then uploads the vertex and index buffers (`upload_to_gpu`) and keeps the old ones until the frame slot is reused. `trees::model::Vertex` is `#[repr(C)]` and is the vertex layout (36 bytes).
+* **Needles:** the cards wear `needle_spray()`, uploaded with 8 mips (`SPRAY_MIPS`) at `PREVIEW_SRV`. The shader turns alpha into coverage (alpha to coverage by hand, with a per-pixel rotation of the mask so that edges dither), so cards need no sorting.
+* **Passes:** the background (a full-screen triangle: sky, ground, soft oval shadow and haze from the camera rays), then bark (indices `0..needle_start`) and needles (the `Draw` root constant selects the material). Wireframe mode adds the edges (wireframe fill with a depth bias) over a dimmed lit image; Skeleton mode draws the `skeleton` lines (trunk, then branches) over a flat dark background.
+* **Light:** one Sun (direction from the azimuth and elevation of the view settings) and a sky ambient, scaled by `occlusion`; foliage is lit with a wrap so that light passes through needles.
+* **Constants:** `Constants` in `tree_preview.rs` and `cbuffer Preview` in `tree_preview.hlsl` are the same block written twice, in the same order. There is one 256-byte upload buffer per frame slot (`FrameSlot::preview_constants`).
 * **Controls:** over the picture, drag any button to turn the camera, wheel to zoom, F to frame the tree.
 
 ## Workspaces and panels (`editor/ui/`)
@@ -45,7 +48,7 @@ The status bar shows the tree (height, width, triangles, seed) instead of the ma
 
 ## Limits
 
-The shadow on the ground is a soft oval, not the silhouette of the tree; the ground has no texture; the crown has no self-shadowing beyond `occlusion`. Drawing is on the CPU: about 45 ms for a 1030 × 760 picture at one sample on 4 cores (release build), so a turntable or a drag is a matter of tens of frames a second, and a debug build is far slower.
+The shadow on the ground is a soft oval, not the silhouette of the tree; the ground has no texture; the crown has no self-shadowing beyond `occlusion`; the preview is drawn every frame the panel is visible, even while nothing moves.
 
 ## Planned
 

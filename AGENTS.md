@@ -44,7 +44,7 @@ The map of the source is in [Source layout](docs/ARCHITECTURE.md#source-layout).
 - `src/editor/`: state, panels and menus (`ui/`), brushes, picking and undo (`tools/`), `.rgterrain` files, saved settings (`persist.rs`), measurement runs (`measure.rs`). The editor depends on the engine, never the reverse.
 - `src/renderer.rs`, `src/renderer/`, `pipeline.rs`, `gpu.rs`, `scene.rs`: the engine that both modes draw with.
 - `src/terrain/`: the map, the generator, water, trees, vista, and the terrain on the GPU.
-- `src/trees/`: the procedural conifer of the tree editor and its CPU preview (no Direct3D).
+- `src/trees/`: the procedural conifer of the tree editor (no Direct3D; the preview pass is `renderer/tree_preview.rs`).
 - `shaders/`: HLSL, compiled by DXC in `build.rs` with warnings as errors and embedded in the executable.
 - `tools/`: scripts that bake assets. `docs/`: architecture, rendering, terrain, editor, features, recipes, performance, known issues.
 

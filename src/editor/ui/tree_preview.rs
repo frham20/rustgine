@@ -1,4 +1,5 @@
-//! The preview of the tree: its picture, turned with the mouse.
+//! The preview of the tree: the picture that the renderer draws, turned with
+//! the mouse.
 
 use crate::{editor::tree_editor::TreeEditor, renderer::preview_texture};
 use dear_imgui_rs::{
@@ -41,7 +42,8 @@ fn contents(ui: &Ui, editor: &mut TreeEditor, scale: f32) {
         return;
     }
     let (position, size) = (min / scale, pixels / scale);
-    editor.refresh([pixels.x as u32, pixels.y as u32], ui.io().delta_time());
+    editor.update(ui.io().delta_time());
+    editor.show_preview([pixels.x as u32, pixels.y as u32]);
     ui.with_window_draw_list(|list| {
         list.add_image(
             preview_texture(),

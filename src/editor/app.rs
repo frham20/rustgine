@@ -72,8 +72,6 @@ pub unsafe fn run(
     if std::env::var("RG_WORKSPACE").is_ok_and(|name| name.eq_ignore_ascii_case("trees")) {
         shell.workspace = Workspace::Trees;
     }
-    // A capture is taken at once, so it gets the smoothed preview at once.
-    state.tree_editor.smooth_at_once = capture.is_some();
     if let Some(measure) = measure.as_mut() {
         measure.prepare(hwnd, &mut state, renderer, &mut shell)?;
     }
@@ -160,8 +158,8 @@ pub unsafe fn run(
             refining = renderer.draw_editor(
                 overlay,
                 view_panel::scene_view(&shell),
-                (shell.workspace == Workspace::Trees && shell.panels.tree_preview)
-                    .then(|| state.tree_editor.picture())
+                (shell.workspace == Workspace::Trees)
+                    .then(|| state.tree_editor.preview_frame())
                     .flatten(),
                 capture_now.or(shot),
             )?;

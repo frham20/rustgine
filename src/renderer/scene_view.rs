@@ -5,7 +5,7 @@
 use super::{
     imgui::user_texture_id,
     layout::{SAMPLE_STATE, VIEW_RTV},
-    preview_image::PreviewPicture,
+    tree_preview::TreePreviewFrame,
     RenderMode, Renderer,
 };
 use crate::{
@@ -56,7 +56,7 @@ impl Renderer {
         &mut self,
         interface: PendingFrame<'_>,
         view: Option<SceneView<'_>>,
-        preview: Option<PreviewPicture<'_>>,
+        preview: Option<TreePreviewFrame<'_>>,
         capture: Option<&Path>,
     ) -> AppResult<bool> {
         let started = std::time::Instant::now();
@@ -68,7 +68,7 @@ impl Renderer {
             self.fit_view(view.size)?;
         }
         if let Some(preview) = &preview {
-            self.fit_preview(preview.size)?;
+            self.fit_tree_preview(preview.size)?;
         }
         let i = self.swap.GetCurrentBackBufferIndex() as usize;
         let slot = &mut self.slots[i];
@@ -77,7 +77,7 @@ impl Renderer {
         slot.allocator.Reset()?;
         self.list.Reset(&slot.allocator, None)?;
         if let Some(preview) = &preview {
-            self.record_preview(i, preview)?;
+            self.record_tree_preview(i, preview)?;
         }
         let timer = if measure {
             Some(crate::capture::SceneTimer::new(&self.device)?)

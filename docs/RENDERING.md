@@ -31,7 +31,7 @@
 | 15 | Bloom down and up (≤ 6 levels) | `bloom_pass` | `bloom.hlsl` | bloom 0 | `output` |
 | 16 | Output: bloom, sun rays, vignette, tone map, grain, FPS HUD | `record_output` | `output_ps` | | `output` |
 
-The editor then draws the interface over the back buffer (`draw_editor`, `renderer/imgui.rs`, `imgui.hlsl`), and the HDR calibration patches. **`draw` and `draw_editor` each record the output and the capture: change both.** They end with the same `present_frame`.
+The editor then draws the interface over the back buffer (`draw_editor`, `renderer/imgui.rs`, `imgui.hlsl`), and the HDR calibration patches. The Trees workspace adds a pass before the interface, `record_tree_preview` (`tree_preview.hlsl`, [TREES](TREES.md)): its own multisampled target, not the scene. **`draw` and `draw_editor` each record the output and the capture: change both.** They end with the same `present_frame`.
 
 What each shader does, briefly:
 
@@ -111,6 +111,7 @@ HLSL trap: `condition ? f() : g()` evaluates both sides. Put costly work under `
 | Tree seed scale 13.198 | `terrain/trees.rs` `SEED_SCALE` | `scenery.hlsl` |
 | Scale of the beams of sunlight 4 | `renderer/layout.rs` `GOD_RAYS_DIVISOR` | `god_rays.hlsl` `RAYS_DIVISOR` |
 | Cloud shapes and constants | `clouds.rs` `Shape`, `CloudSettings::constants` | `clouds.hlsli` |
+| Tree preview constants | `renderer/tree_preview.rs` `Constants` | `tree_preview.hlsl` `Preview` |
 | Root and slot indices | `pipeline.rs`, `renderer/layout.rs` | the `register(...)` of each shader |
 
 A mismatch compiles and runs: it shows as a wrong picture or a device removal.
