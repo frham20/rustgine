@@ -67,6 +67,13 @@ pub unsafe fn run(
     if let Some(persist) = persist.as_mut() {
         persist.load(hwnd, interface, &mut shell, &mut state, renderer);
     }
+    // `RG_WORKSPACE=trees` opens the tree editor, which a capture cannot choose
+    // from the saved settings.
+    if std::env::var("RG_WORKSPACE").is_ok_and(|name| name.eq_ignore_ascii_case("trees")) {
+        shell.workspace = Workspace::Trees;
+    }
+    // A capture is taken at once, so it gets the smoothed preview at once.
+    state.tree_editor.smooth_at_once = capture.is_some();
     if let Some(measure) = measure.as_mut() {
         measure.prepare(hwnd, &mut state, renderer, &mut shell)?;
     }

@@ -44,6 +44,9 @@ pub struct TreeEditor {
     pub camera: OrbitCamera,
     /// Whether the tree turns on its own.
     pub turntable: bool,
+    /// Draws the smoothed picture without waiting for the preview to stand
+    /// still, for a capture.
+    pub smooth_at_once: bool,
     grown: ConiferParams,
     mesh: TreeMesh,
     texture: Texture,
@@ -60,6 +63,7 @@ impl TreeEditor {
             view: ViewSettings::default(),
             camera: OrbitCamera::framing(params.height_m),
             turntable: false,
+            smooth_at_once: false,
             grown: params,
             mesh: generate(&params),
             texture: needle_spray(),
@@ -101,7 +105,7 @@ impl TreeEditor {
         let smooth = match &mut self.shown {
             Some(shown) if shown.source == source => {
                 let due = !shown.smoothed
-                    && now.duration_since(shown.since) >= REFINE_AFTER
+                    && (self.smooth_at_once || now.duration_since(shown.since) >= REFINE_AFTER)
                     && size[0] * size[1] <= MAX_SMOOTHED_PIXELS;
                 shown.smoothed |= due;
                 if !due {
