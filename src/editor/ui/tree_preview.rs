@@ -63,7 +63,7 @@ pub fn draw(ui: &Ui, key: &WindowKey, open: &mut bool, editor: &mut TreeEditor, 
 fn contents(ui: &Ui, editor: &mut TreeEditor, scale: f32) {
     // The image covers whole pixels, so that it is shown one to one.
     let corner = Vec2::from(ui.cursor_screen_pos());
-    let bar = ui.frame_height() + 2.0 * BAR_PADDING;
+    let bar = bar_layout(ui, &bar_widths(ui), ui.content_region_avail()[0]).1;
     let available = Vec2::from(ui.content_region_avail()) - Vec2::new(0.0, bar);
     let min = (corner * scale).ceil();
     let pixels = ((corner + available) * scale).floor() - min;
@@ -103,6 +103,39 @@ fn contents(ui: &Ui, editor: &mut TreeEditor, scale: f32) {
     toolbar(ui, editor, position + Vec2::new(0.0, size.y), size.x, bar);
 }
 
+/// The labels of the buttons of the toolbar after the drop-down, in order.
+const BAR_BUTTONS: [&str; 3] = ["Ground", "Turntable", "Frame the tree"];
+
+/// The width of each item of the toolbar, in the order they are drawn: the modes,
+/// the drop-down, the other buttons.
+fn bar_widths(ui: &Ui) -> Vec<f32> {
+    let padding = 2.0 * ui.clone_style().frame_padding()[0];
+    let button = |name: &str| ui.calc_text_size(name)[0] + padding;
+    let modes = VIEW_MODES.iter().map(|(_, name, _)| button(name));
+    let others = BAR_BUTTONS.iter().map(|name| button(name));
+    modes
+        .chain(std::iter::once(LEVEL_WIDTH))
+        .chain(others)
+        .collect()
+}
+
+/// Where each item goes from the corner of the bar, and the height of the bar:
+/// the items fill a row of `width` and go on to the next one when they do not fit.
+fn bar_layout(ui: &Ui, widths: &[f32], width: f32) -> (Vec<Vec2>, f32) {
+    let spacing = ui.clone_style().item_spacing();
+    let row = ui.frame_height() + spacing[1];
+    let (mut x, mut y) = (BAR_PADDING, BAR_PADDING);
+    let mut places = Vec::with_capacity(widths.len());
+    for &item in widths {
+        if x > BAR_PADDING && x + item + BAR_PADDING > width {
+            (x, y) = (BAR_PADDING, y + row);
+        }
+        places.push(Vec2::new(x, y));
+        x += item + spacing[0];
+    }
+    (places, y + ui.frame_height() + BAR_PADDING)
+}
+
 /// The bar under the picture: how the tree is drawn, which level of detail, the
 /// ground, the turntable and the framing.
 fn toolbar(ui: &Ui, editor: &mut TreeEditor, corner: Vec2, width: f32, height: f32) {
@@ -115,17 +148,18 @@ fn toolbar(ui: &Ui, editor: &mut TreeEditor, corner: Vec2, width: f32, height: f
         .filled(true)
         .build();
     });
-    ui.set_cursor_screen_pos((corner + Vec2::splat(BAR_PADDING)).to_array());
-    for (index, (mode, name, help)) in VIEW_MODES.into_iter().enumerate() {
-        if index > 0 {
-            ui.same_line();
-        }
+    let (places, _) = bar_layout(ui, &bar_widths(ui), width);
+    let mut places = places.into_iter();
+    let mut place =
+        || ui.set_cursor_screen_pos((corner + places.next().unwrap_or_default()).to_array());
+    for (mode, name, help) in VIEW_MODES {
+        place();
         if toggle_button(ui, name, editor.view.mode == mode) {
             editor.view.mode = mode;
         }
         tooltip(ui, help);
     }
-    ui.same_line();
+    place();
     ui.set_next_item_width(LEVEL_WIDTH);
     let names = LEVELS.map(|(_, name)| name);
     let mut level = LEVELS
@@ -136,17 +170,17 @@ fn toolbar(ui: &Ui, editor: &mut TreeEditor, corner: Vec2, width: f32, height: f
         editor.shown = LEVELS[level].0;
     }
     tooltip(ui, "The level of detail of the tree.");
-    ui.same_line();
+    place();
     if toggle_button(ui, "Ground", editor.view.ground) {
         editor.view.ground = !editor.view.ground;
     }
     tooltip(ui, "The ground and the shadow under the tree.");
-    ui.same_line();
+    place();
     if toggle_button(ui, "Turntable", editor.turntable) {
         editor.turntable = !editor.turntable;
     }
     tooltip(ui, "The tree turns on its own.");
-    ui.same_line();
+    place();
     if ui.button("Frame the tree") {
         editor.frame();
     }
