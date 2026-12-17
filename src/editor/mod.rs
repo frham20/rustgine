@@ -1,6 +1,8 @@
 //! The terrain editor, which is the default mode.
 
 mod app;
+mod biome_editor;
+mod biome_library;
 mod map_file;
 mod measure;
 mod persist;
@@ -66,6 +68,8 @@ pub struct EditorState {
     pub trees: TreeTool,
     /// The tree that the Trees workspace edits.
     pub tree_editor: tree_editor::TreeEditor,
+    /// The biome that the Biomes workspace edits.
+    pub biomes: biome_editor::BiomeEditor,
     /// Taken by the frame loop after each frame.
     pub change: MapChange,
     /// Where the trees placed by hand changed, taken after each frame like
@@ -90,6 +94,7 @@ impl EditorState {
             view: None,
             trees: Default::default(),
             tree_editor: tree_editor::TreeEditor::new(),
+            biomes: biome_editor::BiomeEditor::new(),
             change: MapChange::None,
             tree_change: None,
             unsaved: false,

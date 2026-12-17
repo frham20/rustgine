@@ -19,10 +19,27 @@
 
 use super::biome::{clean_name, Biome, BiomeTree, MAX_TREES};
 use crate::trees::params::Field;
-use std::{collections::HashMap, fs, path::Path};
+use std::{collections::HashMap, fs, io, path::Path};
 
 pub const EXTENSION: &str = "rgbiome";
 const VERSION: u32 = 1;
+
+/// The file of `biome`: the version, the names, then every number of
+/// `Biome::visit`. The text of a number reads back as the same number.
+fn text(biome: &Biome) -> String {
+    let mut out = format!("{EXTENSION}={VERSION}\nname={}\n", biome.name);
+    for (i, tree) in biome.trees.iter().enumerate() {
+        out += &format!("tree.{i}.name={}\n", tree.name);
+    }
+    let mut copy = biome.clone();
+    copy.visit(&mut |key, field| {
+        out += &match field {
+            Field::Number(value, ..) => format!("{key}={value}\n"),
+            Field::Count(value, ..) => format!("{key}={value}\n"),
+        };
+    });
+    out
+}
 
 pub fn parse(text: &str) -> Result<Biome, String> {
     let lines: HashMap<&str, &str> = text
@@ -69,9 +86,36 @@ pub fn load(path: &Path) -> Result<Biome, String> {
     parse(&text)
 }
 
+/// Writes beside the file first, so that a failure does not lose the old one.
+pub fn save(biome: &Biome, path: &Path) -> io::Result<()> {
+    let partial = path.with_extension("partial");
+    fs::write(&partial, text(biome))?;
+    fs::rename(&partial, path)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What a biome writes reads back as the same biome.
+    #[test]
+    fn a_biome_comes_back_from_its_file() {
+        let mut biome = Biome {
+            name: "Mixed".into(),
+            forest_density: 0.75,
+            ..Biome::default()
+        };
+        biome.grass.color = [0.1, 0.55, 0.3];
+        biome.grass.density_percent = 240;
+        biome.trees.push(BiomeTree {
+            name: "Spruce".into(),
+            params: crate::trees::params::ConiferParams::SPRUCE,
+            share: 12.5,
+            height_min_m: 9.0,
+            height_max_m: 33.3,
+        });
+        assert_eq!(parse(&text(&biome)).unwrap(), biome);
+    }
 
     /// A file that names two trees and sets some of their numbers reads as that
     /// biome, with the Pine for what it leaves out and the ranges kept.

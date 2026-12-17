@@ -280,7 +280,7 @@ fn open_biome(hwnd: HWND, state: &mut EditorState) -> Result<(), String> {
     };
     let biome = biomes::file::load(&path)
         .map_err(|error| format!("Could not open {}\n\n{error}", path.display()))?;
-    state.map.biome = biome;
+    state.history.replace_biome(&mut state.map, biome);
     state.unsaved = true;
     Ok(())
 }

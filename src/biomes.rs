@@ -6,3 +6,4 @@
 pub mod binary;
 pub mod biome;
 pub mod file;
+pub mod preview;

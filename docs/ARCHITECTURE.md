@@ -23,7 +23,7 @@ Dependencies (`Cargo.toml`): `windows`, `glam`, `rayon`, `dear-imgui-rs`, `png` 
 | `src/clouds.rs` | Cloud layers, presets, drift |
 | `src/grass.rs`, `src/grass/compute.rs` | Grass |
 | `src/terrain.rs`, `src/terrain/` | The map and all that derives from it; the generator; the GPU level of detail |
-| `src/biomes.rs`, `src/biomes/` | The biome of a map: its trees and the look of its grass, as data, and the `.rgbiome` file ([BIOMES](BIOMES.md)) |
+| `src/biomes.rs`, `src/biomes/` | The biome of a map: its trees and the look of its grass, as data, the `.rgbiome` file and the test patch of the biome editor ([BIOMES](BIOMES.md)) |
 | `src/trees.rs`, `src/trees/` | The procedural conifer: parameters, mesh and levels of detail, meshes of the map's forest, textures, billboard, `.usdz` and `.rgtree` files, camera and light of the preview ([TREES](TREES.md)) |
 | `shaders/` | HLSL, compiled by `build.rs` with DXC and embedded |
 | `assets/` | Terrain tiles (DDS, see [assets/terrain/README.md](../assets/terrain/README.md)), cloud noise, icon atlas |

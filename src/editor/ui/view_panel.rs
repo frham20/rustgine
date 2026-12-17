@@ -10,7 +10,7 @@ use super::{
 };
 use crate::editor::{tools::tree_tool, EditorState, ViewState};
 use crate::{
-    camera::view_ray,
+    camera::{view_ray, Camera},
     renderer::{view_texture, RenderMode, SceneView},
     scene::Frame,
 };
@@ -83,7 +83,7 @@ const TOOLBAR_BUTTON_SIDE: f32 = 32.0;
 
 /// A row of buttons above the image that sets the rendering mode. F1 cycles
 /// the same modes, so both stay in step.
-fn toolbar(ui: &Ui, shell: &mut Shell) {
+pub(super) fn toolbar(ui: &Ui, shell: &mut Shell) {
     if ui.is_key_pressed_with_repeat(Key::F1, false) {
         shell.render_mode = shell.render_mode.next();
     }
@@ -143,7 +143,7 @@ fn contents(ui: &Ui, key: &WindowKey, state: &mut EditorState, shell: &mut Shell
     // Only once the button is down: the click frame still holds the mouse
     // movement that led to it.
     if shell.view_input.flying {
-        fly(ui, shell);
+        fly(ui, shell.look, shell.scale, &mut shell.camera);
     }
     if hovered && !shell.view_input.flying && state.tool_active() {
         resize_brush(ui, state);
@@ -211,14 +211,13 @@ fn resize_brush(ui: &Ui, state: &mut EditorState) {
     *radius = (*radius * factor).clamp(*range.start(), *range.end());
 }
 
-/// Moves the camera with the mouse and the keys of this frame.
-fn fly(ui: &Ui, shell: &mut Shell) {
+/// Moves `camera` with the mouse and the keys of this frame. `held` is the
+/// movement of the mouse in pixels while the cursor is held, if it is.
+pub(super) fn fly(ui: &Ui, held: Option<Vec2>, scale: f32, camera: &mut Camera) {
     let io = ui.io();
     let seconds = io.delta_time().min(0.1);
     // Physical pixels: from the held cursor, or else from the interface.
-    let look = shell
-        .look
-        .unwrap_or_else(|| Vec2::from(io.mouse_delta()) * shell.scale);
+    let look = held.unwrap_or_else(|| Vec2::from(io.mouse_delta()) * scale);
     let wheel = io.mouse_wheel();
     let boost = io.key_shift();
     // Ctrl combinations are shortcuts, not movement.
@@ -231,7 +230,6 @@ fn fly(ui: &Ui, shell: &mut Shell) {
                 - f32::from(u8::from(ui.is_key_down(negative)))
         }
     };
-    let camera = &mut shell.camera;
     if wheel != 0.0 {
         camera.speed_kmh = (camera.speed_kmh * WHEEL_SPEED_STEP.powf(wheel))
             .clamp(MIN_CAMERA_SPEED_KMH, MAX_CAMERA_SPEED_KMH);
@@ -241,11 +239,12 @@ fn fly(ui: &Ui, shell: &mut Shell) {
     camera.rise(axis(Key::E, Key::Q), seconds, boost);
 }
 
-/// The renderer's description of the view that this frame's interface shows.
-pub fn scene_view(shell: &Shell) -> Option<SceneView<'_>> {
+/// The renderer's description of the view that this frame's interface shows, seen
+/// from `camera`.
+pub fn scene_view<'a>(shell: &'a Shell, camera: &'a Camera) -> Option<SceneView<'a>> {
     shell.scene_size.map(|size| SceneView {
         size,
-        camera: &shell.camera,
+        camera,
         animation: shell.animation,
         mode: shell.render_mode,
     })

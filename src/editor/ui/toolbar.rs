@@ -53,7 +53,7 @@ pub fn draw(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
         });
 }
 
-/// The two buttons that choose what the window is for.
+/// The buttons that choose what the window is for.
 fn workspace_switch(ui: &Ui, shell: &mut Shell) {
     ui.same_line();
     ui.dummy([12.0, 0.0]);
@@ -67,6 +67,11 @@ fn workspace_switch(ui: &Ui, shell: &mut Shell) {
             Workspace::Trees,
             "Trees",
             "Make trees and see them in a preview.",
+        ),
+        (
+            Workspace::Biomes,
+            "Biomes",
+            "Choose the trees and the grass of a map, and see them on a patch.",
         ),
     ] {
         ui.same_line();

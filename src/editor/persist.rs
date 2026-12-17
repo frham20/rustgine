@@ -166,6 +166,9 @@ fn visit(v: &mut dyn Visitor, shell: &mut Shell, state: &mut EditorState, render
     v.flag("panel_tree", &mut panels.tree);
     v.flag("panel_tree_preview", &mut panels.tree_preview);
     v.flag("panel_tree_library", &mut panels.tree_library);
+    v.flag("panel_biome", &mut panels.biome);
+    v.flag("panel_biome_preview", &mut panels.biome_preview);
+    v.flag("panel_biome_library", &mut panels.biome_library);
     let export = &mut state.tree_editor.export;
     v.flag("tree_export_z_up", &mut export.z_up);
     v.flag("tree_export_centimetres", &mut export.centimetres);
@@ -179,11 +182,11 @@ fn visit(v: &mut dyn Visitor, shell: &mut Shell, state: &mut EditorState, render
         MAX_VARIATIONS,
     );
     let mut workspace = shell.workspace as u32;
-    v.choice("workspace", &mut workspace, &[0, 1]);
-    shell.workspace = if workspace == 1 {
-        Workspace::Trees
-    } else {
-        Workspace::Terrain
+    v.choice("workspace", &mut workspace, &[0, 1, 2]);
+    shell.workspace = match workspace {
+        1 => Workspace::Trees,
+        2 => Workspace::Biomes,
+        _ => Workspace::Terrain,
     };
     let mut mode = shell.render_mode as u32;
     v.choice("render_mode", &mut mode, &[0, 1, 2]);

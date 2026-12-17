@@ -1,6 +1,9 @@
 //! The window layout: menu bar, dock space, panels and status bar.
 
 pub mod biome_group;
+pub mod biome_library;
+pub mod biome_panel;
+pub mod biome_preview;
 pub mod file_menu;
 pub mod generator_panel;
 pub mod hdr_panel;
@@ -38,6 +41,8 @@ pub enum Workspace {
     Terrain,
     /// The trees: their parameters and their preview.
     Trees,
+    /// The biomes: the trees and the grass of a map, seen on a test patch.
+    Biomes,
 }
 
 /// Which parts of the window are shown, as chosen in the View menu.
@@ -49,6 +54,9 @@ pub struct Panels {
     pub tree: bool,
     pub tree_preview: bool,
     pub tree_library: bool,
+    pub biome: bool,
+    pub biome_preview: bool,
+    pub biome_library: bool,
 }
 
 impl Default for Panels {
@@ -61,6 +69,9 @@ impl Default for Panels {
             tree: true,
             tree_preview: true,
             tree_library: true,
+            biome: true,
+            biome_preview: true,
+            biome_library: true,
         }
     }
 }
@@ -107,6 +118,11 @@ struct Windows {
     tree: WindowKey,
     tree_preview: WindowKey,
     tree_library: WindowKey,
+    /// The Biomes workspace: the biome, the preview with its camera, and the
+    /// library of biomes and trees.
+    biome: WindowKey,
+    biome_preview: WindowKey,
+    biome_library: WindowKey,
 }
 
 impl Shell {
@@ -131,6 +147,9 @@ impl Shell {
                 tree: key("tree", "Tree"),
                 tree_preview: key("tree_preview", "Preview"),
                 tree_library: key("tree_library", "Library"),
+                biome: key("biome", "Biome"),
+                biome_preview: key("biome_preview", "Biome preview"),
+                biome_library: key("biome_library", "Biome library"),
             },
             reset_layout: false,
             reset_settings: false,
@@ -167,6 +186,7 @@ pub fn draw(ui: &Ui, state: &mut EditorState, shell: &mut Shell, renderer: &mut 
     match shell.workspace {
         Workspace::Terrain => terrain_workspace(ui, state, shell, renderer),
         Workspace::Trees => trees_workspace(ui, state, shell),
+        Workspace::Biomes => biomes_workspace(ui, state, shell),
     }
 }
 
@@ -216,7 +236,11 @@ fn trees_workspace(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
     );
     let editor = &mut state.tree_editor;
     let panels = &mut shell.panels;
+    let before = state.map.biome.clone();
     if tree_panel::parameters(ui, &tree, &mut panels.tree, editor, &mut state.map.biome) {
+        // Taking the tree for the map is one step that Undo takes back.
+        let after = std::mem::replace(&mut state.map.biome, before);
+        state.history.replace_biome(&mut state.map, after);
         state.unsaved = true;
     }
     let error = state.files.error_mut();
@@ -232,9 +256,30 @@ fn trees_workspace(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
     shell.cursor = ui.mouse_cursor();
 }
 
+/// The panels of the biomes. The map is not on screen: the preview shows the
+/// biome on a patch, and no tool is at work.
+fn biomes_workspace(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
+    state.view = None;
+    let windows = &shell.windows;
+    let (biome, preview, library) = (
+        windows.biome.clone(),
+        windows.biome_preview.clone(),
+        windows.biome_library.clone(),
+    );
+    let mut open = shell.panels.biome;
+    biome_panel::draw(ui, &biome, &mut open, state);
+    shell.panels.biome = open;
+    let mut open = shell.panels.biome_library;
+    biome_library::draw(ui, &library, &mut open, state);
+    shell.panels.biome_library = open;
+    file_menu::draw(ui, state);
+    biome_preview::draw(ui, &preview, state, shell);
+    shell.cursor = ui.mouse_cursor();
+}
+
 fn menu_bar(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
     if !ui.io().want_text_input() && ui.is_key_pressed(Key::Home) {
-        shell.frame_map(state);
+        frame(state, shell);
     }
     let Some(_bar) = ui.begin_main_menu_bar() else {
         return;
@@ -258,11 +303,16 @@ fn menu_bar(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
                 ui.menu_item_toggle_no_shortcut("Tree", &mut panels.tree, true);
                 ui.menu_item_toggle_no_shortcut("Library", &mut panels.tree_library, true);
             }
+            Workspace::Biomes => {
+                ui.menu_item_toggle_no_shortcut("Preview", &mut panels.biome_preview, true);
+                ui.menu_item_toggle_no_shortcut("Biome", &mut panels.biome, true);
+                ui.menu_item_toggle_no_shortcut("Library", &mut panels.biome_library, true);
+            }
         }
         ui.menu_item_toggle_no_shortcut("Status bar", &mut panels.status, true);
         ui.separator();
         if ui.menu_item_with_shortcut("Frame the map", "Home") {
-            shell.frame_map(state);
+            frame(state, shell);
         }
         if ui.menu_item("Reset layout") {
             shell.reset_layout();
@@ -270,6 +320,16 @@ fn menu_bar(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
         if ui.menu_item("Reset all settings") {
             shell.reset_settings = true;
         }
+    }
+}
+
+/// Puts the camera of the workspace back: over the map, or at the forest of the
+/// preview.
+fn frame(state: &mut EditorState, shell: &mut Shell) {
+    if shell.workspace == Workspace::Biomes {
+        state.biomes.reset_camera();
+    } else {
+        shell.frame_map(state);
     }
 }
 
@@ -301,6 +361,21 @@ fn trees_layout(windows: &Windows) -> DockLayout {
             0.22,
             DockLayout::tabs([&windows.tree_library]),
             DockLayout::tabs([&windows.tree_preview]),
+        ),
+    )
+}
+
+/// The biome on the left, the library on the right, the preview in the rest.
+fn biomes_layout(windows: &Windows) -> DockLayout {
+    DockLayout::split(
+        DockSplit::Left,
+        0.24,
+        DockLayout::tabs([&windows.biome]),
+        DockLayout::split(
+            DockSplit::Right,
+            0.22,
+            DockLayout::tabs([&windows.biome_library]),
+            DockLayout::tabs([&windows.biome_preview]),
         ),
     )
 }
@@ -350,6 +425,7 @@ fn dock_space(ui: &Ui, state: &EditorState, shell: &mut Shell) {
                 // The name changes when a window joins the layout, so that a
                 // saved layout without it makes way for the new one.
                 Workspace::Trees => ("TreeDockSpace2", trees_layout(&shell.windows)),
+                Workspace::Biomes => ("BiomeDockSpace", biomes_layout(&shell.windows)),
             };
             let apply = if std::mem::take(&mut shell.reset_layout) {
                 DockLayoutApply::Replace
@@ -372,6 +448,29 @@ fn dock_space(ui: &Ui, state: &EditorState, shell: &mut Shell) {
 }
 
 fn status_bar(ui: &Ui, state: &EditorState, shell: &Shell) {
+    if shell.workspace == Workspace::Biomes {
+        let biome = &state.biomes.edited;
+        ui.text(format!(
+            "Biome {}   |   {} trees   |   Forest density {:.2}   |   Grass {} %",
+            biome.name,
+            biome.trees.len(),
+            biome.forest_density,
+            biome.grass.density_percent,
+        ));
+        let hint = format!(
+            "Hold the right button to fly   |   {:.0} FPS",
+            ui.io().framerate()
+        );
+        ui.same_line();
+        let x = ui.window_width() - ui.calc_text_size(&hint)[0] - 10.0;
+        if x > ui.cursor_pos()[0] + 16.0 {
+            ui.same_line_with_pos(x);
+            ui.text_disabled(hint);
+        } else {
+            ui.new_line();
+        }
+        return;
+    }
     if shell.workspace == Workspace::Trees {
         let mesh = state.tree_editor.mesh();
         ui.text(format!(

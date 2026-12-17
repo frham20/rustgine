@@ -120,4 +120,8 @@ fn travel(state: &mut EditorState, step: fn(&mut History, &mut TerrainMap) -> Di
     if let Some(area) = state.history.take_tree_change() {
         state.mark_trees(area);
     }
+    // The renderer follows the biome of the map by itself, every frame.
+    if state.history.take_biome_change() {
+        state.unsaved = true;
+    }
 }

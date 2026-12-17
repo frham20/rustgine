@@ -91,11 +91,15 @@ impl TreeLibrary {
         Ok(())
     }
 
+    /// The tree saved as `name`.
+    pub fn read(&self, name: &str) -> Result<ConiferParams, String> {
+        let path = self.path(name)?;
+        file::load(&path).map_err(|error| format!("Could not open {}\n\n{error}", path.display()))
+    }
+
     /// The tree saved as `name`, which goes into the box.
     pub fn load(&mut self, name: &str) -> Result<ConiferParams, String> {
-        let path = self.path(name)?;
-        let params = file::load(&path)
-            .map_err(|error| format!("Could not open {}\n\n{error}", path.display()))?;
+        let params = self.read(name)?;
         self.name = name.to_string();
         Ok(params)
     }

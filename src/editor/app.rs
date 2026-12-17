@@ -6,17 +6,19 @@ use super::{
     EditorState, MapChange,
 };
 use crate::{
+    biomes::preview,
     camera::Camera,
     fps::pace_frame,
     interface::Interface,
     renderer::Renderer,
     scene::Animation,
-    terrain::floor::Floor,
+    terrain::{floor::Floor, trees::Area},
     window::{visible_size, DisplayCheck},
     window_input::WindowInput,
     AppResult,
 };
 use dear_imgui_rs::ConfigFlags;
+use glam::Vec2;
 use std::{path::Path, time::Instant};
 use windows::{
     core::w,
@@ -74,10 +76,14 @@ pub unsafe fn run(
     if let Some(persist) = persist.as_mut() {
         persist.load(hwnd, interface, &mut shell, &mut state, renderer);
     }
-    // `RG_WORKSPACE=trees` opens the tree editor, which a capture cannot choose
+    // `RG_WORKSPACE=trees` or `biomes` opens that editor, which a capture cannot choose
     // from the saved settings.
-    if std::env::var("RG_WORKSPACE").is_ok_and(|name| name.eq_ignore_ascii_case("trees")) {
-        shell.workspace = Workspace::Trees;
+    if let Ok(name) = std::env::var("RG_WORKSPACE") {
+        if name.eq_ignore_ascii_case("trees") {
+            shell.workspace = Workspace::Trees;
+        } else if name.eq_ignore_ascii_case("biomes") {
+            shell.workspace = Workspace::Biomes;
+        }
     }
     if let Some(measure) = measure.as_mut() {
         measure.prepare(hwnd, &mut state, renderer, &mut shell)?;
@@ -85,6 +91,9 @@ pub unsafe fn run(
     if measure.as_ref().is_some_and(super::measure::Measure::idle) {
         measure = None;
     }
+    // Whether the renderer shows the test patch of the biome editor, which takes
+    // the place of the map while the Biomes workspace is open.
+    let mut on_patch = false;
     let mut side_m = state.map.side_m();
     let mut vista_seen = (state.map.vista, Instant::now());
 
@@ -145,7 +154,11 @@ pub unsafe fn run(
             }
             // After the keys and the brush of this frame, so that the ground that
             // rises under the camera lifts it before it is drawn.
-            shell.camera.keep_above(&Floor::new(&state.map));
+            if on_patch {
+                state.biomes.keep_camera_above_ground();
+            } else {
+                shell.camera.keep_above(&Floor::new(&state.map));
+            }
             let playing = shell.playing.is_some();
             if playing {
                 // The mouse is the camera's, from the first frame of the game.
@@ -162,9 +175,17 @@ pub unsafe fn run(
                     && (!refining || frame >= MAX_CAPTURE_FRAME)
             });
             let shot = measure.as_ref().and_then(|measure| measure.fly_shot());
+            // The workspace changes the scene between frames: until it has, the
+            // view that its panel asks for would draw the other scene.
+            let patch_wanted = shell.workspace == Workspace::Biomes;
+            let camera = if patch_wanted {
+                &state.biomes.camera
+            } else {
+                &shell.camera
+            };
             refining = renderer.draw_editor(
                 overlay,
-                view_panel::scene_view(&shell),
+                view_panel::scene_view(&shell, camera).filter(|_| patch_wanted == on_patch),
                 (shell.workspace == Workspace::Trees && shell.panels.tree_preview)
                     .then(|| state.tree_editor.preview())
                     .flatten(),
@@ -187,28 +208,48 @@ pub unsafe fn run(
                 }
             }
             let update_started = Instant::now();
-            match std::mem::take(&mut state.change) {
-                MapChange::None => {}
-                MapChange::Region(rect) => renderer.update_map_region(&state.map, rect)?,
-                MapChange::Replaced => {
-                    renderer.load_map(&state.map)?;
-                    // The camera only moves for a map of another size.
-                    if state.map.side_m() != side_m {
-                        side_m = state.map.side_m();
-                        shell.frame_map(&state);
-                    }
+            if patch_wanted != on_patch {
+                on_patch = patch_wanted;
+                if on_patch {
+                    renderer.load_map(state.biomes.enter())?;
+                } else {
+                    state.biomes.leave();
+                    // The map changed meanwhile as a whole, or not at all.
+                    state.change = MapChange::Replaced;
+                    state.tree_change = None;
                 }
             }
-            // What lies beyond the edge follows its settings once they stop moving.
-            if state.map.vista != vista_seen.0 {
-                vista_seen = (state.map.vista, Instant::now());
-            } else if vista_seen.1.elapsed() >= VISTA_PAUSE {
-                renderer.update_vista(state.map.vista)?;
+            if on_patch {
+                if let Some(trees) = state.biomes.forest_change() {
+                    renderer
+                        .update_trees(trees, Area::around(Vec2::ZERO, preview::FOREST_RADIUS_M))?;
+                }
+                renderer.update_biome(&state.biomes.edited)?;
+            } else {
+                match std::mem::take(&mut state.change) {
+                    MapChange::None => {}
+                    MapChange::Region(rect) => renderer.update_map_region(&state.map, rect)?,
+                    MapChange::Replaced => {
+                        renderer.load_map(&state.map)?;
+                        // The camera only moves for a map of another size.
+                        if state.map.side_m() != side_m {
+                            side_m = state.map.side_m();
+                            shell.frame_map(&state);
+                        }
+                    }
+                }
+                // What lies beyond the edge follows its settings once they stop
+                // moving.
+                if state.map.vista != vista_seen.0 {
+                    vista_seen = (state.map.vista, Instant::now());
+                } else if vista_seen.1.elapsed() >= VISTA_PAUSE {
+                    renderer.update_vista(state.map.vista)?;
+                }
+                if let Some(area) = state.tree_change.take() {
+                    renderer.update_trees(&state.map.trees, area)?;
+                }
+                renderer.update_biome(&state.map.biome)?;
             }
-            if let Some(area) = state.tree_change.take() {
-                renderer.update_trees(&state.map.trees, area)?;
-            }
-            renderer.update_biome(&state.map.biome)?;
             // The scenery follows an edit after a pause, and a capture waits for it.
             let update_ms = update_started.elapsed().as_secs_f64() * 1000.0;
             let settle_started = Instant::now();

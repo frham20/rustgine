@@ -1,6 +1,7 @@
 //! Undo and redo. An edit keeps the old and new heights of the tiles that it
 //! changed; a replaced map is kept whole.
 
+use crate::biomes::biome::Biome;
 use crate::terrain::{
     map::{DirtyRect, TerrainMap},
     trees::{Area, TreeLayer},
@@ -33,6 +34,8 @@ enum Step {
     /// The placed trees and erased discs on the other side of this step, swapped
     /// with the current ones, and the part of the map plane that they changed.
     Trees { other: TreeLayer, area: Area },
+    /// The biome on the other side of this step, swapped with the current one.
+    Biome(Box<Biome>),
 }
 
 impl Step {
@@ -51,6 +54,7 @@ impl Step {
                     + map.trees.bytes()
             }
             Self::Trees { other, .. } => other.bytes(),
+            Self::Biome(_) => size_of::<Biome>(),
         }
     }
 
@@ -88,6 +92,10 @@ impl Step {
             }
             Self::Trees { other, .. } => {
                 std::mem::swap(&mut map.trees, other);
+                Some(DirtyRect::EMPTY)
+            }
+            Self::Biome(other) => {
+                std::mem::swap(&mut map.biome, other);
                 Some(DirtyRect::EMPTY)
             }
         }
@@ -129,6 +137,7 @@ pub struct History {
     trees: Option<(TreeLayer, Area)>,
     /// Where undo or redo changed trees since `take_tree_change`.
     tree_change: Option<Area>,
+    biome_change: bool,
     undo: VecDeque<Step>,
     redo: Vec<Step>,
 }
@@ -222,6 +231,18 @@ impl History {
         DirtyRect::all(map)
     }
 
+    /// Gives the map another biome as one undo step.
+    pub fn replace_biome(&mut self, map: &mut TerrainMap, biome: Biome) {
+        self.commit(map);
+        let old = std::mem::replace(&mut map.biome, biome);
+        self.push(Step::Biome(Box::new(old)));
+    }
+
+    /// Whether undo or redo changed the biome since the last call.
+    pub fn take_biome_change(&mut self) -> bool {
+        std::mem::take(&mut self.biome_change)
+    }
+
     /// Whether an edit has started and is not committed yet.
     pub fn is_editing(&self) -> bool {
         self.pending.is_some() || self.trees.is_some()
@@ -247,6 +268,7 @@ impl History {
             return DirtyRect::EMPTY;
         };
         let area = step.tree_area();
+        self.biome_change |= matches!(step, Step::Biome(_));
         match step.apply(map, true) {
             Some(changed) => {
                 self.note_trees(area);
@@ -263,6 +285,7 @@ impl History {
             return DirtyRect::EMPTY;
         };
         let area = step.tree_area();
+        self.biome_change |= matches!(step, Step::Biome(_));
         match step.apply(map, false) {
             Some(changed) => {
                 self.note_trees(area);
