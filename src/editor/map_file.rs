@@ -18,9 +18,13 @@
 //!   changes the length of this section: bump the version then. This is how maps
 //!   kept their tree before biomes; they are read, never written, and give a
 //!   biome of that one tree;
-//! - with bit 7, the biome of the map, after the trees placed by hand and up to
-//!   the checksum: see `biomes::binary`. Files without it have the default
+//! - with bit 7, the biome of the map, after the trees placed by hand and their
+//!   species, and up to the checksum: see `biomes::binary`. Files without it have the default
 //!   biome, or the biome of one tree that bit 6 gives;
+//! - with bit 8, the tree of the biome that each placed tree is, after the trees
+//!   placed by hand: one byte each, the index of the tree, or 255 for one that the
+//!   biome picks; padded with zeros to whole words. Files without it have every
+//!   placed tree picked by the biome;
 //! - a `u64` checksum (FNV-1a over the 32-bit words) of everything before it.
 
 use crate::biomes::{
@@ -31,7 +35,8 @@ use crate::terrain::{
     generator::hydrology::RiverParams,
     map::{grid_for, TerrainMap, CELL_BLOCK, MAX_SIDE_M, MAX_STEP_M, MIN_SIDE_M, MIN_STEP_M},
     trees::{
-        ErasedDisc, PlacedTree, TreeLayer, MAX_ERASED, MAX_HEIGHT_M, MAX_PLACED, MIN_HEIGHT_M,
+        ErasedDisc, PlacedTree, TreeLayer, ANY_SPECIES, MAX_ERASED, MAX_HEIGHT_M, MAX_PLACED,
+        MIN_HEIGHT_M,
     },
     vista::{VistaKind, VistaParams},
 };
@@ -59,6 +64,7 @@ const VISTA: u32 = 32;
 const VISTA_BYTES: usize = 36;
 const SPECIES: u32 = 64;
 const BIOME: u32 = 128;
+const KINDS: u32 = 256;
 /// The parameters of `ConiferParams`, a word each. A test keeps it true.
 const SPECIES_FIELDS: usize = 20;
 const SPECIES_BYTES: usize = 4 * SPECIES_FIELDS;
@@ -113,6 +119,16 @@ fn write(map: &TerrainMap, path: &Path) -> Result<()> {
             0
         } else {
             BIOME
+        }
+        | if map
+            .trees
+            .placed
+            .iter()
+            .any(|tree| tree.species != ANY_SPECIES)
+        {
+            KINDS
+        } else {
+            0
         };
     let mut header = Vec::with_capacity(HEADER_BYTES);
     header.extend(MAGIC);
@@ -179,6 +195,12 @@ fn write(map: &TerrainMap, path: &Path) -> Result<()> {
         checksum.add(&bytes);
         file.write_all(&bytes)?;
     }
+    if flags & KINDS != 0 {
+        let mut bytes: Vec<u8> = map.trees.placed.iter().map(|tree| tree.species).collect();
+        bytes.resize(kinds_bytes(bytes.len()), 0);
+        checksum.add(&bytes);
+        file.write_all(&bytes)?;
+    }
     if flags & BIOME != 0 {
         let bytes = binary::encode(&map.biome);
         checksum.add(&bytes);
@@ -215,7 +237,9 @@ pub fn load(path: &Path) -> Result<TerrainMap> {
     let water_level = f32::from_le_bytes(word(20));
     let flags = u32::from_le_bytes(word(24));
     let samples = check_grid(cells, step_m, water_level)?;
-    if flags & !(FLOW | SEDIMENT | RIVERS | TREES | NO_FOREST | VISTA | SPECIES | BIOME) != 0 {
+    if flags & !(FLOW | SEDIMENT | RIVERS | TREES | NO_FOREST | VISTA | SPECIES | BIOME | KINDS)
+        != 0
+    {
         return Err(invalid("the file has unknown layers"));
     }
     let arrays = 1 + u64::from((flags & (FLOW | SEDIMENT)).count_ones());
@@ -231,6 +255,12 @@ pub fn load(path: &Path) -> Result<TerrainMap> {
     // end of the file say how long each of them is.
     let with_trees = flags & TREES != 0;
     let with_biome = flags & BIOME != 0;
+    // The species of the trees belong to the trees.
+    if flags & KINDS != 0 && !with_trees {
+        return Err(invalid(
+            "the file gives species to trees that it does not have",
+        ));
+    }
     let shortest = expected
         + if with_trees {
             TREES_HEADER_BYTES as u64
@@ -317,7 +347,12 @@ pub fn load(path: &Path) -> Result<TerrainMap> {
     let flow = (flags & FLOW != 0).then(&mut layer).transpose()?;
     let sediment = (flags & SEDIMENT != 0).then(&mut layer).transpose()?;
     let (trees, trees_bytes) = if with_trees {
-        read_trees(&mut file, &mut checksum, length - expected)?
+        read_trees(
+            &mut file,
+            &mut checksum,
+            length - expected,
+            flags & KINDS != 0,
+        )?
     } else {
         (TreeLayer::default(), 0)
     };
@@ -365,22 +400,35 @@ fn read_layer(file: &mut File, checksum: &mut Checksum, samples: usize) -> Resul
 }
 
 /// Reads the trees section, which takes at most `room` bytes: its counts are
-/// checked against that before anything is allocated. Returns the trees and the
-/// length of the section.
-fn read_trees(file: &mut File, checksum: &mut Checksum, room: u64) -> Result<(TreeLayer, u64)> {
+/// checked against that before anything is allocated. With `kinds`, the species
+/// of the placed trees follow. Returns the trees and the length of the section.
+fn read_trees(
+    file: &mut File,
+    checksum: &mut Checksum,
+    room: u64,
+    kinds: bool,
+) -> Result<(TreeLayer, u64)> {
     let mut counts = [0; TREES_HEADER_BYTES];
     file.read_exact(&mut counts)?;
     checksum.add(&counts);
     let [a, b, c, d, e, f, g, h] = counts;
     let placed = u32::from_le_bytes([a, b, c, d]) as usize;
     let erased = u32::from_le_bytes([e, f, g, h]) as usize;
-    let length = (TREES_HEADER_BYTES + TREE_BYTES * (placed + erased)) as u64;
+    let kinds_length = if kinds { kinds_bytes(placed) } else { 0 };
+    let length = (TREES_HEADER_BYTES + TREE_BYTES * (placed + erased) + kinds_length) as u64;
     if placed > MAX_PLACED || erased > MAX_ERASED || length > room {
         return Err(invalid("the trees of the file are damaged"));
     }
     let mut bytes = vec![0; TREE_BYTES * (placed + erased)];
     file.read_exact(&mut bytes)?;
     checksum.add(&bytes);
+    let mut species = vec![ANY_SPECIES; placed];
+    if kinds {
+        let mut padded = vec![0; kinds_length];
+        file.read_exact(&mut padded)?;
+        checksum.add(&padded);
+        species.copy_from_slice(&padded[..placed]);
+    }
     let mut values = bytes
         .as_chunks::<4>()
         .0
@@ -388,10 +436,12 @@ fn read_trees(file: &mut File, checksum: &mut Checksum, room: u64) -> Result<(Tr
         .map(|&word| f32::from_le_bytes(word));
     let mut next = || values.next().unwrap_or_default();
     let layer = TreeLayer {
-        placed: (0..placed)
-            .map(|_| PlacedTree {
+        placed: species
+            .into_iter()
+            .map(|species| PlacedTree {
                 position: Vec2::new(next(), next()),
                 height: next(),
+                species,
             })
             .collect(),
         erased: (0..erased)
@@ -403,6 +453,11 @@ fn read_trees(file: &mut File, checksum: &mut Checksum, room: u64) -> Result<(Tr
     };
     check_trees(&layer)?;
     Ok((layer, length))
+}
+
+/// The length of the species of `count` placed trees: a byte each, to a word.
+fn kinds_bytes(count: usize) -> usize {
+    count.next_multiple_of(4)
 }
 
 /// Reads the biome section, which is `section` bytes long.
@@ -517,6 +572,12 @@ mod tests {
         map.trees.placed.push(PlacedTree {
             position: Vec2::new(10.0, 20.0),
             height: 15.0,
+            species: 1,
+        });
+        map.trees.placed.push(PlacedTree {
+            position: Vec2::new(-30.0, 5.0),
+            height: 12.0,
+            species: ANY_SPECIES,
         });
         map.biome.name = "Test".into();
         map.biome.grass.density_percent = 250;

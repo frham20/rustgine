@@ -23,6 +23,11 @@ pub const MAX_HEIGHT_M: f32 = 60.0;
 /// `frac(height * SEED_SCALE)`.
 const SEED_SCALE: f32 = 13.198;
 
+/// The `species` of a tree that the biome picks, by its shares, from where the
+/// tree stands. It is also what a tree reads as when its species is no longer in
+/// the biome.
+pub const ANY_SPECIES: u8 = u8::MAX;
+
 /// A tree: where it stands on the map plane, and its height in metres. The
 /// fraction of the height that the shader reads as a seed, see `with_seed`, gives
 /// its turn and its look.
@@ -30,15 +35,21 @@ const SEED_SCALE: f32 = 13.198;
 pub struct PlacedTree {
     pub position: Vec2,
     pub height: f32,
+    /// The index of its tree in the biome of the map, or `ANY_SPECIES`.
+    pub species: u8,
 }
 
 impl PlacedTree {
     /// A tree of about `height` metres whose turn and look are those of `seed`,
     /// in `0..1`. The height moves by less than 8 cm.
-    pub fn with_seed(position: Vec2, height: f32, seed: f32) -> Self {
+    pub fn with_seed(position: Vec2, height: f32, seed: f32, species: u8) -> Self {
         let height = height.clamp(MIN_HEIGHT_M, MAX_HEIGHT_M);
         let height = ((height * SEED_SCALE).floor() + seed.clamp(0.0, 0.999)) / SEED_SCALE;
-        Self { position, height }
+        Self {
+            position,
+            height,
+            species,
+        }
     }
 }
 

@@ -4,6 +4,7 @@
 //! deletes the placed trees under the disc and hides the automatic forest there.
 
 use super::gizmo;
+use crate::biomes::biome::Biome;
 use crate::editor::{
     ui::{
         icons::Icon,
@@ -11,7 +12,9 @@ use crate::editor::{
     },
     EditorState, ViewState,
 };
-use crate::terrain::trees::{Area, PlacedTree, TreeLayer, MAX_HEIGHT_M, MAX_PLACED, MIN_HEIGHT_M};
+use crate::terrain::trees::{
+    Area, PlacedTree, TreeLayer, ANY_SPECIES, MAX_HEIGHT_M, MAX_PLACED, MIN_HEIGHT_M,
+};
 use dear_imgui_rs::{SliderFlags, Ui};
 use glam::Vec2;
 use std::{collections::HashMap, f32::consts::TAU};
@@ -58,6 +61,8 @@ pub struct Settings {
     pub min_height_m: f32,
     pub max_height_m: f32,
     pub random_rotation: bool,
+    /// The tree of the biome that is planted, or `ANY_SPECIES` for the mix.
+    pub species: u8,
 }
 
 impl Default for Settings {
@@ -70,6 +75,7 @@ impl Default for Settings {
             min_height_m: 12.0,
             max_height_m: 24.0,
             random_rotation: true,
+            species: ANY_SPECIES,
         }
     }
 }
@@ -234,7 +240,7 @@ pub(in crate::editor) fn plant_at(state: &mut EditorState, center: Vec2) {
             .map
             .trees
             .placed
-            .push(PlacedTree::with_seed(p, height, seed));
+            .push(PlacedTree::with_seed(p, height, seed, settings.species));
         index.insert(p);
         added = true;
     }
@@ -283,13 +289,9 @@ pub(in crate::editor) const TOOLS: [(Mode, Icon, &str, &str); 2] = [
 /// The settings of the active tree tool, in place of those of the sculpting brush.
 pub fn settings(ui: &Ui, state: &mut EditorState) {
     let column = value_column(ui, &["Spacing", "Max size", "Random turn"]);
-    label(ui, column, "Tree");
-    let tree = state.map.biome.first_tree();
-    ui.text_disabled(tree.map_or("None", |tree| tree.name.as_str()));
-    if ui.is_item_hovered() {
-        ui.tooltip_text("The tree of the biome of the map.");
-    }
     let settings = &mut state.trees.settings;
+    label(ui, column, "Tree");
+    species_menu(ui, &state.map.biome, &mut settings.species);
     label(ui, column, "Radius");
     logarithmic(
         ui,
@@ -349,4 +351,22 @@ fn height_slider(ui: &Ui, id: &str, value: &mut f32) {
         .flags(SliderFlags::ALWAYS_CLAMP)
         .display_format(format("%.0f m"))
         .build(value);
+}
+
+/// The trees of the biome of the map, and the mix of them all, to plant from.
+fn species_menu(ui: &Ui, biome: &Biome, species: &mut u8) {
+    let mut names = vec!["Mix of the biome"];
+    names.extend(biome.trees.iter().map(|tree| tree.name.as_str()));
+    // A tree that the biome no longer has is the mix.
+    let mut choice = match usize::from(*species) {
+        i if i < biome.trees.len() => i + 1,
+        _ => 0,
+    };
+    ui.set_next_item_width(-1.0);
+    if ui.combo_simple_string("##tree_species", &mut choice, &names) {
+        *species = choice.checked_sub(1).map_or(ANY_SPECIES, |tree| tree as u8);
+    }
+    if ui.is_item_hovered() {
+        ui.tooltip_text("The tree to plant: one of the biome of the map, or all of them.");
+    }
 }

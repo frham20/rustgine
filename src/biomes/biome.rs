@@ -87,9 +87,44 @@ impl Default for Biome {
 }
 
 impl Biome {
-    /// The tree that the forest draws until it can draw several.
+    /// The first tree, which the Tree panel takes the place of when it puts a
+    /// tree on the map.
     pub fn first_tree(&self) -> Option<&BiomeTree> {
         self.trees.first()
+    }
+
+    /// The index of the tree that a roll of `chance`, in `0..1`, picks: the
+    /// chance of a tree is its share over the sum of all. `None` when no tree
+    /// has a share.
+    pub fn pick(&self, chance: f32) -> Option<usize> {
+        let total: f32 = self.trees.iter().map(|tree| tree.share).sum();
+        let mut left = chance * total;
+        let mut picked = None;
+        for (i, tree) in self.trees.iter().enumerate() {
+            if tree.share <= 0.0 {
+                continue;
+            }
+            picked = Some(i);
+            if left < tree.share {
+                break;
+            }
+            left -= tree.share;
+        }
+        picked
+    }
+
+    /// Whether the forest of `other` is sown as the forest of this biome: the
+    /// same density, and the same shares and heights for the same trees. What the
+    /// trees look like and the names do not change where they stand.
+    pub fn sows_like(&self, other: &Self) -> bool {
+        let sowing = |tree: &BiomeTree| (tree.share, tree.height_min_m, tree.height_max_m);
+        self.forest_density == other.forest_density
+            && self.trees.len() == other.trees.len()
+            && self
+                .trees
+                .iter()
+                .zip(&other.trees)
+                .all(|(a, b)| sowing(a) == sowing(b))
     }
 
     /// Every number of the biome, by the key that a file gives it, with its
@@ -163,4 +198,48 @@ pub fn clean_name(name: &str) -> String {
         clean.pop();
     }
     clean
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn with_shares(shares: &[f32]) -> Biome {
+        Biome {
+            trees: shares
+                .iter()
+                .map(|&share| BiomeTree {
+                    share,
+                    ..BiomeTree::default()
+                })
+                .collect(),
+            ..Biome::default()
+        }
+    }
+
+    /// The chance of a tree is its share over the sum, and a tree without a
+    /// share is never picked.
+    #[test]
+    fn trees_are_picked_by_their_shares() {
+        let biome = with_shares(&[30.0, 0.0, 70.0]);
+        assert_eq!(biome.pick(0.0), Some(0));
+        assert_eq!(biome.pick(0.29), Some(0));
+        assert_eq!(biome.pick(0.31), Some(2));
+        assert_eq!(biome.pick(0.999_999), Some(2));
+        assert_eq!(with_shares(&[0.0, 0.0]).pick(0.5), None);
+        assert_eq!(with_shares(&[]).pick(0.5), None);
+        // The default biome never leaves its tree.
+        assert_eq!(Biome::default().pick(0.999_999), Some(0));
+    }
+
+    #[test]
+    fn the_look_and_the_names_do_not_change_the_sowing() {
+        let a = Biome::default();
+        let mut b = a.clone();
+        b.trees[0].params = ConiferParams::SPRUCE;
+        b.trees[0].name = "Other".into();
+        assert!(a.sows_like(&b));
+        b.trees[0].share = 50.0;
+        assert!(!a.sows_like(&b));
+    }
 }

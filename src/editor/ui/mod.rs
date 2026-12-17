@@ -1,5 +1,6 @@
 //! The window layout: menu bar, dock space, panels and status bar.
 
+pub mod biome_group;
 pub mod file_menu;
 pub mod generator_panel;
 pub mod hdr_panel;

@@ -70,5 +70,5 @@ Max FPS 30 to 2 000 (60), shadow map 512 to 4096 (2048), camera speed (from the 
 | Tree editor: procedural conifers (Pine, Spruce, Fir, Larch), GPU preview | `trees/`, `renderer/tree_preview.rs`, `shaders/tree_preview.hlsl`, `editor/tree_editor.rs`, `editor/ui/tree_panel.rs`, `editor/ui/tree_preview.rs` | [TREES](TREES.md) |
 | Tree textures, levels of detail, billboard | `trees/texture.rs`, `trees/model.rs`, `trees/billboard.rs` | [TREES](TREES.md#levels-of-detail) |
 | Tree export to `.usdz` (up axis, units, levels, 1 to 16 variations) | `trees/usd.rs`, `trees/zip.rs`, `editor/ui/tree_library.rs` | [TREES](TREES.md#export-usdz) |
-| Biome of the map (`TerrainMap::biome`, flag 128 of `.rgterrain`, `.rgbiome`): the tree of the forest and the look of the grass | `biomes/`, `trees/map_mesh.rs`, `renderer/scenery/`, `editor/map_file.rs` | [BIOMES](BIOMES.md), [TREES](TREES.md#on-the-map) |
+| Biome of the map (`TerrainMap::biome`, flag 128 of `.rgterrain`, `.rgbiome`): the trees of the forest (up to 8, by share) and the look of the grass | `biomes/`, `trees/map_mesh.rs`, `renderer/scenery/`, `editor/map_file.rs` | [BIOMES](BIOMES.md), [TREES](TREES.md#on-the-map) |
 | Tree library (`.rgtree`, `RG_TREES`) | `trees/file.rs`, `editor/tree_library.rs`, `editor/ui/tree_library.rs` | [TREES](TREES.md#saved-trees) |

@@ -1,5 +1,9 @@
-use super::{sampled_texture, scenery::Landscape};
+use super::{
+    sampled_texture,
+    scenery::{Landscape, PictureSlot},
+};
 use crate::{
+    biomes::biome::MAX_TREES,
     gpu::texture,
     grass::Grass,
     pipeline::{ScenePipelines, SurfacePass, TerrainGraphics},
@@ -80,10 +84,7 @@ impl RenderScene {
         frame_count: usize,
         options: SceneOptions,
         landform_srv: D3D12_CPU_DESCRIPTOR_HANDLE,
-        pictures: (
-            [D3D12_CPU_DESCRIPTOR_HANDLE; 2],
-            D3D12_GPU_DESCRIPTOR_HANDLE,
-        ),
+        pictures: [PictureSlot; MAX_TREES],
         staging: &mut Vec<ID3D12Resource>,
     ) -> Result<Self> {
         let terrain = Terrain::new(device, list, staging)?;

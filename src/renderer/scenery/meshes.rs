@@ -105,7 +105,7 @@ impl GpuMesh {
 
     /// A tree of the forest, whose vertices carry a picture's coordinates.
     pub(super) unsafe fn upload_tree(
-        mesh: MapMesh,
+        mesh: &MapMesh,
         device: &ID3D12Device,
         list: &ID3D12GraphicsCommandList,
         staging: &mut Vec<ID3D12Resource>,

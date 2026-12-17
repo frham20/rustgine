@@ -2,17 +2,18 @@
 //! forest, which the GPU culls and draws.
 
 mod forest;
+mod grove;
 mod meshes;
 
-use self::forest::{
-    forest_grid, scatter_tile, stand_buffers, stands_of, tiles_under, Tile, TileTrees,
-};
+use self::forest::{forest_grid, scatter_tile, tiles_under, Tile, TileTrees};
+use self::grove::Grove;
 use self::meshes::{
     inland_mesh, lake_mesh, on_edge, outer_ranges, water_changed, water_spills, GpuMesh,
 };
 use super::sampled_texture::upload_mips;
 use crate::{
-    gpu::{buffer, buffer_with_flags, texture, transition, upload, upload_to_gpu_with_flags},
+    biomes::biome::MAX_TREES,
+    gpu::{texture, transition},
     pipeline::{SceneryPipelines, SurfacePass, INDEXED_INSTANCE_STRIDE, TREE_PICTURES_ROOT},
     scene::{Frame, SHADOW_CASCADES},
     terrain::{
@@ -20,13 +21,13 @@ use crate::{
         Projection, Terrain,
     },
     trees::{
-        map_mesh::{map_trees, MapMesh, LEVELS},
+        map_mesh::{map_trees, MapMesh, MapTrees, LEVELS},
         params::ConiferParams,
         texture::{needle_albedo, Texture},
     },
 };
 use rayon::prelude::*;
-use std::collections::BTreeSet;
+use std::{collections::BTreeSet, sync::Arc};
 use windows::{
     core::Result,
     Win32::Graphics::{Direct3D12::*, Dxgi::Common::DXGI_FORMAT_R8G8B8A8_UNORM_SRGB},
@@ -69,13 +70,44 @@ struct Scenery {
     /// The lakes and rivers above the water level.
     inland: Option<GpuMesh>,
     ranges: GpuMesh,
-    /// Every tile of the map, whose trees the instance buffer holds in order.
-    forest: Vec<Tile>,
-    instances: ID3D12Resource,
-    tree_count: u32,
-    stands: ID3D12Resource,
-    stand_count: u32,
-    commands: ID3D12Resource,
+    /// The trees of the forest, a grove for each tree of the biome.
+    groves: Vec<Grove>,
+}
+
+/// Sows the whole forest, a list of tiles for each tree of the biome.
+fn sow(map: &TerrainMap, water_level: f32, water: Option<&Water>) -> Vec<Vec<Tile>> {
+    let (tiles, _) = forest_grid(map);
+    let by_hand = TileTrees::new(map);
+    let sown: Vec<Vec<Tile>> = (0..tiles * tiles)
+        .into_par_iter()
+        .map(|tile| scatter_tile(map, water_level, water, &by_hand, tile))
+        .collect();
+    let mut forests: Vec<Vec<Tile>> = map
+        .biome
+        .trees
+        .iter()
+        .map(|_| Vec::with_capacity(sown.len()))
+        .collect();
+    for tile in sown {
+        for (forest, tile) in forests.iter_mut().zip(tile) {
+            forest.push(tile);
+        }
+    }
+    forests
+}
+
+unsafe fn upload_groves(
+    device: &ID3D12Device,
+    list: &ID3D12GraphicsCommandList,
+    staging: &mut Vec<ID3D12Resource>,
+    map: &TerrainMap,
+    water_level: f32,
+    water: Option<&Water>,
+) -> Result<Vec<Grove>> {
+    sow(map, water_level, water)
+        .into_iter()
+        .map(|forest| Grove::new(device, list, staging, map, forest))
+        .collect()
 }
 
 unsafe fn upload_lake(
@@ -117,43 +149,13 @@ impl Scenery {
     ) -> Result<Self> {
         let map = terrain.map();
         let water_level = terrain.constants().water_level;
-        let (tiles, _) = forest_grid(map);
-        let by_hand = TileTrees::new(map);
-        let forest: Vec<Tile> = (0..tiles * tiles)
-            .into_par_iter()
-            .map(|tile| scatter_tile(map, water_level, water, &by_hand, tile))
-            .collect();
-        let mut trees: Vec<[f32; 4]> = forest
-            .iter()
-            .flat_map(|tile| &tile.trees)
-            .copied()
-            .collect();
-        let tree_count = trees.len() as u32;
-        let stands = stands_of(map, &forest);
-        let stand_count = stands.len() as u32;
-        if trees.is_empty() {
-            trees.push([0.0; 4]);
-        }
-        let instances = upload_to_gpu_with_flags(
-            device,
-            list,
-            &trees,
-            D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
-            D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
-            staging,
-        )?;
-        let (stands, commands) = stand_buffers(device, list, staging, stands)?;
+        let groves = upload_groves(device, list, staging, map, water_level, water)?;
         Ok(Self {
             lake: upload_lake(device, list, staging, map, around, water_level)?,
             lake_spills: water_spills(map, water_level),
             inland: upload_inland(device, list, staging, map, water)?,
             ranges: GpuMesh::upload(outer_ranges(map, around), device, list, staging)?,
-            forest,
-            instances,
-            tree_count,
-            stands,
-            stand_count,
-            commands,
+            groves,
         })
     }
 
@@ -271,7 +273,7 @@ impl Scenery {
         let water_level = terrain.constants().water_level;
         let by_hand = TileTrees::new(map);
         let touched: Vec<u32> = touched.into_iter().collect();
-        let scattered: Vec<(usize, Tile)> = touched
+        let scattered: Vec<(usize, Vec<Tile>)> = touched
             .into_par_iter()
             .map(|i| {
                 (
@@ -279,78 +281,39 @@ impl Scenery {
                     scatter_tile(map, water_level, water, &by_hand, i),
                 )
             })
-            .filter(|(i, tile)| tile.trees != self.forest[*i].trees)
             .collect();
-        if scattered.is_empty() {
-            return Ok(());
+        // What each grove gets: the tiles whose trees are not those that it has.
+        let mut fresh: Vec<Vec<(usize, Tile)>> = self.groves.iter().map(|_| Vec::new()).collect();
+        for (i, tiles) in scattered {
+            for ((grove, list), tile) in self.groves.iter().zip(&mut fresh).zip(tiles) {
+                if tile.trees != grove.forest[i].trees {
+                    list.push((i, tile));
+                }
+            }
         }
+        for (grove, scattered) in self.groves.iter_mut().zip(fresh) {
+            if !scattered.is_empty() {
+                grove.replace_tiles(device, list, staging, map, scattered)?;
+            }
+        }
+        Ok(())
+    }
 
-        let old_counts: Vec<u64> = self
-            .forest
-            .iter()
-            .map(|tile| tile.trees.len() as u64)
-            .collect();
-        let mut fresh = Vec::new();
-        let mut changed = vec![false; self.forest.len()];
-        for (i, tile) in scattered {
-            fresh.extend_from_slice(&tile.trees);
-            changed[i] = true;
-            self.forest[i] = tile;
+    /// Sows the forest again from the biome of the terrain. Replaced buffers move
+    /// to `staging`.
+    unsafe fn resow(
+        &mut self,
+        device: &ID3D12Device,
+        list: &ID3D12GraphicsCommandList,
+        staging: &mut Vec<ID3D12Resource>,
+        terrain: &Terrain,
+        water: Option<&Water>,
+    ) -> Result<()> {
+        let water_level = terrain.constants().water_level;
+        let groves = upload_groves(device, list, staging, terrain.map(), water_level, water)?;
+        for old in std::mem::replace(&mut self.groves, groves) {
+            staging.extend([old.instances, old.stands, old.commands]);
         }
-        let tree_count: usize = self.forest.iter().map(|tile| tile.trees.len()).sum();
-        let instances = buffer_with_flags(
-            device,
-            tree_count.max(1) as u64 * 16,
-            D3D12_HEAP_TYPE_DEFAULT,
-            D3D12_RESOURCE_STATE_COMMON,
-            D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
-        )?;
-        let source = buffer(
-            device,
-            fresh.len().max(1) as u64 * 16,
-            D3D12_HEAP_TYPE_UPLOAD,
-            D3D12_RESOURCE_STATE_GENERIC_READ,
-        )?;
-        upload(&source, &fresh)?;
-        // Ranges of the new buffer, in trees: whether they are fresh, where they
-        // come from, where they go and their length. Neighbours are joined.
-        let mut copies: Vec<(bool, u64, u64, u64)> = Vec::new();
-        let (mut old, mut new, mut staged) = (0, 0, 0);
-        for ((tile, &old_count), &changed) in self.forest.iter().zip(&old_counts).zip(&changed) {
-            let count = tile.trees.len() as u64;
-            let from = if changed { staged } else { old };
-            match copies.last_mut() {
-                Some(last) if last.0 == changed && last.1 + last.3 == from => last.3 += count,
-                _ if count > 0 => copies.push((changed, from, new, count)),
-                _ => {}
-            }
-            old += old_count;
-            new += count;
-            if changed {
-                staged += count;
-            }
-        }
-        for &(fresh, from, to, count) in &copies {
-            let from_buffer = if fresh { &source } else { &self.instances };
-            list.CopyBufferRegion(&instances, to * 16, from_buffer, from * 16, count * 16);
-        }
-        // With no tree left, nothing was copied and nothing reads the buffer.
-        if !copies.is_empty() {
-            transition(
-                list,
-                &instances,
-                D3D12_RESOURCE_STATE_COPY_DEST,
-                D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
-            );
-        }
-        staging.push(source);
-        staging.push(std::mem::replace(&mut self.instances, instances));
-        let stands = stands_of(map, &self.forest);
-        self.tree_count = tree_count as u32;
-        self.stand_count = stands.len() as u32;
-        let (stands, commands) = stand_buffers(device, list, staging, stands)?;
-        staging.push(std::mem::replace(&mut self.stands, stands));
-        staging.push(std::mem::replace(&mut self.commands, commands));
         Ok(())
     }
 }
@@ -403,9 +366,11 @@ unsafe fn upload_levels(
     device: &ID3D12Device,
     list: &ID3D12GraphicsCommandList,
     staging: &mut Vec<ID3D12Resource>,
-    levels: [MapMesh; LEVELS],
+    levels: &[MapMesh; LEVELS],
 ) -> Result<[GpuMesh; LEVELS]> {
-    let meshes = levels.map(|mesh| GpuMesh::upload_tree(mesh, device, list, staging));
+    let meshes = levels
+        .iter()
+        .map(|mesh| GpuMesh::upload_tree(mesh, device, list, staging));
     // `try_map` is not stable.
     let mut done = Vec::with_capacity(LEVELS);
     for mesh in meshes {
@@ -414,16 +379,39 @@ unsafe fn upload_levels(
     Ok(done.try_into().unwrap_or_else(|_| unreachable!()))
 }
 
+/// The descriptors of the two pictures of a tree of the forest: the CPU views
+/// that they are written to, and the table that binds both.
+pub(super) type PictureSlot = (
+    [D3D12_CPU_DESCRIPTOR_HANDLE; 2],
+    D3D12_GPU_DESCRIPTOR_HANDLE,
+);
+
+/// A tree of the biome as the GPU has it, and the parameters that it grew from.
+struct TreeSet {
+    params: ConiferParams,
+    meshes: [GpuMesh; LEVELS],
+    /// The pictures that its cards wear: a spray of needles, and the tree seen
+    /// from the side.
+    pictures: [ID3D12Resource; 2],
+}
+
+impl TreeSet {
+    /// Releases the resources to `staging`, where frames in flight may still read
+    /// them.
+    fn retire(self, staging: &mut Vec<ID3D12Resource>) {
+        for mesh in self.meshes {
+            staging.extend([mesh.vertices, mesh.indices]);
+        }
+        staging.extend(self.pictures);
+    }
+}
+
 pub(super) struct Landscape {
     pipes: SceneryPipelines,
-    /// The tree of the forest, and the species that these meshes grew from.
-    meshes: [GpuMesh; LEVELS],
-    species: ConiferParams,
-    /// The pictures that the cards of the trees wear: a spray of needles, and the
-    /// tree seen from the side. Their descriptors, and the table that binds both.
-    pictures: [ID3D12Resource; 2],
-    picture_views: [D3D12_CPU_DESCRIPTOR_HANDLE; 2],
-    pictures_table: D3D12_GPU_DESCRIPTOR_HANDLE,
+    /// The trees of the biome, which the groves of the forest are in the order of.
+    sets: Vec<TreeSet>,
+    /// Where the pictures of each tree live, for as many trees as a biome has.
+    slots: [PictureSlot; MAX_TREES],
     scenery: Scenery,
     last_view: Option<ForestView>,
     /// Whether any water may be on screen in the frame that is recorded.
@@ -434,6 +422,7 @@ impl Landscape {
     pub(super) fn cloud_shadow(&self) -> &ID3D12PipelineState {
         &self.pipes.cloud_shadow
     }
+
     pub(super) unsafe fn new(
         device: &ID3D12Device,
         list: &ID3D12GraphicsCommandList,
@@ -441,62 +430,78 @@ impl Landscape {
         terrain: &Terrain,
         around: &Surroundings,
         pipes: SceneryPipelines,
-        (picture_views, pictures_table): (
-            [D3D12_CPU_DESCRIPTOR_HANDLE; 2],
-            D3D12_GPU_DESCRIPTOR_HANDLE,
-        ),
+        slots: [PictureSlot; MAX_TREES],
     ) -> Result<Self> {
-        let species = ConiferParams::default();
-        let trees = map_trees(&species);
-        Ok(Self {
+        let grown: Vec<_> = terrain
+            .map()
+            .biome
+            .trees
+            .iter()
+            .map(|tree| (tree.params, Arc::new(map_trees(&tree.params))))
+            .collect();
+        let mut landscape = Self {
             scenery: Scenery::new(device, list, staging, terrain, around, None)?,
-            meshes: upload_levels(device, list, staging, trees.levels)?,
-            species,
-            pictures: upload_pictures(
-                device,
-                list,
-                staging,
-                picture_views,
-                species.tone,
-                &trees.billboard_picture,
-            )?,
-            picture_views,
-            pictures_table,
+            sets: Vec::new(),
+            slots,
             pipes,
             last_view: None,
             water_visible: false,
-        })
+        };
+        landscape.set_trees(device, list, staging, &grown)?;
+        Ok(landscape)
     }
 
-    pub(super) fn species(&self) -> &ConiferParams {
-        &self.species
+    /// The parameters that the trees on screen grew from, in the order of the
+    /// biome.
+    pub(super) fn species(&self) -> impl Iterator<Item = &ConiferParams> {
+        self.sets.iter().map(|set| &set.params)
     }
 
-    /// Grows the trees of the forest again from `species`. The meshes that the
-    /// frames in flight draw stay alive until the commands end.
-    pub(super) unsafe fn set_species(
+    /// Shows `grown` as the trees of the forest, one for each tree of the biome.
+    /// The meshes that the frames in flight draw stay alive until the commands
+    /// end. The pictures are replaced under their descriptors, so the GPU must be
+    /// idle. The forest has to be sown again if the trees are not as many as
+    /// before: see `resow`.
+    pub(super) unsafe fn set_trees(
         &mut self,
         device: &ID3D12Device,
         list: &ID3D12GraphicsCommandList,
         staging: &mut Vec<ID3D12Resource>,
-        species: &ConiferParams,
+        grown: &[(ConiferParams, Arc<MapTrees>)],
     ) -> Result<()> {
-        let trees = map_trees(species);
-        let meshes = upload_levels(device, list, staging, trees.levels)?;
-        for old in std::mem::replace(&mut self.meshes, meshes) {
-            staging.extend([old.vertices, old.indices]);
+        let mut sets = Vec::with_capacity(grown.len());
+        for ((params, trees), (views, _)) in grown.iter().zip(&self.slots) {
+            sets.push(TreeSet {
+                params: *params,
+                meshes: upload_levels(device, list, staging, &trees.levels)?,
+                pictures: upload_pictures(
+                    device,
+                    list,
+                    staging,
+                    *views,
+                    params.tone,
+                    &trees.billboard_picture,
+                )?,
+            });
         }
-        let pictures = upload_pictures(
-            device,
-            list,
-            staging,
-            self.picture_views,
-            species.tone,
-            &trees.billboard_picture,
-        )?;
-        staging.extend(std::mem::replace(&mut self.pictures, pictures));
-        self.species = *species;
+        for old in std::mem::replace(&mut self.sets, sets) {
+            old.retire(staging);
+        }
         // The commands that cull the forest hold the index counts of the meshes.
+        self.last_view = None;
+        Ok(())
+    }
+
+    /// Sows the forest again from the biome of the terrain.
+    pub(super) unsafe fn resow(
+        &mut self,
+        device: &ID3D12Device,
+        list: &ID3D12GraphicsCommandList,
+        staging: &mut Vec<ID3D12Resource>,
+        terrain: &Terrain,
+        water: Option<&Water>,
+    ) -> Result<()> {
+        self.scenery.resow(device, list, staging, terrain, water)?;
         self.last_view = None;
         Ok(())
     }
@@ -566,7 +571,12 @@ impl Landscape {
 
     /// Trees and stands of the forest, for the startup report.
     pub(super) fn forest_size(&self) -> (u32, u32) {
-        (self.scenery.tree_count, self.scenery.stand_count)
+        self.scenery
+            .groves
+            .iter()
+            .fold((0, 0), |(trees, stands), grove| {
+                (trees + grove.tree_count, stands + grove.stand_count)
+            })
     }
 
     pub(super) unsafe fn prepare_forest_draws(
@@ -585,24 +595,27 @@ impl Landscape {
         }
         let indirect = D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT;
         let uav = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
-        let previous = if self.last_view.is_some() {
-            indirect
-        } else {
-            D3D12_RESOURCE_STATE_COMMON
-        };
-        transition(list, &self.scenery.commands, previous, uav);
         list.SetComputeRootSignature(&self.pipes.forest_root);
         list.SetComputeRootConstantBufferView(0, constants);
-        list.SetComputeRootShaderResourceView(1, self.scenery.stands.GetGPUVirtualAddress());
-        list.SetComputeRootUnorderedAccessView(3, self.scenery.commands.GetGPUVirtualAddress());
-        let mut params = [self.scenery.stand_count; LEVELS + 1];
-        for (param, mesh) in params[1..].iter_mut().zip(&self.meshes) {
-            *param = mesh.count;
-        }
-        list.SetComputeRoot32BitConstants(4, params.len() as u32, params.as_ptr().cast(), 0);
         list.SetPipelineState(&self.pipes.cull_forest);
-        list.Dispatch(FOREST_VIEW_COUNT as u32, 1, 1);
-        transition(list, &self.scenery.commands, uav, indirect);
+        for (grove, set) in self.scenery.groves.iter_mut().zip(&self.sets) {
+            let previous = if grove.culled {
+                indirect
+            } else {
+                D3D12_RESOURCE_STATE_COMMON
+            };
+            transition(list, &grove.commands, previous, uav);
+            list.SetComputeRootShaderResourceView(1, grove.stands.GetGPUVirtualAddress());
+            list.SetComputeRootUnorderedAccessView(3, grove.commands.GetGPUVirtualAddress());
+            let mut params = [grove.stand_count; LEVELS + 1];
+            for (param, mesh) in params[1..].iter_mut().zip(&set.meshes) {
+                *param = mesh.count;
+            }
+            list.SetComputeRoot32BitConstants(4, params.len() as u32, params.as_ptr().cast(), 0);
+            list.Dispatch(FOREST_VIEW_COUNT as u32, 1, 1);
+            transition(list, &grove.commands, uav, indirect);
+            grove.culled = true;
+        }
         self.last_view = Some(view);
         true
     }
@@ -613,21 +626,20 @@ impl Landscape {
         frame: u64,
         terrain: &Terrain,
     ) {
-        if self.scenery.tree_count == 0 {
-            return;
-        }
         let srv = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
         let uav = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
-        transition(list, &self.scenery.instances, srv, uav);
-        list.SetComputeRootSignature(&self.pipes.forest_root);
-        list.SetComputeRootConstantBufferView(0, frame);
-        terrain.bind_active_surface(list, 1, 2);
-        list.SetComputeRootUnorderedAccessView(3, self.scenery.instances.GetGPUVirtualAddress());
-        list.SetComputeRoot32BitConstant(4, self.scenery.tree_count, 0);
-        list.SetPipelineState(&self.pipes.anchor_trees);
-        // A dispatch has at most 65535 groups.
-        list.Dispatch(self.scenery.tree_count.div_ceil(64).min(65_535), 1, 1);
-        transition(list, &self.scenery.instances, uav, srv);
+        for grove in self.scenery.groves.iter().filter(|g| g.tree_count != 0) {
+            transition(list, &grove.instances, srv, uav);
+            list.SetComputeRootSignature(&self.pipes.forest_root);
+            list.SetComputeRootConstantBufferView(0, frame);
+            terrain.bind_active_surface(list, 1, 2);
+            list.SetComputeRootUnorderedAccessView(3, grove.instances.GetGPUVirtualAddress());
+            list.SetComputeRoot32BitConstant(4, grove.tree_count, 0);
+            list.SetPipelineState(&self.pipes.anchor_trees);
+            // A dispatch has at most 65535 groups.
+            list.Dispatch(grove.tree_count.div_ceil(64).min(65_535), 1, 1);
+            transition(list, &grove.instances, uav, srv);
+        }
     }
 
     unsafe fn draw_trees(
@@ -636,23 +648,30 @@ impl Landscape {
         view: usize,
         projection: Projection,
     ) {
-        if self.scenery.stand_count == 0 {
-            return;
-        }
-        list.SetGraphicsRootShaderResourceView(4, self.scenery.instances.GetGPUVirtualAddress());
-        for (lod, mesh) in self.meshes.iter().enumerate() {
-            mesh.bind(list);
-            list.SetGraphicsRoot32BitConstant(1, projection as u32 | ((lod as u32) << 2), 0);
-            let count_offset =
-                (LODS_PER_VIEW * view + lod) as u64 * stream_size(self.scenery.stand_count);
-            list.ExecuteIndirect(
-                &self.pipes.forest_draw,
-                self.scenery.stand_count,
-                &self.scenery.commands,
-                count_offset + COMMAND_COUNT_BYTES,
-                Some(&self.scenery.commands),
-                count_offset,
-            );
+        for ((grove, set), (_, pictures)) in self
+            .scenery
+            .groves
+            .iter()
+            .zip(&self.sets)
+            .zip(&self.slots)
+            .filter(|((grove, _), _)| grove.stand_count != 0)
+        {
+            list.SetGraphicsRootDescriptorTable(TREE_PICTURES_ROOT, *pictures);
+            list.SetGraphicsRootShaderResourceView(4, grove.instances.GetGPUVirtualAddress());
+            for (lod, mesh) in set.meshes.iter().enumerate() {
+                mesh.bind(list);
+                list.SetGraphicsRoot32BitConstant(1, projection as u32 | ((lod as u32) << 2), 0);
+                let count_offset =
+                    (LODS_PER_VIEW * view + lod) as u64 * stream_size(grove.stand_count);
+                list.ExecuteIndirect(
+                    &self.pipes.forest_draw,
+                    grove.stand_count,
+                    &grove.commands,
+                    count_offset + COMMAND_COUNT_BYTES,
+                    Some(&grove.commands),
+                    count_offset,
+                );
+            }
         }
     }
 
@@ -682,7 +701,6 @@ impl Landscape {
             self.water(list, pass);
         }
         list.SetPipelineState(self.pipes.pine.get(pass));
-        list.SetGraphicsRootDescriptorTable(TREE_PICTURES_ROOT, self.pictures_table);
         self.draw_trees(list, CAMERA_VIEW, Projection::Camera);
     }
 
@@ -703,7 +721,6 @@ impl Landscape {
         list.SetPipelineState(&self.pipes.range_shadow);
         self.scenery.ranges.draw(list);
         list.SetPipelineState(&self.pipes.pine_shadow);
-        list.SetGraphicsRootDescriptorTable(TREE_PICTURES_ROOT, self.pictures_table);
         self.draw_trees(list, FIRST_SHADOW_VIEW + cascade, Projection::Shadow);
     }
 }

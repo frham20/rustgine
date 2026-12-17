@@ -20,11 +20,17 @@ use crate::{
         water::Water,
         Changes,
     },
-    trees::params::ConiferParams,
+    trees::{
+        map_mesh::{map_trees, MapTrees},
+        params::{ConiferParams, Field},
+    },
 };
 use glam::Vec2;
+use rayon::prelude::*;
 use std::{
+    collections::HashMap,
     mem::ManuallyDrop,
+    sync::Arc,
     thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
@@ -51,6 +57,105 @@ struct WaterJob {
     changes: Changes,
 }
 
+/// What a tree is grown from: the bits of its parameters.
+type TreeKey = Vec<u32>;
+
+fn tree_key(params: &ConiferParams) -> TreeKey {
+    let mut params = *params;
+    let mut key = Vec::new();
+    params.visit(&mut |_, field| match field {
+        Field::Number(value, ..) => key.push(value.to_bits()),
+        Field::Count(value, ..) => key.push(*value),
+    });
+    key
+}
+
+/// The trees of the biomes that were on screen, grown from their parameters.
+/// Growing a tree takes about as long as a second, so a job does it on other
+/// threads while the frames go on.
+#[derive(Default)]
+struct Growth {
+    grown: HashMap<TreeKey, Arc<MapTrees>>,
+    job: Option<JoinHandle<Vec<(TreeKey, MapTrees)>>>,
+}
+
+impl Growth {
+    /// Takes in the trees of a job that has finished.
+    fn collect(&mut self) {
+        if self.job.as_ref().is_some_and(|job| job.is_finished()) {
+            self.finish();
+        }
+    }
+
+    fn finish(&mut self) {
+        if let Some(job) = self.job.take() {
+            let trees = job.join().expect("the trees could not be grown");
+            self.grown
+                .extend(trees.into_iter().map(|(key, trees)| (key, Arc::new(trees))));
+        }
+    }
+
+    /// Whether every tree of `biome` is grown. If not, and `wait` is false, a job
+    /// grows the missing ones, unless one is already at it. With `wait`, they
+    /// are grown before this returns.
+    fn ready(&mut self, biome: &Biome, wait: bool) -> bool {
+        self.collect();
+        let missing = |growth: &Self| -> Vec<(TreeKey, ConiferParams)> {
+            let mut missing: Vec<(TreeKey, ConiferParams)> = Vec::new();
+            for tree in &biome.trees {
+                let key = tree_key(&tree.params);
+                if !growth.grown.contains_key(&key) && !missing.iter().any(|(k, _)| *k == key) {
+                    missing.push((key, tree.params));
+                }
+            }
+            missing
+        };
+        if wait {
+            self.finish();
+        }
+        let missing = missing(self);
+        if missing.is_empty() {
+            return true;
+        }
+        let grow = move || {
+            missing
+                .into_par_iter()
+                .map(|(key, params)| (key, map_trees(&params)))
+                .collect::<Vec<_>>()
+        };
+        if wait {
+            self.grown.extend(
+                grow()
+                    .into_iter()
+                    .map(|(key, trees)| (key, Arc::new(trees))),
+            );
+            return true;
+        }
+        if self.job.is_none() {
+            self.job = Some(thread::spawn(grow));
+        }
+        false
+    }
+
+    /// The trees of `biome`, once `ready` said that they are grown.
+    fn trees_of(&self, biome: &Biome) -> Vec<(ConiferParams, Arc<MapTrees>)> {
+        biome
+            .trees
+            .iter()
+            .filter_map(|tree| {
+                let grown = self.grown.get(&tree_key(&tree.params))?;
+                Some((tree.params, Arc::clone(grown)))
+            })
+            .collect()
+    }
+
+    /// Forgets the trees that `biome` does not have.
+    fn keep_only(&mut self, biome: &Biome) {
+        let keys: Vec<TreeKey> = biome.trees.iter().map(|t| tree_key(&t.params)).collect();
+        self.grown.retain(|key, _| keys.contains(key));
+    }
+}
+
 pub(super) struct MapSync {
     // Two, so that an update does not wait for the one just before it.
     uploads: [Upload; 2],
@@ -59,6 +164,7 @@ pub(super) struct MapSync {
     changes: Changes,
     edited: Instant,
     water: Option<WaterJob>,
+    growth: Growth,
 }
 
 impl MapSync {
@@ -76,6 +182,7 @@ impl MapSync {
             changes: Changes::default(),
             edited: Instant::now(),
             water: None,
+            growth: Growth::default(),
         })
     }
 }
@@ -83,11 +190,13 @@ impl MapSync {
 impl Renderer {
     /// Shows another map, which may have another size.
     pub unsafe fn load_map(&mut self, map: &TerrainMap) -> Result<()> {
-        self.update_biome(&map.biome)?;
+        self.show_grass(&map.biome);
         // The editor's first map is usually the one that was built at startup.
         if self.scene.terrain.shows(map) {
-            return Ok(());
+            return self.show_trees(&map.biome, true);
         }
+        // The trees come before the map, which sows its forest from them.
+        self.show_species(&map.biome)?;
         self.map_sync.changes = Changes::default();
         // A job for the previous map is left to finish by itself.
         self.map_sync.water = None;
@@ -161,31 +270,74 @@ impl Renderer {
     }
 
     /// Draws the forest and the grass as the biome of the map has them. This is
-    /// cheap while the biome is the one on screen: call it every frame. The
-    /// forest draws the first tree of the biome until it can draw several.
+    /// cheap while the biome is the one on screen: call it every frame. Trees that
+    /// are new to the forest are grown on other threads, and the forest shows
+    /// the biome once they are.
     pub unsafe fn update_biome(&mut self, biome: &Biome) -> Result<()> {
+        self.show_grass(biome);
+        self.show_trees(biome, false)
+    }
+
+    fn show_grass(&mut self, biome: &Biome) {
         if let Some(grass) = &mut self.scene.grass {
             grass.settings.look = biome.grass;
         }
-        // The forest is sown again when the biome changes how it is sown.
-        if self.scene.terrain.set_biome(biome) {
-            let map = self.scene.terrain.map();
-            let area = Area::around(Vec2::ZERO, map.side_m());
-            self.submit(|device, list, staging, scene| {
-                scene.update_trees(device, list, staging, area)
-            })?;
-        }
-        let species = &biome
-            .first_tree()
-            .map_or_else(ConiferParams::default, |tree| tree.params);
-        if self.scene.scenery.species() == species {
+    }
+
+    /// Whether the meshes on screen are those of the trees of `biome`.
+    fn shows_species(&self, biome: &Biome) -> bool {
+        self.scene
+            .scenery
+            .species()
+            .eq(biome.trees.iter().map(|tree| &tree.params))
+    }
+
+    /// Shows the trees of `biome` as they grow, but does not sow the forest
+    /// from them: the map that follows does. Waits for the trees.
+    unsafe fn show_species(&mut self, biome: &Biome) -> Result<()> {
+        if self.shows_species(biome) {
             return Ok(());
         }
-        // The picture of the needles is replaced under its descriptor, so the GPU
-        // has to be idle.
+        self.map_sync.growth.ready(biome, true);
+        let grown = self.map_sync.growth.trees_of(biome);
         self.record_now(|device, list, staging, scene| {
-            scene.scenery.set_species(device, list, staging, species)
-        })
+            scene.scenery.set_trees(device, list, staging, &grown)
+        })?;
+        self.map_sync.growth.keep_only(biome);
+        Ok(())
+    }
+
+    /// Shows the trees of `biome` on the map that is on screen, where it sows
+    /// them. With `wait`, the trees are grown before this returns.
+    unsafe fn show_trees(&mut self, biome: &Biome, wait: bool) -> Result<()> {
+        if self.shows_species(biome) {
+            // The forest is sown again when the biome changes how it is sown.
+            if self.scene.terrain.set_biome(biome) {
+                let area = Area::around(Vec2::ZERO, self.scene.terrain.map().side_m());
+                self.submit(|device, list, staging, scene| {
+                    scene.update_trees(device, list, staging, area)
+                })?;
+            }
+            return Ok(());
+        }
+        if !self.map_sync.growth.ready(biome, wait) {
+            return Ok(());
+        }
+        let grown = self.map_sync.growth.trees_of(biome);
+        // The pictures of the needles are replaced under their descriptors, so the
+        // GPU has to be idle.
+        self.record_now(|device, list, staging, scene| {
+            scene.scenery.set_trees(device, list, staging, &grown)?;
+            scene.terrain.set_biome(biome);
+            scene
+                .scenery
+                .resow(device, list, staging, &scene.terrain, scene.water.as_ref())?;
+            // Anchors the trees and redraws the shadows.
+            scene.terrain.restart();
+            Ok(())
+        })?;
+        self.map_sync.growth.keep_only(biome);
+        Ok(())
     }
 
     /// Brings the scenery up to date once the edits have paused. Returns whether

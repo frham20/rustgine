@@ -2,7 +2,7 @@
 //! register tables of the shaders follow the same order.
 
 use super::tree_preview::TEXTURE_COUNT;
-use crate::{gpu::GBUFFER_FORMATS, scene::SHADOW_CASCADES};
+use crate::{biomes::biome::MAX_TREES, gpu::GBUFFER_FORMATS, scene::SHADOW_CASCADES};
 use windows::Win32::Graphics::Direct3D12::*;
 
 pub(super) const BUFFER_COUNT: usize = 2;
@@ -47,10 +47,11 @@ pub(super) const BLOOM_SRV: usize = WATER_SRV + 1;
 pub(super) const GOD_RAYS_SRV: usize = BLOOM_SRV + BLOOM_LEVELS;
 /// The pictures that the tree preview wraps on its tree, `TEXTURE_COUNT` of them.
 pub(super) const TREE_SRV: usize = GOD_RAYS_SRV + 1;
-/// The picture of a spray of needles that the trees of the forest wear.
-pub(super) const FOREST_NEEDLES_SRV: usize = TREE_SRV + TEXTURE_COUNT;
-/// The picture of the tree seen from the side, which its crossed cards wear.
-pub(super) const FOREST_BILLBOARD_SRV: usize = FOREST_NEEDLES_SRV + 1;
-pub(super) const IMGUI_SRV: usize = FOREST_BILLBOARD_SRV + 1;
+/// The pictures that the trees of the forest wear, a pair for each tree of the
+/// biome: the picture of a spray of needles, then the picture of the tree seen
+/// from the side, which its crossed cards wear. The pair of a tree is bound as one
+/// table.
+pub(super) const FOREST_PICTURES_SRV: usize = TREE_SRV + TEXTURE_COUNT;
+pub(super) const IMGUI_SRV: usize = FOREST_PICTURES_SRV + 2 * MAX_TREES;
 
 pub(super) const SAMPLE_STATE: D3D12_RESOURCE_STATES = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;

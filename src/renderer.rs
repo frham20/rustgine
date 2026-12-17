@@ -20,8 +20,8 @@ use self::{
     imgui::Overlay,
     layout::{
         BUFFER_COUNT, CLOUD_NOISE_SRV, CLOUD_SHADOW_RTV, CLOUD_SHADOW_SIZE, CLOUD_SHADOW_SRV,
-        DETAIL_SLOPES_SRV, FOREST_BILLBOARD_SRV, FOREST_NEEDLES_SRV, IMGUI_SRV, LANDFORMS_SRV,
-        PREVIEW_DSV, PREVIEW_RTV, SAMPLE_STATE, TERRAIN_TEXTURES_SRV, UNUSED_SRV,
+        DETAIL_SLOPES_SRV, FOREST_PICTURES_SRV, IMGUI_SRV, LANDFORMS_SRV, PREVIEW_DSV, PREVIEW_RTV,
+        SAMPLE_STATE, TERRAIN_TEXTURES_SRV, UNUSED_SRV,
     },
     map_sync::MapSync,
     scene::RenderScene,
@@ -271,10 +271,10 @@ impl Renderer {
             slots.len(),
             options,
             srv.cpu(LANDFORMS_SRV),
-            (
-                [srv.cpu(FOREST_NEEDLES_SRV), srv.cpu(FOREST_BILLBOARD_SRV)],
-                srv.gpu(FOREST_NEEDLES_SRV),
-            ),
+            std::array::from_fn(|tree| {
+                let first = FOREST_PICTURES_SRV + 2 * tree;
+                ([srv.cpu(first), srv.cpu(first + 1)], srv.gpu(first))
+            }),
             &mut staging,
         )?;
         println!("Grass path: {grass_path}");

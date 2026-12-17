@@ -1,6 +1,6 @@
 # Biomes
 
-A biome is the flora of a map: a list of trees, each with its share of the forest and its range of heights, and the look of the grass. A map holds one, `TerrainMap::biome`. The forest and the grass are drawn from it. The editor for biomes (a **Biomes** workspace next to Terrain and Trees) is planned; today a biome comes from a file or from the default, and the Settings panel edits its grass.
+A biome is the flora of a map: a list of trees, each with its share of the forest and its range of heights, and the look of the grass. A map holds one, `TerrainMap::biome`. The forest and the grass are drawn from it. The editor for biomes (a **Biomes** workspace next to Terrain and Trees) is planned; today a biome comes from a file (Terrain panel, Biome group, **Open biome...**) or from the default, the Tree panel can make its one tree, and the Settings panel edits its grass.
 
 ## Data (`src/biomes/`)
 
@@ -30,7 +30,9 @@ How far the grass is drawn (enabled, draw distance, the end of each level of det
 
 ## The forest
 
-`scatter_tile` (`renderer/scenery/forest.rs`) reads the biome from the terrain's own copy of the map: no automatic forest with no tree, `forest_density` multiplies the density that `forest_density()` (the function) gives, and the height of a sown tree is `height_min_m` to `height_max_m` (as `11 + 15 r` was) scaled by the density as before. `Terrain::set_biome` keeps that copy and says when the forest has to be sown again; `Renderer::update_biome` (every frame, and from `load_map`) does it, sets the look of the grass, and grows the meshes of the first tree of the biome. The forest draws one tree for now: the first one of the biome, for the sown trees and the placed ones alike.
+`scatter_tile` (`renderer/scenery/forest.rs`) reads the biome from the terrain's own copy of the map: no automatic forest with no tree, `forest_density` multiplies the density that `forest_density()` (the function) gives. A cell that grows a tree gets its species from `Biome::pick`, a roll of the hash of the cell against the shares (a tree with no share never grows; the roll does not touch the other numbers of the cell, so the same cells grow trees whatever the shares), and the height of the tree is the range of its species (`height_min_m` to `height_max_m`, as `11 + 15 r` was) scaled by the density as before. The result is one list of trees per species, which the scenery keeps as groves. A placed tree has the species that it was planted with; if the biome has no such tree (or the tree was planted from the mix, species 255) the biome picks one from where it stands. With no tree in the biome the placed trees stay in the map and are not drawn.
+
+`Terrain::set_biome` keeps the copy of the biome and says, with `Biome::sows_like`, when the forest has to be sown again (the density, or a share or a height range). `Renderer::update_biome` (every frame, and from `load_map`) sets the look of the grass, grows trees that are new to the forest on other threads, and then replaces the meshes, pictures and groves in one step ([TREES](TREES.md#on-the-map)). A change that only touches names does nothing.
 
 ## Grass
 
@@ -44,4 +46,4 @@ Inside `.rgterrain` the biome is flag 128 ([TERRAIN](TERRAIN.md), file format).
 
 ## Planned
 
-The Biomes workspace and its preview, several trees in the forest and the choice of one in the Plant tool, `.rgbiome` saving and a library of biomes, a patchiness of the grass colour. See the plan in the project.
+The Biomes workspace and its preview, `.rgbiome` saving and a library of biomes, a patchiness of the grass colour. See the plan in the project.

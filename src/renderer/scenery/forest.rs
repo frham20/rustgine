@@ -91,29 +91,46 @@ impl TileTrees {
     }
 }
 
+/// The tree of the biome that a tree placed by hand is, picked from where it
+/// stands when its species is not one of the biome.
+fn species_of(map: &TerrainMap, tree: &PlacedTree) -> Option<usize> {
+    let species = usize::from(tree.species);
+    if species < map.biome.trees.len() {
+        return Some(species);
+    }
+    let seed = mix(tree.position.x.to_bits() ^ mix(tree.position.y.to_bits()));
+    map.biome.pick((mix(seed ^ 17) >> 8) as f32 / 16_777_216.0)
+}
+
+/// The trees of a tile, one `Tile` for each tree of the biome of the map.
 pub(super) fn scatter_tile(
     map: &TerrainMap,
     water_level: f32,
     water: Option<&Water>,
     by_hand: &TileTrees,
     tile: u32,
-) -> Tile {
+) -> Vec<Tile> {
     let (placed, erased) = by_hand.of(tile);
     let (tiles, tile_size) = forest_grid(map);
     let spacing = tile_size / TILE_CELLS as f32;
     let (tx, tz) = (tile % tiles, tile / tiles);
     let origin = Vec2::new(tx as f32, tz as f32) * tile_size - map.side_m() * 0.5;
-    let (mut lo, mut hi) = (f32::MAX, f32::MIN);
-    let mut trees = Vec::new();
+    let kinds = &map.biome.trees;
+    let mut groves: Vec<Tile> = kinds
+        .iter()
+        .map(|_| Tile {
+            trees: Vec::new(),
+            lo: f32::MAX,
+            hi: f32::MIN,
+        })
+        .collect();
     // A map without automatic forest, or a biome without trees, only has the
     // trees placed by hand.
-    let tree = map.biome.first_tree();
-    let cells = if map.forest && tree.is_some() {
+    let cells = if map.forest && !kinds.is_empty() {
         TILE_CELLS
     } else {
         0
     };
-    let (height_min, height_max) = tree.map_or((0.0, 0.0), |t| (t.height_min_m, t.height_max_m));
     for z in 0..cells {
         for x in 0..cells {
             let seed = mix((tz * TILE_CELLS + z) * (tiles * TILE_CELLS) + tx * TILE_CELLS + x);
@@ -135,11 +152,16 @@ pub(super) fn scatter_tile(
             if rand(7) >= density {
                 continue;
             }
-            let h = (height_min + (height_max - height_min) * rand(11))
+            let Some(species) = map.biome.pick(rand(13)) else {
+                continue;
+            };
+            let kind = &kinds[species];
+            let h = (kind.height_min_m + (kind.height_max_m - kind.height_min_m) * rand(11))
                 * (0.58 + 0.42 * density.min(1.0));
-            trees.push([p.x, y - 0.8, p.y, h]);
-            lo = lo.min(y - 1.0);
-            hi = hi.max(y + h);
+            let grove = &mut groves[species];
+            grove.trees.push([p.x, y - 0.8, p.y, h]);
+            grove.lo = grove.lo.min(y - 1.0);
+            grove.hi = grove.hi.max(y + h);
         }
     }
     // The placed trees come last, and stand on the ground as it is now.
@@ -151,11 +173,17 @@ pub(super) fn scatter_tile(
         if y < water_level {
             continue;
         }
-        trees.push([tree.position.x, y - 0.8, tree.position.y, tree.height]);
-        lo = lo.min(y - 1.0);
-        hi = hi.max(y + tree.height);
+        let Some(species) = species_of(map, tree) else {
+            continue;
+        };
+        let grove = &mut groves[species];
+        grove
+            .trees
+            .push([tree.position.x, y - 0.8, tree.position.y, tree.height]);
+        grove.lo = grove.lo.min(y - 1.0);
+        grove.hi = grove.hi.max(y + tree.height);
     }
-    Tile { trees, lo, hi }
+    groves
 }
 
 /// The tiles that a rectangle of the map plane touches.
@@ -227,4 +255,61 @@ pub(super) unsafe fn stand_buffers(
         staging,
     )?;
     Ok((stands, commands))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::biomes::biome::{Biome, BiomeTree};
+
+    /// The trees that the forest sows for each tree of `biome`, on a plain.
+    fn sown(biome: Biome) -> Vec<usize> {
+        let mut map = TerrainMap::flat(2048.0, 16.0);
+        map.forest = true;
+        // The plain stands 50 m above the water, where the forest grows.
+        map.water_level = map.heights[0] - 50.0;
+        map.biome = biome;
+        let by_hand = TileTrees::new(&map);
+        let (tiles, _) = forest_grid(&map);
+        let mut counts = vec![0; map.biome.trees.len()];
+        for tile in 0..tiles * tiles {
+            let groves = scatter_tile(&map, map.water_level, None, &by_hand, tile);
+            for (count, grove) in counts.iter_mut().zip(groves) {
+                *count += grove.trees.len();
+            }
+        }
+        counts
+    }
+
+    fn tree(share: f32) -> BiomeTree {
+        BiomeTree {
+            share,
+            ..BiomeTree::default()
+        }
+    }
+
+    /// Trees share the forest that the ground allows by their shares, and the
+    /// forest is the same one as with a single tree: only who stands where moves.
+    #[test]
+    fn the_trees_share_the_same_forest() {
+        let alone = sown(Biome::default())[0];
+        assert!(alone > 100, "the plain grows no forest: {alone} trees");
+        let shared = sown(Biome {
+            trees: vec![tree(70.0), tree(30.0), tree(0.0)],
+            ..Biome::default()
+        });
+        assert_eq!(shared.iter().sum::<usize>(), alone);
+        assert_eq!(shared[2], 0);
+        let first = shared[0] as f32 / alone as f32;
+        assert!((0.6..0.8).contains(&first), "the first tree has {first}");
+    }
+
+    #[test]
+    fn a_biome_without_trees_sows_nothing() {
+        assert!(sown(Biome {
+            trees: Vec::new(),
+            ..Biome::default()
+        })
+        .is_empty());
+    }
 }

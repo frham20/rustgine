@@ -1,8 +1,8 @@
 //! The Terrain panel: the tools, the generation and the facts of the map,
-//! as three collapsible groups of one dockable window.
+//! as four collapsible groups of one dockable window.
 
 use super::{
-    generator_panel,
+    biome_group, generator_panel,
     panels::{infos, section, tools},
 };
 use crate::editor::EditorState;
@@ -17,6 +17,9 @@ pub fn draw(ui: &Ui, key: &WindowKey, open: &mut bool, state: &mut EditorState) 
             .build(|| {
                 if section(ui, "Tools", true) {
                     tools(ui, state);
+                }
+                if section(ui, "Biome", true) {
+                    biome_group::draw(ui, state);
                 }
                 if section(ui, "Generate##section", false) {
                     generator_panel::settings(ui, state);

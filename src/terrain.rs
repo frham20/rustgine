@@ -469,17 +469,9 @@ impl Terrain {
     }
 
     /// Follows a change of the biome. Returns whether the forest has to be sown
-    /// again, because its trees, their heights or its density changed.
+    /// again, because its trees, their shares or heights, or its density changed.
     pub fn set_biome(&mut self, biome: &Biome) -> bool {
-        let sowing = |biome: &Biome| {
-            (
-                biome.forest_density,
-                biome
-                    .first_tree()
-                    .map(|tree| (tree.height_min_m, tree.height_max_m)),
-            )
-        };
-        let changed = sowing(&self.map.biome) != sowing(biome);
+        let changed = !self.map.biome.sows_like(biome);
         self.map.biome.clone_from(biome);
         changed
     }

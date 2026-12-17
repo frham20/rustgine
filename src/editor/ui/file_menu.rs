@@ -5,6 +5,7 @@
 //! `perform` carries it out after the frame.
 
 use super::panels::{label, value_column};
+use crate::biomes;
 use crate::editor::{map_file as file, tools::history::History, EditorState};
 use crate::terrain::map::{
     grid_for, TerrainMap, DEFAULT_SIDE_M, DEFAULT_STEP_M, MAX_SIDE_M, MAX_STEP_M, MIN_SIDE_M,
@@ -29,8 +30,13 @@ const ERROR_POPUP: &str = "File error";
 
 #[derive(Clone, Copy)]
 enum Request {
-    Flat { side_m: f32, step_m: f32 },
+    Flat {
+        side_m: f32,
+        step_m: f32,
+    },
     Open,
+    /// Replaces the biome of the map with one from a `.rgbiome` file.
+    OpenBiome,
     Save,
     SaveAs,
 }
@@ -59,6 +65,11 @@ impl Default for FileMenu {
 }
 
 impl FileMenu {
+    /// Asks for a `.rgbiome` file to take the place of the biome of the map.
+    pub fn ask_open_biome(&mut self) {
+        self.request = Some(Request::OpenBiome);
+    }
+
     /// Shows `message` in the popup of the file errors.
     pub fn report(&mut self, message: String) {
         self.error = Some(message);
@@ -198,6 +209,7 @@ pub fn perform(hwnd: HWND, state: &mut EditorState) {
             Ok(())
         }
         Request::Open => open(hwnd, state),
+        Request::OpenBiome => open_biome(hwnd, state),
         Request::Save => match state.path.clone() {
             Some(path) => save(state, path),
             None => save_as(hwnd, state),
@@ -262,6 +274,17 @@ fn open(hwnd: HWND, state: &mut EditorState) -> Result<(), String> {
     Ok(())
 }
 
+fn open_biome(hwnd: HWND, state: &mut EditorState) -> Result<(), String> {
+    let Some(path) = choose_path(hwnd, Dialog::Open, None, BIOME)? else {
+        return Ok(());
+    };
+    let biome = biomes::file::load(&path)
+        .map_err(|error| format!("Could not open {}\n\n{error}", path.display()))?;
+    state.map.biome = biome;
+    state.unsaved = true;
+    Ok(())
+}
+
 fn save_as(hwnd: HWND, state: &mut EditorState) -> Result<(), String> {
     match choose_path(hwnd, Dialog::Save, state.path.as_deref(), TERRAIN)? {
         Some(path) => save(state, path),
@@ -285,6 +308,7 @@ pub(super) enum Dialog {
 
 /// What a file of a kind is called, and its extension.
 const TERRAIN: (&str, &str) = ("Rustgine terrain", file::EXTENSION);
+const BIOME: (&str, &str) = ("Rustgine biome", biomes::file::EXTENSION);
 
 /// Shows the Windows file dialog for files of `kind`. Returns `None` if the user
 /// cancelled it.
