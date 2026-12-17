@@ -63,10 +63,15 @@ pub fn draw(ui: &Ui, key: &WindowKey, open: &mut bool, editor: &mut TreeEditor, 
 fn contents(ui: &Ui, editor: &mut TreeEditor, scale: f32) {
     // The image covers whole pixels, so that it is shown one to one.
     let corner = Vec2::from(ui.cursor_screen_pos());
-    let bar = bar_layout(ui, &bar_widths(ui), ui.content_region_avail()[0]).1;
-    let available = Vec2::from(ui.content_region_avail()) - Vec2::new(0.0, bar);
+    let available = Vec2::from(ui.content_region_avail());
     let min = (corner * scale).ceil();
-    let pixels = ((corner + available) * scale).floor() - min;
+    let across = ((corner.x + available.x) * scale).floor() - min.x;
+    // The bar is laid out for the width of the picture, which fixes its height.
+    let (places, bar) = bar_layout(ui, &bar_widths(ui), across / scale);
+    let pixels = Vec2::new(
+        across,
+        ((corner.y + available.y - bar) * scale).floor() - min.y,
+    );
     if pixels.x < 1.0 || pixels.y < 1.0 {
         return;
     }
@@ -100,7 +105,13 @@ fn contents(ui: &Ui, editor: &mut TreeEditor, scale: f32) {
         }
     }
     facts(ui, editor, position, size);
-    toolbar(ui, editor, position + Vec2::new(0.0, size.y), size.x, bar);
+    toolbar(
+        ui,
+        editor,
+        position + Vec2::new(0.0, size.y),
+        size.x,
+        (places, bar),
+    );
 }
 
 /// The labels of the buttons of the toolbar after the drop-down, in order.
@@ -138,7 +149,13 @@ fn bar_layout(ui: &Ui, widths: &[f32], width: f32) -> (Vec<Vec2>, f32) {
 
 /// The bar under the picture: how the tree is drawn, which level of detail, the
 /// ground, the turntable and the framing.
-fn toolbar(ui: &Ui, editor: &mut TreeEditor, corner: Vec2, width: f32, height: f32) {
+fn toolbar(
+    ui: &Ui,
+    editor: &mut TreeEditor,
+    corner: Vec2,
+    width: f32,
+    (places, height): (Vec<Vec2>, f32),
+) {
     ui.with_window_draw_list(|list| {
         list.add_rect(
             corner.to_array(),
@@ -148,7 +165,6 @@ fn toolbar(ui: &Ui, editor: &mut TreeEditor, corner: Vec2, width: f32, height: f
         .filled(true)
         .build();
     });
-    let (places, _) = bar_layout(ui, &bar_widths(ui), width);
     let mut places = places.into_iter();
     let mut place =
         || ui.set_cursor_screen_pos((corner + places.next().unwrap_or_default()).to_array());
