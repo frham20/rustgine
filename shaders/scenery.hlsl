@@ -107,7 +107,8 @@ Surface pine_vs(TreeVertex v, uint instance : SV_InstanceID) {
         n = normalize(lerp(n, float3(0,1,0), 0.85 * cover));
     }
     if (v.uv.x >= 0) {
-        // The picture gives the colour of a card; the shade inside the crown dims it. The
+        // The picture gives the colour of a card; the shade inside the crown dims it (the same shade
+        // that src/trees/billboard.rs bakes into the crossed cards). The
         // crossed cards leave the blend with the canopy to the pixel shader.
         color = lod < CARDS_LOD ? float3(1, 1, 1) * lerp(0.45, 1.15, v.occlusion) * lerp(0.9, 1.1, seed)
                                 : float3(cover, lerp(0.9, 1.1, seed), 0);

@@ -11,6 +11,10 @@ use glam::{Vec2, Vec3};
 const VIEW: [usize; 2] = [512, 1024];
 /// The samples across and along each pixel of a picture.
 const SAMPLES: usize = 2;
+/// The shade of a needle at the deepest point of the crown (`occlusion` 0) and in the open
+/// (`occlusion` 1); the same numbers as the needle cards in `pine_vs`.
+const SHADE_DEEP: f32 = 0.45;
+const SHADE_OPEN: f32 = 1.15;
 
 pub struct Billboard {
     /// The two cards. All of it is foliage (`needle_start` is 0), and it keeps
@@ -126,13 +130,15 @@ fn view(
             if texel[3] < 128 {
                 return None;
             }
-            // The shade of the crown is in the picture, since the cards have none.
+            // The shade of the crown is in the picture, since the cards have none. It is the one
+            // that `pine_vs` gives the needle cards, or the tree would jump in tone when the
+            // forest swaps its meshes for the cards.
             let albedo = Vec3::new(
                 srgb_linear(texel[0]),
                 srgb_linear(texel[1]),
                 srgb_linear(texel[2]),
             );
-            Some(albedo * occlusion * occlusion.sqrt())
+            Some(albedo * (SHADE_DEEP + (SHADE_OPEN - SHADE_DEEP) * occlusion))
         });
     }
     canvas

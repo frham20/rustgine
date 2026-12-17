@@ -38,7 +38,7 @@ Every level makes the same random draws, so it is the same tree, with the same s
 | LOD 2 | Fewer still, one spray in three, each a single tilted card | 1 300 to 4 100 |
 | Billboard | Two crossed cards | 4 |
 
-The billboard picture is 1024 × 1024, one side of the tree in each half, drawn on the CPU from the LOD 0 mesh with `occlusion` baked in and no light. The **Level of detail** buttons of the preview settings show any of the four.
+The billboard picture is 1024 × 1024, one side of the tree in each half, drawn on the CPU from the LOD 0 mesh with the shade of `occlusion` baked in (the one the needle cards of the forest wear) and no light. The **Level of detail** buttons of the preview settings show any of the four.
 
 ## Export (`.usdz`)
 
