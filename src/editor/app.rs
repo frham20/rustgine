@@ -211,7 +211,7 @@ pub unsafe fn run(
             if patch_wanted != on_patch {
                 on_patch = patch_wanted;
                 if on_patch {
-                    renderer.load_map(state.biomes.enter())?;
+                    renderer.load_map(state.biomes.enter(&state.map))?;
                 } else {
                     state.biomes.leave();
                     // The map changed meanwhile as a whole, or not at all.

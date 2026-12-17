@@ -36,7 +36,7 @@ pub fn draw(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
                 | WindowFlags::NO_SCROLLBAR,
         )
         .build(|| {
-            if play_button(ui, state) {
+            if play_button(ui, state, shell) {
                 play::start(state, shell);
             }
             workspace_switch(ui, shell);
@@ -88,9 +88,11 @@ fn workspace_switch(ui: &Ui, shell: &mut Shell) {
 }
 
 /// The button that starts the game. Returns whether it was pressed.
-fn play_button(ui: &Ui, state: &EditorState) -> bool {
-    // Not while the map is being generated, since the ground is not there yet.
-    let blocked = state.generation_running();
+fn play_button(ui: &Ui, state: &EditorState, shell: &Shell) -> bool {
+    // Not while the map is being generated, since the ground is not there yet,
+    // and not while the biome editor shows its patch in place of the map.
+    let patch = shell.workspace == Workspace::Biomes;
+    let blocked = state.generation_running() || patch;
     let pressed = {
         let _disabled = ui.begin_disabled_with_cond(blocked);
         ui.button_with_size("##play", [BUTTON_SIDE, BUTTON_SIDE])
@@ -109,7 +111,9 @@ fn play_button(ui: &Ui, state: &EditorState) -> bool {
         list.add_triangle(a, b, c, color).filled(true).build();
     });
     if ui.is_item_hovered_with_flags(dear_imgui_rs::ItemHoveredFlags::ALLOW_WHEN_DISABLED) {
-        if blocked {
+        if patch {
+            ui.tooltip_text("Play walks on the map: leave the Biomes workspace first.");
+        } else if blocked {
             ui.tooltip_text("Play is not available while the map is generating.");
         } else {
             ui.tooltip_text("Play (Esc to exit)");

@@ -19,6 +19,9 @@ pub struct BiomeEditor {
     pub camera: Camera,
     /// The patch that the renderer shows while the Biomes workspace is open.
     patch: Option<TerrainMap>,
+    /// Whether the workspace has been opened, which starts from the biome of
+    /// the map.
+    started: bool,
 }
 
 impl BiomeEditor {
@@ -29,19 +32,20 @@ impl BiomeEditor {
             library: BiomeLibrary::open(),
             camera: Self::start_camera(),
             patch: None,
+            started: false,
         }
     }
 
-    /// Standing at the edge of the forest, looking into it.
+    /// Standing just inside the edge of the forest, looking into it.
     fn start_camera() -> Camera {
         Camera {
             eye: Vec3::new(
                 0.0,
-                preview::middle_m() + 9.0,
-                preview::FOREST_RADIUS_M + 70.0,
+                preview::middle_m() + 8.0,
+                preview::FOREST_RADIUS_M - 90.0,
             ),
             yaw: 0.0,
-            pitch: -0.04,
+            pitch: 0.06,
             speed_kmh: 25.0,
         }
     }
@@ -51,7 +55,11 @@ impl BiomeEditor {
     }
 
     /// The patch to show the biome on, made when the workspace opens.
-    pub fn enter(&mut self) -> &TerrainMap {
+    /// The first time, the biome being edited is the one of `map`.
+    pub fn enter(&mut self, map: &TerrainMap) -> &TerrainMap {
+        if !std::mem::replace(&mut self.started, true) {
+            self.edited = map.biome.clone();
+        }
         self.patch.insert(preview::patch(&self.edited))
     }
 

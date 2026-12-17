@@ -8,7 +8,7 @@ use super::{
     Renderer,
 };
 use crate::{
-    biomes::biome::Biome,
+    biomes::biome::{Biome, MAX_TREES},
     gpu::{buffer, transition, upload},
     terrain::{
         self,
@@ -56,6 +56,9 @@ struct WaterJob {
     /// The areas that the scenery has to follow with the water.
     changes: Changes,
 }
+
+/// The trees that are kept grown, with those of the biome on screen.
+const MAX_KEPT: usize = 2 * MAX_TREES;
 
 /// What a tree is grown from: the bits of its parameters.
 type TreeKey = Vec<u32>;
@@ -149,8 +152,13 @@ impl Growth {
             .collect()
     }
 
-    /// Forgets the trees that `biome` does not have.
+    /// Forgets the trees that `biome` does not have, once more than a few are
+    /// kept: those of the map and of the biome editor are worth keeping, to come
+    /// back to them without growing them again.
     fn keep_only(&mut self, biome: &Biome) {
+        if self.grown.len() <= MAX_KEPT {
+            return;
+        }
         let keys: Vec<TreeKey> = biome.trees.iter().map(|t| tree_key(&t.params)).collect();
         self.grown.retain(|key, _| keys.contains(key));
     }

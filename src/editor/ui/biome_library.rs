@@ -29,6 +29,15 @@ pub fn draw(ui: &Ui, key: &WindowKey, open: &mut bool, state: &mut EditorState) 
 /// A tree of the biome with the heights that a tree of these parameters grows
 /// to, and as much share as the others have on average.
 fn new_tree(name: &str, params: ConiferParams, others: &[BiomeTree]) -> BiomeTree {
+    // Not the name of a tree that the biome has: "Pine", then "Pine 2".
+    let taken = |name: &str| others.iter().any(|tree| tree.name == name);
+    let mut unique = name.to_string();
+    let mut number = 2;
+    while taken(&unique) && number < 100 {
+        unique = format!("{name} {number}");
+        number += 1;
+    }
+    let name = unique.as_str();
     let height = params.clamped().height_m;
     let share = if others.is_empty() {
         100.0
