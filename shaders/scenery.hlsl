@@ -19,6 +19,8 @@ struct Surface {
 
 // The albedo and the coverage of a spray of needles.
 Texture2D<float4> needleCards : register(t20);
+// The tree seen from the side: the picture of its crossed cards.
+Texture2D<float4> billboardCards : register(t21);
 static const float NEEDLE_COVERAGE = 0.5;
 
 cbuffer SceneryDraw : register(b1) { uint drawFlags; } // Low bits: camera, shadow. Higher bits: level of detail, 0 for the mesh.
@@ -67,22 +69,29 @@ GBuffer land_ps(Surface input) {
     return materialSample(s.color, s.normal, 0, s.roughness, MATERIAL_MATTE_GROUND);
 }
 
+// The levels of a tree, as in `drawFlags >> 2`: the tree itself, two crossed cards that wear a
+// picture of it, and one triangle that always faces the camera.
+static const uint TREE_LOD = 0;
+static const uint CARDS_LOD = 1;
+static const uint FACING_LOD = 2;
+
 Surface pine_vs(TreeVertex v, uint instance : SV_InstanceID) {
     float4 tree = trees[firstTree + instance];
     float seed = frac(tree.w * 13.198);
     bool bark = dot(v.n, v.n) > 2;
-    bool card = (drawFlags >> 2) != 0;
+    uint lod = drawFlags >> 2;
     float2 forward;
-    if (card) {
+    if (lod == FACING_LOD) {
         float2 facing = (drawFlags & 3) == 1 ? sun.xz : camera.xz - tree.xz;
         forward = normalize(facing + float2(0.00001, 0));
     } else {
+        // The crossed cards stand as the tree does, so that the change of level does not turn it.
         float angle = seed * 6.283185;
         forward = float2(sin(angle), cos(angle));
     }
     float2 right = float2(forward.y, -forward.x);
     float width = 0.86 + 0.36 * frac(seed * 73.17);
-    if (!card && !bark) width *= 1 + 0.13 * sin(26 * v.p.y + 31 * seed);
+    if (lod == TREE_LOD && !bark) width *= 1 + 0.13 * sin(26 * v.p.y + 31 * seed);
     float3 world = tree.xyz;
     world.xz += tree.w * width * (right * v.p.x + forward * v.p.z);
     world.y += tree.w * v.p.y;
@@ -90,39 +99,49 @@ Surface pine_vs(TreeVertex v, uint instance : SV_InstanceID) {
     float3 n = normalize(float3(radial.x, v.n.y, radial.y));
     float3 color = lerp(float3(0.019, 0.050, 0.031), float3(0.064, 0.126, 0.058), seed);
     color *= lerp(0.58, 1.17, saturate(v.p.y));
-    if (!card) {
+    if (lod == TREE_LOD) {
         float tips = saturate(length(v.p.xz) / max(0.018, 0.20 * (1 - v.p.y)));
         color *= lerp(0.69, 1.25, tips);
     }
     if (bark) color = float3(0.079, 0.053, 0.034);
-    if (card) {
+    // A tree that is a few pixels wide takes the colour of the canopy that the ground wears.
+    float cover = 0;
+    if (lod != TREE_LOD) {
         float crownPixels = 0.37 * width * tree.w * terrainParams.z / max(1, distance(camera.xyz, tree.xyz));
-        float cover = canopyBlend(crownPixels);
+        cover = canopyBlend(crownPixels);
         color = lerp(color, CANOPY_COLOR, cover);
         n = normalize(lerp(n, float3(0,1,0), 0.85 * cover));
     }
-    bool needles = v.uv.x >= 0;
-    // The picture of a spray gives the colour of a card, which the shade inside the crown dims.
-    if (needles) color = float3(1, 1, 1) * lerp(0.45, 1.15, v.occlusion) * lerp(0.9, 1.1, seed);
+    if (v.uv.x >= 0) {
+        // The picture gives the colour of a card; the shade inside the crown dims it. The
+        // crossed cards leave the blend with the canopy to the pixel shader.
+        color = lod == TREE_LOD ? float3(1, 1, 1) * lerp(0.45, 1.15, v.occlusion) * lerp(0.9, 1.1, seed)
+                                : float3(cover, lerp(0.9, 1.1, seed), 0);
+    }
     Surface o = projectSurface(world, n, color);
     o.uv = v.uv;
     return o;
 }
 
-// The sample is taken outside the branches, which need the derivatives of the coordinates; only
-// a needle card is cut out of it.
+// The samples are taken outside the branches, which need the derivatives of the coordinates; only
+// a card is cut out of them.
 GBuffer pine_ps(Surface input) {
-    float4 texel = needleCards.Sample(terrainSampler, input.uv);
+    float4 needles = needleCards.Sample(terrainSampler, input.uv);
+    float4 board = billboardCards.Sample(terrainSampler, input.uv);
+    bool crossed = (drawFlags >> 2) == CARDS_LOD;
+    float4 texel = crossed ? board : needles;
     float3 base = input.base;
     if (input.uv.x >= 0) {
         clip(texel.a - NEEDLE_COVERAGE);
-        base *= texel.rgb;
+        base = crossed ? lerp(texel.rgb * base.y, CANOPY_COLOR, base.x) : base * texel.rgb;
     }
     return materialSample(base, normalize(input.normal), 0, 0.94, MATERIAL_MATTE_GROUND);
 }
 
 void pine_shadow_ps(Surface input) {
-    float4 texel = needleCards.Sample(terrainSampler, input.uv);
+    float4 needles = needleCards.Sample(terrainSampler, input.uv);
+    float4 board = billboardCards.Sample(terrainSampler, input.uv);
+    float4 texel = (drawFlags >> 2) == CARDS_LOD ? board : needles;
     if (input.uv.x >= 0) clip(texel.a - NEEDLE_COVERAGE);
 }
 

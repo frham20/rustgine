@@ -52,9 +52,6 @@ impl Texture {
     }
 }
 
-/// The levels of the picture of a spray that the forest uses.
-pub const NEEDLE_MIPS: usize = 8;
-
 /// The albedo and the coverage of a spray of needles of the given tone, as the
 /// forest wears them.
 pub fn needle_albedo(tone: f32) -> Texture {

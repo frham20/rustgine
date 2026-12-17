@@ -82,7 +82,7 @@ Main graphics root signature (`pipeline.rs`, `signature`):
 | 10 | `GRASS_STATS_ROOT` | root SRV `t13` |
 | 11 | `CASCADE_ROOT` | constant `b3` |
 | 12 to 16 | `CLOUD_SHADOW_ROOT`, `LANDFORMS_ROOT`, `DETAIL_SLOPES_ROOT`, `WATER_SURFACE_ROOT`, `WATER_CLOUDS_ROOT` | tables `t15`, `t16`, `t17`, `t18`, `t19` |
-| 17 | `TREE_NEEDLES_ROOT` | table `t20`: the picture of a spray of needles of the forest |
+| 17 | `TREE_PICTURES_ROOT` | table `t20`, `t21`: the picture of a spray of needles and the picture of the crossed cards of the forest |
 
 Static samplers: `s0` shadow comparison, `s1` anisotropic wrap, `s2` linear wrap (clouds), `s3` anisotropic clamp (landforms, bloom).
 

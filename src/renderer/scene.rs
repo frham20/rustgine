@@ -80,7 +80,10 @@ impl RenderScene {
         frame_count: usize,
         options: SceneOptions,
         landform_srv: D3D12_CPU_DESCRIPTOR_HANDLE,
-        needles: (D3D12_CPU_DESCRIPTOR_HANDLE, D3D12_GPU_DESCRIPTOR_HANDLE),
+        pictures: (
+            [D3D12_CPU_DESCRIPTOR_HANDLE; 2],
+            D3D12_GPU_DESCRIPTOR_HANDLE,
+        ),
         staging: &mut Vec<ID3D12Resource>,
     ) -> Result<Self> {
         let terrain = Terrain::new(device, list, staging)?;
@@ -93,7 +96,7 @@ impl RenderScene {
             &terrain,
             &around,
             pipelines.scenery,
-            needles,
+            pictures,
         )?;
         let landforms =
             upload_landforms(device, list, staging, &terrain, &around, None, landform_srv)?;

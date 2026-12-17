@@ -33,8 +33,9 @@ pub const DETAIL_SLOPES_ROOT: u32 = 14;
 pub const WATER_SURFACE_ROOT: u32 = 15;
 /// The sky's clouds, for the water that is seen through them.
 pub const WATER_CLOUDS_ROOT: u32 = 16;
-/// The picture of a spray of needles, which the cards of the forest are cut from.
-pub const TREE_NEEDLES_ROOT: u32 = 17;
+/// The pictures that the cards of the forest are cut from: a spray of needles
+/// (`t20`) and the tree seen from the side (`t21`).
+pub const TREE_PICTURES_ROOT: u32 = 17;
 /// The root constant of the passes that have no cascade to name: the size of a
 /// bloom level, or the number of levels that the output adds.
 pub const PASS_CONSTANT_ROOT: u32 = 1;
@@ -124,7 +125,7 @@ unsafe fn signature(device: &ID3D12Device) -> Result<ID3D12RootSignature> {
         (17, 1),
         (18, 1),
         (19, 1),
-        (20, 1),
+        (20, 2),
     ]
     .map(|(register, count)| D3D12_DESCRIPTOR_RANGE {
         RangeType: D3D12_DESCRIPTOR_RANGE_TYPE_SRV,
@@ -198,7 +199,7 @@ unsafe fn signature(device: &ID3D12Device) -> Result<ID3D12RootSignature> {
     params.push(table(8));
     debug_assert_eq!(params.len() as u32, WATER_CLOUDS_ROOT + 1);
     params.push(table(9));
-    debug_assert_eq!(params.len() as u32, TREE_NEEDLES_ROOT + 1);
+    debug_assert_eq!(params.len() as u32, TREE_PICTURES_ROOT + 1);
     let shadow_sampler = D3D12_STATIC_SAMPLER_DESC {
         Filter: D3D12_FILTER_COMPARISON_MIN_MAG_LINEAR_MIP_POINT,
         AddressU: D3D12_TEXTURE_ADDRESS_MODE_BORDER,

@@ -49,6 +49,8 @@ pub(super) const GOD_RAYS_SRV: usize = BLOOM_SRV + BLOOM_LEVELS;
 pub(super) const TREE_SRV: usize = GOD_RAYS_SRV + 1;
 /// The picture of a spray of needles that the trees of the forest wear.
 pub(super) const FOREST_NEEDLES_SRV: usize = TREE_SRV + TEXTURE_COUNT;
-pub(super) const IMGUI_SRV: usize = FOREST_NEEDLES_SRV + 1;
+/// The picture of the tree seen from the side, which its crossed cards wear.
+pub(super) const FOREST_BILLBOARD_SRV: usize = FOREST_NEEDLES_SRV + 1;
+pub(super) const IMGUI_SRV: usize = FOREST_BILLBOARD_SRV + 1;
 
 pub(super) const SAMPLE_STATE: D3D12_RESOURCE_STATES = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;

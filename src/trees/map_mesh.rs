@@ -9,8 +9,10 @@
 //! a spray; every other vertex has a negative `uv`.
 
 use super::{
+    billboard::billboard,
     model::{generate, Detail},
     params::ConiferParams,
+    texture::{Materials, Texture},
 };
 use glam::{Vec2, Vec3};
 
@@ -54,23 +56,17 @@ impl MapMesh {
     }
 }
 
-/// The three levels of the forest, nearest first: the whole tree, a silhouette
-/// that always faces the camera, and a single triangle for a tree that is a few
-/// pixels wide.
+/// The three levels of the forest, nearest first: the whole tree, two crossed
+/// cards that wear a picture of it, and a single triangle for a tree that is a
+/// few pixels wide.
 pub struct MapTrees {
     pub tree: MapMesh,
     pub billboard: MapMesh,
+    /// The picture of the crossed cards: sRGB, with the coverage in the alpha.
+    pub billboard_picture: Texture,
     pub far: MapMesh,
 }
 
-/// The bands of the silhouette, from the first branch to the tip.
-const BANDS: usize = 5;
-/// The silhouette keeps this share of the widest reach of each band, since the
-/// outermost sprays are thin.
-const REACH_SHARE: f32 = 0.85;
-/// A band narrows to this share of its width along its height, and widens
-/// again at the start of the next, as a tier of boughs does.
-const BAND_NARROWING: f32 = 0.55;
 /// The most triangles of the whole tree that the forest asks for. A tree with
 /// more sprays keeps one in so many, grown to stand for the others.
 const TRIANGLE_BUDGET: usize = 2_400;
@@ -78,24 +74,24 @@ const TRIANGLE_BUDGET: usize = 2_400;
 const MIN_FOLIAGE_TRIANGLES: usize = 600;
 /// Triangles of a needle card.
 const CARD_TRIANGLES: usize = 2;
-/// The widest the far triangle gets, so that it does not exceed a tree.
+/// Where the far triangle starts, in heights.
 const FAR_BASE: f32 = 0.05;
 
 pub fn map_trees(params: &ConiferParams) -> MapTrees {
     let params = params.clamped();
-    let (tree, reach) = whole_tree(&params);
-    let billboard = billboard(&params, &reach);
-    let far = far_tree(&billboard);
+    let tree = whole_tree(&params);
+    let (billboard, billboard_picture, half_width) = crossed_cards(&params);
+    let far = far_tree(&billboard_picture, half_width);
     MapTrees {
         tree,
-        billboard: billboard.mesh,
+        billboard,
+        billboard_picture,
         far,
     }
 }
 
-/// The tree with its cards of needles, and how far the foliage reaches from the
-/// trunk in each band of height, in heights.
-fn whole_tree(params: &ConiferParams) -> (MapMesh, [f32; BANDS]) {
+/// The tree with its cards of needles.
+fn whole_tree(params: &ConiferParams) -> MapMesh {
     let source = generate(params, Detail::Low);
     let scale = 1.0 / params.height_m;
     let bark_vertices = source.indices[..source.needle_start]
@@ -108,7 +104,6 @@ fn whole_tree(params: &ConiferParams) -> (MapMesh, [f32; BANDS]) {
     }
     mesh.indices
         .extend_from_slice(&source.indices[..source.needle_start]);
-    let mut reach = [0.0f32; BANDS];
     let cards = (source.vertices.len() - bark_vertices) / 4;
     let foliage =
         (TRIANGLE_BUDGET.saturating_sub(source.needle_start / 3)).max(MIN_FOLIAGE_TRIANGLES);
@@ -128,74 +123,41 @@ fn whole_tree(params: &ConiferParams) -> (MapMesh, [f32; BANDS]) {
             // Grown sprays stay within the height of the tree and above the ground.
             let position = grown.with_y(grown.y.clamp(0.0, 1.01));
             mesh.vertex(position, corner.normal, corner.uv, corner.occlusion);
-            let band = band_of(position.y, params.crown_start);
-            reach[band] = reach[band].max(position.x.hypot(position.z));
         }
         mesh.quad(first, first + 1, first + 2, first + 3);
     }
-    (mesh, reach)
+    mesh
 }
 
-fn band_of(y: f32, crown_start: f32) -> usize {
-    let along = (y - crown_start) / (1.0 - crown_start);
-    ((along * BANDS as f32).max(0.0) as usize).min(BANDS - 1)
-}
-
-/// The silhouette as rows of three vertices, each with a height and a half
-/// width, in heights.
-struct Billboard {
-    mesh: MapMesh,
-    rows: Vec<(f32, f32)>,
-}
-
-fn billboard(params: &ConiferParams, reach: &[f32; BANDS]) -> Billboard {
-    let trunk = (params.base_radius_m / params.height_m * 0.85).max(0.004);
-    let start = params.crown_start.max(0.02);
-    let mut rows = vec![(0.0, trunk), (start, trunk)];
-    let mut widest = trunk;
-    for (band, &extent) in reach.iter().enumerate() {
-        let low = start + (1.0 - start) * band as f32 / BANDS as f32;
-        let high = start + (1.0 - start) * (band + 1) as f32 / BANDS as f32;
-        // A band that grew no foliage takes the width of the one below it.
-        let width = if extent > 0.0 {
-            extent * REACH_SHARE
-        } else {
-            widest
-        };
-        widest = width;
-        let overlap = if band > 0 { 0.01 } else { 0.0 };
-        rows.push((low - overlap, width));
-        // The last band ends in the tip.
-        if band + 1 < BANDS {
-            rows.push((high, width * BAND_NARROWING));
-        }
-    }
-    rows.push((1.0, 0.0));
+/// The crossed cards of the tree and the picture they wear, with the half width
+/// of the cards in heights.
+fn crossed_cards(params: &ConiferParams) -> (MapMesh, Texture, f32) {
+    let full = generate(params, Detail::Full);
+    let board = billboard(&full, &Materials::new(params));
+    let scale = 1.0 / params.height_m;
     let mut mesh = MapMesh::default();
-    for (row, &(y, half)) in rows.iter().enumerate() {
-        for side in [-1.0, 0.0, 1.0] {
-            let normal = Vec3::new(side * 0.75, 0.48, 0.7).normalize();
-            mesh.bare(
-                Vec3::new(side * half, y, 0.0),
-                if row < 2 { normal * 2.0 } else { normal },
-            );
-        }
-        if row > 0 {
-            let i = row as u32 * 3;
-            mesh.quad(i - 3, i, i + 1, i - 2);
-            mesh.quad(i - 2, i + 1, i + 2, i - 1);
-        }
+    let mut half_width = 0.0f32;
+    for vertex in &board.mesh.vertices {
+        mesh.vertex(
+            vertex.position * scale,
+            vertex.normal,
+            vertex.uv,
+            vertex.occlusion,
+        );
+        half_width = half_width.max(vertex.position.x.abs().max(vertex.position.z.abs()) * scale);
     }
-    Billboard { mesh, rows }
+    mesh.indices = board.mesh.indices;
+    (mesh, board.color, half_width)
 }
 
-/// One triangle as wide at its foot as the silhouette is wide on average.
-fn far_tree(billboard: &Billboard) -> MapMesh {
-    let area: f32 = billboard
-        .rows
-        .windows(2)
-        .map(|pair| (pair[0].1 + pair[1].1) * (pair[1].0 - pair[0].0).max(0.0))
-        .sum();
+/// One triangle as wide at its foot as the tree is wide on average, which the
+/// picture of the cards measures.
+fn far_tree(picture: &Texture, half_width: f32) -> MapMesh {
+    let texels = picture.rgba.as_chunks::<4>().0;
+    let covered = texels.iter().filter(|texel| texel[3] >= 128).count();
+    let share = covered as f32 / texels.len().max(1) as f32;
+    // The cards are as high as the tree and 2 `half_width` wide.
+    let area = share * 2.0 * half_width;
     let half = (area / (1.0 - FAR_BASE)).clamp(0.05, 0.4);
     let mut mesh = MapMesh::default();
     let normal = |side: f32| Vec3::new(side * 0.75, 0.48, 0.7).normalize();

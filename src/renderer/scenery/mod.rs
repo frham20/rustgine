@@ -13,7 +13,7 @@ use self::meshes::{
 use super::sampled_texture::upload_mips;
 use crate::{
     gpu::{buffer, buffer_with_flags, texture, transition, upload, upload_to_gpu_with_flags},
-    pipeline::{SceneryPipelines, SurfacePass, INDEXED_INSTANCE_STRIDE, TREE_NEEDLES_ROOT},
+    pipeline::{SceneryPipelines, SurfacePass, INDEXED_INSTANCE_STRIDE, TREE_PICTURES_ROOT},
     scene::{Frame, SHADOW_CASCADES},
     terrain::{
         map::TerrainMap, surroundings::Surroundings, trees::Area, water::Water, Changes,
@@ -22,7 +22,7 @@ use crate::{
     trees::{
         map_mesh::map_trees,
         params::ConiferParams,
-        texture::{needle_albedo, NEEDLE_MIPS},
+        texture::{needle_albedo, Texture},
     },
 };
 use rayon::prelude::*;
@@ -355,32 +355,48 @@ impl Scenery {
     }
 }
 
-/// Records the upload of the picture of a spray of needles of a tone, with its
+/// Records the upload of a picture that cards are cut out of, with all its
 /// levels, and writes its view into `view`.
-unsafe fn upload_needles(
+unsafe fn upload_cutout(
     device: &ID3D12Device,
     list: &ID3D12GraphicsCommandList,
     staging: &mut Vec<ID3D12Resource>,
     view: D3D12_CPU_DESCRIPTOR_HANDLE,
-    tone: f32,
+    picture: &Texture,
 ) -> Result<ID3D12Resource> {
-    let picture = needle_albedo(tone);
     let [width, height] = picture.size;
+    let levels = width.min(height).ilog2() as usize + 1;
     let mut desc = texture(
         width,
         height,
         DXGI_FORMAT_R8G8B8A8_UNORM_SRGB,
         D3D12_RESOURCE_FLAG_NONE,
     );
-    desc.MipLevels = NEEDLE_MIPS as u16;
+    desc.MipLevels = levels as u16;
     upload_mips(
         device,
         list,
         view,
         staging,
         &desc,
-        &[&picture.cutout_mips(NEEDLE_MIPS)],
+        &[&picture.cutout_mips(levels)],
     )
+}
+
+/// The pictures of the trees: the spray of needles of the tone of a species, and
+/// the crossed cards.
+unsafe fn upload_pictures(
+    device: &ID3D12Device,
+    list: &ID3D12GraphicsCommandList,
+    staging: &mut Vec<ID3D12Resource>,
+    views: [D3D12_CPU_DESCRIPTOR_HANDLE; 2],
+    tone: f32,
+    billboard: &Texture,
+) -> Result<[ID3D12Resource; 2]> {
+    Ok([
+        upload_cutout(device, list, staging, views[0], &needle_albedo(tone))?,
+        upload_cutout(device, list, staging, views[1], billboard)?,
+    ])
 }
 
 pub(super) struct Landscape {
@@ -390,11 +406,11 @@ pub(super) struct Landscape {
     billboard: GpuMesh,
     far_pine: GpuMesh,
     species: ConiferParams,
-    /// The picture of a spray of needles that the cards of the trees wear, its
-    /// descriptor to write and the table that binds it.
-    needles: ID3D12Resource,
-    needles_view: D3D12_CPU_DESCRIPTOR_HANDLE,
-    needles_table: D3D12_GPU_DESCRIPTOR_HANDLE,
+    /// The pictures that the cards of the trees wear: a spray of needles, and the
+    /// tree seen from the side. Their descriptors, and the table that binds both.
+    pictures: [ID3D12Resource; 2],
+    picture_views: [D3D12_CPU_DESCRIPTOR_HANDLE; 2],
+    pictures_table: D3D12_GPU_DESCRIPTOR_HANDLE,
     scenery: Scenery,
     last_view: Option<ForestView>,
     /// Whether any water may be on screen in the frame that is recorded.
@@ -412,7 +428,10 @@ impl Landscape {
         terrain: &Terrain,
         around: &Surroundings,
         pipes: SceneryPipelines,
-        (needles_view, needles_table): (D3D12_CPU_DESCRIPTOR_HANDLE, D3D12_GPU_DESCRIPTOR_HANDLE),
+        (picture_views, pictures_table): (
+            [D3D12_CPU_DESCRIPTOR_HANDLE; 2],
+            D3D12_GPU_DESCRIPTOR_HANDLE,
+        ),
     ) -> Result<Self> {
         let species = ConiferParams::default();
         let trees = map_trees(&species);
@@ -422,9 +441,16 @@ impl Landscape {
             billboard: GpuMesh::upload_tree(trees.billboard, device, list, staging)?,
             far_pine: GpuMesh::upload_tree(trees.far, device, list, staging)?,
             species,
-            needles: upload_needles(device, list, staging, needles_view, species.tone)?,
-            needles_view,
-            needles_table,
+            pictures: upload_pictures(
+                device,
+                list,
+                staging,
+                picture_views,
+                species.tone,
+                &trees.billboard_picture,
+            )?,
+            picture_views,
+            pictures_table,
             pipes,
             last_view: None,
             water_visible: false,
@@ -453,8 +479,15 @@ impl Landscape {
             let old = std::mem::replace(mesh, GpuMesh::upload_tree(fresh, device, list, staging)?);
             staging.extend([old.vertices, old.indices]);
         }
-        let needles = upload_needles(device, list, staging, self.needles_view, species.tone)?;
-        staging.push(std::mem::replace(&mut self.needles, needles));
+        let pictures = upload_pictures(
+            device,
+            list,
+            staging,
+            self.picture_views,
+            species.tone,
+            &trees.billboard_picture,
+        )?;
+        staging.extend(std::mem::replace(&mut self.pictures, pictures));
         self.species = *species;
         // The commands that cull the forest hold the index counts of the meshes.
         self.last_view = None;
@@ -647,7 +680,7 @@ impl Landscape {
             self.water(list, pass);
         }
         list.SetPipelineState(self.pipes.pine.get(pass));
-        list.SetGraphicsRootDescriptorTable(TREE_NEEDLES_ROOT, self.needles_table);
+        list.SetGraphicsRootDescriptorTable(TREE_PICTURES_ROOT, self.pictures_table);
         self.draw_trees(list, CAMERA_VIEW, Projection::Camera);
     }
 
@@ -668,7 +701,7 @@ impl Landscape {
         list.SetPipelineState(&self.pipes.range_shadow);
         self.scenery.ranges.draw(list);
         list.SetPipelineState(&self.pipes.pine_shadow);
-        list.SetGraphicsRootDescriptorTable(TREE_NEEDLES_ROOT, self.needles_table);
+        list.SetGraphicsRootDescriptorTable(TREE_PICTURES_ROOT, self.pictures_table);
         self.draw_trees(list, FIRST_SHADOW_VIEW + cascade, Projection::Shadow);
     }
 }
