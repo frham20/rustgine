@@ -7,6 +7,7 @@ Written for whoever changes the engine next. The rules of work (language, tests,
 | [ARCHITECTURE.md](ARCHITECTURE.md) | Modules, startup, the two frame loops, how an edit reaches the screen, threads, GPU synchronisation |
 | [RENDERING.md](RENDERING.md) | Passes of a frame, targets, root signatures and registers, shaders, values shared between Rust and HLSL |
 | [TERRAIN.md](TERRAIN.md) | The map, level of detail, surroundings, water, forest, grass, generator, `.rgterrain` |
+| [TREES.md](TREES.md) | The tree editor: the generator, the preview, the Trees workspace |
 | [EDITOR.md](EDITOR.md) | Controls, panels, tools, undo, Play mode, settings file, command line |
 | [FEATURES.md](FEATURES.md) | Every feature, where its code is and what its settings are |
 | [EXTENDING.md](EXTENDING.md) | Recipes to add a setting, an effect, a pass, a shader, a tool, and how to check it |
@@ -20,6 +21,7 @@ Where to start for a change:
 | A look or an effect | RENDERING, then EXTENDING | `src/scene.rs`, `src/renderer/passes.rs`, the shader |
 | The shape of the land | TERRAIN | `src/terrain/` |
 | An editing tool or a panel | EDITOR, then EXTENDING | `src/editor/` |
+| A tree or the tree editor | TREES | `src/trees/`, `src/editor/tree_editor.rs` |
 | A file or a saved setting | EDITOR, TERRAIN | `src/editor/persist.rs`, `src/editor/map_file.rs` |
 | Speed | PERFORMANCE | `src/editor/measure.rs`, `src/capture.rs` |
 

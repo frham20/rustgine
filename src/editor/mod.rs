@@ -5,6 +5,7 @@ mod map_file;
 mod measure;
 mod persist;
 mod tools;
+mod tree_editor;
 mod ui;
 
 pub use app::run;
@@ -62,6 +63,8 @@ pub struct EditorState {
     pub view: Option<ViewState>,
     /// The settings of the tree brush and eraser.
     pub trees: TreeTool,
+    /// The tree that the Trees workspace edits.
+    pub tree_editor: tree_editor::TreeEditor,
     /// Taken by the frame loop after each frame.
     pub change: MapChange,
     /// Where the trees placed by hand changed, taken after each frame like
@@ -85,6 +88,7 @@ impl EditorState {
             path: None,
             view: None,
             trees: Default::default(),
+            tree_editor: tree_editor::TreeEditor::new(),
             change: MapChange::None,
             tree_change: None,
             unsaved: false,

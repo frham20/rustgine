@@ -1,7 +1,7 @@
 //! The bar under the menu bar, over the whole width of the window and outside
 //! the dock space. It holds the Play button, and has room for more.
 
-use super::{play, theme, Shell};
+use super::{play, theme, Shell, Workspace};
 use crate::editor::EditorState;
 use dear_imgui_rs::{Condition, StyleColor, StyleVar, Ui, WindowFlags};
 
@@ -39,6 +39,7 @@ pub fn draw(ui: &Ui, state: &EditorState, shell: &mut Shell) {
             if play_button(ui, state) {
                 play::start(state, shell);
             }
+            workspace_switch(ui, shell);
             // A line under the bar, like the one under the tab strips.
             ui.with_window_draw_list(|list| {
                 let y = position[1] + HEIGHT - 1.0;
@@ -50,6 +51,35 @@ pub fn draw(ui: &Ui, state: &EditorState, shell: &mut Shell) {
                 .build();
             });
         });
+}
+
+/// The two buttons that choose what the window is for.
+fn workspace_switch(ui: &Ui, shell: &mut Shell) {
+    ui.same_line();
+    ui.dummy([12.0, 0.0]);
+    for (workspace, name, help) in [
+        (
+            Workspace::Terrain,
+            "Terrain",
+            "Sculpt, generate and look over the map.",
+        ),
+        (
+            Workspace::Trees,
+            "Trees",
+            "Make trees and see them in a preview.",
+        ),
+    ] {
+        ui.same_line();
+        let active = shell.workspace == workspace;
+        let accent = ui.style_color(StyleColor::ButtonActive);
+        let _button = active.then(|| ui.push_style_color(StyleColor::Button, accent));
+        if ui.button_with_size(name, [0.0, BUTTON_SIDE]) {
+            shell.workspace = workspace;
+        }
+        if ui.is_item_hovered() {
+            ui.tooltip_text(help);
+        }
+    }
 }
 
 /// The button that starts the game. Returns whether it was pressed.

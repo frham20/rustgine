@@ -10,6 +10,8 @@ pub mod settings_panel;
 pub mod terrain_panel;
 pub mod theme;
 pub mod toolbar;
+pub mod tree_panel;
+pub mod tree_preview;
 pub mod view_panel;
 
 use super::{tools::sculpt, EditorState};
@@ -26,12 +28,25 @@ use dear_imgui_rs::{
 use glam::Vec2;
 use view_panel::ViewInput;
 
+/// What the window is for: each has its own panels and its own layout.
+#[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
+pub enum Workspace {
+    /// The map: sculpting, generation and the settings of the scene.
+    #[default]
+    Terrain,
+    /// The trees: their parameters and their preview.
+    Trees,
+}
+
 /// Which parts of the window are shown, as chosen in the View menu.
 pub struct Panels {
     pub view: bool,
     pub terrain: bool,
     pub settings: bool,
     pub status: bool,
+    pub tree: bool,
+    pub tree_preview: bool,
+    pub tree_view: bool,
 }
 
 impl Default for Panels {
@@ -41,6 +56,9 @@ impl Default for Panels {
             terrain: true,
             settings: true,
             status: true,
+            tree: true,
+            tree_preview: true,
+            tree_view: true,
         }
     }
 }
@@ -52,6 +70,7 @@ pub struct Shell {
     /// How the view draws the scene.
     pub render_mode: RenderMode,
     pub panels: Panels,
+    pub workspace: Workspace,
     pub settings: settings_panel::SettingsState,
     pub view_input: ViewInput,
     /// Physical pixels per interface unit.
@@ -81,6 +100,10 @@ struct Windows {
     terrain: WindowKey,
     /// The rendering settings, a tab on the other side of the view.
     settings: WindowKey,
+    /// The Trees workspace: the parameters, the preview and its settings.
+    tree: WindowKey,
+    tree_preview: WindowKey,
+    tree_view: WindowKey,
 }
 
 impl Shell {
@@ -91,6 +114,7 @@ impl Shell {
             animation,
             render_mode: RenderMode::default(),
             panels: Panels::default(),
+            workspace: Workspace::default(),
             settings: Default::default(),
             view_input: ViewInput::default(),
             scale: 1.0,
@@ -101,6 +125,9 @@ impl Shell {
                 view: key("viewport", "Viewport"),
                 terrain: key("terrain", "Terrain"),
                 settings: key("settings", "Settings"),
+                tree: key("tree", "Tree"),
+                tree_preview: key("tree_preview", "Preview"),
+                tree_view: key("tree_view", "Preview settings"),
             },
             reset_layout: false,
             reset_settings: false,
@@ -134,6 +161,15 @@ pub fn draw(ui: &Ui, state: &mut EditorState, shell: &mut Shell, renderer: &mut 
     menu_bar(ui, state, shell);
     toolbar::draw(ui, state, shell);
     dock_space(ui, state, shell);
+    match shell.workspace {
+        Workspace::Terrain => terrain_workspace(ui, state, shell, renderer),
+        Workspace::Trees => trees_workspace(ui, state, shell),
+    }
+}
+
+/// The panels of the map: the tools and the generation, the settings, and the
+/// view of the scene.
+fn terrain_workspace(ui: &Ui, state: &mut EditorState, shell: &mut Shell, renderer: &mut Renderer) {
     let (terrain, view) = (shell.windows.terrain.clone(), shell.windows.view.clone());
     let mut open = shell.panels.terrain;
     terrain_panel::draw(ui, &terrain, &mut open, state);
@@ -157,6 +193,32 @@ pub fn draw(ui: &Ui, state: &mut EditorState, shell: &mut Shell, renderer: &mut 
     shell.cursor = ui.mouse_cursor();
 }
 
+/// The panels of the trees. The scene is not drawn, and no tool is at work.
+fn trees_workspace(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
+    state.view = None;
+    shell.scene_size = None;
+    shell.view_input = ViewInput::default();
+    let windows = &shell.windows;
+    let (tree, preview, view) = (
+        windows.tree.clone(),
+        windows.tree_preview.clone(),
+        windows.tree_view.clone(),
+    );
+    let editor = &mut state.tree_editor;
+    let panels = &mut shell.panels;
+    tree_panel::parameters(ui, &tree, &mut panels.tree, editor);
+    tree_panel::view_settings(ui, &view, &mut panels.tree_view, editor);
+    file_menu::draw(ui, state);
+    tree_preview::draw(
+        ui,
+        &preview,
+        &mut shell.panels.tree_preview,
+        &mut state.tree_editor,
+        shell.scale,
+    );
+    shell.cursor = ui.mouse_cursor();
+}
+
 fn menu_bar(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
     if !ui.io().want_text_input() && ui.is_key_pressed(Key::Home) {
         shell.frame_map(state);
@@ -172,9 +234,18 @@ fn menu_bar(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
     }
     if let Some(_menu) = ui.begin_menu("View") {
         let panels = &mut shell.panels;
-        ui.menu_item_toggle_no_shortcut("Viewport", &mut panels.view, true);
-        ui.menu_item_toggle_no_shortcut("Terrain", &mut panels.terrain, true);
-        ui.menu_item_toggle_no_shortcut("Settings", &mut panels.settings, true);
+        match shell.workspace {
+            Workspace::Terrain => {
+                ui.menu_item_toggle_no_shortcut("Viewport", &mut panels.view, true);
+                ui.menu_item_toggle_no_shortcut("Terrain", &mut panels.terrain, true);
+                ui.menu_item_toggle_no_shortcut("Settings", &mut panels.settings, true);
+            }
+            Workspace::Trees => {
+                ui.menu_item_toggle_no_shortcut("Preview", &mut panels.tree_preview, true);
+                ui.menu_item_toggle_no_shortcut("Tree", &mut panels.tree, true);
+                ui.menu_item_toggle_no_shortcut("Preview settings", &mut panels.tree_view, true);
+            }
+        }
         ui.menu_item_toggle_no_shortcut("Status bar", &mut panels.status, true);
         ui.separator();
         if ui.menu_item_with_shortcut("Frame the map", "Home") {
@@ -201,6 +272,22 @@ fn default_layout(windows: &Windows) -> DockLayout {
             0.24,
             DockLayout::tabs([&windows.settings]),
             DockLayout::tabs([&windows.view]),
+        ),
+    )
+}
+
+/// The parameters of the tree on the left, the settings of the preview on the
+/// right, the preview in the rest.
+fn trees_layout(windows: &Windows) -> DockLayout {
+    DockLayout::split(
+        DockSplit::Left,
+        0.22,
+        DockLayout::tabs([&windows.tree]),
+        DockLayout::split(
+            DockSplit::Right,
+            0.22,
+            DockLayout::tabs([&windows.tree_view]),
+            DockLayout::tabs([&windows.tree_preview]),
         ),
     )
 }
@@ -243,14 +330,19 @@ fn dock_space(ui: &Ui, state: &EditorState, shell: &mut Shell) {
             } else {
                 0.0
             };
-            let layout = default_layout(&shell.windows);
+            // Each workspace has a dock space of its own, so that each keeps its
+            // layout while the other is shown.
+            let (root, layout) = match shell.workspace {
+                Workspace::Terrain => ("EditorDockSpace", default_layout(&shell.windows)),
+                Workspace::Trees => ("TreeDockSpace", trees_layout(&shell.windows)),
+            };
             let apply = if std::mem::take(&mut shell.reset_layout) {
                 DockLayoutApply::Replace
             } else {
                 DockLayoutApply::IfMissing
             };
             ui.dockspace()
-                .root_id(ui.get_id("EditorDockSpace"))
+                .root_id(ui.get_id(root))
                 .current_window([width, (height - status_height).max(1.0)])
                 .layout(&layout, apply)
                 .build()

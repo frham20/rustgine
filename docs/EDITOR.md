@@ -29,7 +29,9 @@
 
 ## Window (`ui/mod.rs`)
 
-Menu bar (File, Edit, View), toolbar with the Play button (`ui/toolbar.rs`), dock space: **Terrain** panel on the left (groups Tools, Generate, Infos), **Settings** on the right (Atmosphere, Rendering, HDR, Camera, Clouds, Grass, Water, God rays), **Viewport** in the middle with three rendering-mode buttons, status bar. View shows or hides panels, "Reset layout", "Reset all settings". `Shell` holds the window state, `EditorState` the map and tools.
+Menu bar (File, Edit, View), toolbar with the Play button and the **Terrain | Trees** workspace switch (`ui/toolbar.rs`), dock space: **Terrain** panel on the left (groups Tools, Generate, Infos), **Settings** on the right (Atmosphere, Rendering, HDR, Camera, Clouds, Grass, Water, God rays), **Viewport** in the middle with three rendering-mode buttons, status bar. View shows or hides panels, "Reset layout", "Reset all settings". `Shell` holds the window state, `EditorState` the map and tools.
+
+The **Trees** workspace has its own panels and dock layout (Tree, Preview, Preview settings); see [TREES](TREES.md). The settings file keeps the workspace.
 
 Interface rules: label on the left, control on the right, one column per group (`value_column`, `label`, `slider`, `logarithmic`, `count`, `toggle`, `tooltip`, `section` in `ui/panels.rs`); ids unique (`##name`); every non-obvious control has a tooltip; an effect that is off greys its settings. Style in `ui/theme.rs`, icons in `ui/icons.rs` and [the atlas](../assets/editor/icons_atlas.md) (decoded by `renderer/icon_atlas.rs`, 640×256).
 

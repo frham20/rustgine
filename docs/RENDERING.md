@@ -63,7 +63,7 @@ Material classes (`gbuffer.hlsli`): 1 standard, 2 matte ground. Water kinds: 0 l
 
 ## Descriptors and root signatures
 
-`renderer/layout.rs` gives every slot of the three heaps (RTV, DSV, shader resources); the last ones belong to ImGui (`IMGUI_SRV`, 8 managed + 4 user textures).
+`renderer/layout.rs` gives every slot of the three heaps (RTV, DSV, shader resources); the last ones belong to ImGui (`IMGUI_SRV`, 8 managed + 4 user textures: 0 the editor view, 1 the icons, 2 the tree preview).
 
 Main graphics root signature (`pipeline.rs`, `signature`):
 

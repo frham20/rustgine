@@ -5,6 +5,7 @@ mod imgui;
 mod layout;
 mod map_sync;
 mod passes;
+mod preview_image;
 mod sampled_texture;
 mod scene;
 mod scene_view;
@@ -13,6 +14,7 @@ mod targets;
 mod terrain_textures;
 
 pub use self::icon_atlas::{icon_texture, SIZE as ICON_ATLAS_SIZE};
+pub use self::preview_image::{preview_texture, PreviewPicture};
 pub use self::scene_view::{view_texture, SceneView};
 use self::{
     imgui::Overlay,
@@ -98,6 +100,8 @@ struct FrameSlot {
     fence_value: u64,
     overlay_mesh: Option<ID3D12Resource>,
     overlay_staging: Vec<ID3D12Resource>,
+    /// Where the tree preview's picture goes before it is copied to its texture.
+    preview_upload: Option<ID3D12Resource>,
 }
 
 pub struct Renderer {
@@ -139,6 +143,8 @@ pub struct Renderer {
     scene: RenderScene,
     /// The image of the scene that the editor shows in a panel.
     view: Option<ViewTarget>,
+    /// The texture of the tree preview, once the editor has shown one.
+    preview: Option<preview_image::PreviewTexture>,
     width: u32,
     height: u32,
     output: Output,
@@ -229,6 +235,7 @@ impl Renderer {
                 fence_value: 0,
                 overlay_mesh: None,
                 overlay_staging: Vec::new(),
+                preview_upload: None,
             });
         }
         let list: ID3D12GraphicsCommandList = device.CreateCommandList(
@@ -350,6 +357,7 @@ impl Renderer {
             pipes,
             scene,
             view: None,
+            preview: None,
             width: 0,
             height: 0,
             force_sdr,

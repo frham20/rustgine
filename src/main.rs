@@ -18,6 +18,7 @@ mod renderer;
 mod runtime;
 mod scene;
 mod terrain;
+mod trees;
 mod window;
 mod window_input;
 

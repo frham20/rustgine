@@ -12,7 +12,7 @@ use super::{
     ui::{
         panels::{MAX_RADIUS_M, MAX_STRENGTH, MIN_RADIUS_M, MIN_STRENGTH},
         view_panel::{MAX_CAMERA_SPEED_KMH, MIN_CAMERA_SPEED_KMH},
-        Shell,
+        Shell, Workspace,
     },
     EditorState,
 };
@@ -162,6 +162,16 @@ fn visit(v: &mut dyn Visitor, shell: &mut Shell, state: &mut EditorState, render
     v.flag("panel_terrain", &mut panels.terrain);
     v.flag("panel_settings", &mut panels.settings);
     v.flag("panel_status_bar", &mut panels.status);
+    v.flag("panel_tree", &mut panels.tree);
+    v.flag("panel_tree_preview", &mut panels.tree_preview);
+    v.flag("panel_tree_settings", &mut panels.tree_view);
+    let mut workspace = shell.workspace as u32;
+    v.choice("workspace", &mut workspace, &[0, 1]);
+    shell.workspace = if workspace == 1 {
+        Workspace::Trees
+    } else {
+        Workspace::Terrain
+    };
     let mut mode = shell.render_mode as u32;
     v.choice("render_mode", &mut mode, &[0, 1, 2]);
     shell.render_mode = match mode {

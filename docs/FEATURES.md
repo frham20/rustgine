@@ -67,3 +67,4 @@ Max FPS 30 to 2 000 (60), shadow map 512 to 4096 (2048), camera speed (from the 
 | Automatic conifer forest | `renderer/scenery/`, `terrain/landforms.rs` | [TERRAIN](TERRAIN.md) |
 | New, Open, Save | `editor/map_file.rs` | [TERRAIN](TERRAIN.md) |
 | Play mode | `player.rs`, `editor/ui/play.rs` | [EDITOR](EDITOR.md) |
+| Tree editor: procedural conifers (Pine, Spruce, Fir, Larch), CPU preview | `trees/`, `editor/tree_editor.rs`, `editor/ui/tree_panel.rs`, `editor/ui/tree_preview.rs` | [TREES](TREES.md) |

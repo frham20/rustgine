@@ -2,7 +2,7 @@
 
 use super::{
     persist::Persist,
-    ui::{self, file_menu, theme, view_panel, Shell},
+    ui::{self, file_menu, theme, view_panel, Shell, Workspace},
     EditorState, MapChange,
 };
 use crate::{
@@ -153,6 +153,9 @@ pub unsafe fn run(
             refining = renderer.draw_editor(
                 overlay,
                 view_panel::scene_view(&shell),
+                (shell.workspace == Workspace::Trees && shell.panels.tree_preview)
+                    .then(|| state.tree_editor.picture())
+                    .flatten(),
                 capture_now.or(shot),
             )?;
             // Outside the frame, because a file dialog runs its own message loop.
