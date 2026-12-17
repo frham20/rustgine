@@ -11,7 +11,7 @@ CPU only, no Direct3D.
 | `biome.rs` | `Biome`, `BiomeTree`, `GrassLook`, their ranges, `Biome::visit` (the only list of the numbers: key and range) and `clamped` |
 | `binary.rs` | The biome as words inside `.rgterrain` ([TERRAIN](TERRAIN.md), file format) |
 | `file.rs` | The `.rgbiome` text file: `load`, `parse` and `save` |
-| `preview.rs` | The test patch of the Biomes workspace: its ground and its forest |
+| `preview.rs` | The test patch of the Biomes workspace: its ground and its forest, with a clearing of 16 m where the camera starts |
 
 | Field | Meaning | Range (default) |
 |---|---|---|
