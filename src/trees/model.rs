@@ -250,7 +250,10 @@ pub fn generate(params: &ConiferParams) -> TreeMesh {
             let azimuth = phase
                 + branch as f32 * TAU / p.branches_per_whorl as f32
                 + random.signed() * 0.35 * (0.3 + p.gnarl);
-            let length = p.branch_length * h * profile * (0.85 + 0.3 * random.next());
+            let length = p.branch_length
+                * h
+                * profile
+                * (0.85 - 0.25 * p.gnarl + (0.3 + 0.5 * p.gnarl) * random.next());
             let pitch0 =
                 (90.0 - p.branch_angle_deg).to_radians() + random.signed() * 0.12 * (0.5 + p.gnarl);
             let uplift = 0.35 * (0.4 + 0.6 * p.droop);

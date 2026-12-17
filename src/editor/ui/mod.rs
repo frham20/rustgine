@@ -357,6 +357,29 @@ fn dock_space(ui: &Ui, state: &EditorState, shell: &mut Shell) {
 }
 
 fn status_bar(ui: &Ui, state: &EditorState, shell: &Shell) {
+    if shell.workspace == Workspace::Trees {
+        let mesh = state.tree_editor.mesh();
+        ui.text(format!(
+            "Tree   |   {:.1} m high, {:.1} m wide   |   {} triangles   |   Seed {}",
+            mesh.max.y,
+            mesh.crown_diameter(),
+            mesh.triangle_count(),
+            state.tree_editor.params.seed,
+        ));
+        let hint = format!(
+            "Drag to turn   Wheel to zoom   |   {:.0} FPS",
+            ui.io().framerate()
+        );
+        ui.same_line();
+        let x = ui.window_width() - ui.calc_text_size(&hint)[0] - 10.0;
+        if x > ui.cursor_pos()[0] + 16.0 {
+            ui.same_line_with_pos(x);
+            ui.text_disabled(hint);
+        } else {
+            ui.new_line();
+        }
+        return;
+    }
     let map = &state.map;
     let side_km = map.side_m() / 1000.0;
     let eye = shell.camera.eye;

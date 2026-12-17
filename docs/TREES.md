@@ -41,7 +41,11 @@ The preview is not a Direct3D pass: the picture is rendered on the CPU and shown
 | Preview (centre) | `tree_preview.rs` | The picture, the two labels over it |
 | Preview settings (right) | `tree_panel.rs` | View mode, Sun, Ground, Turntable, Frame the tree, Infos (height, width, triangles, cards, vertices) |
 
-The View menu shows the panels of the workspace that is on. Their visibility is saved (`panel_tree`, `panel_tree_preview`, `panel_tree_settings`).
+The status bar shows the tree (height, width, triangles, seed) instead of the map. The View menu shows the panels of the workspace that is on. Their visibility is saved (`panel_tree`, `panel_tree_preview`, `panel_tree_settings`).
+
+## Limits
+
+The shadow on the ground is a soft oval, not the silhouette of the tree; the ground has no texture; the crown has no self-shadowing beyond `occlusion`. Drawing is on the CPU: about 45 ms for a 1030 × 760 picture at one sample on 4 cores (release build), so a turntable or a drag is a matter of tens of frames a second, and a debug build is far slower.
 
 ## Planned
 
