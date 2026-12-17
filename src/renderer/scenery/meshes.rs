@@ -11,10 +11,10 @@ use crate::{
         water::{Water, DRY, LAKE},
         Changes,
     },
+    trees::map_mesh::MapMesh,
 };
 use glam::{UVec2, Vec2, Vec3};
 use rayon::prelude::*;
-use std::f32::consts::TAU;
 use windows::{
     core::Result,
     Win32::Graphics::{Direct3D12::*, Dxgi::Common::DXGI_FORMAT_R32_UINT},
@@ -27,15 +27,6 @@ pub(super) struct Mesh {
 }
 
 impl Mesh {
-    fn vertex(&mut self, p: Vec3, n: Vec3) -> u32 {
-        let id = self.vertices.len() as u32;
-        self.vertices.push(Vertex {
-            position: p.to_array(),
-            normal: n.to_array(),
-        });
-        id
-    }
-
     /// Boxes around the triangles, one per cell of a grid of `BOUND_CELLS` over
     /// the mesh, in which a triangle belongs to the cell of its middle.
     fn bounds(&self) -> Vec<(Vec3, Vec3)> {
@@ -502,111 +493,19 @@ fn stitch_rings(
     }
 }
 
-// A shared mesh with overlapping, ragged whorls. The normal length tags bark.
-pub(super) fn pine_mesh() -> Mesh {
-    let mut mesh = Mesh::default();
-    for i in 0..7 {
-        let angle = TAU * i as f32 / 7.0;
-        let (s, c) = angle.sin_cos();
-        let n = Vec3::new(c, 0.0, s);
-        mesh.vertex(n * 0.021, n * 2.0);
-        mesh.vertex(n * 0.009 + Vec3::Y * 0.73, n * 2.0);
-        let next = (i + 1) % 7 * 2;
-        mesh.quad(i * 2, i * 2 + 1, next + 1, next);
-    }
-    for tier in 0..8 {
-        let t = tier as f32 / 8.0;
-        let y = 0.12 + 0.78 * t;
-        let radius = 0.19 * (1.0 - 0.86 * t);
-        let crown = mesh.vertex(Vec3::Y * (y + (0.33 - 0.16 * t)).min(1.0), Vec3::Y);
-        let start = crown + 1;
-        for i in 0..26 {
-            let a = TAU * i as f32 / 26.0 + tier as f32 * 1.71;
-            let (s, c) = a.sin_cos();
-            let tip = i % 2 == 0;
-            let uneven = (a * 7.0 + t * 13.0).sin();
-            let r = radius * if tip { 0.88 + 0.14 * uneven } else { 0.55 };
-            let h = y + if tip {
-                0.018 * uneven
-            } else {
-                0.065 * (1.0 - t)
-            };
-            mesh.vertex(
-                Vec3::new(c * r, h, s * r),
-                Vec3::new(c, if tip { 0.38 } else { 0.72 }, s).normalize(),
-            );
-            mesh.indices
-                .extend([crown, start + i, start + (i + 1) % 26]);
-        }
-        // Distinct sprays break up the cone silhouette on nearby trees. Each
-        // bough has a raised spine and two drooping fans of needles.
-        for branch in 0..9 {
-            let angle = branch as f32 * TAU / 9.0 + 2.18 * tier as f32;
-            let (s, c) = angle.sin_cos();
-            let out = Vec3::new(c, 0.0, s);
-            let side = Vec3::new(-s, 0.0, c);
-            let reach = radius * (1.0 + 0.22 * (3.7 * angle).sin());
-            let root = Vec3::Y * (y + 0.10 * (1.0 - t));
-            let keel = root + out * reach * 0.57;
-            let end = root + out * reach - Vec3::Y * reach * 0.51;
-            let wing = keel - Vec3::Y * reach * 0.35;
-            let a = mesh.vertex(root, (out + Vec3::Y).normalize());
-            let b = mesh.vertex(wing - side * reach * 0.27, (out - side * 0.8).normalize());
-            let mid = mesh.vertex(keel, (out + Vec3::Y).normalize());
-            let tip = mesh.vertex(end, out);
-            let d = mesh.vertex(wing + side * reach * 0.27, (out + side * 0.8).normalize());
-            mesh.indices
-                .extend([a, b, mid, mid, b, tip, a, mid, d, mid, tip, d]);
+impl From<MapMesh> for Mesh {
+    /// A mesh of the forest, whose vertices are the ones that its shaders read.
+    fn from(mesh: MapMesh) -> Self {
+        Self {
+            vertices: mesh
+                .vertices
+                .into_iter()
+                .map(|vertex| Vertex {
+                    position: vertex.position,
+                    normal: vertex.normal,
+                })
+                .collect(),
+            indices: mesh.indices,
         }
     }
-    mesh
-}
-
-// The silhouette of a tree seen from afar: one triangle, as wide at its base
-// as the stepped outline of the billboard is on average.
-pub(super) fn pine_far() -> Mesh {
-    let mut mesh = Mesh::default();
-    let normal = |side: f32| Vec3::new(side * 0.75, 0.48, 0.7).normalize();
-    let left = mesh.vertex(Vec3::new(-0.17, 0.05, 0.0), normal(-1.0));
-    let right = mesh.vertex(Vec3::new(0.17, 0.05, 0.0), normal(1.0));
-    let top = mesh.vertex(Vec3::new(0.0, 1.0, 0.0), normal(0.0));
-    mesh.indices.extend([left, right, top]);
-    mesh
-}
-
-// A camera-facing silhouette. Its stepped outline retains individual boughs
-// until the whole tree is only a few pixels wide.
-pub(super) fn pine_billboard() -> Mesh {
-    let mut mesh = Mesh::default();
-    for (row, (y, r)) in [
-        (0.0, 0.014),
-        (0.14, 0.014),
-        (0.14, 0.183),
-        (0.33, 0.10),
-        (0.32, 0.16),
-        (0.50, 0.077),
-        (0.49, 0.13),
-        (0.68, 0.05),
-        (0.67, 0.092),
-        (0.82, 0.028),
-        (0.81, 0.057),
-        (1.0, 0.0),
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        for side in [-1.0, 0.0, 1.0] {
-            let n = Vec3::new(side * 0.75, 0.48, 0.7).normalize();
-            mesh.vertex(
-                Vec3::new(side * r, y, 0.0),
-                if row < 2 { n * 2.0 } else { n },
-            );
-        }
-        if row > 0 {
-            let i = row as u32 * 3;
-            mesh.quad(i - 3, i, i + 1, i - 2);
-            mesh.quad(i - 2, i + 1, i + 2, i - 1);
-        }
-    }
-    mesh
 }

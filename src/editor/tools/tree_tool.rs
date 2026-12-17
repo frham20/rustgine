@@ -283,6 +283,11 @@ pub(in crate::editor) const TOOLS: [(Mode, Icon, &str, &str); 2] = [
 /// The settings of the active tree tool, in place of those of the sculpting brush.
 pub fn settings(ui: &Ui, state: &mut EditorState) {
     let column = value_column(ui, &["Spacing", "Max size", "Random turn"]);
+    label(ui, column, "Tree");
+    ui.text_disabled(state.map.species.preset_name().unwrap_or("Its own tree"));
+    if ui.is_item_hovered() {
+        ui.tooltip_text("The tree of the map. Change it in the Trees workspace.");
+    }
     let settings = &mut state.trees.settings;
     label(ui, column, "Radius");
     logarithmic(

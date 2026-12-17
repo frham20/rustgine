@@ -201,6 +201,7 @@ pub unsafe fn run(
             if let Some(area) = state.tree_change.take() {
                 renderer.update_trees(&state.map.trees, area)?;
             }
+            renderer.update_species(&state.map.species)?;
             // The scenery follows an edit after a pause, and a capture waits for it.
             let update_ms = update_started.elapsed().as_secs_f64() * 1000.0;
             let settle_started = Instant::now();

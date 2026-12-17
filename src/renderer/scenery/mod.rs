@@ -8,8 +8,7 @@ use self::forest::{
     forest_grid, scatter_tile, stand_buffers, stands_of, tiles_under, Tile, TileTrees,
 };
 use self::meshes::{
-    inland_mesh, lake_mesh, on_edge, outer_ranges, pine_billboard, pine_far, pine_mesh,
-    water_changed, water_spills, GpuMesh,
+    inland_mesh, lake_mesh, on_edge, outer_ranges, water_changed, water_spills, GpuMesh,
 };
 use crate::{
     gpu::{buffer, buffer_with_flags, transition, upload, upload_to_gpu_with_flags},
@@ -19,6 +18,7 @@ use crate::{
         map::TerrainMap, surroundings::Surroundings, trees::Area, water::Water, Changes,
         Projection, Terrain,
     },
+    trees::{map_mesh::map_trees, params::ConiferParams},
 };
 use rayon::prelude::*;
 use std::collections::BTreeSet;
@@ -349,9 +349,11 @@ impl Scenery {
 
 pub(super) struct Landscape {
     pipes: SceneryPipelines,
+    /// The tree of the forest, and the species that these meshes grew from.
     pine: GpuMesh,
     billboard: GpuMesh,
     far_pine: GpuMesh,
+    species: ConiferParams,
     scenery: Scenery,
     last_view: Option<ForestView>,
     /// Whether any water may be on screen in the frame that is recorded.
@@ -370,15 +372,47 @@ impl Landscape {
         around: &Surroundings,
         pipes: SceneryPipelines,
     ) -> Result<Self> {
+        let species = ConiferParams::default();
+        let trees = map_trees(&species);
         Ok(Self {
             scenery: Scenery::new(device, list, staging, terrain, around, None)?,
-            pine: GpuMesh::upload(pine_mesh(), device, list, staging)?,
-            billboard: GpuMesh::upload(pine_billboard(), device, list, staging)?,
-            far_pine: GpuMesh::upload(pine_far(), device, list, staging)?,
+            pine: GpuMesh::upload(trees.tree.into(), device, list, staging)?,
+            billboard: GpuMesh::upload(trees.billboard.into(), device, list, staging)?,
+            far_pine: GpuMesh::upload(trees.far.into(), device, list, staging)?,
+            species,
             pipes,
             last_view: None,
             water_visible: false,
         })
+    }
+
+    pub(super) fn species(&self) -> &ConiferParams {
+        &self.species
+    }
+
+    /// Grows the trees of the forest again from `species`. The meshes that the
+    /// frames in flight draw stay alive until the commands end.
+    pub(super) unsafe fn set_species(
+        &mut self,
+        device: &ID3D12Device,
+        list: &ID3D12GraphicsCommandList,
+        staging: &mut Vec<ID3D12Resource>,
+        species: &ConiferParams,
+    ) -> Result<()> {
+        let trees = map_trees(species);
+        for (mesh, fresh) in [
+            (&mut self.pine, trees.tree),
+            (&mut self.billboard, trees.billboard),
+            (&mut self.far_pine, trees.far),
+        ] {
+            let old =
+                std::mem::replace(mesh, GpuMesh::upload(fresh.into(), device, list, staging)?);
+            staging.extend([old.vertices, old.indices]);
+        }
+        self.species = *species;
+        // The commands that cull the forest hold the index counts of the meshes.
+        self.last_view = None;
+        Ok(())
     }
 
     /// Follows another terrain. The GPU must be idle.

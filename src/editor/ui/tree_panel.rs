@@ -46,10 +46,18 @@ const VIEW_MODES: [(ViewMode, &str, &str); 3] = [
     ),
 ];
 
-/// The window of the parameters.
-pub fn parameters(ui: &Ui, key: &WindowKey, open: &mut bool, editor: &mut TreeEditor) {
+/// The window of the parameters. `on_map` is the tree that the forest of the map
+/// grows; the result says whether the panel replaced it.
+pub fn parameters(
+    ui: &Ui,
+    key: &WindowKey,
+    open: &mut bool,
+    editor: &mut TreeEditor,
+    on_map: &mut ConiferParams,
+) -> bool {
+    let mut replaced = false;
     if !*open {
-        return;
+        return replaced;
     }
     ui.window(key)
         .opened(open)
@@ -58,6 +66,9 @@ pub fn parameters(ui: &Ui, key: &WindowKey, open: &mut bool, editor: &mut TreeEd
             let column = value_column(ui, &["Branches per whorl", "Sprays per side"]);
             if section(ui, "Species", true) {
                 species(ui, column, editor);
+            }
+            if section(ui, "On the map", true) {
+                replaced = use_on_map(ui, &editor.params, on_map);
             }
             if section(ui, "Trunk", true) {
                 trunk(ui, column, &mut editor.params);
@@ -72,6 +83,25 @@ pub fn parameters(ui: &Ui, key: &WindowKey, open: &mut bool, editor: &mut TreeEd
                 bark(ui, column, &mut editor.params);
             }
         });
+    replaced
+}
+
+/// The tree of the forest, and the button that makes it the one being edited.
+fn use_on_map(ui: &Ui, edited: &ConiferParams, on_map: &mut ConiferParams) -> bool {
+    let name = on_map.preset_name().unwrap_or("A tree of its own");
+    ui.text_wrapped(format!("The forest of the map grows: {name}."));
+    let edited = edited.clamped();
+    let _same = ui.begin_disabled_with_cond(edited == *on_map);
+    let pressed = ui.button_with_size("Use on the map##tree", [-1.0, 0.0]);
+    tooltip(
+        ui,
+        "Every tree of the map, grown by the forest or planted, takes the shape of this tree. \
+         Each keeps its own height. Save the map to keep it.",
+    );
+    if pressed {
+        *on_map = edited;
+    }
+    pressed
 }
 
 fn species(ui: &Ui, column: f32, editor: &mut TreeEditor) {

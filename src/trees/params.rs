@@ -195,6 +195,14 @@ impl ConiferParams {
         v("bark_furrows", Number(&mut self.bark_furrows, 0.0, 1.0));
     }
 
+    /// The name of the preset that these parameters are, if they are one.
+    pub fn preset_name(&self) -> Option<&'static str> {
+        PRESETS
+            .iter()
+            .find(|(_, preset)| preset == self)
+            .map(|(name, _)| *name)
+    }
+
     /// Brings every value back into the range that the generator handles.
     pub fn clamped(mut self) -> Self {
         self.visit(&mut |_, field| match field {

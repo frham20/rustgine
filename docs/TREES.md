@@ -1,6 +1,6 @@
 # Trees
 
-The tree editor makes conifers from a list of parameters. It lives in the **Trees** workspace of the editor, shows the tree in a preview, keeps a library of saved trees and exports them as `.usdz`. The use of the generated tree on the map is planned and not built yet.
+The tree editor makes conifers from a list of parameters. It lives in the **Trees** workspace of the editor, shows the tree in a preview, keeps a library of saved trees and exports them as `.usdz`. The forest of the map grows the tree that the editor sends to it.
 
 ## Generation (`src/trees/`)
 
@@ -9,6 +9,7 @@ CPU only, no Direct3D; the same data feeds the preview and the export.
 | File | Holds |
 |---|---|
 | `params.rs` | `ConiferParams`, `PRESETS` (Pine, Spruce, Fir, Larch) and `visit`, the only list of the parameters: name, field and range |
+| `map_mesh.rs` | `map_trees`: the meshes of the forest of the map ([On the map](#on-the-map)) |
 | `model.rs` | `generate(&ConiferParams, Detail) -> TreeMesh` |
 | `texture.rs` | `Materials` (the colour and normal pictures of a spray of needles and of the bark, the roughness of the bark); `Random` (splitmix64) |
 | `billboard.rs` | `billboard(&TreeMesh, &Materials)`, the two crossed cards and their picture |
@@ -84,6 +85,20 @@ The status bar shows the tree (height, width, triangles, seed) instead of the ma
 * The pictures are remade on the CPU while a slider moves: about 60 ms for the needles and bark, and 150 to 300 ms more while the billboard is shown (release build).
 * The library has no thumbnails, and no rename or delete.
 
+## On the map (`trees/map_mesh.rs`, `renderer/scenery/`)
+
+The forest of the map grows one tree, `TerrainMap::species`, which starts as the Pine. The group **On the map** of the Tree panel shows which one it is and has the button **Use on the map**, which copies the tree being edited into the map (and marks the map as unsaved). Generating a new relief keeps the tree; Open and Undo bring back the tree of that map. `.rgterrain` keeps it with flag 64, only when it is not the Pine ([TERRAIN](TERRAIN.md), file format).
+
+The forest draws hundreds of thousands of instances of one mesh, so it does not use the meshes of the preview. `map_trees(&ConiferParams)` builds three meshes at one unit of height, in the vertex layout of `scenery.hlsl` (position and normal; a normal of length 2 is bark):
+
+* **Tree:** the `Detail::Low` mesh. The trunk and branches are kept as they are; each needle card becomes a solid *feather* (6 vertices, 4 triangles) because the forest has no texture to cut a card with. When the tree would pass 2 400 triangles (`TRIANGLE_BUDGET`), one spray in so many is kept and grown to stand for the others. The Pine takes about 1 800 triangles, the others 2 400.
+* **Billboard:** the stepped silhouette of the old pine, measured on the tree: the reach of the foliage in each of 5 bands of height, a trunk below the first branch.
+* **Far:** one triangle as wide as the silhouette on average.
+
+The shaders still colour them as before (`pine_vs`: a shade by height and by distance from the trunk, bark by the normal), so the bark and the needles have one flat colour each on the map, whatever the tone of the tree; the canopy blend of the billboard assumes a crown 0.37 of the height wide.
+
+`Landscape::set_species` (`renderer/scenery/mod.rs`) uploads the new meshes, hands the old buffers to the staging list of the upload and clears `last_view` so that culling is recorded again with the new index counts.
+
 ## Planned
 
-Thumbnails in the library; the generated tree replaces the pine of the map, which needs the species in `.rgterrain`; broadleaf trees; wind.
+Thumbnails in the library; several species on one map, and the choice of one in the Plant tool; a tab to see a stand of the tree from afar; broadleaf trees; wind.

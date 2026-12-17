@@ -3,6 +3,7 @@
 //! Direct3D.
 
 use super::{generator::hydrology::RiverParams, trees::TreeLayer, vista::VistaParams};
+use crate::trees::params::ConiferParams;
 use glam::{UVec2, Vec2};
 use rayon::prelude::*;
 
@@ -44,6 +45,9 @@ pub struct TerrainMap {
     pub trees: TreeLayer,
     /// What lies beyond the edge of the map.
     pub vista: VistaParams,
+    /// The tree of the forest, automatic and placed by hand. The forest scales it
+    /// to the height of each tree.
+    pub species: ConiferParams,
 }
 
 /// Returns the cell count and sample spacing for a requested size. The side is
@@ -77,6 +81,7 @@ impl TerrainMap {
             sediment: None,
             trees: TreeLayer::default(),
             vista: VistaParams::default(),
+            species: ConiferParams::default(),
         };
         let samples = map.samples();
         map.heights = (0..samples * samples)

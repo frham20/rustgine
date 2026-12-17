@@ -213,7 +213,9 @@ fn trees_workspace(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
     );
     let editor = &mut state.tree_editor;
     let panels = &mut shell.panels;
-    tree_panel::parameters(ui, &tree, &mut panels.tree, editor);
+    if tree_panel::parameters(ui, &tree, &mut panels.tree, editor, &mut state.map.species) {
+        state.unsaved = true;
+    }
     tree_panel::view_settings(ui, &view, &mut panels.tree_view, editor);
     let error = state.files.error_mut();
     tree_library::draw(ui, &library, &mut panels.tree_library, editor, error);

@@ -19,6 +19,7 @@ use crate::{
         water::Water,
         Changes,
     },
+    trees::params::ConiferParams,
 };
 use std::{
     mem::ManuallyDrop,
@@ -80,6 +81,7 @@ impl MapSync {
 impl Renderer {
     /// Shows another map, which may have another size.
     pub unsafe fn load_map(&mut self, map: &TerrainMap) -> Result<()> {
+        self.update_species(&map.species)?;
         // The editor's first map is usually the one that was built at startup.
         if self.scene.terrain.shows(map) {
             return Ok(());
@@ -154,6 +156,19 @@ impl Renderer {
     pub unsafe fn update_trees(&mut self, trees: &TreeLayer, area: Area) -> Result<()> {
         self.scene.terrain.set_trees(trees);
         self.submit(|device, list, staging, scene| scene.update_trees(device, list, staging, area))
+    }
+
+    /// Draws the forest with the tree that the map holds. This is cheap while
+    /// the tree is the one on screen: call it every frame.
+    pub unsafe fn update_species(&mut self, species: &ConiferParams) -> Result<()> {
+        if self.scene.scenery.species() == species {
+            return Ok(());
+        }
+        self.submit(|device, list, staging, scene| {
+            scene.scenery.set_species(device, list, staging, species)
+        })?;
+        self.far_shadows.redraw();
+        Ok(())
     }
 
     /// Brings the scenery up to date once the edits have paused. Returns whether

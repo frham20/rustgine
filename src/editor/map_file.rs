@@ -12,6 +12,10 @@
 //! - with bit 5, the vista, after the river settings: its kind and seed as two
 //!   `u32`, then its height, scale, roughness, blend, foot, depth and shore width
 //!   as seven `f32`. Files without it have the default vista;
+//! - with bit 6, the tree of the forest, after the vista: the parameters of a
+//!   conifer in the order of `ConiferParams::visit`, each a 4-byte word (`f32`,
+//!   or `u32` for a count). Files without it have the Pine. Adding a parameter
+//!   changes the length of this section: bump the version then;
 //! - a `u64` checksum (FNV-1a over the 32-bit words) of everything before it.
 
 use crate::terrain::{
@@ -22,6 +26,7 @@ use crate::terrain::{
     },
     vista::{VistaKind, VistaParams},
 };
+use crate::trees::params::{ConiferParams, Field};
 use glam::Vec2;
 use std::{
     fs::{self, File},
@@ -43,6 +48,10 @@ const TREES: u32 = 8;
 const NO_FOREST: u32 = 16;
 const VISTA: u32 = 32;
 const VISTA_BYTES: usize = 36;
+const SPECIES: u32 = 64;
+/// The parameters of `ConiferParams`, a word each. A test keeps it true.
+const SPECIES_FIELDS: usize = 20;
+const SPECIES_BYTES: usize = 4 * SPECIES_FIELDS;
 const TREES_HEADER_BYTES: usize = 8;
 const TREE_BYTES: usize = 12;
 const CHUNK_BYTES: usize = 1 << 16;
@@ -88,6 +97,11 @@ fn write(map: &TerrainMap, path: &Path) -> Result<()> {
             0
         } else {
             VISTA
+        }
+        | if map.species == ConiferParams::default() {
+            0
+        } else {
+            SPECIES
         };
     let mut header = Vec::with_capacity(HEADER_BYTES);
     header.extend(MAGIC);
@@ -115,6 +129,13 @@ fn write(map: &TerrainMap, path: &Path) -> Result<()> {
         ] {
             header.extend(value.to_le_bytes());
         }
+    }
+    if flags & SPECIES != 0 {
+        let mut species = map.species;
+        species.visit(&mut |_, field| match field {
+            Field::Number(value, ..) => header.extend(value.to_le_bytes()),
+            Field::Count(value, ..) => header.extend(value.to_le_bytes()),
+        });
     }
 
     let mut file = File::create(path)?;
@@ -185,12 +206,17 @@ pub fn load(path: &Path) -> Result<TerrainMap> {
     let water_level = f32::from_le_bytes(word(20));
     let flags = u32::from_le_bytes(word(24));
     let samples = check_grid(cells, step_m, water_level)?;
-    if flags & !(FLOW | SEDIMENT | RIVERS | TREES | NO_FOREST | VISTA) != 0 {
+    if flags & !(FLOW | SEDIMENT | RIVERS | TREES | NO_FOREST | VISTA | SPECIES) != 0 {
         return Err(invalid("the file has unknown layers"));
     }
     let arrays = 1 + u64::from((flags & (FLOW | SEDIMENT)).count_ones());
     let settings = if flags & RIVERS != 0 { RIVERS_BYTES } else { 0 }
-        + if flags & VISTA != 0 { VISTA_BYTES } else { 0 };
+        + if flags & VISTA != 0 { VISTA_BYTES } else { 0 }
+        + if flags & SPECIES != 0 {
+            SPECIES_BYTES
+        } else {
+            0
+        };
     let expected = (HEADER_BYTES + settings + CHECKSUM_BYTES) as u64 + arrays * samples as u64 * 4;
     // The trees follow the arrays; their counts say how long the file has to be.
     let with_trees = flags & TREES != 0;
@@ -242,6 +268,28 @@ pub fn load(path: &Path) -> Result<TerrainMap> {
         }
         .clamped();
     }
+    let mut species = ConiferParams::default();
+    if flags & SPECIES != 0 {
+        let mut bytes = [0; SPECIES_BYTES];
+        file.read_exact(&mut bytes)?;
+        checksum.add(&bytes);
+        let mut words = bytes.as_chunks::<4>().0.iter().copied();
+        let mut finite = true;
+        species.visit(&mut |_, field| {
+            let word = words.next().unwrap_or_default();
+            match field {
+                Field::Number(value, ..) => {
+                    *value = f32::from_le_bytes(word);
+                    finite &= value.is_finite();
+                }
+                Field::Count(value, ..) => *value = u32::from_le_bytes(word),
+            }
+        });
+        if !finite {
+            return Err(invalid("the tree of the file is not valid"));
+        }
+        species = species.clamped();
+    }
     let mut layer = || read_layer(&mut file, &mut checksum, samples);
     let heights = layer()?;
     let flow = (flags & FLOW != 0).then(&mut layer).transpose()?;
@@ -267,6 +315,7 @@ pub fn load(path: &Path) -> Result<TerrainMap> {
         sediment,
         trees,
         vista,
+        species,
     };
     for values in layers(&map) {
         check_finite(values)?;
@@ -393,4 +442,17 @@ impl Checksum {
 
 fn invalid(message: impl Into<String>) -> Error {
     Error::new(ErrorKind::InvalidData, message.into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The section of the tree has a fixed length in the file.
+    #[test]
+    fn species_fields_match_the_file() {
+        let mut count = 0;
+        ConiferParams::default().visit(&mut |_, _| count += 1);
+        assert_eq!(count, SPECIES_FIELDS);
+    }
 }

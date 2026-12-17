@@ -354,7 +354,9 @@ pub fn running_popup(ui: &Ui, state: &mut EditorState) {
     };
     if let Some(job) = state.generation.job.take_if(|job| job.worker.is_finished()) {
         match job.worker.join() {
-            Ok(Some(map)) => {
+            Ok(Some(mut map)) => {
+                // A new relief keeps the tree of the forest.
+                map.species = state.map.species;
                 // One undo step brings the previous map back.
                 state.history.replace(&mut state.map, map);
                 // Saving must not overwrite the file of the previous map.

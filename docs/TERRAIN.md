@@ -42,6 +42,7 @@ Changing the type on an existing map only changes what lies beyond it; `shore_m`
 * Tiles of about 125 m (at most 127 per side), each sown on a 16×16 jittered grid. `landforms::forest_density` depends on height above water (timberline near +410 to +555 m), slope (none above about 1.0 rise/run) and a stand noise; water cover removes trees. Deterministic.
 * Hand-placed trees come after the automatic ones of their tile; erased discs hide automatic ones. A placed tree under water is kept in the map but not drawn.
 * Stands are culled by the GPU for the camera and each cascade, with three meshes: full (under 240 m), billboard, one triangle (beyond 2 500 m, 700 m for shadows). No shadows beyond 6 000 m in the last cascade.
+* **The tree:** every tree of the map, sown or placed, is grown from `TerrainMap::species` (a `ConiferParams`, the Pine by default) by `trees::map_mesh::map_trees`; each instance scales it to its own height. `Renderer::update_species` (called every frame, and by `load_map`) regrows the three meshes when the species changes. See [TREES](TREES.md#on-the-map).
 
 ## Grass (`grass.rs`, `grass/compute.rs`, `grass_generate.hlsl`, `grass.hlsl`)
 
@@ -63,7 +64,7 @@ Two RGBA8 maps with mips (inner: the map; outer: `outer_span`), channels shelter
 
 ## File format `.rgterrain` (`editor/map_file.rs`, version 1, little-endian)
 
-Magic `RGTERRAN`, `u32` version, `u32` cells, `f32` spacing, `f32` water level, `u32` flags; optional river settings and vista; heights, then optional flow and sediment; optional trees; `u64` FNV-1a checksum.
+Magic `RGTERRAN`, `u32` version, `u32` cells, `f32` spacing, `f32` water level, `u32` flags; optional river settings, vista and tree; heights, then optional flow and sediment; optional trees; `u64` FNV-1a checksum.
 
 | Flag | Meaning | Absent means |
 |---|---|---|
@@ -73,5 +74,6 @@ Magic `RGTERRAN`, `u32` version, `u32` cells, `f32` spacing, `f32` water level, 
 | 8 | placed trees and erased discs | none |
 | 16 | no automatic forest | forest |
 | 32 | vista (2 × `u32`, 7 × `f32`) | default vista |
+| 64 | tree of the forest: the 20 parameters of `ConiferParams::visit`, one word each (`f32`, or `u32` for a count) | the Pine |
 
-A new field takes a new flag, is written only when it differs from the default, and keeps old files readable. Unknown flags are refused. `load` checks magic, version, grid, flags, length, checksum and finite values before allocating much; `save` writes a temporary file and renames it.
+A new field takes a new flag (as the tree did, without a new version), is written only when it differs from the default, and keeps old files readable. Unknown flags are refused. `load` checks magic, version, grid, flags, length, checksum and finite values before allocating much; `save` writes a temporary file and renames it.
