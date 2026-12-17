@@ -55,6 +55,13 @@ pub unsafe fn run(
     // content, like the desktop.
     renderer.follow_windows_white(hwnd);
     let mut state = EditorState::new();
+    // `RG_BIOME=file.rgbiome` gives the first map that biome.
+    if let Some(path) = std::env::var_os("RG_BIOME") {
+        match crate::biomes::file::load(Path::new(&path)) {
+            Ok(biome) => state.map.biome = biome,
+            Err(error) => eprintln!("RG_BIOME: {error}"),
+        }
+    }
     renderer.load_map(&state.map)?;
     let mut animation = Animation::new(0.0);
     animation.set_day_minutes(START_MINUTES);
@@ -201,7 +208,7 @@ pub unsafe fn run(
             if let Some(area) = state.tree_change.take() {
                 renderer.update_trees(&state.map.trees, area)?;
             }
-            renderer.update_species(&state.map.species)?;
+            renderer.update_biome(&state.map.biome)?;
             // The scenery follows an edit after a pause, and a capture waits for it.
             let update_ms = update_started.elapsed().as_secs_f64() * 1000.0;
             let settle_started = Instant::now();

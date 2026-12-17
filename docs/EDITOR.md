@@ -40,7 +40,7 @@ Interface rules: label on the left, control on the right, one column per group (
 The editor starts with no tool; clicking the active tool again puts it down. Tool choice is not saved; brush size, strength and falloff are.
 
 * **Sculpt** (`tools/brush.rs`, `tools/sculpt.rs`): Raise, Lower, Noise move ground (m/s); Smooth and Flatten blend (per second). Flatten aims at the height where the stroke starts. Radius 5 to 2 000 m (default 100), strength 0.1 to 200 (20), falloff 0 to 1 (0.5). Results depend only on map, brush, centre and time step.
-* **Plant / Erase** (`tools/tree_tool.rs`): Plant fills the disc up to a density (per 100 m²) with a minimum spacing, size and random turn; Erase deletes placed trees and clears the automatic forest under the disc. Radius 5 to 500 m. Limits in `terrain/trees.rs` (200 000 trees, 4 096 discs). The tree is the species of the map (the line Tree of the panel), set from the Trees workspace.
+* **Plant / Erase** (`tools/tree_tool.rs`): Plant fills the disc up to a density (per 100 m²) with a minimum spacing, size and random turn; Erase deletes placed trees and clears the automatic forest under the disc. Radius 5 to 500 m. Limits in `terrain/trees.rs` (200 000 trees, 4 096 discs). The tree is the first tree of the biome of the map (the line Tree of the panel); the Trees workspace sets it.
 * **Gizmo** (`tools/gizmo.rs`): drawn by ImGui over the viewport on the terrain surface; the disc opacity is the brush's own `falloff_weight`.
 * **Picking** (`tools/pick.rs`): walks the grid cell by cell against the bilinear surface.
 

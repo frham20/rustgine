@@ -8,6 +8,7 @@ use super::{
     Renderer,
 };
 use crate::{
+    biomes::biome::Biome,
     gpu::{buffer, transition, upload},
     terrain::{
         self,
@@ -21,6 +22,7 @@ use crate::{
     },
     trees::params::ConiferParams,
 };
+use glam::Vec2;
 use std::{
     mem::ManuallyDrop,
     thread::{self, JoinHandle},
@@ -81,7 +83,7 @@ impl MapSync {
 impl Renderer {
     /// Shows another map, which may have another size.
     pub unsafe fn load_map(&mut self, map: &TerrainMap) -> Result<()> {
-        self.update_species(&map.species)?;
+        self.update_biome(&map.biome)?;
         // The editor's first map is usually the one that was built at startup.
         if self.scene.terrain.shows(map) {
             return Ok(());
@@ -158,9 +160,24 @@ impl Renderer {
         self.submit(|device, list, staging, scene| scene.update_trees(device, list, staging, area))
     }
 
-    /// Draws the forest with the tree that the map holds. This is cheap while
-    /// the tree is the one on screen: call it every frame.
-    pub unsafe fn update_species(&mut self, species: &ConiferParams) -> Result<()> {
+    /// Draws the forest and the grass as the biome of the map has them. This is
+    /// cheap while the biome is the one on screen: call it every frame. The
+    /// forest draws the first tree of the biome until it can draw several.
+    pub unsafe fn update_biome(&mut self, biome: &Biome) -> Result<()> {
+        if let Some(grass) = &mut self.scene.grass {
+            grass.settings.look = biome.grass;
+        }
+        // The forest is sown again when the biome changes how it is sown.
+        if self.scene.terrain.set_biome(biome) {
+            let map = self.scene.terrain.map();
+            let area = Area::around(Vec2::ZERO, map.side_m());
+            self.submit(|device, list, staging, scene| {
+                scene.update_trees(device, list, staging, area)
+            })?;
+        }
+        let species = &biome
+            .first_tree()
+            .map_or_else(ConiferParams::default, |tree| tree.params);
         if self.scene.scenery.species() == species {
             return Ok(());
         }

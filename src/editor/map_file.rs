@@ -15,9 +15,18 @@
 //! - with bit 6, the tree of the forest, after the vista: the parameters of a
 //!   conifer in the order of `ConiferParams::visit`, each a 4-byte word (`f32`,
 //!   or `u32` for a count). Files without it have the Pine. Adding a parameter
-//!   changes the length of this section: bump the version then;
+//!   changes the length of this section: bump the version then. This is how maps
+//!   kept their tree before biomes; they are read, never written, and give a
+//!   biome of that one tree;
+//! - with bit 7, the biome of the map, after the trees placed by hand and up to
+//!   the checksum: see `biomes::binary`. Files without it have the default
+//!   biome, or the biome of one tree that bit 6 gives;
 //! - a `u64` checksum (FNV-1a over the 32-bit words) of everything before it.
 
+use crate::biomes::{
+    binary,
+    biome::{Biome, BiomeTree},
+};
 use crate::terrain::{
     generator::hydrology::RiverParams,
     map::{grid_for, TerrainMap, CELL_BLOCK, MAX_SIDE_M, MAX_STEP_M, MIN_SIDE_M, MIN_STEP_M},
@@ -49,6 +58,7 @@ const NO_FOREST: u32 = 16;
 const VISTA: u32 = 32;
 const VISTA_BYTES: usize = 36;
 const SPECIES: u32 = 64;
+const BIOME: u32 = 128;
 /// The parameters of `ConiferParams`, a word each. A test keeps it true.
 const SPECIES_FIELDS: usize = 20;
 const SPECIES_BYTES: usize = 4 * SPECIES_FIELDS;
@@ -68,6 +78,7 @@ pub fn save(map: &TerrainMap, path: &Path) -> Result<()> {
         check_finite(layer)?;
     }
     check_trees(&map.trees)?;
+    check_biome(&map.biome)?;
     let mut name = path
         .file_name()
         .ok_or_else(|| Error::new(ErrorKind::InvalidInput, "the path names no file"))?
@@ -98,10 +109,10 @@ fn write(map: &TerrainMap, path: &Path) -> Result<()> {
         } else {
             VISTA
         }
-        | if map.species == ConiferParams::default() {
+        | if map.biome == Biome::default() {
             0
         } else {
-            SPECIES
+            BIOME
         };
     let mut header = Vec::with_capacity(HEADER_BYTES);
     header.extend(MAGIC);
@@ -129,13 +140,6 @@ fn write(map: &TerrainMap, path: &Path) -> Result<()> {
         ] {
             header.extend(value.to_le_bytes());
         }
-    }
-    if flags & SPECIES != 0 {
-        let mut species = map.species;
-        species.visit(&mut |_, field| match field {
-            Field::Number(value, ..) => header.extend(value.to_le_bytes()),
-            Field::Count(value, ..) => header.extend(value.to_le_bytes()),
-        });
     }
 
     let mut file = File::create(path)?;
@@ -175,6 +179,11 @@ fn write(map: &TerrainMap, path: &Path) -> Result<()> {
         checksum.add(&bytes);
         file.write_all(&bytes)?;
     }
+    if flags & BIOME != 0 {
+        let bytes = binary::encode(&map.biome);
+        checksum.add(&bytes);
+        file.write_all(&bytes)?;
+    }
     file.write_all(&checksum.0.to_le_bytes())?;
     // The data has to be on disk before the rename replaces the previous file.
     file.sync_all()
@@ -206,7 +215,7 @@ pub fn load(path: &Path) -> Result<TerrainMap> {
     let water_level = f32::from_le_bytes(word(20));
     let flags = u32::from_le_bytes(word(24));
     let samples = check_grid(cells, step_m, water_level)?;
-    if flags & !(FLOW | SEDIMENT | RIVERS | TREES | NO_FOREST | VISTA | SPECIES) != 0 {
+    if flags & !(FLOW | SEDIMENT | RIVERS | TREES | NO_FOREST | VISTA | SPECIES | BIOME) != 0 {
         return Err(invalid("the file has unknown layers"));
     }
     let arrays = 1 + u64::from((flags & (FLOW | SEDIMENT)).count_ones());
@@ -218,15 +227,22 @@ pub fn load(path: &Path) -> Result<TerrainMap> {
             0
         };
     let expected = (HEADER_BYTES + settings + CHECKSUM_BYTES) as u64 + arrays * samples as u64 * 4;
-    // The trees follow the arrays; their counts say how long the file has to be.
+    // The trees and the biome follow the arrays. The counts of the trees and the
+    // end of the file say how long each of them is.
     let with_trees = flags & TREES != 0;
+    let with_biome = flags & BIOME != 0;
     let shortest = expected
         + if with_trees {
             TREES_HEADER_BYTES as u64
         } else {
             0
+        }
+        + if with_biome {
+            binary::MIN_BYTES as u64
+        } else {
+            0
         };
-    if length < shortest || (!with_trees && length != expected) {
+    if length < shortest || (!with_trees && !with_biome && length != expected) {
         return Err(invalid(format!(
             "the file is truncated or damaged: {length} bytes instead of {expected}"
         )));
@@ -268,8 +284,9 @@ pub fn load(path: &Path) -> Result<TerrainMap> {
         }
         .clamped();
     }
-    let mut species = ConiferParams::default();
+    let mut biome = Biome::default();
     if flags & SPECIES != 0 {
+        let mut species = ConiferParams::default();
         let mut bytes = [0; SPECIES_BYTES];
         file.read_exact(&mut bytes)?;
         checksum.add(&bytes);
@@ -288,17 +305,28 @@ pub fn load(path: &Path) -> Result<TerrainMap> {
         if !finite {
             return Err(invalid("the tree of the file is not valid"));
         }
-        species = species.clamped();
+        // The tree that maps kept before biomes is the only one of a biome.
+        biome.trees = vec![BiomeTree {
+            name: species.preset_name().unwrap_or("Tree").into(),
+            params: species.clamped(),
+            ..BiomeTree::default()
+        }];
     }
     let mut layer = || read_layer(&mut file, &mut checksum, samples);
     let heights = layer()?;
     let flow = (flags & FLOW != 0).then(&mut layer).transpose()?;
     let sediment = (flags & SEDIMENT != 0).then(&mut layer).transpose()?;
-    let trees = if with_trees {
+    let (trees, trees_bytes) = if with_trees {
         read_trees(&mut file, &mut checksum, length - expected)?
     } else {
-        TreeLayer::default()
+        (TreeLayer::default(), 0)
     };
+    let biome_bytes = length - expected - trees_bytes;
+    if with_biome {
+        biome = read_biome(&mut file, &mut checksum, biome_bytes)?;
+    } else if biome_bytes != 0 {
+        return Err(invalid("the file is truncated or damaged"));
+    }
     let mut stored = [0; CHECKSUM_BYTES];
     file.read_exact(&mut stored)?;
     if u64::from_le_bytes(stored) != checksum.0 {
@@ -315,7 +343,7 @@ pub fn load(path: &Path) -> Result<TerrainMap> {
         sediment,
         trees,
         vista,
-        species,
+        biome,
     };
     for values in layers(&map) {
         check_finite(values)?;
@@ -336,9 +364,10 @@ fn read_layer(file: &mut File, checksum: &mut Checksum, samples: usize) -> Resul
     Ok(values)
 }
 
-/// Reads the trees section, which is `section` bytes long. Its counts are checked
-/// against that length before anything is allocated.
-fn read_trees(file: &mut File, checksum: &mut Checksum, section: u64) -> Result<TreeLayer> {
+/// Reads the trees section, which takes at most `room` bytes: its counts are
+/// checked against that before anything is allocated. Returns the trees and the
+/// length of the section.
+fn read_trees(file: &mut File, checksum: &mut Checksum, room: u64) -> Result<(TreeLayer, u64)> {
     let mut counts = [0; TREES_HEADER_BYTES];
     file.read_exact(&mut counts)?;
     checksum.add(&counts);
@@ -346,7 +375,7 @@ fn read_trees(file: &mut File, checksum: &mut Checksum, section: u64) -> Result<
     let placed = u32::from_le_bytes([a, b, c, d]) as usize;
     let erased = u32::from_le_bytes([e, f, g, h]) as usize;
     let length = (TREES_HEADER_BYTES + TREE_BYTES * (placed + erased)) as u64;
-    if placed > MAX_PLACED || erased > MAX_ERASED || length != section {
+    if placed > MAX_PLACED || erased > MAX_ERASED || length > room {
         return Err(invalid("the trees of the file are damaged"));
     }
     let mut bytes = vec![0; TREE_BYTES * (placed + erased)];
@@ -373,7 +402,27 @@ fn read_trees(file: &mut File, checksum: &mut Checksum, section: u64) -> Result<
             .collect(),
     };
     check_trees(&layer)?;
-    Ok(layer)
+    Ok((layer, length))
+}
+
+/// Reads the biome section, which is `section` bytes long.
+fn read_biome(file: &mut File, checksum: &mut Checksum, section: u64) -> Result<Biome> {
+    if !(binary::MIN_BYTES as u64..=binary::MAX_BYTES as u64).contains(&section) {
+        return Err(invalid("the biome of the file is damaged"));
+    }
+    let mut bytes = vec![0; section as usize];
+    file.read_exact(&mut bytes)?;
+    checksum.add(&bytes);
+    binary::decode(&bytes).map_err(invalid)
+}
+
+/// Checks that the biome is one that `load` reads back.
+fn check_biome(biome: &Biome) -> Result<()> {
+    let bytes = binary::encode(biome);
+    if bytes.len() > binary::MAX_BYTES {
+        return Err(invalid("the biome of the map is too long to save"));
+    }
+    binary::decode(&bytes).map(drop).map_err(invalid)
 }
 
 /// Checks that the trees are numbers that the renderer can place.
@@ -454,5 +503,63 @@ mod tests {
         let mut count = 0;
         ConiferParams::default().visit(&mut |_, _| count += 1);
         assert_eq!(count, SPECIES_FIELDS);
+    }
+
+    fn temporary(name: &str) -> std::path::PathBuf {
+        std::env::temp_dir().join(format!("rustgine-{}-{name}.rgterrain", std::process::id()))
+    }
+
+    /// A biome that is not the default comes back from a saved file, with the
+    /// trees placed by hand that precede it.
+    #[test]
+    fn a_biome_survives_a_save() {
+        let mut map = TerrainMap::flat(1024.0, 16.0);
+        map.trees.placed.push(PlacedTree {
+            position: Vec2::new(10.0, 20.0),
+            height: 15.0,
+        });
+        map.biome.name = "Test".into();
+        map.biome.grass.density_percent = 250;
+        map.biome.trees.push(BiomeTree {
+            name: "Spruce".into(),
+            params: ConiferParams::SPRUCE,
+            share: 30.0,
+            height_min_m: 14.0,
+            height_max_m: 30.0,
+        });
+        let path = temporary("biome");
+        save(&map, &path).unwrap();
+        let back = load(&path).unwrap();
+        let _ = fs::remove_file(&path);
+        assert_eq!(back.biome, map.biome);
+        assert_eq!(back.trees, map.trees);
+    }
+
+    /// A file written before biomes, with the flag of the tree, reads as a biome
+    /// of that one tree.
+    #[test]
+    fn a_map_with_the_old_tree_reads_as_a_biome() {
+        let mut bytes = Vec::new();
+        bytes.extend(MAGIC);
+        for word in [VERSION, 64, 16.0f32.to_bits(), 0.0f32.to_bits(), SPECIES] {
+            bytes.extend(word.to_le_bytes());
+        }
+        let mut tree = ConiferParams::SPRUCE;
+        tree.visit(&mut |_, field| match field {
+            Field::Number(value, ..) => bytes.extend(value.to_le_bytes()),
+            Field::Count(value, ..) => bytes.extend(value.to_le_bytes()),
+        });
+        bytes.extend(vec![0; 65 * 65 * 4]);
+        let mut checksum = Checksum::new();
+        checksum.add(&bytes);
+        bytes.extend(checksum.0.to_le_bytes());
+        let path = temporary("old_tree");
+        fs::write(&path, bytes).unwrap();
+        let map = load(&path);
+        let _ = fs::remove_file(&path);
+        let biome = map.unwrap().biome;
+        assert_eq!(biome.trees.len(), 1);
+        assert_eq!(biome.trees[0].params, ConiferParams::SPRUCE);
+        assert_eq!(biome.trees[0].name, "Spruce");
     }
 }

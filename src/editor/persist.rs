@@ -20,7 +20,7 @@ use crate::{
     clouds::{CloudLayer, CloudSettings, Shape},
     display::{MAX_PEAK_NITS, MAX_WHITE_NITS, MIN_PEAK_NITS, MIN_WHITE_NITS},
     fps::{MAX_FPS_LIMIT, MIN_FPS_LIMIT},
-    grass::{MAX_DENSITY_PERCENT, MAX_DRAW_DISTANCE, MIN_DRAW_DISTANCE},
+    grass::{MAX_DRAW_DISTANCE, MIN_DRAW_DISTANCE},
     interface::Interface,
     renderer::{RenderMode, Renderer, SHADOW_MAP_SIZES},
     scene::{GodRaySettings, LookSettings, WaterSettings},
@@ -237,14 +237,6 @@ fn visit(v: &mut dyn Visitor, shell: &mut Shell, state: &mut EditorState, render
     // Grass.
     if let Some(grass) = renderer.grass_settings() {
         v.flag("grass_enabled", &mut grass.enabled);
-        v.uint(
-            "grass_density_percent",
-            &mut grass.density_percent,
-            0,
-            MAX_DENSITY_PERCENT,
-        );
-        v.uint("grass_height_percent", &mut grass.height_percent, 10, 300);
-        v.rgb("grass_color", &mut grass.color);
         v.float(
             "grass_draw_distance",
             &mut grass.draw_distance,

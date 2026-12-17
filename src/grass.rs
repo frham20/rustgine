@@ -2,6 +2,7 @@ mod compute;
 
 use self::compute::{GrassCompute, GrassWork, ARGUMENT_OFFSET};
 use crate::{
+    biomes::biome::{GrassLook, DEFAULT_GRASS_COLOR},
     gpu::{buffer, upload},
     pipeline::{SurfacePass, SurfacePipelines, GRASS_PATCHES_ROOT, GRASS_STATS_ROOT},
     terrain::Terrain,
@@ -18,8 +19,6 @@ use windows::{
 const CELL_SPACING: f32 = 0.56;
 pub const MIN_DRAW_DISTANCE: f32 = 5.0;
 pub const MAX_DRAW_DISTANCE: f32 = 1_000.0;
-pub const MAX_DENSITY_PERCENT: u32 = 500;
-const DEFAULT_COLOR: [f32; 3] = [0.28, 0.38, 0.18];
 const DISTANCES: [f32; 24] = [
     MIN_DRAW_DISTANCE,
     9.0,
@@ -142,10 +141,9 @@ pub struct Grass {
 pub struct GrassSettings {
     /// Off, no blade is generated or drawn.
     pub enabled: bool,
-    pub density_percent: u32,
+    /// What the grass looks like, which the biome of the map decides.
+    pub look: GrassLook,
     pub draw_distance: f32,
-    pub height_percent: u32,
-    pub color: [f32; 3],
     lod_ends: [f32; LOD_COUNT],
 }
 
@@ -153,10 +151,8 @@ impl Default for GrassSettings {
     fn default() -> Self {
         Self {
             enabled: true,
-            density_percent: 100,
+            look: GrassLook::default(),
             draw_distance: MAX_DRAW_DISTANCE,
-            height_percent: 100,
-            color: DEFAULT_COLOR,
             lod_ends: LODS.map(|lod| lod.default_end),
         }
     }
@@ -193,7 +189,7 @@ impl GrassSettings {
                 ((s + 0.055) / 1.055).powf(2.4)
             }
         };
-        std::array::from_fn(|i| linear(self.color[i]) / linear(DEFAULT_COLOR[i]))
+        std::array::from_fn(|i| linear(self.look.color[i]) / linear(DEFAULT_GRASS_COLOR[i]))
     }
 }
 

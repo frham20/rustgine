@@ -2,7 +2,7 @@
 
 ## The map (`src/terrain/map.rs`)
 
-`TerrainMap` is the only source of relief: `cells` per side, `step_m`, `heights` as `(cells + 1)²` `f32` rows along +Z (each row along +X), `water_level`, `forest` flag, optional `flow` (catchment in m²) and `sediment`, `rivers` (`RiverParams`), `trees` (`TreeLayer`), `vista` (`VistaParams`).
+`TerrainMap` is the only source of relief: `cells` per side, `step_m`, `heights` as `(cells + 1)²` `f32` rows along +Z (each row along +X), `water_level`, `forest` flag, optional `flow` (catchment in m²) and `sediment`, `rivers` (`RiverParams`), `trees` (`TreeLayer`), `vista` (`VistaParams`), `biome` (`Biome`).
 
 * Side 1 to 16 km, spacing 4 to 16 m. `grid_for(side, step)` keeps the side and adjusts the spacing so that `cells` is a multiple of `CELL_BLOCK` = 64.
 * Default map: flat, dry, 2 km, 256 cells (7.8125 m), ground 200 m, water level 165 m, no automatic forest.
@@ -42,11 +42,11 @@ Changing the type on an existing map only changes what lies beyond it; `shore_m`
 * Tiles of about 125 m (at most 127 per side), each sown on a 16×16 jittered grid. `landforms::forest_density` depends on height above water (timberline near +410 to +555 m), slope (none above about 1.0 rise/run) and a stand noise; water cover removes trees. Deterministic.
 * Hand-placed trees come after the automatic ones of their tile; erased discs hide automatic ones. A placed tree under water is kept in the map but not drawn.
 * Stands are culled by the GPU for the camera and each cascade, with five levels: the three levels of detail of the tree (under 45, 110 and 240 m), crossed cards, one triangle (beyond 2 500 m, 700 m for shadows). No shadows beyond 6 000 m in the last cascade.
-* **The tree:** every tree of the map, sown or placed, is grown from `TerrainMap::species` (a `ConiferParams`, the Pine by default) by `trees::map_mesh::map_trees`; each instance scales it to its own height. `Renderer::update_species` (called every frame, and by `load_map`) regrows the three meshes when the species changes. See [TREES](TREES.md#on-the-map).
+* **The biome:** `TerrainMap::biome` ([BIOMES](BIOMES.md)) says how much forest there is (`forest_density`, no tree means no automatic forest) and how tall the sown trees are. Every tree of the map, sown or placed, is grown from its first tree (a `ConiferParams`, the Pine by default) by `trees::map_mesh::map_trees`; each instance scales it to its own height. `Renderer::update_biome` (called every frame, and by `load_map`) regrows the meshes when that tree changes and sows the forest again when the biome changes how it is sown. See [TREES](TREES.md#on-the-map).
 
 ## Grass (`grass.rs`, `grass/compute.rs`, `grass_generate.hlsl`, `grass.hlsl`)
 
-Blades are generated on the GPU every frame around the camera: four LOD grids (cells of 0.56 m and multiples), classify → scan → commands → scatter → indirect draw with mesh shaders or instancing. Settings: density, height, colour, draw distance, the end of each LOD. Off, nothing is generated and the ground stops blending toward the blade colour (`grassOff`). `terrain_surface.hlsli` puts blades on the drawn triangles.
+Blades are generated on the GPU every frame around the camera: four LOD grids (cells of 0.56 m and multiples), classify → scan → commands → scatter → indirect draw with mesh shaders or instancing. Settings: draw distance and the end of each LOD; density, height and colour come from the biome of the map. Off, nothing is generated and the ground stops blending toward the blade colour (`grassOff`). `terrain_surface.hlsli` puts blades on the drawn triangles.
 
 ## Ground materials (`landforms.rs`, `terrain_materials.hlsli`)
 
@@ -74,6 +74,7 @@ Magic `RGTERRAN`, `u32` version, `u32` cells, `f32` spacing, `f32` water level, 
 | 8 | placed trees and erased discs | none |
 | 16 | no automatic forest | forest |
 | 32 | vista (2 × `u32`, 7 × `f32`) | default vista |
-| 64 | tree of the forest: the 20 parameters of `ConiferParams::visit`, one word each (`f32`, or `u32` for a count) | the Pine |
+| 64 | tree of the forest, as maps kept it before biomes: the 20 parameters of `ConiferParams::visit`, one word each (`f32`, or `u32` for a count). Read, never written | the Pine |
+| 128 | the biome, after the trees placed by hand and up to the checksum: a `u32` count of trees, the names, then the numbers of `Biome::visit` (`biomes/binary.rs`) | the default biome, or the one-tree biome of flag 64 |
 
 A new field takes a new flag (as the tree did, without a new version), is written only when it differs from the default, and keeps old files readable. Unknown flags are refused. `load` checks magic, version, grid, flags, length, checksum and finite values before allocating much; `save` writes a temporary file and renames it.

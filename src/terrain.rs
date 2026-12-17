@@ -13,6 +13,7 @@ pub mod water;
 pub use update::Changes;
 
 use crate::{
+    biomes::biome::Biome,
     gpu::{
         buffer, buffer_with_flags, readback_u32, transition, uav_barrier, COPY_SOURCE, SRV, UAV,
     },
@@ -380,6 +381,7 @@ impl Terrain {
                 flow: None,
                 sediment: None,
                 trees: Default::default(),
+                biome: map.biome.clone(),
                 ..map
             },
             initialized: false,
@@ -430,6 +432,7 @@ impl Terrain {
         self.map.vista = map.vista;
         self.map.heights.clone_from(&map.heights);
         self.map.trees.clone_from(&map.trees);
+        self.map.biome.clone_from(&map.biome);
         self.hydrology = hydrology(map);
         self.constants = constants(map);
         // Start again from the roots; feedback about the previous map is stale.
@@ -463,6 +466,22 @@ impl Terrain {
     /// the forest again where they changed.
     pub fn set_trees(&mut self, trees: &trees::TreeLayer) {
         self.map.trees.clone_from(trees);
+    }
+
+    /// Follows a change of the biome. Returns whether the forest has to be sown
+    /// again, because its trees, their heights or its density changed.
+    pub fn set_biome(&mut self, biome: &Biome) -> bool {
+        let sowing = |biome: &Biome| {
+            (
+                biome.forest_density,
+                biome
+                    .first_tree()
+                    .map(|tree| (tree.height_min_m, tree.height_max_m)),
+            )
+        };
+        let changed = sowing(&self.map.biome) != sowing(biome);
+        self.map.biome.clone_from(biome);
+        changed
     }
 
     /// Follows a change of the vista, which does not touch the samples.

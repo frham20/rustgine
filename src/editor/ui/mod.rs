@@ -178,7 +178,14 @@ fn terrain_workspace(ui: &Ui, state: &mut EditorState, shell: &mut Shell, render
     shell.panels.terrain = open;
     let settings = shell.windows.settings.clone();
     let mut open = shell.panels.settings;
-    settings_panel::draw(ui, &settings, &mut open, shell, renderer);
+    // The grass of the biome of the map, until the biome has an editor.
+    let look = state.map.biome.grass;
+    let mut edited = look;
+    settings_panel::draw(ui, &settings, &mut open, shell, renderer, &mut edited);
+    if edited != look {
+        state.map.biome.grass = edited;
+        state.unsaved = true;
+    }
     shell.panels.settings = open;
     file_menu::draw(ui, state);
     // After the other panels, so that a click on the view ends their editing
@@ -208,7 +215,7 @@ fn trees_workspace(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
     );
     let editor = &mut state.tree_editor;
     let panels = &mut shell.panels;
-    if tree_panel::parameters(ui, &tree, &mut panels.tree, editor, &mut state.map.species) {
+    if tree_panel::parameters(ui, &tree, &mut panels.tree, editor, &mut state.map.biome) {
         state.unsaved = true;
     }
     let error = state.files.error_mut();

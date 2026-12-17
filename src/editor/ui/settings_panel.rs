@@ -8,10 +8,11 @@ use super::{
     Shell,
 };
 use crate::{
+    biomes::biome::{GrassLook, MAX_DENSITY_PERCENT, MAX_HEIGHT_PERCENT, MIN_HEIGHT_PERCENT},
     camera::Camera,
     clouds::{CloudLayer, CloudSettings, Shape, CUSTOM, PRESETS},
     fps::{DEFAULT_FPS_LIMIT, MAX_FPS_LIMIT, MIN_FPS_LIMIT},
-    grass::{GrassSettings, MAX_DENSITY_PERCENT, MAX_DRAW_DISTANCE, MIN_DRAW_DISTANCE},
+    grass::{GrassSettings, MAX_DRAW_DISTANCE, MIN_DRAW_DISTANCE},
     renderer::{Renderer, SHADOW_MAP_SIZES},
     scene::{Animation, CloudQuality, GodRaySettings, LookSettings, WaterSettings},
 };
@@ -45,8 +46,17 @@ impl SettingsState {
     }
 }
 
-/// Draws the panel window, once per frame, and applies what it changed.
-pub fn draw(ui: &Ui, key: &WindowKey, open: &mut bool, shell: &mut Shell, renderer: &mut Renderer) {
+/// Draws the panel window, once per frame, and applies what it changed. `look`
+/// is the grass of the biome of the map, which this panel edits until the biome
+/// has an editor of its own.
+pub fn draw(
+    ui: &Ui,
+    key: &WindowKey,
+    open: &mut bool,
+    shell: &mut Shell,
+    renderer: &mut Renderer,
+    look: &mut GrassLook,
+) {
     if !*open {
         return;
     }
@@ -83,7 +93,7 @@ pub fn draw(ui: &Ui, key: &WindowKey, open: &mut bool, shell: &mut Shell, render
             }
             if section(ui, "Grass", false) {
                 if let Some(grass) = renderer.grass_settings() {
-                    grass_settings(ui, grass);
+                    grass_settings(ui, grass, look);
                 } else {
                     ui.text_disabled("Grass rendering is disabled");
                 }
@@ -668,7 +678,7 @@ fn camera_settings(ui: &Ui, camera: &mut Camera) {
     );
 }
 
-fn grass_settings(ui: &Ui, grass: &mut GrassSettings) {
+fn grass_settings(ui: &Ui, grass: &mut GrassSettings, look: &mut GrassLook) {
     let column = value_column(ui, &["Grass draw distance"]);
     toggle(ui, column, "Enabled", "##grass_enabled", &mut grass.enabled);
     tooltip(ui, "The blades of grass. Off, they cost nothing.");
@@ -678,16 +688,16 @@ fn grass_settings(ui: &Ui, grass: &mut GrassSettings) {
     ui.slider_config("##density", 0, MAX_DENSITY_PERCENT)
         .flags(SliderFlags::ALWAYS_CLAMP)
         .display_format(format("%u%%"))
-        .build(&mut grass.density_percent);
+        .build(&mut look.density_percent);
     label(ui, column, "Grass height");
     ui.set_next_item_width(-1.0);
-    ui.slider_config("##height", 10, 300)
+    ui.slider_config("##height", MIN_HEIGHT_PERCENT, MAX_HEIGHT_PERCENT)
         .flags(SliderFlags::ALWAYS_CLAMP)
         .display_format(format("%u%%"))
-        .build(&mut grass.height_percent);
+        .build(&mut look.height_percent);
     label(ui, column, "Grass color");
     ui.set_next_item_width(-1.0);
-    ui.color_edit3("##color", &mut grass.color);
+    ui.color_edit3("##color", &mut look.color);
     label(ui, column, "Grass draw distance");
     ui.set_next_item_width(-1.0);
     ui.slider_config("##grass_distance", MIN_DRAW_DISTANCE, MAX_DRAW_DISTANCE)
@@ -713,5 +723,6 @@ fn grass_settings(ui: &Ui, grass: &mut GrassSettings) {
     drop(disabled);
     if ui.button_with_size("Reset grass settings", [-1.0, 0.0]) {
         *grass = GrassSettings::default();
+        *look = GrassLook::default();
     }
 }

@@ -46,7 +46,7 @@ Transparent with depth colour, refraction (IOR 1.33), screen-space reflection wi
 
 ## Grass — `GrassSettings` (`grass.rs`)
 
-Enabled (on), density 0 to 500 % (100), height 10 to 300 % (100), colour, draw distance 5 to 1 000 m (1 000), LOD ends (96, 224, 640, 1 000 m). RG: `RG_OFF=grass`.
+Enabled (on), draw distance 5 to 1 000 m (1 000), LOD ends (96, 224, 640, 1 000 m): quality settings, saved with the editor's settings. RG: `RG_OFF=grass`. What the grass looks like (density 0 to 500 % (100), height 10 to 300 % (100), colour) is `GrassSettings::look`, the `GrassLook` of the biome of the map: see [BIOMES](BIOMES.md).
 
 ## God rays — `GodRaySettings` (`scene.rs`), `god_rays.hlsl`
 
@@ -70,5 +70,5 @@ Max FPS 30 to 2 000 (60), shadow map 512 to 4096 (2048), camera speed (from the 
 | Tree editor: procedural conifers (Pine, Spruce, Fir, Larch), GPU preview | `trees/`, `renderer/tree_preview.rs`, `shaders/tree_preview.hlsl`, `editor/tree_editor.rs`, `editor/ui/tree_panel.rs`, `editor/ui/tree_preview.rs` | [TREES](TREES.md) |
 | Tree textures, levels of detail, billboard | `trees/texture.rs`, `trees/model.rs`, `trees/billboard.rs` | [TREES](TREES.md#levels-of-detail) |
 | Tree export to `.usdz` (up axis, units, levels, 1 to 16 variations) | `trees/usd.rs`, `trees/zip.rs`, `editor/ui/tree_library.rs` | [TREES](TREES.md#export-usdz) |
-| Tree of the map's forest (`TerrainMap::species`, flag 64 of `.rgterrain`) | `trees/map_mesh.rs`, `renderer/scenery/`, `editor/map_file.rs` | [TREES](TREES.md#on-the-map) |
+| Biome of the map (`TerrainMap::biome`, flag 128 of `.rgterrain`, `.rgbiome`): the tree of the forest and the look of the grass | `biomes/`, `trees/map_mesh.rs`, `renderer/scenery/`, `editor/map_file.rs` | [BIOMES](BIOMES.md), [TREES](TREES.md#on-the-map) |
 | Tree library (`.rgtree`, `RG_TREES`) | `trees/file.rs`, `editor/tree_library.rs`, `editor/ui/tree_library.rs` | [TREES](TREES.md#saved-trees) |

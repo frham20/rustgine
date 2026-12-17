@@ -23,12 +23,13 @@ Dependencies (`Cargo.toml`): `windows`, `glam`, `rayon`, `dear-imgui-rs`, `png` 
 | `src/clouds.rs` | Cloud layers, presets, drift |
 | `src/grass.rs`, `src/grass/compute.rs` | Grass |
 | `src/terrain.rs`, `src/terrain/` | The map and all that derives from it; the generator; the GPU level of detail |
+| `src/biomes.rs`, `src/biomes/` | The biome of a map: its trees and the look of its grass, as data, and the `.rgbiome` file ([BIOMES](BIOMES.md)) |
 | `src/trees.rs`, `src/trees/` | The procedural conifer: parameters, mesh and levels of detail, meshes of the map's forest, textures, billboard, `.usdz` and `.rgtree` files, camera and light of the preview ([TREES](TREES.md)) |
 | `shaders/` | HLSL, compiled by `build.rs` with DXC and embedded |
 | `assets/` | Terrain tiles (DDS, see [assets/terrain/README.md](../assets/terrain/README.md)), cloud noise, icon atlas |
 | `tools/` | Python scripts that bake the cloud noise and the rock detail slopes |
 
-**Dependency rule:** the editor depends on the engine, never the reverse. `src/terrain/map.rs`, `generator/`, `trees.rs`, `vista.rs`, `water.rs`, `surroundings.rs`, `floor.rs` and everything in `src/trees/` use no Direct3D.
+**Dependency rule:** the editor depends on the engine, never the reverse. `src/terrain/map.rs`, `generator/`, `trees.rs`, `vista.rs`, `water.rs`, `surroundings.rs`, `floor.rs`, everything in `src/trees/` and everything in `src/biomes/` use no Direct3D.
 
 ## Startup (`main.rs`)
 

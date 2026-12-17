@@ -86,7 +86,7 @@ The status bar shows the tree (height, width, triangles, seed) instead of the ma
 
 ## On the map (`trees/map_mesh.rs`, `renderer/scenery/`)
 
-The forest of the map grows one tree, `TerrainMap::species`, which starts as the Pine. The group **On the map** of the Tree panel shows which one it is and has the button **Use on the map**, which copies the tree being edited into the map (and marks the map as unsaved). Generating a new relief keeps the tree; Open and Undo bring back the tree of that map. `.rgterrain` keeps it with flag 64, only when it is not the Pine ([TERRAIN](TERRAIN.md), file format).
+The forest of the map grows one tree for now: the first tree of `TerrainMap::biome` ([BIOMES](BIOMES.md)), which starts as the Pine. The group **On the map** of the Tree panel shows which one it is and has the button **Use on the map**, which makes the tree being edited the only tree of the biome, with the name that it has in the library (and marks the map as unsaved); the grass and the sowing of the biome are kept. Generating a new relief keeps the biome; Open and Undo bring back the biome of that map. `.rgterrain` keeps it with flag 128, only when it is not the default ([TERRAIN](TERRAIN.md), file format).
 
 The forest draws the whole chain of levels of the tree, and nothing of the old hand-built pine remains: not its meshes, not its colours. `map_trees(&ConiferParams)` builds five meshes at one unit of height, with the vertex of `trees::map_mesh::MapVertex` (position, normal, `uv`, occlusion, colour; 48 bytes, read by `pine_vs` through its own input layout). A normal of length 2 is bark; a negative `uv` is a vertex that wears no picture and has a colour of its own (the mean colour of the bark picture, or of the tree for the far triangle).
 
@@ -100,11 +100,11 @@ The forest draws the whole chain of levels of the tree, and nothing of the old h
 
 The distances are `LOD_DISTANCES_METERS` in `forest_cull.hlsl`; the culling keeps one stream of draws per level and view (`LODS_PER_VIEW`, five). A level of the tree gets about 7 700, 3 000 and 1 300 triangles for the Pine, and up to 22 000, 9 400 and 4 100 for the Spruce. Every level stands as the tree does (same turn from its seed), so that a change of level does not turn it. The crossed cards are alpha-tested like the needles and take the colour of the canopy as the tree shrinks on screen.
 
-Making the pictures of the cards renders the tree twice on the CPU (about 0.7 s in a release build), at start-up and each time the species changes.
+Making the pictures of the cards renders the tree twice on the CPU (about 0.7 s in a release build), at start-up and each time the tree of the biome changes.
 
 The cards of needles are cut out of the picture of a spray (`needle_albedo(tone)`, the albedo and coverage of the preview's needles), the crossed cards out of the billboard picture. Both are uploaded with all their levels at `FOREST_NEEDLES_SRV` and `FOREST_BILLBOARD_SRV` and bound through `TREE_PICTURES_ROOT` (`t20`, `t21`). `Texture::cutout_mips` makes the levels: it scales the coverage of each level so that as many texels pass the cut at one half as in the picture, or the foliage would thin out with distance. `pine_ps` and `pine_shadow_ps` discard the texels under that cut, so the shadows of the trees follow the needles too (the shadow pass of the trees has a pixel shader, which costs more than a depth-only pass). The colour of a needle card is the picture times the occlusion of its vertex.
 
-`Landscape::set_species` (`renderer/scenery/mod.rs`) uploads the new meshes, hands the old buffers to the staging list of the upload and clears `last_view` so that culling is recorded again with the new index counts.
+`Landscape::set_species` (`renderer/scenery/mod.rs`, called by `Renderer::update_biome`) uploads the new meshes, hands the old buffers to the staging list of the upload and clears `last_view` so that culling is recorded again with the new index counts.
 
 ## Planned
 

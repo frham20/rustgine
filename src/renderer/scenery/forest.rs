@@ -105,8 +105,15 @@ pub(super) fn scatter_tile(
     let origin = Vec2::new(tx as f32, tz as f32) * tile_size - map.side_m() * 0.5;
     let (mut lo, mut hi) = (f32::MAX, f32::MIN);
     let mut trees = Vec::new();
-    // A map without automatic forest only has the trees placed by hand.
-    let cells = if map.forest { TILE_CELLS } else { 0 };
+    // A map without automatic forest, or a biome without trees, only has the
+    // trees placed by hand.
+    let tree = map.biome.first_tree();
+    let cells = if map.forest && tree.is_some() {
+        TILE_CELLS
+    } else {
+        0
+    };
+    let (height_min, height_max) = tree.map_or((0.0, 0.0), |t| (t.height_min_m, t.height_max_m));
     for z in 0..cells {
         for x in 0..cells {
             let seed = mix((tz * TILE_CELLS + z) * (tiles * TILE_CELLS) + tx * TILE_CELLS + x);
@@ -120,7 +127,7 @@ pub(super) fn scatter_tile(
             let dx = map.height_at(p + Vec2::X * 4.0) - y;
             let dz = map.height_at(p + Vec2::Y * 4.0) - y;
             let slope = dx.hypot(dz) * 0.25;
-            let mut density = forest_density(p, y, slope, water_level);
+            let mut density = forest_density(p, y, slope, water_level) * map.biome.forest_density;
             // Keeps the crowns clear of the water and of its gravel banks.
             if let Some(water) = water {
                 density *= (1.0 - 2.5 * water.cover_at(map, p, 8.0)).max(0.0);
@@ -128,7 +135,8 @@ pub(super) fn scatter_tile(
             if rand(7) >= density {
                 continue;
             }
-            let h = (11.0 + 15.0 * rand(11)) * (0.58 + 0.42 * density);
+            let h = (height_min + (height_max - height_min) * rand(11))
+                * (0.58 + 0.42 * density.min(1.0));
             trees.push([p.x, y - 0.8, p.y, h]);
             lo = lo.min(y - 1.0);
             hi = hi.max(y + h);

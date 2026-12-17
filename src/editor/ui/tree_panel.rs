@@ -4,6 +4,7 @@ use super::panels::{
     button_grid, count, label, section, slider, tooltip, value_column, ToolButton,
 };
 use crate::{
+    biomes::biome::{Biome, BiomeTree},
     editor::tree_editor::TreeEditor,
     trees::params::{
         ConiferParams, MAX_BRANCHES, MAX_HEIGHT_M, MAX_SPRAYS, MAX_WHORLS, MIN_HEIGHT_M, PRESETS,
@@ -14,14 +15,14 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 const BUTTON_HEIGHT: f32 = 26.0;
 
-/// The window of the parameters. `on_map` is the tree that the forest of the map
-/// grows; the result says whether the panel replaced it.
+/// The window of the parameters. `on_map` is the biome of the map, whose tree
+/// the panel can replace; the result says whether it did.
 pub fn parameters(
     ui: &Ui,
     key: &WindowKey,
     open: &mut bool,
     editor: &mut TreeEditor,
-    on_map: &mut ConiferParams,
+    on_map: &mut Biome,
 ) -> bool {
     let mut replaced = false;
     if !*open {
@@ -36,7 +37,7 @@ pub fn parameters(
                 species(ui, column, editor);
             }
             if section(ui, "On the map", true) {
-                replaced = use_on_map(ui, &editor.params, on_map);
+                replaced = use_on_map(ui, editor, on_map);
             }
             if section(ui, "Trunk", true) {
                 trunk(ui, column, &mut editor.params);
@@ -55,11 +56,13 @@ pub fn parameters(
 }
 
 /// The tree of the forest, and the button that makes it the one being edited.
-fn use_on_map(ui: &Ui, edited: &ConiferParams, on_map: &mut ConiferParams) -> bool {
-    let name = on_map.preset_name().unwrap_or("A tree of its own");
+/// The biome keeps the rest of what it has: the grass, the heights and the share.
+fn use_on_map(ui: &Ui, editor: &TreeEditor, on_map: &mut Biome) -> bool {
+    let edited = editor.params.clamped();
+    let current = on_map.first_tree();
+    let name = current.map_or("none", |tree| tree.name.as_str());
     ui.text_wrapped(format!("The forest of the map grows: {name}."));
-    let edited = edited.clamped();
-    let _same = ui.begin_disabled_with_cond(edited == *on_map);
+    let _same = ui.begin_disabled_with_cond(current.is_some_and(|tree| tree.params == edited));
     let pressed = ui.button_with_size("Use on the map##tree", [-1.0, 0.0]);
     tooltip(
         ui,
@@ -67,7 +70,16 @@ fn use_on_map(ui: &Ui, edited: &ConiferParams, on_map: &mut ConiferParams) -> bo
          Each keeps its own height. Save the map to keep it.",
     );
     if pressed {
-        *on_map = edited;
+        let name = match editor.library.name.trim() {
+            "" => edited.preset_name().unwrap_or("Tree"),
+            saved => saved,
+        };
+        let tree = BiomeTree {
+            name: name.to_string(),
+            params: edited,
+            ..current.cloned().unwrap_or_default()
+        };
+        on_map.trees = vec![tree];
     }
     pressed
 }
