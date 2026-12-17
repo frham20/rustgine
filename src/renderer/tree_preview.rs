@@ -1,65 +1,57 @@
 //! The preview of the tree editor, drawn by the GPU into a picture that the
-//! interface shows like an icon. It is a small pass of its own and does not use
-//! the scene or the map: a sky and ground from the camera's rays, the tree as
-//! two draws (bark and needle cards), its triangle edges, or its skeleton. It
-//! draws into 4x multisampled targets of display colours and resolves into the
-//! texture that the interface samples, so the interface treats the picture as
-//! it treats the icons, in the colours of the style, and HDR needs no special
-//! case.
+//! interface shows. The tree is drawn with four samples a pixel, then resolved.
+//! The picture holds display colours, so the interface draws it like the icons,
+//! in the colours of the style, and it follows the display in HDR as the rest
+//! of the interface does.
 
 use super::{
-    icon_atlas::with_mips,
     imgui::{user_texture_id, PREVIEW_SLOT},
-    layout::{PREVIEW_DSV, PREVIEW_RTV, PREVIEW_SRV, SAMPLE_STATE},
-    sampled_texture::upload_mips,
+    layout::{PREVIEW_DSV, PREVIEW_RTV, SAMPLE_STATE, TREE_SRV},
+    sampled_texture::{rgba_mips, upload_mips},
     Renderer,
 };
 use crate::{
-    gpu::{
-        buffer, depth_clear, resource, texture, transition, upload, upload_to_gpu, DEPTH_FORMAT,
-    },
-    pipeline::{root_descriptor, serialize_signature, shader},
+    gpu::*,
+    pipeline::{serialize_signature, shader},
     trees::{
         model::{TreeMesh, Vertex},
-        texture::needle_spray,
+        texture::{Maps, Texture},
         view::{OrbitCamera, ViewMode, ViewSettings, FOV_Y},
     },
 };
 use dear_imgui_rs::TextureId;
 use glam::Vec3;
-use std::mem::{size_of, ManuallyDrop};
+use std::mem::{size_of, size_of_val, ManuallyDrop};
 use windows::{
-    core::{s, Result},
+    core::{s, Result, PCSTR},
     Win32::{
         Foundation::RECT,
-        Graphics::{
-            Direct3D::{D3D_PRIMITIVE_TOPOLOGY_LINELIST, D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST},
-            Direct3D12::*,
-            Dxgi::Common::*,
-        },
+        Graphics::{Direct3D::D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST, Direct3D12::*, Dxgi::Common::*},
     },
 };
 
-/// The format of the picture and of the target that it is resolved from.
-const FORMAT: DXGI_FORMAT = DXGI_FORMAT_R8G8B8A8_UNORM;
-const SAMPLES: DXGI_SAMPLE_DESC = DXGI_SAMPLE_DESC {
-    Count: 4,
-    Quality: 0,
-};
-/// The levels of the picture of a spray, down to one texel across.
-const SPRAY_MIPS: usize = 8;
+const SAMPLES: u32 = 4;
+// The root parameters of the preview.
+const CONSTANTS_ROOT: u32 = 0;
+const NEEDLES_ROOT: u32 = 1;
+const TEXTURES_ROOT: u32 = 2;
+// The pictures of the tree, `t0` to `t2`: the cards, then the colour and the
+// normals of the bark.
+pub(super) const TEXTURE_COUNT: usize = 3;
 
-/// What the editor asks the preview to draw in one frame.
-pub struct TreePreviewFrame<'a> {
-    /// The size of the picture in pixels.
+/// What the preview panel shows in one frame.
+pub struct TreePreview<'a> {
+    /// Size of the picture in pixels.
     pub size: [u32; 2],
     pub mesh: &'a TreeMesh,
-    /// Changes with the mesh, so that the buffers are filled again.
-    pub mesh_serial: u64,
+    /// Changes with the mesh.
+    pub serial: u64,
+    /// The picture on the cards of the foliage: the spray of needles, or the
+    /// two views of a billboard.
+    pub cards: &'a Texture,
+    pub bark: &'a Maps,
     pub camera: OrbitCamera,
     pub view: ViewSettings,
-    /// The tint of the needles, 0 to 1.
-    pub tone: f32,
 }
 
 /// The texture that the interface draws to show the preview.
@@ -67,81 +59,149 @@ pub fn preview_texture() -> TextureId {
     user_texture_id(PREVIEW_SLOT)
 }
 
-/// The constants of the shaders, as `Preview` in `tree_preview.hlsl`.
+/// The `Preview` block of `shaders/tree_preview.hlsl`.
 #[repr(C)]
 struct Constants {
-    view_projection: [f32; 16],
-    eye_tone: [f32; 4],
-    sun_ground: [f32; 4],
-    forward_tan: [f32; 4],
-    right_aspect: [f32; 4],
-    up: [f32; 4],
-    scene_info: [f32; 4],
-    modes: [f32; 4],
+    eye: Vec3,
+    tan_half_fov: f32,
+    forward: Vec3,
+    aspect: f32,
+    right: Vec3,
+    mode: u32,
+    up: Vec3,
+    ground: u32,
+    sun: Vec3,
+    crown_radius: f32,
+    size: [f32; 2],
+    tree_height: f32,
 }
 
-// A root constant buffer view wants its data on a 256 byte boundary.
-const CONSTANT_BYTES: u64 = size_of::<Constants>()
-    .next_multiple_of(D3D12_CONSTANT_BUFFER_DATA_PLACEMENT_ALIGNMENT as usize)
-    as u64;
-
-const ROOT_CONSTANTS: u32 = 0;
-const ROOT_MATERIAL: u32 = 1;
-const ROOT_SPRAY: u32 = 2;
-const MATERIAL_BARK: u32 = 0;
-const MATERIAL_NEEDLES: u32 = 1;
-const MATERIAL_TRUNK_LINE: u32 = 2;
-const MATERIAL_BRANCH_LINE: u32 = 3;
-
-/// The pipelines of the pass and the texture of a spray of needles.
-pub(super) struct TreePreviewGpu {
-    root: ID3D12RootSignature,
-    background: ID3D12PipelineState,
-    surface: ID3D12PipelineState,
-    wire: ID3D12PipelineState,
-    lines: ID3D12PipelineState,
-    _spray: ID3D12Resource,
-    targets: Option<Targets>,
-    mesh: Option<MeshBuffers>,
+/// A segment of the skeleton, as the line vertex shader reads it.
+#[repr(C)]
+struct Segment {
+    from: Vec3,
+    to: Vec3,
+    trunk: f32,
 }
 
-/// The multisampled targets and the picture that they resolve into.
-struct Targets {
+const _: () = assert!(size_of::<Vertex>() == 36 && size_of::<Segment>() == 28);
+
+/// The targets of one size of the picture.
+struct PreviewTargets {
+    size: [u32; 2],
     color: ID3D12Resource,
     _depth: ID3D12Resource,
+    /// The resolved picture that the interface draws.
     picture: ID3D12Resource,
-    size: [u32; 2],
 }
 
-struct MeshBuffers {
-    vertices: ID3D12Resource,
-    indices: ID3D12Resource,
-    /// The skeleton as pairs of points; the trunk's come first.
-    lines: ID3D12Resource,
+/// The tree on the GPU.
+struct GpuMesh {
     serial: u64,
-    index_count: u32,
-    needle_start: u32,
-    line_count: u32,
-    trunk_line_count: u32,
+    /// The buffers that the views below point into.
+    _buffers: [ID3D12Resource; 3],
+    /// The pictures behind the descriptors of the preview.
+    _textures: [ID3D12Resource; TEXTURE_COUNT],
+    vertex_view: D3D12_VERTEX_BUFFER_VIEW,
+    index_view: D3D12_INDEX_BUFFER_VIEW,
+    segment_view: D3D12_VERTEX_BUFFER_VIEW,
+    /// Indices of the bark, then of the needles.
+    bark: u32,
+    needles: u32,
+    segment_count: u32,
 }
 
-/// The pass's pipeline states differ in these.
-struct State<'a> {
-    vertex: D3D12_SHADER_BYTECODE,
-    pixel: D3D12_SHADER_BYTECODE,
-    layout: &'a [D3D12_INPUT_ELEMENT_DESC],
-    topology: D3D12_PRIMITIVE_TOPOLOGY_TYPE,
-    fill: D3D12_FILL_MODE,
-    depth_test: bool,
-    depth_write: bool,
-    depth_func: D3D12_COMPARISON_FUNC,
-    bias: i32,
+pub(super) struct TreePreviewer {
+    root: ID3D12RootSignature,
+    sky: ID3D12PipelineState,
+    tree: ID3D12PipelineState,
+    wireframe: ID3D12PipelineState,
+    lines: ID3D12PipelineState,
+    targets: Option<PreviewTargets>,
+    mesh: Option<GpuMesh>,
+}
+
+unsafe fn signature(device: &ID3D12Device) -> Result<ID3D12RootSignature> {
+    let constants = |register, count| D3D12_ROOT_PARAMETER {
+        ParameterType: D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS,
+        ShaderVisibility: D3D12_SHADER_VISIBILITY_ALL,
+        Anonymous: D3D12_ROOT_PARAMETER_0 {
+            Constants: D3D12_ROOT_CONSTANTS {
+                ShaderRegister: register,
+                RegisterSpace: 0,
+                Num32BitValues: count,
+            },
+        },
+    };
+    let range = D3D12_DESCRIPTOR_RANGE {
+        RangeType: D3D12_DESCRIPTOR_RANGE_TYPE_SRV,
+        NumDescriptors: TEXTURE_COUNT as u32,
+        ..Default::default()
+    };
+    let params = [
+        constants(0, size_of::<Constants>() as u32 / 4),
+        constants(1, 1),
+        D3D12_ROOT_PARAMETER {
+            ParameterType: D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE,
+            ShaderVisibility: D3D12_SHADER_VISIBILITY_PIXEL,
+            Anonymous: D3D12_ROOT_PARAMETER_0 {
+                DescriptorTable: D3D12_ROOT_DESCRIPTOR_TABLE {
+                    NumDescriptorRanges: 1,
+                    pDescriptorRanges: &range,
+                },
+            },
+        },
+    ];
+    // The cards stop at their edges; the bark repeats.
+    let sampler = |register, filter, address| D3D12_STATIC_SAMPLER_DESC {
+        Filter: filter,
+        AddressU: address,
+        AddressV: address,
+        AddressW: address,
+        MaxAnisotropy: 8,
+        ComparisonFunc: D3D12_COMPARISON_FUNC_ALWAYS,
+        MaxLOD: f32::MAX,
+        ShaderRegister: register,
+        ShaderVisibility: D3D12_SHADER_VISIBILITY_PIXEL,
+        ..Default::default()
+    };
+    let samplers = [
+        sampler(
+            0,
+            D3D12_FILTER_MIN_MAG_MIP_LINEAR,
+            D3D12_TEXTURE_ADDRESS_MODE_CLAMP,
+        ),
+        sampler(1, D3D12_FILTER_ANISOTROPIC, D3D12_TEXTURE_ADDRESS_MODE_WRAP),
+    ];
+    serialize_signature(
+        device,
+        &D3D12_ROOT_SIGNATURE_DESC {
+            NumParameters: params.len() as u32,
+            pParameters: params.as_ptr(),
+            NumStaticSamplers: samplers.len() as u32,
+            pStaticSamplers: samplers.as_ptr(),
+            Flags: D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT,
+        },
+    )
+}
+
+/// How a pipeline of the preview meets the depth buffer.
+#[derive(Clone, Copy)]
+enum Depth {
+    /// Drawn over what is there: the sky and the skeleton.
+    Ignored,
+    Written,
+    /// The edges of the triangles, over the triangles themselves.
+    Wireframe,
 }
 
 unsafe fn pipeline(
     device: &ID3D12Device,
     root: &ID3D12RootSignature,
-    state: &State,
+    vs: D3D12_SHADER_BYTECODE,
+    ps: D3D12_SHADER_BYTECODE,
+    layout: &[D3D12_INPUT_ELEMENT_DESC],
+    depth: Depth,
 ) -> Result<ID3D12PipelineState> {
     let blend = D3D12_RENDER_TARGET_BLEND_DESC {
         SrcBlend: D3D12_BLEND_ONE,
@@ -160,278 +220,189 @@ unsafe fn pipeline(
         StencilPassOp: D3D12_STENCIL_OP_KEEP,
         StencilFunc: D3D12_COMPARISON_FUNC_ALWAYS,
     };
+    let mut rasterizer = D3D12_RASTERIZER_DESC {
+        FillMode: D3D12_FILL_MODE_SOLID,
+        CullMode: D3D12_CULL_MODE_NONE,
+        DepthClipEnable: true.into(),
+        MultisampleEnable: true.into(),
+        ..Default::default()
+    };
+    if matches!(depth, Depth::Wireframe) {
+        rasterizer.FillMode = D3D12_FILL_MODE_WIREFRAME;
+        // Bias the lines slightly toward the camera so they pass against
+        // their own surfaces.
+        rasterizer.DepthBias = 2;
+        rasterizer.SlopeScaledDepthBias = 1.0;
+        rasterizer.DepthBiasClamp = 0.000002;
+    }
     let mut desc = D3D12_GRAPHICS_PIPELINE_STATE_DESC {
         pRootSignature: ManuallyDrop::new(Some(root.clone())),
-        VS: state.vertex,
-        PS: state.pixel,
+        VS: vs,
+        PS: ps,
         BlendState: D3D12_BLEND_DESC {
             RenderTarget: [blend; 8],
             ..Default::default()
         },
         SampleMask: u32::MAX,
-        RasterizerState: D3D12_RASTERIZER_DESC {
-            FillMode: state.fill,
-            CullMode: D3D12_CULL_MODE_NONE,
-            DepthClipEnable: true.into(),
-            DepthBias: state.bias,
-            SlopeScaledDepthBias: if state.bias < 0 { -2.0 } else { 0.0 },
-            ..Default::default()
-        },
+        RasterizerState: rasterizer,
         DepthStencilState: D3D12_DEPTH_STENCIL_DESC {
-            DepthEnable: state.depth_test.into(),
-            DepthWriteMask: if state.depth_write {
+            DepthEnable: (!matches!(depth, Depth::Ignored)).into(),
+            DepthWriteMask: if matches!(depth, Depth::Written) {
                 D3D12_DEPTH_WRITE_MASK_ALL
             } else {
                 D3D12_DEPTH_WRITE_MASK_ZERO
             },
-            DepthFunc: state.depth_func,
+            // The depth is reversed: nearer is greater.
+            DepthFunc: D3D12_COMPARISON_FUNC_GREATER_EQUAL,
             FrontFace: stencil,
             BackFace: stencil,
             ..Default::default()
         },
         InputLayout: D3D12_INPUT_LAYOUT_DESC {
-            pInputElementDescs: state.layout.as_ptr(),
-            NumElements: state.layout.len() as u32,
+            pInputElementDescs: layout.as_ptr(),
+            NumElements: layout.len() as u32,
         },
-        PrimitiveTopologyType: state.topology,
+        PrimitiveTopologyType: D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE,
         NumRenderTargets: 1,
         DSVFormat: DEPTH_FORMAT,
-        SampleDesc: SAMPLES,
+        SampleDesc: DXGI_SAMPLE_DESC {
+            Count: SAMPLES,
+            Quality: 0,
+        },
         ..Default::default()
     };
-    desc.RTVFormats[0] = FORMAT;
-    let result = device.CreateGraphicsPipelineState(&desc);
+    desc.RTVFormats[0] = SDR_FORMAT;
+    let state = device.CreateGraphicsPipelineState(&desc);
     ManuallyDrop::drop(&mut desc.pRootSignature);
-    result
+    state
 }
 
 fn element(
-    name: windows::core::PCSTR,
+    semantic: PCSTR,
     format: DXGI_FORMAT,
-    offset: usize,
+    offset: u32,
+    class: D3D12_INPUT_CLASSIFICATION,
 ) -> D3D12_INPUT_ELEMENT_DESC {
     D3D12_INPUT_ELEMENT_DESC {
-        SemanticName: name,
+        SemanticName: semantic,
         Format: format,
-        AlignedByteOffset: offset as u32,
-        InputSlotClass: D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA,
+        AlignedByteOffset: offset,
+        InputSlotClass: class,
+        InstanceDataStepRate: u32::from(class == D3D12_INPUT_CLASSIFICATION_PER_INSTANCE_DATA),
         ..Default::default()
     }
 }
 
-impl TreePreviewGpu {
-    pub(super) unsafe fn new(
-        device: &ID3D12Device,
-        list: &ID3D12GraphicsCommandList,
-        spray_srv: D3D12_CPU_DESCRIPTOR_HANDLE,
-        staging: &mut Vec<ID3D12Resource>,
-    ) -> Result<Self> {
-        let spray_range = D3D12_DESCRIPTOR_RANGE {
-            RangeType: D3D12_DESCRIPTOR_RANGE_TYPE_SRV,
-            NumDescriptors: 1,
-            ..Default::default()
-        };
-        let params = [
-            root_descriptor(D3D12_ROOT_PARAMETER_TYPE_CBV, 0),
-            D3D12_ROOT_PARAMETER {
-                ParameterType: D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS,
-                ShaderVisibility: D3D12_SHADER_VISIBILITY_ALL,
-                Anonymous: D3D12_ROOT_PARAMETER_0 {
-                    Constants: D3D12_ROOT_CONSTANTS {
-                        ShaderRegister: 1,
-                        RegisterSpace: 0,
-                        Num32BitValues: 1,
-                    },
-                },
-            },
-            D3D12_ROOT_PARAMETER {
-                ParameterType: D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE,
-                ShaderVisibility: D3D12_SHADER_VISIBILITY_PIXEL,
-                Anonymous: D3D12_ROOT_PARAMETER_0 {
-                    DescriptorTable: D3D12_ROOT_DESCRIPTOR_TABLE {
-                        NumDescriptorRanges: 1,
-                        pDescriptorRanges: &spray_range,
-                    },
-                },
-            },
-        ];
-        let sampler = D3D12_STATIC_SAMPLER_DESC {
-            Filter: D3D12_FILTER_ANISOTROPIC,
-            AddressU: D3D12_TEXTURE_ADDRESS_MODE_CLAMP,
-            AddressV: D3D12_TEXTURE_ADDRESS_MODE_CLAMP,
-            AddressW: D3D12_TEXTURE_ADDRESS_MODE_CLAMP,
-            MaxAnisotropy: 8,
-            ComparisonFunc: D3D12_COMPARISON_FUNC_ALWAYS,
-            MaxLOD: f32::MAX,
-            ShaderVisibility: D3D12_SHADER_VISIBILITY_PIXEL,
-            ..Default::default()
-        };
-        let root = serialize_signature(
-            device,
-            &D3D12_ROOT_SIGNATURE_DESC {
-                NumParameters: params.len() as u32,
-                pParameters: params.as_ptr(),
-                NumStaticSamplers: 1,
-                pStaticSamplers: &sampler,
-                Flags: D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT,
-            },
-        )?;
+impl TreePreviewer {
+    /// Makes the pipelines. A tree and its pictures are uploaded when it is
+    /// first drawn.
+    pub(super) unsafe fn new(device: &ID3D12Device) -> Result<Self> {
+        let root = signature(device)?;
+        let vertex = D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA;
+        let instance = D3D12_INPUT_CLASSIFICATION_PER_INSTANCE_DATA;
         let tree_layout = [
-            element(s!("POSITION"), DXGI_FORMAT_R32G32B32_FLOAT, 0),
-            element(s!("NORMAL"), DXGI_FORMAT_R32G32B32_FLOAT, 12),
-            element(s!("TEXCOORD"), DXGI_FORMAT_R32G32_FLOAT, 24),
-            element(s!("OCCLUSION"), DXGI_FORMAT_R32_FLOAT, 32),
+            element(s!("POSITION"), DXGI_FORMAT_R32G32B32_FLOAT, 0, vertex),
+            element(s!("NORMAL"), DXGI_FORMAT_R32G32B32_FLOAT, 12, vertex),
+            element(s!("TEXCOORD"), DXGI_FORMAT_R32G32_FLOAT, 24, vertex),
+            element(s!("OCCLUSION"), DXGI_FORMAT_R32_FLOAT, 32, vertex),
         ];
-        let line_layout = [element(s!("POSITION"), DXGI_FORMAT_R32G32B32_FLOAT, 0)];
-        let triangles = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
-        let background = pipeline(
+        let line_layout = [
+            element(s!("START"), DXGI_FORMAT_R32G32B32_FLOAT, 0, instance),
+            element(s!("END"), DXGI_FORMAT_R32G32B32_FLOAT, 12, instance),
+            element(s!("TRUNK"), DXGI_FORMAT_R32_FLOAT, 24, instance),
+        ];
+        let sky = pipeline(
             device,
             &root,
-            &State {
-                vertex: shader!("output_vs"),
-                pixel: shader!("tree_background_ps"),
-                layout: &[],
-                topology: triangles,
-                fill: D3D12_FILL_MODE_SOLID,
-                depth_test: false,
-                depth_write: false,
-                depth_func: D3D12_COMPARISON_FUNC_ALWAYS,
-                bias: 0,
-            },
+            shader!("tree_sky_vs"),
+            shader!("tree_sky_ps"),
+            &[],
+            Depth::Ignored,
         )?;
-        let surface = pipeline(
+        let tree = pipeline(
             device,
             &root,
-            &State {
-                vertex: shader!("tree_vs"),
-                pixel: shader!("tree_ps"),
-                layout: &tree_layout,
-                topology: triangles,
-                fill: D3D12_FILL_MODE_SOLID,
-                depth_test: true,
-                depth_write: true,
-                depth_func: D3D12_COMPARISON_FUNC_LESS,
-                bias: 0,
-            },
+            shader!("tree_vs"),
+            shader!("tree_ps"),
+            &tree_layout,
+            Depth::Written,
         )?;
-        let wire = pipeline(
+        let wireframe = pipeline(
             device,
             &root,
-            &State {
-                vertex: shader!("tree_vs"),
-                pixel: shader!("tree_wire_ps"),
-                layout: &tree_layout,
-                topology: triangles,
-                fill: D3D12_FILL_MODE_WIREFRAME,
-                depth_test: true,
-                depth_write: false,
-                depth_func: D3D12_COMPARISON_FUNC_LESS_EQUAL,
-                bias: -2000,
-            },
+            shader!("tree_vs"),
+            shader!("tree_wire_ps"),
+            &tree_layout,
+            Depth::Wireframe,
         )?;
         let lines = pipeline(
             device,
             &root,
-            &State {
-                vertex: shader!("tree_line_vs"),
-                pixel: shader!("tree_line_ps"),
-                layout: &line_layout,
-                topology: D3D12_PRIMITIVE_TOPOLOGY_TYPE_LINE,
-                fill: D3D12_FILL_MODE_SOLID,
-                depth_test: false,
-                depth_write: false,
-                depth_func: D3D12_COMPARISON_FUNC_ALWAYS,
-                bias: 0,
-            },
+            shader!("tree_line_vs"),
+            shader!("tree_line_ps"),
+            &line_layout,
+            Depth::Ignored,
         )?;
-        let picture = needle_spray();
-        let mut desc = texture(
-            picture.size[0],
-            picture.size[1],
-            DXGI_FORMAT_R8G8B8A8_UNORM,
-            D3D12_RESOURCE_FLAG_NONE,
-        );
-        desc.MipLevels = SPRAY_MIPS as u16;
-        let data = with_mips(picture.rgba, picture.size, SPRAY_MIPS);
-        let spray = upload_mips(device, list, spray_srv, staging, &desc, &[&data])?;
         Ok(Self {
             root,
-            background,
-            surface,
-            wire,
+            sky,
+            tree,
+            wireframe,
             lines,
-            _spray: spray,
             targets: None,
             mesh: None,
         })
     }
 }
 
-/// The skeleton as pairs of points, and how many of them belong to the trunk.
-fn skeleton_lines(mesh: &TreeMesh) -> (Vec<[f32; 3]>, u32) {
-    let mut points = Vec::new();
-    let mut trunk = 0;
-    for (index, line) in mesh.skeleton.iter().enumerate() {
-        for pair in line.windows(2) {
-            points.push(pair[0].to_array());
-            points.push(pair[1].to_array());
-        }
-        if index == 0 {
-            trunk = points.len() as u32;
-        }
-    }
-    (points, trunk)
-}
-
 impl Renderer {
-    /// Makes the targets of the preview match `size`. Call before the frame's
-    /// commands are recorded.
-    pub(super) unsafe fn fit_tree_preview(&mut self, size: [u32; 2]) -> Result<()> {
+    /// Makes the targets of the preview match its size, and lets go of a tree
+    /// that has changed. Call before the frame's commands are recorded.
+    pub(super) unsafe fn fit_preview(&mut self, preview: &TreePreview<'_>) -> Result<()> {
         if self
-            .tree_preview
+            .preview
+            .mesh
+            .as_ref()
+            .is_some_and(|mesh| mesh.serial != preview.serial)
+        {
+            // The old buffers may still be in use by the GPU.
+            self.idle()?;
+            self.preview.mesh = None;
+        }
+        if self
+            .preview
             .targets
             .as_ref()
-            .is_some_and(|targets| targets.size == size)
+            .is_some_and(|targets| targets.size == preview.size)
         {
             return Ok(());
         }
-        // The old targets may still be in use by the GPU.
         self.idle()?;
-        let mut color_desc = texture(
-            size[0],
-            size[1],
-            FORMAT,
-            D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET,
-        );
-        color_desc.SampleDesc = SAMPLES;
+        self.preview.targets = None;
+        let [width, height] = preview.size;
+        let multisampled = |format, flags| {
+            let mut desc = texture(width, height, format, flags);
+            desc.SampleDesc.Count = SAMPLES;
+            desc
+        };
         let color = resource(
             &self.device,
             D3D12_HEAP_TYPE_DEFAULT,
-            &color_desc,
+            &multisampled(SDR_FORMAT, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET),
             D3D12_RESOURCE_STATE_RENDER_TARGET,
-            Some(&D3D12_CLEAR_VALUE {
-                Format: FORMAT,
-                Anonymous: D3D12_CLEAR_VALUE_0 { Color: [0.0; 4] },
-            }),
+            None,
         )?;
-        let mut depth_desc = texture(
-            size[0],
-            size[1],
-            DEPTH_FORMAT,
-            D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL,
-        );
-        depth_desc.SampleDesc = SAMPLES;
         let depth = resource(
             &self.device,
             D3D12_HEAP_TYPE_DEFAULT,
-            &depth_desc,
+            &multisampled(DEPTH_FORMAT, D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL),
             D3D12_RESOURCE_STATE_DEPTH_WRITE,
-            Some(&depth_clear(1.0)),
+            Some(&depth_clear(CAMERA_DEPTH_CLEAR)),
         )?;
         let picture = resource(
             &self.device,
             D3D12_HEAP_TYPE_DEFAULT,
-            &texture(size[0], size[1], FORMAT, D3D12_RESOURCE_FLAG_NONE),
+            &texture(width, height, SDR_FORMAT, D3D12_RESOURCE_FLAG_NONE),
             SAMPLE_STATE,
             None,
         )?;
@@ -441,195 +412,104 @@ impl Renderer {
             .CreateDepthStencilView(&depth, None, self.dsv.cpu(PREVIEW_DSV));
         self.overlay
             .set_user_texture(&self.device, &self.srv, PREVIEW_SLOT, &picture);
-        self.tree_preview.targets = Some(Targets {
+        self.preview.targets = Some(PreviewTargets {
+            size: preview.size,
             color,
             _depth: depth,
             picture,
-            size,
         });
         Ok(())
     }
 
-    /// Records the pass that draws the preview in the frame slot `i`, after
-    /// `fit_tree_preview`.
-    pub(super) unsafe fn record_tree_preview(
+    /// Records the drawing of the preview into its picture, in the frame slot
+    /// `i`, after `fit_preview`.
+    pub(super) unsafe fn record_preview(
         &mut self,
         i: usize,
-        frame: &TreePreviewFrame<'_>,
+        preview: &TreePreview<'_>,
     ) -> Result<()> {
-        let list = &self.list;
-        let gpu = &mut self.tree_preview;
-        let slot = &mut self.slots[i];
-
-        // The buffers of the mesh, replaced when it changed. The old ones may
-        // still be read by a frame in flight, so they wait in the slot's list.
-        if gpu
-            .mesh
-            .as_ref()
-            .is_none_or(|mesh| mesh.serial != frame.mesh_serial)
-        {
-            let staging = &mut slot.overlay_staging;
-            let (points, trunk_line_count) = skeleton_lines(frame.mesh);
-            let buffers = MeshBuffers {
-                vertices: upload_to_gpu(
-                    &self.device,
-                    list,
-                    &frame.mesh.vertices,
-                    D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER,
-                    staging,
-                )?,
-                indices: upload_to_gpu(
-                    &self.device,
-                    list,
-                    &frame.mesh.indices,
-                    D3D12_RESOURCE_STATE_INDEX_BUFFER,
-                    staging,
-                )?,
-                lines: upload_to_gpu(
-                    &self.device,
-                    list,
-                    &points,
-                    D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER,
-                    staging,
-                )?,
-                serial: frame.mesh_serial,
-                index_count: frame.mesh.indices.len() as u32,
-                needle_start: frame.mesh.needle_start as u32,
-                line_count: points.len() as u32,
-                trunk_line_count,
-            };
-            if let Some(old) = gpu.mesh.replace(buffers) {
-                staging.extend([old.vertices, old.indices, old.lines]);
-            }
-        }
-        let (Some(targets), Some(mesh)) = (gpu.targets.as_ref(), gpu.mesh.as_ref()) else {
-            return Ok(());
-        };
-
-        // The constants, in the buffer of this frame slot.
-        if slot.preview_constants.is_none() {
-            slot.preview_constants = Some(buffer(
+        if self.preview.mesh.is_none() {
+            // The slot keeps the staging buffers until its commands have run.
+            let staging = &mut self.slots[i].overlay_staging;
+            let views = std::array::from_fn(|slot| self.srv.cpu(TREE_SRV + slot));
+            self.preview.mesh = Some(upload_tree(
                 &self.device,
-                CONSTANT_BYTES,
-                D3D12_HEAP_TYPE_UPLOAD,
-                D3D12_RESOURCE_STATE_GENERIC_READ,
+                &self.list,
+                preview,
+                views,
+                staging,
             )?);
         }
-        let constants_buffer = slot.preview_constants.as_ref().unwrap();
-        let [width, height] = frame.size.map(|side| side as f32);
-        let aspect = width / height;
-        let (forward, right, up) = frame.camera.basis();
-        let eye = frame.camera.eye();
-        let sun = frame.view.sun();
-        let widen = |v: Vec3, w: f32| [v.x, v.y, v.z, w];
-        let constants = Constants {
-            view_projection: frame.camera.view_projection(aspect).to_cols_array(),
-            eye_tone: widen(eye, frame.tone),
-            sun_ground: widen(sun, f32::from(u8::from(frame.view.ground))),
-            forward_tan: widen(forward, (FOV_Y * 0.5).tan()),
-            right_aspect: widen(right, aspect),
-            up: widen(up, 0.0),
-            scene_info: [
-                frame.mesh.crown_diameter() * 0.5,
-                frame.mesh.max.y,
-                width,
-                height,
-            ],
-            modes: [
-                match frame.view.mode {
-                    ViewMode::Lit => 0.0,
-                    ViewMode::Wireframe => 1.0,
-                    ViewMode::Skeleton => 2.0,
-                },
-                0.0,
-                0.0,
-                0.0,
-            ],
+        let previewer = &self.preview;
+        let (Some(targets), Some(mesh)) = (&previewer.targets, &previewer.mesh) else {
+            return Ok(());
         };
-        upload(constants_buffer, std::slice::from_ref(&constants))?;
-
-        list.SetDescriptorHeaps(&[Some(self.srv.heap.clone())]);
-        list.SetGraphicsRootSignature(&gpu.root);
-        list.SetGraphicsRootConstantBufferView(
-            ROOT_CONSTANTS,
-            constants_buffer.GetGPUVirtualAddress(),
-        );
-        list.SetGraphicsRootDescriptorTable(ROOT_SPRAY, self.srv.gpu(PREVIEW_SRV));
+        let list = &self.list;
+        let [width, height] = targets.size;
+        let (forward, right, up) = preview.camera.basis();
+        let constants = Constants {
+            eye: preview.camera.eye(),
+            tan_half_fov: (FOV_Y * 0.5).tan(),
+            forward,
+            aspect: width as f32 / height as f32,
+            right,
+            mode: match preview.view.mode {
+                ViewMode::Lit => 0,
+                ViewMode::Wireframe => 1,
+                ViewMode::Skeleton => 2,
+            },
+            up,
+            ground: u32::from(preview.view.ground),
+            sun: preview.view.sun(),
+            crown_radius: preview.mesh.crown_diameter() * 0.5,
+            size: [width as f32, height as f32],
+            tree_height: preview.mesh.max.y,
+        };
         let target = self.rtv.cpu(PREVIEW_RTV);
         let depth = self.dsv.cpu(PREVIEW_DSV);
         list.OMSetRenderTargets(1, Some(&target), false, Some(&depth));
-        list.ClearRenderTargetView(target, &[0.0; 4], None);
-        list.ClearDepthStencilView(depth, D3D12_CLEAR_FLAG_DEPTH, 1.0, 0, &[]);
+        list.ClearDepthStencilView(depth, D3D12_CLEAR_FLAG_DEPTH, CAMERA_DEPTH_CLEAR, 0, &[]);
         list.RSSetViewports(&[D3D12_VIEWPORT {
-            Width: width,
-            Height: height,
+            Width: width as f32,
+            Height: height as f32,
             MaxDepth: 1.0,
             ..Default::default()
         }]);
         list.RSSetScissorRects(&[RECT {
             left: 0,
             top: 0,
-            right: frame.size[0] as i32,
-            bottom: frame.size[1] as i32,
+            right: width as i32,
+            bottom: height as i32,
         }]);
+        list.SetDescriptorHeaps(&[Some(self.srv.heap.clone())]);
+        list.SetGraphicsRootSignature(&previewer.root);
+        list.SetGraphicsRoot32BitConstants(
+            CONSTANTS_ROOT,
+            size_of_val(&constants) as u32 / 4,
+            (&raw const constants).cast(),
+            0,
+        );
+        list.SetGraphicsRootDescriptorTable(TEXTURES_ROOT, self.srv.gpu(TREE_SRV));
         list.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-
-        list.SetPipelineState(&gpu.background);
+        list.SetPipelineState(&previewer.sky);
         list.DrawInstanced(3, 1, 0, 0);
-
-        if frame.view.mode == ViewMode::Skeleton {
-            list.SetPipelineState(&gpu.lines);
-            list.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_LINELIST);
-            list.IASetVertexBuffers(
-                0,
-                Some(&[D3D12_VERTEX_BUFFER_VIEW {
-                    BufferLocation: mesh.lines.GetGPUVirtualAddress(),
-                    SizeInBytes: mesh.line_count * size_of::<[f32; 3]>() as u32,
-                    StrideInBytes: size_of::<[f32; 3]>() as u32,
-                }]),
-            );
-            list.SetGraphicsRoot32BitConstant(ROOT_MATERIAL, MATERIAL_TRUNK_LINE, 0);
-            list.DrawInstanced(mesh.trunk_line_count, 1, 0, 0);
-            list.SetGraphicsRoot32BitConstant(ROOT_MATERIAL, MATERIAL_BRANCH_LINE, 0);
-            list.DrawInstanced(
-                mesh.line_count - mesh.trunk_line_count,
-                1,
-                mesh.trunk_line_count,
-                0,
-            );
+        if preview.view.mode == ViewMode::Skeleton {
+            list.SetPipelineState(&previewer.lines);
+            list.IASetVertexBuffers(0, Some(&[mesh.segment_view]));
+            list.DrawInstanced(6, mesh.segment_count, 0, 0);
         } else {
-            list.IASetVertexBuffers(
-                0,
-                Some(&[D3D12_VERTEX_BUFFER_VIEW {
-                    BufferLocation: mesh.vertices.GetGPUVirtualAddress(),
-                    SizeInBytes: (frame.mesh.vertices.len() * size_of::<Vertex>()) as u32,
-                    StrideInBytes: size_of::<Vertex>() as u32,
-                }]),
-            );
-            list.IASetIndexBuffer(Some(&D3D12_INDEX_BUFFER_VIEW {
-                BufferLocation: mesh.indices.GetGPUVirtualAddress(),
-                SizeInBytes: mesh.index_count * 4,
-                Format: DXGI_FORMAT_R32_UINT,
-            }));
-            list.SetPipelineState(&gpu.surface);
-            list.SetGraphicsRoot32BitConstant(ROOT_MATERIAL, MATERIAL_BARK, 0);
-            list.DrawIndexedInstanced(mesh.needle_start, 1, 0, 0, 0);
-            list.SetGraphicsRoot32BitConstant(ROOT_MATERIAL, MATERIAL_NEEDLES, 0);
-            list.DrawIndexedInstanced(
-                mesh.index_count - mesh.needle_start,
-                1,
-                mesh.needle_start,
-                0,
-                0,
-            );
-            if frame.view.mode == ViewMode::Wireframe {
-                list.SetPipelineState(&gpu.wire);
-                list.DrawIndexedInstanced(mesh.index_count, 1, 0, 0, 0);
+            list.IASetVertexBuffers(0, Some(&[mesh.vertex_view]));
+            list.IASetIndexBuffer(Some(&mesh.index_view));
+            let wireframe =
+                (preview.view.mode == ViewMode::Wireframe).then_some(&previewer.wireframe);
+            for pipeline in [Some(&previewer.tree), wireframe].into_iter().flatten() {
+                list.SetPipelineState(pipeline);
+                list.SetGraphicsRoot32BitConstant(NEEDLES_ROOT, 0, 0);
+                list.DrawIndexedInstanced(mesh.bark, 1, 0, 0, 0);
+                list.SetGraphicsRoot32BitConstant(NEEDLES_ROOT, 1, 0);
+                list.DrawIndexedInstanced(mesh.needles, 1, mesh.bark, 0, 0);
             }
         }
-
-        // Resolves the samples into the picture, which goes back to the state in
-        // which the interface samples it.
         transition(
             list,
             &targets.color,
@@ -642,7 +522,7 @@ impl Renderer {
             SAMPLE_STATE,
             D3D12_RESOURCE_STATE_RESOLVE_DEST,
         );
-        list.ResolveSubresource(&targets.picture, 0, &targets.color, 0, FORMAT);
+        list.ResolveSubresource(&targets.picture, 0, &targets.color, 0, SDR_FORMAT);
         transition(
             list,
             &targets.picture,
@@ -657,4 +537,97 @@ impl Renderer {
         );
         Ok(())
     }
+}
+
+/// Records the upload of a picture, with `mips` levels, whose view goes to
+/// `view`.
+unsafe fn upload_picture(
+    device: &ID3D12Device,
+    list: &ID3D12GraphicsCommandList,
+    picture: &Texture,
+    format: DXGI_FORMAT,
+    mips: bool,
+    view: D3D12_CPU_DESCRIPTOR_HANDLE,
+    staging: &mut Vec<ID3D12Resource>,
+) -> Result<ID3D12Resource> {
+    let [width, height] = picture.size;
+    let mut desc = texture(width, height, format, D3D12_RESOURCE_FLAG_NONE);
+    // Only the square pictures, those of the bark, have smaller levels.
+    let data = if mips {
+        desc.MipLevels = (width.ilog2() + 1) as u16;
+        rgba_mips(picture.rgba.clone(), width as usize, false)
+    } else {
+        picture.rgba.clone()
+    };
+    upload_mips(device, list, view, staging, &desc, &[&data])
+}
+
+/// Records the upload of a tree and its pictures into resources of their own.
+unsafe fn upload_tree(
+    device: &ID3D12Device,
+    list: &ID3D12GraphicsCommandList,
+    preview: &TreePreview<'_>,
+    views: [D3D12_CPU_DESCRIPTOR_HANDLE; TEXTURE_COUNT],
+    staging: &mut Vec<ID3D12Resource>,
+) -> Result<GpuMesh> {
+    let mesh = preview.mesh;
+    let srgb = DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
+    let cards = upload_picture(device, list, preview.cards, srgb, false, views[0], staging)?;
+    let color = &preview.bark.color;
+    let bark_color = upload_picture(device, list, color, srgb, true, views[1], staging)?;
+    let normal = &preview.bark.normal;
+    let format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    let bark_normal = upload_picture(device, list, normal, format, true, views[2], staging)?;
+    let segments: Vec<Segment> = mesh
+        .skeleton
+        .iter()
+        .enumerate()
+        .flat_map(|(index, line)| {
+            // The first line is the trunk.
+            let trunk = if index == 0 { 1.0 } else { 0.0 };
+            line.windows(2).map(move |pair| Segment {
+                from: pair[0],
+                to: pair[1],
+                trunk,
+            })
+        })
+        .collect();
+    let vertex_state = D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER;
+    let vertices = upload_to_gpu(device, list, &mesh.vertices, vertex_state, staging)?;
+    let indices = upload_to_gpu(
+        device,
+        list,
+        &mesh.indices,
+        D3D12_RESOURCE_STATE_INDEX_BUFFER,
+        staging,
+    )?;
+    let segment_buffer = upload_to_gpu(device, list, &segments, vertex_state, staging)?;
+    let view = |buffer: &ID3D12Resource, bytes: usize, stride: usize| D3D12_VERTEX_BUFFER_VIEW {
+        BufferLocation: buffer.GetGPUVirtualAddress(),
+        SizeInBytes: bytes as u32,
+        StrideInBytes: stride as u32,
+    };
+    Ok(GpuMesh {
+        serial: preview.serial,
+        _textures: [cards, bark_color, bark_normal],
+        vertex_view: view(
+            &vertices,
+            size_of_val(mesh.vertices.as_slice()),
+            size_of::<Vertex>(),
+        ),
+        index_view: D3D12_INDEX_BUFFER_VIEW {
+            BufferLocation: indices.GetGPUVirtualAddress(),
+            SizeInBytes: size_of_val(mesh.indices.as_slice()) as u32,
+            Format: DXGI_FORMAT_R32_UINT,
+        },
+        segment_view: view(
+            &segment_buffer,
+            size_of_val(segments.as_slice()),
+            size_of::<Segment>(),
+        ),
+        bark: mesh.needle_start as u32,
+        needles: (mesh.indices.len() - mesh.needle_start) as u32,
+        segment_count: segments.len() as u32,
+        _buffers: [vertices, indices, segment_buffer],
+    })
 }

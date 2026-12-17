@@ -84,6 +84,13 @@ fn main() {
         ("tree_background_ps", "ps_6_0"),
         ("imgui_vs", "vs_6_0"),
         ("imgui_ps", "ps_6_0"),
+        ("tree_sky_vs", "vs_6_0"),
+        ("tree_sky_ps", "ps_6_0"),
+        ("tree_vs", "vs_6_0"),
+        ("tree_ps", "ps_6_0"),
+        ("tree_wire_ps", "ps_6_0"),
+        ("tree_line_vs", "vs_6_0"),
+        ("tree_line_ps", "ps_6_0"),
     ];
     // Every entry point is its own run of the compiler, and they do not depend
     // on each other: compile them all at once.
@@ -109,6 +116,8 @@ fn main() {
             "shaders/bloom.hlsl"
         } else if entry.starts_with("imgui_") {
             "shaders/imgui.hlsl"
+        } else if entry.starts_with("tree_") {
+            "shaders/tree_preview.hlsl"
         } else if entry.starts_with("grass_") && profile == "cs_6_0" {
             "shaders/grass_generate.hlsl"
         } else if entry.starts_with("grass_") {

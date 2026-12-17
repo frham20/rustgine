@@ -1,14 +1,144 @@
-//! The picture of a spray of needles, which every needle card of a tree wears.
-//! It is drawn by the program, so that it needs no file and a tree exports
-//! with the very picture that its preview shows.
+//! The pictures that a tree wears: the spray of needles of every needle card and
+//! the bark of the trunk and branches, with their normal and roughness maps.
+//! The program draws them from the parameters of the tree, so that they need no
+//! file and a tree exports with the very pictures that its preview shows.
+//!
+//! In every picture row 0 is at `v = 0`: the base of a spray, and the lower end
+//! of the bark along its branch.
 
-/// The size of the picture of a spray, in pixels.
+use super::params::ConiferParams;
+
+/// The size of the pictures of a spray, in pixels.
 pub const SPRAY_SIZE: [u32; 2] = [128, 256];
+/// The side of the pictures of the bark, which repeat in both directions.
+pub const BARK_SIDE: u32 = 512;
+/// The length of a branch that one picture of the bark covers, in metres.
+pub const BARK_TILE_M: f32 = 1.5;
 
-/// Straight RGBA, 8 bits a channel, row 0 at the base of the spray.
+/// Straight RGBA, 8 bits a channel.
+#[derive(Clone)]
 pub struct Texture {
     pub size: [u32; 2],
     pub rgba: Vec<u8>,
+}
+
+impl Texture {
+    pub fn new(size: [u32; 2]) -> Self {
+        let pixels = size[0] as usize * size[1] as usize;
+        Self {
+            size,
+            rgba: vec![0; 4 * pixels],
+        }
+    }
+
+    /// Gives the clear texels the mean colour of the others, so that filtering
+    /// does not darken the edges of what is drawn.
+    pub fn bleed(&mut self) {
+        let mut sum = [0u64; 3];
+        let mut weight = 0;
+        for texel in self.rgba.as_chunks::<4>().0 {
+            let alpha = u64::from(texel[3]);
+            for (total, &channel) in sum.iter_mut().zip(&texel[..3]) {
+                *total += u64::from(channel) * alpha;
+            }
+            weight += alpha;
+        }
+        let mean = sum.map(|total| (total / weight.max(1)) as u8);
+        for texel in self.rgba.as_chunks_mut::<4>().0 {
+            if texel[3] == 0 {
+                texel[..3].copy_from_slice(&mean);
+            }
+        }
+    }
+}
+
+/// The pictures of one material.
+pub struct Maps {
+    /// sRGB, with the coverage in the alpha.
+    pub color: Texture,
+    /// Tangent space: red along `u`, green along `v`.
+    pub normal: Texture,
+}
+
+/// The materials of a tree.
+pub struct Materials {
+    pub needles: Maps,
+    pub bark: Maps,
+    /// Grey, one channel used: how rough the bark is.
+    pub bark_roughness: Texture,
+}
+
+impl Materials {
+    /// What decides the pictures: two trees with the same key wear the same.
+    pub fn key(params: &ConiferParams) -> [f32; 3] {
+        [params.tone, params.bark_tone, params.bark_furrows]
+    }
+
+    pub fn new(params: &ConiferParams) -> Self {
+        let p = params.clamped();
+        let (bark, bark_roughness) = bark(p.bark_tone, p.bark_furrows);
+        Self {
+            needles: needle_spray(p.tone),
+            bark,
+            bark_roughness,
+        }
+    }
+}
+
+/// A linear value as a byte of an sRGB picture.
+pub fn srgb_byte(value: f32) -> u8 {
+    let v = value.clamp(0.0, 1.0);
+    let encoded = if v <= 0.003_130_8 {
+        v * 12.92
+    } else {
+        1.055 * v.powf(1.0 / 2.4) - 0.055
+    };
+    unit_byte(encoded)
+}
+
+/// The linear value of a byte of an sRGB picture.
+pub fn srgb_linear(byte: u8) -> f32 {
+    let v = f32::from(byte) / 255.0;
+    if v <= 0.040_45 {
+        v / 12.92
+    } else {
+        ((v + 0.055) / 1.055).powf(2.4)
+    }
+}
+
+fn unit_byte(value: f32) -> u8 {
+    (value.clamp(0.0, 1.0) * 255.0 + 0.5) as u8
+}
+
+/// The normal map of a relief given as heights in texels, row by row. With
+/// `wrap` the relief repeats at its edges.
+fn normal_map(heights: &[f32], size: [u32; 2], wrap: bool) -> Texture {
+    let [width, height] = size.map(|side| side as usize);
+    let at = |x: isize, y: isize| {
+        let (x, y) = if wrap {
+            (x.rem_euclid(width as isize), y.rem_euclid(height as isize))
+        } else {
+            (
+                x.clamp(0, width as isize - 1),
+                y.clamp(0, height as isize - 1),
+            )
+        };
+        heights[y as usize * width + x as usize]
+    };
+    let mut map = Texture::new(size);
+    for (i, texel) in map.rgba.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+        let (x, y) = ((i % width) as isize, (i / width) as isize);
+        let dx = (at(x + 1, y) - at(x - 1, y)) * 0.5;
+        let dy = (at(x, y + 1) - at(x, y - 1)) * 0.5;
+        let length = (dx * dx + dy * dy + 1.0).sqrt();
+        *texel = [
+            unit_byte(-dx / length * 0.5 + 0.5),
+            unit_byte(-dy / length * 0.5 + 0.5),
+            unit_byte(1.0 / length * 0.5 + 0.5),
+            255,
+        ];
+    }
+    map
 }
 
 /// A small generator of numbers in `0..1`, the same on every machine.
@@ -52,21 +182,20 @@ struct Stroke {
     from: [f32; 2],
     to: [f32; 2],
     radius: f32,
+    /// Before the tint, with gamma 2.2.
     color: [f32; 3],
 }
 
-/// A spray of needles along a thin stem: pairs of needles that sweep toward the
-/// tip, longest near the base. The colour is a neutral dark green that the
-/// shader tints.
-pub fn needle_spray() -> Texture {
-    let [width, height] = SPRAY_SIZE.map(|side| side as usize);
-    let mut rgba = vec![0u8; width * height * 4];
+/// The stem and the needles of a spray: pairs of needles that sweep toward the
+/// tip, longest near the base.
+fn strokes() -> Vec<Stroke> {
+    let [width, height] = SPRAY_SIZE.map(|side| side as f32);
     let mut random = Random::new(1);
     let mut strokes = Vec::new();
-    let middle = width as f32 / 2.0;
+    let middle = width / 2.0;
     strokes.push(Stroke {
         from: [middle, 2.0],
-        to: [middle, height as f32 - 4.0],
+        to: [middle, height - 4.0],
         radius: 1.6,
         color: [0.30, 0.22, 0.14],
     });
@@ -78,7 +207,7 @@ pub fn needle_spray() -> Texture {
         let envelope = (v / 0.18).min(1.0) * (1.0 - 0.8 * v * v);
         for side in [-1.0f32, 1.0] {
             for _ in 0..3 {
-                let y = v * height as f32 + random.signed() * 3.0;
+                let y = v * height + random.signed() * 3.0;
                 let length = 60.0 * envelope * (0.8 + 0.3 * random.next());
                 let sweep = (58.0 + 14.0 * random.signed()).to_radians();
                 let shade = 0.75 + 0.5 * random.next();
@@ -94,7 +223,19 @@ pub fn needle_spray() -> Texture {
             }
         }
     }
-    for stroke in &strokes {
+    strokes
+}
+
+/// The spray of needles, its colour tinted from dark blue-green (`tone` 0) to
+/// light yellow-green (1).
+fn needle_spray(tone: f32) -> Maps {
+    let [width, height] = SPRAY_SIZE.map(|side| side as usize);
+    let mut color = Texture::new(SPRAY_SIZE);
+    // The needles are round: the height of their surface, in texels.
+    let mut heights = vec![0.0f32; width * height];
+    let (cold, warm) = ([0.7, 1.0, 1.15], [1.5, 1.3, 0.6]);
+    let tint: [f32; 3] = std::array::from_fn(|i| cold[i] + (warm[i] - cold[i]) * tone);
+    for stroke in &strokes() {
         let reach = stroke.radius + 1.0;
         let low = |a: f32, b: f32| (a.min(b) - reach).floor().max(0.0) as usize;
         let high = |a: f32, b: f32, side: usize| ((a.max(b) + reach).ceil() as usize).min(side - 1);
@@ -102,24 +243,101 @@ pub fn needle_spray() -> Texture {
             low(stroke.from[0], stroke.to[0])..=high(stroke.from[0], stroke.to[0], width),
             low(stroke.from[1], stroke.to[1])..=high(stroke.from[1], stroke.to[1], height),
         );
+        // The stored colour is the albedo of the foliage: the stroke's colour
+        // brought back to linear light, tinted and dimmed.
+        let albedo: [u8; 3] = std::array::from_fn(|i| {
+            let encoded = stroke.color[i].powf(1.0 / 2.2);
+            srgb_byte(encoded * encoded * tint[i] * 0.3)
+        });
         for y in y_range {
             for x in x_range.clone() {
                 let d =
                     distance_to_segment([x as f32 + 0.5, y as f32 + 0.5], stroke.from, stroke.to);
                 let coverage = (stroke.radius + 0.5 - d).clamp(0.0, 1.0);
-                let at = 4 * (y * width + x);
-                let old = rgba[at + 3] as f32 / 255.0;
-                if coverage > old {
-                    for (channel, value) in stroke.color.iter().enumerate() {
-                        rgba[at + channel] = (value.powf(1.0 / 2.2) * 255.0 + 0.5) as u8;
-                    }
-                    rgba[at + 3] = (coverage * 255.0 + 0.5) as u8;
+                let i = y * width + x;
+                if coverage > f32::from(color.rgba[4 * i + 3]) / 255.0 {
+                    color.rgba[4 * i..4 * i + 3].copy_from_slice(&albedo);
+                    color.rgba[4 * i + 3] = unit_byte(coverage);
                 }
+                let across = (d / stroke.radius).min(1.0);
+                heights[i] = heights[i].max(stroke.radius * (1.0 - across * across).sqrt());
             }
         }
     }
-    Texture {
-        size: SPRAY_SIZE,
-        rgba,
+    color.bleed();
+    Maps {
+        color,
+        normal: normal_map(&heights, SPRAY_SIZE, false),
     }
+}
+
+/// Value noise that repeats every `period` cells, in `0..1`.
+fn noise(x: f32, y: f32, period: [u32; 2], seed: u32) -> f32 {
+    let corner = |ix: i32, iy: i32| {
+        let ix = ix.rem_euclid(period[0] as i32) as u32;
+        let iy = iy.rem_euclid(period[1] as i32) as u32;
+        let mut h = ix.wrapping_mul(0x8DA6_B343) ^ iy.wrapping_mul(0xD816_3841) ^ seed;
+        h = (h ^ (h >> 15)).wrapping_mul(0x2C1B_3C6D);
+        h = (h ^ (h >> 12)).wrapping_mul(0x297A_2D39);
+        ((h ^ (h >> 15)) >> 8) as f32 / (1u32 << 24) as f32
+    };
+    let (x0, y0) = (x.floor(), y.floor());
+    let smooth = |t: f32| t * t * (3.0 - 2.0 * t);
+    let (tx, ty) = (smooth(x - x0), smooth(y - y0));
+    let (ix, iy) = (x0 as i32, y0 as i32);
+    let low = corner(ix, iy) + (corner(ix + 1, iy) - corner(ix, iy)) * tx;
+    let high = corner(ix, iy + 1) + (corner(ix + 1, iy + 1) - corner(ix, iy + 1)) * tx;
+    low + (high - low) * ty
+}
+
+/// Several octaves of noise over the whole picture, `u` and `v` in `0..1`, with
+/// `cells` of the largest one across and along.
+fn fractal(u: f32, v: f32, cells: [u32; 2], seed: u32) -> f32 {
+    let mut sum = 0.0;
+    let mut weight = 0.5;
+    for octave in 0..4 {
+        let period = cells.map(|side| side << octave);
+        sum += weight
+            * noise(
+                u * period[0] as f32,
+                v * period[1] as f32,
+                period,
+                seed + octave,
+            );
+        weight *= 0.5;
+    }
+    sum / 0.9375
+}
+
+/// Bark: plates separated by furrows that run along the branch. Returns its
+/// colour and normals, and its roughness.
+fn bark(tone: f32, furrows: f32) -> (Maps, Texture) {
+    let size = [BARK_SIDE; 2];
+    let side = BARK_SIDE as usize;
+    let mut color = Texture::new(size);
+    let mut roughness = Texture::new(size);
+    let mut heights = vec![0.0f32; side * side];
+    let (grey, red) = ([0.098, 0.090, 0.082], [0.150, 0.082, 0.046]);
+    let base: [f32; 3] = std::array::from_fn(|i| grey[i] + (red[i] - grey[i]) * tone);
+    for (i, height) in heights.iter_mut().enumerate() {
+        let u = (i % side) as f32 / side as f32;
+        let v = (i / side) as f32 / side as f32;
+        // The furrows wander where the noise crosses its middle.
+        let bend = (fractal(u, v, [4, 4], 11) - 0.5) * 0.12;
+        let field = fractal(u + bend, v, [14, 4], 23);
+        let ridge = 1.0 - (field * 2.0 - 1.0).abs();
+        let groove = ((ridge - 0.62) / 0.38).clamp(0.0, 1.0);
+        let grain = fractal(u, v, [64, 24], 37);
+        *height = (grain * 3.0 - groove * 11.0) * furrows;
+        let shade = (1.0 - 0.7 * furrows * groove) * (0.7 + 0.6 * grain);
+        let texel = &mut color.rgba[4 * i..4 * i + 4];
+        for (channel, value) in texel.iter_mut().zip(base) {
+            *channel = srgb_byte(value * shade);
+        }
+        texel[3] = 255;
+        let rough = unit_byte(0.75 + 0.2 * furrows * groove);
+        roughness.rgba[4 * i..4 * i + 4].copy_from_slice(&[rough, rough, rough, 255]);
+    }
+    let normal = normal_map(&heights, size, true);
+    (Maps { color, normal }, roughness)
 }

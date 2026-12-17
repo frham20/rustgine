@@ -1,11 +1,14 @@
 //! The mesh of a conifer: a trunk and its branches as tubes, and the sprays of
 //! needles as pairs of textured cards.
 
-use super::{params::ConiferParams, texture::Random};
+use super::{
+    params::ConiferParams,
+    texture::{Random, BARK_TILE_M},
+};
 use glam::{Vec2, Vec3};
 use std::f32::consts::TAU;
 
-/// Laid out as the preview's vertex buffer reads it: 36 bytes.
+/// A vertex, laid out as the input of `shaders/tree_preview.hlsl` reads it.
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct Vertex {
@@ -13,11 +16,60 @@ pub struct Vertex {
     pub normal: Vec3,
     /// On a needle card, `x` runs across the spray and `y` from its base to its
     /// tip, as in the picture of the spray. On bark, `x` goes round the branch
-    /// and `y` along it in metres.
+    /// and `y` along it, in pictures of the bark.
     pub uv: Vec2,
     /// How much light reaches the vertex, 1 in the open and less deep inside
     /// the crown. It stands for the shade of the foliage.
     pub occlusion: f32,
+}
+
+/// How finely a tree is meshed. Every level grows the same tree: the same
+/// trunk, branches and sprays, with fewer of them turned into triangles.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Detail {
+    #[default]
+    Full,
+    Reduced,
+    Low,
+}
+
+/// What a level of detail keeps.
+struct Level {
+    trunk_sides: usize,
+    branch_sides: usize,
+    /// One point in so many of the trunk and of a branch carries a ring.
+    trunk_stride: usize,
+    branch_stride: usize,
+    /// One spray in so many of each side of a branch is kept, and grown by
+    /// `spray_growth` to stand for the others.
+    spray_stride: usize,
+    spray_growth: f32,
+    /// The cards of a spray: two opened like a book, or one.
+    book: bool,
+}
+
+impl Detail {
+    fn level(self) -> Level {
+        let (trunk_sides, branch_sides, trunk_stride, branch_stride) = match self {
+            Detail::Full => (10, 5, 1, 1),
+            Detail::Reduced => (7, 3, 2, 2),
+            Detail::Low => (5, 3, 4, 4),
+        };
+        let (spray_stride, spray_growth) = match self {
+            Detail::Full => (1, 1.0),
+            Detail::Reduced => (2, 1.35),
+            Detail::Low => (3, 1.5),
+        };
+        Level {
+            trunk_sides,
+            branch_sides,
+            trunk_stride,
+            branch_stride,
+            spray_stride,
+            spray_growth,
+            book: self != Detail::Low,
+        }
+    }
 }
 
 /// A tree: triangles that share vertices, the bark first and then the needles.
@@ -71,6 +123,13 @@ fn any_perpendicular(axis: Vec3) -> Vec3 {
     axis.cross(reference).normalize()
 }
 
+/// The points that a level keeps, one in `stride` and always the last.
+fn thinned<T: Copy>(values: &[T], stride: usize) -> Vec<T> {
+    let last = values.len() - 1;
+    let kept = |i: &usize| i.is_multiple_of(stride) || *i == last;
+    (0..=last).filter(kept).map(|i| values[i]).collect()
+}
+
 /// A tube along a line, its radius given at each point.
 fn tube(
     part: &mut Part,
@@ -106,7 +165,7 @@ fn tube(
             part.vertex(Vertex {
                 position: point + outward * radius,
                 normal: outward,
-                uv: Vec2::new(side as f32 / sides as f32, length),
+                uv: Vec2::new(side as f32 / sides as f32, length / BARK_TILE_M),
                 occlusion: occlusion(along),
             });
         }
@@ -122,7 +181,8 @@ fn tube(
 }
 
 /// Two cards that meet along the axis of the spray and open like a book, so
-/// that it has some depth from any side.
+/// that it has some depth from any side. Without `book` a single card stands
+/// for both, wider and tilted so that it is not seen edge on from the side.
 #[allow(clippy::too_many_arguments)]
 fn spray(
     part: &mut Part,
@@ -133,6 +193,7 @@ fn spray(
     occlusion: [f32; 2],
     crown_axis_x: f32,
     crown_axis_z: f32,
+    book: bool,
 ) {
     let side = any_perpendicular(direction);
     let up = side.cross(direction).normalize();
@@ -144,9 +205,13 @@ fn spray(
         .unwrap_or(Vec3::Y);
     let card_up = if up.y < 0.0 { -up } else { up };
     let normal = (radial * 0.75 + Vec3::Y * 0.5 + card_up * 0.35).normalize();
-    for sign in [-1.0f32, 1.0] {
-        let angle = 0.7 * sign;
-        let across = (side * angle.cos() + up * angle.sin()) * width * 0.5;
+    let (angles, spread): (&[f32], f32) = if book {
+        (&[-0.7, 0.7], 1.0)
+    } else {
+        (&[0.8], 1.1)
+    };
+    for &angle in angles {
+        let across = (side * angle.cos() + up * angle.sin()) * width * spread * 0.5;
         let corners = [
             (base - across, Vec2::new(0.0, 0.0), occlusion[0]),
             (base + across, Vec2::new(1.0, 0.0), occlusion[0]),
@@ -185,9 +250,10 @@ fn along(points: &[Vec3], f: f32) -> (Vec3, Vec3) {
     )
 }
 
-/// Grows the tree that `params` describe.
-pub fn generate(params: &ConiferParams) -> TreeMesh {
+/// Grows the tree that `params` describe and meshes it at `detail`.
+pub fn generate(params: &ConiferParams, detail: Detail) -> TreeMesh {
     let p = params.clamped();
+    let level = detail.level();
     let mut random = Random::new(p.seed);
     let h = p.height_m;
     let mut bark = Part::default();
@@ -228,7 +294,13 @@ pub fn generate(params: &ConiferParams) -> TreeMesh {
             }
         })
         .collect();
-    tube(&mut bark, &trunk, &trunk_radii, 10, |_| 1.0);
+    tube(
+        &mut bark,
+        &thinned(&trunk, level.trunk_stride),
+        &thinned(&trunk_radii, level.trunk_stride),
+        level.trunk_sides,
+        |_| 1.0,
+    );
     skeleton.push(trunk);
 
     let golden = 2.399_963;
@@ -278,7 +350,13 @@ pub fn generate(params: &ConiferParams) -> TreeMesh {
                     root_radius * (0.12 + 0.88 * (1.0 - f).powf(0.9))
                 })
                 .collect();
-            tube(&mut bark, &points, &radii, 5, |f| 0.55 + 0.45 * f);
+            tube(
+                &mut bark,
+                &thinned(&points, level.branch_stride),
+                &thinned(&radii, level.branch_stride),
+                level.branch_sides,
+                |f| 0.55 + 0.45 * f,
+            );
 
             // Sprays hang on both sides of the branch, shorter toward its tip.
             for j in 0..sprays_per_side {
@@ -294,6 +372,13 @@ pub fn generate(params: &ConiferParams) -> TreeMesh {
                         + jitter)
                         .normalize();
                     let twig_length = length * (0.44 - 0.28 * f) * (0.8 + 0.4 * random.next());
+                    skeleton.push(vec![at, at + twig * twig_length]);
+                    // Every draw above is made at every level, so that the
+                    // levels grow the same tree.
+                    if !j.is_multiple_of(level.spray_stride) {
+                        continue;
+                    }
+                    let twig_length = twig_length * level.spray_growth;
                     spray(
                         &mut needles,
                         at,
@@ -303,8 +388,8 @@ pub fn generate(params: &ConiferParams) -> TreeMesh {
                         [0.25 + 0.5 * f, 0.5 + 0.5 * f],
                         root.x,
                         root.z,
+                        level.book,
                     );
-                    skeleton.push(vec![at, at + twig * twig_length]);
                 }
             }
             // And a spray at the end of the branch, in line with it.
@@ -319,6 +404,7 @@ pub fn generate(params: &ConiferParams) -> TreeMesh {
                 [0.8, 1.0],
                 root.x,
                 root.z,
+                level.book,
             );
             skeleton.push(points);
         }
@@ -338,6 +424,7 @@ pub fn generate(params: &ConiferParams) -> TreeMesh {
             [0.9, 1.0],
             top.x,
             top.z,
+            level.book,
         );
     }
 

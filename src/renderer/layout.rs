@@ -1,7 +1,8 @@
 //! Where each target lives in the descriptor heaps of the renderer, and the
 //! register tables of the shaders follow the same order.
 
-use crate::gpu::GBUFFER_FORMATS;
+use super::tree_preview::TEXTURE_COUNT;
+use crate::{gpu::GBUFFER_FORMATS, scene::SHADOW_CASCADES};
 use windows::Win32::Graphics::Direct3D12::*;
 
 pub(super) const BUFFER_COUNT: usize = 2;
@@ -23,8 +24,8 @@ pub(super) const GOD_RAYS_DIVISOR: u32 = 4;
 pub(super) const CLOUD_SHADOW_SIZE: u32 = 256;
 pub(super) const DEPTH_DSV: usize = 0;
 pub(super) const SHADOW_DSV: usize = 1;
-/// The depth of the tree preview follows the depth of every cascade.
-pub(super) const PREVIEW_DSV: usize = SHADOW_DSV + crate::scene::SHADOW_CASCADES;
+/// The multisampled depth of the tree preview, after the shadow cascades.
+pub(super) const PREVIEW_DSV: usize = SHADOW_DSV + SHADOW_CASCADES;
 pub(super) const COLOR_SRV: usize = 0;
 pub(super) const SHADOW_SRV: usize = 1;
 pub(super) const GBUFFER_SRV: usize = SHADOW_SRV + 1;
@@ -44,8 +45,8 @@ pub(super) const WATER_SRV: usize = COLOR_COPY_SRV + 1;
 /// One view of each level of the bloom.
 pub(super) const BLOOM_SRV: usize = WATER_SRV + 1;
 pub(super) const GOD_RAYS_SRV: usize = BLOOM_SRV + BLOOM_LEVELS;
-/// The picture of a spray of needles, which the tree preview's cards wear.
-pub(super) const PREVIEW_SRV: usize = GOD_RAYS_SRV + 1;
-pub(super) const IMGUI_SRV: usize = PREVIEW_SRV + 1;
+/// The pictures that the tree preview wraps on its tree, `TEXTURE_COUNT` of them.
+pub(super) const TREE_SRV: usize = GOD_RAYS_SRV + 1;
+pub(super) const IMGUI_SRV: usize = TREE_SRV + TEXTURE_COUNT;
 
 pub(super) const SAMPLE_STATE: D3D12_RESOURCE_STATES = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;

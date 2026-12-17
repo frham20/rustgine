@@ -10,6 +10,7 @@ pub mod settings_panel;
 pub mod terrain_panel;
 pub mod theme;
 pub mod toolbar;
+pub mod tree_library;
 pub mod tree_panel;
 pub mod tree_preview;
 pub mod view_panel;
@@ -47,6 +48,7 @@ pub struct Panels {
     pub tree: bool,
     pub tree_preview: bool,
     pub tree_view: bool,
+    pub tree_library: bool,
 }
 
 impl Default for Panels {
@@ -59,6 +61,7 @@ impl Default for Panels {
             tree: true,
             tree_preview: true,
             tree_view: true,
+            tree_library: true,
         }
     }
 }
@@ -100,10 +103,12 @@ struct Windows {
     terrain: WindowKey,
     /// The rendering settings, a tab on the other side of the view.
     settings: WindowKey,
-    /// The Trees workspace: the parameters, the preview and its settings.
+    /// The Trees workspace: the parameters, the preview, its settings, and a tab
+    /// beside them with the library and the export.
     tree: WindowKey,
     tree_preview: WindowKey,
     tree_view: WindowKey,
+    tree_library: WindowKey,
 }
 
 impl Shell {
@@ -128,6 +133,7 @@ impl Shell {
                 tree: key("tree", "Tree"),
                 tree_preview: key("tree_preview", "Preview"),
                 tree_view: key("tree_view", "Preview settings"),
+                tree_library: key("tree_library", "Library"),
             },
             reset_layout: false,
             reset_settings: false,
@@ -199,16 +205,19 @@ fn trees_workspace(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
     shell.scene_size = None;
     shell.view_input = ViewInput::default();
     let windows = &shell.windows;
-    let (tree, preview, view) = (
+    let (tree, preview, view, library) = (
         windows.tree.clone(),
         windows.tree_preview.clone(),
         windows.tree_view.clone(),
+        windows.tree_library.clone(),
     );
     let editor = &mut state.tree_editor;
     editor.hide_preview();
     let panels = &mut shell.panels;
     tree_panel::parameters(ui, &tree, &mut panels.tree, editor);
     tree_panel::view_settings(ui, &view, &mut panels.tree_view, editor);
+    let error = state.files.error_mut();
+    tree_library::draw(ui, &library, &mut panels.tree_library, editor, error);
     file_menu::draw(ui, state);
     tree_preview::draw(
         ui,
@@ -245,6 +254,7 @@ fn menu_bar(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
                 ui.menu_item_toggle_no_shortcut("Preview", &mut panels.tree_preview, true);
                 ui.menu_item_toggle_no_shortcut("Tree", &mut panels.tree, true);
                 ui.menu_item_toggle_no_shortcut("Preview settings", &mut panels.tree_view, true);
+                ui.menu_item_toggle_no_shortcut("Library", &mut panels.tree_library, true);
             }
         }
         ui.menu_item_toggle_no_shortcut("Status bar", &mut panels.status, true);
@@ -287,7 +297,7 @@ fn trees_layout(windows: &Windows) -> DockLayout {
         DockLayout::split(
             DockSplit::Right,
             0.22,
-            DockLayout::tabs([&windows.tree_view]),
+            DockLayout::tabs([&windows.tree_view, &windows.tree_library]),
             DockLayout::tabs([&windows.tree_preview]),
         ),
     )
@@ -335,7 +345,9 @@ fn dock_space(ui: &Ui, state: &EditorState, shell: &mut Shell) {
             // layout while the other is shown.
             let (root, layout) = match shell.workspace {
                 Workspace::Terrain => ("EditorDockSpace", default_layout(&shell.windows)),
-                Workspace::Trees => ("TreeDockSpace", trees_layout(&shell.windows)),
+                // The name changes when a window joins the layout, so that a
+                // saved layout without it makes way for the new one.
+                Workspace::Trees => ("TreeDockSpace2", trees_layout(&shell.windows)),
             };
             let apply = if std::mem::take(&mut shell.reset_layout) {
                 DockLayoutApply::Replace

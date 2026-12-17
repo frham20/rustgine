@@ -1,7 +1,7 @@
-//! How the preview looks at a tree: the camera that turns round it and the
-//! settings of its light and of what is drawn with it.
+//! How the preview looks at a tree: what it draws, the light on it and the
+//! camera that turns round it.
 
-use glam::{Mat4, Vec3};
+use glam::Vec3;
 
 /// How the preview draws the tree.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -49,13 +49,6 @@ impl ViewSettings {
     }
 }
 
-/// The vertical field of view of the preview.
-pub const FOV_Y: f32 = 30.0 * std::f32::consts::PI / 180.0;
-const MIN_PITCH: f32 = -0.05;
-const MAX_PITCH: f32 = 1.45;
-const NEAR: f32 = 0.1;
-const FAR: f32 = 1_000.0;
-
 /// A camera that turns round a point.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct OrbitCamera {
@@ -64,6 +57,11 @@ pub struct OrbitCamera {
     pub distance: f32,
     pub target: Vec3,
 }
+
+/// The vertical field of view of the camera, in radians.
+pub const FOV_Y: f32 = 30.0 * std::f32::consts::PI / 180.0;
+const MIN_PITCH: f32 = -0.05;
+const MAX_PITCH: f32 = 1.45;
 
 impl OrbitCamera {
     /// A camera that sees a tree of `height` metres whole.
@@ -95,16 +93,10 @@ impl OrbitCamera {
                 )
     }
 
-    /// The directions that the camera looks along, to its right and up.
+    /// The directions forward, right and up of the camera.
     pub fn basis(&self) -> (Vec3, Vec3, Vec3) {
         let forward = (self.target - self.eye()).normalize();
         let right = forward.cross(Vec3::Y).normalize();
         (forward, right, right.cross(forward))
-    }
-
-    /// World to clip space, with depth 0 at the near plane and 1 far away.
-    pub fn view_projection(&self, aspect: f32) -> Mat4 {
-        Mat4::perspective_rh(FOV_Y, aspect, NEAR, FAR)
-            * Mat4::look_at_rh(self.eye(), self.target, Vec3::Y)
     }
 }

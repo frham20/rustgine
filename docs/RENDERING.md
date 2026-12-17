@@ -31,7 +31,7 @@
 | 15 | Bloom down and up (≤ 6 levels) | `bloom_pass` | `bloom.hlsl` | bloom 0 | `output` |
 | 16 | Output: bloom, sun rays, vignette, tone map, grain, FPS HUD | `record_output` | `output_ps` | | `output` |
 
-The editor then draws the interface over the back buffer (`draw_editor`, `renderer/imgui.rs`, `imgui.hlsl`), and the HDR calibration patches. The Trees workspace adds a pass before the interface, `record_tree_preview` (`tree_preview.hlsl`, [TREES](TREES.md)): its own multisampled target, not the scene. **`draw` and `draw_editor` each record the output and the capture: change both.** They end with the same `present_frame`.
+The editor then draws the interface over the back buffer (`draw_editor`, `renderer/imgui.rs`, `imgui.hlsl`), and the HDR calibration patches. **`draw` and `draw_editor` each record the output and the capture: change both.** They end with the same `present_frame`. In the Trees workspace there is no scene: `draw_editor` draws the tree preview instead, before the interface ([TREES](TREES.md#preview)).
 
 What each shader does, briefly:
 
@@ -58,6 +58,7 @@ What each shader does, briefly:
 | shadow array | `D32_FLOAT`, 4 layers | 512 to 4096 |
 | cloud shadow | `R8_UNORM` | 256², 96 m per texel, on the water-level plane |
 | view (editor) | swap chain format | viewport |
+| tree preview: colour and depth at 4 samples, resolved picture (`renderer/tree_preview.rs`) | `R8G8B8A8_UNORM`, `D32_FLOAT` | preview panel |
 
 Material classes (`gbuffer.hlsli`): 1 standard, 2 matte ground. Water kinds: 0 lake or sea, 1 river, 2 to 3 foam.
 
@@ -84,7 +85,7 @@ Main graphics root signature (`pipeline.rs`, `signature`):
 
 Static samplers: `s0` shadow comparison, `s1` anisotropic wrap, `s2` linear wrap (clouds), `s3` anisotropic clamp (landforms, bloom).
 
-Other root signatures: terrain LOD (`LodPipeline` in `terrain.rs`), forest compute (`Pipelines::new`, `forest_root`), grass compute (`grass/compute.rs`), ImGui (`renderer/imgui.rs`).
+Other root signatures: terrain LOD (`LodPipeline` in `terrain.rs`), forest compute (`Pipelines::new`, `forest_root`), grass compute (`grass/compute.rs`), ImGui (`renderer/imgui.rs`), tree preview (`renderer/tree_preview.rs`: constants `b0` and `b1`, table `t0`–`t2` with the cards, the bark colour and the bark normal; static samplers `s0` linear clamp, `s1` anisotropic wrap).
 
 Surface pipelines come in three variants (`SurfacePipelines`: geometry, depth, wireframe). Grass uses mesh shaders when supported, else instancing (`--grass-path`).
 
@@ -111,7 +112,7 @@ HLSL trap: `condition ? f() : g()` evaluates both sides. Put costly work under `
 | Tree seed scale 13.198 | `terrain/trees.rs` `SEED_SCALE` | `scenery.hlsl` |
 | Scale of the beams of sunlight 4 | `renderer/layout.rs` `GOD_RAYS_DIVISOR` | `god_rays.hlsl` `RAYS_DIVISOR` |
 | Cloud shapes and constants | `clouds.rs` `Shape`, `CloudSettings::constants` | `clouds.hlsli` |
-| Tree preview constants | `renderer/tree_preview.rs` `Constants` | `tree_preview.hlsl` `Preview` |
+| Tree preview constants, view modes and vertex layout | `renderer/tree_preview.rs` `Constants`, `trees/model.rs` `Vertex` | `tree_preview.hlsl` |
 | Root and slot indices | `pipeline.rs`, `renderer/layout.rs` | the `register(...)` of each shader |
 
 A mismatch compiles and runs: it shows as a wrong picture or a device removal.

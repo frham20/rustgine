@@ -24,6 +24,7 @@ use crate::{
     interface::Interface,
     renderer::{RenderMode, Renderer, SHADOW_MAP_SIZES},
     scene::{GodRaySettings, LookSettings, WaterSettings},
+    trees::usd::MAX_VARIATIONS,
 };
 use std::{
     collections::HashMap,
@@ -165,6 +166,19 @@ fn visit(v: &mut dyn Visitor, shell: &mut Shell, state: &mut EditorState, render
     v.flag("panel_tree", &mut panels.tree);
     v.flag("panel_tree_preview", &mut panels.tree_preview);
     v.flag("panel_tree_settings", &mut panels.tree_view);
+    v.flag("panel_tree_library", &mut panels.tree_library);
+    let export = &mut state.tree_editor.export;
+    v.flag("tree_export_z_up", &mut export.z_up);
+    v.flag("tree_export_centimetres", &mut export.centimetres);
+    v.flag("tree_export_lod1", &mut export.lod1);
+    v.flag("tree_export_lod2", &mut export.lod2);
+    v.flag("tree_export_billboard", &mut export.billboard);
+    v.uint(
+        "tree_export_variations",
+        &mut export.variations,
+        1,
+        MAX_VARIATIONS,
+    );
     let mut workspace = shell.workspace as u32;
     v.choice("workspace", &mut workspace, &[0, 1]);
     shell.workspace = if workspace == 1 {

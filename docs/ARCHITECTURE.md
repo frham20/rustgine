@@ -13,7 +13,7 @@ Dependencies (`Cargo.toml`): `windows`, `glam`, `rayon`, `dear-imgui-rs`, `png` 
 | `src/interface.rs` | Dear ImGui context and the input that it receives (editor only) |
 | `src/runtime.rs` | The fly-through loop |
 | `src/editor/` | Editor state, loop (`app.rs`), panels (`ui/`), tools (`tools/`), settings (`persist.rs`), files (`map_file.rs`), measurement (`measure.rs`) |
-| `src/renderer.rs`, `src/renderer/` | `Renderer`: device, frame recording (`passes.rs`, `scene_view.rs`), targets, descriptor slots (`layout.rs`), map updates (`map_sync.rs`), scenery, interface drawing |
+| `src/renderer.rs`, `src/renderer/` | `Renderer`: device, frame recording (`passes.rs`, `scene_view.rs`), targets, descriptor slots (`layout.rs`), map updates (`map_sync.rs`), scenery, interface drawing, tree preview (`tree_preview.rs`) |
 | `src/pipeline.rs` | Main root signature and the graphics pipelines |
 | `src/gpu.rs` | Small D3D12 helpers: resources, barriers, uploads, descriptors, `Timeline`, formats |
 | `src/display.rs` | Adapter choice, HDR/SDR detection and levels |
@@ -23,7 +23,7 @@ Dependencies (`Cargo.toml`): `windows`, `glam`, `rayon`, `dear-imgui-rs`, `png` 
 | `src/clouds.rs` | Cloud layers, presets, drift |
 | `src/grass.rs`, `src/grass/compute.rs` | Grass |
 | `src/terrain.rs`, `src/terrain/` | The map and all that derives from it; the generator; the GPU level of detail |
-| `src/trees.rs`, `src/trees/` | The procedural conifer: parameters, mesh, needle texture, camera of the preview ([TREES](TREES.md)) |
+| `src/trees.rs`, `src/trees/` | The procedural conifer: parameters, mesh and levels of detail, textures, billboard, `.usdz` and `.rgtree` files, camera and light of the preview ([TREES](TREES.md)) |
 | `shaders/` | HLSL, compiled by `build.rs` with DXC and embedded |
 | `assets/` | Terrain tiles (DDS, see [assets/terrain/README.md](../assets/terrain/README.md)), cloud noise, icon atlas |
 | `tools/` | Python scripts that bake the cloud noise and the rock detail slopes |
@@ -82,6 +82,6 @@ After `PAUSE` (250 ms) without edits, `settle_map` updates what derives from the
 * **Frame slot** (`FrameSlot`, one per back buffer): command allocator, `Frame` constant buffer, LOD feedback, ImGui mesh. `draw`/`draw_editor` wait for the slot's fence before reusing any of it.
 * **Edits between frames** (`Renderer::submit`): two upload slots with their own allocator and staging list, so that an update does not wait for the previous one. `Terrain::upload_slot` picks the kept upload buffer.
 * **Replaced resources** are pushed to a `staging` vector that lives until its commands have run. Never drop a resource that a frame in flight may read.
-* **Rebuilds** (`record_now`, resize, shadow size, cloud resolution, view size) call `idle()` first.
+* **Rebuilds** (`record_now`, resize, shadow size, cloud resolution, view size, tree preview size or tree mesh) call `idle()` first.
 * Resting states: textures in `SAMPLE_STATE` (pixel shader resource), depth in `DEPTH_WRITE`, back buffers in `PRESENT`. A pass that changes a state puts it back.
 * Debug builds enable the debug layer; `check_debug` prints its messages after each frame and fails on errors.

@@ -5,7 +5,7 @@
 use super::{
     imgui::user_texture_id,
     layout::{SAMPLE_STATE, VIEW_RTV},
-    tree_preview::TreePreviewFrame,
+    tree_preview::TreePreview,
     RenderMode, Renderer,
 };
 use crate::{
@@ -50,13 +50,13 @@ pub fn view_texture() -> TextureId {
 
 impl Renderer {
     /// Draws the interface, with the scene in its view panel if it shows one, and
-    /// the picture of the tree preview if the interface shows that.
+    /// the tree preview drawn into its picture if the interface shows that.
     /// Returns whether the terrain mesh of that view is still changing.
     pub unsafe fn draw_editor(
         &mut self,
         interface: PendingFrame<'_>,
         view: Option<SceneView<'_>>,
-        preview: Option<TreePreviewFrame<'_>>,
+        preview: Option<TreePreview<'_>>,
         capture: Option<&Path>,
     ) -> AppResult<bool> {
         let started = std::time::Instant::now();
@@ -68,7 +68,7 @@ impl Renderer {
             self.fit_view(view.size)?;
         }
         if let Some(preview) = &preview {
-            self.fit_tree_preview(preview.size)?;
+            self.fit_preview(preview)?;
         }
         let i = self.swap.GetCurrentBackBufferIndex() as usize;
         let slot = &mut self.slots[i];

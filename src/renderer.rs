@@ -15,18 +15,19 @@ mod tree_preview;
 
 pub use self::icon_atlas::{icon_texture, SIZE as ICON_ATLAS_SIZE};
 pub use self::scene_view::{view_texture, SceneView};
-pub use self::tree_preview::{preview_texture, TreePreviewFrame};
+pub use self::tree_preview::{preview_texture, TreePreview};
 use self::{
     imgui::Overlay,
     layout::{
         BUFFER_COUNT, CLOUD_NOISE_SRV, CLOUD_SHADOW_RTV, CLOUD_SHADOW_SIZE, CLOUD_SHADOW_SRV,
-        DETAIL_SLOPES_SRV, IMGUI_SRV, LANDFORMS_SRV, PREVIEW_DSV, PREVIEW_RTV, PREVIEW_SRV,
-        SAMPLE_STATE, TERRAIN_TEXTURES_SRV, UNUSED_SRV,
+        DETAIL_SLOPES_SRV, IMGUI_SRV, LANDFORMS_SRV, PREVIEW_DSV, PREVIEW_RTV, SAMPLE_STATE,
+        TERRAIN_TEXTURES_SRV, UNUSED_SRV,
     },
     map_sync::MapSync,
     scene::RenderScene,
     scene_view::ViewTarget,
     targets::{create_cloud_target, create_shadow, Targets},
+    tree_preview::TreePreviewer,
 };
 use crate::{
     camera::Camera,
@@ -100,8 +101,6 @@ struct FrameSlot {
     fence_value: u64,
     overlay_mesh: Option<ID3D12Resource>,
     overlay_staging: Vec<ID3D12Resource>,
-    /// The constants of the tree preview's pass.
-    preview_constants: Option<ID3D12Resource>,
 }
 
 pub struct Renderer {
@@ -143,8 +142,8 @@ pub struct Renderer {
     scene: RenderScene,
     /// The image of the scene that the editor shows in a panel.
     view: Option<ViewTarget>,
-    /// The pass that draws the tree preview.
-    tree_preview: tree_preview::TreePreviewGpu,
+    /// What draws the preview of the tree editor.
+    preview: TreePreviewer,
     width: u32,
     height: u32,
     output: Output,
@@ -239,7 +238,6 @@ impl Renderer {
                 fence_value: 0,
                 overlay_mesh: None,
                 overlay_staging: Vec::new(),
-                preview_constants: None,
             });
         }
         let list: ID3D12GraphicsCommandList = device.CreateCommandList(
@@ -313,8 +311,7 @@ impl Renderer {
             overlay.user_descriptor(&srv, imgui::ICON_SLOT),
             &mut staging,
         )?;
-        let tree_preview =
-            tree_preview::TreePreviewGpu::new(&device, &list, srv.cpu(PREVIEW_SRV), &mut staging)?;
+        let preview = TreePreviewer::new(&device)?;
         list.Close()?;
         let mut timeline = Timeline::new(&device)?;
         queue.ExecuteCommandLists(&[Some(list.cast()?)]);
@@ -363,7 +360,7 @@ impl Renderer {
             pipes,
             scene,
             view: None,
-            tree_preview,
+            preview,
             width: 0,
             height: 0,
             force_sdr,

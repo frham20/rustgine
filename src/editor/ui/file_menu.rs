@@ -58,6 +58,18 @@ impl Default for FileMenu {
     }
 }
 
+impl FileMenu {
+    /// Shows `message` in the popup of the file errors.
+    pub fn report(&mut self, message: String) {
+        self.error = Some(message);
+    }
+
+    /// What the popup of the file errors shows, to be set by a panel.
+    pub fn error_mut(&mut self) -> &mut Option<String> {
+        &mut self.error
+    }
+}
+
 /// Draws the items of the File menu, while it is open.
 pub fn items(ui: &Ui, state: &mut EditorState) {
     let files = &mut state.files;
@@ -241,7 +253,7 @@ pub fn may_discard(hwnd: HWND, state: &mut EditorState) -> bool {
 }
 
 fn open(hwnd: HWND, state: &mut EditorState) -> Result<(), String> {
-    let Some(path) = choose_path(hwnd, Dialog::Open, state.path.as_deref())? else {
+    let Some(path) = choose_path(hwnd, Dialog::Open, state.path.as_deref(), TERRAIN)? else {
         return Ok(());
     };
     let map = file::load(&path)
@@ -251,7 +263,7 @@ fn open(hwnd: HWND, state: &mut EditorState) -> Result<(), String> {
 }
 
 fn save_as(hwnd: HWND, state: &mut EditorState) -> Result<(), String> {
-    match choose_path(hwnd, Dialog::Save, state.path.as_deref())? {
+    match choose_path(hwnd, Dialog::Save, state.path.as_deref(), TERRAIN)? {
         Some(path) => save(state, path),
         None => Ok(()),
     }
@@ -266,21 +278,25 @@ fn save(state: &mut EditorState, path: PathBuf) -> Result<(), String> {
 }
 
 #[derive(Clone, Copy)]
-enum Dialog {
+pub(super) enum Dialog {
     Open,
     Save,
 }
 
-/// Shows the Windows file dialog. Returns `None` if the user cancelled it.
-fn choose_path(
+/// What a file of a kind is called, and its extension.
+const TERRAIN: (&str, &str) = ("Rustgine terrain", file::EXTENSION);
+
+/// Shows the Windows file dialog for files of `kind`. Returns `None` if the user
+/// cancelled it.
+pub(super) fn choose_path(
     hwnd: HWND,
     dialog: Dialog,
     current: Option<&Path>,
+    (description, extension): (&str, &str),
 ) -> Result<Option<PathBuf>, String> {
     let wide = |text: &str| text.encode_utf16().chain(Some(0)).collect::<Vec<u16>>();
-    let extension = file::EXTENSION;
     let filter = wide(&format!(
-        "Rustgine terrain (*.{extension})\0*.{extension}\0All files (*.*)\0*.*\0"
+        "{description} (*.{extension})\0*.{extension}\0All files (*.*)\0*.*\0"
     ));
     let default_extension = wide(extension);
     // Save As starts from the current file, Open from its folder.
@@ -293,6 +309,7 @@ fn choose_path(
     }
     let folder: Option<Vec<u16>> = current
         .and_then(Path::parent)
+        .filter(|folder| !folder.as_os_str().is_empty())
         .map(|folder| folder.as_os_str().encode_wide().chain(Some(0)).collect());
     let mut options = OPENFILENAMEW {
         lStructSize: size_of::<OPENFILENAMEW>() as u32,
