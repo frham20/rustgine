@@ -20,7 +20,7 @@ use crate::{
         Projection, Terrain,
     },
     trees::{
-        map_mesh::map_trees,
+        map_mesh::{map_trees, MapMesh, LEVELS},
         params::ConiferParams,
         texture::{needle_albedo, Texture},
     },
@@ -43,7 +43,7 @@ struct ForestView {
 const CAMERA_VIEW: usize = 0;
 const FIRST_SHADOW_VIEW: usize = 1;
 const FOREST_VIEW_COUNT: usize = FIRST_SHADOW_VIEW + SHADOW_CASCADES;
-const LODS_PER_VIEW: usize = 3;
+const LODS_PER_VIEW: usize = LEVELS;
 const COMMAND_COUNT_BYTES: u64 = size_of::<u32>() as u64;
 
 // Each stream starts with its ExecuteIndirect count, followed by indexed commands.
@@ -399,12 +399,25 @@ unsafe fn upload_pictures(
     ])
 }
 
+unsafe fn upload_levels(
+    device: &ID3D12Device,
+    list: &ID3D12GraphicsCommandList,
+    staging: &mut Vec<ID3D12Resource>,
+    levels: [MapMesh; LEVELS],
+) -> Result<[GpuMesh; LEVELS]> {
+    let meshes = levels.map(|mesh| GpuMesh::upload_tree(mesh, device, list, staging));
+    // `try_map` is not stable.
+    let mut done = Vec::with_capacity(LEVELS);
+    for mesh in meshes {
+        done.push(mesh?);
+    }
+    Ok(done.try_into().unwrap_or_else(|_| unreachable!()))
+}
+
 pub(super) struct Landscape {
     pipes: SceneryPipelines,
     /// The tree of the forest, and the species that these meshes grew from.
-    pine: GpuMesh,
-    billboard: GpuMesh,
-    far_pine: GpuMesh,
+    meshes: [GpuMesh; LEVELS],
     species: ConiferParams,
     /// The pictures that the cards of the trees wear: a spray of needles, and the
     /// tree seen from the side. Their descriptors, and the table that binds both.
@@ -437,9 +450,7 @@ impl Landscape {
         let trees = map_trees(&species);
         Ok(Self {
             scenery: Scenery::new(device, list, staging, terrain, around, None)?,
-            pine: GpuMesh::upload_tree(trees.tree, device, list, staging)?,
-            billboard: GpuMesh::upload_tree(trees.billboard, device, list, staging)?,
-            far_pine: GpuMesh::upload_tree(trees.far, device, list, staging)?,
+            meshes: upload_levels(device, list, staging, trees.levels)?,
             species,
             pictures: upload_pictures(
                 device,
@@ -471,12 +482,8 @@ impl Landscape {
         species: &ConiferParams,
     ) -> Result<()> {
         let trees = map_trees(species);
-        for (mesh, fresh) in [
-            (&mut self.pine, trees.tree),
-            (&mut self.billboard, trees.billboard),
-            (&mut self.far_pine, trees.far),
-        ] {
-            let old = std::mem::replace(mesh, GpuMesh::upload_tree(fresh, device, list, staging)?);
+        let meshes = upload_levels(device, list, staging, trees.levels)?;
+        for old in std::mem::replace(&mut self.meshes, meshes) {
             staging.extend([old.vertices, old.indices]);
         }
         let pictures = upload_pictures(
@@ -588,13 +595,11 @@ impl Landscape {
         list.SetComputeRootConstantBufferView(0, constants);
         list.SetComputeRootShaderResourceView(1, self.scenery.stands.GetGPUVirtualAddress());
         list.SetComputeRootUnorderedAccessView(3, self.scenery.commands.GetGPUVirtualAddress());
-        let params = [
-            self.scenery.stand_count,
-            self.pine.count,
-            self.billboard.count,
-            self.far_pine.count,
-        ];
-        list.SetComputeRoot32BitConstants(4, 4, params.as_ptr().cast(), 0);
+        let mut params = [self.scenery.stand_count; LEVELS + 1];
+        for (param, mesh) in params[1..].iter_mut().zip(&self.meshes) {
+            *param = mesh.count;
+        }
+        list.SetComputeRoot32BitConstants(4, params.len() as u32, params.as_ptr().cast(), 0);
         list.SetPipelineState(&self.pipes.cull_forest);
         list.Dispatch(FOREST_VIEW_COUNT as u32, 1, 1);
         transition(list, &self.scenery.commands, uav, indirect);
@@ -635,10 +640,7 @@ impl Landscape {
             return;
         }
         list.SetGraphicsRootShaderResourceView(4, self.scenery.instances.GetGPUVirtualAddress());
-        for (lod, mesh) in [&self.pine, &self.billboard, &self.far_pine]
-            .into_iter()
-            .enumerate()
-        {
+        for (lod, mesh) in self.meshes.iter().enumerate() {
             mesh.bind(list);
             list.SetGraphicsRoot32BitConstant(1, projection as u32 | ((lod as u32) << 2), 0);
             let count_offset =

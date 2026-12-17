@@ -41,7 +41,7 @@ Changing the type on an existing map only changes what lies beyond it; `shore_m`
 
 * Tiles of about 125 m (at most 127 per side), each sown on a 16×16 jittered grid. `landforms::forest_density` depends on height above water (timberline near +410 to +555 m), slope (none above about 1.0 rise/run) and a stand noise; water cover removes trees. Deterministic.
 * Hand-placed trees come after the automatic ones of their tile; erased discs hide automatic ones. A placed tree under water is kept in the map but not drawn.
-* Stands are culled by the GPU for the camera and each cascade, with three meshes: full (under 240 m), billboard, one triangle (beyond 2 500 m, 700 m for shadows). No shadows beyond 6 000 m in the last cascade.
+* Stands are culled by the GPU for the camera and each cascade, with five levels: the three levels of detail of the tree (under 45, 110 and 240 m), crossed cards, one triangle (beyond 2 500 m, 700 m for shadows). No shadows beyond 6 000 m in the last cascade.
 * **The tree:** every tree of the map, sown or placed, is grown from `TerrainMap::species` (a `ConiferParams`, the Pine by default) by `trees::map_mesh::map_trees`; each instance scales it to its own height. `Renderer::update_species` (called every frame, and by `load_map`) regrows the three meshes when the species changes. See [TREES](TREES.md#on-the-map).
 
 ## Grass (`grass.rs`, `grass/compute.rs`, `grass_generate.hlsl`, `grass.hlsl`)

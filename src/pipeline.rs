@@ -457,13 +457,14 @@ impl Pipelines {
                 ..Default::default()
             }
         });
-        // The trees of the forest also carry the coordinates of a picture and how
-        // much light reaches them.
+        // The trees of the forest also carry the coordinates of a picture, how much
+        // light reaches them and a colour.
         let tree_layout = [
             (s!("POSITION"), 0, DXGI_FORMAT_R32G32B32_FLOAT),
             (s!("NORMAL"), 12, DXGI_FORMAT_R32G32B32_FLOAT),
             (s!("TEXCOORD"), 24, DXGI_FORMAT_R32G32_FLOAT),
             (s!("OCCLUSION"), 32, DXGI_FORMAT_R32_FLOAT),
+            (s!("COLOR"), 36, DXGI_FORMAT_R32G32B32_FLOAT),
         ]
         .map(|(semantic, offset, format)| D3D12_INPUT_ELEMENT_DESC {
             SemanticName: semantic,
@@ -615,7 +616,7 @@ impl Pipelines {
                     Constants: D3D12_ROOT_CONSTANTS {
                         ShaderRegister: 1,
                         RegisterSpace: 0,
-                        Num32BitValues: 4,
+                        Num32BitValues: 6,
                     },
                 },
                 ..Default::default()

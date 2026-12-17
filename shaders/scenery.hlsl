@@ -6,8 +6,8 @@
 
 struct Vertex { float3 p : POSITION; float3 n : NORMAL; };
 // The vertex of a tree of the forest. A needle card has the coordinates that cut it out of the
-// picture of a spray; every other vertex has a negative `uv`.
-struct TreeVertex { float3 p : POSITION; float3 n : NORMAL; float2 uv : TEXCOORD; float occlusion : OCCLUSION; };
+// picture of a spray; every other vertex has a negative `uv` and a colour of its own.
+struct TreeVertex { float3 p : POSITION; float3 n : NORMAL; float2 uv : TEXCOORD; float occlusion : OCCLUSION; float3 color : COLOR; };
 struct Surface {
     float4 position : SV_Position;
     float3 world : WORLD;
@@ -69,11 +69,10 @@ GBuffer land_ps(Surface input) {
     return materialSample(s.color, s.normal, 0, s.roughness, MATERIAL_MATTE_GROUND);
 }
 
-// The levels of a tree, as in `drawFlags >> 2`: the tree itself, two crossed cards that wear a
-// picture of it, and one triangle that always faces the camera.
-static const uint TREE_LOD = 0;
-static const uint CARDS_LOD = 1;
-static const uint FACING_LOD = 2;
+// The levels of a tree, as in `drawFlags >> 2`: the three levels of detail of the tree, two
+// crossed cards that wear a picture of it, and one triangle that always faces the camera.
+static const uint CARDS_LOD = 3;
+static const uint FACING_LOD = 4;
 
 Surface pine_vs(TreeVertex v, uint instance : SV_InstanceID) {
     float4 tree = trees[firstTree + instance];
@@ -85,28 +84,23 @@ Surface pine_vs(TreeVertex v, uint instance : SV_InstanceID) {
         float2 facing = (drawFlags & 3) == 1 ? sun.xz : camera.xz - tree.xz;
         forward = normalize(facing + float2(0.00001, 0));
     } else {
-        // The crossed cards stand as the tree does, so that the change of level does not turn it.
+        // The other levels stand as the tree does, so that a change of level does not turn it.
         float angle = seed * 6.283185;
         forward = float2(sin(angle), cos(angle));
     }
     float2 right = float2(forward.y, -forward.x);
     float width = 0.86 + 0.36 * frac(seed * 73.17);
-    if (lod == TREE_LOD && !bark) width *= 1 + 0.13 * sin(26 * v.p.y + 31 * seed);
+    if (lod < CARDS_LOD && !bark) width *= 1 + 0.13 * sin(26 * v.p.y + 31 * seed);
     float3 world = tree.xyz;
     world.xz += tree.w * width * (right * v.p.x + forward * v.p.z);
     world.y += tree.w * v.p.y;
     float2 radial = right * v.n.x + forward * v.n.z;
     float3 n = normalize(float3(radial.x, v.n.y, radial.y));
-    float3 color = lerp(float3(0.019, 0.050, 0.031), float3(0.064, 0.126, 0.058), seed);
-    color *= lerp(0.58, 1.17, saturate(v.p.y));
-    if (lod == TREE_LOD) {
-        float tips = saturate(length(v.p.xz) / max(0.018, 0.20 * (1 - v.p.y)));
-        color *= lerp(0.69, 1.25, tips);
-    }
-    if (bark) color = float3(0.079, 0.053, 0.034);
+    float3 color = v.color * lerp(0.9, 1.1, seed);
+    if (lod == FACING_LOD) color *= lerp(0.7, 1.2, saturate(v.p.y));
     // A tree that is a few pixels wide takes the colour of the canopy that the ground wears.
     float cover = 0;
-    if (lod != TREE_LOD) {
+    if (lod >= CARDS_LOD) {
         float crownPixels = 0.37 * width * tree.w * terrainParams.z / max(1, distance(camera.xyz, tree.xyz));
         cover = canopyBlend(crownPixels);
         color = lerp(color, CANOPY_COLOR, cover);
@@ -115,7 +109,7 @@ Surface pine_vs(TreeVertex v, uint instance : SV_InstanceID) {
     if (v.uv.x >= 0) {
         // The picture gives the colour of a card; the shade inside the crown dims it. The
         // crossed cards leave the blend with the canopy to the pixel shader.
-        color = lod == TREE_LOD ? float3(1, 1, 1) * lerp(0.45, 1.15, v.occlusion) * lerp(0.9, 1.1, seed)
+        color = lod < CARDS_LOD ? float3(1, 1, 1) * lerp(0.45, 1.15, v.occlusion) * lerp(0.9, 1.1, seed)
                                 : float3(cover, lerp(0.9, 1.1, seed), 0);
     }
     Surface o = projectSurface(world, n, color);
