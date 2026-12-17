@@ -4,14 +4,14 @@ The tree editor makes conifers from a list of parameters. It lives in the **Tree
 
 ## Generation (`src/trees/`)
 
-CPU only, no Direct3D; the same code feeds the preview and, later, the export.
+CPU only, no Direct3D; the same data feeds the preview and, later, the export.
 
 | File | Holds |
 |---|---|
 | `params.rs` | `ConiferParams` (every parameter, its range in `clamped`) and `PRESETS` (Pine, Spruce, Fir, Larch) |
 | `model.rs` | `generate(&ConiferParams) -> TreeMesh` |
-| `texture.rs` | `needle_spray()`, the 128 × 256 picture of a spray of needles; `Random` (splitmix64), `Texture::sample` |
-| `raster.rs` | The software renderer of the preview: `render`, `OrbitCamera`, `ViewSettings`, `ViewMode` |
+| `texture.rs` | `needle_spray()`, the 128 × 256 picture of a spray of needles; `Random` (splitmix64) |
+| `view.rs` | How the preview looks at the tree: `OrbitCamera`, `ViewSettings`, `ViewMode` |
 
 **Determinism:** the parameters, seed included, decide the mesh and nothing else.
 
@@ -21,14 +21,15 @@ CPU only, no Direct3D; the same code feeds the preview and, later, the export.
 
 **Adding a parameter:** the field in `ConiferParams` with its range in `clamped` and in every preset; the use in `model.rs`; the control in `editor/ui/tree_panel.rs` (same range); this page. The parameters are not saved yet (they start from the Pine preset); the file that will keep them is planned with the library.
 
-## Preview (`raster.rs`, `editor/tree_editor.rs`)
+## Preview
 
-The preview is not a Direct3D pass: the picture is rendered on the CPU and shown by the interface like an icon. This keeps it independent of the map, and the same renderer will make the thumbnails of the library and the picture inside a package.
+Drawn by the GPU: `renderer/tree_preview.rs` and `shaders/tree_preview.hlsl`. `editor/tree_editor.rs` holds what it shows and gives the renderer a `TreePreview` (size in pixels, mesh and its `serial`, tone, camera, view settings), which `Renderer::draw_editor` takes as its third argument.
 
-* **Rasteriser:** triangles are projected, sorted into bands of 16 rows, and the bands are filled in parallel (rayon) with a depth buffer. Needle cards are alpha-tested against `needle_spray`. Light is one Sun (direction from the azimuth and elevation of the view settings) and a sky ambient, scaled by `occlusion`; foliage is lit with a wrap so that light passes through needles. Gamma 2 stands for sRGB. The ground is not geometry: each pixel above the horizon line meets the plane `y = 0`, with a soft shadow of the crown and haze with distance.
-* **Modes:** Lit, Wireframe (dimmed lit image under the edges of the triangles), Skeleton (the trunk and branches as lines).
-* **Quality:** while something changes (a slider, the camera, the turntable) the picture is drawn at one sample per pixel; 150 ms after it stops, at 2 × 2 samples (`TreeEditor::refresh`, `REFINE_AFTER`). Pictures over 1.8 million pixels stay at one sample.
-* **To the screen:** `TreeEditor::picture()` gives a `PreviewPicture` (size, RGBA, `serial`). `Renderer::draw_editor` takes it as its third argument; `renderer/preview_image.rs` keeps an RGBA8 texture of that size (recreated after an `idle`, like the view texture), copies a new picture into it from a per-frame-slot upload buffer, and the interface draws it from user slot `PREVIEW_SLOT`. That slot is drawn like the icons (in the colours of the style), so HDR needs no special case.
+* **Targets:** colour and depth of the size of the panel at 4 samples a pixel, resolved into an RGBA8 picture that the interface draws from user slot `PREVIEW_SLOT`. That slot is drawn like the icons (in the colours of the style), so HDR needs no special case. They are remade, after an `idle`, when the panel changes size. The picture is drawn again every frame.
+* **Mesh:** vertices, indices and the segments of the skeleton go to buffers of their own when `serial` changes, after an `idle`.
+* **Lit:** the needle cards are alpha-tested against `needle_spray`, uploaded with its colour multiplied by its opacity. The tree is shaded once a sample (`sample` inputs), which smooths the edges that the test cuts. Light is one Sun (direction from the azimuth and elevation of the view settings) and a sky ambient, scaled by `occlusion`; foliage is lit with a wrap so that light passes through needles. The colours are tone mapped in the shader, and gamma 2 stands for sRGB.
+* **Background:** one triangle over the picture. The ground is not geometry: each pixel above the horizon line meets the plane `y = 0`, with a soft shadow of the crown and haze with distance.
+* **Modes:** Lit, Wireframe (dimmed lit image, then the triangles again in wireframe with a small depth bias), Skeleton (each segment a quad of constant width on screen).
 * **Controls:** over the picture, drag any button to turn the camera, wheel to zoom, F to frame the tree.
 
 ## Workspaces and panels (`editor/ui/`)
@@ -45,7 +46,7 @@ The status bar shows the tree (height, width, triangles, seed) instead of the ma
 
 ## Limits
 
-The shadow on the ground is a soft oval, not the silhouette of the tree; the ground has no texture; the crown has no self-shadowing beyond `occlusion`. Drawing is on the CPU: about 45 ms for a 1030 × 760 picture at one sample on 4 cores (release build), so a turntable or a drag is a matter of tens of frames a second, and a debug build is far slower.
+The shadow on the ground is a soft oval, not the silhouette of the tree; the ground has no texture; the crown has no self-shadowing beyond `occlusion`. The needle texture has no smaller levels, so distant foliage can shimmer while the tree turns.
 
 ## Planned
 

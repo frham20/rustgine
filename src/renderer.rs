@@ -5,28 +5,29 @@ mod imgui;
 mod layout;
 mod map_sync;
 mod passes;
-mod preview_image;
 mod sampled_texture;
 mod scene;
 mod scene_view;
 mod scenery;
 mod targets;
 mod terrain_textures;
+mod tree_preview;
 
 pub use self::icon_atlas::{icon_texture, SIZE as ICON_ATLAS_SIZE};
-pub use self::preview_image::{preview_texture, PreviewPicture};
 pub use self::scene_view::{view_texture, SceneView};
+pub use self::tree_preview::{preview_texture, TreePreview};
 use self::{
     imgui::Overlay,
     layout::{
         BUFFER_COUNT, CLOUD_NOISE_SRV, CLOUD_SHADOW_RTV, CLOUD_SHADOW_SIZE, CLOUD_SHADOW_SRV,
-        DETAIL_SLOPES_SRV, IMGUI_SRV, LANDFORMS_SRV, SAMPLE_STATE, SHADOW_DSV,
-        TERRAIN_TEXTURES_SRV, UNUSED_SRV, VIEW_RTV,
+        DETAIL_SLOPES_SRV, IMGUI_SRV, LANDFORMS_SRV, PREVIEW_DSV, PREVIEW_RTV, SAMPLE_STATE,
+        TERRAIN_TEXTURES_SRV, TREE_SPRAY_SRV, UNUSED_SRV,
     },
     map_sync::MapSync,
     scene::RenderScene,
     scene_view::ViewTarget,
     targets::{create_cloud_target, create_shadow, Targets},
+    tree_preview::TreePreviewer,
 };
 use crate::{
     camera::Camera,
@@ -100,8 +101,6 @@ struct FrameSlot {
     fence_value: u64,
     overlay_mesh: Option<ID3D12Resource>,
     overlay_staging: Vec<ID3D12Resource>,
-    /// Where the tree preview's picture goes before it is copied to its texture.
-    preview_upload: Option<ID3D12Resource>,
 }
 
 pub struct Renderer {
@@ -143,8 +142,8 @@ pub struct Renderer {
     scene: RenderScene,
     /// The image of the scene that the editor shows in a panel.
     view: Option<ViewTarget>,
-    /// The texture of the tree preview, once the editor has shown one.
-    preview: Option<preview_image::PreviewTexture>,
+    /// What draws the preview of the tree editor.
+    preview: TreePreviewer,
     width: u32,
     height: u32,
     output: Output,
@@ -208,11 +207,15 @@ impl Renderer {
             .CreateSwapChainForHwnd(&queue, hwnd, &desc, None, None)?
             .cast()?;
         factory.MakeWindowAssociation(hwnd, DXGI_MWA_NO_ALT_ENTER)?;
-        let rtv = Descriptors::new(&device, D3D12_DESCRIPTOR_HEAP_TYPE_RTV, VIEW_RTV as u32 + 1)?;
+        let rtv = Descriptors::new(
+            &device,
+            D3D12_DESCRIPTOR_HEAP_TYPE_RTV,
+            PREVIEW_RTV as u32 + 1,
+        )?;
         let dsv = Descriptors::new(
             &device,
             D3D12_DESCRIPTOR_HEAP_TYPE_DSV,
-            (SHADOW_DSV + SHADOW_CASCADES) as u32,
+            PREVIEW_DSV as u32 + 1,
         )?;
         let srv = Descriptors::new(
             &device,
@@ -235,7 +238,6 @@ impl Renderer {
                 fence_value: 0,
                 overlay_mesh: None,
                 overlay_staging: Vec::new(),
-                preview_upload: None,
             });
         }
         let list: ID3D12GraphicsCommandList = device.CreateCommandList(
@@ -309,6 +311,7 @@ impl Renderer {
             overlay.user_descriptor(&srv, imgui::ICON_SLOT),
             &mut staging,
         )?;
+        let preview = TreePreviewer::new(&device, &list, srv.cpu(TREE_SPRAY_SRV), &mut staging)?;
         list.Close()?;
         let mut timeline = Timeline::new(&device)?;
         queue.ExecuteCommandLists(&[Some(list.cast()?)]);
@@ -357,7 +360,7 @@ impl Renderer {
             pipes,
             scene,
             view: None,
-            preview: None,
+            preview,
             width: 0,
             height: 0,
             force_sdr,

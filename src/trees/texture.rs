@@ -11,40 +11,6 @@ pub struct Texture {
     pub rgba: Vec<u8>,
 }
 
-impl Texture {
-    /// The colour at `(u, v)` in `0..1`, blended between the four nearest texels.
-    /// `u` runs across the spray and `v` from its base to its tip.
-    pub fn sample(&self, u: f32, v: f32) -> [f32; 4] {
-        let [width, height] = self.size.map(|side| side as usize);
-        let x = (u * width as f32 - 0.5).clamp(0.0, (width - 1) as f32);
-        let y = (v * height as f32 - 0.5).clamp(0.0, (height - 1) as f32);
-        let (x0, y0) = (x as usize, y as usize);
-        let (x1, y1) = ((x0 + 1).min(width - 1), (y0 + 1).min(height - 1));
-        let (fx, fy) = (x - x0 as f32, y - y0 as f32);
-        let texel = |x: usize, y: usize| {
-            let at = 4 * (y * width + x);
-            let alpha = self.rgba[at + 3] as f32 / 255.0;
-            // Weighted by opacity, so that the clear texels do not darken the
-            // edges of the needles.
-            [
-                self.rgba[at] as f32 / 255.0 * alpha,
-                self.rgba[at + 1] as f32 / 255.0 * alpha,
-                self.rgba[at + 2] as f32 / 255.0 * alpha,
-                alpha,
-            ]
-        };
-        let (a, b, c, d) = (texel(x0, y0), texel(x1, y0), texel(x0, y1), texel(x1, y1));
-        let mix = |i: usize| {
-            (a[i] * (1.0 - fx) + b[i] * fx) * (1.0 - fy) + (c[i] * (1.0 - fx) + d[i] * fx) * fy
-        };
-        let alpha = mix(3);
-        if alpha <= 1e-4 {
-            return [0.0; 4];
-        }
-        [mix(0) / alpha, mix(1) / alpha, mix(2) / alpha, alpha]
-    }
-}
-
 /// A small generator of numbers in `0..1`, the same on every machine.
 pub struct Random(u64);
 

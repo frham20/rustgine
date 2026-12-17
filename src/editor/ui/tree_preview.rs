@@ -1,4 +1,5 @@
-//! The preview of the tree: its picture, turned with the mouse.
+//! The preview of the tree: the picture that the renderer draws, turned with the
+//! mouse.
 
 use crate::{editor::tree_editor::TreeEditor, renderer::preview_texture};
 use dear_imgui_rs::{
