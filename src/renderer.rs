@@ -21,7 +21,7 @@ use self::{
     layout::{
         BUFFER_COUNT, CLOUD_NOISE_SRV, CLOUD_SHADOW_RTV, CLOUD_SHADOW_SIZE, CLOUD_SHADOW_SRV,
         DETAIL_SLOPES_SRV, IMGUI_SRV, LANDFORMS_SRV, PREVIEW_DSV, PREVIEW_RTV, SAMPLE_STATE,
-        TERRAIN_TEXTURES_SRV, TREE_SPRAY_SRV, UNUSED_SRV,
+        TERRAIN_TEXTURES_SRV, UNUSED_SRV,
     },
     map_sync::MapSync,
     scene::RenderScene,
@@ -311,7 +311,7 @@ impl Renderer {
             overlay.user_descriptor(&srv, imgui::ICON_SLOT),
             &mut staging,
         )?;
-        let preview = TreePreviewer::new(&device, &list, srv.cpu(TREE_SPRAY_SRV), &mut staging)?;
+        let preview = TreePreviewer::new(&device)?;
         list.Close()?;
         let mut timeline = Timeline::new(&device)?;
         queue.ExecuteCommandLists(&[Some(list.cast()?)]);

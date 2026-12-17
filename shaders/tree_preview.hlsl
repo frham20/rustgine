@@ -11,19 +11,22 @@ cbuffer Preview : register(b0) {
     float3 right;
     uint mode;
     float3 up;
-    float tone;
-    float3 sun;
     uint ground;
-    float2 size;
+    float3 sun;
     float crownRadius;
+    float2 size;
     float treeHeight;
 };
 cbuffer Draw : register(b1) {
     uint needles;
 };
-// The spray of needles, its colour multiplied by its opacity.
-Texture2D<float4> spray : register(t0);
+// The picture on the cards, its colour in linear light with the coverage, then
+// the colour of the bark and its normals in tangent space.
+Texture2D<float4> cards : register(t0);
+Texture2D<float4> barkColor : register(t1);
+Texture2D<float4> barkNormal : register(t2);
 SamplerState linearClamp : register(s0);
+SamplerState anisotropicWrap : register(s1);
 
 static const uint MODE_WIREFRAME = 1;
 static const uint MODE_SKELETON = 2;
@@ -99,6 +102,7 @@ struct TreeSurface {
     sample float3 normal : NORMAL;
     sample float2 uv : TEXCOORD;
     sample float occlusion : OCCLUSION;
+    sample float3 world : WORLD;
 };
 
 TreeSurface tree_vs(TreeVertex vertex) {
@@ -107,28 +111,49 @@ TreeSurface tree_vs(TreeVertex vertex) {
     surface.normal = vertex.normal;
     surface.uv = vertex.uv;
     surface.occlusion = vertex.occlusion;
+    surface.world = vertex.position;
     return surface;
 }
 
-// The colour of the needle at `uv`, cut out where the card is clear.
+// The colour of the foliage at `uv`, cut out where the card is clear.
 float3 needle(float2 uv) {
-    float4 texel = spray.SampleLevel(linearClamp, uv, 0.0);
+    float4 texel = cards.SampleLevel(linearClamp, uv, 0.0);
     clip(texel.a - 0.5);
-    return texel.rgb / texel.a;
+    return texel.rgb;
+}
+
+// The normal of the bark with its relief. The directions in which `u` and `v`
+// grow over the surface come from how they change on screen.
+float3 relief(float3 normal, float3 world, float2 uv) {
+    float3 stepX = ddx(world);
+    float3 stepY = ddy(world);
+    float2 uvX = ddx(uv);
+    float2 uvY = ddy(uv);
+    float3 perpendicularX = cross(normal, stepX);
+    float3 perpendicularY = cross(stepY, normal);
+    float side = dot(stepX, perpendicularY) < 0.0 ? -1.0 : 1.0;
+    float3 along = (perpendicularY * uvX.x + perpendicularX * uvY.x) * side;
+    float3 across = (perpendicularY * uvX.y + perpendicularX * uvY.y) * side;
+    float longest = max(dot(along, along), dot(across, across));
+    float3 map = barkNormal.Sample(anisotropicWrap, uv).xyz * 2.0 - 1.0;
+    if (longest <= 0.0) {
+        return normal;
+    }
+    return normalize((along * map.x + across * map.y) * rsqrt(longest) + normal * map.z);
 }
 
 float4 tree_ps(TreeSurface surface) : SV_Target {
     float3 albedo;
     if (needles) {
-        float3 color = needle(surface.uv);
-        float3 tint = lerp(float3(0.7, 1.0, 1.15), float3(1.5, 1.3, 0.6), tone);
-        albedo = color * color * tint * 0.3;
+        albedo = needle(surface.uv);
     } else {
-        float grain = 0.8 + 0.2 * sin(surface.uv.x * 6.2831853 * 6.0 + surface.uv.y * 2.0);
-        albedo = float3(0.11, 0.07, 0.045) * grain;
+        albedo = barkColor.Sample(anisotropicWrap, surface.uv).rgb;
     }
     float3 normal = dot(surface.normal, surface.normal) > 1e-8 ? normalize(surface.normal)
                                                                 : float3(0.0, 1.0, 0.0);
+    if (!needles) {
+        normal = relief(normal, surface.world, surface.uv);
+    }
     float facing = dot(normal, sun);
     // Foliage is lit round the edge of its shade, since light goes through
     // needles.

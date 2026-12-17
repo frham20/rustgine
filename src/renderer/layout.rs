@@ -1,6 +1,7 @@
 //! Where each target lives in the descriptor heaps of the renderer, and the
 //! register tables of the shaders follow the same order.
 
+use super::tree_preview::TEXTURE_COUNT;
 use crate::{gpu::GBUFFER_FORMATS, scene::SHADOW_CASCADES};
 use windows::Win32::Graphics::Direct3D12::*;
 
@@ -44,8 +45,8 @@ pub(super) const WATER_SRV: usize = COLOR_COPY_SRV + 1;
 /// One view of each level of the bloom.
 pub(super) const BLOOM_SRV: usize = WATER_SRV + 1;
 pub(super) const GOD_RAYS_SRV: usize = BLOOM_SRV + BLOOM_LEVELS;
-/// The spray of needles that the tree preview wraps on its cards.
-pub(super) const TREE_SPRAY_SRV: usize = GOD_RAYS_SRV + 1;
-pub(super) const IMGUI_SRV: usize = TREE_SPRAY_SRV + 1;
+/// The pictures that the tree preview wraps on its tree, `TEXTURE_COUNT` of them.
+pub(super) const TREE_SRV: usize = GOD_RAYS_SRV + 1;
+pub(super) const IMGUI_SRV: usize = TREE_SRV + TEXTURE_COUNT;
 
 pub(super) const SAMPLE_STATE: D3D12_RESOURCE_STATES = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;

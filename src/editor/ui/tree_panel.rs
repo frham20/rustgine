@@ -5,7 +5,7 @@ use super::panels::{
     button_grid, count, label, section, slider, toggle, tooltip, value_column, ToolButton,
 };
 use crate::{
-    editor::tree_editor::TreeEditor,
+    editor::tree_editor::{Shown, TreeEditor},
     trees::{
         params::{
             ConiferParams, MAX_BRANCHES, MAX_HEIGHT_M, MAX_SPRAYS, MAX_WHORLS, MIN_HEIGHT_M,
@@ -18,6 +18,20 @@ use dear_imgui_rs::{Ui, WindowFlags, WindowKey};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const BUTTON_HEIGHT: f32 = 26.0;
+const LEVELS: [(Shown, &str, &str); 4] = [
+    (Shown::Lod0, "LOD 0", "The full tree."),
+    (Shown::Lod1, "LOD 1", "A lighter mesh of the same tree."),
+    (
+        Shown::Lod2,
+        "LOD 2",
+        "A much lighter mesh of the same tree.",
+    ),
+    (
+        Shown::Billboard,
+        "Billboard",
+        "Two crossed cards with pictures of the tree.",
+    ),
+];
 const VIEW_MODES: [(ViewMode, &str, &str); 3] = [
     (ViewMode::Lit, "Lit", "The tree as it is lit."),
     (
@@ -53,6 +67,9 @@ pub fn parameters(ui: &Ui, key: &WindowKey, open: &mut bool, editor: &mut TreeEd
             }
             if section(ui, "Foliage", true) {
                 foliage(ui, column, &mut editor.params);
+            }
+            if section(ui, "Bark", true) {
+                bark(ui, column, &mut editor.params);
             }
         });
 }
@@ -219,6 +236,29 @@ fn foliage(ui: &Ui, column: f32, params: &mut ConiferParams) {
     );
 }
 
+fn bark(ui: &Ui, column: f32, params: &mut ConiferParams) {
+    label(ui, column, "Colour");
+    slider(
+        ui,
+        "##tree_bark_tone",
+        0.0,
+        1.0,
+        "%.2f",
+        &mut params.bark_tone,
+    );
+    tooltip(ui, "The colour of the bark, from grey to reddish brown.");
+    label(ui, column, "Furrows");
+    slider(
+        ui,
+        "##tree_bark_furrows",
+        0.0,
+        1.0,
+        "%.2f",
+        &mut params.bark_furrows,
+    );
+    tooltip(ui, "How deep the furrows of the bark are.");
+}
+
 /// The window of the preview's settings and of the facts of the mesh.
 pub fn view_settings(ui: &Ui, key: &WindowKey, open: &mut bool, editor: &mut TreeEditor) {
     if !*open {
@@ -247,6 +287,17 @@ fn view(ui: &Ui, column: f32, editor: &mut TreeEditor) {
     });
     if let Some(picked) = button_grid(ui, &buttons, ui.content_region_avail()[0], BUTTON_HEIGHT) {
         editor.view.mode = VIEW_MODES[picked].0;
+    }
+    ui.spacing();
+    ui.text_disabled("Level of detail");
+    let buttons = LEVELS.map(|(shown, name, help)| ToolButton {
+        name,
+        help,
+        active: editor.shown == shown,
+        icon: None,
+    });
+    if let Some(picked) = button_grid(ui, &buttons, ui.content_region_avail()[0], BUTTON_HEIGHT) {
+        editor.shown = LEVELS[picked].0;
     }
     ui.spacing();
     label(ui, column, "Sun azimuth");

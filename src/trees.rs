@@ -1,10 +1,14 @@
-//! Procedural trees: the parameters that describe a conifer, the mesh that they
-//! grow into, the picture of a spray of needles, and the camera and light of the
-//! preview. Nothing here touches Direct3D, so the same code feeds the preview
-//! (drawn by `renderer/tree_preview.rs`), and later the thumbnails and the files
-//! that the editor exports.
+//! Procedural trees: the parameters that describe a conifer, the meshes that
+//! they grow into at each level of detail, the pictures of their materials, the
+//! files that keep and export them, and the camera and light of the preview.
+//! Nothing here touches Direct3D, so the same code feeds the preview (drawn by
+//! `renderer/tree_preview.rs`) and the exported files.
 
+pub mod billboard;
+pub mod file;
 pub mod model;
 pub mod params;
 pub mod texture;
+pub mod usd;
 pub mod view;
+mod zip;

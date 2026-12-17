@@ -7,7 +7,7 @@ Written for whoever changes the engine next. The rules of work (language, tests,
 | [ARCHITECTURE.md](ARCHITECTURE.md) | Modules, startup, the two frame loops, how an edit reaches the screen, threads, GPU synchronisation |
 | [RENDERING.md](RENDERING.md) | Passes of a frame, targets, root signatures and registers, shaders, values shared between Rust and HLSL |
 | [TERRAIN.md](TERRAIN.md) | The map, level of detail, surroundings, water, forest, grass, generator, `.rgterrain` |
-| [TREES.md](TREES.md) | The tree editor: the generator, the preview, the Trees workspace |
+| [TREES.md](TREES.md) | The tree editor: the generator, levels of detail, `.usdz` export, saved trees, the preview, the Trees workspace |
 | [EDITOR.md](EDITOR.md) | Controls, panels, tools, undo, Play mode, settings file, command line |
 | [FEATURES.md](FEATURES.md) | Every feature, where its code is and what its settings are |
 | [EXTENDING.md](EXTENDING.md) | Recipes to add a setting, an effect, a pass, a shader, a tool, and how to check it |

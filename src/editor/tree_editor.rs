@@ -1,15 +1,33 @@
-//! The state of the tree editor: the parameters of the conifer, the mesh that
-//! grew from them, and how the preview looks at it. The renderer draws the
-//! preview from this.
+//! The state of the tree editor: the parameters of the conifer, the mesh and the
+//! materials that grew from them, how the preview looks at it, the library and
+//! the choices of the export. The renderer draws the preview from this.
 
+use super::tree_library::TreeLibrary;
 use crate::{
     renderer::TreePreview,
     trees::{
-        model::{generate, TreeMesh},
+        billboard::billboard,
+        model::{generate, Detail, TreeMesh},
         params::ConiferParams,
+        texture::{Materials, Texture},
+        usd::{self, ExportSettings},
         view::{OrbitCamera, ViewSettings},
     },
 };
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
+
+/// The level of detail that the preview shows.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Shown {
+    #[default]
+    Lod0,
+    Lod1,
+    Lod2,
+    Billboard,
+}
 
 pub struct TreeEditor {
     /// What the panel edits. The mesh follows it.
@@ -18,8 +36,23 @@ pub struct TreeEditor {
     pub camera: OrbitCamera,
     /// Whether the tree turns on its own.
     pub turntable: bool,
-    grown: ConiferParams,
+    pub shown: Shown,
+    pub library: TreeLibrary,
+    /// What an export writes, which the settings keep.
+    pub export: ExportSettings,
+    /// Set by the Export buttons: the file is chosen and written after the frame.
+    pub export_asked: bool,
+    /// The last file that was exported.
+    pub exported: Option<PathBuf>,
+    /// What the last export wrote.
+    pub export_report: Option<String>,
+    /// What the mesh was grown from.
+    grown: (ConiferParams, Shown),
     mesh: TreeMesh,
+    materials: Materials,
+    materials_key: [f32; 3],
+    /// The picture on the cards while the billboard is shown.
+    billboard: Option<Texture>,
     /// Changes with the mesh, so that the renderer knows to take it again.
     serial: u64,
     /// The size of the preview in pixels, once it has been shown.
@@ -34,13 +67,23 @@ impl TreeEditor {
             view: ViewSettings::default(),
             camera: OrbitCamera::framing(params.height_m),
             turntable: false,
-            grown: params,
-            mesh: generate(&params),
+            shown: Shown::default(),
+            library: TreeLibrary::open(),
+            export: ExportSettings::default(),
+            export_asked: false,
+            exported: None,
+            export_report: None,
+            grown: (params, Shown::default()),
+            mesh: generate(&params, Detail::Full),
+            materials: Materials::new(&params),
+            materials_key: Materials::key(&params),
+            billboard: None,
             serial: 0,
             size: None,
         }
     }
 
+    /// The mesh that the preview shows.
     pub fn mesh(&self) -> &TreeMesh {
         &self.mesh
     }
@@ -58,13 +101,33 @@ impl TreeEditor {
         if self.turntable {
             self.camera.yaw += seconds.min(0.1) * 0.5;
         }
-        if self.params != self.grown {
+        if (self.params, self.shown) != self.grown {
             self.params = self.params.clamped();
-            self.grown = self.params;
-            self.mesh = generate(&self.params);
+            self.grown = (self.params, self.shown);
+            self.grow();
             self.serial += 1;
         }
         self.size = Some(size);
+    }
+
+    fn grow(&mut self) {
+        let key = Materials::key(&self.params);
+        if key != self.materials_key {
+            self.materials = Materials::new(&self.params);
+            self.materials_key = key;
+        }
+        let detail = match self.shown {
+            Shown::Lod1 => Detail::Reduced,
+            Shown::Lod2 => Detail::Low,
+            Shown::Lod0 | Shown::Billboard => Detail::Full,
+        };
+        let mesh = generate(&self.params, detail);
+        (self.mesh, self.billboard) = if self.shown == Shown::Billboard {
+            let card = billboard(&mesh, &self.materials);
+            (card.mesh, Some(card.color))
+        } else {
+            (mesh, None)
+        };
     }
 
     /// What the renderer draws in the preview.
@@ -73,9 +136,37 @@ impl TreeEditor {
             size,
             mesh: &self.mesh,
             serial: self.serial,
-            tone: self.params.tone,
+            cards: self
+                .billboard
+                .as_ref()
+                .unwrap_or(&self.materials.needles.color),
+            bark: &self.materials.bark,
             camera: self.camera,
             view: self.view,
         })
+    }
+
+    /// Writes the tree, as the export settings have it, to a `.usdz` file.
+    pub fn export_to(&mut self, path: &Path) -> Result<(), String> {
+        let package = usd::package(&self.params, self.export).map_err(|error| error.to_string())?;
+        // Beside the file first, so that a failure does not lose the old one.
+        let partial = path.with_extension("partial");
+        fs::write(&partial, &package.bytes)
+            .and_then(|()| fs::rename(&partial, path))
+            .map_err(|error| error.to_string())?;
+        let levels: Vec<String> = package
+            .levels
+            .iter()
+            .map(|(name, triangles)| format!("{name} {triangles}"))
+            .collect();
+        let name = path.file_name().unwrap_or(path.as_os_str());
+        self.export_report = Some(format!(
+            "Saved {} ({} KB). Triangles of the first tree: {}.",
+            name.to_string_lossy(),
+            package.bytes.len().div_ceil(1024),
+            levels.join(", ")
+        ));
+        self.exported = Some(path.to_path_buf());
+        Ok(())
     }
 }

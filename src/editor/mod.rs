@@ -6,6 +6,7 @@ mod measure;
 mod persist;
 mod tools;
 mod tree_editor;
+mod tree_library;
 mod ui;
 
 pub use app::run;

@@ -85,7 +85,7 @@ Main graphics root signature (`pipeline.rs`, `signature`):
 
 Static samplers: `s0` shadow comparison, `s1` anisotropic wrap, `s2` linear wrap (clouds), `s3` anisotropic clamp (landforms, bloom).
 
-Other root signatures: terrain LOD (`LodPipeline` in `terrain.rs`), forest compute (`Pipelines::new`, `forest_root`), grass compute (`grass/compute.rs`), ImGui (`renderer/imgui.rs`), tree preview (`renderer/tree_preview.rs`: constants `b0` and `b1`, the spray of needles `t0`).
+Other root signatures: terrain LOD (`LodPipeline` in `terrain.rs`), forest compute (`Pipelines::new`, `forest_root`), grass compute (`grass/compute.rs`), ImGui (`renderer/imgui.rs`), tree preview (`renderer/tree_preview.rs`: constants `b0` and `b1`, table `t0`–`t2` with the cards, the bark colour and the bark normal; static samplers `s0` linear clamp, `s1` anisotropic wrap).
 
 Surface pipelines come in three variants (`SurfacePipelines`: geometry, depth, wireframe). Grass uses mesh shaders when supported, else instancing (`--grass-path`).
 

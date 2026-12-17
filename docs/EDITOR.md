@@ -31,7 +31,7 @@
 
 Menu bar (File, Edit, View), toolbar with the Play button and the **Terrain | Trees** workspace switch (`ui/toolbar.rs`), dock space: **Terrain** panel on the left (groups Tools, Generate, Infos), **Settings** on the right (Atmosphere, Rendering, HDR, Camera, Clouds, Grass, Water, God rays), **Viewport** in the middle with three rendering-mode buttons, status bar. View shows or hides panels, "Reset layout", "Reset all settings". `Shell` holds the window state, `EditorState` the map and tools.
 
-The **Trees** workspace has its own panels and dock layout (Tree, Preview, Preview settings); see [TREES](TREES.md). The settings file keeps the workspace; `RG_WORKSPACE=trees` opens it, which is how a `--capture` shows it.
+The **Trees** workspace has its own panels and dock layout (Tree, Preview, Preview settings, Library) and an **Export USD** button in the toolbar; see [TREES](TREES.md). The settings file keeps the workspace; `RG_WORKSPACE=trees` opens it, which is how a `--capture` shows it.
 
 Interface rules: label on the left, control on the right, one column per group (`value_column`, `label`, `slider`, `logarithmic`, `count`, `toggle`, `tooltip`, `section` in `ui/panels.rs`); ids unique (`##name`); every non-obvious control has a tooltip; an effect that is off greys its settings. Style in `ui/theme.rs`, icons in `ui/icons.rs` and [the atlas](../assets/editor/icons_atlas.md) (decoded by `renderer/icon_atlas.rs`, 640×256).
 
@@ -66,6 +66,6 @@ The play button hides the interface and fills the window; Escape returns, leavin
 
 ## Saved settings (`persist.rs`)
 
-`%APPDATA%\Rustgine\settings.ini`: ImGui's dock layout, then a `[Rustgine][Settings]` section of `key=value` lines: Settings panel, shown panels, render mode, brush, window placement. Read at start; written at exit and 2 s after a change (atomically). Bad values keep the default or are clamped; a file that is not text is kept as `settings.ini.bak`.
+`%APPDATA%\Rustgine\settings.ini`: ImGui's dock layout, then a `[Rustgine][Settings]` section of `key=value` lines: Settings panel, shown panels, render mode, brush, the choices of the tree export (`tree_export_*`), window placement. Read at start; written at exit and 2 s after a change (atomically). Bad values keep the default or are clamped; a file that is not text is kept as `settings.ini.bak`.
 
 `visit` is the only list of settings: it reads, writes, provides the defaults and "Reset all settings". `RG_SETTINGS=none` or `=path` overrides. `--capture`, `RG_MEASURE` and `--runtime` neither read nor write. Cloud cover of layer 1 keeps the old key `atmosphere_cloud_cover`.

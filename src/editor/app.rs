@@ -2,7 +2,7 @@
 
 use super::{
     persist::Persist,
-    ui::{self, file_menu, theme, view_panel, Shell, Workspace},
+    ui::{self, file_menu, theme, tree_library, view_panel, Shell, Workspace},
     EditorState, MapChange,
 };
 use crate::{
@@ -165,6 +165,7 @@ pub unsafe fn run(
             )?;
             // Outside the frame, because a file dialog runs its own message loop.
             file_menu::perform(hwnd, &mut state);
+            tree_library::perform(hwnd, &mut state);
             if playing != was_playing {
                 was_playing = playing;
                 if let Some(persist) = persist.as_mut() {

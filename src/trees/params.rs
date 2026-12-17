@@ -51,6 +51,16 @@ pub struct ConiferParams {
     pub density: f32,
     /// The colour of the needles, from dark blue-green (0) to light yellow-green (1).
     pub tone: f32,
+    /// The colour of the bark, from grey (0) to reddish brown (1).
+    pub bark_tone: f32,
+    /// How deep the furrows of the bark are, 0 to 1.
+    pub bark_furrows: f32,
+}
+
+/// One parameter, with the range that the generator handles.
+pub enum Field<'a> {
+    Number(&'a mut f32, f32, f32),
+    Count(&'a mut u32, u32, u32),
 }
 
 pub const PRESETS: [(&str, ConiferParams); 4] = [
@@ -80,6 +90,8 @@ impl ConiferParams {
         spray_width: 1.1,
         density: 0.85,
         tone: 0.45,
+        bark_tone: 0.75,
+        bark_furrows: 0.7,
     };
     pub const SPRUCE: Self = Self {
         seed: 7,
@@ -100,6 +112,8 @@ impl ConiferParams {
         spray_width: 1.0,
         density: 0.9,
         tone: 0.3,
+        bark_tone: 0.4,
+        bark_furrows: 0.45,
     };
     pub const FIR: Self = Self {
         seed: 11,
@@ -120,6 +134,8 @@ impl ConiferParams {
         spray_width: 0.9,
         density: 0.85,
         tone: 0.22,
+        bark_tone: 0.15,
+        bark_furrows: 0.25,
     };
     pub const LARCH: Self = Self {
         seed: 3,
@@ -140,31 +156,54 @@ impl ConiferParams {
         spray_width: 1.2,
         density: 0.6,
         tone: 0.72,
+        bark_tone: 0.65,
+        bark_furrows: 0.6,
     };
+
+    /// Every parameter, by the name that a `.rgtree` file gives it, with its
+    /// range. It is the only list of them.
+    pub fn visit(&mut self, v: &mut dyn FnMut(&'static str, Field)) {
+        use Field::{Count, Number};
+        v("seed", Count(&mut self.seed, 0, u32::MAX));
+        v(
+            "height_m",
+            Number(&mut self.height_m, MIN_HEIGHT_M, MAX_HEIGHT_M),
+        );
+        v("base_radius_m", Number(&mut self.base_radius_m, 0.03, 2.0));
+        v("taper", Number(&mut self.taper, 0.0, 0.95));
+        v("flare", Number(&mut self.flare, 0.0, 1.0));
+        v("lean", Number(&mut self.lean, 0.0, 0.4));
+        v("crown_start", Number(&mut self.crown_start, 0.0, 0.8));
+        v("whorls", Count(&mut self.whorls, 3, MAX_WHORLS));
+        v(
+            "branches_per_whorl",
+            Count(&mut self.branches_per_whorl, 2, MAX_BRANCHES),
+        );
+        v(
+            "branch_angle_deg",
+            Number(&mut self.branch_angle_deg, 20.0, 100.0),
+        );
+        v("branch_length", Number(&mut self.branch_length, 0.05, 0.6));
+        v("crown_shape", Number(&mut self.crown_shape, 0.3, 3.0));
+        v("droop", Number(&mut self.droop, 0.0, 1.0));
+        v("gnarl", Number(&mut self.gnarl, 0.0, 1.0));
+        v("sprays", Count(&mut self.sprays, 1, MAX_SPRAYS));
+        v("spray_width", Number(&mut self.spray_width, 0.3, 2.5));
+        v("density", Number(&mut self.density, 0.1, 1.0));
+        v("tone", Number(&mut self.tone, 0.0, 1.0));
+        v("bark_tone", Number(&mut self.bark_tone, 0.0, 1.0));
+        v("bark_furrows", Number(&mut self.bark_furrows, 0.0, 1.0));
+    }
 
     /// Brings every value back into the range that the generator handles.
     pub fn clamped(mut self) -> Self {
-        self.height_m = self.height_m.clamp(MIN_HEIGHT_M, MAX_HEIGHT_M);
-        self.base_radius_m = self.base_radius_m.clamp(0.03, 2.0);
-        self.taper = self.taper.clamp(0.0, 0.95);
-        self.flare = self.flare.clamp(0.0, 1.0);
-        self.lean = self.lean.clamp(0.0, 0.4);
-        self.crown_start = self.crown_start.clamp(0.0, 0.8);
-        self.whorls = self.whorls.clamp(3, MAX_WHORLS);
-        self.branches_per_whorl = self.branches_per_whorl.clamp(2, MAX_BRANCHES);
-        self.branch_angle_deg = self.branch_angle_deg.clamp(20.0, 100.0);
-        self.branch_length = self.branch_length.clamp(0.05, 0.6);
-        self.crown_shape = self.crown_shape.clamp(0.3, 3.0);
-        self.droop = self.droop.clamp(0.0, 1.0);
-        self.gnarl = self.gnarl.clamp(0.0, 1.0);
-        self.sprays = self.sprays.clamp(1, MAX_SPRAYS);
-        self.spray_width = self.spray_width.clamp(0.3, 2.5);
-        self.density = self.density.clamp(0.1, 1.0);
-        self.tone = self.tone.clamp(0.0, 1.0);
+        self.visit(&mut |_, field| match field {
+            Field::Number(value, min, max) => *value = value.clamp(min, max),
+            Field::Count(value, min, max) => *value = (*value).clamp(min, max),
+        });
         self
     }
 }
-
 impl Default for ConiferParams {
     fn default() -> Self {
         Self::PINE
