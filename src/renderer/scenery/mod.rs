@@ -10,19 +10,27 @@ use self::forest::{
 use self::meshes::{
     inland_mesh, lake_mesh, on_edge, outer_ranges, water_changed, water_spills, GpuMesh,
 };
+use super::sampled_texture::upload_mips;
 use crate::{
-    gpu::{buffer, buffer_with_flags, transition, upload, upload_to_gpu_with_flags},
-    pipeline::{SceneryPipelines, SurfacePass, INDEXED_INSTANCE_STRIDE},
+    gpu::{buffer, buffer_with_flags, texture, transition, upload, upload_to_gpu_with_flags},
+    pipeline::{SceneryPipelines, SurfacePass, INDEXED_INSTANCE_STRIDE, TREE_NEEDLES_ROOT},
     scene::{Frame, SHADOW_CASCADES},
     terrain::{
         map::TerrainMap, surroundings::Surroundings, trees::Area, water::Water, Changes,
         Projection, Terrain,
     },
-    trees::{map_mesh::map_trees, params::ConiferParams},
+    trees::{
+        map_mesh::map_trees,
+        params::ConiferParams,
+        texture::{needle_albedo, NEEDLE_MIPS},
+    },
 };
 use rayon::prelude::*;
 use std::collections::BTreeSet;
-use windows::{core::Result, Win32::Graphics::Direct3D12::*};
+use windows::{
+    core::Result,
+    Win32::Graphics::{Direct3D12::*, Dxgi::Common::DXGI_FORMAT_R8G8B8A8_UNORM_SRGB},
+};
 
 #[derive(PartialEq)]
 struct ForestView {
@@ -347,6 +355,34 @@ impl Scenery {
     }
 }
 
+/// Records the upload of the picture of a spray of needles of a tone, with its
+/// levels, and writes its view into `view`.
+unsafe fn upload_needles(
+    device: &ID3D12Device,
+    list: &ID3D12GraphicsCommandList,
+    staging: &mut Vec<ID3D12Resource>,
+    view: D3D12_CPU_DESCRIPTOR_HANDLE,
+    tone: f32,
+) -> Result<ID3D12Resource> {
+    let picture = needle_albedo(tone);
+    let [width, height] = picture.size;
+    let mut desc = texture(
+        width,
+        height,
+        DXGI_FORMAT_R8G8B8A8_UNORM_SRGB,
+        D3D12_RESOURCE_FLAG_NONE,
+    );
+    desc.MipLevels = NEEDLE_MIPS as u16;
+    upload_mips(
+        device,
+        list,
+        view,
+        staging,
+        &desc,
+        &[&picture.cutout_mips(NEEDLE_MIPS)],
+    )
+}
+
 pub(super) struct Landscape {
     pipes: SceneryPipelines,
     /// The tree of the forest, and the species that these meshes grew from.
@@ -354,6 +390,11 @@ pub(super) struct Landscape {
     billboard: GpuMesh,
     far_pine: GpuMesh,
     species: ConiferParams,
+    /// The picture of a spray of needles that the cards of the trees wear, its
+    /// descriptor to write and the table that binds it.
+    needles: ID3D12Resource,
+    needles_view: D3D12_CPU_DESCRIPTOR_HANDLE,
+    needles_table: D3D12_GPU_DESCRIPTOR_HANDLE,
     scenery: Scenery,
     last_view: Option<ForestView>,
     /// Whether any water may be on screen in the frame that is recorded.
@@ -371,15 +412,19 @@ impl Landscape {
         terrain: &Terrain,
         around: &Surroundings,
         pipes: SceneryPipelines,
+        (needles_view, needles_table): (D3D12_CPU_DESCRIPTOR_HANDLE, D3D12_GPU_DESCRIPTOR_HANDLE),
     ) -> Result<Self> {
         let species = ConiferParams::default();
         let trees = map_trees(&species);
         Ok(Self {
             scenery: Scenery::new(device, list, staging, terrain, around, None)?,
-            pine: GpuMesh::upload(trees.tree.into(), device, list, staging)?,
-            billboard: GpuMesh::upload(trees.billboard.into(), device, list, staging)?,
-            far_pine: GpuMesh::upload(trees.far.into(), device, list, staging)?,
+            pine: GpuMesh::upload_tree(trees.tree, device, list, staging)?,
+            billboard: GpuMesh::upload_tree(trees.billboard, device, list, staging)?,
+            far_pine: GpuMesh::upload_tree(trees.far, device, list, staging)?,
             species,
+            needles: upload_needles(device, list, staging, needles_view, species.tone)?,
+            needles_view,
+            needles_table,
             pipes,
             last_view: None,
             water_visible: false,
@@ -405,10 +450,11 @@ impl Landscape {
             (&mut self.billboard, trees.billboard),
             (&mut self.far_pine, trees.far),
         ] {
-            let old =
-                std::mem::replace(mesh, GpuMesh::upload(fresh.into(), device, list, staging)?);
+            let old = std::mem::replace(mesh, GpuMesh::upload_tree(fresh, device, list, staging)?);
             staging.extend([old.vertices, old.indices]);
         }
+        let needles = upload_needles(device, list, staging, self.needles_view, species.tone)?;
+        staging.push(std::mem::replace(&mut self.needles, needles));
         self.species = *species;
         // The commands that cull the forest hold the index counts of the meshes.
         self.last_view = None;
@@ -601,6 +647,7 @@ impl Landscape {
             self.water(list, pass);
         }
         list.SetPipelineState(self.pipes.pine.get(pass));
+        list.SetGraphicsRootDescriptorTable(TREE_NEEDLES_ROOT, self.needles_table);
         self.draw_trees(list, CAMERA_VIEW, Projection::Camera);
     }
 
@@ -621,6 +668,7 @@ impl Landscape {
         list.SetPipelineState(&self.pipes.range_shadow);
         self.scenery.ranges.draw(list);
         list.SetPipelineState(&self.pipes.pine_shadow);
+        list.SetGraphicsRootDescriptorTable(TREE_NEEDLES_ROOT, self.needles_table);
         self.draw_trees(list, FIRST_SHADOW_VIEW + cascade, Projection::Shadow);
     }
 }

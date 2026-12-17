@@ -164,11 +164,11 @@ impl Renderer {
         if self.scene.scenery.species() == species {
             return Ok(());
         }
-        self.submit(|device, list, staging, scene| {
+        // The picture of the needles is replaced under its descriptor, so the GPU
+        // has to be idle.
+        self.record_now(|device, list, staging, scene| {
             scene.scenery.set_species(device, list, staging, species)
-        })?;
-        self.far_shadows.redraw();
-        Ok(())
+        })
     }
 
     /// Brings the scenery up to date once the edits have paused. Returns whether

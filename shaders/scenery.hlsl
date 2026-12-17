@@ -5,12 +5,21 @@
 #include "geology.hlsli"
 
 struct Vertex { float3 p : POSITION; float3 n : NORMAL; };
+// The vertex of a tree of the forest. A needle card has the coordinates that cut it out of the
+// picture of a spray; every other vertex has a negative `uv`.
+struct TreeVertex { float3 p : POSITION; float3 n : NORMAL; float2 uv : TEXCOORD; float occlusion : OCCLUSION; };
 struct Surface {
     float4 position : SV_Position;
     float3 world : WORLD;
     float3 normal : NORMAL;
     float3 base : COLOR;
+    // The place on a card of needles, negative elsewhere.
+    float2 uv : TEXCOORD;
 };
+
+// The albedo and the coverage of a spray of needles.
+Texture2D<float4> needleCards : register(t20);
+static const float NEEDLE_COVERAGE = 0.5;
 
 cbuffer SceneryDraw : register(b1) { uint drawFlags; } // Low bits: camera, shadow. Higher bits: level of detail, 0 for the mesh.
 StructuredBuffer<float4> trees : register(t2);
@@ -21,6 +30,7 @@ Surface projectSurface(float3 world, float3 normal, float3 base) {
     o.world = world;
     o.normal = normal;
     o.base = base;
+    o.uv = float2(-1, -1);
     uint pass = drawFlags & 3;
     o.position = pass == 1 ? mul(lightProjection[shadowSlice], float4(world, 1)) : projectView(world);
     return o;
@@ -57,7 +67,7 @@ GBuffer land_ps(Surface input) {
     return materialSample(s.color, s.normal, 0, s.roughness, MATERIAL_MATTE_GROUND);
 }
 
-Surface pine_vs(Vertex v, uint instance : SV_InstanceID) {
+Surface pine_vs(TreeVertex v, uint instance : SV_InstanceID) {
     float4 tree = trees[firstTree + instance];
     float seed = frac(tree.w * 13.198);
     bool bark = dot(v.n, v.n) > 2;
@@ -91,13 +101,30 @@ Surface pine_vs(Vertex v, uint instance : SV_InstanceID) {
         color = lerp(color, CANOPY_COLOR, cover);
         n = normalize(lerp(n, float3(0,1,0), 0.85 * cover));
     }
-    return projectSurface(world, n, color);
+    bool needles = v.uv.x >= 0;
+    // The picture of a spray gives the colour of a card, which the shade inside the crown dims.
+    if (needles) color = float3(1, 1, 1) * lerp(0.45, 1.15, v.occlusion) * lerp(0.9, 1.1, seed);
+    Surface o = projectSurface(world, n, color);
+    o.uv = v.uv;
+    return o;
 }
 
+// The sample is taken outside the branches, which need the derivatives of the coordinates; only
+// a needle card is cut out of it.
 GBuffer pine_ps(Surface input) {
-    return materialSample(input.base, normalize(input.normal), 0, 0.94, MATERIAL_MATTE_GROUND);
+    float4 texel = needleCards.Sample(terrainSampler, input.uv);
+    float3 base = input.base;
+    if (input.uv.x >= 0) {
+        clip(texel.a - NEEDLE_COVERAGE);
+        base *= texel.rgb;
+    }
+    return materialSample(base, normalize(input.normal), 0, 0.94, MATERIAL_MATTE_GROUND);
 }
 
+void pine_shadow_ps(Surface input) {
+    float4 texel = needleCards.Sample(terrainSampler, input.uv);
+    if (input.uv.x >= 0) clip(texel.a - NEEDLE_COVERAGE);
+}
 
 // The normal stores the depth of the bed, then 0 for the water plane, 1 for a
 // lake above it or 2 to 3 for a river and its foam. The surface is drawn over

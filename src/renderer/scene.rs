@@ -80,12 +80,21 @@ impl RenderScene {
         frame_count: usize,
         options: SceneOptions,
         landform_srv: D3D12_CPU_DESCRIPTOR_HANDLE,
+        needles: (D3D12_CPU_DESCRIPTOR_HANDLE, D3D12_GPU_DESCRIPTOR_HANDLE),
         staging: &mut Vec<ID3D12Resource>,
     ) -> Result<Self> {
         let terrain = Terrain::new(device, list, staging)?;
         let around = Surroundings::new(terrain.map());
         // The map that the renderer starts with is dry.
-        let scenery = Landscape::new(device, list, staging, &terrain, &around, pipelines.scenery)?;
+        let scenery = Landscape::new(
+            device,
+            list,
+            staging,
+            &terrain,
+            &around,
+            pipelines.scenery,
+            needles,
+        )?;
         let landforms =
             upload_landforms(device, list, staging, &terrain, &around, None, landform_srv)?;
         let (trees, stands) = scenery.forest_size();

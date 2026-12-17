@@ -11,7 +11,7 @@ use crate::{
         water::{Water, DRY, LAKE},
         Changes,
     },
-    trees::map_mesh::MapMesh,
+    trees::map_mesh::{MapMesh, MapVertex},
 };
 use glam::{UVec2, Vec2, Vec3};
 use rayon::prelude::*;
@@ -67,6 +67,7 @@ pub(super) struct GpuMesh {
     pub(super) vertices: ID3D12Resource,
     pub(super) indices: ID3D12Resource,
     vertex_bytes: u32,
+    stride: u32,
     pub(super) count: u32,
     /// Boxes that hold all the triangles, one per cell of a grid over the mesh.
     pub(super) bounds: Vec<(Vec3, Vec3)>,
@@ -96,8 +97,38 @@ impl GpuMesh {
                 staging,
             )?,
             vertex_bytes: size_of_val(mesh.vertices.as_slice()) as u32,
+            stride: size_of::<Vertex>() as u32,
             count: mesh.indices.len() as u32,
             bounds,
+        })
+    }
+
+    /// A tree of the forest, whose vertices carry a picture's coordinates.
+    pub(super) unsafe fn upload_tree(
+        mesh: MapMesh,
+        device: &ID3D12Device,
+        list: &ID3D12GraphicsCommandList,
+        staging: &mut Vec<ID3D12Resource>,
+    ) -> Result<Self> {
+        Ok(Self {
+            vertices: upload_to_gpu(
+                device,
+                list,
+                &mesh.vertices,
+                D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER,
+                staging,
+            )?,
+            indices: upload_to_gpu(
+                device,
+                list,
+                &mesh.indices,
+                D3D12_RESOURCE_STATE_INDEX_BUFFER,
+                staging,
+            )?,
+            vertex_bytes: size_of_val(mesh.vertices.as_slice()) as u32,
+            stride: size_of::<MapVertex>() as u32,
+            count: mesh.indices.len() as u32,
+            bounds: Vec::new(),
         })
     }
 
@@ -107,7 +138,7 @@ impl GpuMesh {
             Some(&[D3D12_VERTEX_BUFFER_VIEW {
                 BufferLocation: self.vertices.GetGPUVirtualAddress(),
                 SizeInBytes: self.vertex_bytes,
-                StrideInBytes: size_of::<Vertex>() as u32,
+                StrideInBytes: self.stride,
             }]),
         );
         list.IASetIndexBuffer(Some(&D3D12_INDEX_BUFFER_VIEW {
@@ -489,23 +520,6 @@ fn stitch_rings(
                 mesh.indices.extend([below(i), above(j + 1), above(j)]);
                 j += 1;
             }
-        }
-    }
-}
-
-impl From<MapMesh> for Mesh {
-    /// A mesh of the forest, whose vertices are the ones that its shaders read.
-    fn from(mesh: MapMesh) -> Self {
-        Self {
-            vertices: mesh
-                .vertices
-                .into_iter()
-                .map(|vertex| Vertex {
-                    position: vertex.position,
-                    normal: vertex.normal,
-                })
-                .collect(),
-            indices: mesh.indices,
         }
     }
 }

@@ -74,6 +74,7 @@ fn main() {
         ("anchor_trees", "cs_6_0"),
         ("cull_forest", "cs_6_0"),
         ("pine_ps", "ps_6_0"),
+        ("pine_shadow_ps", "ps_6_0"),
         ("lake_vs", "vs_6_0"),
         ("lake_ps", "ps_6_0"),
         ("imgui_vs", "vs_6_0"),

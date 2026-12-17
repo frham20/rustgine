@@ -33,6 +33,8 @@ pub const DETAIL_SLOPES_ROOT: u32 = 14;
 pub const WATER_SURFACE_ROOT: u32 = 15;
 /// The sky's clouds, for the water that is seen through them.
 pub const WATER_CLOUDS_ROOT: u32 = 16;
+/// The picture of a spray of needles, which the cards of the forest are cut from.
+pub const TREE_NEEDLES_ROOT: u32 = 17;
 /// The root constant of the passes that have no cascade to name: the size of a
 /// bloom level, or the number of levels that the output adds.
 pub const PASS_CONSTANT_ROOT: u32 = 1;
@@ -122,6 +124,7 @@ unsafe fn signature(device: &ID3D12Device) -> Result<ID3D12RootSignature> {
         (17, 1),
         (18, 1),
         (19, 1),
+        (20, 1),
     ]
     .map(|(register, count)| D3D12_DESCRIPTOR_RANGE {
         RangeType: D3D12_DESCRIPTOR_RANGE_TYPE_SRV,
@@ -194,6 +197,8 @@ unsafe fn signature(device: &ID3D12Device) -> Result<ID3D12RootSignature> {
     params.push(table(7));
     params.push(table(8));
     debug_assert_eq!(params.len() as u32, WATER_CLOUDS_ROOT + 1);
+    params.push(table(9));
+    debug_assert_eq!(params.len() as u32, TREE_NEEDLES_ROOT + 1);
     let shadow_sampler = D3D12_STATIC_SAMPLER_DESC {
         Filter: D3D12_FILTER_COMPARISON_MIN_MAG_LINEAR_MIP_POINT,
         AddressU: D3D12_TEXTURE_ADDRESS_MODE_BORDER,
@@ -451,6 +456,21 @@ impl Pipelines {
                 ..Default::default()
             }
         });
+        // The trees of the forest also carry the coordinates of a picture and how
+        // much light reaches them.
+        let tree_layout = [
+            (s!("POSITION"), 0, DXGI_FORMAT_R32G32B32_FLOAT),
+            (s!("NORMAL"), 12, DXGI_FORMAT_R32G32B32_FLOAT),
+            (s!("TEXCOORD"), 24, DXGI_FORMAT_R32G32_FLOAT),
+            (s!("OCCLUSION"), 32, DXGI_FORMAT_R32_FLOAT),
+        ]
+        .map(|(semantic, offset, format)| D3D12_INPUT_ELEMENT_DESC {
+            SemanticName: semantic,
+            Format: format,
+            AlignedByteOffset: offset,
+            InputSlotClass: D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA,
+            ..Default::default()
+        });
         let blend = D3D12_RENDER_TARGET_BLEND_DESC {
             SrcBlend: D3D12_BLEND_ONE,
             DestBlend: D3D12_BLEND_ZERO,
@@ -517,19 +537,25 @@ impl Pipelines {
             desc.RTVFormats[0] = format;
             desc
         };
-        let graphics = |mut desc: D3D12_GRAPHICS_PIPELINE_STATE_DESC, vs, ps, vertex_buffer| {
+        let with_layout = |mut desc: D3D12_GRAPHICS_PIPELINE_STATE_DESC,
+                           vs,
+                           ps,
+                           elements: &[D3D12_INPUT_ELEMENT_DESC]| {
             desc.pRootSignature = ManuallyDrop::new(Some(root.clone()));
             desc.VS = vs;
             desc.PS = ps;
-            if vertex_buffer {
+            if !elements.is_empty() {
                 desc.InputLayout = D3D12_INPUT_LAYOUT_DESC {
-                    pInputElementDescs: layout.as_ptr(),
-                    NumElements: layout.len() as u32,
+                    pInputElementDescs: elements.as_ptr(),
+                    NumElements: elements.len() as u32,
                 };
             }
             let result = device.CreateGraphicsPipelineState(&desc);
             ManuallyDrop::drop(&mut desc.pRootSignature);
             result
+        };
+        let graphics = |desc, vs, ps, vertex_buffer: bool| {
+            with_layout(desc, vs, ps, if vertex_buffer { &layout[..] } else { &[] })
         };
         let sdr = graphics(
             states(false, false, SDR_FORMAT, RasterFaces::TwoSided),
@@ -637,17 +663,18 @@ impl Pipelines {
                 )?,
                 // The trunk shares its draw with thin foliage. Both the crown and
                 // the folded billboard silhouettes need two-sided rasterization.
-                pine: surface(
-                    shader!("pine_vs"),
-                    shader!("pine_ps"),
-                    RasterFaces::TwoSided,
+                pine: SurfacePipelines::new(
+                    states(true, false, SCENE_FORMAT, RasterFaces::TwoSided),
                     SurfaceTarget::GBuffer,
+                    shader!("pine_ps"),
+                    |desc, pixel| with_layout(desc, shader!("pine_vs"), pixel, &tree_layout),
                 )?,
-                pine_shadow: graphics(
+                // The cards of needles cut their shadows out of the picture.
+                pine_shadow: with_layout(
                     states(true, true, DXGI_FORMAT_UNKNOWN, RasterFaces::TwoSided),
                     shader!("pine_vs"),
-                    Default::default(),
-                    true,
+                    shader!("pine_shadow_ps"),
+                    &tree_layout,
                 )?,
                 range_shadow: graphics(
                     states(true, true, DXGI_FORMAT_UNKNOWN, RasterFaces::Front),

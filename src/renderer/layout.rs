@@ -47,6 +47,8 @@ pub(super) const BLOOM_SRV: usize = WATER_SRV + 1;
 pub(super) const GOD_RAYS_SRV: usize = BLOOM_SRV + BLOOM_LEVELS;
 /// The pictures that the tree preview wraps on its tree, `TEXTURE_COUNT` of them.
 pub(super) const TREE_SRV: usize = GOD_RAYS_SRV + 1;
-pub(super) const IMGUI_SRV: usize = TREE_SRV + TEXTURE_COUNT;
+/// The picture of a spray of needles that the trees of the forest wear.
+pub(super) const FOREST_NEEDLES_SRV: usize = TREE_SRV + TEXTURE_COUNT;
+pub(super) const IMGUI_SRV: usize = FOREST_NEEDLES_SRV + 1;
 
 pub(super) const SAMPLE_STATE: D3D12_RESOURCE_STATES = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
