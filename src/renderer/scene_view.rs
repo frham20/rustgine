@@ -77,7 +77,7 @@ impl Renderer {
         slot.allocator.Reset()?;
         self.list.Reset(&slot.allocator, None)?;
         if let Some(preview) = &preview {
-            self.record_tree_preview(i, preview)?;
+            self.record_preview(i, preview)?;
         }
         let timer = if measure {
             Some(crate::capture::SceneTimer::new(&self.device)?)

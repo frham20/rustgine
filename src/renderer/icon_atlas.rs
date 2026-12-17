@@ -56,10 +56,10 @@ fn decode() -> Result<Vec<u8>> {
 /// The picture followed by its smaller levels, each texel the mean of four, in
 /// which a texel counts as much as it is opaque. Plain means would pull the
 /// colour of the clear texels around the shapes into their edges.
-pub(super) fn with_mips(mut data: Vec<u8>, size: [u32; 2], mips: usize) -> Vec<u8> {
-    let [mut width, mut height] = size.map(|side| side as usize);
+fn with_mips(mut data: Vec<u8>) -> Vec<u8> {
+    let [mut width, mut height] = SIZE.map(|side| side as usize);
     let mut start = 0;
-    for _ in 1..mips {
+    for _ in 1..MIPS {
         let next = data.len();
         for y in 0..height / 2 {
             for x in 0..width / 2 {
@@ -98,6 +98,6 @@ pub(super) unsafe fn load(
         D3D12_RESOURCE_FLAG_NONE,
     );
     desc.MipLevels = MIPS as u16;
-    let data = with_mips(decode()?, SIZE, MIPS);
+    let data = with_mips(decode()?);
     upload_mips(device, list, srv, staging, &desc, &[&data])
 }

@@ -42,8 +42,7 @@ fn contents(ui: &Ui, editor: &mut TreeEditor, scale: f32) {
         return;
     }
     let (position, size) = (min / scale, pixels / scale);
-    editor.update(ui.io().delta_time());
-    editor.show_preview([pixels.x as u32, pixels.y as u32]);
+    editor.refresh([pixels.x as u32, pixels.y as u32], ui.io().delta_time());
     ui.with_window_draw_list(|list| {
         list.add_image(
             preview_texture(),
