@@ -40,9 +40,6 @@ pub fn draw(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
                 play::start(state, shell);
             }
             workspace_switch(ui, shell);
-            if shell.workspace == Workspace::Trees {
-                export_button(ui, state);
-            }
             // A line under the bar, like the one under the tab strips.
             ui.with_window_draw_list(|list| {
                 let y = position[1] + HEIGHT - 1.0;
@@ -82,19 +79,6 @@ fn workspace_switch(ui: &Ui, shell: &mut Shell) {
         if ui.is_item_hovered() {
             ui.tooltip_text(help);
         }
-    }
-}
-
-/// Exports the tree, as the Library window has it set.
-fn export_button(ui: &Ui, state: &mut EditorState) {
-    ui.same_line();
-    ui.dummy([12.0, 0.0]);
-    ui.same_line();
-    if ui.button_with_size("Export USD", [0.0, BUTTON_SIDE]) {
-        state.tree_editor.export_asked = true;
-    }
-    if ui.is_item_hovered() {
-        ui.tooltip_text("Save the tree as a .usdz file.");
     }
 }
 

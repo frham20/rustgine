@@ -1,50 +1,18 @@
-//! The panels of the tree editor: the parameters of the tree, and the settings
-//! of its preview with the facts of the mesh.
+//! The panel of the tree editor: the parameters of the tree.
 
 use super::panels::{
-    button_grid, count, label, section, slider, toggle, tooltip, value_column, ToolButton,
+    button_grid, count, label, section, slider, tooltip, value_column, ToolButton,
 };
 use crate::{
-    editor::tree_editor::{Shown, TreeEditor},
-    trees::{
-        params::{
-            ConiferParams, MAX_BRANCHES, MAX_HEIGHT_M, MAX_SPRAYS, MAX_WHORLS, MIN_HEIGHT_M,
-            PRESETS,
-        },
-        view::ViewMode,
+    editor::tree_editor::TreeEditor,
+    trees::params::{
+        ConiferParams, MAX_BRANCHES, MAX_HEIGHT_M, MAX_SPRAYS, MAX_WHORLS, MIN_HEIGHT_M, PRESETS,
     },
 };
 use dear_imgui_rs::{Ui, WindowFlags, WindowKey};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const BUTTON_HEIGHT: f32 = 26.0;
-const LEVELS: [(Shown, &str, &str); 4] = [
-    (Shown::Lod0, "LOD 0", "The full tree."),
-    (Shown::Lod1, "LOD 1", "A lighter mesh of the same tree."),
-    (
-        Shown::Lod2,
-        "LOD 2",
-        "A much lighter mesh of the same tree.",
-    ),
-    (
-        Shown::Billboard,
-        "Billboard",
-        "Two crossed cards with pictures of the tree.",
-    ),
-];
-const VIEW_MODES: [(ViewMode, &str, &str); 3] = [
-    (ViewMode::Lit, "Lit", "The tree as it is lit."),
-    (
-        ViewMode::Wireframe,
-        "Wireframe",
-        "The lit tree, dimmed, under the edges of its triangles.",
-    ),
-    (
-        ViewMode::Skeleton,
-        "Skeleton",
-        "The trunk and the branches as lines.",
-    ),
-];
 
 /// The window of the parameters. `on_map` is the tree that the forest of the map
 /// grows; the result says whether the panel replaced it.
@@ -287,103 +255,4 @@ fn bark(ui: &Ui, column: f32, params: &mut ConiferParams) {
         &mut params.bark_furrows,
     );
     tooltip(ui, "How deep the furrows of the bark are.");
-}
-
-/// The window of the preview's settings and of the facts of the mesh.
-pub fn view_settings(ui: &Ui, key: &WindowKey, open: &mut bool, editor: &mut TreeEditor) {
-    if !*open {
-        return;
-    }
-    ui.window(key)
-        .opened(open)
-        .flags(WindowFlags::NO_COLLAPSE)
-        .build(|| {
-            let column = value_column(ui, &["Sun elevation", "Needle cards"]);
-            if section(ui, "View", true) {
-                view(ui, column, editor);
-            }
-            if section(ui, "Infos", true) {
-                infos(ui, column, editor);
-            }
-        });
-}
-
-fn view(ui: &Ui, column: f32, editor: &mut TreeEditor) {
-    let buttons = VIEW_MODES.map(|(mode, name, help)| ToolButton {
-        name,
-        help,
-        active: editor.view.mode == mode,
-        icon: None,
-    });
-    if let Some(picked) = button_grid(ui, &buttons, ui.content_region_avail()[0], BUTTON_HEIGHT) {
-        editor.view.mode = VIEW_MODES[picked].0;
-    }
-    ui.spacing();
-    ui.text_disabled("Level of detail");
-    let buttons = LEVELS.map(|(shown, name, help)| ToolButton {
-        name,
-        help,
-        active: editor.shown == shown,
-        icon: None,
-    });
-    if let Some(picked) = button_grid(ui, &buttons, ui.content_region_avail()[0], BUTTON_HEIGHT) {
-        editor.shown = LEVELS[picked].0;
-    }
-    ui.spacing();
-    label(ui, column, "Sun azimuth");
-    slider(
-        ui,
-        "##tree_sun_azimuth",
-        0.0,
-        360.0,
-        "%.0f deg",
-        &mut editor.view.sun_azimuth_deg,
-    );
-    label(ui, column, "Sun elevation");
-    slider(
-        ui,
-        "##tree_sun_elevation",
-        5.0,
-        85.0,
-        "%.0f deg",
-        &mut editor.view.sun_elevation_deg,
-    );
-    toggle(
-        ui,
-        column,
-        "Ground",
-        "##tree_ground",
-        &mut editor.view.ground,
-    );
-    tooltip(ui, "The ground and the shadow under the tree.");
-    toggle(
-        ui,
-        column,
-        "Turntable",
-        "##tree_turntable",
-        &mut editor.turntable,
-    );
-    tooltip(ui, "The tree turns on its own.");
-    label(ui, column, "");
-    if ui.button_with_size("Frame the tree", [-1.0, 0.0]) {
-        editor.frame();
-    }
-    tooltip(
-        ui,
-        "Back to a view of the whole tree. F does the same over the preview.",
-    );
-}
-
-fn infos(ui: &Ui, column: f32, editor: &TreeEditor) {
-    let mesh = editor.mesh();
-    let info = |name: &str, value: String| {
-        ui.text_disabled(name);
-        ui.same_line_with_pos(column);
-        ui.text(value);
-    };
-    info("Height", format!("{:.1} m", mesh.max.y));
-    info("Crown width", format!("{:.1} m", mesh.crown_diameter()));
-    info("Triangles", mesh.triangle_count().to_string());
-    info("Needle cards", mesh.card_count().to_string());
-    info("Vertices", mesh.vertices.len().to_string());
 }

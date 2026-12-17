@@ -14,11 +14,12 @@ pub enum ViewMode {
     Skeleton,
 }
 
+const SUN_AZIMUTH_DEG: f32 = 140.0;
+const SUN_ELEVATION_DEG: f32 = 42.0;
+
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct ViewSettings {
     pub mode: ViewMode,
-    pub sun_azimuth_deg: f32,
-    pub sun_elevation_deg: f32,
     /// Whether the ground is drawn under the tree.
     pub ground: bool,
 }
@@ -27,20 +28,15 @@ impl Default for ViewSettings {
     fn default() -> Self {
         Self {
             mode: ViewMode::Lit,
-            sun_azimuth_deg: 140.0,
-            sun_elevation_deg: 42.0,
             ground: true,
         }
     }
 }
 
 impl ViewSettings {
-    /// The direction toward the Sun.
+    /// The direction toward the Sun, which the preview does not let move.
     pub fn sun(&self) -> Vec3 {
-        let (azimuth, elevation) = (
-            self.sun_azimuth_deg.to_radians(),
-            self.sun_elevation_deg.to_radians(),
-        );
+        let (azimuth, elevation) = (SUN_AZIMUTH_DEG.to_radians(), SUN_ELEVATION_DEG.to_radians());
         Vec3::new(
             elevation.cos() * azimuth.cos(),
             elevation.sin(),

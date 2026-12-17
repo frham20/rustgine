@@ -1,9 +1,15 @@
 //! The preview of the tree: the picture that the renderer draws, turned with the
-//! mouse.
+//! mouse, and the toolbar under it.
 
-use crate::{editor::tree_editor::TreeEditor, renderer::preview_texture};
+use super::panels::tooltip;
+use crate::{
+    editor::tree_editor::{Shown, TreeEditor},
+    renderer::preview_texture,
+    trees::view::ViewMode,
+};
 use dear_imgui_rs::{
-    InvisibleButtonMouseButtons, InvisibleButtonOptions, Key, StyleVar, Ui, WindowFlags, WindowKey,
+    InvisibleButtonMouseButtons, InvisibleButtonOptions, Key, StyleColor, StyleVar, Ui,
+    WindowFlags, WindowKey,
 };
 use glam::Vec2;
 
@@ -13,6 +19,28 @@ const DRAG_TURN: f32 = 0.008;
 const WHEEL_ZOOM: f32 = 0.9;
 const LABEL_MARGIN: f32 = 8.0;
 const LABEL_PADDING: f32 = 6.0;
+// The space round the buttons of the toolbar, and the width of its drop-down.
+const BAR_PADDING: f32 = 6.0;
+const LEVEL_WIDTH: f32 = 110.0;
+const VIEW_MODES: [(ViewMode, &str, &str); 3] = [
+    (ViewMode::Lit, "Lit", "The tree as it is lit."),
+    (
+        ViewMode::Wireframe,
+        "Wireframe",
+        "The lit tree, dimmed, under the edges of its triangles.",
+    ),
+    (
+        ViewMode::Skeleton,
+        "Skeleton",
+        "The trunk and the branches as lines.",
+    ),
+];
+const LEVELS: [(Shown, &str); 4] = [
+    (Shown::Lod0, "LOD 0"),
+    (Shown::Lod1, "LOD 1"),
+    (Shown::Lod2, "LOD 2"),
+    (Shown::Billboard, "Billboard"),
+];
 
 /// Draws the window of the preview. `scale` is the physical pixels of an
 /// interface unit.
@@ -35,7 +63,8 @@ pub fn draw(ui: &Ui, key: &WindowKey, open: &mut bool, editor: &mut TreeEditor, 
 fn contents(ui: &Ui, editor: &mut TreeEditor, scale: f32) {
     // The image covers whole pixels, so that it is shown one to one.
     let corner = Vec2::from(ui.cursor_screen_pos());
-    let available = Vec2::from(ui.content_region_avail());
+    let bar = ui.frame_height() + 2.0 * BAR_PADDING;
+    let available = Vec2::from(ui.content_region_avail()) - Vec2::new(0.0, bar);
     let min = (corner * scale).ceil();
     let pixels = ((corner + available) * scale).floor() - min;
     if pixels.x < 1.0 || pixels.y < 1.0 {
@@ -71,6 +100,69 @@ fn contents(ui: &Ui, editor: &mut TreeEditor, scale: f32) {
         }
     }
     facts(ui, editor, position, size);
+    toolbar(ui, editor, position + Vec2::new(0.0, size.y), size.x, bar);
+}
+
+/// The bar under the picture: how the tree is drawn, which level of detail, the
+/// ground, the turntable and the framing.
+fn toolbar(ui: &Ui, editor: &mut TreeEditor, corner: Vec2, width: f32, height: f32) {
+    ui.with_window_draw_list(|list| {
+        list.add_rect(
+            corner.to_array(),
+            (corner + Vec2::new(width, height)).to_array(),
+            ui.style_color(StyleColor::MenuBarBg),
+        )
+        .filled(true)
+        .build();
+    });
+    ui.set_cursor_screen_pos((corner + Vec2::splat(BAR_PADDING)).to_array());
+    for (index, (mode, name, help)) in VIEW_MODES.into_iter().enumerate() {
+        if index > 0 {
+            ui.same_line();
+        }
+        if toggle_button(ui, name, editor.view.mode == mode) {
+            editor.view.mode = mode;
+        }
+        tooltip(ui, help);
+    }
+    ui.same_line();
+    ui.set_next_item_width(LEVEL_WIDTH);
+    let names = LEVELS.map(|(_, name)| name);
+    let mut level = LEVELS
+        .iter()
+        .position(|(shown, _)| *shown == editor.shown)
+        .unwrap_or(0);
+    if ui.combo_simple_string("##tree_level", &mut level, &names) {
+        editor.shown = LEVELS[level].0;
+    }
+    tooltip(ui, "The level of detail of the tree.");
+    ui.same_line();
+    if toggle_button(ui, "Ground", editor.view.ground) {
+        editor.view.ground = !editor.view.ground;
+    }
+    tooltip(ui, "The ground and the shadow under the tree.");
+    ui.same_line();
+    if toggle_button(ui, "Turntable", editor.turntable) {
+        editor.turntable = !editor.turntable;
+    }
+    tooltip(ui, "The tree turns on its own.");
+    ui.same_line();
+    if ui.button("Frame the tree") {
+        editor.frame();
+    }
+    tooltip(
+        ui,
+        "Back to a view of the whole tree. F does the same over the preview.",
+    );
+}
+
+/// A button that shows the accent colour while `on`; says whether it was pressed.
+fn toggle_button(ui: &Ui, name: &str, on: bool) -> bool {
+    let accent = ui.style_color(StyleColor::ButtonActive);
+    let highlight = |slot| on.then(|| ui.push_style_color(slot, accent));
+    let _button = highlight(StyleColor::Button);
+    let _hovered = highlight(StyleColor::ButtonHovered);
+    ui.button(name)
 }
 
 /// Two labels over the picture: what the tree is made of, and the controls.

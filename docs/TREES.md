@@ -38,11 +38,11 @@ Every level makes the same random draws, so it is the same tree, with the same s
 | LOD 2 | Fewer still, one spray in three, each a single tilted card | 1 300 to 4 100 |
 | Billboard | Two crossed cards | 4 |
 
-The billboard picture is 1024 × 1024, one side of the tree in each half, drawn on the CPU from the LOD 0 mesh with the shade of `occlusion` baked in (the one the needle cards of the forest wear) and no light. The **Level of detail** buttons of the preview settings show any of the four.
+The billboard picture is 1024 × 1024, one side of the tree in each half, drawn on the CPU from the LOD 0 mesh with the shade of `occlusion` baked in (the one the needle cards of the forest wear) and no light. The **Level of detail** drop-down of the preview toolbar shows any of the four.
 
 ## Export (`.usdz`)
 
-The **Export USD** button of the toolbar, or **Export .usdz...** in the Library window. The package is a zip without compression, each file starting on a multiple of 64 bytes: `tree.usda` first, then `textures/*.png`.
+**Export .usdz...** in the Library window. The package is a zip without compression, each file starting on a multiple of 64 bytes: `tree.usda` first, then `textures/*.png`.
 
 * **Scene:** `Tree`, an `Xform` with the variant set `lod` (`lod0`, `lod1`, `lod2`, `billboard`, `lod0` selected); the meshes `Bark` and `Foliage`, or `Card`, with normals, `primvars:st` and `primvars:occlusion`. The foliage is double-sided.
 * **Materials:** `UsdPreviewSurface`. Bark has colour, normal and roughness maps; needles have colour and normal maps, cut out by the alpha (`opacityThreshold` 0.5); each billboard has its picture.
@@ -60,10 +60,10 @@ Drawn by the GPU: `renderer/tree_preview.rs` and `shaders/tree_preview.hlsl`. `e
 
 * **Targets:** colour and depth of the size of the panel at 4 samples a pixel, resolved into an RGBA8 picture that the interface draws from user slot `PREVIEW_SLOT`. That slot is drawn like the icons (in the colours of the style), so HDR needs no special case. They are remade, after an `idle`, when the panel changes size. The picture is drawn again every frame.
 * **Mesh and textures:** vertices, indices, the segments of the skeleton and the three pictures (cards, bark colour, bark normal; the bark ones with smaller levels) go to buffers and textures of their own when `serial` changes, after an `idle`.
-* **Lit:** the cards are alpha-tested against their picture; the bark takes its colour and its relief from the two bark textures. The tree is shaded once a sample (`sample` inputs), which smooths the edges that the test cuts. Light is one Sun (direction from the azimuth and elevation of the view settings) and a sky ambient, scaled by `occlusion`; foliage is lit with a wrap so that light passes through needles. The colours are tone mapped in the shader, and gamma 2 stands for sRGB.
+* **Lit:** the cards are alpha-tested against their picture; the bark takes its colour and its relief from the two bark textures. The tree is shaded once a sample (`sample` inputs), which smooths the edges that the test cuts. Light is one Sun (a fixed direction, 140° of azimuth and 42° of elevation, that the preview does not let move) and a sky ambient, scaled by `occlusion`; foliage is lit with a wrap so that light passes through needles. The colours are tone mapped in the shader, and gamma 2 stands for sRGB.
 * **Background:** one triangle over the picture. The ground is not geometry: each pixel above the horizon line meets the plane `y = 0`, with a soft shadow of the crown and haze with distance.
 * **Modes:** Lit, Wireframe (dimmed lit image, then the triangles again in wireframe with a small depth bias), Skeleton (each segment a quad of constant width on screen).
-* **Controls:** over the picture, drag any button to turn the camera, wheel to zoom, F to frame the tree.
+* **Controls:** over the picture, drag any button to turn the camera, wheel to zoom, F to frame the tree. The toolbar under the picture holds the three modes (Lit, Wireframe, Skeleton), the Level of detail drop-down, the Ground and Turntable toggles and the Frame the tree button. The two labels over the picture give the controls and the facts of the mesh (triangles, cards, height, width).
 
 ## Workspaces and panels (`editor/ui/`)
 
@@ -72,11 +72,10 @@ Drawn by the GPU: `renderer/tree_preview.rs` and `shaders/tree_preview.hlsl`. `e
 | Window | File | Holds |
 |---|---|---|
 | Tree (left) | `tree_panel.rs` | Species (presets, seed), Trunk, Branches, Foliage, Bark |
-| Preview (centre) | `tree_preview.rs` | The picture, the two labels over it |
-| Preview settings (right) | `tree_panel.rs` | View mode, Level of detail, Sun, Ground, Turntable, Frame the tree, Infos (height, width, triangles, cards, vertices) |
-| Library (right, a tab) | `tree_library.rs` | Saved trees, Export USDZ |
+| Preview (centre) | `tree_preview.rs` | The picture, the two labels over it, the toolbar under it |
+| Library (right) | `tree_library.rs` | Saved trees, Export USDZ |
 
-The status bar shows the tree (height, width, triangles, seed) instead of the map. The View menu shows the panels of the workspace that is on. Their visibility is saved (`panel_tree`, `panel_tree_preview`, `panel_tree_settings`, `panel_tree_library`).
+The status bar shows the tree (height, width, triangles, seed) instead of the map. The View menu shows the panels of the workspace that is on. Their visibility is saved (`panel_tree`, `panel_tree_preview`, `panel_tree_library`).
 
 ## Limits
 

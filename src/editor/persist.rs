@@ -165,7 +165,6 @@ fn visit(v: &mut dyn Visitor, shell: &mut Shell, state: &mut EditorState, render
     v.flag("panel_status_bar", &mut panels.status);
     v.flag("panel_tree", &mut panels.tree);
     v.flag("panel_tree_preview", &mut panels.tree_preview);
-    v.flag("panel_tree_settings", &mut panels.tree_view);
     v.flag("panel_tree_library", &mut panels.tree_library);
     let export = &mut state.tree_editor.export;
     v.flag("tree_export_z_up", &mut export.z_up);
