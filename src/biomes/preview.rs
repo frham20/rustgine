@@ -17,6 +17,10 @@ const SIDE_M: f32 = 1_000.0;
 const STEP_M: f32 = 8.0;
 /// The radius of the forest.
 pub const FOREST_RADIUS_M: f32 = 220.0;
+/// Where the camera of the preview starts, and the radius around it where no tree
+/// grows, so that it does not start inside the crown of one.
+pub const START: Vec2 = Vec2::new(0.0, FOREST_RADIUS_M - 90.0);
+const CLEARING_M: f32 = 16.0;
 /// The distance between two trees of a forest of density 1.
 const SPACING_M: f32 = 8.0;
 /// The densities of the forest that the patch tells apart.
@@ -60,7 +64,9 @@ pub fn forest(biome: &Biome) -> TreeLayer {
             let at = Vec2::new(x as f32 + rand(3), z as f32 + rand(5)) * spacing
                 - Vec2::splat(FOREST_RADIUS_M);
             // A soft edge, not a ring.
-            if at.length() > FOREST_RADIUS_M * (0.8 + 0.2 * rand(7)) {
+            if at.length() > FOREST_RADIUS_M * (0.8 + 0.2 * rand(7))
+                || at.distance(START) < CLEARING_M
+            {
                 continue;
             }
             let Some(species) = biome.pick(rand(13)) else {
@@ -107,6 +113,11 @@ mod tests {
             .placed
             .iter()
             .all(|tree| tree.position.length() < FOREST_RADIUS_M));
+        // Nothing grows where the camera starts.
+        assert!(layer
+            .placed
+            .iter()
+            .all(|tree| tree.position.distance(START) >= CLEARING_M));
     }
 
     #[test]

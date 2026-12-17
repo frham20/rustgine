@@ -40,9 +40,9 @@ impl BiomeEditor {
     fn start_camera() -> Camera {
         Camera {
             eye: Vec3::new(
-                0.0,
+                preview::START.x,
                 preview::middle_m() + 8.0,
-                preview::FOREST_RADIUS_M - 90.0,
+                preview::START.y,
             ),
             yaw: 0.0,
             pitch: 0.06,
