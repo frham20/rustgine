@@ -173,10 +173,12 @@ fn far_tree(picture: &Texture, half_width: f32) -> MapMesh {
     let area = share * 2.0 * half_width;
     let half = (area / (1.0 - FAR_BASE)).clamp(0.05, 0.4);
     let mut mesh = MapMesh::default();
-    let normal = |side: f32| Vec3::new(side * 0.75, 0.48, 0.7).normalize();
-    let left = mesh.bare(Vec3::new(-half, FAR_BASE, 0.0), normal(-1.0), color);
-    let right = mesh.bare(Vec3::new(half, FAR_BASE, 0.0), normal(1.0), color);
-    let top = mesh.bare(Vec3::new(0.0, 1.0, 0.0), normal(0.0), color);
+    // Lit from above, as the canopy is: the triangle turns to the camera, so any slant
+    // would be lit or dark by where the sun is against it, and the far trees would go dark
+    // all at once when the sun is behind them.
+    let left = mesh.bare(Vec3::new(-half, FAR_BASE, 0.0), Vec3::Y, color);
+    let right = mesh.bare(Vec3::new(half, FAR_BASE, 0.0), Vec3::Y, color);
+    let top = mesh.bare(Vec3::new(0.0, 1.0, 0.0), Vec3::Y, color);
     mesh.indices.extend([left, right, top]);
     mesh
 }
