@@ -9,6 +9,7 @@ Written for whoever changes the engine next. The rules of work (language, tests,
 | [TERRAIN.md](TERRAIN.md) | The map, level of detail, surroundings, water, forest, grass, generator, `.rgterrain` |
 | [BIOMES.md](BIOMES.md) | The biome of a map: its trees and the look of its grass, `.rgbiome` |
 | [TREES.md](TREES.md) | The tree editor: the generator, levels of detail, `.usdz` export, saved trees, the preview, the Trees workspace |
+| [ENTITIES.md](ENTITIES.md) | Entities of a scene: identity, names, hierarchy, transform, camera and light components |
 | [EDITOR.md](EDITOR.md) | Controls, panels, tools, undo, Play mode, settings file, command line |
 | [FEATURES.md](FEATURES.md) | Every feature, where its code is and what its settings are |
 | [EXTENDING.md](EXTENDING.md) | Recipes to add a setting, an effect, a pass, a shader, a tool, and how to check it |
