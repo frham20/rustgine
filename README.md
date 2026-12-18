@@ -51,6 +51,8 @@ starts a fly-through of the default map.
 - [Known issues](docs/KNOWN_ISSUES.md)
 
 ## Screenshots
+<img width="2550" height="1426" alt="Rustgine  _  Terrain editor 12_18_2026 4_24_22 PM" src="https://github.com/user-attachments/assets/bd9869fb-5284-41ed-abb2-0d684439c7f4" />
+<img width="2550" height="1426" alt="Rustgine  _  Terrain editor 12_18_2026 4_23_10 PM" src="https://github.com/user-attachments/assets/a648f3ed-b261-420d-8c14-be7972d957bd" />
 <img width="2637" height="1567" alt="Rustgine  _  Terrain editor 12_16_2026 5_33_00 PM" src="https://github.com/user-attachments/assets/da2e1236-7edc-4df8-b27c-cbbbb6b8b2d8" />
 <img width="2637" height="1567" alt="Rustgine  _  Terrain editor 12_16_2026 5_36_30 PM" src="https://github.com/user-attachments/assets/d5d0c190-f1c6-42bc-8ba9-6f1ba55e98ff" />
 <img width="2968" height="1609" alt="Rustgine  _  Terrain editor 12_16_2026 4_09_29 PM" src="https://github.com/user-attachments/assets/acc2c635-2842-43a2-ba0b-a6cd10ac86b1" />
