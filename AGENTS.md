@@ -71,7 +71,7 @@ The map of the source is in [Source layout](docs/ARCHITECTURE.md#source-layout).
 
 ## Adding things
 
-- **A setting:** the field with its default and range; the control in `src/editor/ui/settings_panel.rs`; one line in `visit` in `src/editor/persist.rs`; the frame constants if a shader reads it; `docs/FEATURES.md`. Recipes: [Adding things](docs/EXTENDING.md).
+- **A setting:** the field with its default and range; the control in `src/editor/ui/settings_panel.rs` (or, for what belongs to the scene and is saved in the map, `ui/atmosphere_group.rs` and `Atmosphere::visit`, whose word count `atmosphere::binary::FIELDS` a test keeps); one line in `visit` in `src/editor/persist.rs`; the frame constants if a shader reads it; `docs/FEATURES.md`. Recipes: [Adding things](docs/EXTENDING.md).
 - **An effect:** the same, plus an **Enabled** box that skips its passes entirely, and a name in `RG_OFF`.
 - **An editing tool:** its entry in the `TOOLS` table (`ui/panels.rs` or `tools/tree_tool.rs`), an icon in `assets/editor/icons_atlas.png` and its description, and a tooltip.
 

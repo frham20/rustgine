@@ -5,7 +5,7 @@
 1. Field with its `Default` and range constants in its struct (`scene.rs`, `clouds.rs`, `grass.rs`…).
 2. If a shader reads it: fill it in `Frame` (`set_look`, `set_water`, `set_clouds`…) and declare it in `lighting.hlsli` at the same offset. Prefer a free component (`water_optics.w`, `look_clouds.x`, `z`, `w`) to a new row.
 3. Control in `editor/ui/settings_panel.rs` with the helpers of `ui/panels.rs`, a unique `##id` and a tooltip.
-4. **One line in `visit`** (`editor/persist.rs`); it gives loading, saving, default and reset.
+4. **One line in `visit`** (`editor/persist.rs`); it gives loading, saving, default and reset. A setting of the sky (look, clouds, god rays) belongs to the map instead: a line in `Atmosphere::visit` (`atmosphere.rs`), the control in `ui/atmosphere_group.rs`, and one more word in `atmosphere::binary::FIELDS` (the file section has a fixed length: add a flag or bump the version for old files that are not to read it).
 5. If a comparison build needs it from the command line: read it in `Measure::prepare`.
 6. Update [FEATURES.md](FEATURES.md).
 
