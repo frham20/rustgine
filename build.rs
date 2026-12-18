@@ -86,6 +86,8 @@ fn main() {
         ("tree_wire_ps", "ps_6_0"),
         ("tree_line_vs", "vs_6_0"),
         ("tree_line_ps", "ps_6_0"),
+        ("guide_vs", "vs_6_0"),
+        ("guide_ps", "ps_6_0"),
     ];
     // Every entry point is its own run of the compiler, and they do not depend
     // on each other: compile them all at once.
@@ -107,6 +109,8 @@ fn main() {
             "shaders/god_rays.hlsl"
         } else if entry.starts_with("bloom_") {
             "shaders/bloom.hlsl"
+        } else if entry.starts_with("guide_") {
+            "shaders/guides.hlsl"
         } else if entry.starts_with("imgui_") {
             "shaders/imgui.hlsl"
         } else if entry.starts_with("tree_") {

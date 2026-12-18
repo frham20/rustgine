@@ -285,6 +285,7 @@ pub fn scene_view<'a>(
         animation: shell.animation,
         mode: shell.render_mode,
         lights,
+        guides: &shell.guides,
     })
 }
 

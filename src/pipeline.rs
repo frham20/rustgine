@@ -338,6 +338,10 @@ pub struct Pipelines {
     pub bloom_down: ID3D12PipelineState,
     /// Adds a blurred level of the bloom onto the larger one above it.
     pub bloom_up: ID3D12PipelineState,
+    /// The lines of the editor's guides, drawn over the picture of the view in the
+    /// format of an SDR display or of an HDR one.
+    pub guides_sdr: ID3D12PipelineState,
+    pub guides_hdr: ID3D12PipelineState,
 }
 
 pub struct ScenePipelines {
@@ -741,9 +745,28 @@ impl Pipelines {
             shader!("water_ps"),
             false,
         )?;
+        // Lines of the editor's guides: alpha blended, and tested against the depth of
+        // the scene, which they write.
+        let guides = |format| {
+            let mut desc = states(true, false, format, RasterFaces::TwoSided);
+            let target = &mut desc.BlendState.RenderTarget[0];
+            target.BlendEnable = true.into();
+            target.SrcBlend = D3D12_BLEND_SRC_ALPHA;
+            target.DestBlend = D3D12_BLEND_INV_SRC_ALPHA;
+            with_layout(
+                desc,
+                shader!("guide_vs"),
+                shader!("guide_ps"),
+                &crate::renderer::guide_layout(),
+            )
+        };
+        let guides_sdr = guides(SDR_FORMAT)?;
+        let guides_hdr = guides(SCENE_FORMAT)?;
         Ok((
             Self {
                 root,
+                guides_sdr,
+                guides_hdr,
                 sdr,
                 hdr,
                 lighting,

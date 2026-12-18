@@ -6,7 +6,7 @@ use super::{
     imgui::user_texture_id,
     layout::{SAMPLE_STATE, VIEW_RTV},
     tree_preview::TreePreview,
-    RenderMode, Renderer,
+    Guide, RenderMode, Renderer,
 };
 use crate::{
     camera::Camera,
@@ -36,6 +36,8 @@ pub struct SceneView<'a> {
     pub mode: RenderMode,
     /// Every light of the scene's entities; the frame takes those that matter.
     pub lights: &'a [SceneLight],
+    /// Lines that the editor draws into the picture, hidden by what is in front.
+    pub guides: &'a [Guide],
 }
 
 /// The tone mapped image of the scene, in the encoding of the swap chain.
@@ -107,6 +109,7 @@ impl Renderer {
                 D3D12_RESOURCE_STATE_RENDER_TARGET,
             );
             self.record_output(self.rtv.cpu(VIEW_RTV));
+            self.record_guides(i, self.targets.as_ref().unwrap(), view.size, view.guides)?;
             if let Some(timer) = &timer {
                 timer.finish(&self.list);
             }

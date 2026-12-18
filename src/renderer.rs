@@ -1,5 +1,6 @@
 mod cloud_noise;
 mod far_shadows;
+mod guides;
 mod icon_atlas;
 mod imgui;
 mod layout;
@@ -13,6 +14,7 @@ mod targets;
 mod terrain_textures;
 mod tree_preview;
 
+pub use self::guides::{layout as guide_layout, Guide};
 pub use self::icon_atlas::{icon_texture, SIZE as ICON_ATLAS_SIZE};
 pub use self::scene_view::{view_texture, SceneView};
 pub use self::tree_preview::{preview_texture, TreePreview};
@@ -102,6 +104,8 @@ struct FrameSlot {
     fence_value: u64,
     overlay_mesh: Option<ID3D12Resource>,
     overlay_staging: Vec<ID3D12Resource>,
+    /// The lines of the editor's guides, as the view draws them.
+    guides: ID3D12Resource,
 }
 
 pub struct Renderer {
@@ -241,6 +245,7 @@ impl Renderer {
                 fence_value: 0,
                 overlay_mesh: None,
                 overlay_staging: Vec::new(),
+                guides: guides::vertex_buffer(&device)?,
             });
         }
         let list: ID3D12GraphicsCommandList = device.CreateCommandList(

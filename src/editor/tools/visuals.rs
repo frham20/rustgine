@@ -1,6 +1,7 @@
 //! What the selected entity's components look like in the view: how far a light
-//! reaches, where a spot points and what a camera sees. Lines drawn by the
-//! interface over the image, so they are seen in the editor only.
+//! reaches, where a spot points and what a camera sees. They are lines of the
+//! world that the renderer draws into the picture of the view, hidden by whatever
+//! is in front of them, so they are seen in the editor only.
 
 use super::transform_gizmo::unit_at;
 use crate::ecs::{
@@ -8,7 +9,7 @@ use crate::ecs::{
     id::EntityId,
 };
 use crate::editor::{EditorState, ViewState};
-use dear_imgui_rs::{DrawListMut, Ui};
+use crate::renderer::Guide;
 use glam::{Quat, Vec3};
 use std::f32::consts::TAU;
 
@@ -16,59 +17,47 @@ const SEGMENTS: usize = 64;
 /// How far a camera's frustum is drawn, in the gizmo's units.
 const FRUSTUM_DEPTH: f32 = 1.2;
 const CAMERA_COLOR: [f32; 3] = [0.65, 0.85, 1.0];
-const DARK: [f32; 4] = [0.0, 0.0, 0.0, 0.55];
+/// How wide a line is in pixels, not counting its halo.
+const WIDTH: f32 = 1.5;
 
-/// Draws the range of the light and the frustum of the camera of the selected
-/// entity, if it has them.
-pub fn draw(ui: &Ui, state: &EditorState, selected: Option<EntityId>) {
+/// The lines of the range of the light and of the frustum of the camera of the
+/// selected entity, if it has them.
+pub fn guides(state: &EditorState, selected: Option<EntityId>) -> Vec<Guide> {
     let (Some(view), Some(id)) = (state.view, selected) else {
-        return;
+        return Vec::new();
     };
     let world = &state.entities;
     let (Some(matrix), Some(rotation)) = (world.world_matrix(id), world.world_rotation(id)) else {
-        return;
+        return Vec::new();
     };
     let origin = matrix.w_axis.truncate();
-    let (light, camera) = (world.get::<Light>(id), world.get::<Camera>(id));
-    if light.is_none() && camera.is_none() {
-        return;
+    let mut pen = Pen { lines: Vec::new() };
+    if let Some(light) = world.get::<Light>(id) {
+        pen.light(&light, origin, rotation);
     }
-    let list = ui.get_foreground_draw_list();
-    let [left, top] = view.position;
-    let [width, height] = view.size;
-    list.with_clip_rect([left, top], [left + width, top + height], || {
-        let pen = Pen {
-            view: &view,
-            list: &list,
-        };
-        if let Some(light) = light {
-            pen.light(&light, origin, rotation);
-        }
-        if let (Some(camera), Some(unit)) = (camera, unit_at(&view, origin)) {
-            pen.camera(&camera, origin, rotation, unit * FRUSTUM_DEPTH);
-        }
-    });
+    if let (Some(camera), Some(unit)) = (world.get::<Camera>(id), unit_at(&view, origin)) {
+        pen.camera(&view, &camera, origin, rotation, unit * FRUSTUM_DEPTH);
+    }
+    pen.lines
 }
 
-struct Pen<'a, 'ui> {
-    view: &'a ViewState,
-    list: &'a DrawListMut<'ui>,
+struct Pen {
+    lines: Vec<Guide>,
 }
 
-impl Pen<'_, '_> {
-    /// A segment between two points of the world, unless one is behind the camera.
-    fn line(&self, a: Vec3, b: Vec3, color: [f32; 3]) {
-        if let (Some((a, _)), Some((b, _))) = (self.view.project(a), self.view.project(b)) {
-            self.list.add_line(a, b, DARK).thickness(3.5).build();
-            self.list
-                .add_line(a, b, [color[0], color[1], color[2], 0.95])
-                .thickness(1.5)
-                .build();
-        }
+impl Pen {
+    /// A segment between two points of the world.
+    fn line(&mut self, from: Vec3, to: Vec3, color: [f32; 3]) {
+        self.lines.push(Guide {
+            from,
+            to,
+            color: [color[0], color[1], color[2], 0.95],
+            width: WIDTH,
+        });
     }
 
     /// A circle about `center`, in the plane spanned by `u` and `v`.
-    fn circle(&self, center: Vec3, u: Vec3, v: Vec3, radius: f32, color: [f32; 3]) {
+    fn circle(&mut self, center: Vec3, u: Vec3, v: Vec3, radius: f32, color: [f32; 3]) {
         let point = |step: usize| {
             let angle = TAU * step as f32 / SEGMENTS as f32;
             center + (u * angle.cos() + v * angle.sin()) * radius
@@ -78,7 +67,7 @@ impl Pen<'_, '_> {
         }
     }
 
-    fn light(&self, light: &Light, origin: Vec3, rotation: Quat) {
+    fn light(&mut self, light: &Light, origin: Vec3, rotation: Quat) {
         // The colour brightened toward white, so that a dark light shows.
         let color = light
             .color
@@ -110,8 +99,15 @@ impl Pen<'_, '_> {
 
     /// The frustum of a camera as a pyramid `depth` metres deep, with a mark over
     /// its top edge, in the shape of the view that shows it.
-    fn camera(&self, camera: &Camera, origin: Vec3, rotation: Quat, depth: f32) {
-        let [width, height] = self.view.size;
+    fn camera(
+        &mut self,
+        view: &ViewState,
+        camera: &Camera,
+        origin: Vec3,
+        rotation: Quat,
+        depth: f32,
+    ) {
+        let [width, height] = view.size;
         let half_height = depth * (0.5 * camera.fov_deg.to_radians()).tan();
         let half_width = half_height * width / height;
         let (forward, right, up) = (
