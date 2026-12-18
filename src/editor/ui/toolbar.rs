@@ -90,7 +90,7 @@ fn workspace_switch(ui: &Ui, shell: &mut Shell) {
     }
 }
 
-/// The tools that move, turn and scale the selected entity, and what they work in.
+/// The tools that select, move, turn and scale entities, and what they work in.
 fn entity_tools(ui: &Ui, state: &mut EditorState) {
     ui.same_line();
     ui.dummy([12.0, 0.0]);
@@ -108,6 +108,7 @@ fn entity_tools(ui: &Ui, state: &mut EditorState) {
         let [left, top] = ui.item_rect_min();
         let center = [left + BUTTON_SIDE * 0.5, top + BUTTON_SIDE * 0.5];
         let glyph = match tool {
+            Tool::Select => Glyph::Select,
             Tool::Move => Glyph::Move,
             Tool::Rotate => Glyph::Rotate,
             Tool::Scale => Glyph::Scale,
@@ -117,9 +118,13 @@ fn entity_tools(ui: &Ui, state: &mut EditorState) {
         });
         if ui.is_item_hovered() {
             let key = format!("{:?}", tool.key());
+            let what = if tool == Tool::Select {
+                "Click an entity's symbol in the view to select it, and anywhere else to select nothing".to_owned()
+            } else {
+                format!("{} the selected entity", tool.name())
+            };
             ui.tooltip_text(format!(
-                "{} the selected entity ({key}). Click again, or Esc, to put the tool down.",
-                tool.name()
+                "{what} ({key}). Click again, or Esc, to put the tool down."
             ));
         }
         if pressed {

@@ -189,6 +189,14 @@ pub fn select(state: &mut EditorState, shell: &mut Shell, id: EntityId) {
     shell.entity_ui.notice = None;
 }
 
+/// Selects nothing, not even a row of the tree. The tools are left as they are.
+pub fn clear_selection(shell: &mut Shell) {
+    shell.selection = SceneItem::None;
+    shell.entity = None;
+    shell.entity_ui.rename = None;
+    shell.entity_ui.notice = None;
+}
+
 /// Where a new entity goes: the ground under the middle of the view, or else a
 /// little way in front of the camera.
 fn placement(state: &EditorState, camera: &EditorCamera) -> Vec3 {

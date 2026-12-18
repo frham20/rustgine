@@ -144,6 +144,7 @@ impl<'a> Gizmo<'a> {
                     }
                 }
             }
+            Tool::Select => {}
             Tool::Rotate => {
                 for k in 0..3 {
                     let points = self.ring(k);
@@ -200,6 +201,7 @@ impl<'a> Gizmo<'a> {
                 return;
             };
             match self.tool {
+                Tool::Select => {}
                 Tool::Move => self.draw_move(&list, origin, hovered),
                 Tool::Rotate => self.draw_rotate(&list, hovered),
                 Tool::Scale => self.draw_scale(&list, origin, hovered),

@@ -1,4 +1,4 @@
-//! The Move, Rotate and Scale tools of the selected entity: the choice of tool,
+//! The Select, Move, Rotate and Scale tools of the entities: the choice of tool,
 //! the keys, and the drag of a handle of the gizmo (`transform_gizmo.rs` draws the
 //! handles).
 //!
@@ -28,16 +28,19 @@ const UNIFORM_SPAN: f32 = 220.0;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Tool {
+    /// Takes the entity under the mouse and has no handles.
+    Select,
     Move,
     Rotate,
     Scale,
 }
 
 impl Tool {
-    pub const ALL: [Self; 3] = [Self::Move, Self::Rotate, Self::Scale];
+    pub const ALL: [Self; 4] = [Self::Select, Self::Move, Self::Rotate, Self::Scale];
 
     pub fn name(self) -> &'static str {
         match self {
+            Self::Select => "Select",
             Self::Move => "Move",
             Self::Rotate => "Rotate",
             Self::Scale => "Scale",
@@ -46,6 +49,7 @@ impl Tool {
 
     pub fn key(self) -> Key {
         match self {
+            Self::Select => Key::Q,
             Self::Move => Key::W,
             Self::Rotate => Key::E,
             Self::Scale => Key::R,
@@ -53,7 +57,7 @@ impl Tool {
     }
 }
 
-/// What the tools keep. The tool in use is not saved with the settings; the space
+/// What the tools keep, Select included. The tool in use is not saved with the settings; the space
 /// of the handles and the snap are.
 #[derive(Default)]
 pub struct TransformTool {
@@ -125,6 +129,11 @@ pub fn update(ui: &Ui, state: &mut EditorState, selected: Option<EntityId>, flyi
         state.transform.drag = None;
         return false;
     };
+    // Selecting has no handles: the click is the markers'.
+    if tool == Tool::Select {
+        state.transform.drag = None;
+        return false;
+    }
     let world = &state.entities;
     let (Some(matrix), Some(rotation)) = (world.world_matrix(id), world.world_rotation(id)) else {
         state.transform.drag = None;

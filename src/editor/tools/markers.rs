@@ -28,14 +28,22 @@ fn glyph(world: &World, id: EntityId) -> Glyph {
     }
 }
 
-/// Draws the markers, and returns the entity that a click on the view took.
-/// `taken` is whether a handle of a tool has the mouse.
+/// What a click on the view came to.
+pub enum Click {
+    /// It took the marker of this entity.
+    Marker(EntityId),
+    /// It took nothing that can be selected.
+    Empty,
+}
+
+/// Draws the markers, and returns what a left click on the view took. A brush owns
+/// the click, and so does a handle of a tool: `taken` is whether one has the mouse.
 pub fn update(
     ui: &Ui,
     state: &EditorState,
     selected: Option<EntityId>,
     taken: bool,
-) -> Option<EntityId> {
+) -> Option<Click> {
     let view = state.view?;
     let world = &state.entities;
     let mouse = Vec2::from(ui.mouse_pos());
@@ -48,17 +56,15 @@ pub fn update(
             markers.push((id, Vec2::from(screen)));
         }
     }
-    let hovered = view
-        .ray
-        .filter(|_| !taken && !state.tool_active())
-        .and_then(|_| {
-            markers
-                .iter()
-                .map(|&(id, at)| (id, at.distance(mouse)))
-                .filter(|&(_, distance)| distance < PICK)
-                .min_by(|a, b| a.1.total_cmp(&b.1))
-                .map(|(id, _)| id)
-        });
+    let free = view.ray.filter(|_| !taken && !state.tool_active());
+    let hovered = free.and_then(|_| {
+        markers
+            .iter()
+            .map(|&(id, at)| (id, at.distance(mouse)))
+            .filter(|&(_, distance)| distance < PICK)
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(id, _)| id)
+    });
 
     let list = ui.get_foreground_draw_list();
     let [left, top] = view.position;
@@ -87,5 +93,8 @@ pub fn update(
             }
         }
     });
-    hovered.filter(|_| ui.is_mouse_clicked(MouseButton::Left))
+    if free.is_none() || !ui.is_mouse_clicked(MouseButton::Left) {
+        return None;
+    }
+    Some(hovered.map_or(Click::Empty, Click::Marker))
 }

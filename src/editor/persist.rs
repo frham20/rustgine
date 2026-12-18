@@ -191,13 +191,13 @@ fn visit(v: &mut dyn Visitor, shell: &mut Shell, state: &mut EditorState, render
         _ => Workspace::Scene,
     };
     // An entity is not kept: the entities belong to the map, and a map that is
-    // open when the editor starts has none.
+    // open when the editor starts has none. Nor is the absence of a selection.
     let mut item = match shell.selection {
-        SceneItem::Entity => SceneItem::Terrain,
+        SceneItem::Entity | SceneItem::None => SceneItem::Terrain,
         other => other,
     } as u32;
     v.choice("scene_selection", &mut item, &[0, 1, 2]);
-    if shell.selection != SceneItem::Entity {
+    if !matches!(shell.selection, SceneItem::Entity | SceneItem::None) {
         shell.selection = match item {
             0 => SceneItem::Atmosphere,
             2 => SceneItem::Biomes,

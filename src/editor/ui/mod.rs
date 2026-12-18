@@ -23,7 +23,10 @@ pub mod tree_preview;
 pub mod view_panel;
 
 use super::{
-    tools::{markers, sculpt, transform_tool, visuals},
+    tools::{
+        markers::{self, Click},
+        sculpt, transform_tool, visuals,
+    },
     EditorState,
 };
 use crate::{
@@ -66,6 +69,8 @@ pub enum SceneItem {
     Biomes = 2,
     /// One of the entities, which `Shell::entity` says.
     Entity = 3,
+    /// Nothing: a click in the view on nothing that can be selected leaves this.
+    None = 4,
 }
 
 /// Which parts of the window are shown, as chosen in the View menu.
@@ -297,8 +302,10 @@ fn scene_workspace(ui: &Ui, state: &mut EditorState, shell: &mut Shell, renderer
         // Under the handles, which are drawn next.
         visuals::draw(ui, state, selected);
         let taken = transform_tool::update(ui, state, selected, flying);
-        if let Some(id) = markers::update(ui, state, selected, taken) {
-            scene_panel::select(state, shell, id);
+        match markers::update(ui, state, selected, taken) {
+            Some(Click::Marker(id)) => scene_panel::select(state, shell, id),
+            Some(Click::Empty) => scene_panel::clear_selection(shell),
+            None => {}
         }
     }
     scene_panel::shortcuts(ui, state, shell);

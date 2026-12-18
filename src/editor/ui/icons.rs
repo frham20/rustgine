@@ -75,6 +75,7 @@ impl From<BrushTool> for Icon {
 /// entities and what an entity has.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Glyph {
+    Select,
     Move,
     Rotate,
     Scale,
@@ -105,6 +106,18 @@ impl Glyph {
             .build();
         };
         match self {
+            Self::Select => {
+                // An arrow cursor, its tip up and to the left.
+                list.add_triangle(
+                    [x - h * 0.55, y - h * 0.95],
+                    [x - h * 0.55, y + h * 0.65],
+                    [x + h * 0.6, y + h * 0.1],
+                    color,
+                )
+                .filled(true)
+                .build();
+                line([x - h * 0.05, y + h * 0.2], [x + h * 0.35, y + h * 0.95]);
+            }
             Self::Move => {
                 for toward in [[1.0, 0.0], [-1.0, 0.0], [0.0, 1.0], [0.0, -1.0]] {
                     let tip = [x + toward[0] * h, y + toward[1] * h];

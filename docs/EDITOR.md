@@ -27,7 +27,8 @@
 | Entity selected (not typing, no field held) | F2, Del, Ctrl+D | Rename in the tree, delete, duplicate |
 | Viewport | Left button on a handle | Drag it with the Move, Rotate or Scale tool (Ctrl snaps, Escape cancels the drag) |
 | Viewport | Left button on an entity's symbol | Select that entity |
-| Anywhere (not typing, not flying) | W, E, R | Move, Rotate, Scale tool of the selected entity |
+| Viewport | Left button on nothing that can be selected (not on a handle, not with a brush) | Select nothing: Properties shows "Nothing selected" |
+| Anywhere (not typing, not flying) | Q, W, E, R | Select, Move, Rotate, Scale tool |
 | Viewport seen through a camera | Escape, right button | Leave the camera view |
 | Anywhere | Escape | Put the tool down (ignored in a dialog, a text field or a stroke); leaves Play |
 | Runtime | WASD, Shift (50/100 km/h), click for mouse look, F1, F3 animate time, F4 +15 min, Insert/Delete grass distance, Space pause, +/− exposure, Escape | |
@@ -45,7 +46,7 @@ The **Scene** workspace is the scene of the map as a tree (`ui/scene_panel.rs`):
 | Biomes | Tools (Plant and Erase with their settings), Biome (name, forest, grass, trees, **Open biome...**, and a button to the Biomes workspace), Grass (density, height, colour) |
 | An entity | Name, ID, parent, Transform with **Place on ground**, its components with **Add component** (`ui/entity_panel.rs`): see [ENTITIES](ENTITIES.md#in-the-editor) |
 
-An entity that is selected is `SceneItem::Entity` with `Shell::entity`; the selection that is saved never names an entity, so an editor that starts on one opens on Terrain.
+An entity that is selected is `SceneItem::Entity` with `Shell::entity`; `SceneItem::None` is nothing selected (no row of the tree lit, Properties shows "Nothing selected"). The selection that is saved never names an entity and is never nothing, so an editor that starts on one opens on Terrain.
 
 Changing the selection puts the tool down: a tool is shown by the element that owns it. **Settings** keeps what depends on the machine and not on the map: Rendering, HDR, Camera, Cloud quality, Grass (draw distance and levels of detail) and Water.
 
