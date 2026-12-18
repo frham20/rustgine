@@ -29,7 +29,17 @@
 
 ## Window (`ui/mod.rs`)
 
-Menu bar (File, Edit, View), toolbar with the Play button and the **Terrain | Trees | Biomes** workspace switch (`ui/toolbar.rs`), dock space: **Terrain** panel on the left (groups Tools, Biome, Generate, Infos), **Settings** on the right (Atmosphere, Rendering, HDR, Camera, Clouds, Grass, Water, God rays), **Viewport** in the middle with three rendering-mode buttons, status bar. View shows or hides panels, "Reset layout", "Reset all settings". `Shell` holds the window state, `EditorState` the map and tools.
+Menu bar (File, Edit, View), toolbar with the Play button and the **Scene | Trees | Biomes** workspace switch (`ui/toolbar.rs`), dock space (`SceneDockSpace`): the **Scene** panel on the left, **Properties** and **Settings** as tabs on the right, **Viewport** in the middle with three rendering-mode buttons, status bar. View shows or hides panels, "Reset layout", "Reset all settings". `Shell` holds the window state, `EditorState` the map and tools.
+
+The **Scene** workspace is the scene of the map as a tree (`ui/scene_panel.rs`): **Atmosphere**, and **Terrain** with its child **Biomes**. The element that is selected (`Shell::selection`, saved as `scene_selection`; Terrain at first) is what **Properties** shows (`ui/properties_panel.rs`):
+
+| Element | Properties |
+|---|---|
+| Atmosphere | The groups Atmosphere (time of day, Sun, air, lens), Clouds (the kind of sky, two layers, wind and light) and God rays (`ui/atmosphere_group.rs`). They are saved in the map: see [FEATURES](FEATURES.md) |
+| Terrain | Tools (the sculpting tools and the brush), Generate, Infos |
+| Biomes | Tools (Plant and Erase with their settings), Biome (name, forest, grass, trees, **Open biome...**, and a button to the Biomes workspace), Grass (density, height, colour) |
+
+Changing the selection puts the tool down: a tool is shown by the element that owns it. **Settings** keeps what depends on the machine and not on the map: Rendering, HDR, Camera, Cloud quality, Grass (draw distance and levels of detail) and Water.
 
 The **Trees** workspace has its own panels and dock layout (Tree, Preview with its own toolbar, Library); see [TREES](TREES.md). The settings file keeps the workspace; `RG_WORKSPACE=trees` opens it, which is how a `--capture` shows it.
 
@@ -42,7 +52,7 @@ Interface rules: label on the left, control on the right, one column per group (
 The editor starts with no tool; clicking the active tool again puts it down. Tool choice is not saved; brush size, strength and falloff are.
 
 * **Sculpt** (`tools/brush.rs`, `tools/sculpt.rs`): Raise, Lower, Noise move ground (m/s); Smooth and Flatten blend (per second). Flatten aims at the height where the stroke starts. Radius 5 to 2 000 m (default 100), strength 0.1 to 200 (20), falloff 0 to 1 (0.5). Results depend only on map, brush, centre and time step.
-* **Plant / Erase** (`tools/tree_tool.rs`): Plant fills the disc up to a density (per 100 m²) with a minimum spacing, size and random turn; Erase deletes placed trees and clears the automatic forest under the disc. Radius 5 to 500 m. Limits in `terrain/trees.rs` (200 000 trees, 4 096 discs). The line Tree of the panel is the tree that Plant sows: a tree of the biome of the map, or the mix of the biome (by the shares of its trees), which is what the trees of old maps are. The Terrain panel has a Biome group (name, forest, grass, trees and their shares) and **Open biome...**, which takes the biome of a `.rgbiome` file for the map and marks it unsaved; the Trees workspace can make a one-tree biome. Open biome and **Use on the map** (of the Trees and of the Biomes workspaces) are one undo step each.
+* **Plant / Erase** (`tools/tree_tool.rs`): Plant fills the disc up to a density (per 100 m²) with a minimum spacing, size and random turn; Erase deletes placed trees and clears the automatic forest under the disc. Radius 5 to 500 m. Limits in `terrain/trees.rs` (200 000 trees, 4 096 discs). The line Tree of the tool settings is the tree that Plant sows: a tree of the biome of the map, or the mix of the biome (by the shares of its trees), which is what the trees of old maps are. The Biomes element of the Properties panel has the Plant and Erase tools, a Biome group (name, forest, grass, trees and their shares) and **Open biome...**, which takes the biome of a `.rgbiome` file for the map and marks it unsaved; the Trees workspace can make a one-tree biome. Open biome and **Use on the map** (of the Trees and of the Biomes workspaces) are one undo step each.
 * **Gizmo** (`tools/gizmo.rs`): drawn by ImGui over the viewport on the terrain surface; the disc opacity is the brush's own `falloff_weight`.
 * **Picking** (`tools/pick.rs`): walks the grid cell by cell against the bilinear surface.
 

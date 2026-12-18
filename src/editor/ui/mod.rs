@@ -1,5 +1,6 @@
 //! The window layout: menu bar, dock space, panels and status bar.
 
+pub mod atmosphere_group;
 pub mod biome_group;
 pub mod biome_library;
 pub mod biome_panel;
@@ -10,8 +11,9 @@ pub mod hdr_panel;
 pub mod icons;
 pub mod panels;
 pub mod play;
+pub mod properties_panel;
+pub mod scene_panel;
 pub mod settings_panel;
-pub mod terrain_panel;
 pub mod theme;
 pub mod toolbar;
 pub mod tree_library;
@@ -36,19 +38,34 @@ use view_panel::ViewInput;
 /// What the window is for: each has its own panels and its own layout.
 #[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
 pub enum Workspace {
-    /// The map: sculpting, generation and the settings of the scene.
+    /// The scene: its sky, its terrain and its biomes, with the tools that edit
+    /// them.
     #[default]
-    Terrain,
+    Scene,
     /// The trees: their parameters and their preview.
     Trees,
     /// The biomes: the trees and the grass of a map, seen on a test patch.
     Biomes,
 }
 
+/// An element of the scene, as the Scene panel lists it: the one that is selected
+/// is what the Properties panel shows.
+#[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
+pub enum SceneItem {
+    /// The time of day, the Sun, the air, the clouds and the lens.
+    Atmosphere = 0,
+    /// The ground: the sculpting tools, the generation and the facts of the map.
+    #[default]
+    Terrain = 1,
+    /// The forest and the grass of the map, a child of the terrain.
+    Biomes = 2,
+}
+
 /// Which parts of the window are shown, as chosen in the View menu.
 pub struct Panels {
     pub view: bool,
-    pub terrain: bool,
+    pub scene: bool,
+    pub properties: bool,
     pub settings: bool,
     pub status: bool,
     pub tree: bool,
@@ -63,7 +80,8 @@ impl Default for Panels {
     fn default() -> Self {
         Self {
             view: true,
-            terrain: true,
+            scene: true,
+            properties: true,
             settings: true,
             status: true,
             tree: true,
@@ -84,6 +102,8 @@ pub struct Shell {
     pub render_mode: RenderMode,
     pub panels: Panels,
     pub workspace: Workspace,
+    /// The element of the scene whose properties are shown.
+    pub selection: SceneItem,
     pub settings: settings_panel::SettingsState,
     pub view_input: ViewInput,
     /// Physical pixels per interface unit.
@@ -109,9 +129,11 @@ pub struct Shell {
 /// The identities that the dock layout places.
 struct Windows {
     view: WindowKey,
-    /// The tools, the generation and the facts of the map.
-    terrain: WindowKey,
-    /// The rendering settings, a tab on the other side of the view.
+    /// The elements of the scene, as a tree.
+    scene: WindowKey,
+    /// What the selected element is made of, with its tools.
+    properties: WindowKey,
+    /// The rendering settings, a tab beside the properties.
     settings: WindowKey,
     /// The Trees workspace: the parameters, the preview with its toolbar, and the
     /// library with the export.
@@ -134,6 +156,7 @@ impl Shell {
             render_mode: RenderMode::default(),
             panels: Panels::default(),
             workspace: Workspace::default(),
+            selection: SceneItem::default(),
             settings: Default::default(),
             view_input: ViewInput::default(),
             scale: 1.0,
@@ -142,7 +165,8 @@ impl Shell {
             cursor: None,
             windows: Windows {
                 view: key("viewport", "Viewport"),
-                terrain: key("terrain", "Terrain"),
+                scene: key("scene", "Scene"),
+                properties: key("properties", "Properties"),
                 settings: key("settings", "Settings"),
                 tree: key("tree", "Tree"),
                 tree_preview: key("tree_preview", "Preview"),
@@ -184,42 +208,30 @@ pub fn draw(ui: &Ui, state: &mut EditorState, shell: &mut Shell, renderer: &mut 
     toolbar::draw(ui, state, shell);
     dock_space(ui, state, shell);
     match shell.workspace {
-        Workspace::Terrain => terrain_workspace(ui, state, shell, renderer),
+        Workspace::Scene => scene_workspace(ui, state, shell, renderer),
         Workspace::Trees => trees_workspace(ui, state, shell),
         Workspace::Biomes => biomes_workspace(ui, state, shell),
     }
 }
 
-/// The panels of the map: the tools and the generation, the settings, and the
-/// view of the scene.
-fn terrain_workspace(ui: &Ui, state: &mut EditorState, shell: &mut Shell, renderer: &mut Renderer) {
-    let (terrain, view) = (shell.windows.terrain.clone(), shell.windows.view.clone());
-    let mut open = shell.panels.terrain;
-    terrain_panel::draw(ui, &terrain, &mut open, state);
-    shell.panels.terrain = open;
+/// The panels of the scene: its elements and what they are made of, the settings,
+/// and the view of the scene.
+fn scene_workspace(ui: &Ui, state: &mut EditorState, shell: &mut Shell, renderer: &mut Renderer) {
+    let windows = &shell.windows;
+    let (scene, properties, view) = (
+        windows.scene.clone(),
+        windows.properties.clone(),
+        windows.view.clone(),
+    );
+    let mut open = shell.panels.scene;
+    scene_panel::draw(ui, &scene, &mut open, state, shell);
+    shell.panels.scene = open;
+    let mut open = shell.panels.properties;
+    properties_panel::draw(ui, &properties, &mut open, state, shell);
+    shell.panels.properties = open;
     let settings = shell.windows.settings.clone();
     let mut open = shell.panels.settings;
-    // The grass of the biome of the map, until the biome has an editor, and the
-    // sky of the map.
-    let (look, sky) = (state.map.biome.grass, state.map.atmosphere);
-    let (mut edited, mut edited_sky) = (look, sky);
-    settings_panel::draw(
-        ui,
-        &settings,
-        &mut open,
-        shell,
-        renderer,
-        &mut edited_sky,
-        &mut edited,
-    );
-    if edited != look {
-        state.map.biome.grass = edited;
-        state.unsaved = true;
-    }
-    if edited_sky != sky {
-        state.map.atmosphere = edited_sky;
-        state.unsaved = true;
-    }
+    settings_panel::draw(ui, &settings, &mut open, shell, renderer);
     shell.panels.settings = open;
     file_menu::draw(ui, state);
     // After the other panels, so that a click on the view ends their editing
@@ -306,9 +318,10 @@ fn menu_bar(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
     if let Some(_menu) = ui.begin_menu("View") {
         let panels = &mut shell.panels;
         match shell.workspace {
-            Workspace::Terrain => {
+            Workspace::Scene => {
                 ui.menu_item_toggle_no_shortcut("Viewport", &mut panels.view, true);
-                ui.menu_item_toggle_no_shortcut("Terrain", &mut panels.terrain, true);
+                ui.menu_item_toggle_no_shortcut("Scene", &mut panels.scene, true);
+                ui.menu_item_toggle_no_shortcut("Properties", &mut panels.properties, true);
                 ui.menu_item_toggle_no_shortcut("Settings", &mut panels.settings, true);
             }
             Workspace::Trees => {
@@ -346,17 +359,17 @@ fn frame(state: &mut EditorState, shell: &mut Shell) {
     }
 }
 
-/// The terrain panel on the left, the settings on the right, the view in the
-/// rest.
-fn default_layout(windows: &Windows) -> DockLayout {
+/// The scene on the left, the properties and the settings as tabs on the right,
+/// the view in the rest.
+fn scene_layout(windows: &Windows) -> DockLayout {
     DockLayout::split(
         DockSplit::Left,
-        0.21,
-        DockLayout::tabs([&windows.terrain]),
+        0.16,
+        DockLayout::tabs([&windows.scene]),
         DockLayout::split(
             DockSplit::Right,
-            0.24,
-            DockLayout::tabs([&windows.settings]),
+            0.26,
+            DockLayout::tabs([&windows.properties, &windows.settings]),
             DockLayout::tabs([&windows.view]),
         ),
     )
@@ -434,7 +447,9 @@ fn dock_space(ui: &Ui, state: &EditorState, shell: &mut Shell) {
             // Each workspace has a dock space of its own, so that each keeps its
             // layout while the other is shown.
             let (root, layout) = match shell.workspace {
-                Workspace::Terrain => ("EditorDockSpace", default_layout(&shell.windows)),
+                // The name changes when a window joins the layout, so that a saved layout
+                // without it makes way for the new one.
+                Workspace::Scene => ("SceneDockSpace", scene_layout(&shell.windows)),
                 // The name changes when a window joins the layout, so that a
                 // saved layout without it makes way for the new one.
                 Workspace::Trees => ("TreeDockSpace2", trees_layout(&shell.windows)),

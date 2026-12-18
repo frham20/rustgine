@@ -12,7 +12,7 @@ use super::{
     ui::{
         panels::{MAX_RADIUS_M, MAX_STRENGTH, MIN_RADIUS_M, MIN_STRENGTH},
         view_panel::{MAX_CAMERA_SPEED_KMH, MIN_CAMERA_SPEED_KMH},
-        Shell, Workspace,
+        SceneItem, Shell, Workspace,
     },
     EditorState,
 };
@@ -159,7 +159,8 @@ impl Visitor for Writer {
 fn visit(v: &mut dyn Visitor, shell: &mut Shell, state: &mut EditorState, renderer: &mut Renderer) {
     let panels = &mut shell.panels;
     v.flag("panel_viewport", &mut panels.view);
-    v.flag("panel_terrain", &mut panels.terrain);
+    v.flag("panel_scene", &mut panels.scene);
+    v.flag("panel_properties", &mut panels.properties);
     v.flag("panel_settings", &mut panels.settings);
     v.flag("panel_status_bar", &mut panels.status);
     v.flag("panel_tree", &mut panels.tree);
@@ -185,7 +186,14 @@ fn visit(v: &mut dyn Visitor, shell: &mut Shell, state: &mut EditorState, render
     shell.workspace = match workspace {
         1 => Workspace::Trees,
         2 => Workspace::Biomes,
-        _ => Workspace::Terrain,
+        _ => Workspace::Scene,
+    };
+    let mut item = shell.selection as u32;
+    v.choice("scene_selection", &mut item, &[0, 1, 2]);
+    shell.selection = match item {
+        0 => SceneItem::Atmosphere,
+        2 => SceneItem::Biomes,
+        _ => SceneItem::Terrain,
     };
     let mut mode = shell.render_mode as u32;
     v.choice("render_mode", &mut mode, &[0, 1, 2]);

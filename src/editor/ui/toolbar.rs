@@ -59,9 +59,9 @@ fn workspace_switch(ui: &Ui, shell: &mut Shell) {
     ui.dummy([12.0, 0.0]);
     for (workspace, name, help) in [
         (
-            Workspace::Terrain,
-            "Terrain",
-            "Sculpt, generate and look over the map.",
+            Workspace::Scene,
+            "Scene",
+            "Edit the scene: its sky, its terrain and its biomes.",
         ),
         (
             Workspace::Trees,

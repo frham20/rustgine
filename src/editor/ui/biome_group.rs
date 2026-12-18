@@ -1,4 +1,4 @@
-//! The Biome group of the Terrain panel: what the flora of the map is made of,
+//! The Biome group of the Biomes properties: what the flora of the map is made of,
 //! and a way to take another biome from a file.
 
 use super::panels::{label, value_column};

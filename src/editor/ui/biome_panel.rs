@@ -139,7 +139,7 @@ fn height_slider(ui: &Ui, id: &str, value: &mut f32) {
         .build(value);
 }
 
-fn grass(ui: &Ui, column: f32, look: &mut GrassLook) {
+pub(super) fn grass(ui: &Ui, column: f32, look: &mut GrassLook) {
     label(ui, column, "Grass density");
     ui.set_next_item_width(-1.0);
     ui.slider_config("##grass_density", 0, MAX_DENSITY_PERCENT)

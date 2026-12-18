@@ -67,7 +67,7 @@ Drawn by the GPU: `renderer/tree_preview.rs` and `shaders/tree_preview.hlsl`. `e
 
 ## Workspaces and panels (`editor/ui/`)
 
-`Shell::workspace` (`Workspace::Terrain`, `Trees` or `Biomes`, saved as `workspace`) is chosen by the buttons of the toolbar, next to Play (a third one opens the Biomes workspace, [BIOMES](BIOMES.md#the-biomes-workspace)). Each workspace has its own dock space (`EditorDockSpace`, `TreeDockSpace2`) and default layout, so each keeps its arrangement; "Reset layout" resets the one that is shown. In Trees the scene is not drawn (`shell.scene_size` is `None`, so the renderer skips it), no tool works, and the File menu still acts on the map.
+`Shell::workspace` (`Workspace::Scene`, `Trees` or `Biomes`, saved as `workspace`) is chosen by the buttons of the toolbar, next to Play (a third one opens the Biomes workspace, [BIOMES](BIOMES.md#the-biomes-workspace)). Each workspace has its own dock space (`SceneDockSpace`, `TreeDockSpace2`) and default layout, so each keeps its arrangement; "Reset layout" resets the one that is shown. In Trees the scene is not drawn (`shell.scene_size` is `None`, so the renderer skips it), no tool works, and the File menu still acts on the map.
 
 | Window | File | Holds |
 |---|---|---|
@@ -86,7 +86,7 @@ The status bar shows the tree (height, width, triangles, seed) instead of the ma
 
 ## On the map (`trees/map_mesh.rs`, `renderer/scenery/`)
 
-The forest of the map grows the trees of `TerrainMap::biome` ([BIOMES](BIOMES.md)), up to eight, which starts as the Pine alone. The group **On the map** of the Tree panel has the button **Use on the map**, which makes the tree being edited the only tree of the biome, with the name that it has in the library (and marks the map as unsaved); the grass and the sowing of the biome are kept. Other trees come from a `.rgbiome` file (Terrain panel, Biome group, **Open biome...**). Generating a new relief keeps the biome; Open and Undo bring back the biome of that map. `.rgterrain` keeps it with flag 128, only when it is not the default ([TERRAIN](TERRAIN.md), file format).
+The forest of the map grows the trees of `TerrainMap::biome` ([BIOMES](BIOMES.md)), up to eight, which starts as the Pine alone. The group **On the map** of the Tree panel has the button **Use on the map**, which makes the tree being edited the only tree of the biome, with the name that it has in the library (and marks the map as unsaved); the grass and the sowing of the biome are kept. Other trees come from a `.rgbiome` file (Properties panel, Biomes element, **Open biome...**). Generating a new relief keeps the biome; Open and Undo bring back the biome of that map. `.rgterrain` keeps it with flag 128, only when it is not the default ([TERRAIN](TERRAIN.md), file format).
 
 The forest draws the whole chain of levels of the tree, and nothing of the old hand-built pine remains: not its meshes, not its colours. `map_trees(&ConiferParams)` builds five meshes at one unit of height, with the vertex of `trees::map_mesh::MapVertex` (position, normal, `uv`, occlusion, colour; 48 bytes, read by `pine_vs` through its own input layout). A normal of length 2 is bark; a negative `uv` is a vertex that wears no picture and has a colour of its own (the mean colour of the bark picture, or of the tree for the far triangle).
 

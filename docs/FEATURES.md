@@ -1,6 +1,6 @@
 # Features and their settings
 
-Defaults are in brackets. The editor's controls are in `editor/ui/settings_panel.rs`; "RG" names the measurement override (only with `RG_MEASURE`, see [PERFORMANCE.md](PERFORMANCE.md)). The runtime has no settings panel.
+Defaults are in brackets. The editor's controls are in `editor/ui/settings_panel.rs`, and `ui/atmosphere_group.rs` for the atmosphere, the clouds and the god rays that the map saves; "RG" names the measurement override (only with `RG_MEASURE`, see [PERFORMANCE.md](PERFORMANCE.md)). The runtime has no settings panel.
 
 ## Atmosphere and lens — `Atmosphere` (`atmosphere.rs`), `LookSettings`, `Animation` (`scene.rs`)
 

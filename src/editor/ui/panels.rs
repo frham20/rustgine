@@ -1,4 +1,5 @@
-//! The Tools and Infos groups of the Terrain panel, and what they draw with.
+//! The tools and the facts of the Terrain properties, and the buttons that they
+//! draw with.
 
 use super::icons::Icon;
 use crate::editor::{
@@ -39,50 +40,25 @@ pub(in crate::editor) const MAX_RADIUS_M: f32 = 2_000.0;
 pub(in crate::editor) const MIN_STRENGTH: f32 = 0.1;
 pub(in crate::editor) const MAX_STRENGTH: f32 = 200.0;
 
-/// The sculpting and tree tools in one grid, and the settings of the active one.
-pub fn tools(ui: &Ui, state: &mut EditorState) {
+/// The sculpting tools in one grid, and the settings of the brush.
+pub fn sculpt_tools(ui: &Ui, state: &mut EditorState) {
     let brush = &mut state.brush;
     let column = value_column(ui, &["Strength"]);
     let trees = &mut state.trees.settings;
-    let sculpt = TOOLS.map(|(tool, name, help)| ToolButton {
+    let buttons = TOOLS.map(|(tool, name, help)| ToolButton {
         name,
         help,
         active: brush.enabled && brush.tool == tool && !trees.mode.is_tree(),
         icon: Some(Icon::from(tool)),
     });
-    let planting = tree_tool::TOOLS.map(|(mode, icon, name, help)| ToolButton {
-        name,
-        help,
-        active: trees.mode == mode,
-        icon: Some(icon),
-    });
-    let buttons: Vec<_> = sculpt.into_iter().chain(planting).collect();
     if let Some(picked) = tool_buttons(ui, &buttons) {
         // Clicking the tool in use puts it down.
-        let chosen = buttons[picked].active;
-        match picked.checked_sub(TOOLS.len()) {
-            None => {
-                brush.tool = TOOLS[picked].0;
-                brush.enabled = !chosen;
-                trees.mode = Mode::Off;
-            }
-            Some(tree) => {
-                brush.enabled = false;
-                trees.mode = if chosen {
-                    Mode::Off
-                } else {
-                    tree_tool::TOOLS[tree].0
-                };
-            }
-        }
+        brush.tool = TOOLS[picked].0;
+        brush.enabled = !buttons[picked].active;
+        trees.mode = Mode::Off;
     }
     ui.spacing();
     ui.separator_with_text("Brush");
-    if state.trees.is_active() {
-        tree_tool::settings(ui, state);
-        return;
-    }
-    // Without a tool the settings of the brush stay, out of reach.
     let _unused = ui.begin_disabled_with_cond(!state.brush.enabled);
     let brush = &mut state.brush;
     label(ui, column, "Radius");
@@ -114,6 +90,32 @@ pub fn tools(ui: &Ui, state: &mut EditorState) {
     if ui.is_item_hovered() {
         ui.tooltip_text("0 gives a hard edge, 1 fades out from the centre.");
     }
+}
+
+/// The tools that plant and erase trees in one grid, and the settings of the
+/// active one.
+pub fn planting_tools(ui: &Ui, state: &mut EditorState) {
+    let trees = &mut state.trees.settings;
+    let buttons = tree_tool::TOOLS.map(|(mode, icon, name, help)| ToolButton {
+        name,
+        help,
+        active: trees.mode == mode,
+        icon: Some(icon),
+    });
+    if let Some(picked) = tool_buttons(ui, &buttons) {
+        // Clicking the tool in use puts it down.
+        state.brush.enabled = false;
+        trees.mode = if buttons[picked].active {
+            Mode::Off
+        } else {
+            tree_tool::TOOLS[picked].0
+        };
+    }
+    ui.spacing();
+    ui.separator_with_text("Brush");
+    // Without a tool the settings of the brush stay, out of reach.
+    let _unused = ui.begin_disabled_with_cond(!state.trees.is_active());
+    tree_tool::settings(ui, state);
 }
 
 /// A button of a row of tools: its name, which is also its tooltip's title, what it
