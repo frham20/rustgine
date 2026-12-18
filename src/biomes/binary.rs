@@ -5,19 +5,22 @@
 //! - the name of the biome, then the name of each tree, each as a `u32` length
 //!   in bytes followed by the UTF-8 bytes, padded with zeros to a whole word;
 //! - the numbers of `Biome::visit`, in its order, one word each (`f32`, or
-//!   `u32` for a count).
+//!   `u32` for a count);
+//! - with the file's `LODS` flag, after them, the four distances at which the
+//!   levels of each tree end (`trees::lod`), as `f32`, tree after tree. Without
+//!   the flag the trees have the default distances.
 //!
 //! The length depends on the count of trees, and the section ends where the
 //! file's checksum begins.
 
 use super::biome::{clean_name, Biome, BiomeTree, MAX_NAME_BYTES, MAX_TREES};
-use crate::trees::params::Field;
+use crate::trees::{lod::LodDistances, params::Field};
 
 /// The shortest section: the count, the empty name and the numbers of a biome
 /// without trees.
 pub const MIN_BYTES: usize = 4 + 4 + 4 * 6;
 /// The longest section, which bounds what a file can make the loader allocate.
-pub const MAX_BYTES: usize = 4096;
+pub const MAX_BYTES: usize = 4096 + 4 * 4 * MAX_TREES;
 
 fn push_name(bytes: &mut Vec<u8>, name: &str) {
     bytes.extend((name.len() as u32).to_le_bytes());
@@ -25,7 +28,17 @@ fn push_name(bytes: &mut Vec<u8>, name: &str) {
     bytes.resize(bytes.len().next_multiple_of(4), 0);
 }
 
-pub fn encode(biome: &Biome) -> Vec<u8> {
+/// Whether a biome has distances that the file has to keep: those that are not the
+/// default's.
+pub fn has_lods(biome: &Biome) -> bool {
+    biome
+        .trees
+        .iter()
+        .any(|tree| tree.lod != LodDistances::DEFAULT)
+}
+
+/// The section of `biome`, with the distances of its trees if `lods`.
+pub fn encode(biome: &Biome, lods: bool) -> Vec<u8> {
     let mut copy = biome.clone();
     let mut bytes = Vec::new();
     bytes.extend((copy.trees.len() as u32).to_le_bytes());
@@ -37,6 +50,13 @@ pub fn encode(biome: &Biome) -> Vec<u8> {
         Field::Number(value, ..) => bytes.extend(value.to_le_bytes()),
         Field::Count(value, ..) => bytes.extend(value.to_le_bytes()),
     });
+    if lods {
+        copy.visit_lod(&mut |_, field| {
+            if let Field::Number(value, ..) = field {
+                bytes.extend(value.to_le_bytes());
+            }
+        });
+    }
     bytes
 }
 
@@ -73,7 +93,7 @@ impl Reader<'_> {
     }
 }
 
-pub fn decode(bytes: &[u8]) -> Result<Biome, String> {
+pub fn decode(bytes: &[u8], lods: bool) -> Result<Biome, String> {
     let mut reader = Reader { bytes, at: 0 };
     let count = u32::from_le_bytes(reader.word()?) as usize;
     if count > MAX_TREES {
@@ -105,6 +125,18 @@ pub fn decode(bytes: &[u8]) -> Result<Biome, String> {
             Field::Count(value, ..) => *value = u32::from_le_bytes(word),
         }
     });
+    if lods {
+        biome.visit_lod(&mut |_, field| {
+            let word = reader.word().unwrap_or_else(|_| {
+                short = true;
+                [0; 4]
+            });
+            if let Field::Number(value, ..) = field {
+                *value = f32::from_le_bytes(word);
+                finite &= value.is_finite();
+            }
+        });
+    }
     if short || reader.at != bytes.len() {
         return Err("the biome of the file has the wrong length".into());
     }
@@ -132,14 +164,28 @@ mod tests {
         biome.trees.push(BiomeTree {
             name: "Spruce".into(),
             params: ConiferParams::SPRUCE,
+            lod: LodDistances {
+                ends_m: [20.0, 60.0, 120.0, 900.0],
+            },
             share: 30.0,
             height_min_m: 14.0,
             height_max_m: 30.0,
         });
-        let bytes = encode(&biome);
-        assert_eq!(decode(&bytes), Ok(biome));
-        assert!(decode(&bytes[..bytes.len() - 4]).is_err());
-        assert!(decode(&[bytes.as_slice(), &[0; 4]].concat()).is_err());
-        assert!(encode(&Biome::default()).len() > MIN_BYTES);
+        assert!(has_lods(&biome));
+        let bytes = encode(&biome, true);
+        assert_eq!(decode(&bytes, true), Ok(biome.clone()));
+        assert!(decode(&bytes[..bytes.len() - 4], true).is_err());
+        assert!(decode(&[bytes.as_slice(), &[0; 4]].concat(), true).is_err());
+        // Without the distances in the section, the trees have the default ones.
+        let plain = encode(&biome, false);
+        assert_eq!(plain.len() + 4 * 4 * 2, bytes.len());
+        let read = decode(&plain, false).unwrap();
+        assert!(read
+            .trees
+            .iter()
+            .all(|tree| tree.lod == LodDistances::DEFAULT));
+        assert!(!has_lods(&read));
+        assert!(decode(&plain, true).is_err());
+        assert!(encode(&Biome::default(), false).len() > MIN_BYTES);
     }
 }

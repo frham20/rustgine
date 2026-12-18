@@ -14,7 +14,8 @@ CPU only, no Direct3D; the same data feeds the preview and the export.
 | `texture.rs` | `Materials` (the colour and normal pictures of a spray of needles and of the bark, the roughness of the bark); `Random` (splitmix64) |
 | `billboard.rs` | `billboard(&TreeMesh, &Materials)`, the two crossed cards and their picture |
 | `usd.rs`, `zip.rs` | The `.usdz` package |
-| `file.rs` | The `.rgtree` file |
+| `file.rs` | The `.rgtree` file (`Tree`: the parameters and the distances of the levels of detail) |
+| `lod.rs` | `LodDistances`: how far each level of detail of a tree is drawn, with their ranges and their order |
 | `view.rs` | How the preview looks at the tree: `OrbitCamera`, `ViewSettings`, `ViewMode` |
 
 **Determinism:** the parameters, seed included, decide the mesh and nothing else.
@@ -25,7 +26,7 @@ CPU only, no Direct3D; the same data feeds the preview and the export.
 
 **Materials:** drawn from `tone` (needles), `bark_tone` (from dark brown to orange) and `bark_furrows`, and only remade when one of them changes. The needle picture is 128 × 256 with straight alpha; the bark pictures are 512 × 512 and tile both ways.
 
-**Adding a parameter:** the field in `ConiferParams`, its line in `visit` (which gives the range, the clamping and the `.rgtree` key) and its value in every preset; the use in `model.rs` or `texture.rs`; the control in `editor/ui/tree_panel.rs` (same range); this page.
+**Adding a parameter:** the field in `ConiferParams`, its line in `visit` (which gives the range, the clamping and the `.rgtree` key) and its value in every preset; the use in `model.rs` or `texture.rs`; the control in `editor/ui/tree_panel.rs` (same range); this page. A number that is kept in files by position (`.rgterrain`, [TERRAIN](TERRAIN.md)) changes their length: `visit` is only for what grows the tree, and the distances of the levels of detail are kept apart (`LodDistances::visit`) so that they neither regrow the tree nor change those files.
 
 ## Levels of detail
 
@@ -52,7 +53,7 @@ The file is written beside its place first, then renamed, so a failure keeps the
 
 ## Saved trees
 
-The Library window saves the parameters under a name, one `.rgtree` file each, in `%APPDATA%\Rustgine\trees` (or `RG_TREES`). A click on a name loads it. The file is text: `rgtree=1`, then a `key=value` line per parameter; a missing or bad value keeps the one of the Pine preset, and values are clamped to their range.
+The Library window saves the parameters under a name, one `.rgtree` file each, in `%APPDATA%\Rustgine\trees` (or `RG_TREES`). A click on a name loads it. The file is text: `rgtree=1`, then a `key=value` line per parameter and one per distance of the levels of detail (`lod0_end_m`, `lod1_end_m`, `lod2_end_m`, `billboard_end_m`); a missing or bad value keeps the one of the Pine preset, or the default distance (a file from before the distances existed has the default ones), and values are clamped to their range and the distances put in order.
 
 ## Preview
 
@@ -71,7 +72,7 @@ Drawn by the GPU: `renderer/tree_preview.rs` and `shaders/tree_preview.hlsl`. `e
 
 | Window | File | Holds |
 |---|---|---|
-| Tree (left) | `tree_panel.rs` | Species (presets, seed), Trunk, Branches, Foliage, Bark |
+| Tree (left) | `tree_panel.rs` | Species (presets, seed), Trunk, Branches, Foliage, Bark, Level of detail |
 | Preview (centre) | `tree_preview.rs` | The picture, the two labels over it, the toolbar above it |
 | Library (right) | `tree_library.rs` | Saved trees, Export USDZ |
 
@@ -98,7 +99,7 @@ The forest draws the whole chain of levels of the tree, and nothing of the old h
 | 3 | The two crossed cards of `billboard.rs` (the picture of the tree seen along `z` and along `x`, 1 024 × 1 024) | under 2 500 m (700 m in shadows) |
 | 4 | One triangle that faces the camera, as wide as the tree is on average and of its mean colour | beyond |
 
-The distances are `LOD_DISTANCES_METERS` in `forest_cull.hlsl`; the culling keeps one stream of draws per level and view (`LODS_PER_VIEW`, five). A level of the tree gets about 7 700, 3 000 and 1 300 triangles for the Pine, and up to 22 000, 9 400 and 4 100 for the Spruce. Every level stands as the tree does (same turn from its seed), so that a change of level does not turn it. The crossed cards are alpha-tested like the needles and take the colour of the canopy as the tree shrinks on screen.
+**The distances belong to each tree** (`trees/lod.rs`, `LodDistances`, the **Level of detail** group of the Tree panel): the end of LOD 0 (45 m by default, 5 to 1 000), of LOD 1 (110 m, up to 2 000), of LOD 2 (240 m, up to 5 000) and of the crossed cards (2 500 m, up to 20 000), each at least 1 m past the one before (the sliders keep that order; files are put in order when they are read). They are saved in the `.rgtree` file, with the tree of a biome in `.rgbiome` (`tree.N.lod0_end_m` and so on) and in `.rgterrain` (flag 2048, [TERRAIN](TERRAIN.md)), and **Use on the map** and the biome library carry them with the tree; a file without them has the defaults, which are what every tree had before. They do not change the mesh, so the tree is not grown again when they change. A preset does not change them; **Default distances** does. The preview is not drawn by distance (its drop-down picks a level), so it is not affected. In shadows the cards of a tree end at 700 m at most (`FAR_SHADOW_DISTANCE_METERS`, `forest_cull.hlsl`), or sooner if its own end is sooner. The renderer hands each grove its tree's distances as root constants of its culling (`Landscape::set_distances`, from the biome on screen, so a change shows at once without uploading anything: the culling is recorded again); there is no global setting of tree distances, and the draw distance of the grass in Settings is not involved. A long distance costs triangles: pushing LOD 0 to 600 m on a forest multiplies the shadow pass by ten. The culling keeps one stream of draws per level and view (`LODS_PER_VIEW`, five). A level of the tree gets about 7 700, 3 000 and 1 300 triangles for the Pine, and up to 22 000, 9 400 and 4 100 for the Spruce. Every level stands as the tree does (same turn from its seed), so that a change of level does not turn it. The crossed cards are alpha-tested like the needles and take the colour of the canopy as the tree shrinks on screen.
 
 Making the pictures of the cards renders the tree twice on the CPU (about 0.7 s in a release build). The first tree is grown at start-up. Afterwards `Growth` (`renderer/map_sync.rs`) grows the trees that a biome adds on other threads, one per tree, and keeps them by the bits of their parameters; the forest keeps what it shows until all of them are ready, and `load_map` waits for them. Trees that the biome no longer has are forgotten.
 

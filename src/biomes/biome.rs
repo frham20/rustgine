@@ -1,6 +1,9 @@
 //! The biome of a map and the numbers that describe it.
 
-use crate::trees::params::{ConiferParams, Field, MAX_HEIGHT_M, MIN_HEIGHT_M};
+use crate::trees::{
+    lod::LodDistances,
+    params::{ConiferParams, Field, MAX_HEIGHT_M, MIN_HEIGHT_M},
+};
 
 /// The most trees that a biome holds.
 pub const MAX_TREES: usize = 8;
@@ -42,6 +45,8 @@ pub struct BiomeTree {
     /// The name that the tree had in the library.
     pub name: String,
     pub params: ConiferParams,
+    /// How far each level of the tree is drawn. It does not change the tree.
+    pub lod: LodDistances,
     /// The share of the forest, relative to the other trees.
     pub share: f32,
     /// The range of heights of the trees that the forest sows, in metres.
@@ -55,6 +60,7 @@ impl Default for BiomeTree {
         Self {
             name: "Pine".into(),
             params: ConiferParams::default(),
+            lod: LodDistances::DEFAULT,
             share: 100.0,
             height_min_m: 11.0,
             height_max_m: 26.0,
@@ -172,6 +178,16 @@ impl Biome {
         }
     }
 
+    /// The distances of each tree, by the key that a file gives them (`tree.N.`
+    /// and the key of the distance). They are kept apart from `visit`, whose
+    /// numbers the binary file holds as they are: see `biomes::binary`.
+    pub fn visit_lod(&mut self, v: &mut dyn FnMut(&str, Field)) {
+        for (i, tree) in self.trees.iter_mut().enumerate() {
+            tree.lod
+                .visit(&mut |key, field| v(&format!("tree.{i}.{key}"), field));
+        }
+    }
+
     /// Brings every value back into its range, drops the trees beyond
     /// `MAX_TREES` and cleans the names.
     pub fn clamped(mut self) -> Self {
@@ -184,6 +200,7 @@ impl Biome {
         for tree in &mut self.trees {
             tree.name = clean_name(&tree.name);
             tree.height_max_m = tree.height_max_m.max(tree.height_min_m);
+            tree.lod = tree.lod.clamped();
         }
         self
     }

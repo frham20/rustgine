@@ -14,13 +14,17 @@ use super::sampled_texture::upload_mips;
 use crate::{
     biomes::biome::MAX_TREES,
     gpu::{texture, transition},
-    pipeline::{SceneryPipelines, SurfacePass, INDEXED_INSTANCE_STRIDE, TREE_PICTURES_ROOT},
+    pipeline::{
+        SceneryPipelines, SurfacePass, FOREST_CONSTANTS, INDEXED_INSTANCE_STRIDE,
+        TREE_PICTURES_ROOT,
+    },
     scene::{Frame, SHADOW_CASCADES},
     terrain::{
         map::TerrainMap, surroundings::Surroundings, trees::Area, water::Water, Changes,
         Projection, Terrain,
     },
     trees::{
+        lod::LodDistances,
         map_mesh::{map_trees, MapMesh, MapTrees, LEVELS},
         params::ConiferParams,
         texture::{needle_albedo, Texture},
@@ -410,6 +414,8 @@ pub(super) struct Landscape {
     pipes: SceneryPipelines,
     /// The trees of the biome, which the groves of the forest are in the order of.
     sets: Vec<TreeSet>,
+    /// How far each of them is drawn at each level, in the same order.
+    distances: Vec<LodDistances>,
     /// Where the pictures of each tree live, for as many trees as a biome has.
     slots: [PictureSlot; MAX_TREES],
     scenery: Scenery,
@@ -442,6 +448,13 @@ impl Landscape {
         let mut landscape = Self {
             scenery: Scenery::new(device, list, staging, terrain, around, None)?,
             sets: Vec::new(),
+            distances: terrain
+                .map()
+                .biome
+                .trees
+                .iter()
+                .map(|tree| tree.lod)
+                .collect(),
             slots,
             pipes,
             last_view: None,
@@ -490,6 +503,16 @@ impl Landscape {
         // The commands that cull the forest hold the index counts of the meshes.
         self.last_view = None;
         Ok(())
+    }
+
+    /// Draws each tree as far as its own distances say, from the next frame. They
+    /// are cheap to change: nothing is uploaded, only the culling is recorded again.
+    pub(super) fn set_distances(&mut self, distances: impl Iterator<Item = LodDistances>) {
+        let distances: Vec<_> = distances.collect();
+        if distances != self.distances {
+            self.distances = distances;
+            self.last_view = None;
+        }
     }
 
     /// Sows the forest again from the biome of the terrain.
@@ -598,7 +621,7 @@ impl Landscape {
         list.SetComputeRootSignature(&self.pipes.forest_root);
         list.SetComputeRootConstantBufferView(0, constants);
         list.SetPipelineState(&self.pipes.cull_forest);
-        for (grove, set) in self.scenery.groves.iter_mut().zip(&self.sets) {
+        for (i, (grove, set)) in self.scenery.groves.iter_mut().zip(&self.sets).enumerate() {
             let previous = if grove.culled {
                 indirect
             } else {
@@ -607,9 +630,14 @@ impl Landscape {
             transition(list, &grove.commands, previous, uav);
             list.SetComputeRootShaderResourceView(1, grove.stands.GetGPUVirtualAddress());
             list.SetComputeRootUnorderedAccessView(3, grove.commands.GetGPUVirtualAddress());
-            let mut params = [grove.stand_count; LEVELS + 1];
-            for (param, mesh) in params[1..].iter_mut().zip(&set.meshes) {
+            let mut params = [grove.stand_count; FOREST_CONSTANTS as usize];
+            for (param, mesh) in params[1..=LEVELS].iter_mut().zip(&set.meshes) {
                 *param = mesh.count;
+            }
+            // The distances at which the levels of the tree end, after the indices.
+            let ends = self.distances.get(i).copied().unwrap_or_default().ends_m;
+            for (param, end) in params[LEVELS + 1..].iter_mut().zip(ends) {
+                *param = end.to_bits();
             }
             list.SetComputeRoot32BitConstants(4, params.len() as u32, params.as_ptr().cast(), 0);
             list.Dispatch(FOREST_VIEW_COUNT as u32, 1, 1);

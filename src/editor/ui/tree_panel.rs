@@ -1,16 +1,20 @@
 //! The panel of the tree editor: the parameters of the tree.
 
 use super::panels::{
-    button_grid, count, label, section, slider, tooltip, value_column, ToolButton,
+    button_grid, count, format, label, section, slider, tooltip, value_column, ToolButton,
 };
 use crate::{
     biomes::biome::{Biome, BiomeTree},
     editor::tree_editor::TreeEditor,
-    trees::params::{
-        ConiferParams, MAX_BRANCHES, MAX_HEIGHT_M, MAX_SPRAYS, MAX_WHORLS, MIN_HEIGHT_M, PRESETS,
+    trees::{
+        lod::{LodDistances, LEVEL_NAMES},
+        params::{
+            ConiferParams, MAX_BRANCHES, MAX_HEIGHT_M, MAX_SPRAYS, MAX_WHORLS, MIN_HEIGHT_M,
+            PRESETS,
+        },
     },
 };
-use dear_imgui_rs::{Ui, WindowFlags, WindowKey};
+use dear_imgui_rs::{SliderFlags, Ui, WindowFlags, WindowKey};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const BUTTON_HEIGHT: f32 = 26.0;
@@ -51,6 +55,9 @@ pub fn parameters(
             if section(ui, "Bark", true) {
                 bark(ui, column, &mut editor.params);
             }
+            if section(ui, "Level of detail", true) {
+                distances(ui, column, &mut editor.lod);
+            }
         });
     replaced
 }
@@ -58,11 +65,13 @@ pub fn parameters(
 /// The tree of the forest, and the button that makes it the one being edited.
 /// The biome keeps the rest of what it has: the grass, the heights and the share.
 fn use_on_map(ui: &Ui, editor: &TreeEditor, on_map: &mut Biome) -> bool {
-    let edited = editor.params.clamped();
+    let edited = editor.tree();
     let current = on_map.first_tree();
     let name = current.map_or("none", |tree| tree.name.as_str());
     ui.text_wrapped(format!("The forest of the map grows: {name}."));
-    let _same = ui.begin_disabled_with_cond(current.is_some_and(|tree| tree.params == edited));
+    let _same = ui.begin_disabled_with_cond(
+        current.is_some_and(|tree| (tree.params, tree.lod) == (edited.params, edited.lod)),
+    );
     let pressed = ui.button_with_size("Use on the map##tree", [-1.0, 0.0]);
     tooltip(
         ui,
@@ -71,12 +80,13 @@ fn use_on_map(ui: &Ui, editor: &TreeEditor, on_map: &mut Biome) -> bool {
     );
     if pressed {
         let name = match editor.library.name.trim() {
-            "" => edited.preset_name().unwrap_or("Tree"),
+            "" => edited.params.preset_name().unwrap_or("Tree"),
             saved => saved,
         };
         let tree = BiomeTree {
             name: name.to_string(),
-            params: edited,
+            params: edited.params,
+            lod: edited.lod,
             ..current.cloned().unwrap_or_default()
         };
         on_map.trees = vec![tree];
@@ -243,6 +253,43 @@ fn foliage(ui: &Ui, column: f32, params: &mut ConiferParams) {
     tooltip(
         ui,
         "The colour of the needles, from dark blue-green to light yellow-green.",
+    );
+}
+
+/// How far each level of the tree is drawn on the map, in the Scene and in the
+/// Biomes workspace. The preview is not affected: its drop-down picks a level.
+fn distances(ui: &Ui, column: f32, lod: &mut LodDistances) {
+    for (level, name) in LEVEL_NAMES.into_iter().enumerate() {
+        let [min, max] = lod.bounds(level);
+        let mut end = lod.ends_m[level];
+        label(ui, column, &format!("{name} ends"));
+        ui.set_next_item_width(-1.0);
+        if ui
+            .slider_config(format!("##tree_lod_end{level}"), min, max)
+            .flags(SliderFlags::ALWAYS_CLAMP)
+            .display_format(format("%.0f m"))
+            .build(&mut end)
+        {
+            lod.set(level, end);
+        }
+        tooltip(
+            ui,
+            if level + 1 < LEVEL_NAMES.len() {
+                "The tree is drawn at this level up to this far from the camera, and at \
+                 the next one beyond. It keeps its order with the other distances."
+            } else {
+                "The crossed cards are drawn up to this far from the camera. Beyond it, the tree is \
+                 a single triangle. In shadows they end by 700 m at most."
+            },
+        );
+    }
+    label(ui, column, "");
+    if ui.button_with_size("Default distances##tree_lod", [-1.0, 0.0]) {
+        *lod = LodDistances::DEFAULT;
+    }
+    tooltip(
+        ui,
+        "The distances that every tree had before they could be set.",
     );
 }
 

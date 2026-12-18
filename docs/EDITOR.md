@@ -50,7 +50,7 @@ An entity that is selected is `SceneItem::Entity` with `Shell::entity`; `SceneIt
 
 Changing the selection puts the tool down: a tool is shown by the element that owns it. **Settings** keeps what depends on the machine and not on the map: Rendering, HDR, Camera, Cloud quality, Grass (draw distance and levels of detail) and Water.
 
-The **Trees** workspace has its own panels and dock layout (Tree, Preview with its own toolbar, Library); see [TREES](TREES.md). The settings file keeps the workspace; `RG_WORKSPACE=trees` opens it, which is how a `--capture` shows it.
+The **Trees** workspace has its own panels and dock layout (Tree, with the distances at which each level of detail of the tree ends on the map, Preview with its own toolbar, Library); see [TREES](TREES.md). The settings file keeps the workspace; `RG_WORKSPACE=trees` opens it, which is how a `--capture` shows it.
 
 The **Biomes** workspace (Biome panel, Preview, Library; `ui/biome_panel.rs`, `biome_library.rs`, `biome_preview.rs`, state in `editor/biome_editor.rs`) edits a biome apart from the map and shows it on a test patch: see [BIOMES](BIOMES.md#the-biomes-workspace). `RG_WORKSPACE=biomes` opens it.
 

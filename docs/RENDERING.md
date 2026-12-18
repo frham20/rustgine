@@ -114,7 +114,7 @@ HLSL trap: `condition ? f() : g()` evaluates both sides. Put costly work under `
 | LOD thread counts | `terrain.rs` `UPDATE_THREADS`, `REDUCE_THREADS`, `ROOT_THREADS` | `terrain_lod.hlsl` |
 | Grass blades and groups | `grass.rs` `MAX_BLADES`, `grass/compute.rs` `GROUP_WIDTH` | `grass_common.hlsli`, `grass_generate.hlsl` |
 | Grass wind period | `scene.rs` `WIND_PERIOD` | `grass.hlsl` (0.65 rad/s) |
-| Levels of the forest 5 and their order | `trees/map_mesh.rs` `LEVELS`, `renderer/scenery/mod.rs` `LODS_PER_VIEW` and the six root constants of `prepare_forest_draws` | `forest_cull.hlsl` `LODS`, `ForestCull`; `scenery.hlsl` `CARDS_LOD`, `FACING_LOD` |
+| Levels of the forest 5 and their order | `trees/map_mesh.rs` `LEVELS`, `renderer/scenery/mod.rs` `LODS_PER_VIEW` and the ten root constants of `prepare_forest_draws` (`FOREST_CONSTANTS`: the stand count, five indices, the four distances at which the tree's levels end) | `forest_cull.hlsl` `LODS`, `ForestCull`; `scenery.hlsl` `CARDS_LOD`, `FACING_LOD` |
 | Tree seed scale 13.198 | `terrain/trees.rs` `SEED_SCALE` | `scenery.hlsl` |
 | Scale of the beams of sunlight 4 | `renderer/layout.rs` `GOD_RAYS_DIVISOR` | `god_rays.hlsl` `RAYS_DIVISOR` |
 | Cloud shapes and constants | `clouds.rs` `Shape`, `CloudSettings::constants` | `clouds.hlsli` |

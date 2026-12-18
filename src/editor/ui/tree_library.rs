@@ -58,7 +58,7 @@ fn saved_trees(ui: &Ui, column: f32, editor: &mut TreeEditor, error: &mut Option
         ui.button_with_size(text, [-1.0, 0.0])
     };
     if saved {
-        *error = editor.library.save(&editor.params).err();
+        *error = editor.library.save(&editor.tree()).err();
     }
     ui.spacing();
     if editor.library.names().is_empty() {
@@ -73,8 +73,9 @@ fn saved_trees(ui: &Ui, column: f32, editor: &mut TreeEditor, error: &mut Option
     }
     if let Some(name) = picked {
         match editor.library.load(&name) {
-            Ok(params) => {
-                editor.params = params;
+            Ok(tree) => {
+                editor.params = tree.params;
+                editor.lod = tree.lod;
                 editor.frame();
             }
             Err(message) => *error = Some(message),

@@ -53,9 +53,9 @@ The preview needs a map to draw, so while the workspace is open the renderer sho
 
 ## Files
 
-`.rgbiome` is text, one `key=value` per line, versioned (`rgbiome=1`): the keys of `Biome::visit`, `name`, and `tree.N.name` for each tree. The trees are `tree.0.` upwards, as many as have a name; their keys are the ones of the `.rgtree` file after `tree.N.`. A missing or bad value keeps the default (the Pine for the parameters of a tree), and a number out of its range is clamped. `RG_BIOME=file.rgbiome` gives the first map of the editor that biome.
+`.rgbiome` is text, one `key=value` per line, versioned (`rgbiome=1`): the keys of `Biome::visit`, `name`, and `tree.N.name` for each tree. The trees are `tree.0.` upwards, as many as have a name; their keys are the ones of the `.rgtree` file after `tree.N.` (the distances of the levels of detail, `lod0_end_m` to `billboard_end_m`, included: a file without them gives the tree the default ones). A missing or bad value keeps the default (the Pine for the parameters of a tree), and a number out of its range is clamped. `RG_BIOME=file.rgbiome` gives the first map of the editor that biome.
 
-Inside `.rgterrain` the biome is flag 128 ([TERRAIN](TERRAIN.md), file format).
+Inside `.rgterrain` the biome is flag 128 ([TERRAIN](TERRAIN.md), file format); the distances of the levels of detail of its trees are flag 2048, at the end of the same section, written only if one tree has other than the default distances (`biomes::binary`).
 
 ## Planned
 

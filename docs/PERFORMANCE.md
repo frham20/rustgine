@@ -58,6 +58,8 @@ Lights of the entities (still views at 5 km, maximised window, `lighting` interv
 
 That is at most about +0.25 ms (high) and +0.13 ms (low) for the 32 allowed, with every pixel in range of every light. Measured with another copy of the editor open, so the numbers are only good to about ±0.1 ms.
 
+Distances of the levels of detail of each tree (the `Fly` phase of a 5 km mountain map, `RG_SCENARIOS=all`, GPU mean 3.24 ms before and 3.22 ms after the tree's own distances replaced the constants of `forest_cull.hlsl`; `forest_draws` 0.046 ms both; they are root constants, so the cost is nil). What costs is a long distance chosen for a tree: in the same flight, the default distances give 1.46 ms of shadows, LOD 0 to LOD 2 ending at 600, 700 and 800 m give 20 ms, and all the levels ending at 5 to 8 m (single triangles) give 0.6 ms. (Measured with a temporary variable that set the distances of the first tree; to try some, set them in the Tree panel and use the tree on the map.)
+
 ## Where the time goes
 
 GPU bound everywhere. The terrain G-buffer is the largest pass (about 2 ms of shading, 0.5 ms of geometry at 5 km). A lake in view adds 0.45 ms of reflection. Shadows cost 0.8 to 1.3 ms while the camera moves and 0.08 ms when it is still. A stroke restarts the refinement and redraws the shadows. The beams of sunlight add 0.25 to 0.45 ms at 16 km (`lighting` interval), at a quarter of the scene's size with 32 samples.

@@ -311,6 +311,9 @@ impl Renderer {
         self.record_now(|device, list, staging, scene| {
             scene.scenery.set_trees(device, list, staging, &grown)
         })?;
+        self.scene
+            .scenery
+            .set_distances(biome.trees.iter().map(|tree| tree.lod));
         self.map_sync.growth.keep_only(biome);
         Ok(())
     }
@@ -319,6 +322,10 @@ impl Renderer {
     /// them. With `wait`, the trees are grown before this returns.
     unsafe fn show_trees(&mut self, biome: &Biome, wait: bool) -> Result<()> {
         if self.shows_species(biome) {
+            // How far each tree is drawn follows the biome at once, whatever the trees.
+            self.scene
+                .scenery
+                .set_distances(biome.trees.iter().map(|tree| tree.lod));
             // The forest is sown again when the biome changes how it is sown.
             if self.scene.terrain.set_biome(biome) {
                 let area = Area::around(Vec2::ZERO, self.scene.terrain.map().side_m());
@@ -336,6 +343,9 @@ impl Renderer {
         // GPU has to be idle.
         self.record_now(|device, list, staging, scene| {
             scene.scenery.set_trees(device, list, staging, &grown)?;
+            scene
+                .scenery
+                .set_distances(biome.trees.iter().map(|tree| tree.lod));
             scene.terrain.set_biome(biome);
             scene
                 .scenery

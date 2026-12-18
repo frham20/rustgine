@@ -10,7 +10,9 @@ StructuredBuffer<Stand> stands : register(t7);
 RWByteAddressBuffer draws : register(u0);
 // The indices of each level of detail, nearest first: the three meshes of the tree, the crossed
 // cards, the triangle.
-cbuffer ForestCull : register(b1) { uint standCount; uint3 meshIndices; uint2 farIndices; }
+// The distances at which the levels of the tree give way to the next, the tree's own: the
+// ends of LOD 0 and LOD 1, then those of LOD 2 and of the cards.
+cbuffer ForestCull : register(b1) { uint standCount; uint3 meshIndices; uint2 farIndices; float2 nearEnds; float2 farEnds; }
 
 // Each view owns one stream for each level of detail, each starting with a command count. Commands
 // contain a vertex root constant followed by D3D12_DRAW_INDEXED_ARGUMENTS.
@@ -23,11 +25,9 @@ static const uint CULLED = 0;
 static const uint LODS = 5;
 static const uint CARDS_LOD = 3;
 static const uint FAR_LOD = 4;
-// Where each level of the tree gives way to the next, then where the cards give way to the triangle.
-static const float LOD_DISTANCES_METERS[3] = { 45.0, 110.0, 240.0 };
-// Past these distances a tree is drawn as a single triangle. Its crown is then a
-// few pixels wide on screen, or a few texels wide in a shadow map.
-static const float FAR_DISTANCE_METERS = 2500.0;
+// Past its distance a tree is drawn as a single triangle. Its crown is then a few
+// pixels wide on screen, or a few texels wide in a shadow map: in shadows the cards
+// end at this distance if the tree's own are farther.
 static const float FAR_SHADOW_DISTANCE_METERS = 700.0;
 // The farthest shadow cascade reaches over the whole map, and its texels are
 // wider than a crown. Trees beyond this distance cast no shadow.
@@ -58,11 +58,12 @@ uint classify(Stand stand, uint view, float4x4 projection) {
             && distanceSquared > LAST_CASCADE_REACH_METERS * LAST_CASCADE_REACH_METERS) {
         return CULLED;
     }
-    float farDistance = shadow ? FAR_SHADOW_DISTANCE_METERS : FAR_DISTANCE_METERS;
+    // Where each level of the tree gives way to the next, then where the cards give way to the triangle.
+    float ends[4] = { nearEnds.x, nearEnds.y, farEnds.x, shadow ? min(farEnds.y, FAR_SHADOW_DISTANCE_METERS) : farEnds.y };
     [unroll] for (uint level = 0; level < 3; ++level) {
-        if (distanceSquared < LOD_DISTANCES_METERS[level] * LOD_DISTANCES_METERS[level]) return level + 1;
+        if (distanceSquared < ends[level] * ends[level]) return level + 1;
     }
-    return distanceSquared < farDistance * farDistance ? CARDS_LOD + 1 : FAR_LOD + 1;
+    return distanceSquared < ends[3] * ends[3] ? CARDS_LOD + 1 : FAR_LOD + 1;
 }
 
 [numthreads(THREADS_PER_VIEW, 1, 1)]

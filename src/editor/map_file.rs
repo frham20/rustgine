@@ -34,6 +34,10 @@
 //!   length of the section as a last `u32`, which tells where it begins, since the
 //!   biome before it takes the rest of the file (`ecs::binary`). Files without it
 //!   have no entities;
+//! - with bit 11, the distances at which the levels of each tree of the biome end,
+//!   at the end of the biome's section (`biomes::binary`), so that it needs bit 7.
+//!   Files without it give the trees the default distances, which is what a map
+//!   whose distances are all the default's is written as;
 //! - a `u64` checksum (FNV-1a over the 32-bit words) of everything before it.
 
 use crate::atmosphere::{self, Atmosphere};
@@ -78,6 +82,7 @@ const BIOME: u32 = 128;
 const KINDS: u32 = 256;
 const ATMOSPHERE: u32 = 512;
 const ENTITIES: u32 = 1024;
+const LODS: u32 = 2048;
 /// The parameters of `ConiferParams`, a word each. A test keeps it true.
 const SPECIES_FIELDS: usize = 20;
 const SPECIES_BYTES: usize = 4 * SPECIES_FIELDS;
@@ -132,6 +137,7 @@ fn write(map: &TerrainMap, entity_bytes: &[u8], path: &Path) -> Result<()> {
         } else {
             BIOME
         }
+        | if binary::has_lods(&map.biome) { LODS } else { 0 }
         | if map.atmosphere == Atmosphere::default() {
             0
         } else {
@@ -220,7 +226,7 @@ fn write(map: &TerrainMap, entity_bytes: &[u8], path: &Path) -> Result<()> {
         file.write_all(&bytes)?;
     }
     if flags & BIOME != 0 {
-        let bytes = binary::encode(&map.biome);
+        let bytes = binary::encode(&map.biome, flags & LODS != 0);
         checksum.add(&bytes);
         file.write_all(&bytes)?;
     }
@@ -275,7 +281,8 @@ pub fn load(path: &Path) -> Result<(TerrainMap, World)> {
             | BIOME
             | KINDS
             | ATMOSPHERE
-            | ENTITIES)
+            | ENTITIES
+            | LODS)
         != 0
     {
         return Err(invalid("the file has unknown layers"));
@@ -309,6 +316,11 @@ pub fn load(path: &Path) -> Result<(TerrainMap, World)> {
     if flags & KINDS != 0 && !with_trees {
         return Err(invalid(
             "the file gives species to trees that it does not have",
+        ));
+    }
+    if flags & LODS != 0 && !with_biome {
+        return Err(invalid(
+            "the file gives distances to trees of a biome that it does not have",
         ));
     }
     let shortest = expected
@@ -408,7 +420,7 @@ pub fn load(path: &Path) -> Result<(TerrainMap, World)> {
     };
     let biome_bytes = length - expected - trees_bytes;
     if with_biome {
-        biome = read_biome(&mut file, &mut checksum, biome_bytes)?;
+        biome = read_biome(&mut file, &mut checksum, biome_bytes, flags & LODS != 0)?;
     } else if biome_bytes != 0 {
         return Err(invalid("the file is truncated or damaged"));
     }
@@ -548,23 +560,24 @@ fn kinds_bytes(count: usize) -> usize {
 }
 
 /// Reads the biome section, which is `section` bytes long.
-fn read_biome(file: &mut File, checksum: &mut Checksum, section: u64) -> Result<Biome> {
+fn read_biome(file: &mut File, checksum: &mut Checksum, section: u64, lods: bool) -> Result<Biome> {
     if !(binary::MIN_BYTES as u64..=binary::MAX_BYTES as u64).contains(&section) {
         return Err(invalid("the biome of the file is damaged"));
     }
     let mut bytes = vec![0; section as usize];
     file.read_exact(&mut bytes)?;
     checksum.add(&bytes);
-    binary::decode(&bytes).map_err(invalid)
+    binary::decode(&bytes, lods).map_err(invalid)
 }
 
 /// Checks that the biome is one that `load` reads back.
 fn check_biome(biome: &Biome) -> Result<()> {
-    let bytes = binary::encode(biome);
+    let lods = binary::has_lods(biome);
+    let bytes = binary::encode(biome, lods);
     if bytes.len() > binary::MAX_BYTES {
         return Err(invalid("the biome of the map is too long to save"));
     }
-    binary::decode(&bytes).map(drop).map_err(invalid)
+    binary::decode(&bytes, lods).map(drop).map_err(invalid)
 }
 
 /// The entities as the file keeps them: empty for none, and checked to be ones
@@ -649,6 +662,7 @@ fn invalid(message: impl Into<String>) -> Error {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::trees::lod::LodDistances;
 
     /// The section of the tree has a fixed length in the file.
     #[test]
@@ -682,6 +696,9 @@ mod tests {
         map.biome.trees.push(BiomeTree {
             name: "Spruce".into(),
             params: ConiferParams::SPRUCE,
+            lod: LodDistances {
+                ends_m: [20.0, 60.0, 120.0, 900.0],
+            },
             share: 30.0,
             height_min_m: 14.0,
             height_max_m: 30.0,

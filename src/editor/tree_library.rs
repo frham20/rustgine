@@ -1,6 +1,6 @@
 //! The saved trees: one `.rgtree` file each, in a folder of the user's.
 
-use crate::trees::{file, params::ConiferParams};
+use crate::trees::file::{self, Tree};
 use std::{env, fs, path::PathBuf};
 
 pub struct TreeLibrary {
@@ -79,28 +79,28 @@ impl TreeLibrary {
         self.path(name).is_ok()
     }
 
-    /// Saves `params` under the name in the box.
-    pub fn save(&mut self, params: &ConiferParams) -> Result<(), String> {
+    /// Saves `tree` under the name in the box.
+    pub fn save(&mut self, tree: &Tree) -> Result<(), String> {
         let path = self.path(&self.name)?;
         let failed = |error| format!("Could not save {}\n\n{error}", path.display());
         if let Some(folder) = path.parent() {
             fs::create_dir_all(folder).map_err(failed)?;
         }
-        file::save(params, &path).map_err(failed)?;
+        file::save(tree, &path).map_err(failed)?;
         self.scan();
         Ok(())
     }
 
     /// The tree saved as `name`.
-    pub fn read(&self, name: &str) -> Result<ConiferParams, String> {
+    pub fn read(&self, name: &str) -> Result<Tree, String> {
         let path = self.path(name)?;
         file::load(&path).map_err(|error| format!("Could not open {}\n\n{error}", path.display()))
     }
 
     /// The tree saved as `name`, which goes into the box.
-    pub fn load(&mut self, name: &str) -> Result<ConiferParams, String> {
-        let params = self.read(name)?;
+    pub fn load(&mut self, name: &str) -> Result<Tree, String> {
+        let tree = self.read(name)?;
         self.name = name.to_string();
-        Ok(params)
+        Ok(tree)
     }
 }

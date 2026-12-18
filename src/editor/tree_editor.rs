@@ -7,6 +7,8 @@ use crate::{
     renderer::TreePreview,
     trees::{
         billboard::billboard,
+        file::Tree,
+        lod::LodDistances,
         model::{generate, Detail, TreeMesh},
         params::ConiferParams,
         texture::{Materials, Texture},
@@ -32,6 +34,9 @@ pub enum Shown {
 pub struct TreeEditor {
     /// What the panel edits. The mesh follows it.
     pub params: ConiferParams,
+    /// How far each level of the tree is drawn on the map. They do not change
+    /// the mesh, which is not grown again when they do.
+    pub lod: LodDistances,
     pub view: ViewSettings,
     pub camera: OrbitCamera,
     /// Whether the tree turns on its own.
@@ -64,6 +69,7 @@ impl TreeEditor {
         let params = ConiferParams::default();
         Self {
             params,
+            lod: LodDistances::DEFAULT,
             view: ViewSettings::default(),
             camera: OrbitCamera::framing(params.height_m),
             turntable: false,
@@ -80,6 +86,14 @@ impl TreeEditor {
             billboard: None,
             serial: 0,
             size: None,
+        }
+    }
+
+    /// The tree as a file or the map keeps it, with its values in their ranges.
+    pub fn tree(&self) -> Tree {
+        Tree {
+            params: self.params.clamped(),
+            lod: self.lod.clamped(),
         }
     }
 

@@ -39,6 +39,10 @@ pub const TREE_PICTURES_ROOT: u32 = 17;
 /// The root constant of the passes that have no cascade to name: the size of a
 /// bloom level, or the number of levels that the output adds.
 pub const PASS_CONSTANT_ROOT: u32 = 1;
+/// The root constants of the forest's compute passes: the stands, the indices of
+/// the five levels and the distances at which the levels of a tree end, as
+/// `ForestCull` in `forest_cull.hlsl`.
+pub const FOREST_CONSTANTS: u32 = 10;
 
 pub const INDEXED_INSTANCE_STRIDE: u32 =
     (size_of::<u32>() + size_of::<D3D12_DRAW_INDEXED_ARGUMENTS>()) as u32;
@@ -620,7 +624,7 @@ impl Pipelines {
                     Constants: D3D12_ROOT_CONSTANTS {
                         ShaderRegister: 1,
                         RegisterSpace: 0,
-                        Num32BitValues: 6,
+                        Num32BitValues: FOREST_CONSTANTS,
                     },
                 },
                 ..Default::default()

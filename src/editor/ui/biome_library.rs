@@ -5,7 +5,10 @@ use super::panels::{label, section, tooltip, value_column};
 use crate::{
     biomes::biome::{BiomeTree, MAX_TREES},
     editor::EditorState,
-    trees::params::{ConiferParams, MAX_HEIGHT_M, MIN_HEIGHT_M},
+    trees::{
+        file::Tree,
+        params::{MAX_HEIGHT_M, MIN_HEIGHT_M},
+    },
 };
 use dear_imgui_rs::{Ui, WindowFlags, WindowKey};
 
@@ -28,7 +31,7 @@ pub fn draw(ui: &Ui, key: &WindowKey, open: &mut bool, state: &mut EditorState) 
 
 /// A tree of the biome with the heights that a tree of these parameters grows
 /// to, and as much share as the others have on average.
-fn new_tree(name: &str, params: ConiferParams, others: &[BiomeTree]) -> BiomeTree {
+fn new_tree(name: &str, tree: Tree, others: &[BiomeTree]) -> BiomeTree {
     // Not the name of a tree that the biome has: "Pine", then "Pine 2".
     let taken = |name: &str| others.iter().any(|tree| tree.name == name);
     let mut unique = name.to_string();
@@ -38,7 +41,7 @@ fn new_tree(name: &str, params: ConiferParams, others: &[BiomeTree]) -> BiomeTre
         number += 1;
     }
     let name = unique.as_str();
-    let height = params.clamped().height_m;
+    let height = tree.params.clamped().height_m;
     let share = if others.is_empty() {
         100.0
     } else {
@@ -46,7 +49,8 @@ fn new_tree(name: &str, params: ConiferParams, others: &[BiomeTree]) -> BiomeTre
     };
     BiomeTree {
         name: name.to_string(),
-        params,
+        params: tree.params,
+        lod: tree.lod,
         share,
         height_min_m: (height * 0.7).clamp(MIN_HEIGHT_M, MAX_HEIGHT_M),
         height_max_m: (height * 1.3).clamp(MIN_HEIGHT_M, MAX_HEIGHT_M),
@@ -60,10 +64,10 @@ fn add_tree(ui: &Ui, state: &mut EditorState) {
         ui.text_wrapped(format!("A biome has at most {MAX_TREES} trees."));
     }
     let _full = ui.begin_disabled_with_cond(full);
-    let current = state.tree_editor.params.clamped();
+    let current = state.tree_editor.tree();
     let library = &state.tree_editor.library;
     let name = match library.name.trim() {
-        "" => current.preset_name().unwrap_or("Tree"),
+        "" => current.params.preset_name().unwrap_or("Tree"),
         saved => saved,
     }
     .to_string();
@@ -87,8 +91,8 @@ fn add_tree(ui: &Ui, state: &mut EditorState) {
     }
     if let Some(saved) = added {
         match library.read(&saved) {
-            Ok(params) => {
-                let tree = new_tree(&saved, params, &editor.edited.trees);
+            Ok(read) => {
+                let tree = new_tree(&saved, read, &editor.edited.trees);
                 editor.edited.trees.push(tree);
                 editor.selected = editor.edited.trees.len() - 1;
             }

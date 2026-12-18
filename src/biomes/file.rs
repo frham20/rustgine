@@ -10,12 +10,15 @@
 //! tree.0.name=Pine
 //! tree.0.share=60
 //! tree.0.height_min=11
+//! tree.0.lod0_end_m=45
 //! ```
 //!
 //! The trees are `tree.0.` upwards, as many as have a name. A key that the file
 //! lacks, or gives as something other than a number, keeps the value of the
 //! default biome (the Pine, for the parameters of a tree); a number out of its
-//! range comes back into it.
+//! range comes back into it. The distances at which a tree's levels of detail end
+//! (`tree.0.lod0_end_m` to `billboard_end_m`) are the default's in a file from
+//! before they could be set.
 
 use super::biome::{clean_name, Biome, BiomeTree, MAX_TREES};
 use crate::trees::params::Field;
@@ -32,12 +35,14 @@ fn text(biome: &Biome) -> String {
         out += &format!("tree.{i}.name={}\n", tree.name);
     }
     let mut copy = biome.clone();
-    copy.visit(&mut |key, field| {
+    let mut write = |key: &str, field: Field| {
         out += &match field {
             Field::Number(value, ..) => format!("{key}={value}\n"),
             Field::Count(value, ..) => format!("{key}={value}\n"),
         };
-    });
+    };
+    copy.visit(&mut write);
+    copy.visit_lod(&mut write);
     out
 }
 
@@ -67,7 +72,7 @@ pub fn parse(text: &str) -> Result<Biome, String> {
             ..BiomeTree::default()
         })
         .collect();
-    biome.visit(&mut |key, field| {
+    let mut read = |key: &str, field: Field| {
         let Some(text) = lines.get(key) else { return };
         match field {
             Field::Number(value, ..) => {
@@ -77,7 +82,9 @@ pub fn parse(text: &str) -> Result<Biome, String> {
             }
             Field::Count(value, ..) => *value = text.parse().unwrap_or(*value),
         }
-    });
+    };
+    biome.visit(&mut read);
+    biome.visit_lod(&mut read);
     Ok(biome.clamped())
 }
 
@@ -96,6 +103,7 @@ pub fn save(biome: &Biome, path: &Path) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::trees::lod::LodDistances;
 
     /// What a biome writes reads back as the same biome.
     #[test]
@@ -110,6 +118,9 @@ mod tests {
         biome.trees.push(BiomeTree {
             name: "Spruce".into(),
             params: crate::trees::params::ConiferParams::SPRUCE,
+            lod: crate::trees::lod::LodDistances {
+                ends_m: [30.0, 80.0, 200.0, 1800.0],
+            },
             share: 12.5,
             height_min_m: 9.0,
             height_max_m: 33.3,
@@ -130,6 +141,11 @@ mod tests {
         assert_eq!(biome.trees[1].share, 100.0);
         assert_eq!(biome.trees[1].height_min_m, 60.0);
         assert_eq!(biome.trees[1].height_max_m, 60.0);
+        // A file from before the distances could be set has the default ones.
+        assert!(biome
+            .trees
+            .iter()
+            .all(|tree| tree.lod == LodDistances::DEFAULT));
         assert_eq!(biome.grass.density_percent, 50);
         assert!(parse("name=Test").is_err());
     }

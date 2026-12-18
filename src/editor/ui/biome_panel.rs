@@ -121,7 +121,10 @@ fn trees(ui: &Ui, column: f32, state: &mut EditorState) {
     );
     if reread {
         match library.read(&tree.name) {
-            Ok(params) => tree.params = params,
+            Ok(saved) => {
+                tree.params = saved.params;
+                tree.lod = saved.lod;
+            }
             Err(message) => *state.files.error_mut() = Some(message),
         }
     }
