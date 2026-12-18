@@ -3,6 +3,7 @@
 //! its parent, and components (a camera, a light). CPU only, no Direct3D: the
 //! editor depends on it, never the reverse.
 
+pub mod binary;
 pub mod component;
 pub mod id;
 pub mod transform;

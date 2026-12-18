@@ -269,9 +269,10 @@ fn open(hwnd: HWND, state: &mut EditorState) -> Result<(), String> {
     let Some(path) = choose_path(hwnd, Dialog::Open, state.path.as_deref(), TERRAIN)? else {
         return Ok(());
     };
-    let map = file::load(&path)
+    let (map, entities) = file::load(&path)
         .map_err(|error| format!("Could not open {}\n\n{error}", path.display()))?;
     replace(state, map, Some(path));
+    state.entities = entities;
     Ok(())
 }
 
@@ -294,7 +295,7 @@ fn save_as(hwnd: HWND, state: &mut EditorState) -> Result<(), String> {
 }
 
 fn save(state: &mut EditorState, path: PathBuf) -> Result<(), String> {
-    file::save(&state.map, &path)
+    file::save(&state.map, &state.entities, &path)
         .map_err(|error| format!("Could not save {}\n\n{error}", path.display()))?;
     state.path = Some(path);
     state.unsaved = false;

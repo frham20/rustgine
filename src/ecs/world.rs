@@ -60,6 +60,10 @@ pub enum Error {
     NameTaken(String),
     /// An entity cannot be its own ancestor.
     Cycle,
+    /// The identity is already used.
+    IdTaken,
+    /// The name is empty or too long.
+    BadName,
     /// The hierarchy would have more than `MAX_DEPTH` levels.
     TooDeep,
 }
@@ -75,6 +79,11 @@ impl fmt::Display for Error {
                 "An entity cannot be put under one of its own children."
             ),
             Self::TooDeep => write!(out, "The hierarchy has at most {MAX_DEPTH} levels."),
+            Self::IdTaken => write!(out, "The identity is already used."),
+            Self::BadName => write!(
+                out,
+                "The name is empty or longer than {MAX_NAME_BYTES} bytes."
+            ),
         }
     }
 }
@@ -129,6 +138,10 @@ fn stem(name: &str) -> &str {
 impl World {
     pub fn len(&self) -> usize {
         self.by_id.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.by_id.is_empty()
     }
 
     pub fn contains(&self, id: EntityId) -> bool {
@@ -205,6 +218,39 @@ impl World {
         let id = self.new_id();
         self.add(id, name, transform.sanitized(), parent, None);
         Ok(id)
+    }
+
+    /// Puts back an entity as a file kept it: with its identity and its name, as
+    /// they are. The parent has to be there already.
+    pub fn restore(
+        &mut self,
+        id: EntityId,
+        name: &str,
+        transform: Transform,
+        parent: Option<EntityId>,
+    ) -> Result<(), Error> {
+        if self.len() >= MAX_ENTITIES {
+            return Err(Error::Full);
+        }
+        if self.contains(id) {
+            return Err(Error::IdTaken);
+        }
+        if name.is_empty() || name.len() > MAX_NAME_BYTES {
+            return Err(Error::BadName);
+        }
+        if let Some(other) = self.find(name) {
+            return Err(Error::NameTaken(
+                self.name(other).unwrap_or_default().to_owned(),
+            ));
+        }
+        let parent = parent
+            .map(|id| self.handle(id).ok_or(Error::Missing))
+            .transpose()?;
+        if parent.is_some_and(|parent| self.depth(parent) + 1 >= MAX_DEPTH) {
+            return Err(Error::TooDeep);
+        }
+        self.add(id, name.to_owned(), transform.sanitized(), parent, None);
+        Ok(())
     }
 
     /// An identity that no entity has.
@@ -393,6 +439,20 @@ impl World {
             .iter()
             .filter_map(|&h| self.entity(h))
             .map(|entity| entity.id)
+    }
+
+    /// Every entity, each one after its parent: the order of the tree and of the
+    /// file.
+    pub fn ids(&self) -> Vec<EntityId> {
+        let mut order = Vec::with_capacity(self.len());
+        let mut stack: Vec<Handle> = self.roots.iter().rev().copied().collect();
+        while let Some(handle) = stack.pop() {
+            if let Some(entity) = self.entity(handle) {
+                order.push(entity.id);
+                stack.extend(entity.children.iter().rev());
+            }
+        }
+        order
     }
 
     /// The entity and all that is under it, each one after its parent.

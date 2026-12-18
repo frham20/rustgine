@@ -29,6 +29,11 @@
 //! - with bit 9, the atmosphere of the map, after the biome: the numbers of
 //!   `Atmosphere::visit`, one 4-byte word each (`atmosphere::binary`). Files
 //!   without it have the default atmosphere;
+//! - with bit 10, the entities of the scene, after the atmosphere: a `u32` count,
+//!   then each entity (identity, parent, name, transform, components) and the
+//!   length of the section as a last `u32`, which tells where it begins, since the
+//!   biome before it takes the rest of the file (`ecs::binary`). Files without it
+//!   have no entities;
 //! - a `u64` checksum (FNV-1a over the 32-bit words) of everything before it.
 
 use crate::atmosphere::{self, Atmosphere};
@@ -36,6 +41,7 @@ use crate::biomes::{
     binary,
     biome::{Biome, BiomeTree},
 };
+use crate::ecs::{binary as entity_binary, world::World};
 use crate::terrain::{
     generator::hydrology::RiverParams,
     map::{grid_for, TerrainMap, CELL_BLOCK, MAX_SIDE_M, MAX_STEP_M, MIN_SIDE_M, MIN_STEP_M},
@@ -49,7 +55,7 @@ use crate::trees::params::{ConiferParams, Field};
 use glam::Vec2;
 use std::{
     fs::{self, File},
-    io::{Error, ErrorKind, Read, Result, Write},
+    io::{Error, ErrorKind, Read, Result, Seek, SeekFrom, Write},
     path::Path,
 };
 
@@ -71,6 +77,7 @@ const SPECIES: u32 = 64;
 const BIOME: u32 = 128;
 const KINDS: u32 = 256;
 const ATMOSPHERE: u32 = 512;
+const ENTITIES: u32 = 1024;
 /// The parameters of `ConiferParams`, a word each. A test keeps it true.
 const SPECIES_FIELDS: usize = 20;
 const SPECIES_BYTES: usize = 4 * SPECIES_FIELDS;
@@ -78,9 +85,9 @@ const TREES_HEADER_BYTES: usize = 8;
 const TREE_BYTES: usize = 12;
 const CHUNK_BYTES: usize = 1 << 16;
 
-/// Writes `map` next to `path` first and then renames it over `path`, so a failed
-/// save leaves the previous file as it was.
-pub fn save(map: &TerrainMap, path: &Path) -> Result<()> {
+/// Writes `map` and its entities next to `path` first and then renames it over
+/// `path`, so a failed save leaves the previous file as it was.
+pub fn save(map: &TerrainMap, entities: &World, path: &Path) -> Result<()> {
     // Never write a file that `load` would refuse.
     let samples = check_grid(map.cells, map.step_m, map.water_level)?;
     for layer in layers(map) {
@@ -91,13 +98,14 @@ pub fn save(map: &TerrainMap, path: &Path) -> Result<()> {
     }
     check_trees(&map.trees)?;
     check_biome(&map.biome)?;
+    let entity_bytes = encode_entities(entities)?;
     let mut name = path
         .file_name()
         .ok_or_else(|| Error::new(ErrorKind::InvalidInput, "the path names no file"))?
         .to_os_string();
     name.push(format!(".{}.tmp", std::process::id()));
     let temporary = path.with_file_name(name);
-    let result = write(map, &temporary).and_then(|()| fs::rename(&temporary, path));
+    let result = write(map, &entity_bytes, &temporary).and_then(|()| fs::rename(&temporary, path));
     if result.is_err() {
         let _ = fs::remove_file(&temporary);
     }
@@ -111,7 +119,7 @@ fn layers(map: &TerrainMap) -> impl Iterator<Item = &Vec<f32>> {
         .flatten()
 }
 
-fn write(map: &TerrainMap, path: &Path) -> Result<()> {
+fn write(map: &TerrainMap, entity_bytes: &[u8], path: &Path) -> Result<()> {
     let flags = if map.flow.is_some() { FLOW | RIVERS } else { 0 }
         | if map.sediment.is_some() { SEDIMENT } else { 0 }
         | if map.trees.is_empty() { 0 } else { TREES }
@@ -129,6 +137,7 @@ fn write(map: &TerrainMap, path: &Path) -> Result<()> {
         } else {
             ATMOSPHERE
         }
+        | if entity_bytes.is_empty() { 0 } else { ENTITIES }
         | if map
             .trees
             .placed
@@ -220,14 +229,18 @@ fn write(map: &TerrainMap, path: &Path) -> Result<()> {
         checksum.add(&bytes);
         file.write_all(&bytes)?;
     }
+    if flags & ENTITIES != 0 {
+        checksum.add(entity_bytes);
+        file.write_all(entity_bytes)?;
+    }
     file.write_all(&checksum.0.to_le_bytes())?;
     // The data has to be on disk before the rename replaces the previous file.
     file.sync_all()
 }
 
-/// Reads a map. The header and the file length are checked before anything large
-/// is allocated.
-pub fn load(path: &Path) -> Result<TerrainMap> {
+/// Reads a map and its entities. The header and the file length are checked
+/// before anything large is allocated.
+pub fn load(path: &Path) -> Result<(TerrainMap, World)> {
     let mut file = File::open(path)?;
     let length = file.metadata()?.len();
     let mut header = [0; HEADER_BYTES];
@@ -261,11 +274,17 @@ pub fn load(path: &Path) -> Result<TerrainMap> {
             | SPECIES
             | BIOME
             | KINDS
-            | ATMOSPHERE)
+            | ATMOSPHERE
+            | ENTITIES)
         != 0
     {
         return Err(invalid("the file has unknown layers"));
     }
+    let entity_bytes = if flags & ENTITIES != 0 {
+        entities_length(&mut file, length)?
+    } else {
+        0
+    };
     let arrays = 1 + u64::from((flags & (FLOW | SEDIMENT)).count_ones());
     let settings = if flags & RIVERS != 0 { RIVERS_BYTES } else { 0 }
         + if flags & VISTA != 0 { VISTA_BYTES } else { 0 }
@@ -279,7 +298,8 @@ pub fn load(path: &Path) -> Result<TerrainMap> {
             atmosphere::binary::BYTES
         } else {
             0
-        };
+        }
+        + entity_bytes;
     let expected = (HEADER_BYTES + settings + CHECKSUM_BYTES) as u64 + arrays * samples as u64 * 4;
     // The trees and the biome follow the arrays. The counts of the trees and the
     // end of the file say how long each of them is.
@@ -399,6 +419,13 @@ pub fn load(path: &Path) -> Result<TerrainMap> {
         checksum.add(&bytes);
         atmosphere = atmosphere::binary::decode(&bytes).map_err(invalid)?;
     }
+    let mut entities = World::default();
+    if flags & ENTITIES != 0 {
+        let mut bytes = vec![0; entity_bytes];
+        file.read_exact(&mut bytes)?;
+        checksum.add(&bytes);
+        entities = entity_binary::decode(&bytes).map_err(invalid)?;
+    }
     let mut stored = [0; CHECKSUM_BYTES];
     file.read_exact(&mut stored)?;
     if u64::from_le_bytes(stored) != checksum.0 {
@@ -421,7 +448,29 @@ pub fn load(path: &Path) -> Result<TerrainMap> {
     for values in layers(&map) {
         check_finite(values)?;
     }
-    Ok(map)
+    Ok((map, entities))
+}
+
+/// The length of the entities section, which ends with it, whose place is just
+/// before the checksum. Leaves the file where it was after the header.
+fn entities_length(file: &mut File, length: u64) -> Result<usize> {
+    let invalid_length = || invalid("the entities of the file are damaged");
+    if length < (HEADER_BYTES + CHECKSUM_BYTES + entity_binary::MIN_BYTES) as u64 {
+        return Err(invalid_length());
+    }
+    file.seek(SeekFrom::Start(length - CHECKSUM_BYTES as u64 - 4))?;
+    let mut word = [0; 4];
+    file.read_exact(&mut word)?;
+    file.seek(SeekFrom::Start(HEADER_BYTES as u64))?;
+    let bytes = u32::from_le_bytes(word) as usize;
+    let room = (length as usize).saturating_sub(HEADER_BYTES + CHECKSUM_BYTES);
+    if !(entity_binary::MIN_BYTES..=entity_binary::MAX_BYTES).contains(&bytes)
+        || !bytes.is_multiple_of(4)
+        || bytes > room
+    {
+        return Err(invalid_length());
+    }
+    Ok(bytes)
 }
 
 fn read_layer(file: &mut File, checksum: &mut Checksum, samples: usize) -> Result<Vec<f32>> {
@@ -516,6 +565,17 @@ fn check_biome(biome: &Biome) -> Result<()> {
         return Err(invalid("the biome of the map is too long to save"));
     }
     binary::decode(&bytes).map(drop).map_err(invalid)
+}
+
+/// The entities as the file keeps them: empty for none, and checked to be ones
+/// that `load` reads back.
+fn encode_entities(entities: &World) -> Result<Vec<u8>> {
+    if entities.is_empty() {
+        return Ok(Vec::new());
+    }
+    let bytes = entity_binary::encode(entities);
+    entity_binary::decode(&bytes).map(drop).map_err(invalid)?;
+    Ok(bytes)
 }
 
 /// Checks that the trees are numbers that the renderer can place.
@@ -627,8 +687,8 @@ mod tests {
             height_max_m: 30.0,
         });
         let path = temporary("biome");
-        save(&map, &path).unwrap();
-        let back = load(&path).unwrap();
+        save(&map, &World::default(), &path).unwrap();
+        let back = load(&path).unwrap().0;
         let _ = fs::remove_file(&path);
         assert_eq!(back.biome, map.biome);
         assert_eq!(back.trees, map.trees);
@@ -649,14 +709,14 @@ mod tests {
         map.atmosphere.look.haze = 2.5;
         map.atmosphere.god_rays_enabled = false;
         let path = temporary("atmosphere");
-        save(&map, &path).unwrap();
-        let back = load(&path).unwrap();
+        save(&map, &World::default(), &path).unwrap();
+        let back = load(&path).unwrap().0;
         assert!(back.atmosphere == map.atmosphere);
         assert_eq!(back.biome, map.biome);
         assert_eq!(back.trees, map.trees);
         map.atmosphere = Atmosphere::default();
-        save(&map, &path).unwrap();
-        let plain = load(&path).unwrap();
+        save(&map, &World::default(), &path).unwrap();
+        let plain = load(&path).unwrap().0;
         let _ = fs::remove_file(&path);
         assert!(plain.atmosphere == Atmosphere::default());
     }
@@ -683,7 +743,7 @@ mod tests {
         fs::write(&path, bytes).unwrap();
         let map = load(&path);
         let _ = fs::remove_file(&path);
-        let biome = map.unwrap().biome;
+        let biome = map.unwrap().0.biome;
         assert_eq!(biome.trees.len(), 1);
         assert_eq!(biome.trees[0].params, ConiferParams::SPRUCE);
         assert_eq!(biome.trees[0].name, "Spruce");
@@ -696,11 +756,11 @@ mod tests {
         let mut map = TerrainMap::flat(1024.0, 16.0);
         assert_eq!(map.vista.kind, VistaKind::Water);
         let path = temporary("vista");
-        save(&map, &path).unwrap();
-        assert_eq!(load(&path).unwrap().vista, map.vista);
+        save(&map, &World::default(), &path).unwrap();
+        assert_eq!(load(&path).unwrap().0.vista, map.vista);
         map.vista = VistaParams::mountains();
-        save(&map, &path).unwrap();
-        assert_eq!(load(&path).unwrap().vista, map.vista);
+        save(&map, &World::default(), &path).unwrap();
+        assert_eq!(load(&path).unwrap().0.vista, map.vista);
         // The same file without the flag and the 36 bytes of the vista.
         let mut bytes = fs::read(&path).unwrap();
         bytes.drain(HEADER_BYTES..HEADER_BYTES + VISTA_BYTES);
@@ -714,6 +774,65 @@ mod tests {
         fs::write(&path, bytes).unwrap();
         let old = load(&path);
         let _ = fs::remove_file(&path);
-        assert_eq!(old.unwrap().vista, VistaParams::mountains());
+        assert_eq!(old.unwrap().0.vista, VistaParams::mountains());
+    }
+
+    /// The entities come back from a saved file, after the atmosphere, with the
+    /// trees and the biome that precede them, and a map without any has none.
+    #[test]
+    fn entities_survive_a_save() {
+        use crate::ecs::{
+            component::{Camera, Light, LightKind},
+            transform::Transform,
+        };
+        use glam::Vec3;
+        let mut map = TerrainMap::flat(1024.0, 16.0);
+        map.trees.placed.push(PlacedTree {
+            position: Vec2::new(10.0, 20.0),
+            height: 15.0,
+            species: ANY_SPECIES,
+        });
+        map.biome.name = "Test".into();
+        map.atmosphere.day_minutes = 1230.0;
+        let mut world = World::default();
+        let rig = world
+            .spawn("Rig", Transform::at(Vec3::new(1.0, 2.0, 3.0)), None)
+            .unwrap();
+        let eye = world
+            .spawn(
+                "Eye \u{e9}",
+                Transform::at(Vec3::new(0.0, 1.5, 0.0)),
+                Some(rig),
+            )
+            .unwrap();
+        world.insert(
+            eye,
+            Camera {
+                fov_deg: 75.0,
+                play_from_here: true,
+                ..Camera::default()
+            },
+        );
+        let lamp = world.spawn("Lamp", Transform::IDENTITY, None).unwrap();
+        world.insert(
+            lamp,
+            Light {
+                kind: LightKind::Spot,
+                spot_angle_deg: 30.0,
+                ..Light::default()
+            },
+        );
+        let path = temporary("entities");
+        save(&map, &world, &path).unwrap();
+        let (back, entities) = load(&path).unwrap();
+        assert!(entities == world);
+        assert_eq!(entities.ids(), world.ids());
+        assert_eq!(back.biome, map.biome);
+        assert_eq!(back.trees, map.trees);
+        assert!(back.atmosphere == map.atmosphere);
+        save(&map, &World::default(), &path).unwrap();
+        let (_, none) = load(&path).unwrap();
+        let _ = fs::remove_file(&path);
+        assert!(none.is_empty());
     }
 }

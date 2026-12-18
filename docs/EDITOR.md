@@ -70,7 +70,7 @@ Preset, seed, size, spacing, relief (50 to 2 000 m, the preset sets a typical va
 
 ## Files (`ui/file_menu.rs`)
 
-New (flat map of a chosen size and spacing, in the sea; at first 1 km at 4 m, the map that the editor starts with), Open, Save, Save As, with a question before unsaved changes are lost. The menu records a request; `file_menu::perform` shows the dialog between frames.
+New (flat map of a chosen size and spacing, in the sea; at first 1 km at 4 m, the map that the editor starts with, with no entities), Open, Save, Save As (the file keeps the entities: see [ENTITIES](ENTITIES.md#files)), with a question before unsaved changes are lost. The menu records a request; `file_menu::perform` shows the dialog between frames.
 
 ## Play mode (`ui/play.rs`, `player.rs`)
 

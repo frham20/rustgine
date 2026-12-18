@@ -64,7 +64,7 @@ Two RGBA8 maps with mips (inner: the map; outer: `outer_span`), channels shelter
 
 ## File format `.rgterrain` (`editor/map_file.rs`, version 1, little-endian)
 
-Magic `RGTERRAN`, `u32` version, `u32` cells, `f32` spacing, `f32` water level, `u32` flags; optional river settings, vista and tree; heights, then optional flow and sediment; optional trees and their species; `u64` FNV-1a checksum.
+Magic `RGTERRAN`, `u32` version, `u32` cells, `f32` spacing, `f32` water level, `u32` flags; optional river settings, vista and tree; heights, then optional flow and sediment; optional trees and their species, biome, atmosphere and entities; `u64` FNV-1a checksum.
 
 | Flag | Meaning | Absent means |
 |---|---|---|
@@ -78,5 +78,6 @@ Magic `RGTERRAN`, `u32` version, `u32` cells, `f32` spacing, `f32` water level, 
 | 128 | the biome, after the trees placed by hand (and their species) and up to the checksum: a `u32` count of trees, the names, then the numbers of `Biome::visit` (`biomes/binary.rs`) | the default biome, or the one-tree biome of flag 64 |
 | 256 | the species of the placed trees, after them: one byte each, the index of its tree in the biome or 255 for one that the biome picks, padded with zeros to whole words | every placed tree picked by the biome |
 | 512 | the atmosphere, after the biome and before the checksum: the 38 numbers of `Atmosphere::visit` (`atmosphere::binary`), one word each (`f32`, or `u32` for a count or a flag). Of a fixed length | the default atmosphere (time 09:45, the default sky) |
+| 1024 | the entities of the scene (`ecs/binary.rs`), after the atmosphere and before the checksum, written only if there are any: a `u32` count, then per entity, parents before children, its identity and its parent's (`u64`, 0 for none), its name (`u32` length, UTF-8 padded to words), its local transform (10 `f32`: position, quaternion, scale), a `u32` mask of its components (1 camera, 2 light) and their fields; and as the last word the length of the section in bytes, because the biome before it takes the rest of the file | no entities |
 
-A new field takes a new flag (as the tree did, without a new version), is written only when it differs from the default, and keeps old files readable. Unknown flags are refused. `load` checks magic, version, grid, flags, length, checksum and finite values before allocating much; `save` writes a temporary file and renames it.
+A new field takes a new flag (as the tree did, without a new version), is written only when it differs from the default, and keeps old files readable. Unknown flags are refused. `load` checks magic, version, grid, flags, length, checksum and finite values before allocating much (the entities also: unit quaternions, identities that are not zero or used twice, parents read before their children, names that are unique without regard to case and at most 128 bytes, at most 10 000 entities and one camera that plays); `save` writes a temporary file and renames it.

@@ -219,7 +219,7 @@ impl Measure {
         };
         let t = Instant::now();
         let map = if let Ok(f) = std::env::var("RG_LOAD") {
-            let m = file::load(std::path::Path::new(&f))?;
+            let m = file::load(std::path::Path::new(&f))?.0;
             println!("LOADED vista={:?} cells={}", m.vista, m.cells);
             m
         } else if std::env::var_os("RG_FLATMAP").is_some() {
@@ -252,11 +252,11 @@ impl Measure {
         if let Ok(path) = std::env::var("RG_FILE") {
             let path = PathBuf::from(path);
             let t = Instant::now();
-            file::save(&map, &path)?;
+            file::save(&map, &crate::ecs::world::World::default(), &path)?;
             let save = t.elapsed().as_secs_f64() * 1000.0;
             let bytes = std::fs::metadata(&path).map_or(0, |m| m.len());
             let t = Instant::now();
-            let again = file::load(&path)?;
+            let again = file::load(&path)?.0;
             println!(
                 "FILE save_ms={save:.0} load_ms={:.0} bytes={bytes} same_cells={} same_vista={} same_heights={} vista={:?}",
                 t.elapsed().as_secs_f64() * 1000.0,
