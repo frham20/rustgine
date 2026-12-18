@@ -5,7 +5,7 @@
 `TerrainMap` is the only source of relief: `cells` per side, `step_m`, `heights` as `(cells + 1)²` `f32` rows along +Z (each row along +X), `water_level`, `forest` flag, optional `flow` (catchment in m²) and `sediment`, `rivers` (`RiverParams`), `trees` (`TreeLayer`), `vista` (`VistaParams`), `biome` (`Biome`), `atmosphere` (`Atmosphere`, `src/atmosphere.rs`: the time of day, the look of the Sun, the air and the lens, the clouds and the god rays; the editor gives it to the renderer, which does not read it from the map).
 
 * Side 1 to 16 km, spacing 4 to 16 m. `grid_for(side, step)` keeps the side and adjusts the spacing so that `cells` is a multiple of `CELL_BLOCK` = 64.
-* Default map: flat, dry, 2 km, 256 cells (7.8125 m), ground 200 m, water level 165 m, no automatic forest.
+* Default map (`TerrainMap::default`): flat, dry, 1 km, 256 cells (3.90625 m), ground 200 m, water level 165 m, no automatic forest, with the Water vista (the ground sinks into the sea beyond its edge). `flat` itself, which New uses, keeps the default vista (Mountains).
 * `height_at` is bilinear and clamped. `floor::Floor::ground` is the highest of the bilinear surface and both triangulations, and uses `Surroundings` outside the map.
 * **Every write returns a `DirtyRect`** (`min` included, `max` excluded); readers refresh only that. A change of `cells` or `step_m` needs a full rebuild.
 

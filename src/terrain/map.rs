@@ -2,7 +2,11 @@
 //! write it; the renderer and the derived maps read it. Nothing here touches
 //! Direct3D.
 
-use super::{generator::hydrology::RiverParams, trees::TreeLayer, vista::VistaParams};
+use super::{
+    generator::hydrology::RiverParams,
+    trees::TreeLayer,
+    vista::{VistaKind, VistaParams},
+};
 use crate::{atmosphere::Atmosphere, biomes::biome::Biome};
 use glam::{UVec2, Vec2};
 use rayon::prelude::*;
@@ -12,9 +16,9 @@ pub const MAX_SIDE_M: f32 = 16_000.0;
 pub const MIN_STEP_M: f32 = 4.0;
 pub const MAX_STEP_M: f32 = 16.0;
 /// The map that the editor and the runtime start with: flat, 256 cells of
-/// 7.8125 m.
-pub const DEFAULT_SIDE_M: f32 = 2_000.0;
-pub const DEFAULT_STEP_M: f32 = DEFAULT_SIDE_M / 256.0;
+/// 3.90625 m, in the sea.
+pub const DEFAULT_SIDE_M: f32 = MIN_SIDE_M;
+pub const DEFAULT_STEP_M: f32 = MIN_STEP_M;
 /// The elevation of a flat map, and the water level that leaves it dry.
 pub const FLAT_HEIGHT_M: f32 = 200.0;
 pub const FLAT_WATER_M: f32 = 165.0;
@@ -180,6 +184,8 @@ impl DirtyRect {
 
 impl Default for TerrainMap {
     fn default() -> Self {
-        Self::flat(DEFAULT_SIDE_M, DEFAULT_STEP_M)
+        let mut map = Self::flat(DEFAULT_SIDE_M, DEFAULT_STEP_M);
+        map.vista.kind = VistaKind::Water;
+        map
     }
 }

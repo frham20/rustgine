@@ -85,11 +85,16 @@ pub struct EditorState {
 
 impl EditorState {
     pub fn new() -> Self {
+        let map = TerrainMap::default();
         Self {
-            map: TerrainMap::default(),
+            // The vista panel shows the vista of the map that is open.
+            generator: GeneratorParams {
+                vista: map.vista,
+                ..GeneratorParams::default()
+            },
+            map,
             history: History::default(),
             brush: Brush::default(),
-            generator: GeneratorParams::default(),
             path: None,
             view: None,
             trees: Default::default(),
