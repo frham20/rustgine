@@ -2,11 +2,7 @@
 //! write it; the renderer and the derived maps read it. Nothing here touches
 //! Direct3D.
 
-use super::{
-    generator::hydrology::RiverParams,
-    trees::TreeLayer,
-    vista::{VistaKind, VistaParams},
-};
+use super::{generator::hydrology::RiverParams, trees::TreeLayer, vista::VistaParams};
 use crate::{atmosphere::Atmosphere, biomes::biome::Biome};
 use glam::{UVec2, Vec2};
 use rayon::prelude::*;
@@ -184,8 +180,6 @@ impl DirtyRect {
 
 impl Default for TerrainMap {
     fn default() -> Self {
-        let mut map = Self::flat(DEFAULT_SIDE_M, DEFAULT_STEP_M);
-        map.vista.kind = VistaKind::Water;
-        map
+        Self::flat(DEFAULT_SIDE_M, DEFAULT_STEP_M)
     }
 }

@@ -194,7 +194,7 @@ impl Measure {
             },
             vista: {
                 use crate::terrain::vista::{VistaKind, VistaParams};
-                let mut v = VistaParams::default();
+                let mut v = VistaParams::mountains();
                 if let Ok(t) = std::env::var("RG_VISTA") {
                     let f: Vec<&str> = t.split(',').collect();
                     let n = |i: usize, d: f32| f.get(i).and_then(|x| x.parse().ok()).unwrap_or(d);

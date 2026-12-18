@@ -5,14 +5,15 @@ use glam::Vec2;
 
 #[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
 pub enum VistaKind {
-    /// Ranges that rise from the edge to peaks in the distance.
-    #[default]
+    /// Ranges that rise from the edge to peaks in the distance. What a file
+    /// without a vista has, as every map had before the sea was the default.
     Mountains,
     /// Low rolling ground.
     Hills,
     /// A plain at the mean elevation of the edge, almost level.
     Flat,
     /// A sheet of water. The generator lets the map fall under it near its edge.
+    #[default]
     Water,
 }
 
@@ -98,10 +99,21 @@ impl VistaParams {
     }
 }
 
+impl VistaParams {
+    /// The vista that maps had before the sea became the default: a file that
+    /// holds none has this one.
+    pub fn mountains() -> Self {
+        Self {
+            kind: VistaKind::Mountains,
+            ..Self::default()
+        }
+    }
+}
+
 impl Default for VistaParams {
     fn default() -> Self {
         Self {
-            kind: VistaKind::Mountains,
+            kind: VistaKind::Water,
             seed: 0,
             height: 1.0,
             scale: 1.0,

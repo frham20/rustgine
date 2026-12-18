@@ -11,7 +11,8 @@
 //! - bit 4 says that the map has no automatic forest;
 //! - with bit 5, the vista, after the river settings: its kind and seed as two
 //!   `u32`, then its height, scale, roughness, blend, foot, depth and shore width
-//!   as seven `f32`. Files without it have the default vista;
+//!   as seven `f32`. Files without it have the mountains that maps had before the sea became the
+//!   default. New files always have it;
 //! - with bit 6, the tree of the forest, after the vista: the parameters of a
 //!   conifer in the order of `ConiferParams::visit`, each a 4-byte word (`f32`,
 //!   or `u32` for a count). Files without it have the Pine. Adding a parameter
@@ -115,11 +116,9 @@ fn write(map: &TerrainMap, path: &Path) -> Result<()> {
         | if map.sediment.is_some() { SEDIMENT } else { 0 }
         | if map.trees.is_empty() { 0 } else { TREES }
         | if map.forest { 0 } else { NO_FOREST }
-        | if map.vista == VistaParams::default() {
-            0
-        } else {
-            VISTA
-        }
+        // Always written: a file without a vista is one of the maps that were made
+        // before the sea was the default, and has mountains.
+        | VISTA
         | if map.biome == Biome::default() {
             0
         } else {
@@ -321,7 +320,7 @@ pub fn load(path: &Path) -> Result<TerrainMap> {
         rivers.source_km2 = f32::from_le_bytes([e, f, g, h]);
         check_finite(&[rivers.size, rivers.source_km2])?;
     }
-    let mut vista = VistaParams::default();
+    let mut vista = VistaParams::mountains();
     if flags & VISTA != 0 {
         let mut bytes = [0; VISTA_BYTES];
         file.read_exact(&mut bytes)?;
@@ -688,5 +687,33 @@ mod tests {
         assert_eq!(biome.trees.len(), 1);
         assert_eq!(biome.trees[0].params, ConiferParams::SPRUCE);
         assert_eq!(biome.trees[0].name, "Spruce");
+    }
+
+    /// A file written before the sea was the default has no vista and reads as
+    /// mountains, and a map keeps the vista that it has, the sea included.
+    #[test]
+    fn an_old_file_keeps_its_mountains_and_a_new_one_its_sea() {
+        let mut map = TerrainMap::flat(1024.0, 16.0);
+        assert_eq!(map.vista.kind, VistaKind::Water);
+        let path = temporary("vista");
+        save(&map, &path).unwrap();
+        assert_eq!(load(&path).unwrap().vista, map.vista);
+        map.vista = VistaParams::mountains();
+        save(&map, &path).unwrap();
+        assert_eq!(load(&path).unwrap().vista, map.vista);
+        // The same file without the flag and the 36 bytes of the vista.
+        let mut bytes = fs::read(&path).unwrap();
+        bytes.drain(HEADER_BYTES..HEADER_BYTES + VISTA_BYTES);
+        let flags = u32::from_le_bytes(bytes[24..28].try_into().unwrap()) & !VISTA;
+        bytes[24..28].copy_from_slice(&flags.to_le_bytes());
+        let length = bytes.len() - CHECKSUM_BYTES;
+        let mut checksum = Checksum::new();
+        checksum.add(&bytes[..length]);
+        bytes.truncate(length);
+        bytes.extend(checksum.0.to_le_bytes());
+        fs::write(&path, bytes).unwrap();
+        let old = load(&path);
+        let _ = fs::remove_file(&path);
+        assert_eq!(old.unwrap().vista, VistaParams::mountains());
     }
 }

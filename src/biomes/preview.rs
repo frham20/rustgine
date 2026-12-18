@@ -9,6 +9,7 @@ use crate::terrain::{
     map::{TerrainMap, FLAT_HEIGHT_M, FLAT_WATER_M},
     math::mix,
     trees::{PlacedTree, TreeLayer},
+    vista::VistaParams,
 };
 use glam::Vec2;
 
@@ -27,6 +28,8 @@ pub fn patch(biome: &Biome) -> TerrainMap {
     let mut map = TerrainMap::from_fn(SIDE_M, STEP_M, FLAT_WATER_M, ground);
     // The forest of the patch is made of placed trees.
     map.forest = false;
+    // Mountains in the distance, as the patch always had.
+    map.vista = VistaParams::mountains();
     map.trees = forest(biome);
     map.biome = biome.clone();
     map

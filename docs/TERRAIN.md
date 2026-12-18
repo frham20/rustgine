@@ -5,7 +5,7 @@
 `TerrainMap` is the only source of relief: `cells` per side, `step_m`, `heights` as `(cells + 1)²` `f32` rows along +Z (each row along +X), `water_level`, `forest` flag, optional `flow` (catchment in m²) and `sediment`, `rivers` (`RiverParams`), `trees` (`TreeLayer`), `vista` (`VistaParams`), `biome` (`Biome`), `atmosphere` (`Atmosphere`, `src/atmosphere.rs`: the time of day, the look of the Sun, the air and the lens, the clouds and the god rays; the editor gives it to the renderer, which does not read it from the map).
 
 * Side 1 to 16 km, spacing 4 to 16 m. `grid_for(side, step)` keeps the side and adjusts the spacing so that `cells` is a multiple of `CELL_BLOCK` = 64.
-* Default map (`TerrainMap::default`): flat, dry, 1 km, 256 cells (3.90625 m), ground 200 m, water level 165 m, no automatic forest, with the Water vista (the ground sinks into the sea beyond its edge). `flat` itself, which New uses, keeps the default vista (Mountains).
+* Default map (`TerrainMap::default`): flat, dry, 1 km, 256 cells (3.90625 m), ground 200 m, water level 165 m, no automatic forest, with the default vista, the sea (the ground sinks into the water beyond its edge). New and the generator start from the same vista.
 * `height_at` is bilinear and clamped. `floor::Floor::ground` is the highest of the bilinear surface and both triangulations, and uses `Surroundings` outside the map.
 * **Every write returns a `DirtyRect`** (`min` included, `max` excluded); readers refresh only that. A change of `cells` or `step_m` needs a full rebuild.
 
@@ -24,7 +24,7 @@ Each update: `terrain_evaluate` classifies every leaf as split, merge or keep fr
 
 ## Beyond the edge (`vista.rs`, `surroundings.rs`, `renderer/scenery/meshes.rs`)
 
-`VistaKind`: Mountains (default), Hills, Flat, Water. `VistaParams`: `seed` (0 = original), `height`, `scale`, `roughness`, `blend`, `foot_m` (above water, land vistas), `depth_m` (sea floor), `shore_m` (band where the generator lowers the map itself into the water). Each has a range constant; `clamped()` sanitises.
+`VistaKind`: Water (default), Mountains, Hills, Flat (saved as the bits 0 to 3 of `VistaKind::ALL`: Mountains, Hills, Flat, Water). `VistaParams::mountains()` is what maps had before the sea became the default. `VistaParams`: `seed` (0 = original), `height`, `scale`, `roughness`, `blend`, `foot_m` (above water, land vistas), `depth_m` (sea floor), `shore_m` (band where the generator lowers the map itself into the water). Each has a range constant; `clamped()` sanitises.
 
 `Surroundings::height` continues the ground from the elevation of the edge to the chosen landscape; `outer_ranges` meshes it in rings. With Water, open water goes out to 150 km in growing rings, and ground deeper than 1 200 m out is not drawn. There is no view distance and no far plane.
 
@@ -73,7 +73,7 @@ Magic `RGTERRAN`, `u32` version, `u32` cells, `f32` spacing, `f32` water level, 
 | 4 | river size and source (2 × `f32`) | default river settings |
 | 8 | placed trees and erased discs | none |
 | 16 | no automatic forest | forest |
-| 32 | vista (2 × `u32`, 7 × `f32`) | default vista |
+| 32 | vista (2 × `u32`, 7 × `f32`). Always written | mountains (`VistaParams::mountains()`): a file without it was made before the sea was the default |
 | 64 | tree of the forest, as maps kept it before biomes: the 20 parameters of `ConiferParams::visit`, one word each (`f32`, or `u32` for a count). Read, never written | the Pine |
 | 128 | the biome, after the trees placed by hand (and their species) and up to the checksum: a `u32` count of trees, the names, then the numbers of `Biome::visit` (`biomes/binary.rs`) | the default biome, or the one-tree biome of flag 64 |
 | 256 | the species of the placed trees, after them: one byte each, the index of its tree in the biome or 255 for one that the biome picks, padded with zeros to whole words | every placed tree picked by the biome |
