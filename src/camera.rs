@@ -17,11 +17,34 @@ pub fn frustum_planes(view_projection: Mat4) -> [Vec4; 6] {
     [w + x, w - x, w + y, w - y, z, w - z].map(unit)
 }
 
+/// How a camera sees: the vertical field of view and the near plane. There is no
+/// far plane.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Lens {
+    pub fov_deg: f32,
+    pub near_m: f32,
+}
+
+impl Lens {
+    /// The lens of the editor's camera and of the runtime's.
+    pub const EDITOR: Self = Self {
+        fov_deg: 56.0,
+        near_m: 0.12,
+    };
+
+    /// Reverse depth with no far plane, so that `D32_FLOAT` keeps its precision
+    /// for world-space reconstruction on distant terrain.
+    pub fn projection(self, aspect: f32) -> Mat4 {
+        Mat4::perspective_infinite_reverse_rh(self.fov_deg.to_radians(), aspect, self.near_m)
+    }
+}
+
 pub struct Camera {
     pub eye: Vec3,
     pub speed_kmh: f32,
     pub yaw: f32,
     pub pitch: f32,
+    pub lens: Lens,
 }
 
 impl Camera {
@@ -33,7 +56,19 @@ impl Camera {
             yaw: 0.0,
             pitch: -0.06,
             speed_kmh: 50.0,
+            lens: Lens::EDITOR,
         }
+    }
+
+    /// Looks along `direction`, which is not straight up or down in any case that
+    /// matters: the turn about the view axis is dropped.
+    pub fn look_along(&mut self, direction: Vec3) {
+        let direction = direction.normalize_or_zero();
+        if direction == Vec3::ZERO {
+            return;
+        }
+        self.pitch = direction.y.asin().clamp(-PITCH_LIMIT, PITCH_LIMIT);
+        self.yaw = direction.x.atan2(-direction.z).rem_euclid(TAU);
     }
 
     /// Looks over a square map of `side` metres around the origin, whose lake
@@ -106,4 +141,24 @@ pub fn view_ray(view_projection: Mat4, ndc: Vec2) -> Vec3 {
     let [right, up, forward] = [rows.x_axis, rows.y_axis, rows.w_axis].map(Vec4::truncate);
     (forward + right * (ndc.x / right.length_squared()) + up * (ndc.y / up.length_squared()))
         .normalize()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ecs::transform::Transform;
+
+    /// An entity turned by yaw, pitch and roll looks where the camera with the same
+    /// yaw and pitch looks, whatever the roll.
+    #[test]
+    fn an_entity_looks_where_a_camera_of_the_same_angles_looks() {
+        for (yaw, pitch, roll) in [(30.0, 20.0, 0.0), (300.0, -45.0, 25.0), (0.0, 0.0, -90.0)] {
+            let mut transform = Transform::IDENTITY;
+            transform.set_euler_deg([yaw, pitch, roll]);
+            let mut camera = Camera::start(1000.0, 0.0);
+            camera.look_along(transform.rotation * Vec3::NEG_Z);
+            assert!((camera.yaw.to_degrees() - yaw).abs() < 1e-2, "{yaw}");
+            assert!((camera.pitch.to_degrees() - pitch).abs() < 1e-2, "{pitch}");
+        }
+    }
 }

@@ -77,11 +77,11 @@ New (flat map of a chosen size and spacing, in the sea; at first 1 km at 4 m, th
 
 ## Play mode (`ui/play.rs`, `player.rs`)
 
-The play button hides the interface and fills the window; Escape returns, leaving the camera where the player's eyes were. The body starts at the camera, at most 50 m above the ground. Walk 1.4 m/s, run 5 m/s (Shift), jump 0.5 m (Space), eyes 1.83 m, gravity 9.81, slopes above about 50° stop, water slows from 0.4 m and is a wall beyond 3 m, trees are not solid. Physics at 120 Hz with interpolation. No editing; disabled while generating.
+The play button hides the interface and fills the window; Escape returns, leaving the camera where the player's eyes were. The body starts at the camera, at most 50 m above the ground; if a camera entity has **Play from here**, it starts at that entity instead, looking where it looks (yaw and pitch; the roll is dropped) and seeing with its field of view and near plane, which `Camera::lens` carries and Escape resets ([ENTITIES](ENTITIES.md#in-the-editor)). Walk 1.4 m/s, run 5 m/s (Shift), jump 0.5 m (Space), eyes 1.83 m, gravity 9.81, slopes above about 50° stop, water slows from 0.4 m and is a wall beyond 3 m, trees are not solid. Physics at 120 Hz with interpolation. No editing; disabled while generating.
 
 ## Camera and viewport
 
-`Camera` (`camera.rs`): eye, yaw, pitch, `speed_kmh` (10 to 5 000 in the editor), look sensitivity 0.0025 rad per pixel, pitch ±89°. `keep_above` holds the eyes at least 1.83 m over the ground. The viewport (`ui/view_panel.rs`) shows the scene one image pixel per screen pixel and builds the pick ray from the same matrix as the renderer (`Frame::new`).
+`Camera` (`camera.rs`): eye, yaw, pitch, `lens` (`Lens`: field of view and near plane, 56° and 0.12 m for the editor), `speed_kmh` (10 to 5 000 in the editor), look sensitivity 0.0025 rad per pixel, pitch ±89°. `keep_above` holds the eyes at least 1.83 m over the ground. The viewport (`ui/view_panel.rs`) shows the scene one image pixel per screen pixel and builds the pick ray from the same matrix as the renderer (`Frame::new`).
 
 ## Saved settings (`persist.rs`)
 

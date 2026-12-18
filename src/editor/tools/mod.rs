@@ -10,3 +10,4 @@ pub mod sculpt;
 pub mod transform_gizmo;
 pub mod transform_tool;
 pub mod tree_tool;
+pub mod visuals;

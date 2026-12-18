@@ -575,6 +575,14 @@ impl World {
 
     // ---- Components ----
 
+    /// The camera that Play starts from, if one has the flag.
+    pub fn play_camera(&self) -> Option<EntityId> {
+        self.ids().into_iter().find(|&id| {
+            self.get::<Camera>(id)
+                .is_some_and(|camera| camera.play_from_here)
+        })
+    }
+
     pub fn get<C: Component>(&self, id: EntityId) -> Option<C> {
         let handle = self.handle(id)?;
         C::column(&self.columns).get(handle.index as usize).copied()

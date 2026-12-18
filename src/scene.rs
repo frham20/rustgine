@@ -9,7 +9,6 @@ use std::f64::consts::TAU;
 // Both wind oscillations in grass.hlsl repeat at this period.
 const WIND_PERIOD: f64 = TAU / 0.65;
 const MINUTES_PER_DAY: f64 = 24.0 * 60.0;
-const CAMERA_NEAR: f32 = 0.12;
 /// Outer radius of the farthest shadow cascade.
 const SHADOW_RANGE_M: f32 = 18_000.0;
 pub const SHADOW_CASCADES: usize = 4;
@@ -343,8 +342,7 @@ impl Frame {
         // Reverse camera depth, with no far plane, so that D32_FLOAT keeps its
         // precision for world-space reconstruction on distant terrain and nothing
         // is cut at a distance. Light projections stay conventional.
-        let projection =
-            Mat4::perspective_infinite_reverse_rh(56f32.to_radians(), aspect, CAMERA_NEAR);
+        let projection = camera.lens.projection(aspect);
         let view_projection = projection * camera.view();
         let sun = animation.sun_direction();
         Self {

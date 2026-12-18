@@ -4,7 +4,7 @@
 use super::biome_library::BiomeLibrary;
 use crate::{
     biomes::{biome::Biome, preview},
-    camera::Camera,
+    camera::{Camera, Lens},
     terrain::{floor::Floor, map::TerrainMap, trees::TreeLayer},
 };
 use glam::Vec3;
@@ -47,6 +47,7 @@ impl BiomeEditor {
             yaw: 0.0,
             pitch: 0.06,
             speed_kmh: 25.0,
+            lens: Lens::EDITOR,
         }
     }
 

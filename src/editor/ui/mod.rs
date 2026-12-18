@@ -23,7 +23,7 @@ pub mod tree_preview;
 pub mod view_panel;
 
 use super::{
-    tools::{markers, sculpt, transform_tool},
+    tools::{markers, sculpt, transform_tool, visuals},
     EditorState,
 };
 use crate::{
@@ -269,6 +269,8 @@ fn scene_workspace(ui: &Ui, state: &mut EditorState, shell: &mut Shell, renderer
     // The tools of the entities, and their markers, over the view of this frame.
     let selected = scene_panel::selected_entity(state, shell);
     let flying = shell.view_input.flying;
+    // Under the handles, which are drawn next.
+    visuals::draw(ui, state, selected);
     let taken = transform_tool::update(ui, state, selected, flying);
     if let Some(id) = markers::update(ui, state, selected, taken) {
         scene_panel::select(state, shell, id);

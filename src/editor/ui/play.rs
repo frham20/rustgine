@@ -4,20 +4,39 @@
 
 use super::{view_panel::ViewInput, Shell};
 use crate::{
+    camera::Lens,
+    ecs::component::Camera as EntityCamera,
     editor::EditorState,
     player::{Player, Walk},
     renderer::view_texture,
     terrain::floor::Floor,
 };
 use dear_imgui_rs::{Condition, Key, StyleVar, Ui, WindowFlags};
-use glam::Vec2;
+use glam::{Vec2, Vec3};
 
 /// The player starts at most this high above the ground, whatever height the
 /// editor's camera is at: the fall from there takes about three seconds.
 const MAX_DROP_M: f32 = 50.0;
 
-/// Enters play mode, with the player standing where the camera is.
+/// Enters play mode, with the player standing where the camera is, or where the
+/// camera that is set to play from is, seeing with that camera's lens.
 pub fn start(state: &EditorState, shell: &mut Shell) {
+    let world = &state.entities;
+    if let Some(id) = world.play_camera() {
+        if let (Some(matrix), Some(rotation), Some(camera)) = (
+            world.world_matrix(id),
+            world.world_rotation(id),
+            world.get::<EntityCamera>(id),
+        ) {
+            shell.camera.eye = matrix.w_axis.truncate();
+            // The roll of the entity is not played: the horizon stays level.
+            shell.camera.look_along(rotation * Vec3::NEG_Z);
+            shell.camera.lens = Lens {
+                fov_deg: camera.fov_deg,
+                near_m: camera.near_m,
+            };
+        }
+    }
     let floor = Floor::new(&state.map);
     shell.playing = Some(Player::new(shell.camera.eye, &floor, MAX_DROP_M));
     shell.stop_play = false;
@@ -30,6 +49,7 @@ pub fn stop(shell: &mut Shell) {
     if let Some(player) = shell.playing.take() {
         shell.camera.eye = player.latest_eye();
     }
+    shell.camera.lens = Lens::EDITOR;
     shell.stop_play = false;
 }
 

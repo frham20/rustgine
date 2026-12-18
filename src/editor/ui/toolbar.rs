@@ -185,7 +185,10 @@ fn play_button(ui: &Ui, state: &EditorState, shell: &Shell) -> bool {
         } else if blocked {
             ui.tooltip_text("Play is not available while the map is generating.");
         } else {
-            ui.tooltip_text("Play (Esc to exit)");
+            ui.tooltip_text(
+                "Play (Esc to exit). Starts from the camera entity that is set to play, \
+                 or else from the view.",
+            );
         }
     }
     pressed && !blocked
