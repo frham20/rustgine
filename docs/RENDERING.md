@@ -15,7 +15,7 @@
 | # | Pass | Code | Shaders | Skipped when | Timer (`GpuMark` interval) |
 |---|---|---|---|---|---|
 | 1 | Terrain level of detail (compute) | `Terrain::prepare` | `terrain_lod.hlsl`, `terrain_seams.hlsl` | the mesh is settled for this view | `lod` |
-| 2 | Forest culling (compute) | `Landscape::prepare_forest_draws` | `forest_cull.hlsl` | views unchanged | `forest_draws` |
+| 2 | Forest culling (compute): `count_forest`, `scan_forest`, `scatter_forest` for each tree of the biome, a level for each tree of the forest | `Landscape::prepare_forest_draws` | `forest_cull.hlsl` | views unchanged | `forest_draws` |
 | 3 | Trees settle on the refined ground | `Landscape::anchor_trees` | `forest_anchor.hlsl` | terrain unchanged | `anchor` |
 | 4 | Grass generation (compute) | `Grass::prepare` | `grass_generate.hlsl` | grass off | `grass_gen` |
 | 5 | Shadow cascades (4) | `shadow_pass` | `terrain_vs`, `land_vs`, `pine_vs` | Sun below horizon, wireframe only, or nothing changed | `shadows` |
@@ -86,10 +86,11 @@ Main graphics root signature (`pipeline.rs`, `signature`):
 | 11 | `CASCADE_ROOT` | constant `b3` |
 | 12 to 16 | `CLOUD_SHADOW_ROOT`, `LANDFORMS_ROOT`, `DETAIL_SLOPES_ROOT`, `WATER_SURFACE_ROOT`, `WATER_CLOUDS_ROOT` | tables `t15`, `t16`, `t17`, `t18`, `t19` |
 | 17 | `TREE_PICTURES_ROOT` | table `t20`, `t21`: the picture of a spray of needles and the picture of the crossed cards of the forest |
+| 18 | `TREE_LIST_ROOT` | root SRV `t14`: the indices of the trees that the culling kept at the level and view being drawn |
 
 Static samplers: `s0` shadow comparison, `s1` anisotropic wrap, `s2` linear wrap (clouds), `s3` anisotropic clamp (landforms, bloom).
 
-Other root signatures: terrain LOD (`LodPipeline` in `terrain.rs`), forest compute (`Pipelines::new`, `forest_root`), grass compute (`grass/compute.rs`), ImGui (`renderer/imgui.rs`), tree preview (`renderer/tree_preview.rs`: constants `b0` and `b1`, table `t0`–`t2` with the cards, the bark colour and the bark normal; static samplers `s0` linear clamp, `s1` anisotropic wrap).
+Other root signatures: terrain LOD (`LodPipeline` in `terrain.rs`), forest compute (`Pipelines::new`: `forest_root` for the anchoring, `cull_root` for the culling, which reads the stands and the trees and writes the counts, the lists and the commands), grass compute (`grass/compute.rs`), ImGui (`renderer/imgui.rs`), tree preview (`renderer/tree_preview.rs`: constants `b0` and `b1`, table `t0`–`t2` with the cards, the bark colour and the bark normal; static samplers `s0` linear clamp, `s1` anisotropic wrap).
 
 Surface pipelines come in three variants (`SurfacePipelines`: geometry, depth, wireframe). Grass uses mesh shaders when supported, else instancing (`--grass-path`).
 
@@ -114,7 +115,7 @@ HLSL trap: `condition ? f() : g()` evaluates both sides. Put costly work under `
 | LOD thread counts | `terrain.rs` `UPDATE_THREADS`, `REDUCE_THREADS`, `ROOT_THREADS` | `terrain_lod.hlsl` |
 | Grass blades and groups | `grass.rs` `MAX_BLADES`, `grass/compute.rs` `GROUP_WIDTH` | `grass_common.hlsli`, `grass_generate.hlsl` |
 | Grass wind period | `scene.rs` `WIND_PERIOD` | `grass.hlsl` (0.65 rad/s) |
-| Levels of the forest 5 and their order | `trees/map_mesh.rs` `LEVELS`, `renderer/scenery/mod.rs` `LODS_PER_VIEW` and the ten root constants of `prepare_forest_draws` (`FOREST_CONSTANTS`: the stand count, five indices, the four distances at which the tree's levels end) | `forest_cull.hlsl` `LODS`, `ForestCull`; `scenery.hlsl` `CARDS_LOD`, `FACING_LOD` |
+| Levels of the forest 5 and their order | `trees/map_mesh.rs` `LEVELS`, `renderer/scenery/mod.rs` `LODS_PER_VIEW` and the eleven root constants of `prepare_forest_draws` (`FOREST_CONSTANTS`: the stand count and the tree count, the four distances at which the tree's levels end, five indices) | `forest_cull.hlsl` `LODS`, `ForestCull`; `scenery.hlsl` `CARDS_LOD`, `FACING_LOD` |
 | Tree seed scale 13.198 | `terrain/trees.rs` `SEED_SCALE` | `scenery.hlsl` |
 | Scale of the beams of sunlight 4 | `renderer/layout.rs` `GOD_RAYS_DIVISOR` | `god_rays.hlsl` `RAYS_DIVISOR` |
 | Cloud shapes and constants | `clouds.rs` `Shape`, `CloudSettings::constants` | `clouds.hlsli` |

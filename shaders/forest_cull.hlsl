@@ -1,5 +1,16 @@
 #include "lighting.hlsli"
 
+// The forest of one tree is culled in three passes for each view (the camera and the shadow
+// cascades), and each tree gets the level of detail that its own distance calls for:
+//   count_forest   one group for each stand and view: the stand is tested as a whole, and if it
+//                  is in view each of its trees is classified and counted by level;
+//   scan_forest    one group for each view and level: the counts of the stands become the
+//                  places where each stand starts in the list of the level;
+//   scatter_forest like the first, which it repeats, but writes the index of each tree into the
+//                  list of its level, in the order of the stands and of the trees. It also fills
+//                  the draw command of each level.
+// The list of a view is one run of `treeCount` indices, the levels one after the other, so that a
+// tree is in at most one level and the list always has the room.
 struct Stand {
     float3 center;
     uint first;
@@ -7,20 +18,33 @@ struct Stand {
     uint count;
 };
 StructuredBuffer<Stand> stands : register(t7);
-RWByteAddressBuffer draws : register(u0);
-// The indices of each level of detail, nearest first: the three meshes of the tree, the crossed
-// cards, the triangle.
+// The trees: position and height.
+StructuredBuffer<float4> trees : register(t8);
+// For each view and level, the trees that each stand has there, then the sum of each. After the scan,
+// the place of the stand in the list of the level, and the sum is the size of the list.
+RWStructuredBuffer<uint> counts : register(u0);
+RWStructuredBuffer<uint> treeList : register(u1);
+RWByteAddressBuffer draws : register(u2);
 // The distances at which the levels of the tree give way to the next, the tree's own: the
-// ends of LOD 0 and LOD 1, then those of LOD 2 and of the cards.
-cbuffer ForestCull : register(b1) { uint standCount; uint3 meshIndices; uint2 farIndices; float2 nearEnds; float2 farEnds; }
+// ends of LOD 0 and LOD 1, then those of LOD 2 and of the cards. The indices of each level of
+// detail, nearest first: the three meshes of the tree, the crossed cards, the triangle.
+cbuffer ForestCull : register(b1) {
+    uint standCount;
+    uint treeCount;
+    float2 nearEnds;
+    float2 farEnds;
+    uint2 farIndices;
+    uint3 meshIndices;
+}
 
-// Each view owns one stream for each level of detail, each starting with a command count. Commands
-// contain a vertex root constant followed by D3D12_DRAW_INDEXED_ARGUMENTS.
+// One command for each view and level: a vertex root constant, the place of the list of the level
+// in the list of the view, followed by D3D12_DRAW_INDEXED_ARGUMENTS.
 static const uint COMMAND_BYTES = 24;
-static const uint BATCH_SIZE = 512;
-static const uint THREADS_PER_VIEW = 64;
+static const uint THREADS = 64;
+static const uint SCAN_THREADS = 256;
 static const uint FIRST_SHADOW_VIEW = 1;
-// A stand is CULLED, or the number of its level plus one: the mesh levels 0 to 2, the cards, the triangle.
+static const uint VIEWS = 5;
+// A tree is CULLED, or the number of its level plus one: the mesh levels 0 to 2, the cards, the triangle.
 static const uint CULLED = 0;
 static const uint LODS = 5;
 static const uint CARDS_LOD = 3;
@@ -33,12 +57,22 @@ static const float FAR_SHADOW_DISTANCE_METERS = 700.0;
 // wider than a crown. Trees beyond this distance cast no shadow.
 static const uint LAST_CASCADE = 3;
 static const float LAST_CASCADE_REACH_METERS = 6000.0;
-groupshared uint standLods[BATCH_SIZE + 2]; // Invisible sentinels on both sides of the batch.
-groupshared uint laneCommandOffsets[THREADS_PER_VIEW][LODS];
+// A tree is as wide as it is tall, at most. Its height above the ground is the one of the last
+// settling, which may be out by this much when the ground is refined: the trees are not culled
+// again for that.
+static const float GROUNDING_SLACK_METERS = 28.0;
 
-uint classify(Stand stand, uint view, float4x4 projection) {
-    // The camera sees the stands lowered by the curve of the Earth.
-    float3 center = view < FIRST_SHADOW_VIEW ? bent(stand.center) : stand.center;
+groupshared uint levelCounts[LODS];
+groupshared uint chunkLods[THREADS];
+groupshared uint segmentSums[SCAN_THREADS];
+
+float4x4 viewProjectionOf(uint view) {
+    return view < FIRST_SHADOW_VIEW ? viewProjection : lightProjection[min(view - FIRST_SHADOW_VIEW, 3u)];
+}
+
+// Whether a box is in view, the camera seeing it lowered by the curve of the Earth.
+bool inView(float3 center, float3 extent, uint view, float4x4 projection) {
+    if (view < FIRST_SHADOW_VIEW) center = bent(center);
     float4 planes[6] = {
         projection[3] + projection[0], projection[3] - projection[0],
         projection[3] + projection[1], projection[3] - projection[1],
@@ -46,19 +80,33 @@ uint classify(Stand stand, uint view, float4x4 projection) {
     };
     [unroll] for (uint planeIndex = 0; planeIndex < 6; ++planeIndex) {
         float4 plane = planes[planeIndex];
-        float extentAlongNormal = dot(abs(plane.xyz), stand.extent);
-        if (dot(plane, float4(center, 1)) + extentAlongNormal < 0) {
-            return CULLED;
-        }
+        if (dot(plane, float4(center, 1)) + dot(abs(plane.xyz), extent) < 0) return false;
     }
+    return true;
+}
+
+bool beyondShadowReach(uint view, float distanceSquared) {
+    return view - FIRST_SHADOW_VIEW == LAST_CASCADE
+        && distanceSquared > LAST_CASCADE_REACH_METERS * LAST_CASCADE_REACH_METERS;
+}
+
+// Whether a stand may have a tree to draw, which is tested for all of its trees at once.
+bool standSeen(Stand stand, uint view, float4x4 projection) {
+    if (!inView(stand.center, stand.extent, view, projection)) return false;
     float3 closest = max(abs(stand.center - camera.xyz) - stand.extent, 0);
-    float distanceSquared = dot(closest, closest);
+    return !(view >= FIRST_SHADOW_VIEW && beyondShadowReach(view, dot(closest, closest)));
+}
+
+// The level of a tree, or CULLED: where each level of the tree gives way to the next, then where
+// the cards give way to the triangle, by its own distance to the camera.
+uint classify(float4 tree, uint view, float4x4 projection) {
+    float3 center = tree.xyz + float3(0, 0.5 * tree.w, 0);
+    float3 extent = float3(0.5 * tree.w, 0.5 * tree.w + GROUNDING_SLACK_METERS, 0.5 * tree.w);
+    if (!inView(center, extent, view, projection)) return CULLED;
+    float3 offset = center - camera.xyz;
+    float distanceSquared = dot(offset, offset);
     bool shadow = view >= FIRST_SHADOW_VIEW;
-    if (shadow && view - FIRST_SHADOW_VIEW == LAST_CASCADE
-            && distanceSquared > LAST_CASCADE_REACH_METERS * LAST_CASCADE_REACH_METERS) {
-        return CULLED;
-    }
-    // Where each level of the tree gives way to the next, then where the cards give way to the triangle.
+    if (shadow && beyondShadowReach(view, distanceSquared)) return CULLED;
     float ends[4] = { nearEnds.x, nearEnds.y, farEnds.x, shadow ? min(farEnds.y, FAR_SHADOW_DISTANCE_METERS) : farEnds.y };
     [unroll] for (uint level = 0; level < 3; ++level) {
         if (distanceSquared < ends[level] * ends[level]) return level + 1;
@@ -66,75 +114,102 @@ uint classify(Stand stand, uint view, float4x4 projection) {
     return distanceSquared < ends[3] * ends[3] ? CARDS_LOD + 1 : FAR_LOD + 1;
 }
 
-[numthreads(THREADS_PER_VIEW, 1, 1)]
-void cull_forest(uint view : SV_GroupID, uint lane : SV_GroupIndex) {
-    float4x4 projection = view < FIRST_SHADOW_VIEW ? viewProjection : lightProjection[min(view - FIRST_SHADOW_VIEW, 3u)];
-    uint streamSize = 4 + standCount * COMMAND_BYTES;
-    uint viewOffset = LODS * view * streamSize;
-    uint commandCounts[LODS];
-    [unroll] for (uint level = 0; level < LODS; ++level) commandCounts[level] = 0;
-    for (uint batchStart = 0; batchStart < standCount; batchStart += BATCH_SIZE) {
-        uint batchCount = min(BATCH_SIZE, standCount - batchStart);
-        if (lane == 0) {
-            standLods[0] = CULLED;
-            standLods[batchCount + 1] = CULLED;
-        }
-        for (uint standIndex = lane; standIndex < batchCount; standIndex += THREADS_PER_VIEW) {
-            standLods[standIndex + 1] = classify(stands[batchStart + standIndex], view, projection);
-        }
-        GroupMemoryBarrierWithGroupSync();
+uint countsIndex(uint view, uint level, uint stand) {
+    return (view * LODS + level) * standCount + stand;
+}
 
-        // Count contiguous stands of each LOD, then assign lanes distinct
-        // command slots in stand order. This preserves draw order for depth ties.
-        uint laneStart = lane * (BATCH_SIZE / THREADS_PER_VIEW) + 1;
-        uint laneEnd = min(laneStart + BATCH_SIZE / THREADS_PER_VIEW, batchCount + 1);
-        uint count[LODS];
-        [unroll] for (uint zero = 0; zero < LODS; ++zero) count[zero] = 0;
-        for (uint run = laneStart; run < laneEnd; ++run) {
-            if (standLods[run] != standLods[run - 1] && standLods[run] != CULLED) {
-                ++count[standLods[run] - 1];
-            }
-        }
-        [unroll] for (uint save = 0; save < LODS; ++save) laneCommandOffsets[lane][save] = count[save];
-        GroupMemoryBarrierWithGroupSync();
-        if (lane == 0) {
-            for (uint threadIndex = 0; threadIndex < THREADS_PER_VIEW; ++threadIndex) {
-                [unroll] for (uint stream = 0; stream < LODS; ++stream) {
-                    uint runs = laneCommandOffsets[threadIndex][stream];
-                    laneCommandOffsets[threadIndex][stream] = commandCounts[stream];
-                    commandCounts[stream] += runs;
-                }
-            }
-        }
-        GroupMemoryBarrierWithGroupSync();
-        uint nextCommand[LODS];
-        [unroll] for (uint load = 0; load < LODS; ++load) nextCommand[load] = laneCommandOffsets[lane][load];
-        for (uint runStart = laneStart; runStart < laneEnd; ++runStart) {
-            uint standLod = standLods[runStart];
-            if (standLod == CULLED || standLod == standLods[runStart - 1]) {
-                continue;
-            }
-            uint runEnd = runStart;
-            while (standLods[runEnd + 1] == standLod) {
-                ++runEnd;
-            }
-            uint first = stands[batchStart + runStart - 1].first;
-            Stand lastStand = stands[batchStart + runEnd - 1];
-            uint streamIndex = standLod - 1;
-            uint streamOffset = viewOffset + streamIndex * streamSize;
-            uint commandOffset = streamOffset + 4 + nextCommand[streamIndex] * COMMAND_BYTES;
-            ++nextCommand[streamIndex];
+// The sums of the levels of each view come after the counts of the stands.
+uint sumIndex(uint view, uint level) {
+    return VIEWS * LODS * standCount + view * LODS + level;
+}
 
-            uint indices = streamIndex < CARDS_LOD ? meshIndices[streamIndex] : farIndices[streamIndex - CARDS_LOD];
-            uint instances = lastStand.first + lastStand.count - first;
-            draws.Store4(commandOffset, uint4(first, indices, instances, 0));
-            draws.Store2(commandOffset + 16, uint2(0, 0));
+[numthreads(THREADS, 1, 1)]
+void count_forest(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
+    uint standIndex = group.x;
+    uint view = group.y;
+    if (lane < LODS) levelCounts[lane] = 0;
+    GroupMemoryBarrierWithGroupSync();
+    Stand stand = stands[standIndex];
+    float4x4 projection = viewProjectionOf(view);
+    if (standSeen(stand, view, projection)) {
+        for (uint i = lane; i < stand.count; i += THREADS) {
+            uint level = classify(trees[stand.first + i], view, projection);
+            if (level != CULLED) InterlockedAdd(levelCounts[level - 1], 1);
         }
-        GroupMemoryBarrierWithGroupSync();
     }
+    GroupMemoryBarrierWithGroupSync();
+    if (lane < LODS) counts[countsIndex(view, lane, standIndex)] = levelCounts[lane];
+}
+
+[numthreads(SCAN_THREADS, 1, 1)]
+void scan_forest(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
+    uint view = group.x;
+    uint level = group.y;
+    uint perThread = (standCount + SCAN_THREADS - 1) / SCAN_THREADS;
+    uint begin = min(lane * perThread, standCount);
+    uint end = min(begin + perThread, standCount);
+    uint sum = 0;
+    for (uint first = begin; first < end; ++first) sum += counts[countsIndex(view, level, first)];
+    segmentSums[lane] = sum;
+    GroupMemoryBarrierWithGroupSync();
     if (lane == 0) {
-        [unroll] for (uint stream = 0; stream < LODS; ++stream) {
-            draws.Store(viewOffset + stream * streamSize, commandCounts[stream]);
+        uint total = 0;
+        for (uint segment = 0; segment < SCAN_THREADS; ++segment) {
+            uint segmentSum = segmentSums[segment];
+            segmentSums[segment] = total;
+            total += segmentSum;
         }
+        counts[sumIndex(view, level)] = total;
+    }
+    GroupMemoryBarrierWithGroupSync();
+    uint run = segmentSums[lane];
+    for (uint next = begin; next < end; ++next) {
+        uint index = countsIndex(view, level, next);
+        uint count = counts[index];
+        counts[index] = run;
+        run += count;
+    }
+}
+
+[numthreads(THREADS, 1, 1)]
+void scatter_forest(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
+    uint standIndex = group.x;
+    uint view = group.y;
+    // Where the next tree of each level goes: the list of the view, the lists of the levels before
+    // this one, the trees of the stands before this one.
+    if (lane < LODS) {
+        uint start = view * treeCount;
+        for (uint before = 0; before < lane; ++before) start += counts[sumIndex(view, before)];
+        if (standIndex == 0) {
+            uint indices = lane < CARDS_LOD ? meshIndices[lane] : farIndices[lane - CARDS_LOD];
+            uint command = (view * LODS + lane) * COMMAND_BYTES;
+            draws.Store4(command, uint4(start, indices, counts[sumIndex(view, lane)], 0));
+            draws.Store2(command + 16, uint2(0, 0));
+        }
+        levelCounts[lane] = start + counts[countsIndex(view, lane, standIndex)];
+    }
+    GroupMemoryBarrierWithGroupSync();
+    Stand stand = stands[standIndex];
+    float4x4 projection = viewProjectionOf(view);
+    if (!standSeen(stand, view, projection)) return;
+    for (uint chunk = 0; chunk < stand.count; chunk += THREADS) {
+        uint index = chunk + lane;
+        uint level = CULLED;
+        if (index < stand.count) level = classify(trees[stand.first + index], view, projection);
+        chunkLods[lane] = level;
+        GroupMemoryBarrierWithGroupSync();
+        if (level != CULLED) {
+            // The trees of the chunk that come before this one in the same level.
+            uint rank = 0;
+            for (uint other = 0; other < lane; ++other) rank += chunkLods[other] == level;
+            treeList[levelCounts[level - 1] + rank] = stand.first + index;
+        }
+        GroupMemoryBarrierWithGroupSync();
+        if (lane < LODS) {
+            uint added = 0;
+            for (uint other = 0; other < THREADS; ++other) added += chunkLods[other] == lane + 1;
+            levelCounts[lane] += added;
+        }
+        GroupMemoryBarrierWithGroupSync();
     }
 }

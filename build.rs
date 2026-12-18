@@ -72,7 +72,9 @@ fn main() {
         ("land_ps", "ps_6_0"),
         ("pine_vs", "vs_6_0"),
         ("anchor_trees", "cs_6_0"),
-        ("cull_forest", "cs_6_0"),
+        ("count_forest", "cs_6_0"),
+        ("scan_forest", "cs_6_0"),
+        ("scatter_forest", "cs_6_0"),
         ("pine_ps", "ps_6_0"),
         ("pine_shadow_ps", "ps_6_0"),
         ("lake_vs", "vs_6_0"),
@@ -96,7 +98,7 @@ fn main() {
             "shaders/deferred.hlsl"
         } else if entry == "water_ps" {
             "shaders/water.hlsl"
-        } else if entry == "cull_forest" {
+        } else if entry.ends_with("_forest") {
             "shaders/forest_cull.hlsl"
         } else if entry == "anchor_trees" {
             "shaders/forest_anchor.hlsl"

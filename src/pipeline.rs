@@ -36,13 +36,15 @@ pub const WATER_CLOUDS_ROOT: u32 = 16;
 /// The pictures that the cards of the forest are cut from: a spray of needles
 /// (`t20`) and the tree seen from the side (`t21`).
 pub const TREE_PICTURES_ROOT: u32 = 17;
+/// The indices of the trees that the culling kept for the draw, `t14`.
+pub const TREE_LIST_ROOT: u32 = 18;
 /// The root constant of the passes that have no cascade to name: the size of a
 /// bloom level, or the number of levels that the output adds.
 pub const PASS_CONSTANT_ROOT: u32 = 1;
-/// The root constants of the forest's compute passes: the stands, the indices of
-/// the five levels and the distances at which the levels of a tree end, as
-/// `ForestCull` in `forest_cull.hlsl`.
-pub const FOREST_CONSTANTS: u32 = 10;
+/// The root constants of the forest's culling: the number of stands and of trees, the distances
+/// at which the levels of a tree end and the indices of the five levels, as `ForestCull` in
+/// `forest_cull.hlsl`.
+pub const FOREST_CONSTANTS: u32 = 11;
 
 pub const INDEXED_INSTANCE_STRIDE: u32 =
     (size_of::<u32>() + size_of::<D3D12_DRAW_INDEXED_ARGUMENTS>()) as u32;
@@ -204,6 +206,8 @@ unsafe fn signature(device: &ID3D12Device) -> Result<ID3D12RootSignature> {
     debug_assert_eq!(params.len() as u32, WATER_CLOUDS_ROOT + 1);
     params.push(table(9));
     debug_assert_eq!(params.len() as u32, TREE_PICTURES_ROOT + 1);
+    params.push(root_descriptor(D3D12_ROOT_PARAMETER_TYPE_SRV, 14));
+    debug_assert_eq!(params.len() as u32, TREE_LIST_ROOT + 1);
     let shadow_sampler = D3D12_STATIC_SAMPLER_DESC {
         Filter: D3D12_FILTER_COMPARISON_MIN_MAG_LINEAR_MIP_POINT,
         AddressU: D3D12_TEXTURE_ADDRESS_MODE_BORDER,
@@ -355,9 +359,15 @@ pub struct ScenePipelines {
 }
 
 pub struct SceneryPipelines {
+    /// Settles the trees on the ground.
     pub forest_root: ID3D12RootSignature,
     pub anchor_trees: ID3D12PipelineState,
-    pub cull_forest: ID3D12PipelineState,
+    /// Culls the forest: counts the trees of each level, places the stands in the lists of the levels,
+    /// then fills the lists.
+    pub cull_root: ID3D12RootSignature,
+    pub count_forest: ID3D12PipelineState,
+    pub scan_forest: ID3D12PipelineState,
+    pub scatter_forest: ID3D12PipelineState,
     pub forest_draw: ID3D12CommandSignature,
     pub land: SurfacePipelines,
     pub lake: SurfacePipelines,
@@ -611,41 +621,61 @@ impl Pipelines {
             GrassPath::Auto | GrassPath::Off => None,
         };
         let scenery = {
-            let mut params = [
-                root_descriptor(D3D12_ROOT_PARAMETER_TYPE_CBV, 0),
-                root_descriptor(D3D12_ROOT_PARAMETER_TYPE_SRV, 7),
-                root_descriptor(D3D12_ROOT_PARAMETER_TYPE_SRV, 8),
-                root_descriptor(D3D12_ROOT_PARAMETER_TYPE_UAV, 0),
-                D3D12_ROOT_PARAMETER::default(),
-            ];
-            params[4] = D3D12_ROOT_PARAMETER {
+            let constants = |count| D3D12_ROOT_PARAMETER {
                 ParameterType: D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS,
                 Anonymous: D3D12_ROOT_PARAMETER_0 {
                     Constants: D3D12_ROOT_CONSTANTS {
                         ShaderRegister: 1,
                         RegisterSpace: 0,
-                        Num32BitValues: FOREST_CONSTANTS,
+                        Num32BitValues: count,
                     },
                 },
                 ..Default::default()
             };
-            let forest_root = serialize_signature(
-                device,
-                &D3D12_ROOT_SIGNATURE_DESC {
-                    NumParameters: params.len() as u32,
-                    pParameters: params.as_ptr(),
-                    ..Default::default()
-                },
-            )?;
-            let mut anchor_desc = D3D12_COMPUTE_PIPELINE_STATE_DESC {
-                pRootSignature: ManuallyDrop::new(Some(forest_root.clone())),
-                CS: shader!("anchor_trees"),
-                ..Default::default()
+            let signature = |params: &[D3D12_ROOT_PARAMETER]| {
+                serialize_signature(
+                    device,
+                    &D3D12_ROOT_SIGNATURE_DESC {
+                        NumParameters: params.len() as u32,
+                        pParameters: params.as_ptr(),
+                        ..Default::default()
+                    },
+                )
             };
-            let anchor_trees = device.CreateComputePipelineState(&anchor_desc);
-            anchor_desc.CS = shader!("cull_forest");
-            let cull_forest = device.CreateComputePipelineState(&anchor_desc);
-            ManuallyDrop::drop(&mut anchor_desc.pRootSignature);
+            // The anchoring reads the terrain at the first two registers and keeps the trees at the
+            // third; its only constant is the number of trees.
+            let forest_root = signature(&[
+                root_descriptor(D3D12_ROOT_PARAMETER_TYPE_CBV, 0),
+                root_descriptor(D3D12_ROOT_PARAMETER_TYPE_SRV, 7),
+                root_descriptor(D3D12_ROOT_PARAMETER_TYPE_SRV, 8),
+                root_descriptor(D3D12_ROOT_PARAMETER_TYPE_UAV, 0),
+                constants(1),
+            ])?;
+            // The culling reads the stands and the trees, and writes the counts, the lists and the
+            // draw commands.
+            let cull_root = signature(&[
+                root_descriptor(D3D12_ROOT_PARAMETER_TYPE_CBV, 0),
+                root_descriptor(D3D12_ROOT_PARAMETER_TYPE_SRV, 7),
+                root_descriptor(D3D12_ROOT_PARAMETER_TYPE_SRV, 8),
+                root_descriptor(D3D12_ROOT_PARAMETER_TYPE_UAV, 0),
+                root_descriptor(D3D12_ROOT_PARAMETER_TYPE_UAV, 1),
+                root_descriptor(D3D12_ROOT_PARAMETER_TYPE_UAV, 2),
+                constants(FOREST_CONSTANTS),
+            ])?;
+            let compute = |root: &ID3D12RootSignature, entry| {
+                let mut desc = D3D12_COMPUTE_PIPELINE_STATE_DESC {
+                    pRootSignature: ManuallyDrop::new(Some(root.clone())),
+                    CS: entry,
+                    ..Default::default()
+                };
+                let state = device.CreateComputePipelineState(&desc);
+                ManuallyDrop::drop(&mut desc.pRootSignature);
+                state
+            };
+            let anchor_trees = compute(&forest_root, shader!("anchor_trees"));
+            let count_forest = compute(&cull_root, shader!("count_forest"));
+            let scan_forest = compute(&cull_root, shader!("scan_forest"));
+            let scatter_forest = compute(&cull_root, shader!("scatter_forest"));
             let surface = |vs, ps, faces, target| {
                 SurfacePipelines::new(
                     states(true, false, SCENE_FORMAT, faces),
@@ -657,7 +687,10 @@ impl Pipelines {
             SceneryPipelines {
                 forest_root,
                 anchor_trees: anchor_trees?,
-                cull_forest: cull_forest?,
+                cull_root,
+                count_forest: count_forest?,
+                scan_forest: scan_forest?,
+                scatter_forest: scatter_forest?,
                 forest_draw: instance_commands(device, &root, false)?,
                 land: surface(
                     shader!("land_vs"),

@@ -58,7 +58,19 @@ Lights of the entities (still views at 5 km, maximised window, `lighting` interv
 
 That is at most about +0.25 ms (high) and +0.13 ms (low) for the 32 allowed, with every pixel in range of every light. Measured with another copy of the editor open, so the numbers are only good to about ±0.1 ms.
 
-Distances of the levels of detail of each tree (the `Fly` phase of a 5 km mountain map, `RG_SCENARIOS=all`, GPU mean 3.24 ms before and 3.22 ms after the tree's own distances replaced the constants of `forest_cull.hlsl`; `forest_draws` 0.046 ms both; they are root constants, so the cost is nil). What costs is a long distance chosen for a tree: in the same flight, the default distances give 1.46 ms of shadows, LOD 0 to LOD 2 ending at 600, 700 and 800 m give 20 ms, and all the levels ending at 5 to 8 m (single triangles) give 0.6 ms. (Measured with a temporary variable that set the distances of the first tree; to try some, set them in the Tree panel and use the tree on the map.)
+Distances of the levels of detail of each tree (the `Fly` phase of a 5 km mountain map with 196 741 trees, `RG_SCENARIOS=all`, GPU mean 3.24 ms before and 3.22 ms after the tree's own distances replaced the constants of `forest_cull.hlsl`; `forest_draws` 0.046 ms both; they are root constants, so the cost is nil).
+
+The level of each tree, by its own distance (the same flight, three runs each, ms): before, the level was that of the tile (125 m) by its nearest point, which gave the whole tile the level of its nearest tree; after, a tree has the level that its distance calls for, and the draws are one for each level and view instead of one for each run of tiles.
+
+| | GPU mean | `forest_draws` | `shadows` | `surfaces` |
+|---|---|---|---|---|
+| By tile, default distances | 3.22 | 0.046 | 1.45 | 0.70 |
+| By tree, default distances | 2.30 | 0.053 | 0.72 | 0.50 |
+| By tree, 20, 50, 100 and 2 500 m | 2.03 | 0.052 | 0.49 | 0.46 |
+| By tree, all the levels ending at 5 to 8 m | 1.79 | 0.052 | 0.34 | 0.38 |
+| By tree, LOD 0 to LOD 2 ending at 600, 700 and 800 m | 17.5 | 0.052 | 14.8 | 1.69 |
+
+The test of each tree costs 0.007 ms more than the test of a tile in `forest_draws`, and the picture is lighter because the trees that were drawn at a finer level than their own distance asked for no longer are (a tile with a tree at 40 m had all its trees as LOD 0). The still views have no cost: the culling is only recorded again when a view changes. The lists take 4 bytes for each tree and view (3.9 MB for the 196 741 trees; video memory 293 to 296 MB after loading), the counts 143 KB. With a second tree of the biome, 6 000 trees placed by hand and an erased disc: 3.8 ms against 6.7 before, `forest_draws` 0.08 ms; 0.08% of the pixels differ between the two ways of culling, at the trees where a level changes. (Measured with a temporary variable that set the distances of the first tree; to try some, set them in the Tree panel and use the tree on the map.)
 
 ## Where the time goes
 

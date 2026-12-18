@@ -1,10 +1,11 @@
 //! The forest: trees sown on tiles of the map, grouped into stands that the GPU
 //! culls and draws.
 
-use super::{stream_size, FOREST_VIEW_COUNT, LODS_PER_VIEW};
+use super::{FOREST_VIEW_COUNT, LODS_PER_VIEW};
 use crate::terrain::math::mix;
 use crate::{
     gpu::{buffer_with_flags, upload_to_gpu},
+    pipeline::INDEXED_INSTANCE_STRIDE,
     terrain::{
         landforms::forest_density,
         map::TerrainMap,
@@ -224,14 +225,16 @@ pub(super) fn stands_of(map: &TerrainMap, forest: &[Tile]) -> Vec<Stand> {
     stands
 }
 
-// The stand list and the draw streams that culling fills from it. A map may
-// have no forest, and a buffer cannot be empty.
+// The stand list, and the buffers that culling fills from it: the counts of each stand, the lists
+// of the trees to draw and the draw commands. A map may have no forest, and a buffer cannot be empty.
 pub(super) unsafe fn stand_buffers(
     device: &ID3D12Device,
     list: &ID3D12GraphicsCommandList,
     staging: &mut Vec<ID3D12Resource>,
     mut stands: Vec<Stand>,
-) -> Result<(ID3D12Resource, ID3D12Resource)> {
+    tree_count: u32,
+) -> Result<CullBuffers> {
+    let stand_count = stands.len() as u64;
     if stands.is_empty() {
         stands.push(Stand {
             center: [0.0; 3],
@@ -240,12 +243,31 @@ pub(super) unsafe fn stand_buffers(
             count: 0,
         });
     }
-    let commands = buffer_with_flags(
+    let uav = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
+    let u32_bytes = size_of::<u32>() as u64;
+    // The counts of each stand in each level of each view, then the sum of each level of each view. It
+    // is only ever used as a UAV, which a buffer in the common state is promoted to.
+    let counts = buffer_with_flags(
         device,
-        (FOREST_VIEW_COUNT * LODS_PER_VIEW) as u64 * stream_size(stands.len() as u32),
+        (stand_count + 1) * (FOREST_VIEW_COUNT * LODS_PER_VIEW) as u64 * u32_bytes,
         D3D12_HEAP_TYPE_DEFAULT,
         D3D12_RESOURCE_STATE_COMMON,
-        D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
+        uav,
+    )?;
+    // A list for each view, with room for every tree.
+    let lists = buffer_with_flags(
+        device,
+        FOREST_VIEW_COUNT as u64 * u64::from(tree_count.max(1)) * u32_bytes,
+        D3D12_HEAP_TYPE_DEFAULT,
+        D3D12_RESOURCE_STATE_COMMON,
+        uav,
+    )?;
+    let commands = buffer_with_flags(
+        device,
+        (FOREST_VIEW_COUNT * LODS_PER_VIEW) as u64 * u64::from(INDEXED_INSTANCE_STRIDE),
+        D3D12_HEAP_TYPE_DEFAULT,
+        D3D12_RESOURCE_STATE_COMMON,
+        uav,
     )?;
     let stands = upload_to_gpu(
         device,
@@ -254,7 +276,20 @@ pub(super) unsafe fn stand_buffers(
         D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
         staging,
     )?;
-    Ok((stands, commands))
+    Ok(CullBuffers {
+        stands,
+        counts,
+        lists,
+        commands,
+    })
+}
+
+/// What culling reads and writes for the trees of a grove.
+pub(super) struct CullBuffers {
+    pub(super) stands: ID3D12Resource,
+    pub(super) counts: ID3D12Resource,
+    pub(super) lists: ID3D12Resource,
+    pub(super) commands: ID3D12Resource,
 }
 
 #[cfg(test)]

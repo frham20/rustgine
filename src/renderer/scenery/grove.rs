@@ -1,5 +1,5 @@
 //! The trees of one species of the biome: their tiles, the instance buffer that
-//! holds them in order, and the stands and draw streams that culling fills.
+//! holds them in order, and the stands, lists and draw commands that culling fills.
 
 use super::forest::{stand_buffers, stands_of, Tile};
 use crate::{
@@ -18,9 +18,14 @@ pub(super) struct Grove {
     pub(super) tree_count: u32,
     pub(super) stands: ID3D12Resource,
     pub(super) stand_count: u32,
+    /// What culling counts for each stand, level and view, and where it places the stands.
+    pub(super) counts: ID3D12Resource,
+    /// The trees to draw: a list for each view, with the trees of each level one after the other.
+    pub(super) lists: ID3D12Resource,
+    /// The draw of each level of each view.
     pub(super) commands: ID3D12Resource,
-    /// Whether culling has filled the draw streams, which then wait to be read
-    /// as arguments of the draws. New streams have not been culled.
+    /// Whether culling has filled the lists and the commands, which then wait to be read by the
+    /// draws. New ones have not been culled.
     pub(super) culled: bool,
 }
 
@@ -51,14 +56,16 @@ impl Grove {
             D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
             staging,
         )?;
-        let (stands, commands) = stand_buffers(device, list, staging, stands)?;
+        let buffers = stand_buffers(device, list, staging, stands, tree_count)?;
         Ok(Self {
             forest,
             instances,
             tree_count,
-            stands,
+            stands: buffers.stands,
             stand_count,
-            commands,
+            counts: buffers.counts,
+            lists: buffers.lists,
+            commands: buffers.commands,
             culled: false,
         })
     }
@@ -143,9 +150,11 @@ impl Grove {
         let stands = stands_of(map, &self.forest);
         self.tree_count = tree_count as u32;
         self.stand_count = stands.len() as u32;
-        let (stands, commands) = stand_buffers(device, list, staging, stands)?;
-        staging.push(std::mem::replace(&mut self.stands, stands));
-        staging.push(std::mem::replace(&mut self.commands, commands));
+        let buffers = stand_buffers(device, list, staging, stands, self.tree_count)?;
+        staging.push(std::mem::replace(&mut self.stands, buffers.stands));
+        staging.push(std::mem::replace(&mut self.counts, buffers.counts));
+        staging.push(std::mem::replace(&mut self.lists, buffers.lists));
+        staging.push(std::mem::replace(&mut self.commands, buffers.commands));
         self.culled = false;
         Ok(())
     }

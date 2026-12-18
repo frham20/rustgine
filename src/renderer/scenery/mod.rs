@@ -13,9 +13,9 @@ use self::meshes::{
 use super::sampled_texture::upload_mips;
 use crate::{
     biomes::biome::MAX_TREES,
-    gpu::{texture, transition},
+    gpu::{texture, transition, uav_barrier},
     pipeline::{
-        SceneryPipelines, SurfacePass, FOREST_CONSTANTS, INDEXED_INSTANCE_STRIDE,
+        SceneryPipelines, SurfacePass, FOREST_CONSTANTS, INDEXED_INSTANCE_STRIDE, TREE_LIST_ROOT,
         TREE_PICTURES_ROOT,
     },
     scene::{Frame, SHADOW_CASCADES},
@@ -44,17 +44,11 @@ struct ForestView {
     eye: [f32; 4],
 }
 
-// View order and stream layout match forest_cull.hlsl.
+// View order and the layout of the commands match forest_cull.hlsl.
 const CAMERA_VIEW: usize = 0;
 const FIRST_SHADOW_VIEW: usize = 1;
 const FOREST_VIEW_COUNT: usize = FIRST_SHADOW_VIEW + SHADOW_CASCADES;
 const LODS_PER_VIEW: usize = LEVELS;
-const COMMAND_COUNT_BYTES: u64 = size_of::<u32>() as u64;
-
-// Each stream starts with its ExecuteIndirect count, followed by indexed commands.
-fn stream_size(stands: u32) -> u64 {
-    COMMAND_COUNT_BYTES + u64::from(stands) * u64::from(INDEXED_INSTANCE_STRIDE)
-}
 
 /// What the scenery follows after an edit.
 pub(super) struct Follow<'a> {
@@ -316,7 +310,13 @@ impl Scenery {
         let water_level = terrain.constants().water_level;
         let groves = upload_groves(device, list, staging, terrain.map(), water_level, water)?;
         for old in std::mem::replace(&mut self.groves, groves) {
-            staging.extend([old.instances, old.stands, old.commands]);
+            staging.extend([
+                old.instances,
+                old.stands,
+                old.counts,
+                old.lists,
+                old.commands,
+            ]);
         }
         Ok(())
     }
@@ -617,30 +617,50 @@ impl Landscape {
             return false;
         }
         let indirect = D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT;
+        let read = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
         let uav = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
-        list.SetComputeRootSignature(&self.pipes.forest_root);
+        list.SetComputeRootSignature(&self.pipes.cull_root);
         list.SetComputeRootConstantBufferView(0, constants);
-        list.SetPipelineState(&self.pipes.cull_forest);
-        for (i, (grove, set)) in self.scenery.groves.iter_mut().zip(&self.sets).enumerate() {
-            let previous = if grove.culled {
-                indirect
+        let groves = self.scenery.groves.iter_mut().zip(&self.sets);
+        for (i, (grove, set)) in groves.enumerate().filter(|(_, (g, _))| g.stand_count != 0) {
+            let (lists_before, commands_before) = if grove.culled {
+                (read, indirect)
             } else {
-                D3D12_RESOURCE_STATE_COMMON
+                (D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_COMMON)
             };
-            transition(list, &grove.commands, previous, uav);
+            transition(list, &grove.lists, lists_before, uav);
+            transition(list, &grove.commands, commands_before, uav);
             list.SetComputeRootShaderResourceView(1, grove.stands.GetGPUVirtualAddress());
-            list.SetComputeRootUnorderedAccessView(3, grove.commands.GetGPUVirtualAddress());
-            let mut params = [grove.stand_count; FOREST_CONSTANTS as usize];
-            for (param, mesh) in params[1..=LEVELS].iter_mut().zip(&set.meshes) {
-                *param = mesh.count;
-            }
-            // The distances at which the levels of the tree end, after the indices.
+            list.SetComputeRootShaderResourceView(2, grove.instances.GetGPUVirtualAddress());
+            list.SetComputeRootUnorderedAccessView(3, grove.counts.GetGPUVirtualAddress());
+            list.SetComputeRootUnorderedAccessView(4, grove.lists.GetGPUVirtualAddress());
+            list.SetComputeRootUnorderedAccessView(5, grove.commands.GetGPUVirtualAddress());
+            // As `ForestCull` in forest_cull.hlsl: the counts, the distances at which the levels of
+            // the tree end, and the indices of the far levels, then of the meshes.
             let ends = self.distances.get(i).copied().unwrap_or_default().ends_m;
-            for (param, end) in params[LEVELS + 1..].iter_mut().zip(ends) {
+            let indices = set.meshes.each_ref().map(|mesh| mesh.count);
+            let mut params = [0; FOREST_CONSTANTS as usize];
+            params[..2].copy_from_slice(&[grove.stand_count, grove.tree_count]);
+            for (param, end) in params[2..6].iter_mut().zip(ends) {
                 *param = end.to_bits();
             }
-            list.SetComputeRoot32BitConstants(4, params.len() as u32, params.as_ptr().cast(), 0);
-            list.Dispatch(FOREST_VIEW_COUNT as u32, 1, 1);
+            params[6..8].copy_from_slice(&indices[LEVELS - 2..]);
+            params[8..].copy_from_slice(&indices[..LEVELS - 2]);
+            list.SetComputeRoot32BitConstants(6, params.len() as u32, params.as_ptr().cast(), 0);
+            let (stands, views, levels) = (
+                grove.stand_count,
+                FOREST_VIEW_COUNT as u32,
+                LODS_PER_VIEW as u32,
+            );
+            list.SetPipelineState(&self.pipes.count_forest);
+            list.Dispatch(stands, views, 1);
+            uav_barrier(list);
+            list.SetPipelineState(&self.pipes.scan_forest);
+            list.Dispatch(views, levels, 1);
+            uav_barrier(list);
+            list.SetPipelineState(&self.pipes.scatter_forest);
+            list.Dispatch(stands, views, 1);
+            transition(list, &grove.lists, uav, read);
             transition(list, &grove.commands, uav, indirect);
             grove.culled = true;
         }
@@ -686,18 +706,23 @@ impl Landscape {
         {
             list.SetGraphicsRootDescriptorTable(TREE_PICTURES_ROOT, *pictures);
             list.SetGraphicsRootShaderResourceView(4, grove.instances.GetGPUVirtualAddress());
+            list.SetGraphicsRootShaderResourceView(
+                TREE_LIST_ROOT,
+                grove.lists.GetGPUVirtualAddress(),
+            );
             for (lod, mesh) in set.meshes.iter().enumerate() {
                 mesh.bind(list);
                 list.SetGraphicsRoot32BitConstant(1, projection as u32 | ((lod as u32) << 2), 0);
-                let count_offset =
-                    (LODS_PER_VIEW * view + lod) as u64 * stream_size(grove.stand_count);
+                // One draw of all the trees that the view has at this level.
+                let command =
+                    (LODS_PER_VIEW * view + lod) as u64 * u64::from(INDEXED_INSTANCE_STRIDE);
                 list.ExecuteIndirect(
                     &self.pipes.forest_draw,
-                    grove.stand_count,
+                    1,
                     &grove.commands,
-                    count_offset + COMMAND_COUNT_BYTES,
-                    Some(&grove.commands),
-                    count_offset,
+                    command,
+                    None,
+                    0,
                 );
             }
         }

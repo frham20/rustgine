@@ -25,6 +25,9 @@ static const float NEEDLE_COVERAGE = 0.5;
 
 cbuffer SceneryDraw : register(b1) { uint drawFlags; } // Low bits: camera, shadow. Higher bits: level of detail, 0 for the mesh.
 StructuredBuffer<float4> trees : register(t2);
+// The trees to draw: where the list of the level starts in the one of the view, which the culling fills
+// with the indices of the trees that it keeps at this level.
+StructuredBuffer<uint> treeList : register(t14);
 cbuffer ForestDraw : register(b2) { uint firstTree; }
 
 Surface projectSurface(float3 world, float3 normal, float3 base) {
@@ -75,7 +78,7 @@ static const uint CARDS_LOD = 3;
 static const uint FACING_LOD = 4;
 
 Surface pine_vs(TreeVertex v, uint instance : SV_InstanceID) {
-    float4 tree = trees[firstTree + instance];
+    float4 tree = trees[treeList[firstTree + instance]];
     float seed = frac(tree.w * 13.198);
     bool bark = dot(v.n, v.n) > 2;
     uint lod = drawFlags >> 2;
