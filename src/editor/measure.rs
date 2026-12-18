@@ -13,6 +13,7 @@ use super::{
     EditorState,
 };
 use crate::{
+    biomes::biome::BiomeTree,
     renderer::Renderer,
     terrain::generator::{generate, GeneratorParams, Progress},
     AppResult,
@@ -227,7 +228,15 @@ impl Measure {
             m.vista = params.vista;
             m
         } else {
-            generate(&params, &Progress::default()).expect("generation was cancelled")
+            let mut generated =
+                generate(&params, &Progress::default()).expect("generation was cancelled");
+            // A generated map has no tree: the forest that is measured is the Pine preset of
+            // the tree editor, with the heights that forests have always had.
+            generated.biome.trees = vec![BiomeTree::new(
+                "Pine",
+                crate::trees::params::ConiferParams::PINE,
+            )];
+            generated
         };
         println!(
             "GENERATE ms={:.0} cells={} step={:.3}",

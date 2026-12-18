@@ -15,13 +15,13 @@
 //!   default. New files always have it;
 //! - with bit 6, the tree of the forest, after the vista: the parameters of a
 //!   conifer in the order of `ConiferParams::visit`, each a 4-byte word (`f32`,
-//!   or `u32` for a count). Files without it have the Pine. Adding a parameter
+//!   or `u32` for a count). Adding a parameter
 //!   changes the length of this section: bump the version then. This is how maps
 //!   kept their tree before biomes; they are read, never written, and give a
 //!   biome of that one tree;
 //! - with bit 7, the biome of the map, after the trees placed by hand and their
 //!   species, and up to the checksum: see `biomes::binary`. Files without it have the default
-//!   biome, or the biome of one tree that bit 6 gives;
+//!   biome, which has no tree, or the biome of one tree that bit 6 gives;
 //! - with bit 8, the tree of the biome that each placed tree is, after the trees
 //!   placed by hand: one byte each, the index of the tree, or 255 for one that the
 //!   biome picks; padded with zeros to whole words. Files without it have every
@@ -398,11 +398,10 @@ pub fn load(path: &Path) -> Result<(TerrainMap, World)> {
             return Err(invalid("the tree of the file is not valid"));
         }
         // The tree that maps kept before biomes is the only one of a biome.
-        biome.trees = vec![BiomeTree {
-            name: species.preset_name().unwrap_or("Tree").into(),
-            params: species.clamped(),
-            ..BiomeTree::default()
-        }];
+        biome.trees = vec![BiomeTree::new(
+            species.preset_name().unwrap_or("Tree"),
+            species.clamped(),
+        )];
     }
     let mut layer = || read_layer(&mut file, &mut checksum, samples);
     let heights = layer()?;
@@ -693,6 +692,9 @@ mod tests {
         });
         map.biome.name = "Test".into();
         map.biome.grass.density_percent = 250;
+        map.biome
+            .trees
+            .push(BiomeTree::new("Pine", ConiferParams::PINE));
         map.biome.trees.push(BiomeTree {
             name: "Spruce".into(),
             params: ConiferParams::SPRUCE,
@@ -736,6 +738,19 @@ mod tests {
         let plain = load(&path).unwrap().0;
         let _ = fs::remove_file(&path);
         assert!(plain.atmosphere == Atmosphere::default());
+    }
+
+    /// A map with the default biome writes none, and reads back with no tree: the
+    /// only trees are those that the tree editor made.
+    #[test]
+    fn a_map_without_a_biome_has_no_tree() {
+        let map = TerrainMap::flat(1024.0, 16.0);
+        let path = temporary("empty_biome");
+        save(&map, &World::default(), &path).unwrap();
+        let back = load(&path).unwrap().0;
+        let _ = fs::remove_file(&path);
+        assert_eq!(back.biome, Biome::default());
+        assert!(back.biome.trees.is_empty());
     }
 
     /// A file written before biomes, with the flag of the tree, reads as a biome

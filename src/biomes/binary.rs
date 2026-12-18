@@ -14,7 +14,10 @@
 //! file's checksum begins.
 
 use super::biome::{clean_name, Biome, BiomeTree, MAX_NAME_BYTES, MAX_TREES};
-use crate::trees::{lod::LodDistances, params::Field};
+use crate::trees::{
+    lod::LodDistances,
+    params::{ConiferParams, Field},
+};
 
 /// The shortest section: the count, the empty name and the numbers of a biome
 /// without trees.
@@ -103,12 +106,10 @@ pub fn decode(bytes: &[u8], lods: bool) -> Result<Biome, String> {
         name: reader.name()?,
         ..Biome::default()
     };
-    biome.trees.clear();
     for _ in 0..count {
-        biome.trees.push(BiomeTree {
-            name: reader.name()?,
-            ..BiomeTree::default()
-        });
+        biome
+            .trees
+            .push(BiomeTree::new(&reader.name()?, ConiferParams::default()));
     }
     let mut short = false;
     let mut finite = true;
@@ -149,7 +150,6 @@ pub fn decode(bytes: &[u8], lods: bool) -> Result<Biome, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::trees::params::ConiferParams;
 
     /// A biome comes back from its words, and a section of the wrong length is
     /// refused.
@@ -161,6 +161,9 @@ mod tests {
             ..Biome::default()
         };
         biome.grass.density_percent = 250;
+        biome
+            .trees
+            .push(BiomeTree::new("Pine", ConiferParams::PINE));
         biome.trees.push(BiomeTree {
             name: "Spruce".into(),
             params: ConiferParams::SPRUCE,

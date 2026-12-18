@@ -12,7 +12,7 @@ const VIEW: [usize; 2] = [512, 1024];
 /// The samples across and along each pixel of a picture.
 const SAMPLES: usize = 2;
 /// The shade of a needle at the deepest point of the crown (`occlusion` 0) and in the open
-/// (`occlusion` 1); the same numbers as the needle cards in `pine_vs`.
+/// (`occlusion` 1); the same numbers as the needle cards in `forest_vs`.
 const SHADE_DEEP: f32 = 0.45;
 const SHADE_OPEN: f32 = 1.15;
 
@@ -131,7 +131,7 @@ fn view(
                 return None;
             }
             // The shade of the crown is in the picture, since the cards have none. It is the one
-            // that `pine_vs` gives the needle cards, or the tree would jump in tone when the
+            // that `forest_vs` gives the needle cards, or the tree would jump in tone when the
             // forest swaps its meshes for the cards.
             let albedo = Vec3::new(
                 srgb_linear(texel[0]),

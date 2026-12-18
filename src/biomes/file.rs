@@ -15,13 +15,13 @@
 //!
 //! The trees are `tree.0.` upwards, as many as have a name. A key that the file
 //! lacks, or gives as something other than a number, keeps the value of the
-//! default biome (the Pine, for the parameters of a tree); a number out of its
-//! range comes back into it. The distances at which a tree's levels of detail end
+//! default biome (for a tree, the default parameters of the tree editor); a
+//! number out of its range comes back into it. The distances at which a tree's levels of detail end
 //! (`tree.0.lod0_end_m` to `billboard_end_m`) are the default's in a file from
 //! before they could be set.
 
 use super::biome::{clean_name, Biome, BiomeTree, MAX_TREES};
-use crate::trees::params::Field;
+use crate::trees::params::{ConiferParams, Field};
 use std::{collections::HashMap, fs, io, path::Path};
 
 pub const EXTENSION: &str = "rgbiome";
@@ -67,10 +67,7 @@ pub fn parse(text: &str) -> Result<Biome, String> {
     }
     biome.trees = (0..MAX_TREES)
         .map_while(|i| lines.get(format!("tree.{i}.name").as_str()))
-        .map(|name| BiomeTree {
-            name: clean_name(name),
-            ..BiomeTree::default()
-        })
+        .map(|name| BiomeTree::new(&clean_name(name), ConiferParams::default()))
         .collect();
     let mut read = |key: &str, field: Field| {
         let Some(text) = lines.get(key) else { return };
@@ -113,6 +110,10 @@ mod tests {
             forest_density: 0.75,
             ..Biome::default()
         };
+        biome.trees.push(BiomeTree::new(
+            "Pine",
+            crate::trees::params::ConiferParams::PINE,
+        ));
         biome.grass.color = [0.1, 0.55, 0.3];
         biome.grass.density_percent = 240;
         biome.trees.push(BiomeTree {
@@ -129,7 +130,7 @@ mod tests {
     }
 
     /// A file that names two trees and sets some of their numbers reads as that
-    /// biome, with the Pine for what it leaves out and the ranges kept.
+    /// biome, with the defaults for what it leaves out and the ranges kept.
     #[test]
     fn a_short_file_reads_with_defaults() {
         let text = "rgbiome=1\nname=Test\ntree.0.name=A\ntree.0.share=30\n\

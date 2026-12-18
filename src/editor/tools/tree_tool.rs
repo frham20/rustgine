@@ -203,6 +203,10 @@ pub fn finish_stroke(state: &mut EditorState) {
 }
 
 pub(in crate::editor) fn plant_at(state: &mut EditorState, center: Vec2) {
+    // A map with no tree in its biome has nothing to plant.
+    if state.map.biome.trees.is_empty() {
+        return;
+    }
     let settings = state.trees.settings;
     let area = Area::around(center, settings.radius_m);
     state.history.touch_trees(&state.map, area);
@@ -355,6 +359,16 @@ fn height_slider(ui: &Ui, id: &str, value: &mut f32) {
 
 /// The trees of the biome of the map, and the mix of them all, to plant from.
 fn species_menu(ui: &Ui, biome: &Biome, species: &mut u8) {
+    if biome.trees.is_empty() {
+        ui.text_disabled("Add a tree to the biome first");
+        if ui.is_item_hovered() {
+            ui.tooltip_text(
+                "The biome of the map has no tree. Use a tree of the Trees workspace on the map, \
+                 or add one in the Biomes workspace.",
+            );
+        }
+        return;
+    }
     let mut names = vec!["Mix of the biome"];
     names.extend(biome.trees.iter().map(|tree| tree.name.as_str()));
     // A tree that the biome no longer has is the mix.

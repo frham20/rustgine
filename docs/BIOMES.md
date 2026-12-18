@@ -23,7 +23,7 @@ CPU only, no Direct3D.
 | `BiomeTree::height_min_m`, `height_max_m` | Heights that the forest sows, in metres | 3 to 60 (11, 26) |
 | `GrassLook` | Density 0 to 500 % (100), height 10 to 300 % (100), colour | |
 
-`Biome::default()` is the look that maps had before biomes: the Pine, heights 11 to 26 m, the default grass. It is what the editor starts with, and a map that holds it writes nothing for it.
+`Biome::default()` has no tree, so no forest, and the default grass. It is what the editor starts with and what a new or generated map has, and a map that holds it writes nothing for it. The only trees that exist are those that the tree editor makes: `BiomeTree::new(name, params)` gives one the heights 11 to 26 m, a share of 100 and the default distances of its levels of detail, and a tree gets into a biome from the Trees workspace (**Use on the map**), from the Biomes workspace (the tree being edited, or a saved `.rgtree`) or from a `.rgbiome` file.
 
 A biome holds a copy of its trees, not a name to look up, so a file does not depend on the library of the machine that reads it.
 
@@ -53,7 +53,7 @@ The preview needs a map to draw, so while the workspace is open the renderer sho
 
 ## Files
 
-`.rgbiome` is text, one `key=value` per line, versioned (`rgbiome=1`): the keys of `Biome::visit`, `name`, and `tree.N.name` for each tree. The trees are `tree.0.` upwards, as many as have a name; their keys are the ones of the `.rgtree` file after `tree.N.` (the distances of the levels of detail, `lod0_end_m` to `billboard_end_m`, included: a file without them gives the tree the default ones). A missing or bad value keeps the default (the Pine for the parameters of a tree), and a number out of its range is clamped. `RG_BIOME=file.rgbiome` gives the first map of the editor that biome.
+`.rgbiome` is text, one `key=value` per line, versioned (`rgbiome=1`): the keys of `Biome::visit`, `name`, and `tree.N.name` for each tree. The trees are `tree.0.` upwards, as many as have a name; their keys are the ones of the `.rgtree` file after `tree.N.` (the distances of the levels of detail, `lod0_end_m` to `billboard_end_m`, included: a file without them gives the tree the default ones). A missing or bad value keeps the default (for the parameters of a tree, the default of the tree editor), and a number out of its range is clamped. `RG_BIOME=file.rgbiome` gives the first map of the editor that biome.
 
 Inside `.rgterrain` the biome is flag 128 ([TERRAIN](TERRAIN.md), file format); the distances of the levels of detail of its trees are flag 2048, at the end of the same section, written only if one tree has other than the default distances (`biomes::binary`).
 

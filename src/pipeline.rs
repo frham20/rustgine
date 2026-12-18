@@ -371,8 +371,8 @@ pub struct SceneryPipelines {
     pub forest_draw: ID3D12CommandSignature,
     pub land: SurfacePipelines,
     pub lake: SurfacePipelines,
-    pub pine: SurfacePipelines,
-    pub pine_shadow: ID3D12PipelineState,
+    pub forest: SurfacePipelines,
+    pub forest_shadow: ID3D12PipelineState,
     pub range_shadow: ID3D12PipelineState,
     pub cloud_shadow: ID3D12PipelineState,
 }
@@ -706,17 +706,17 @@ impl Pipelines {
                 )?,
                 // The trunk shares its draw with thin foliage. Both the crown and
                 // the folded billboard silhouettes need two-sided rasterization.
-                pine: SurfacePipelines::new(
+                forest: SurfacePipelines::new(
                     states(true, false, SCENE_FORMAT, RasterFaces::TwoSided),
                     SurfaceTarget::GBuffer,
-                    shader!("pine_ps"),
-                    |desc, pixel| with_layout(desc, shader!("pine_vs"), pixel, &tree_layout),
+                    shader!("forest_ps"),
+                    |desc, pixel| with_layout(desc, shader!("forest_vs"), pixel, &tree_layout),
                 )?,
                 // The cards of needles cut their shadows out of the picture.
-                pine_shadow: with_layout(
+                forest_shadow: with_layout(
                     states(true, true, DXGI_FORMAT_UNKNOWN, RasterFaces::TwoSided),
-                    shader!("pine_vs"),
-                    shader!("pine_shadow_ps"),
+                    shader!("forest_vs"),
+                    shader!("forest_shadow_ps"),
                     &tree_layout,
                 )?,
                 range_shadow: graphics(

@@ -33,7 +33,8 @@ fn text(tree: &Tree) -> String {
 }
 
 /// A parameter that the file does not give, or gives as something other than a
-/// number, is the one of the Pine; a number out of its range comes back to it.
+/// number, is the one of the tree editor's default tree; a number out of its range comes
+/// back to it.
 fn parse(text: &str) -> Result<Tree, String> {
     let lines: HashMap<&str, &str> = text
         .lines()

@@ -179,7 +179,8 @@ impl Grid {
                 }
                 let shelter = smoothstep(-0.04, 0.20, hollow / 8.0);
                 let source = smoothstep(0.47, 1.02, cliff);
-                let canopy = if around.map.forest {
+                // The canopy is where the forest grows: a map whose biome has no tree has none.
+                let canopy = if around.map.forest && !around.map.biome.trees.is_empty() {
                     let dx = height(x + 1, z) - height(x - 1, z);
                     let dz = height(x, z + 1) - height(x, z - 1);
                     let slope = dx.hypot(dz) / (2.0 * step);

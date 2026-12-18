@@ -346,7 +346,13 @@ impl Renderer {
             scene
                 .scenery
                 .set_distances(biome.trees.iter().map(|tree| tree.lod));
+            // The canopy of the ground goes with the first tree and the last.
+            let canopy_changes =
+                scene.terrain.map().biome.trees.is_empty() != biome.trees.is_empty();
             scene.terrain.set_biome(biome);
+            if canopy_changes && scene.terrain.map().forest {
+                scene.refresh_landforms(device, list, staging)?;
+            }
             scene
                 .scenery
                 .resow(device, list, staging, &scene.terrain, scene.water.as_ref())?;

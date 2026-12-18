@@ -54,12 +54,13 @@ pub struct BiomeTree {
     pub height_max_m: f32,
 }
 
-impl Default for BiomeTree {
-    /// The Pine, with the heights that the forest has always sown.
-    fn default() -> Self {
+impl BiomeTree {
+    /// A tree that comes from the tree editor or the library, sown at the heights
+    /// that the forest has always had, with the default distances.
+    pub fn new(name: &str, params: ConiferParams) -> Self {
         Self {
-            name: "Pine".into(),
-            params: ConiferParams::default(),
+            name: name.into(),
+            params,
             lod: LodDistances::DEFAULT,
             share: 100.0,
             height_min_m: 11.0,
@@ -72,8 +73,8 @@ impl Default for BiomeTree {
 #[derive(Clone, PartialEq, Debug)]
 pub struct Biome {
     pub name: String,
-    /// What the ground allows of forest, times this. 1 is the forest of the
-    /// maps that had no biome.
+    /// What the ground allows of forest, times this. 1 is the forest that maps
+    /// had before biomes.
     pub forest_density: f32,
     /// At most `MAX_TREES`. With none, the forest sows nothing.
     pub trees: Vec<BiomeTree>,
@@ -81,12 +82,13 @@ pub struct Biome {
 }
 
 impl Default for Biome {
-    /// The look that the maps had before biomes: the Pine and the default grass.
+    /// A biome with no tree, and so no forest, and the default grass. The only
+    /// trees that exist are those that the tree editor makes.
     fn default() -> Self {
         Self {
             name: "Default".into(),
             forest_density: 1.0,
-            trees: vec![BiomeTree::default()],
+            trees: Vec::new(),
             grass: GrassLook::default(),
         }
     }
@@ -227,7 +229,7 @@ mod tests {
                 .iter()
                 .map(|&share| BiomeTree {
                     share,
-                    ..BiomeTree::default()
+                    ..BiomeTree::new("Tree", ConiferParams::default())
                 })
                 .collect(),
             ..Biome::default()
@@ -245,13 +247,13 @@ mod tests {
         assert_eq!(biome.pick(0.999_999), Some(2));
         assert_eq!(with_shares(&[0.0, 0.0]).pick(0.5), None);
         assert_eq!(with_shares(&[]).pick(0.5), None);
-        // The default biome never leaves its tree.
-        assert_eq!(Biome::default().pick(0.999_999), Some(0));
+        // The default biome has no tree to pick.
+        assert_eq!(Biome::default().pick(0.5), None);
     }
 
     #[test]
     fn the_look_and_the_names_do_not_change_the_sowing() {
-        let a = Biome::default();
+        let a = with_shares(&[100.0]);
         let mut b = a.clone();
         b.trees[0].params = ConiferParams::SPRUCE;
         b.trees[0].name = "Other".into();

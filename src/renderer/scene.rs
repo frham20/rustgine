@@ -157,6 +157,27 @@ impl RenderScene {
         Ok(())
     }
 
+    /// Records the landform maps again, for a map whose biome has gained its first tree or lost
+    /// its last, which is when the canopy of the ground comes or goes. The GPU must be idle.
+    pub(super) unsafe fn refresh_landforms(
+        &mut self,
+        device: &ID3D12Device,
+        list: &ID3D12GraphicsCommandList,
+        staging: &mut Vec<ID3D12Resource>,
+    ) -> Result<()> {
+        let around = Surroundings::new(self.terrain.map());
+        self.landforms = upload_landforms(
+            device,
+            list,
+            staging,
+            &self.terrain,
+            &around,
+            self.water.as_ref(),
+            self.landform_srv,
+        )?;
+        Ok(())
+    }
+
     pub(super) unsafe fn draw_shadow(&self, list: &ID3D12GraphicsCommandList, cascade: usize) {
         self.terrain.draw(
             list,

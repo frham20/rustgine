@@ -753,7 +753,7 @@ impl Landscape {
         if !matches!(pass, SurfacePass::Geometry) {
             self.water(list, pass);
         }
-        list.SetPipelineState(self.pipes.pine.get(pass));
+        list.SetPipelineState(self.pipes.forest.get(pass));
         self.draw_trees(list, CAMERA_VIEW, Projection::Camera);
     }
 
@@ -773,7 +773,7 @@ impl Landscape {
         list.SetGraphicsRoot32BitConstant(1, Projection::Shadow as u32, 0);
         list.SetPipelineState(&self.pipes.range_shadow);
         self.scenery.ranges.draw(list);
-        list.SetPipelineState(&self.pipes.pine_shadow);
+        list.SetPipelineState(&self.pipes.forest_shadow);
         self.draw_trees(list, FIRST_SHADOW_VIEW + cascade, Projection::Shadow);
     }
 }

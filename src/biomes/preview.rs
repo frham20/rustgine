@@ -83,16 +83,18 @@ pub fn forest(biome: &Biome) -> TreeLayer {
 mod tests {
     use super::*;
     use crate::biomes::biome::BiomeTree;
+    use crate::trees::params::ConiferParams;
 
     #[test]
     fn every_tree_of_the_biome_is_in_the_forest() {
+        let tree = || BiomeTree::new("Tree", ConiferParams::default());
         let biome = Biome {
             trees: vec![
-                BiomeTree::default(),
-                BiomeTree::default(),
+                tree(),
+                tree(),
                 BiomeTree {
                     share: 0.0,
-                    ..BiomeTree::default()
+                    ..tree()
                 },
             ],
             ..Biome::default()
@@ -114,7 +116,10 @@ mod tests {
 
     #[test]
     fn the_forest_follows_the_density_and_stays_when_the_look_changes() {
-        let mut biome = Biome::default();
+        let mut biome = Biome {
+            trees: vec![BiomeTree::new("Tree", ConiferParams::default())],
+            ..Biome::default()
+        };
         let one = forest(&biome);
         biome.trees[0].params = crate::trees::params::ConiferParams::SPRUCE;
         biome.grass.density_percent = 300;

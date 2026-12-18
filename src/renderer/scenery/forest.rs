@@ -296,6 +296,7 @@ pub(super) struct CullBuffers {
 mod tests {
     use super::*;
     use crate::biomes::biome::{Biome, BiomeTree};
+    use crate::trees::params::ConiferParams;
 
     /// The trees that the forest sows for each tree of `biome`, on a plain.
     fn sown(biome: Biome) -> Vec<usize> {
@@ -319,7 +320,7 @@ mod tests {
     fn tree(share: f32) -> BiomeTree {
         BiomeTree {
             share,
-            ..BiomeTree::default()
+            ..BiomeTree::new("Tree", ConiferParams::default())
         }
     }
 
@@ -327,7 +328,10 @@ mod tests {
     /// forest is the same one as with a single tree: only who stands where moves.
     #[test]
     fn the_trees_share_the_same_forest() {
-        let alone = sown(Biome::default())[0];
+        let alone = sown(Biome {
+            trees: vec![tree(100.0)],
+            ..Biome::default()
+        })[0];
         assert!(alone > 100, "the plain grows no forest: {alone} trees");
         let shared = sown(Biome {
             trees: vec![tree(70.0), tree(30.0), tree(0.0)],

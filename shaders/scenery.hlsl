@@ -77,7 +77,7 @@ GBuffer land_ps(Surface input) {
 static const uint CARDS_LOD = 3;
 static const uint FACING_LOD = 4;
 
-Surface pine_vs(TreeVertex v, uint instance : SV_InstanceID) {
+Surface forest_vs(TreeVertex v, uint instance : SV_InstanceID) {
     float4 tree = trees[treeList[firstTree + instance]];
     float seed = frac(tree.w * 13.198);
     bool bark = dot(v.n, v.n) > 2;
@@ -123,7 +123,7 @@ Surface pine_vs(TreeVertex v, uint instance : SV_InstanceID) {
 
 // The samples are taken outside the branches, which need the derivatives of the coordinates; only
 // a card is cut out of them.
-GBuffer pine_ps(Surface input) {
+GBuffer forest_ps(Surface input) {
     float4 needles = needleCards.Sample(terrainSampler, input.uv);
     float4 board = billboardCards.Sample(terrainSampler, input.uv);
     bool crossed = (drawFlags >> 2) == CARDS_LOD;
@@ -136,7 +136,7 @@ GBuffer pine_ps(Surface input) {
     return materialSample(base, normalize(input.normal), 0, 0.94, MATERIAL_MATTE_GROUND);
 }
 
-void pine_shadow_ps(Surface input) {
+void forest_shadow_ps(Surface input) {
     float4 needles = needleCards.Sample(terrainSampler, input.uv);
     float4 board = billboardCards.Sample(terrainSampler, input.uv);
     float4 texel = (drawFlags >> 2) == CARDS_LOD ? board : needles;

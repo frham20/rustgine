@@ -18,9 +18,9 @@
 | 2 | Forest culling (compute): `count_forest`, `scan_forest`, `scatter_forest` for each tree of the biome, a level for each tree of the forest | `Landscape::prepare_forest_draws` | `forest_cull.hlsl` | views unchanged | `forest_draws` |
 | 3 | Trees settle on the refined ground | `Landscape::anchor_trees` | `forest_anchor.hlsl` | terrain unchanged | `anchor` |
 | 4 | Grass generation (compute) | `Grass::prepare` | `grass_generate.hlsl` | grass off | `grass_gen` |
-| 5 | Shadow cascades (4) | `shadow_pass` | `terrain_vs`, `land_vs`, `pine_vs` | Sun below horizon, wireframe only, or nothing changed | `shadows` |
+| 5 | Shadow cascades (4) | `shadow_pass` | `terrain_vs`, `land_vs`, `forest_vs` | Sun below horizon, wireframe only, or nothing changed | `shadows` |
 | 6 | Cloud shadow map, 256² `R8` | `cloud_shadow_pass` | `cloud_shadow_ps` | Sun below horizon, shadow samples 0 | `shadows` |
-| 7 | G-buffer: terrain, ranges, trees | `scene_pass` → `RenderScene::draw_surfaces` | `terrain_ps`, `land_ps`, `pine_ps` | | `surfaces` |
+| 7 | G-buffer: terrain, ranges, trees | `scene_pass` → `RenderScene::draw_surfaces` | `terrain_ps`, `land_ps`, `forest_ps` | | `surfaces` |
 | 8 | G-buffer: grass | `Grass::draw` | `grass.hlsl` | grass off | `grass` |
 | 9 | Water surface target | `water_surface_pass` | `lake_vs`, `lake_ps` | no water in view (`see_water`) | `clouds` |
 | 10 | Clouds at reduced resolution | `cloud_pass` | `clouds_ps` | clouds off | `clouds` |

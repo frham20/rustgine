@@ -70,13 +70,13 @@ fn main() {
         ("cloud_shadow_ps", "ps_6_0"),
         ("land_vs", "vs_6_0"),
         ("land_ps", "ps_6_0"),
-        ("pine_vs", "vs_6_0"),
+        ("forest_vs", "vs_6_0"),
         ("anchor_trees", "cs_6_0"),
         ("count_forest", "cs_6_0"),
         ("scan_forest", "cs_6_0"),
         ("scatter_forest", "cs_6_0"),
-        ("pine_ps", "ps_6_0"),
-        ("pine_shadow_ps", "ps_6_0"),
+        ("forest_ps", "ps_6_0"),
+        ("forest_shadow_ps", "ps_6_0"),
         ("lake_vs", "vs_6_0"),
         ("lake_ps", "ps_6_0"),
         ("imgui_vs", "vs_6_0"),
@@ -103,7 +103,7 @@ fn main() {
         } else if entry == "anchor_trees" {
             "shaders/forest_anchor.hlsl"
         } else if entry.starts_with("land_")
-            || entry.starts_with("pine_")
+            || entry.starts_with("forest_")
             || entry.starts_with("lake_")
         {
             "shaders/scenery.hlsl"

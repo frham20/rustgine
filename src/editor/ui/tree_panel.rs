@@ -67,8 +67,10 @@ pub fn parameters(
 fn use_on_map(ui: &Ui, editor: &TreeEditor, on_map: &mut Biome) -> bool {
     let edited = editor.tree();
     let current = on_map.first_tree();
-    let name = current.map_or("none", |tree| tree.name.as_str());
-    ui.text_wrapped(format!("The forest of the map grows: {name}."));
+    match current {
+        Some(tree) => ui.text_wrapped(format!("The forest of the map grows: {}.", tree.name)),
+        None => ui.text_wrapped("The map has no tree, so no forest."),
+    }
     let _same = ui.begin_disabled_with_cond(
         current.is_some_and(|tree| (tree.params, tree.lod) == (edited.params, edited.lod)),
     );
@@ -83,12 +85,12 @@ fn use_on_map(ui: &Ui, editor: &TreeEditor, on_map: &mut Biome) -> bool {
             "" => edited.params.preset_name().unwrap_or("Tree"),
             saved => saved,
         };
-        let tree = BiomeTree {
-            name: name.to_string(),
-            params: edited.params,
-            lod: edited.lod,
-            ..current.cloned().unwrap_or_default()
-        };
+        let mut tree = current
+            .cloned()
+            .unwrap_or_else(|| BiomeTree::new(name, edited.params));
+        tree.name = name.to_string();
+        tree.params = edited.params;
+        tree.lod = edited.lod;
         on_map.trees = vec![tree];
     }
     pressed
