@@ -332,7 +332,8 @@ fn light(ui: &Ui, state: &mut EditorState, id: EntityId) {
     {
         let _grey = ui.push_style_color(StyleColor::Text, ui.style_color(StyleColor::TextDisabled));
         ui.text_wrapped(
-            "Lights are only drawn in the editor for now: they do not light the scene.",
+            "Lights shine on the ground, trees and grass, 32 at most, without shadows. \
+             100 is as bright as noon sunlight at 4.5 m.",
         );
     }
     if light != old {

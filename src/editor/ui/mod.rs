@@ -137,6 +137,8 @@ pub struct Shell {
     pub through: Option<EntityId>,
     /// Escape was pressed in the game, which ends it after this frame.
     pub stop_play: bool,
+    /// How many lights that mattered the last frame left out, for want of room.
+    pub lights_skipped: usize,
     /// The size of the window's client area in pixels, which the game fills.
     pub window_pixels: [u32; 2],
     windows: Windows,
@@ -200,6 +202,7 @@ impl Shell {
             playing: None,
             through: None,
             stop_play: false,
+            lights_skipped: 0,
             window_pixels: [1, 1],
         }
     }
@@ -597,7 +600,7 @@ fn status_bar(ui: &Ui, state: &EditorState, shell: &Shell) {
     let map = &state.map;
     let side_km = map.side_m() / 1000.0;
     let eye = shell.camera.eye;
-    ui.text(format!(
+    let mut description = format!(
         "{side_km:.2} x {side_km:.2} km   |   {samples} x {samples} samples   |   \
          {step:.2} m spacing   |   Camera {x:.0}, {y:.0}, {z:.0} m",
         samples = map.samples(),
@@ -605,7 +608,15 @@ fn status_bar(ui: &Ui, state: &EditorState, shell: &Shell) {
         x = eye.x,
         y = eye.y,
         z = eye.z,
-    ));
+    );
+    if shell.lights_skipped > 0 {
+        description += &format!(
+            "   |   {} lights not drawn (the strongest {} are)",
+            shell.lights_skipped,
+            crate::scene::MAX_LIGHTS
+        );
+    }
+    ui.text(description);
     let hint = if shell.view_input.flying {
         format!(
             "WASD, Q/E fly  Shift faster  Wheel {:.0} km/h",

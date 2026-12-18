@@ -12,7 +12,7 @@ use crate::{
     camera::Camera,
     capture::Readback,
     gpu::{readback_u32, resource, texture, transition},
-    scene::Animation,
+    scene::{Animation, SceneLight},
     AppResult,
 };
 use dear_imgui_rs::{render::PendingFrame, TextureId};
@@ -34,6 +34,8 @@ pub struct SceneView<'a> {
     pub camera: &'a Camera,
     pub animation: Animation,
     pub mode: RenderMode,
+    /// Every light of the scene's entities; the frame takes those that matter.
+    pub lights: &'a [SceneLight],
 }
 
 /// The tone mapped image of the scene, in the encoding of the swap chain.
@@ -94,6 +96,7 @@ impl Renderer {
                 0.0,
                 view.mode,
                 [0; 4],
+                view.lights,
                 timer.as_ref(),
             )?;
             let color = &self.view.as_ref().unwrap().color;

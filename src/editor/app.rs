@@ -200,14 +200,22 @@ pub unsafe fn run(
             } else {
                 &seen
             };
+            // The patch of the biome editor has no entities.
+            let lights = if patch_wanted {
+                Vec::new()
+            } else {
+                view_panel::scene_lights(&state.entities)
+            };
             refining = renderer.draw_editor(
                 overlay,
-                view_panel::scene_view(&shell, camera).filter(|_| patch_wanted == on_patch),
+                view_panel::scene_view(&shell, camera, &lights)
+                    .filter(|_| patch_wanted == on_patch),
                 (shell.workspace == Workspace::Trees && shell.panels.tree_preview)
                     .then(|| state.tree_editor.preview())
                     .flatten(),
                 capture_now.or(shot),
             )?;
+            shell.lights_skipped = renderer.lights_skipped();
             // Outside the frame, because a file dialog runs its own message loop.
             if let Some(text) = shell.copy.take() {
                 interface.context.set_clipboard_text(text);

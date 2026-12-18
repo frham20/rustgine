@@ -600,6 +600,15 @@ impl World {
         true
     }
 
+    /// The entities that have a component of this kind, with it.
+    pub fn components<'a, C: Component + 'a>(&'a self) -> impl Iterator<Item = (EntityId, C)> + 'a {
+        let column = C::column(&self.columns);
+        column.indices().filter_map(|index| {
+            let entity = self.slots.get(index)?.entity.as_ref()?;
+            Some((entity.id, *column.get(index)?))
+        })
+    }
+
     /// Takes the component away. Returns whether the entity had it.
     pub fn remove_component<C: Component>(&mut self, id: EntityId) -> bool {
         let Some(handle) = self.handle(id) else {

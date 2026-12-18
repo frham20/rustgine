@@ -28,6 +28,10 @@ cbuffer Frame : register(b0) {
     float4 lookLens; // Bloom, starburst, vignette and grain.
     float4 lookClouds; // Unused, then the softness of the Sun's rays.
     float4 cloudParams[9]; // The layers of clouds and their sky: see `src/clouds.rs`.
+    uint lightCount; // Lights of the entities in `lights`, at most MAX_LIGHTS.
+    // Three float4 per light: place and range; colour times intensity and the cosine
+    // of the inner cone; direction and the cosine of the outer cone (-2: a point).
+    float4 lights[96];
 };
 cbuffer ShadowPass : register(b3) { uint shadowSlice; }
 
@@ -159,10 +163,10 @@ float daylightFill() {
     return lerp(0.025, 1.0, smoothstep(-0.18, 0.15, sun.y));
 }
 
-float3 shadeSurface(float3 world, float3 n, float3 base, float metal, float rough, bool matteGround) {
+// What a surface returns of a unit of light from `l` toward `v`, times the cosine
+// at the surface: the diffuse and the specular terms of the GGX model.
+float3 surfaceResponse(float3 l, float3 v, float3 n, float3 base, float metal, float rough, bool matteGround) {
     const float pi = 3.14159265;
-    float3 v = normalize(camera.xyz - world);
-    float3 l = sun.xyz;
     float3 h = normalize(v + l);
     float nl = saturate(dot(n, l)), nv = max(saturate(dot(n, v)), 0.001);
     float nh = saturate(dot(n, h)), vh = saturate(dot(v, h));
@@ -176,11 +180,47 @@ float3 shadeSurface(float3 world, float3 n, float3 base, float metal, float roug
     float3 f = fresnel(vh, f0);
     float3 diffuse = (1 - f) * (1 - metal) * base / pi;
     float3 specular = distribution * smith * f * (matteGround ? 0.45 : 1.0);
+    return (diffuse + specular) * nl;
+}
+
+// The light of the entities' point and spot lights on a surface. A light reaches
+// as far as its range and falls off with the square of the distance; a spot fades
+// between the whole of its cone and four fifths of it. Nothing casts a shadow
+// from them.
+float3 entityLights(float3 world, float3 n, float3 v, float3 base, float metal, float rough, bool matteGround) {
+    float3 sum = 0;
+    [loop] for (uint i = 0; i < lightCount; ++i) {
+        float4 place = lights[3 * i];
+        float3 toLight = place.xyz - world;
+        float d2 = dot(toLight, toLight);
+        float range2 = place.w * place.w;
+        if (d2 >= range2) continue;
+        float4 color = lights[3 * i + 1];
+        float4 cone = lights[3 * i + 2];
+        float3 l = toLight * rsqrt(max(d2, 1e-8));
+        float spot = 1;
+        if (cone.w > -1) spot = smoothstep(cone.w, color.w, dot(-l, cone.xyz));
+        if (spot <= 0 || dot(n, l) <= 0) continue;
+        float reach = saturate(1 - d2 * d2 / (range2 * range2));
+        float irradiance = reach * reach * spot / (d2 + 1);
+        sum += surfaceResponse(l, v, n, base, metal, rough, matteGround) * color.rgb * irradiance;
+    }
+    return sum * (matteGround ? 0.65 : 1.0);
+}
+
+float3 shadeSurface(float3 world, float3 n, float3 base, float metal, float rough, bool matteGround) {
+    float3 v = normalize(camera.xyz - world);
+    float3 l = sun.xyz;
+    float nv = max(saturate(dot(n, v)), 0.001);
+    float3 f0 = lerp(matteGround ? 0.025 : 0.04, base, metal);
     float irradiance = sun.w * (matteGround ? 0.65 : 1.0) * smoothstep(0.0, 0.11, l.y);
     float3 color = 0;
-    if (irradiance > 0.0 && nl > 0.0) {
-        color = (diffuse + specular) * nl * irradiance
+    if (irradiance > 0.0 && dot(n, l) > 0.0) {
+        color = surfaceResponse(l, v, n, base, metal, rough, matteGround) * irradiance
               * float3(1.0, 0.926, 0.82) * visibility(world, n) * cloudVisibility(world);
+    }
+    [branch] if (lightCount > 0) {
+        color += entityLights(world, n, v, base, metal, rough, matteGround);
     }
 
     float hemi = 0.5 + 0.5 * n.y;

@@ -325,12 +325,49 @@ impl Measure {
                 match name.trim() {
                     "clouds" => renderer.effects().clouds = false,
                     "god_rays" => renderer.effects().god_rays = false,
+                    "lights" => renderer.effects().lights = false,
                     "grass" => {
                         if let Some(grass) = renderer.grass_settings() {
                             grass.enabled = false;
                         }
                     }
                     _ => {}
+                }
+            }
+        }
+        // `RG_LIGHTS=count,range_m,intensity`: point lights lying in a spiral over
+        // the map, three metres over the ground (range 250 m, intensity 50).
+        if let Ok(lights) = std::env::var("RG_LIGHTS") {
+            let v: Vec<f32> = lights
+                .split(',')
+                .filter_map(|x| x.trim().parse().ok())
+                .collect();
+            let count = v.first().copied().unwrap_or(0.0) as usize;
+            let (range, intensity) = (
+                v.get(1).copied().unwrap_or(250.0),
+                v.get(2).copied().unwrap_or(50.0),
+            );
+            let reach = 0.4 * state.map.side_m();
+            for i in 0..count {
+                let t = (i as f32 + 0.5) / count as f32;
+                let angle = i as f32 * 2.4;
+                let spot = glam::Vec2::new(angle.cos(), angle.sin()) * (reach * t.sqrt());
+                let position = glam::Vec3::new(spot.x, state.map.height_at(spot) + 3.0, spot.y);
+                let world = state.edit_entities();
+                if let Ok(id) = world.spawn(
+                    &format!("Light {}", i + 1),
+                    crate::ecs::transform::Transform::at(position),
+                    None,
+                ) {
+                    world.insert(
+                        id,
+                        crate::ecs::component::Light {
+                            color: [1.0, 0.85, 0.6],
+                            intensity,
+                            range_m: range,
+                            ..Default::default()
+                        },
+                    );
                 }
             }
         }

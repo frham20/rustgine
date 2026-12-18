@@ -84,6 +84,9 @@ pub fn draw(ui: &Ui, key: &WindowKey, open: &mut bool, shell: &mut Shell, render
                     ui.text_disabled("Grass rendering is disabled");
                 }
             }
+            if section(ui, "Lights", false) {
+                lights_settings(ui, &mut renderer.effects().lights);
+            }
             if section(ui, "Water", false) {
                 water_settings(ui, renderer.water());
             }
@@ -103,6 +106,17 @@ pub fn draw(ui: &Ui, key: &WindowKey, open: &mut bool, shell: &mut Shell, render
             eprintln!("Cloud target resize failed: {error}");
         }
     }
+}
+
+/// The lights of the entities in the lighting pass.
+fn lights_settings(ui: &Ui, enabled: &mut bool) {
+    let column = value_column(ui, &["Enabled"]);
+    toggle(ui, column, "Enabled", "##lights_enabled", enabled);
+    tooltip(
+        ui,
+        "The Point and Spot lights of the entities light the ground, the trees and the \
+         grass, 32 at most per frame, with no shadows. Off, they cost nothing.",
+    );
 }
 
 /// How well the clouds are drawn, which depends on the machine and not on the map.

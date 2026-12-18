@@ -17,7 +17,8 @@ The code is `editor/measure.rs`. `RG_MEASURE=1` with a release build: the editor
 | `RG_CLOUDS` | A preset name, with dashes for spaces |
 | `RG_LOOK` | `sun_size,sun_glow,haze,sky_depth,cloud_cover,bloom,sun_rays,vignette,grain,ray_softness,curvature` (leading values suffice) |
 | `RG_WATER` | `absorption,visibility,refraction,reflect` (all four) |
-| `RG_OFF` | `clouds,god_rays,grass` |
+| `RG_OFF` | `clouds,god_rays,grass,lights` |
+| `RG_LIGHTS` | `count,range_m,intensity`: point lights in a spiral over the map, 3 m over the ground (0, 250, 50) |
 | `RG_MEASURE_MAX` | Maximise the window |
 | `RG_FLY_SHOT=frame:path` | Picture of one frame of the fly-through |
 | `RG_FILE=path`, `RG_KEEP` | Time save and load; keep the file |
@@ -44,6 +45,18 @@ Other views at 5 km: sowing trees 5.0, Play 6.75; Water vista 3.15/3.05/3.96 and
 Cloud pass by preset, worst view (16 km lake), ms: fair cumulus 1.10, tall 1.41, cumulonimbus 1.47, stratus 0.93, stratocumulus 0.85, altocumulus 1.22, cirrocumulus 0.64, cirrus 0.10, cirrostratus 0.08, mixed 1.14. **Budget: keep the cloud pass at or under 1.5 ms.**
 
 CPU and memory (5 km / 16 km): idle frame about 1 ms CPU and 58 allocations; terrain update in a stroke about 0.7 to 1.8 ms; generation 1.05 s (512 cells) / 5.1 s (1 024); load on the GPU 29 / 126 ms; save and load 5+6 / 14+11 ms; video memory 260 MB at startup, about 530 / 665 MB once drawn. Release rebuild after a shader change: 5.5 s.
+
+Lights of the entities (still views at 5 km, maximised window, `lighting` interval and GPU mean, ms; `RG_LIGHTS=count,range,intensity`; the effect off, or no lights, costs nothing measurable):
+
+| Case | `lighting` high / low | GPU mean high / low |
+|---|---|---|
+| Before the lights existed | 1.38 / 1.11 | 3.96 / 3.67 |
+| 0 lights | 1.38 / 1.10 | 3.96 / 3.67 |
+| 8 lights, range 250 m | 1.44 / 1.11 | 4.02 / 3.68 |
+| 32 lights, range 250 m | 1.58 / 1.18 | 4.17 / 3.75 |
+| 32 lights, range 6 000 m (every pixel in reach of all) | 1.61 / 1.23 | 4.24 / 3.79 |
+
+That is at most about +0.25 ms (high) and +0.13 ms (low) for the 32 allowed, with every pixel in range of every light. Measured with another copy of the editor open, so the numbers are only good to about ±0.1 ms.
 
 ## Where the time goes
 

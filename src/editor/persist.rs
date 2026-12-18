@@ -248,6 +248,8 @@ fn visit(v: &mut dyn Visitor, shell: &mut Shell, state: &mut EditorState, render
     v.uint("cloud_lighting_samples", &mut clouds.light_steps, 0, 8);
     v.uint("cloud_shadow_samples", &mut clouds.shadow_steps, 0, 48);
 
+    v.flag("lights_enabled", &mut renderer.effects().lights);
+
     // Grass.
     if let Some(grass) = renderer.grass_settings() {
         v.flag("grass_enabled", &mut grass.enabled);

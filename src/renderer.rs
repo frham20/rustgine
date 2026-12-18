@@ -122,6 +122,8 @@ pub struct Renderer {
     cloud_quality: CloudQuality,
     god_rays: GodRaySettings,
     effects: Effects,
+    /// How many lights that mattered the last frame left out.
+    lights_skipped: usize,
     clouds: CloudSettings,
     cloud_drift: Drift,
     water: WaterSettings,
@@ -346,6 +348,7 @@ impl Renderer {
             cloud_quality: CloudQuality::default(),
             god_rays: GodRaySettings::default(),
             effects: Effects::default(),
+            lights_skipped: 0,
             clouds: CloudSettings::default(),
             cloud_drift: Drift::default(),
             water: WaterSettings::default(),
@@ -474,6 +477,10 @@ impl Renderer {
         self.scene.grass.as_mut().map(|grass| &mut grass.settings)
     }
 
+    pub fn lights_skipped(&self) -> usize {
+        self.lights_skipped
+    }
+
     pub fn effects(&mut self) -> &mut Effects {
         &mut self.effects
     }
@@ -599,6 +606,7 @@ impl Renderer {
             exposure,
             mode,
             fps_hud,
+            &[],
             timer.as_ref(),
         )?;
         let list = &self.list;

@@ -24,7 +24,7 @@
 | 8 | G-buffer: grass | `Grass::draw` | `grass.hlsl` | grass off | `grass` |
 | 9 | Water surface target | `water_surface_pass` | `lake_vs`, `lake_ps` | no water in view (`see_water`) | `clouds` |
 | 10 | Clouds at reduced resolution | `cloud_pass` | `clouds_ps` | clouds off | `clouds` |
-| 11 | Deferred lighting and sky | `lighting_pass` | `deferred_ps` | wireframe only | `lighting` |
+| 11 | Deferred lighting and sky; the Sun and the entities' lights are in `shadeSurface` | `lighting_pass` | `deferred_ps` | wireframe only (the lights: none sent, or the effect off) | `lighting` |
 | 12 | Water colour | `water_pass` (copies the scene first) | `water_ps` | no water in view | `lighting` |
 | 13 | Beams of sunlight: march, then lay over the scene | `god_ray_passes` | `god_rays_march_ps`, `god_rays_ps` | god rays off, intensity or samples 0, Sun at the horizon, wireframe only | `lighting` |
 | 14 | Wireframe over the picture | `scene_pass` | `wireframe_ps` | mode Standard | `lighting` |
@@ -106,6 +106,7 @@ HLSL trap: `condition ? f() : g()` evaluates both sides. Put costly work under `
 |---|---|---|
 | Frame block | `scene.rs` `Frame` | `lighting.hlsli` |
 | Cascade count 4 | `scene.rs` `SHADOW_CASCADES` | `lighting.hlsli`, `forest_cull.hlsl` |
+| Lights per frame 32 | `scene.rs` `MAX_LIGHTS` (the array of `Frame` holds three `float4` each) | `lighting.hlsli` `lights[96]` |
 | Root cells 64 | `terrain/heightfield.rs` `ROOT_CELLS` | `terrain_common.hlsli` |
 | LOD thread counts | `terrain.rs` `UPDATE_THREADS`, `REDUCE_THREADS`, `ROOT_THREADS` | `terrain_lod.hlsl` |
 | Grass blades and groups | `grass.rs` `MAX_BLADES`, `grass/compute.rs` `GROUP_WIDTH` | `grass_common.hlsli`, `grass_generate.hlsl` |
@@ -122,6 +123,12 @@ A mismatch compiles and runs: it shows as a wrong picture or a device removal.
 ## Shadows
 
 Four cascades of radius 120, 650, 3 200 and 18 000 m around the camera (`Frame::configure_scenery`), snapped to texels in a fixed light basis, 3×3 PCF, blended over the last 14 %. They are redrawn only when casters or views change (`scenery_shadows_valid`); **a new source of change in casters must clear that flag.** While the camera moves, the two far cascades are drawn on alternate frames and keep their last matrix (`renderer/far_shadows.rs`).
+
+## Lights of the entities
+
+Point and Spot lights of the scene's entities (`SceneView::lights`, made by `view_panel::scene_lights` from the world; `--runtime`, the biome patch and the tree preview send none) are in the lighting pass, with no pass of their own. `Frame::set_lights` keeps those whose reach touches the frustum, then the 32 that light the camera's place most (intensity over squared distance), and says how many it left out (the status bar shows it). They fill the end of `Frame`: a count, then per light the place and range; the colour times the intensity and the cosine of the inner cone; the direction and the cosine of the outer cone (-2 for a point).
+
+In `shadeSurface`, `surfaceResponse` is the GGX response shared with the Sun, and `entityLights` loops over the lights: one test of distance against the range rejects a light that does not reach, then `irradiance = window / (d² + 1)` with `window = (1 − (d / range)⁴)²`, times a smoothstep for a spot between 80 % and 100 % of its half angle. The intensity is the irradiance at one metre in the Sun's unit (5 at noon, before the 0.65 of matte ground, which the lights share), so exposure and the tone map treat both alike; a light of 100 matches the noon Sun at 4.5 m. The surfaces of the G-buffer are lit (terrain, trees, grass, and the bed seen through water); **the water surface, the clouds and the haze are not**, there is no halo, and **no light casts a shadow**: one shines through a hill or a tree, and only the cosine keeps it off the back of a surface. Haze (`aerialColor`) and the tone map come after, as for the Sun. Off (`Effects::lights`, Settings › Lights, `lights_enabled`; `RG_OFF=lights`), no light is sent, and `lightCount` 0 skips the loop. Cost: [PERFORMANCE](PERFORMANCE.md).
 
 ## HDR
 

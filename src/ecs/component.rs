@@ -46,14 +46,13 @@ pub enum LightKind {
     Spot,
 }
 
-/// A source of light. For now it is data that the editor shows; the renderer
-/// does not light the scene with it.
+/// A source of light. The lighting pass uses it as it is.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Light {
     pub kind: LightKind,
     /// Linear red, green and blue, 0 to 1.
     pub color: [f32; 3],
-    /// 0 to 1 000, without a unit until the renderer uses it.
+    /// 0 to 1 000: the irradiance at one metre, in the unit of the Sun's (5 at noon).
     pub intensity: f32,
     /// Beyond it the light has no effect, in metres.
     pub range_m: f32,

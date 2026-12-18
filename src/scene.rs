@@ -12,6 +12,9 @@ const MINUTES_PER_DAY: f64 = 24.0 * 60.0;
 /// Outer radius of the farthest shadow cascade.
 const SHADOW_RANGE_M: f32 = 18_000.0;
 pub const SHADOW_CASCADES: usize = 4;
+/// How many lights the lighting pass takes in one frame. Kept equal by hand to
+/// the size of `lights` in `lighting.hlsli`.
+pub const MAX_LIGHTS: usize = 32;
 
 #[repr(C)]
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -59,6 +62,8 @@ impl Default for GodRaySettings {
 pub struct Effects {
     pub clouds: bool,
     pub god_rays: bool,
+    /// The lights of the scene's entities.
+    pub lights: bool,
 }
 
 impl Default for Effects {
@@ -66,6 +71,7 @@ impl Default for Effects {
         Self {
             clouds: true,
             god_rays: true,
+            lights: true,
         }
     }
 }
@@ -255,6 +261,29 @@ pub struct Vertex {
     pub normal: [f32; 3],
 }
 
+/// A cone of light, in the world.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Spot {
+    /// The unit direction in which it shines.
+    pub direction: Vec3,
+    /// The whole opening, in degrees.
+    pub angle_deg: f32,
+}
+
+/// A light of the scene that the lighting pass takes into account: a point, or a
+/// spot when `spot` is set.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct SceneLight {
+    pub position: Vec3,
+    /// Linear red, green and blue.
+    pub color: [f32; 3],
+    /// The irradiance at one metre, in the unit of the Sun's (5 at noon).
+    pub intensity: f32,
+    /// Beyond it the light is nothing, in metres.
+    pub range_m: f32,
+    pub spot: Option<Spot>,
+}
+
 /// What a frame sees, in the form that tests a box quickly and never misses
 /// a box that is in view.
 pub struct Sight {
@@ -320,6 +349,12 @@ pub struct Frame {
     look_clouds: [f32; 4],
     /// The layers of clouds and their sky.
     cloud_params: [[f32; 4]; 9],
+    light_count: u32,
+    _light_padding: [u32; 3],
+    /// Per light: its place and range; its colour times intensity and the cosine
+    /// of the inner cone; its direction and the cosine of the outer cone, which is
+    /// -2 for a point.
+    lights: [[f32; 4]; 3 * MAX_LIGHTS],
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -376,7 +411,53 @@ impl Frame {
             look_lens: [0.0; 4],
             look_clouds: [0.0; 4],
             cloud_params: [[0.0; 4]; 9],
+            light_count: 0,
+            _light_padding: [0; 3],
+            lights: [[0.0; 4]; 3 * MAX_LIGHTS],
         }
+    }
+
+    /// Takes the lights that matter to this view: those whose reach touches what the
+    /// camera sees, and of those the `MAX_LIGHTS` that light the camera's place
+    /// most. Returns how many that matter did not fit.
+    pub fn set_lights(&mut self, lights: &[SceneLight]) -> usize {
+        // A margin for the round Earth, which lowers what is far.
+        const MARGIN: f32 = 4.0;
+        let eye = Vec3::from_array([self.camera[0], self.camera[1], self.camera[2]]);
+        let mut seen: Vec<(f32, &SceneLight)> = lights
+            .iter()
+            .filter(|light| {
+                light.intensity > 0.0
+                    && light.range_m > 0.0
+                    && self.terrain_frustum.iter().all(|&[a, b, c, d]| {
+                        a * light.position.x + b * light.position.y + c * light.position.z + d
+                            >= -light.range_m - MARGIN
+                    })
+            })
+            .map(|light| {
+                let away = light.position.distance_squared(eye);
+                (light.intensity / (away + 1.0), light)
+            })
+            .collect();
+        seen.sort_by(|a, b| b.0.total_cmp(&a.0));
+        let dropped = seen.len().saturating_sub(MAX_LIGHTS);
+        seen.truncate(MAX_LIGHTS);
+        self.light_count = seen.len() as u32;
+        for (slot, (_, light)) in seen.into_iter().enumerate() {
+            let [r, g, b] = light.color.map(|channel| channel * light.intensity);
+            let (direction, outer, inner) = match light.spot {
+                Some(spot) => {
+                    let half = 0.5 * spot.angle_deg.to_radians();
+                    (spot.direction, half.cos(), (0.8 * half).cos())
+                }
+                None => (Vec3::ZERO, -2.0, -2.0),
+            };
+            let at = 3 * slot;
+            self.lights[at] = light.position.extend(light.range_m).to_array();
+            self.lights[at + 1] = [r, g, b, inner];
+            self.lights[at + 2] = direction.extend(outer).to_array();
+        }
+        dropped
     }
 
     pub fn set_look(&mut self, look: LookSettings) {
@@ -480,5 +561,52 @@ impl Frame {
                 self.pixels_at_one_meter(),
             ],
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn light(position: Vec3, intensity: f32) -> SceneLight {
+        SceneLight {
+            position,
+            color: [1.0; 3],
+            intensity,
+            range_m: 20.0,
+            spot: None,
+        }
+    }
+
+    /// The frame takes the lights that reach what the camera sees, the strongest
+    /// 32 of them, and counts the rest.
+    #[test]
+    fn the_frame_keeps_the_strongest_lights_in_view() {
+        let camera = Camera::start(1000.0, 0.0);
+        let mut frame = Frame::new(
+            [1280, 720],
+            &camera,
+            Animation::new(0.0),
+            0.0,
+            false,
+            80.0,
+            80.0,
+        );
+        let ahead = camera.eye + camera.forward() * 100.0;
+        let mut lights: Vec<SceneLight> = (0..40)
+            .map(|i| light(ahead + Vec3::X * i as f32, 10.0 + i as f32))
+            .collect();
+        // Behind the camera, out of reach of the view.
+        lights.push(light(camera.eye - camera.forward() * 500.0, 1000.0));
+        // In view, but with no light to give.
+        lights.push(light(ahead, 0.0));
+        let dropped = frame.set_lights(&lights);
+        assert_eq!((frame.light_count as usize, dropped), (MAX_LIGHTS, 8));
+        // The weakest of the lights in view were the ones left out.
+        let weakest = (0..MAX_LIGHTS)
+            .map(|slot| frame.lights[3 * slot + 1][0])
+            .fold(f32::MAX, f32::min);
+        assert!(weakest >= 10.0 + 8.0 - 1e-3, "{weakest}");
+        assert!(frame.set_lights(&[]) == 0 && frame.light_count == 0);
     }
 }

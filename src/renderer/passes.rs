@@ -20,7 +20,7 @@ use crate::{
         SurfacePass, CASCADE_ROOT, CLOUD_SHADOW_ROOT, LANDFORMS_ROOT, PASS_CONSTANT_ROOT,
         TERRAIN_TEXTURES_ROOT, WATER_CLOUDS_ROOT, WATER_SURFACE_ROOT,
     },
-    scene::{Animation, Frame, SHADOW_CASCADES},
+    scene::{Animation, Frame, SceneLight, SHADOW_CASCADES},
     terrain::vista::VistaKind,
     AppResult,
 };
@@ -393,6 +393,7 @@ impl Renderer {
         exposure: f32,
         mode: RenderMode,
         fps: [u32; 4],
+        lights: &[SceneLight],
         timer: Option<&SceneTimer>,
     ) -> AppResult<bool> {
         let (levels, _) = self.hdr_levels();
@@ -420,6 +421,11 @@ impl Renderer {
             frame.god_rays.samples = 0;
         }
         frame.set_look(self.look);
+        self.lights_skipped = if self.effects.lights {
+            frame.set_lights(lights)
+        } else {
+            0
+        };
         let drift = self
             .cloud_drift
             .advance(animation.cloud_wind(), &self.clouds);

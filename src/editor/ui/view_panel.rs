@@ -11,14 +11,18 @@ use super::{
 use crate::editor::{tools::tree_tool, EditorState, ViewState};
 use crate::{
     camera::Camera,
+    ecs::{
+        component::{Light, LightKind},
+        world::World,
+    },
     renderer::{view_texture, RenderMode, SceneView},
-    scene::Frame,
+    scene::{Frame, SceneLight, Spot},
 };
 use dear_imgui_rs::{
     InvisibleButtonMouseButtons, InvisibleButtonOptions, Key, MouseButton, StyleVar, Ui,
     WindowFlags, WindowHoveredFlags, WindowKey,
 };
-use glam::{Mat4, Vec2};
+use glam::{Mat4, Vec2, Vec3};
 
 pub const MIN_CAMERA_SPEED_KMH: f32 = 10.0;
 pub const MAX_CAMERA_SPEED_KMH: f32 = 5_000.0;
@@ -270,11 +274,41 @@ pub(super) fn fly(ui: &Ui, held: Option<Vec2>, scale: f32, camera: &mut Camera) 
 
 /// The renderer's description of the view that this frame's interface shows, seen
 /// from `camera`.
-pub fn scene_view<'a>(shell: &'a Shell, camera: &'a Camera) -> Option<SceneView<'a>> {
+pub fn scene_view<'a>(
+    shell: &'a Shell,
+    camera: &'a Camera,
+    lights: &'a [SceneLight],
+) -> Option<SceneView<'a>> {
     shell.scene_size.map(|size| SceneView {
         size,
         camera,
         animation: shell.animation,
         mode: shell.render_mode,
+        lights,
     })
+}
+
+/// The lights of the entities, as the renderer takes them: at the entity's place in
+/// the world, a spot along its -Z axis.
+pub fn scene_lights(world: &World) -> Vec<SceneLight> {
+    world
+        .components::<Light>()
+        .filter_map(|(id, light)| {
+            let matrix = world.world_matrix(id)?;
+            let spot = match light.kind {
+                LightKind::Point => None,
+                LightKind::Spot => Some(Spot {
+                    direction: world.world_rotation(id)? * Vec3::NEG_Z,
+                    angle_deg: light.spot_angle_deg,
+                }),
+            };
+            Some(SceneLight {
+                position: matrix.w_axis.truncate(),
+                color: light.color,
+                intensity: light.intensity,
+                range_m: light.range_m,
+                spot,
+            })
+        })
+        .collect()
 }

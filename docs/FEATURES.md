@@ -40,6 +40,10 @@ Enabled (on; off skips the passes and shadows). Two layers, each: shown, shape, 
 
 Editing a layer makes the preset read "Custom".
 
+## Lights of the entities — `Frame::set_lights` (`scene.rs`), `entityLights` (`lighting.hlsli`)
+
+Enabled (on; Settings › Lights, saved as `lights_enabled`; off sends none and costs nothing). Point and Spot components light the terrain, trees, grass and what lies under water: 32 at most per frame, the strongest in view; intensity 0 to 1 000 is the irradiance at 1 m in the Sun's unit, range 0.5 to 500 m, a spot's opening 5 to 170°. No shadows, and no light on the water surface, clouds or haze. In the editor view and in Play. RG: `RG_OFF=lights`, `RG_LIGHTS=count,range,intensity` (measurement). See [RENDERING](RENDERING.md#lights-of-the-entities).
+
 ## Water — `WaterSettings` (`scene.rs`), `water.hlsl`, `water.hlsli`
 
 Absorption 0 to 4 (1), visibility depth 1 to 80 m (14), deep colour, refraction 0 to 2 (1), reflect the scene (on), steps 4 to 96 (40), thickness 0.5 to 40 m (4), intensity 0 to 2 (1), farthest distance 100 to 20 000 m (8 000). RG: `RG_WATER`.
@@ -69,7 +73,7 @@ Max FPS 30 to 2 000 (60), shadow map 512 to 4096 (2048), camera speed (from the 
 | Automatic conifer forest | `renderer/scenery/`, `terrain/landforms.rs` | [TERRAIN](TERRAIN.md) |
 | New, Open, Save | `editor/map_file.rs` | [TERRAIN](TERRAIN.md) |
 | Play mode | `player.rs`, `editor/ui/play.rs` | [EDITOR](EDITOR.md) |
-| Entities: identity, unique names, hierarchy, transform, Camera and Light components; the Entities group of the Scene panel and their Properties; Move, Rotate and Scale tools with gizmos, snap, World/Local axes and markers in the view, the range, cone and frustum of the selected component; View through a camera (button in Properties); Play from a camera with its lens; undo | `ecs/`, `editor/ui/scene_panel.rs`, `editor/ui/entity_panel.rs`, `editor/tools/transform_tool.rs`, `editor/tools/transform_gizmo.rs`, `editor/tools/markers.rs`, `editor/tools/history.rs` | [ENTITIES](ENTITIES.md) |
+| Entities: identity, unique names, hierarchy, transform, Camera and Light components; the Entities group of the Scene panel and their Properties; Move, Rotate and Scale tools with gizmos, snap, World/Local axes and markers in the view, the range, cone and frustum of the selected component; the lights light the scene; View through a camera (button in Properties); Play from a camera with its lens; undo | `ecs/`, `editor/ui/scene_panel.rs`, `editor/ui/entity_panel.rs`, `editor/tools/transform_tool.rs`, `editor/tools/transform_gizmo.rs`, `editor/tools/markers.rs`, `editor/tools/history.rs` | [ENTITIES](ENTITIES.md) |
 | Tree editor: procedural conifers (Pine, Spruce, Fir, Larch), GPU preview | `trees/`, `renderer/tree_preview.rs`, `shaders/tree_preview.hlsl`, `editor/tree_editor.rs`, `editor/ui/tree_panel.rs`, `editor/ui/tree_preview.rs` | [TREES](TREES.md) |
 | Tree textures, levels of detail, billboard | `trees/texture.rs`, `trees/model.rs`, `trees/billboard.rs` | [TREES](TREES.md#levels-of-detail) |
 | Tree export to `.usdz` (up axis, units, levels, 1 to 16 variations) | `trees/usd.rs`, `trees/zip.rs`, `editor/ui/tree_library.rs` | [TREES](TREES.md#export-usdz) |
