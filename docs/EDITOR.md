@@ -68,6 +68,6 @@ The play button hides the interface and fills the window; Escape returns, leavin
 
 ## Saved settings (`persist.rs`)
 
-`%APPDATA%\Rustgine\settings.ini`: ImGui's dock layout, then a `[Rustgine][Settings]` section of `key=value` lines: Settings panel, shown panels, render mode, brush, the choices of the tree export (`tree_export_*`), window placement. Read at start; written at exit and 2 s after a change (atomically). Bad values keep the default or are clamped; a file that is not text is kept as `settings.ini.bak`.
+`%APPDATA%\Rustgine\settings.ini`: ImGui's dock layout, then a `[Rustgine][Settings]` section of `key=value` lines: Settings panel, shown panels, render mode, brush, whether the clock runs, the choices of the tree export (`tree_export_*`), window placement. Read at start; written at exit and 2 s after a change (atomically). Bad values keep the default or are clamped; a file that is not text is kept as `settings.ini.bak`.
 
-`visit` is the only list of settings: it reads, writes, provides the defaults and "Reset all settings". `RG_SETTINGS=none` or `=path` overrides. `--capture`, `RG_MEASURE` and `--runtime` neither read nor write. Cloud cover of layer 1 keeps the old key `atmosphere_cloud_cover`.
+`visit` is the only list of settings: it reads, writes, provides the defaults and "Reset all settings". `RG_SETTINGS=none` or `=path` overrides. `--capture`, `RG_MEASURE` and `--runtime` neither read nor write. The atmosphere (time of day, Sun, air, lens, clouds, god rays) is in the map, not here: the old `atmosphere_*`, `cloud_layer*`, `cloud_wind_*`, `god_rays_*`, `clouds_enabled` and `time_of_day_minutes` keys are no longer read, and "Reset all settings" leaves the sky of the map alone.

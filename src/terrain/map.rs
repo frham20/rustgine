@@ -3,7 +3,7 @@
 //! Direct3D.
 
 use super::{generator::hydrology::RiverParams, trees::TreeLayer, vista::VistaParams};
-use crate::biomes::biome::Biome;
+use crate::{atmosphere::Atmosphere, biomes::biome::Biome};
 use glam::{UVec2, Vec2};
 use rayon::prelude::*;
 
@@ -49,6 +49,9 @@ pub struct TerrainMap {
     /// hand, and the look of the grass. The forest scales a tree to the height of
     /// each one that it grows.
     pub biome: Biome,
+    /// The time of day, the sky and the lens of the scene. The renderer does not
+    /// read it from the map: the editor gives it to the renderer.
+    pub atmosphere: Atmosphere,
 }
 
 /// Returns the cell count and sample spacing for a requested size. The side is
@@ -83,6 +86,7 @@ impl TerrainMap {
             trees: TreeLayer::default(),
             vista: VistaParams::default(),
             biome: Biome::default(),
+            atmosphere: Atmosphere::default(),
         };
         let samples = map.samples();
         map.heights = (0..samples * samples)

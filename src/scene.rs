@@ -35,7 +35,7 @@ impl Default for CloudQuality {
 }
 
 #[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub struct GodRaySettings {
     /// Steps of the march through the air along each view ray.
     pub samples: u32,

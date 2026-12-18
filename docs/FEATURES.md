@@ -2,9 +2,11 @@
 
 Defaults are in brackets. The editor's controls are in `editor/ui/settings_panel.rs`; "RG" names the measurement override (only with `RG_MEASURE`, see [PERFORMANCE.md](PERFORMANCE.md)). The runtime has no settings panel.
 
-## Atmosphere and lens — `LookSettings`, `Animation` (`scene.rs`)
+## Atmosphere and lens — `Atmosphere` (`atmosphere.rs`), `LookSettings`, `Animation` (`scene.rs`)
 
-Time of day (editor opens at 09:45; animation at 2 minutes per second), Sun size 0.5 to 3 degrees of diameter (1), Sun glow 0 to 3 (1), haze 0 to 3 (1), sky depth 0 to 1 (0.7), bloom 0 to 1 (0.5), Sun rays 0 to 6 (0.5), ray softness 0 to 1 (0.6), vignette 0 to 1 (0.4), grain 0 to 1 (0.25), curvature 0 to 10 (1: the real Earth, 0: flat). RG: `RG_TIME`, `RG_LOOK`.
+The time of day, this group, the clouds and the god rays are the atmosphere of the map: they are saved in the `.rgterrain` file ([TERRAIN](TERRAIN.md#file-format-rgterrain-editormap_filers-version-1-little-endian)), a new map has the defaults, and Undo does not take them back. The editor keeps them in `TerrainMap::atmosphere` and gives them to the renderer when they change (`Renderer::set_atmosphere`, the clock to `Animation`); the clock that runs goes back into the map without marking it as unsaved. Whether the clock runs is not part of it (`settings.ini`).
+
+Time of day (09:45 by default; animation at 2 minutes per second), Sun size 0.5 to 3 degrees of diameter (1), Sun glow 0 to 3 (1), haze 0 to 3 (1), sky depth 0 to 1 (0.7), bloom 0 to 1 (0.5), Sun rays 0 to 6 (0.5), ray softness 0 to 1 (0.6), vignette 0 to 1 (0.4), grain 0 to 1 (0.25), curvature 0 to 10 (1: the real Earth, 0: flat). RG: `RG_TIME`, `RG_LOOK`.
 
 * Sun path (`Animation::sun_direction`): noon elevation 75°, sunset at 18:00, fixed azimuth.
 * Air (`atmosphere.hlsli`, `aerial.hlsli`): single-scattering Rayleigh with a low aerosol layer (aureole, valley haze); land and clouds fade to `horizonRadiance` so that no line appears. Ozone takes green out of a slanting Sun, and `twilight()` turns the haze to rose and removes what green is left: keep dusk orange, rose and blue.

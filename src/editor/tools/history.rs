@@ -88,6 +88,8 @@ impl Step {
             }
             Self::Map(other) => {
                 std::mem::swap(map, other);
+                // The sky is not part of the relief: it stays as it is.
+                std::mem::swap(&mut map.atmosphere, &mut other.atmosphere);
                 Some(DirtyRect::all(map))
             }
             Self::Trees { other, .. } => {
@@ -224,8 +226,10 @@ impl History {
     }
 
     /// Replaces the whole map as one undo step, for a generated or preset map.
-    pub fn replace(&mut self, map: &mut TerrainMap, new: TerrainMap) -> DirtyRect {
+    pub fn replace(&mut self, map: &mut TerrainMap, mut new: TerrainMap) -> DirtyRect {
         self.commit(map);
+        // The sky is not part of the relief: the new map keeps the one in use.
+        new.atmosphere = map.atmosphere;
         let old = std::mem::replace(map, new);
         self.push(Step::Map(Box::new(old)));
         DirtyRect::all(map)

@@ -199,12 +199,25 @@ fn terrain_workspace(ui: &Ui, state: &mut EditorState, shell: &mut Shell, render
     shell.panels.terrain = open;
     let settings = shell.windows.settings.clone();
     let mut open = shell.panels.settings;
-    // The grass of the biome of the map, until the biome has an editor.
-    let look = state.map.biome.grass;
-    let mut edited = look;
-    settings_panel::draw(ui, &settings, &mut open, shell, renderer, &mut edited);
+    // The grass of the biome of the map, until the biome has an editor, and the
+    // sky of the map.
+    let (look, sky) = (state.map.biome.grass, state.map.atmosphere);
+    let (mut edited, mut edited_sky) = (look, sky);
+    settings_panel::draw(
+        ui,
+        &settings,
+        &mut open,
+        shell,
+        renderer,
+        &mut edited_sky,
+        &mut edited,
+    );
     if edited != look {
         state.map.biome.grass = edited;
+        state.unsaved = true;
+    }
+    if edited_sky != sky {
+        state.map.atmosphere = edited_sky;
         state.unsaved = true;
     }
     shell.panels.settings = open;

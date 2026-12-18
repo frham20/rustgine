@@ -8,6 +8,7 @@ use super::{
     Shell,
 };
 use crate::{
+    atmosphere::Atmosphere,
     biomes::biome::{GrassLook, MAX_DENSITY_PERCENT, MAX_HEIGHT_PERCENT, MIN_HEIGHT_PERCENT},
     camera::Camera,
     clouds::{CloudLayer, CloudSettings, Shape, CUSTOM, PRESETS},
@@ -48,13 +49,14 @@ impl SettingsState {
 
 /// Draws the panel window, once per frame, and applies what it changed. `look`
 /// is the grass of the biome of the map, which this panel edits until the biome
-/// has an editor of its own.
+/// has an editor of its own, and `atmosphere` the sky of the map.
 pub fn draw(
     ui: &Ui,
     key: &WindowKey,
     open: &mut bool,
     shell: &mut Shell,
     renderer: &mut Renderer,
+    atmosphere: &mut Atmosphere,
     look: &mut GrassLook,
 ) {
     if !*open {
@@ -69,7 +71,7 @@ pub fn draw(
         .flags(WindowFlags::NO_COLLAPSE)
         .build(|| {
             if section(ui, "Atmosphere", true) {
-                atmosphere_settings(ui, animation, renderer.look());
+                atmosphere_settings(ui, animation, atmosphere);
             }
             if section(ui, "Rendering", true) {
                 rendering_settings(ui, &mut shadow_size, &mut state.max_fps);
@@ -84,9 +86,12 @@ pub fn draw(
                 camera_settings(ui, camera);
             }
             if section(ui, "Clouds", false) {
-                let mut enabled = renderer.effects().clouds;
-                cloud_settings(ui, &mut enabled, renderer.clouds(), &mut clouds);
-                renderer.effects().clouds = enabled;
+                cloud_settings(
+                    ui,
+                    &mut atmosphere.clouds_enabled,
+                    &mut atmosphere.clouds,
+                    &mut clouds,
+                );
                 if state.cloud_resize_failed {
                     ui.text_wrapped("Could not allocate the selected cloud resolution.");
                 }
@@ -102,9 +107,11 @@ pub fn draw(
                 water_settings(ui, renderer.water());
             }
             if section(ui, "God rays", false) {
-                let mut enabled = renderer.effects().god_rays;
-                god_ray_settings(ui, &mut enabled, renderer.god_rays());
-                renderer.effects().god_rays = enabled;
+                god_ray_settings(
+                    ui,
+                    &mut atmosphere.god_rays_enabled,
+                    &mut atmosphere.god_rays,
+                );
             }
         });
     hdr_panel::calibration(ui, renderer, &mut state.calibrating);
@@ -523,9 +530,10 @@ fn god_ray_settings(ui: &Ui, enabled: &mut bool, rays: &mut GodRaySettings) {
     }
 }
 
-fn atmosphere_settings(ui: &Ui, animation: &mut Animation, look: &mut LookSettings) {
+fn atmosphere_settings(ui: &Ui, animation: &mut Animation, atmosphere: &mut Atmosphere) {
     let column = value_column(ui, &["Animate time of day", "Sky depth"]);
-    let mut minutes = animation.day_minutes() as i32;
+    let look = &mut atmosphere.look;
+    let mut minutes = atmosphere.day_minutes as i32;
     let time = format!("{:02}:{:02}", minutes / 60, minutes % 60);
     label(ui, column, "Time of day");
     ui.set_next_item_width(-1.0);
@@ -535,7 +543,7 @@ fn atmosphere_settings(ui: &Ui, animation: &mut Animation, look: &mut LookSettin
         .display_format(format(time))
         .build(&mut minutes)
     {
-        animation.set_day_minutes(f64::from(minutes));
+        atmosphere.day_minutes = minutes as f32;
     }
     toggle(
         ui,

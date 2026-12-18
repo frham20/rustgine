@@ -2,6 +2,7 @@
 
 #[cfg(feature = "alloc-stats")]
 mod alloc_stats;
+mod atmosphere;
 mod biomes;
 mod camera;
 mod capture;

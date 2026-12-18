@@ -30,6 +30,7 @@ use self::{
     tree_preview::TreePreviewer,
 };
 use crate::{
+    atmosphere::Atmosphere,
     camera::Camera,
     capture::{Readback, SceneTimer},
     clouds::{CloudSettings, Drift},
@@ -473,10 +474,6 @@ impl Renderer {
         self.scene.grass.as_mut().map(|grass| &mut grass.settings)
     }
 
-    pub fn god_rays(&mut self) -> &mut GodRaySettings {
-        &mut self.god_rays
-    }
-
     pub fn effects(&mut self) -> &mut Effects {
         &mut self.effects
     }
@@ -491,6 +488,16 @@ impl Renderer {
 
     pub fn look(&mut self) -> &mut LookSettings {
         &mut self.look
+    }
+
+    /// Takes the sky of a scene: its look, clouds and god rays. The time of day is
+    /// the animation's.
+    pub fn set_atmosphere(&mut self, atmosphere: &Atmosphere) {
+        self.look = atmosphere.look;
+        self.clouds = atmosphere.clouds;
+        self.god_rays = atmosphere.god_rays;
+        self.effects.clouds = atmosphere.clouds_enabled;
+        self.effects.god_rays = atmosphere.god_rays_enabled;
     }
 
     pub fn cloud_quality(&self) -> CloudQuality {

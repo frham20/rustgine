@@ -21,6 +21,7 @@ Dependencies (`Cargo.toml`): `windows`, `glam`, `rayon`, `dear-imgui-rs`, `png` 
 | `src/scene.rs` | `Frame` constants, `Animation` (time, Sun), the settings structs of the effects |
 | `src/camera.rs`, `src/player.rs`, `src/fps.rs` | Fly camera, walking body, frame pacing |
 | `src/clouds.rs` | Cloud layers, presets, drift |
+| `src/atmosphere.rs` | The atmosphere of a map (time, Sun, air, lens, clouds, god rays) as data, and its words in `.rgterrain` (no Direct3D) |
 | `src/grass.rs`, `src/grass/compute.rs` | Grass |
 | `src/terrain.rs`, `src/terrain/` | The map and all that derives from it; the generator; the GPU level of detail |
 | `src/biomes.rs`, `src/biomes/` | The biome of a map: its trees and the look of its grass, as data, the `.rgbiome` file and the test patch of the biome editor ([BIOMES](BIOMES.md)) |
@@ -29,7 +30,7 @@ Dependencies (`Cargo.toml`): `windows`, `glam`, `rayon`, `dear-imgui-rs`, `png` 
 | `assets/` | Terrain tiles (DDS, see [assets/terrain/README.md](../assets/terrain/README.md)), cloud noise, icon atlas |
 | `tools/` | Python scripts that bake the cloud noise and the rock detail slopes |
 
-**Dependency rule:** the editor depends on the engine, never the reverse. `src/terrain/map.rs`, `generator/`, `trees.rs`, `vista.rs`, `water.rs`, `surroundings.rs`, `floor.rs`, everything in `src/trees/` and everything in `src/biomes/` use no Direct3D.
+**Dependency rule:** the editor depends on the engine, never the reverse. `src/terrain/map.rs`, `generator/`, `trees.rs`, `vista.rs`, `water.rs`, `surroundings.rs`, `floor.rs`, everything in `src/trees/` and everything in `src/biomes/` and `src/atmosphere.rs` use no Direct3D.
 
 ## Startup (`main.rs`)
 
@@ -46,6 +47,7 @@ Dependencies (`Cargo.toml`): `windows`, `glam`, `rayon`, `dear-imgui-rs`, `png` 
 
 1. Messages; close request goes through `file_menu::may_discard`.
 2. `renderer.refresh`; advance `shell.animation`.
+   After the interface frame (3), a changed `map.atmosphere` goes to the renderer and the clock, and the clock goes back into the map.
 3. `interface.frame` → `ui::draw`: menu, toolbar, docked panels, viewport, then `sculpt::update` (tools edit `EditorState.map`).
 4. `camera.keep_above` (after the edits of this frame).
 5. `Renderer::draw_editor`: records the scene at the size of the viewport into the view texture, then the interface on the back buffer, presents. Returns whether the terrain mesh is still refining.

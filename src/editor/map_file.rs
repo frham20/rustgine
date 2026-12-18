@@ -25,8 +25,12 @@
 //!   placed by hand: one byte each, the index of the tree, or 255 for one that the
 //!   biome picks; padded with zeros to whole words. Files without it have every
 //!   placed tree picked by the biome;
+//! - with bit 9, the atmosphere of the map, after the biome: the numbers of
+//!   `Atmosphere::visit`, one 4-byte word each (`atmosphere::binary`). Files
+//!   without it have the default atmosphere;
 //! - a `u64` checksum (FNV-1a over the 32-bit words) of everything before it.
 
+use crate::atmosphere::{self, Atmosphere};
 use crate::biomes::{
     binary,
     biome::{Biome, BiomeTree},
@@ -65,6 +69,7 @@ const VISTA_BYTES: usize = 36;
 const SPECIES: u32 = 64;
 const BIOME: u32 = 128;
 const KINDS: u32 = 256;
+const ATMOSPHERE: u32 = 512;
 /// The parameters of `ConiferParams`, a word each. A test keeps it true.
 const SPECIES_FIELDS: usize = 20;
 const SPECIES_BYTES: usize = 4 * SPECIES_FIELDS;
@@ -119,6 +124,11 @@ fn write(map: &TerrainMap, path: &Path) -> Result<()> {
             0
         } else {
             BIOME
+        }
+        | if map.atmosphere == Atmosphere::default() {
+            0
+        } else {
+            ATMOSPHERE
         }
         | if map
             .trees
@@ -206,6 +216,11 @@ fn write(map: &TerrainMap, path: &Path) -> Result<()> {
         checksum.add(&bytes);
         file.write_all(&bytes)?;
     }
+    if flags & ATMOSPHERE != 0 {
+        let bytes = atmosphere::binary::encode(&map.atmosphere);
+        checksum.add(&bytes);
+        file.write_all(&bytes)?;
+    }
     file.write_all(&checksum.0.to_le_bytes())?;
     // The data has to be on disk before the rename replaces the previous file.
     file.sync_all()
@@ -237,7 +252,17 @@ pub fn load(path: &Path) -> Result<TerrainMap> {
     let water_level = f32::from_le_bytes(word(20));
     let flags = u32::from_le_bytes(word(24));
     let samples = check_grid(cells, step_m, water_level)?;
-    if flags & !(FLOW | SEDIMENT | RIVERS | TREES | NO_FOREST | VISTA | SPECIES | BIOME | KINDS)
+    if flags
+        & !(FLOW
+            | SEDIMENT
+            | RIVERS
+            | TREES
+            | NO_FOREST
+            | VISTA
+            | SPECIES
+            | BIOME
+            | KINDS
+            | ATMOSPHERE)
         != 0
     {
         return Err(invalid("the file has unknown layers"));
@@ -247,6 +272,12 @@ pub fn load(path: &Path) -> Result<TerrainMap> {
         + if flags & VISTA != 0 { VISTA_BYTES } else { 0 }
         + if flags & SPECIES != 0 {
             SPECIES_BYTES
+        } else {
+            0
+        }
+        // At the end of the file, before the checksum, but of a fixed length.
+        + if flags & ATMOSPHERE != 0 {
+            atmosphere::binary::BYTES
         } else {
             0
         };
@@ -362,6 +393,13 @@ pub fn load(path: &Path) -> Result<TerrainMap> {
     } else if biome_bytes != 0 {
         return Err(invalid("the file is truncated or damaged"));
     }
+    let mut atmosphere = Atmosphere::default();
+    if flags & ATMOSPHERE != 0 {
+        let mut bytes = [0; atmosphere::binary::BYTES];
+        file.read_exact(&mut bytes)?;
+        checksum.add(&bytes);
+        atmosphere = atmosphere::binary::decode(&bytes).map_err(invalid)?;
+    }
     let mut stored = [0; CHECKSUM_BYTES];
     file.read_exact(&mut stored)?;
     if u64::from_le_bytes(stored) != checksum.0 {
@@ -379,6 +417,7 @@ pub fn load(path: &Path) -> Result<TerrainMap> {
         trees,
         vista,
         biome,
+        atmosphere,
     };
     for values in layers(&map) {
         check_finite(values)?;
@@ -594,6 +633,33 @@ mod tests {
         let _ = fs::remove_file(&path);
         assert_eq!(back.biome, map.biome);
         assert_eq!(back.trees, map.trees);
+    }
+
+    /// The atmosphere comes back from a saved file, after the trees and the
+    /// biome, and a map without one has the default.
+    #[test]
+    fn an_atmosphere_survives_a_save() {
+        let mut map = TerrainMap::flat(1024.0, 16.0);
+        map.trees.placed.push(PlacedTree {
+            position: Vec2::new(10.0, 20.0),
+            height: 15.0,
+            species: ANY_SPECIES,
+        });
+        map.biome.name = "Test".into();
+        map.atmosphere.day_minutes = 1230.0;
+        map.atmosphere.look.haze = 2.5;
+        map.atmosphere.god_rays_enabled = false;
+        let path = temporary("atmosphere");
+        save(&map, &path).unwrap();
+        let back = load(&path).unwrap();
+        assert!(back.atmosphere == map.atmosphere);
+        assert_eq!(back.biome, map.biome);
+        assert_eq!(back.trees, map.trees);
+        map.atmosphere = Atmosphere::default();
+        save(&map, &path).unwrap();
+        let plain = load(&path).unwrap();
+        let _ = fs::remove_file(&path);
+        assert!(plain.atmosphere == Atmosphere::default());
     }
 
     /// A file written before biomes, with the flag of the tree, reads as a biome

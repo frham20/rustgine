@@ -2,7 +2,7 @@
 
 ## The map (`src/terrain/map.rs`)
 
-`TerrainMap` is the only source of relief: `cells` per side, `step_m`, `heights` as `(cells + 1)²` `f32` rows along +Z (each row along +X), `water_level`, `forest` flag, optional `flow` (catchment in m²) and `sediment`, `rivers` (`RiverParams`), `trees` (`TreeLayer`), `vista` (`VistaParams`), `biome` (`Biome`).
+`TerrainMap` is the only source of relief: `cells` per side, `step_m`, `heights` as `(cells + 1)²` `f32` rows along +Z (each row along +X), `water_level`, `forest` flag, optional `flow` (catchment in m²) and `sediment`, `rivers` (`RiverParams`), `trees` (`TreeLayer`), `vista` (`VistaParams`), `biome` (`Biome`), `atmosphere` (`Atmosphere`, `src/atmosphere.rs`: the time of day, the look of the Sun, the air and the lens, the clouds and the god rays; the editor gives it to the renderer, which does not read it from the map).
 
 * Side 1 to 16 km, spacing 4 to 16 m. `grid_for(side, step)` keeps the side and adjusts the spacing so that `cells` is a multiple of `CELL_BLOCK` = 64.
 * Default map: flat, dry, 2 km, 256 cells (7.8125 m), ground 200 m, water level 165 m, no automatic forest.
@@ -77,5 +77,6 @@ Magic `RGTERRAN`, `u32` version, `u32` cells, `f32` spacing, `f32` water level, 
 | 64 | tree of the forest, as maps kept it before biomes: the 20 parameters of `ConiferParams::visit`, one word each (`f32`, or `u32` for a count). Read, never written | the Pine |
 | 128 | the biome, after the trees placed by hand (and their species) and up to the checksum: a `u32` count of trees, the names, then the numbers of `Biome::visit` (`biomes/binary.rs`) | the default biome, or the one-tree biome of flag 64 |
 | 256 | the species of the placed trees, after them: one byte each, the index of its tree in the biome or 255 for one that the biome picks, padded with zeros to whole words | every placed tree picked by the biome |
+| 512 | the atmosphere, after the biome and before the checksum: the 38 numbers of `Atmosphere::visit` (`atmosphere::binary`), one word each (`f32`, or `u32` for a count or a flag). Of a fixed length | the default atmosphere (time 09:45, the default sky) |
 
 A new field takes a new flag (as the tree did, without a new version), is written only when it differs from the default, and keeps old files readable. Unknown flags are refused. `load` checks magic, version, grid, flags, length, checksum and finite values before allocating much; `save` writes a temporary file and renames it.

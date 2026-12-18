@@ -34,8 +34,6 @@ const MIN_CAPTURE_FRAME: u64 = 3;
 const MAX_CAPTURE_FRAME: u64 = 600;
 // The vista is drawn again once its settings have stood this long.
 const VISTA_PAUSE: std::time::Duration = std::time::Duration::from_millis(250);
-// The clock at which the editor opens.
-const START_MINUTES: f64 = 9.75 * 60.0;
 
 /// Runs the editor until the window closes, or until it has saved `capture`.
 pub unsafe fn run(
@@ -66,7 +64,10 @@ pub unsafe fn run(
     }
     renderer.load_map(&state.map)?;
     let mut animation = Animation::new(0.0);
-    animation.set_day_minutes(START_MINUTES);
+    animation.set_day_minutes(f64::from(state.map.atmosphere.day_minutes));
+    renderer.set_atmosphere(&state.map.atmosphere);
+    // The sky that the renderer and the animation were last given.
+    let mut atmosphere_seen = state.map.atmosphere;
     let mut camera = Camera::start(state.map.height_at(glam::Vec2::ZERO));
     camera.speed_kmh = Camera::speed_for(state.map.side_m());
     let mut shell = Shell::new(camera, animation);
@@ -149,6 +150,21 @@ pub unsafe fn run(
                 renderer,
                 |ui, renderer| ui::draw(ui, &mut state, &mut shell, renderer),
             );
+            // The sky of the map goes to the renderer and the clock when it changes
+            // (an edit, New, Open), and the clock that runs goes back into the map
+            // so that a save keeps it.
+            if state.map.atmosphere != atmosphere_seen {
+                renderer.set_atmosphere(&state.map.atmosphere);
+                shell
+                    .animation
+                    .set_day_minutes(f64::from(state.map.atmosphere.day_minutes));
+                atmosphere_seen = state.map.atmosphere;
+            }
+            let minutes = shell.animation.day_minutes() as f32;
+            if minutes != state.map.atmosphere.day_minutes {
+                state.map.atmosphere.day_minutes = minutes;
+                atmosphere_seen.day_minutes = minutes;
+            }
             if let Some(measure) = measure.as_mut() {
                 measure.ui_ms = ui_started.elapsed().as_secs_f64() * 1000.0;
             }
