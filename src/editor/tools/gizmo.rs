@@ -21,11 +21,9 @@ use crate::editor::{
 };
 use crate::terrain::map::TerrainMap;
 use dear_imgui_rs::{DrawFlags, DrawListMut, Ui};
-use glam::{Vec2, Vec3, Vec4};
+use glam::{Vec2, Vec3};
 use std::f32::consts::TAU;
 
-/// Nearest distance, in clip space, that anything is drawn at.
-const NEAR: f32 = 0.1;
 /// Rings that the disc is cut into from its centre outward.
 const BANDS: usize = 36;
 /// Points along the terrain between the eye and a point, to see whether a hill
@@ -170,19 +168,7 @@ impl<'a> Canvas<'a> {
     /// Where a point of the world is in the interface, if it is in front of the
     /// camera.
     fn screen(&self, p: Vec3) -> Option<[f32; 2]> {
-        // As the view draws it, lowered by the curve of the Earth.
-        let away = Vec2::new(p.x - self.eye.x, p.z - self.eye.z);
-        let p = p - Vec3::Y * (self.view.curve * away.length_squared());
-        let clip: Vec4 = self.view.view_projection * p.extend(1.0);
-        if clip.w < NEAR {
-            return None;
-        }
-        let [left, top] = self.view.position;
-        let [width, height] = self.view.size;
-        Some([
-            left + (0.5 + 0.5 * clip.x / clip.w) * width,
-            top + (0.5 - 0.5 * clip.y / clip.w) * height,
-        ])
+        self.view.project(p).map(|(screen, _)| screen)
     }
 
     /// The point of the surface over `xz`: the ground, or the water where it

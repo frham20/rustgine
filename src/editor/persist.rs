@@ -181,6 +181,8 @@ fn visit(v: &mut dyn Visitor, shell: &mut Shell, state: &mut EditorState, render
         1,
         MAX_VARIATIONS,
     );
+    v.flag("gizmo_local", &mut state.transform.local);
+    v.flag("gizmo_snap", &mut state.transform.snap);
     let mut workspace = shell.workspace as u32;
     v.choice("workspace", &mut workspace, &[0, 1, 2]);
     shell.workspace = match workspace {

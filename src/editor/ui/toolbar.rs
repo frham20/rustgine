@@ -1,8 +1,8 @@
 //! The bar under the menu bar, over the whole width of the window and outside
 //! the dock space. It holds the Play button, and has room for more.
 
-use super::{play, theme, Shell, Workspace};
-use crate::editor::EditorState;
+use super::{icons::Glyph, play, theme, Shell, Workspace};
+use crate::editor::{tools::transform_tool::Tool, EditorState};
 use dear_imgui_rs::{Condition, StyleColor, StyleVar, Ui, WindowFlags};
 
 /// The height of the bar, in interface units.
@@ -40,6 +40,9 @@ pub fn draw(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
                 play::start(state, shell);
             }
             workspace_switch(ui, shell);
+            if shell.workspace == Workspace::Scene {
+                entity_tools(ui, state);
+            }
             // A line under the bar, like the one under the tab strips.
             ui.with_window_draw_list(|list| {
                 let y = position[1] + HEIGHT - 1.0;
@@ -84,6 +87,72 @@ fn workspace_switch(ui: &Ui, shell: &mut Shell) {
         if ui.is_item_hovered() {
             ui.tooltip_text(help);
         }
+    }
+}
+
+/// The tools that move, turn and scale the selected entity, and what they work in.
+fn entity_tools(ui: &Ui, state: &mut EditorState) {
+    ui.same_line();
+    ui.dummy([12.0, 0.0]);
+    let accent = ui.style_color(StyleColor::ButtonActive);
+    for tool in Tool::ALL {
+        ui.same_line();
+        let active = state.transform.tool == Some(tool);
+        let pressed = {
+            let _active = active.then(|| ui.push_style_color(StyleColor::Button, accent));
+            ui.button_with_size(
+                format!("##tool_{}", tool.name()),
+                [BUTTON_SIDE, BUTTON_SIDE],
+            )
+        };
+        let [left, top] = ui.item_rect_min();
+        let center = [left + BUTTON_SIDE * 0.5, top + BUTTON_SIDE * 0.5];
+        let glyph = match tool {
+            Tool::Move => Glyph::Move,
+            Tool::Rotate => Glyph::Rotate,
+            Tool::Scale => Glyph::Scale,
+        };
+        ui.with_window_draw_list(|list| {
+            glyph.draw_on(list, center, BUTTON_SIDE * 0.32, [0.92, 0.92, 0.92, 1.0]);
+        });
+        if ui.is_item_hovered() {
+            let key = format!("{:?}", tool.key());
+            ui.tooltip_text(format!(
+                "{} the selected entity ({key}). Click again, or Esc, to put the tool down.",
+                tool.name()
+            ));
+        }
+        if pressed {
+            state.use_transform_tool((!active).then_some(tool));
+        }
+    }
+    ui.same_line();
+    let space = if state.transform.local {
+        "Local"
+    } else {
+        "World"
+    };
+    if ui.button_with_size(space, [0.0, BUTTON_SIDE]) {
+        state.transform.local = !state.transform.local;
+    }
+    if ui.is_item_hovered() {
+        ui.tooltip_text(
+            "The axes of the handles: those of the world, or those of the entity. \
+             Scale always follows the entity.",
+        );
+    }
+    ui.same_line();
+    let _snap = state
+        .transform
+        .snap
+        .then(|| ui.push_style_color(StyleColor::Button, accent));
+    if ui.button_with_size("Snap", [0.0, BUTTON_SIDE]) {
+        state.transform.snap = !state.transform.snap;
+    }
+    if ui.is_item_hovered() {
+        ui.tooltip_text(
+            "Move by 1 m, turn by 15 degrees and scale by 0.1. Hold Ctrl for the same.",
+        );
     }
 }
 

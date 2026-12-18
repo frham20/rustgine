@@ -179,11 +179,13 @@ pub fn selected_entity(state: &EditorState, shell: &Shell) -> Option<EntityId> {
         .filter(|&id| shell.selection == SceneItem::Entity && state.entities.contains(id))
 }
 
-/// Selects an entity, and puts the tool down like any other change of selection.
+/// Selects an entity. A brush is put down, like at any change of selection, but the
+/// Move, Rotate and Scale tools go on to the next entity.
 pub fn select(state: &mut EditorState, shell: &mut Shell, id: EntityId) {
     shell.selection = SceneItem::Entity;
     shell.entity = Some(id);
-    state.deselect_tool();
+    // The Move, Rotate and Scale tools go on from one entity to the next.
+    state.deselect_brushes();
     shell.entity_ui.notice = None;
 }
 

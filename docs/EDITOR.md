@@ -25,12 +25,15 @@
 | Anywhere | Ctrl+N, Ctrl+O, Ctrl+S | New, Open, Save |
 | Anywhere | Ctrl+Z, Ctrl+Y or Ctrl+Shift+Z | Undo, redo |
 | Entity selected (not typing, no field held) | F2, Del, Ctrl+D | Rename in the tree, delete, duplicate |
+| Viewport | Left button on a handle | Drag it with the Move, Rotate or Scale tool (Ctrl snaps, Escape cancels the drag) |
+| Viewport | Left button on an entity's symbol | Select that entity |
+| Anywhere (not typing, not flying) | W, E, R | Move, Rotate, Scale tool of the selected entity |
 | Anywhere | Escape | Put the tool down (ignored in a dialog, a text field or a stroke); leaves Play |
 | Runtime | WASD, Shift (50/100 km/h), click for mouse look, F1, F3 animate time, F4 +15 min, Insert/Delete grass distance, Space pause, +/− exposure, Escape | |
 
 ## Window (`ui/mod.rs`)
 
-Menu bar (File, Edit, View), toolbar with the Play button and the **Scene | Trees | Biomes** workspace switch (`ui/toolbar.rs`), dock space (`SceneDockSpace`): the **Scene** panel on the left, **Properties** and **Settings** as tabs on the right, **Viewport** in the middle with three rendering-mode buttons, status bar. View shows or hides panels, "Reset layout", "Reset all settings". `Shell` holds the window state, `EditorState` the map and tools.
+Menu bar (File, Edit, View), toolbar with the Play button, the **Scene | Trees | Biomes** workspace switch and, in the Scene workspace, the Move, Rotate and Scale tools with the **World/Local** and **Snap** buttons (`ui/toolbar.rs`), dock space (`SceneDockSpace`): the **Scene** panel on the left, **Properties** and **Settings** as tabs on the right, **Viewport** in the middle with three rendering-mode buttons, status bar. View shows or hides panels, "Reset layout", "Reset all settings". `Shell` holds the window state, `EditorState` the map and tools.
 
 The **Scene** workspace is the scene of the map as a tree (`ui/scene_panel.rs`): **Atmosphere**, **Terrain** with its child **Biomes**, and the **Entities** group (below). The element that is selected (`Shell::selection`, saved as `scene_selection`; Terrain at first) is what **Properties** shows (`ui/properties_panel.rs`):
 
@@ -49,7 +52,7 @@ The **Trees** workspace has its own panels and dock layout (Tree, Preview with i
 
 The **Biomes** workspace (Biome panel, Preview, Library; `ui/biome_panel.rs`, `biome_library.rs`, `biome_preview.rs`, state in `editor/biome_editor.rs`) edits a biome apart from the map and shows it on a test patch: see [BIOMES](BIOMES.md#the-biomes-workspace). `RG_WORKSPACE=biomes` opens it.
 
-Interface rules: label on the left, control on the right, one column per group (`value_column`, `label`, `slider`, `logarithmic`, `count`, `toggle`, `tooltip`, `section` in `ui/panels.rs`); ids unique (`##name`); every non-obvious control has a tooltip; an effect that is off greys its settings. Style in `ui/theme.rs`, icons in `ui/icons.rs` and [the atlas](../assets/editor/icons_atlas.md) (decoded by `renderer/icon_atlas.rs`, 640×256).
+Interface rules: label on the left, control on the right, one column per group (`value_column`, `label`, `slider`, `logarithmic`, `count`, `toggle`, `tooltip`, `section` in `ui/panels.rs`); ids unique (`##name`); every non-obvious control has a tooltip; an effect that is off greys its settings. Style in `ui/theme.rs`, icons in `ui/icons.rs` and [the atlas](../assets/editor/icons_atlas.md) (decoded by `renderer/icon_atlas.rs`, 640×256); the symbols of the entity tools and markers are not in the atlas: `Glyph` in `ui/icons.rs` draws them with the draw list, in any colour and size).
 
 ## Tools
 

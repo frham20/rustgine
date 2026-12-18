@@ -10,7 +10,7 @@ use super::{
 };
 use crate::editor::{tools::tree_tool, EditorState, ViewState};
 use crate::{
-    camera::{view_ray, Camera},
+    camera::Camera,
     renderer::{view_texture, RenderMode, SceneView},
     scene::Frame,
 };
@@ -175,19 +175,17 @@ fn contents(ui: &Ui, key: &WindowKey, state: &mut EditorState, shell: &mut Shell
         80.0,
         80.0,
     );
-    let view_projection = Mat4::from_cols_array(&frame.view_projection);
-    let ray = (hovered && !input.flying).then(|| {
-        let ndc = (mouse - position) / size * Vec2::new(2.0, -2.0) + Vec2::new(-1.0, 1.0);
-        (shell.camera.eye, view_ray(view_projection, ndc))
-    });
-    state.view = Some(ViewState {
-        view_projection,
+    let mut view = ViewState {
+        view_projection: Mat4::from_cols_array(&frame.view_projection),
+        eye: shell.camera.eye,
         curve,
         position: position.to_array(),
         size: size.to_array(),
-        ray,
+        ray: None,
         pressed: input.stroke,
-    });
+    };
+    view.ray = (hovered && !input.flying).then(|| view.ray_through(mouse));
+    state.view = Some(view);
 }
 
 /// The wheel over the view sizes the brush of the active tool.

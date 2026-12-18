@@ -56,6 +56,7 @@ pub fn sculpt_tools(ui: &Ui, state: &mut EditorState) {
         brush.tool = TOOLS[picked].0;
         brush.enabled = !buttons[picked].active;
         trees.mode = Mode::Off;
+        state.transform.tool = None;
     }
     ui.spacing();
     ui.separator_with_text("Brush");
@@ -105,6 +106,7 @@ pub fn planting_tools(ui: &Ui, state: &mut EditorState) {
     if let Some(picked) = tool_buttons(ui, &buttons) {
         // Clicking the tool in use puts it down.
         state.brush.enabled = false;
+        state.transform.tool = None;
         trees.mode = if buttons[picked].active {
             Mode::Off
         } else {

@@ -13,15 +13,16 @@ mod ui;
 
 pub use app::run;
 
+use crate::camera::view_ray;
 use crate::ecs::world::World;
 use crate::terrain::{
     generator::GeneratorParams,
     map::{DirtyRect, TerrainMap},
     trees::Area,
 };
-use glam::{Mat4, Vec3};
+use glam::{Mat4, Vec2, Vec3, Vec4};
 use std::path::PathBuf;
-use tools::{brush::Brush, history::History, tree_tool::TreeTool};
+use tools::{brush::Brush, history::History, transform_tool::TransformTool, tree_tool::TreeTool};
 
 /// What the renderer has to refresh after the current frame.
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -40,6 +41,8 @@ pub enum MapChange {
 pub struct ViewState {
     /// World to clip space of the camera that drew the view.
     pub view_projection: Mat4,
+    /// Where the camera that drew the view is.
+    pub eye: Vec3,
     /// Metres that the view lowers a point per square metre of its distance, for
     /// the curve of the Earth.
     pub curve: f32,
@@ -51,6 +54,52 @@ pub struct ViewState {
     pub ray: Option<(Vec3, Vec3)>,
     /// The left button went down over the view and is still held.
     pub pressed: bool,
+}
+
+/// Nearest distance in front of the camera, in metres, at which anything is
+/// drawn over the view.
+const NEAR_CLIP: f32 = 0.1;
+
+impl ViewState {
+    /// A point of the world as the view draws it: lowered by the curve of the
+    /// Earth, by its horizontal distance from the camera.
+    pub fn lowered(&self, point: Vec3) -> Vec3 {
+        let away = Vec2::new(point.x - self.eye.x, point.z - self.eye.z);
+        point - Vec3::Y * (self.curve * away.length_squared())
+    }
+
+    /// The point of the world that `lowered` made this point from.
+    pub fn raised(&self, point: Vec3) -> Vec3 {
+        let away = Vec2::new(point.x - self.eye.x, point.z - self.eye.z);
+        point + Vec3::Y * (self.curve * away.length_squared())
+    }
+
+    /// Where a point of the world is in the interface, and how far in front of the
+    /// camera it is, if it is in front.
+    pub fn project(&self, point: Vec3) -> Option<([f32; 2], f32)> {
+        let clip: Vec4 = self.view_projection * self.lowered(point).extend(1.0);
+        if clip.w < NEAR_CLIP {
+            return None;
+        }
+        let [left, top] = self.position;
+        let [width, height] = self.size;
+        Some((
+            [
+                left + (0.5 + 0.5 * clip.x / clip.w) * width,
+                top + (0.5 - 0.5 * clip.y / clip.w) * height,
+            ],
+            clip.w,
+        ))
+    }
+
+    /// The ray of the view through a point of the interface: its origin, and its
+    /// direction, in the world as `lowered` draws it.
+    pub fn ray_through(&self, point: Vec2) -> (Vec3, Vec3) {
+        let ndc = (point - Vec2::from(self.position)) / Vec2::from(self.size)
+            * Vec2::new(2.0, -2.0)
+            + Vec2::new(-1.0, 1.0);
+        (self.eye, view_ray(self.view_projection, ndc))
+    }
 }
 
 /// Everything the editor owns. Panels and menus read and change it.
@@ -70,6 +119,8 @@ pub struct EditorState {
     pub view: Option<ViewState>,
     /// The settings of the tree brush and eraser.
     pub trees: TreeTool,
+    /// The Move, Rotate and Scale tools.
+    pub transform: TransformTool,
     /// The tree that the Trees workspace edits.
     pub tree_editor: tree_editor::TreeEditor,
     /// The biome that the Biomes workspace edits.
@@ -103,6 +154,7 @@ impl EditorState {
             path: None,
             view: None,
             trees: Default::default(),
+            transform: Default::default(),
             tree_editor: tree_editor::TreeEditor::new(),
             biomes: biome_editor::BiomeEditor::new(),
             change: MapChange::None,
@@ -149,10 +201,21 @@ impl EditorState {
         self.generation.is_running()
     }
 
-    /// Leaves the tool in use, so that no tool is selected.
-    pub fn deselect_tool(&mut self) {
+    /// Whether a tool is selected, of the terrain or of the entities.
+    pub fn any_tool_active(&self) -> bool {
+        self.tool_active() || self.transform.tool.is_some()
+    }
+
+    /// Puts the brushes down, and leaves the tools of the entities as they are.
+    pub fn deselect_brushes(&mut self) {
         self.brush.enabled = false;
         self.trees.settings.mode = tools::tree_tool::Mode::Off;
+    }
+
+    /// Leaves the tool in use, so that no tool is selected.
+    pub fn deselect_tool(&mut self) {
+        self.deselect_brushes();
+        self.transform.tool = None;
     }
 
     /// Asks for the whole map to be shown again, for example after New or Open.

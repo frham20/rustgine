@@ -4,6 +4,9 @@
 pub mod brush;
 pub mod gizmo;
 pub mod history;
+pub mod markers;
 pub mod pick;
 pub mod sculpt;
+pub mod transform_gizmo;
+pub mod transform_tool;
 pub mod tree_tool;

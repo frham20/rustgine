@@ -91,7 +91,7 @@ fn shortcuts(ui: &Ui, state: &mut EditorState) {
     // Escape puts the tool down, unless it already means something else: closing
     // a dialog, ending the edit of a field, or a stroke that is still going.
     if ui.is_key_pressed_with_repeat(Key::Escape, false)
-        && state.tool_active()
+        && state.any_tool_active()
         && !io.want_text_input()
         && !state.history.is_busy()
         && !state.view.is_some_and(|view| view.pressed)

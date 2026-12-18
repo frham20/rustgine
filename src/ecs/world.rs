@@ -12,7 +12,7 @@ use super::{
     id::EntityId,
     transform::Transform,
 };
-use glam::Mat4;
+use glam::{Mat4, Quat};
 use std::{collections::HashMap, fmt, mem::size_of};
 
 /// The most entities of a scene.
@@ -559,6 +559,18 @@ impl World {
     /// entity without a parent.
     pub fn parent_matrix(&self, id: EntityId) -> Option<Mat4> {
         Some(self.matrix(self.lookup(id)?.parent))
+    }
+
+    /// The way the entity is turned in the world: its rotation and those of its
+    /// parents.
+    pub fn world_rotation(&self, id: EntityId) -> Option<Quat> {
+        let mut rotation = Quat::IDENTITY;
+        let mut up = self.handle(id);
+        while let Some(entity) = up.and_then(|handle| self.entity(handle)) {
+            rotation = entity.transform.rotation * rotation;
+            up = entity.parent;
+        }
+        Some(rotation)
     }
 
     // ---- Components ----

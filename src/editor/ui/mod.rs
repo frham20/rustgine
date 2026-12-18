@@ -22,7 +22,10 @@ pub mod tree_panel;
 pub mod tree_preview;
 pub mod view_panel;
 
-use super::{tools::sculpt, EditorState};
+use super::{
+    tools::{markers, sculpt, transform_tool},
+    EditorState,
+};
 use crate::{
     camera::Camera,
     ecs::id::EntityId,
@@ -263,6 +266,13 @@ fn scene_workspace(ui: &Ui, state: &mut EditorState, shell: &mut Shell, renderer
         shell,
         renderer.look().drop_per_square_metre(),
     );
+    // The tools of the entities, and their markers, over the view of this frame.
+    let selected = scene_panel::selected_entity(state, shell);
+    let flying = shell.view_input.flying;
+    let taken = transform_tool::update(ui, state, selected, flying);
+    if let Some(id) = markers::update(ui, state, selected, taken) {
+        scene_panel::select(state, shell, id);
+    }
     scene_panel::shortcuts(ui, state, shell);
     // After the panels, so that it sees the view of this frame.
     sculpt::update(ui, state);
