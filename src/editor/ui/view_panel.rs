@@ -154,6 +154,8 @@ fn contents(ui: &Ui, key: &WindowKey, state: &mut EditorState, shell: &mut Shell
     if !input.flying && !input.stroke {
         if over && ui.is_mouse_clicked(MouseButton::Right) {
             input.flying = true;
+            // The editor's camera flies, so the view comes back to it.
+            shell.through = None;
             // Keys go to the camera, not to a field that was being edited.
             ui.set_window_focus(Some(&format!(
                 "{}###{}",
@@ -166,26 +168,55 @@ fn contents(ui: &Ui, key: &WindowKey, state: &mut EditorState, shell: &mut Shell
     }
 
     // The same matrix as the one the renderer draws this frame with.
-    let frame = Frame::new(
-        scene_size,
-        &shell.camera,
-        shell.animation,
-        0.0,
-        false,
-        80.0,
-        80.0,
-    );
+    let (pressed, flying) = (input.stroke, input.flying);
+    let seen = shell.view_camera(&state.entities);
+    let frame = Frame::new(scene_size, &seen, shell.animation, 0.0, false, 80.0, 80.0);
     let mut view = ViewState {
         view_projection: Mat4::from_cols_array(&frame.view_projection),
-        eye: shell.camera.eye,
+        eye: seen.eye,
         curve,
         position: position.to_array(),
         size: size.to_array(),
         ray: None,
-        pressed: input.stroke,
+        pressed,
     };
-    view.ray = (hovered && !input.flying).then(|| view.ray_through(mouse));
-    state.view = Some(view);
+    view.ray = (hovered && !flying).then(|| view.ray_through(mouse));
+    match shell.through.and_then(|id| state.entities.name(id)) {
+        // Seen through a camera the view is a picture: no tool works on it.
+        Some(name) => frame_of_camera(ui, position, size, name),
+        None => state.view = Some(view),
+    }
+}
+
+const CAMERA_FRAME: [f32; 4] = [1.0, 0.78, 0.25, 1.0];
+
+/// The frame and the label that show the view is through a camera.
+fn frame_of_camera(ui: &Ui, position: Vec2, size: Vec2, name: &str) {
+    let label = format!("Camera: {name}   (Esc or the right button to leave)");
+    let text = Vec2::from(ui.calc_text_size(&label));
+    ui.with_window_draw_list(|list| {
+        let (min, max) = (
+            position + Vec2::splat(1.5),
+            position + size - Vec2::splat(1.5),
+        );
+        list.add_rect(min.to_array(), max.to_array(), CAMERA_FRAME)
+            .thickness(3.0)
+            .build();
+        let corner = position + Vec2::splat(10.0);
+        list.add_rect(
+            corner.to_array(),
+            (corner + text + Vec2::new(16.0, 10.0)).to_array(),
+            [0.06, 0.06, 0.07, 0.85],
+        )
+        .filled(true)
+        .rounding(4.0)
+        .build();
+        list.add_text(
+            (corner + Vec2::new(8.0, 5.0)).to_array(),
+            CAMERA_FRAME,
+            &label,
+        );
+    });
 }
 
 /// The wheel over the view sizes the brush of the active tool.

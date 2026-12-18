@@ -30,7 +30,7 @@ pub fn draw(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
     if section(ui, "Transform", true) {
         transform(ui, state, id);
     }
-    camera(ui, state, id);
+    camera(ui, state, shell, id);
     light(ui, state, id);
     ui.spacing();
     add_component(ui, state, id);
@@ -201,7 +201,7 @@ fn place_on_ground(state: &mut EditorState, id: EntityId) {
         .set_transform(id, Transform { position, ..local });
 }
 
-fn camera(ui: &Ui, state: &mut EditorState, id: EntityId) {
+fn camera(ui: &Ui, state: &mut EditorState, shell: &mut Shell, id: EntityId) {
     let Some(old) = state.entities.get::<Camera>(id) else {
         return;
     };
@@ -248,6 +248,23 @@ fn camera(ui: &Ui, state: &mut EditorState, id: EntityId) {
     if camera != old {
         state.edit_entities().insert(id, camera);
     }
+    let through = shell.through == Some(id);
+    if ui.button_with_size(
+        if through {
+            "Leave the camera view"
+        } else {
+            "View through camera"
+        },
+        [-1.0, 0.0],
+    ) {
+        shell.through = (!through).then_some(id);
+    }
+    tooltip(
+        ui,
+        "Shows the viewport as this camera sees it, with its field of view and near \
+         plane. The editor's camera stays where it is. Escape or the right button \
+         leaves; the tools are off meanwhile.",
+    );
     if ui.button_with_size("Remove Camera", [-1.0, 0.0]) {
         state.edit_entities().remove_component::<Camera>(id);
     }

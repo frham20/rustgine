@@ -194,10 +194,11 @@ pub unsafe fn run(
             // The workspace changes the scene between frames: until it has, the
             // view that its panel asks for would draw the other scene.
             let patch_wanted = shell.workspace == Workspace::Biomes;
+            let seen = shell.view_camera(&state.entities);
             let camera = if patch_wanted {
                 &state.biomes.camera
             } else {
-                &shell.camera
+                &seen
             };
             refining = renderer.draw_editor(
                 overlay,

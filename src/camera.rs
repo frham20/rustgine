@@ -1,4 +1,7 @@
-use crate::terrain::floor::Floor;
+use crate::{
+    ecs::{component::Camera as EntityCamera, id::EntityId, world::World},
+    terrain::floor::Floor,
+};
 use glam::{Mat4, Vec2, Vec3, Vec4};
 use std::f32::consts::TAU;
 
@@ -39,6 +42,7 @@ impl Lens {
     }
 }
 
+#[derive(Clone, Copy)]
 pub struct Camera {
     pub eye: Vec3,
     pub speed_kmh: f32,
@@ -58,6 +62,21 @@ impl Camera {
             speed_kmh: 50.0,
             lens: Lens::EDITOR,
         }
+    }
+
+    /// This camera as the camera entity `id` sees: at its place in the world,
+    /// looking where it looks (yaw and pitch; the roll is dropped), with its field of
+    /// view and near plane. The speed is kept. `None` if the entity is not a camera.
+    pub fn through(&self, world: &World, id: EntityId) -> Option<Self> {
+        let lens = world.get::<EntityCamera>(id)?;
+        let mut seen = *self;
+        seen.eye = world.world_matrix(id)?.w_axis.truncate();
+        seen.look_along(world.world_rotation(id)? * Vec3::NEG_Z);
+        seen.lens = Lens {
+            fov_deg: lens.fov_deg,
+            near_m: lens.near_m,
+        };
+        Some(seen)
     }
 
     /// Looks along `direction`, which is not straight up or down in any case that

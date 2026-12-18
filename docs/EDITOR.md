@@ -28,6 +28,7 @@
 | Viewport | Left button on a handle | Drag it with the Move, Rotate or Scale tool (Ctrl snaps, Escape cancels the drag) |
 | Viewport | Left button on an entity's symbol | Select that entity |
 | Anywhere (not typing, not flying) | W, E, R | Move, Rotate, Scale tool of the selected entity |
+| Viewport seen through a camera | Escape, right button | Leave the camera view |
 | Anywhere | Escape | Put the tool down (ignored in a dialog, a text field or a stroke); leaves Play |
 | Runtime | WASD, Shift (50/100 km/h), click for mouse look, F1, F3 animate time, F4 +15 min, Insert/Delete grass distance, Space pause, +/− exposure, Escape | |
 

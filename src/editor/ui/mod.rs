@@ -28,14 +28,14 @@ use super::{
 };
 use crate::{
     camera::Camera,
-    ecs::id::EntityId,
+    ecs::{component::Camera as EntityCamera, id::EntityId, world::World},
     player::Player,
     renderer::{RenderMode, Renderer},
     scene::Animation,
 };
 use dear_imgui_rs::{
-    Condition, DockLayout, DockLayoutApply, DockSplit, Key, MouseCursor, StyleColor, StyleVar, Ui,
-    WindowFlags, WindowKey,
+    Condition, DockLayout, DockLayoutApply, DockSplit, Key, MouseCursor, PopupQueryFlags,
+    StyleColor, StyleVar, Ui, WindowFlags, WindowKey,
 };
 use glam::Vec2;
 use view_panel::ViewInput;
@@ -132,6 +132,9 @@ pub struct Shell {
     pub reset_settings: bool,
     /// The person that the camera is while the game plays.
     pub playing: Option<Player>,
+    /// The camera entity that the view shows the scene through, in place of the
+    /// editor's camera, which it leaves as it was.
+    pub through: Option<EntityId>,
     /// Escape was pressed in the game, which ends it after this frame.
     pub stop_play: bool,
     /// The size of the window's client area in pixels, which the game fills.
@@ -195,6 +198,7 @@ impl Shell {
             reset_layout: false,
             reset_settings: false,
             playing: None,
+            through: None,
             stop_play: false,
             window_pixels: [1, 1],
         }
@@ -207,6 +211,14 @@ impl Shell {
     }
 
     /// Looks over the whole map.
+    /// The camera that the view of the scene is drawn with: the editor's, or that of
+    /// the camera entity that the view looks through.
+    pub fn view_camera(&self, world: &World) -> Camera {
+        self.through
+            .and_then(|id| self.camera.through(world, id))
+            .unwrap_or(self.camera)
+    }
+
     pub fn frame_map(&mut self, state: &EditorState) {
         self.camera.frame(state.map.side_m(), state.map.water_level);
     }
@@ -247,6 +259,13 @@ fn scene_workspace(ui: &Ui, state: &mut EditorState, shell: &mut Shell, renderer
         windows.view.clone(),
     );
     let mut open = shell.panels.scene;
+    // A camera that is gone, or that is no camera any more, is no longer looked
+    // through.
+    if shell.through.is_some_and(|id| {
+        !state.entities.contains(id) || state.entities.get::<EntityCamera>(id).is_none()
+    }) {
+        shell.through = None;
+    }
     scene_panel::draw(ui, &scene, &mut open, state, shell);
     shell.panels.scene = open;
     let mut open = shell.panels.properties;
@@ -266,14 +285,18 @@ fn scene_workspace(ui: &Ui, state: &mut EditorState, shell: &mut Shell, renderer
         shell,
         renderer.look().drop_per_square_metre(),
     );
-    // The tools of the entities, and their markers, over the view of this frame.
-    let selected = scene_panel::selected_entity(state, shell);
-    let flying = shell.view_input.flying;
-    // Under the handles, which are drawn next.
-    visuals::draw(ui, state, selected);
-    let taken = transform_tool::update(ui, state, selected, flying);
-    if let Some(id) = markers::update(ui, state, selected, taken) {
-        scene_panel::select(state, shell, id);
+    if shell.through.is_some() {
+        leave_camera_view(ui, shell);
+    } else {
+        // The tools of the entities, and their markers, over the view of this frame.
+        let selected = scene_panel::selected_entity(state, shell);
+        let flying = shell.view_input.flying;
+        // Under the handles, which are drawn next.
+        visuals::draw(ui, state, selected);
+        let taken = transform_tool::update(ui, state, selected, flying);
+        if let Some(id) = markers::update(ui, state, selected, taken) {
+            scene_panel::select(state, shell, id);
+        }
     }
     scene_panel::shortcuts(ui, state, shell);
     // After the panels, so that it sees the view of this frame.
@@ -281,9 +304,24 @@ fn scene_workspace(ui: &Ui, state: &mut EditorState, shell: &mut Shell, renderer
     shell.cursor = ui.mouse_cursor();
 }
 
+/// Escape ends the view through a camera, unless it means something else: closing a
+/// dialog or ending the edit of a field.
+fn leave_camera_view(ui: &Ui, shell: &mut Shell) {
+    if ui.is_key_pressed_with_repeat(Key::Escape, false)
+        && !ui.io().want_text_input()
+        && !ui.is_popup_open_with_flags(
+            "",
+            PopupQueryFlags::ANY_POPUP_ID | PopupQueryFlags::ANY_POPUP_LEVEL,
+        )
+    {
+        shell.through = None;
+    }
+}
+
 /// The panels of the trees. The scene is not drawn, and no tool is at work.
 fn trees_workspace(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
     state.view = None;
+    shell.through = None;
     shell.scene_size = None;
     shell.view_input = ViewInput::default();
     let windows = &shell.windows;
@@ -317,6 +355,7 @@ fn trees_workspace(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
 /// The panels of the biomes. The map is not on screen: the preview shows the
 /// biome on a patch, and no tool is at work.
 fn biomes_workspace(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
+    shell.through = None;
     state.view = None;
     let windows = &shell.windows;
     let (biome, preview, library) = (
