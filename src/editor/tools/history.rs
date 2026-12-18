@@ -1,7 +1,8 @@
 //! Undo and redo. An edit keeps the old and new heights of the tiles that it
-//! changed; a replaced map is kept whole.
+//! changed; a replaced map is kept whole, and so are the entities.
 
 use crate::biomes::biome::Biome;
+use crate::ecs::world::World;
 use crate::terrain::{
     map::{DirtyRect, TerrainMap},
     trees::{Area, TreeLayer},
@@ -36,6 +37,8 @@ enum Step {
     Trees { other: TreeLayer, area: Area },
     /// The biome on the other side of this step, swapped with the current one.
     Biome(Box<Biome>),
+    /// The entities on the other side of this step, swapped with the current ones.
+    Entities(Box<World>),
 }
 
 impl Step {
@@ -55,6 +58,7 @@ impl Step {
             }
             Self::Trees { other, .. } => other.bytes(),
             Self::Biome(_) => size_of::<Biome>(),
+            Self::Entities(world) => world.bytes(),
         }
     }
 
@@ -68,7 +72,7 @@ impl Step {
 
     /// Writes the old or the new side of the step into `map`. Returns `None` when
     /// `map` does not have the grid that the step was made on.
-    fn apply(&mut self, map: &mut TerrainMap, old: bool) -> Option<DirtyRect> {
+    fn apply(&mut self, map: &mut TerrainMap, world: &mut World, old: bool) -> Option<DirtyRect> {
         match self {
             Self::Edit {
                 cells,
@@ -98,6 +102,10 @@ impl Step {
             }
             Self::Biome(other) => {
                 std::mem::swap(&mut map.biome, other);
+                Some(DirtyRect::EMPTY)
+            }
+            Self::Entities(other) => {
+                std::mem::swap(world, other);
                 Some(DirtyRect::EMPTY)
             }
         }
@@ -140,6 +148,9 @@ pub struct History {
     /// Where undo or redo changed trees since `take_tree_change`.
     tree_change: Option<Area>,
     biome_change: bool,
+    entities_change: bool,
+    /// The entities as they were when the current edit of them began.
+    entities: Option<World>,
     undo: VecDeque<Step>,
     redo: Vec<Step>,
 }
@@ -186,6 +197,35 @@ impl History {
             Some((_, changed)) => *changed = changed.union(area),
             None => self.trees = Some((map.trees.clone(), area)),
         }
+    }
+
+    /// Saves the entities before the current edit changes them. Call it before
+    /// every such change: only the first call of an edit keeps anything.
+    pub fn touch_entities(&mut self, world: &World) {
+        if self.entities.is_none() {
+            self.entities = Some(world.clone());
+        }
+    }
+
+    /// Ends the current edit of the entities, which becomes one undo step if it
+    /// changed them.
+    pub fn commit_entities(&mut self, world: &World) {
+        if let Some(before) = self.entities.take() {
+            if before != *world {
+                self.push(Step::Entities(Box::new(before)));
+            }
+        }
+    }
+
+    /// Whether undo or redo changed the entities since the last call.
+    pub fn take_entities_change(&mut self) -> bool {
+        std::mem::take(&mut self.entities_change)
+    }
+
+    /// Whether an edit of the map or of the entities has started and is not
+    /// committed yet.
+    pub fn is_busy(&self) -> bool {
+        self.is_editing() || self.entities.is_some()
     }
 
     /// Ends the current edit, which becomes one undo step.
@@ -266,14 +306,16 @@ impl History {
     }
 
     /// Reverts the last step and returns the samples to refresh.
-    pub fn undo(&mut self, map: &mut TerrainMap) -> DirtyRect {
+    pub fn undo(&mut self, map: &mut TerrainMap, world: &mut World) -> DirtyRect {
         self.commit(map);
+        self.commit_entities(world);
         let Some(mut step) = self.undo.pop_back() else {
             return DirtyRect::EMPTY;
         };
         let area = step.tree_area();
         self.biome_change |= matches!(step, Step::Biome(_));
-        match step.apply(map, true) {
+        self.entities_change |= matches!(step, Step::Entities(_));
+        match step.apply(map, world, true) {
             Some(changed) => {
                 self.note_trees(area);
                 self.redo.push(step);
@@ -283,14 +325,16 @@ impl History {
         }
     }
 
-    pub fn redo(&mut self, map: &mut TerrainMap) -> DirtyRect {
+    pub fn redo(&mut self, map: &mut TerrainMap, world: &mut World) -> DirtyRect {
         self.commit(map);
+        self.commit_entities(world);
         let Some(mut step) = self.redo.pop() else {
             return DirtyRect::EMPTY;
         };
         let area = step.tree_area();
         self.biome_change |= matches!(step, Step::Biome(_));
-        match step.apply(map, false) {
+        self.entities_change |= matches!(step, Step::Entities(_));
+        match step.apply(map, world, false) {
             Some(changed) => {
                 self.note_trees(area);
                 self.undo.push_back(step);

@@ -2,7 +2,7 @@
 //! of, and the tools that edit it.
 
 use super::{
-    atmosphere_group, biome_group, biome_panel, generator_panel,
+    atmosphere_group, biome_group, biome_panel, entity_panel, generator_panel,
     panels::{infos, planting_tools, sculpt_tools, section, value_column},
     SceneItem, Shell, Workspace,
 };
@@ -19,6 +19,7 @@ pub fn draw(ui: &Ui, key: &WindowKey, open: &mut bool, state: &mut EditorState, 
                 SceneItem::Atmosphere => atmosphere(ui, state, shell),
                 SceneItem::Terrain => terrain(ui, state),
                 SceneItem::Biomes => biomes(ui, state, shell),
+                SceneItem::Entity => entity_panel::draw(ui, state, shell),
             });
     }
     // Even with the panel closed, a running generation blocks the editor.

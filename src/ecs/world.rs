@@ -12,7 +12,7 @@ use super::{
     id::EntityId,
     transform::Transform,
 };
-use glam::{Mat4, Quat};
+use glam::Mat4;
 use std::{collections::HashMap, fmt, mem::size_of};
 
 /// The most entities of a scene.
@@ -62,10 +62,6 @@ pub enum Error {
     Cycle,
     /// The hierarchy would have more than `MAX_DEPTH` levels.
     TooDeep,
-    /// The identity is already used.
-    IdTaken,
-    /// The name is empty or too long.
-    BadName,
 }
 
 impl fmt::Display for Error {
@@ -79,11 +75,6 @@ impl fmt::Display for Error {
                 "An entity cannot be put under one of its own children."
             ),
             Self::TooDeep => write!(out, "The hierarchy has at most {MAX_DEPTH} levels."),
-            Self::IdTaken => write!(out, "The identity is already used."),
-            Self::BadName => write!(
-                out,
-                "The name is empty or longer than {MAX_NAME_BYTES} bytes."
-            ),
         }
     }
 }
@@ -138,10 +129,6 @@ fn stem(name: &str) -> &str {
 impl World {
     pub fn len(&self) -> usize {
         self.by_id.len()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.by_id.is_empty()
     }
 
     pub fn contains(&self, id: EntityId) -> bool {
@@ -218,41 +205,6 @@ impl World {
         let id = self.new_id();
         self.add(id, name, transform.sanitized(), parent, None);
         Ok(id)
-    }
-
-    /// Puts back an entity as a file kept it: with its identity and its name, as
-    /// they are. The parent has to be there already.
-    pub fn restore(
-        &mut self,
-        id: EntityId,
-        name: &str,
-        transform: Transform,
-        parent: Option<EntityId>,
-    ) -> Result<(), Error> {
-        if self.len() >= MAX_ENTITIES {
-            return Err(Error::Full);
-        }
-        if self.contains(id) {
-            return Err(Error::IdTaken);
-        }
-        if name.is_empty() || name.len() > MAX_NAME_BYTES {
-            return Err(Error::BadName);
-        }
-        if let Some(other) = self
-            .by_name
-            .get(&name.to_lowercase())
-            .and_then(|&h| self.entity(h))
-        {
-            return Err(Error::NameTaken(other.name.clone()));
-        }
-        let parent = parent
-            .map(|id| self.handle(id).ok_or(Error::Missing))
-            .transpose()?;
-        if parent.is_some_and(|parent| self.depth(parent) + 1 >= MAX_DEPTH) {
-            return Err(Error::TooDeep);
-        }
-        self.add(id, name.to_owned(), transform.sanitized(), parent, None);
-        Ok(())
     }
 
     /// An identity that no entity has.
@@ -443,20 +395,6 @@ impl World {
             .map(|entity| entity.id)
     }
 
-    /// Every entity, each one after its parent: the order of the tree and of the
-    /// file.
-    pub fn ids(&self) -> Vec<EntityId> {
-        let mut order = Vec::with_capacity(self.len());
-        let mut stack: Vec<Handle> = self.roots.iter().rev().copied().collect();
-        while let Some(handle) = stack.pop() {
-            if let Some(entity) = self.entity(handle) {
-                order.push(entity.id);
-                stack.extend(entity.children.iter().rev());
-            }
-        }
-        order
-    }
-
     /// The entity and all that is under it, each one after its parent.
     fn subtree(&self, handle: Handle) -> Vec<Handle> {
         let mut order = Vec::new();
@@ -563,18 +501,6 @@ impl World {
         Some(self.matrix(self.lookup(id)?.parent))
     }
 
-    /// The way the entity is turned in the world: its rotation and those of its
-    /// parents.
-    pub fn world_rotation(&self, id: EntityId) -> Option<Quat> {
-        let mut rotation = Quat::IDENTITY;
-        let mut up = self.handle(id);
-        while let Some(entity) = up.and_then(|handle| self.entity(handle)) {
-            rotation = entity.transform.rotation * rotation;
-            up = entity.parent;
-        }
-        Some(rotation)
-    }
-
     // ---- Components ----
 
     pub fn get<C: Component>(&self, id: EntityId) -> Option<C> {
@@ -603,22 +529,6 @@ impl World {
         let had = column.get(handle.index as usize).is_some();
         column.set(handle.index as usize, None);
         had
-    }
-
-    /// The entities that have a component of this kind, with it.
-    pub fn components<'a, C: Component + 'a>(&'a self) -> impl Iterator<Item = (EntityId, C)> + 'a {
-        let column = C::column(&self.columns);
-        column.indices().filter_map(|index| {
-            let entity = self.slots.get(index)?.entity.as_ref()?;
-            Some((entity.id, *column.get(index)?))
-        })
-    }
-
-    /// The camera that Play starts from, if one has the flag.
-    pub fn play_camera(&self) -> Option<EntityId> {
-        self.components::<Camera>()
-            .find(|(_, camera)| camera.play_from_here)
-            .map(|(id, _)| id)
     }
 }
 
@@ -690,7 +600,7 @@ mod tests {
         let copied_eye = world.children(copy).next().unwrap();
         assert_eq!(world.name(copied_eye), Some("Eye 2"));
         assert_ne!(copied_eye, child);
-        assert_eq!(world.play_camera(), Some(child));
+        assert!(world.get::<Camera>(child).unwrap().play_from_here);
         assert!(world
             .get::<Camera>(copied_eye)
             .is_some_and(|camera| !camera.play_from_here));
@@ -701,11 +611,11 @@ mod tests {
                 ..Camera::default()
             },
         );
-        assert_eq!(world.play_camera(), Some(copied_eye));
+        assert!(world.get::<Camera>(copied_eye).unwrap().play_from_here);
         assert!(!world.get::<Camera>(child).unwrap().play_from_here);
 
         assert_eq!(world.remove(root), 2);
         assert!(!world.contains(child));
-        assert_eq!(world.ids().len(), 3);
+        assert_eq!(world.len(), 3);
     }
 }

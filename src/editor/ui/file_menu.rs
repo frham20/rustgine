@@ -223,6 +223,7 @@ pub fn perform(hwnd: HWND, state: &mut EditorState) {
 
 fn replace(state: &mut EditorState, map: TerrainMap, path: Option<PathBuf>) {
     state.map = map;
+    state.entities = Default::default();
     state.history = History::default();
     state.path = path;
     state.mark_replaced();

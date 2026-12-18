@@ -188,13 +188,20 @@ fn visit(v: &mut dyn Visitor, shell: &mut Shell, state: &mut EditorState, render
         2 => Workspace::Biomes,
         _ => Workspace::Scene,
     };
-    let mut item = shell.selection as u32;
+    // An entity is not kept: the entities belong to the map, and a map that is
+    // open when the editor starts has none.
+    let mut item = match shell.selection {
+        SceneItem::Entity => SceneItem::Terrain,
+        other => other,
+    } as u32;
     v.choice("scene_selection", &mut item, &[0, 1, 2]);
-    shell.selection = match item {
-        0 => SceneItem::Atmosphere,
-        2 => SceneItem::Biomes,
-        _ => SceneItem::Terrain,
-    };
+    if shell.selection != SceneItem::Entity {
+        shell.selection = match item {
+            0 => SceneItem::Atmosphere,
+            2 => SceneItem::Biomes,
+            _ => SceneItem::Terrain,
+        };
+    }
     let mut mode = shell.render_mode as u32;
     v.choice("render_mode", &mut mode, &[0, 1, 2]);
     shell.render_mode = match mode {

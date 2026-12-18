@@ -35,3 +35,13 @@ Rotation is edited as yaw, pitch and roll in degrees with the signs of `Camera` 
 | `Light` | kind Point or Spot (the Sun is in the atmosphere), colour, intensity 0 to 1 000, range 0.5 to 500 m, spot angle 5 to 170° (spot only) |
 
 A camera and a light look along the -Z axis of their entity. Lights are data for now: the editor draws them, the renderer does not light the scene with them. `World::insert` brings a component's numbers into range.
+
+## In the editor
+
+The entities are `EditorState::entities`, next to the map and not in it: generating a map leaves them alone, New and Open clear them.
+
+**Scene panel** (`ui/scene_panel.rs`). The **Entities  N** group lists them nested by parent, with their components at the right end of the row. **Add** (Empty, Camera, Light) puts a new entity on the ground under the middle of the view (`tools/pick.rs`, never under the water), or 20 m in front of the camera where there is none; **Duplicate** (Ctrl+D) and **Delete** (Del) act on the selection and what is under it. Double-click or F2 renames in the tree (Enter keeps, Escape drops). Dragging an entity onto another makes it a child and keeps its place in the world; dropping it on the group header takes it out of its parent. The row's identity is the entity's, so a rename does not close it. A change that is refused (a taken name, a cycle, too many entities) is said in red under the buttons.
+
+**Properties** (`ui/entity_panel.rs`). The name (a taken one is refused and the old one stays), the ID with a **Copy** button (16 digits), the parent, **Transform** (position in metres, yaw, pitch and roll in degrees, scale per axis, all relative to the parent; **Place on ground** sets the world height to the ground's, `Floor::ground`), then a section per component with **Remove**, and **Add component**. Fields are drag boxes and sliders, so a field is one step and not one per frame.
+
+**Undo.** `History` keeps the entities as they were when an edit began (`touch_entities`, called by `EditorState::edit_entities` and by the name and parent changes) and makes one step when no item is active any more (`commit_entities`, in `sculpt::update`): a field edit, an add, a delete, a rename, a reparent and an added or removed component are one step each. The step is a whole `World` that undo and redo swap; the selection falls back to Terrain if its entity is gone.

@@ -7,8 +7,8 @@ use super::{
     pick::pick,
     tree_tool,
 };
-use crate::editor::EditorState;
 use crate::terrain::map::{DirtyRect, TerrainMap};
+use crate::{ecs::world::World, editor::EditorState};
 use dear_imgui_rs::{Key, PopupQueryFlags, Ui};
 use glam::Vec2;
 
@@ -24,6 +24,11 @@ pub fn update(ui: &Ui, state: &mut EditorState) {
     if !held && state.history.is_editing() {
         tree_tool::finish_stroke(state);
         state.history.commit(&state.map);
+    }
+    // An edit of the entities lasts as long as a field is being dragged or
+    // typed in, or a handle of the view is held: while an item is active.
+    if !ui.is_any_item_active() {
+        state.history.commit_entities(&state.entities);
     }
     shortcuts(ui, state);
 
@@ -70,7 +75,7 @@ pub fn update(ui: &Ui, state: &mut EditorState) {
 
 /// Draws the items of the Edit menu, while it is open.
 pub fn edit_menu(ui: &Ui, state: &mut EditorState) {
-    let idle = !state.history.is_editing();
+    let idle = !state.history.is_busy();
     let undo = idle && state.history.can_undo();
     if ui.menu_item_enabled_selected_with_shortcut("Undo", "Ctrl+Z", false, undo) {
         travel(state, History::undo);
@@ -88,7 +93,7 @@ fn shortcuts(ui: &Ui, state: &mut EditorState) {
     if ui.is_key_pressed_with_repeat(Key::Escape, false)
         && state.tool_active()
         && !io.want_text_input()
-        && !state.history.is_editing()
+        && !state.history.is_busy()
         && !state.view.is_some_and(|view| view.pressed)
         && !ui.is_popup_open_with_flags(
             "",
@@ -97,7 +102,7 @@ fn shortcuts(ui: &Ui, state: &mut EditorState) {
     {
         state.deselect_tool();
     }
-    if io.want_text_input() || !io.key_ctrl() || state.history.is_editing() {
+    if io.want_text_input() || !io.key_ctrl() || state.history.is_busy() {
         return;
     }
     let shift = io.key_shift();
@@ -109,8 +114,11 @@ fn shortcuts(ui: &Ui, state: &mut EditorState) {
 }
 
 /// Undoes or redoes one step and asks for the map to be shown again.
-fn travel(state: &mut EditorState, step: fn(&mut History, &mut TerrainMap) -> DirtyRect) {
-    let changed = step(&mut state.history, &mut state.map);
+fn travel(
+    state: &mut EditorState,
+    step: fn(&mut History, &mut TerrainMap, &mut World) -> DirtyRect,
+) {
+    let changed = step(&mut state.history, &mut state.map, &mut state.entities);
     // A step over every sample may be another map, to be loaded like a new one.
     if changed == DirtyRect::all(&state.map) {
         state.mark_replaced();
@@ -121,7 +129,7 @@ fn travel(state: &mut EditorState, step: fn(&mut History, &mut TerrainMap) -> Di
         state.mark_trees(area);
     }
     // The renderer follows the biome of the map by itself, every frame.
-    if state.history.take_biome_change() {
+    if state.history.take_biome_change() || state.history.take_entities_change() {
         state.unsaved = true;
     }
 }

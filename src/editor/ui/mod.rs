@@ -5,6 +5,7 @@ pub mod biome_group;
 pub mod biome_library;
 pub mod biome_panel;
 pub mod biome_preview;
+pub mod entity_panel;
 pub mod file_menu;
 pub mod generator_panel;
 pub mod hdr_panel;
@@ -24,6 +25,7 @@ pub mod view_panel;
 use super::{tools::sculpt, EditorState};
 use crate::{
     camera::Camera,
+    ecs::id::EntityId,
     player::Player,
     renderer::{RenderMode, Renderer},
     scene::Animation,
@@ -59,6 +61,8 @@ pub enum SceneItem {
     Terrain = 1,
     /// The forest and the grass of the map, a child of the terrain.
     Biomes = 2,
+    /// One of the entities, which `Shell::entity` says.
+    Entity = 3,
 }
 
 /// Which parts of the window are shown, as chosen in the View menu.
@@ -104,6 +108,13 @@ pub struct Shell {
     pub workspace: Workspace,
     /// The element of the scene whose properties are shown.
     pub selection: SceneItem,
+    /// The entity that `SceneItem::Entity` is.
+    pub entity: Option<EntityId>,
+    /// What the panels of the entities remember between frames.
+    pub entity_ui: scene_panel::EntityUi,
+    /// Text for the clipboard, which the frame loop hands to the interface once
+    /// the frame is built.
+    pub copy: Option<String>,
     pub settings: settings_panel::SettingsState,
     pub view_input: ViewInput,
     /// Physical pixels per interface unit.
@@ -157,6 +168,9 @@ impl Shell {
             panels: Panels::default(),
             workspace: Workspace::default(),
             selection: SceneItem::default(),
+            entity: None,
+            entity_ui: Default::default(),
+            copy: None,
             settings: Default::default(),
             view_input: ViewInput::default(),
             scale: 1.0,
@@ -217,6 +231,12 @@ pub fn draw(ui: &Ui, state: &mut EditorState, shell: &mut Shell, renderer: &mut 
 /// The panels of the scene: its elements and what they are made of, the settings,
 /// and the view of the scene.
 fn scene_workspace(ui: &Ui, state: &mut EditorState, shell: &mut Shell, renderer: &mut Renderer) {
+    // An entity that an undo took away, or a file replaced, is no longer there.
+    if shell.selection == SceneItem::Entity && scene_panel::selected_entity(state, shell).is_none()
+    {
+        shell.selection = SceneItem::Terrain;
+        shell.entity = None;
+    }
     let windows = &shell.windows;
     let (scene, properties, view) = (
         windows.scene.clone(),
@@ -243,6 +263,7 @@ fn scene_workspace(ui: &Ui, state: &mut EditorState, shell: &mut Shell, renderer
         shell,
         renderer.look().drop_per_square_metre(),
     );
+    scene_panel::shortcuts(ui, state, shell);
     // After the panels, so that it sees the view of this frame.
     sculpt::update(ui, state);
     shell.cursor = ui.mouse_cursor();

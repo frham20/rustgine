@@ -75,20 +75,18 @@ impl Transform {
         }
     }
 
-    /// The way that the entity faces.
-    pub fn forward(&self) -> Vec3 {
-        self.rotation * Vec3::NEG_Z
-    }
-
     /// The rotation as yaw, pitch and roll in degrees, with the signs of
     /// `Camera`: yaw 0 faces -Z and turns toward +X, a positive pitch looks up,
     /// a positive roll leans to the right. Yaw is 0 to 360, pitch -90 to 90.
     pub fn euler_deg(&self) -> [f32; 3] {
         let (about_y, about_x, about_z) = self.rotation.to_euler(EulerRot::YXZ);
+        // Rounded to ten-thousandths of a degree, which also turns -0 into 0.
+        let tidy = |degrees: f32| (degrees * 1.0e4).round() / 1.0e4 + 0.0;
+        let yaw = tidy((-about_y).to_degrees().rem_euclid(360.0));
         [
-            (-about_y).to_degrees().rem_euclid(360.0),
-            about_x.to_degrees(),
-            (-about_z).to_degrees(),
+            if yaw >= 360.0 { 0.0 } else { yaw },
+            tidy(about_x.to_degrees()),
+            tidy((-about_z).to_degrees()),
         ]
     }
 
@@ -111,9 +109,9 @@ mod tests {
     fn the_angles_are_those_of_the_camera() {
         let mut transform = Transform::IDENTITY;
         transform.set_euler_deg([90.0, 0.0, 0.0]);
-        assert!(transform.forward().abs_diff_eq(Vec3::X, 1e-5));
+        assert!((transform.rotation * Vec3::NEG_Z).abs_diff_eq(Vec3::X, 1e-5));
         transform.set_euler_deg([0.0, 45.0, 0.0]);
-        assert!(transform.forward().y > 0.7);
+        assert!((transform.rotation * Vec3::NEG_Z).y > 0.7);
         transform.set_euler_deg([30.0, -20.0, 10.0]);
         let [yaw, pitch, roll] = transform.euler_deg();
         assert!(

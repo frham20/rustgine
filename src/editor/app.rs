@@ -208,6 +208,9 @@ pub unsafe fn run(
                 capture_now.or(shot),
             )?;
             // Outside the frame, because a file dialog runs its own message loop.
+            if let Some(text) = shell.copy.take() {
+                interface.context.set_clipboard_text(text);
+            }
             file_menu::perform(hwnd, &mut state);
             tree_library::perform(hwnd, &mut state);
             if playing != was_playing {

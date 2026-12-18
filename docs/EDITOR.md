@@ -24,6 +24,7 @@
 | Anywhere | F1 | Standard → Wireframe → Wireframe only |
 | Anywhere | Ctrl+N, Ctrl+O, Ctrl+S | New, Open, Save |
 | Anywhere | Ctrl+Z, Ctrl+Y or Ctrl+Shift+Z | Undo, redo |
+| Entity selected (not typing, no field held) | F2, Del, Ctrl+D | Rename in the tree, delete, duplicate |
 | Anywhere | Escape | Put the tool down (ignored in a dialog, a text field or a stroke); leaves Play |
 | Runtime | WASD, Shift (50/100 km/h), click for mouse look, F1, F3 animate time, F4 +15 min, Insert/Delete grass distance, Space pause, +/− exposure, Escape | |
 
@@ -31,13 +32,16 @@
 
 Menu bar (File, Edit, View), toolbar with the Play button and the **Scene | Trees | Biomes** workspace switch (`ui/toolbar.rs`), dock space (`SceneDockSpace`): the **Scene** panel on the left, **Properties** and **Settings** as tabs on the right, **Viewport** in the middle with three rendering-mode buttons, status bar. View shows or hides panels, "Reset layout", "Reset all settings". `Shell` holds the window state, `EditorState` the map and tools.
 
-The **Scene** workspace is the scene of the map as a tree (`ui/scene_panel.rs`): **Atmosphere**, and **Terrain** with its child **Biomes**. The element that is selected (`Shell::selection`, saved as `scene_selection`; Terrain at first) is what **Properties** shows (`ui/properties_panel.rs`):
+The **Scene** workspace is the scene of the map as a tree (`ui/scene_panel.rs`): **Atmosphere**, **Terrain** with its child **Biomes**, and the **Entities** group (below). The element that is selected (`Shell::selection`, saved as `scene_selection`; Terrain at first) is what **Properties** shows (`ui/properties_panel.rs`):
 
 | Element | Properties |
 |---|---|
 | Atmosphere | The groups Atmosphere (time of day, Sun, air, lens), Clouds (the kind of sky, two layers, wind and light) and God rays (`ui/atmosphere_group.rs`). They are saved in the map: see [FEATURES](FEATURES.md) |
 | Terrain | Tools (the sculpting tools and the brush), Generate, Infos |
 | Biomes | Tools (Plant and Erase with their settings), Biome (name, forest, grass, trees, **Open biome...**, and a button to the Biomes workspace), Grass (density, height, colour) |
+| An entity | Name, ID, parent, Transform with **Place on ground**, its components with **Add component** (`ui/entity_panel.rs`): see [ENTITIES](ENTITIES.md#in-the-editor) |
+
+An entity that is selected is `SceneItem::Entity` with `Shell::entity`; the selection that is saved never names an entity, so an editor that starts on one opens on Terrain.
 
 Changing the selection puts the tool down: a tool is shown by the element that owns it. **Settings** keeps what depends on the machine and not on the map: Rendering, HDR, Camera, Cloud quality, Grass (draw distance and levels of detail) and Water.
 
@@ -58,7 +62,7 @@ The editor starts with no tool; clicking the active tool again puts it down. Too
 
 A stroke is: `footprint` → `History::touch` → `apply` → `state.mark_region`, every frame the button is down; `History::commit` on release (`sculpt::update`). Trees use `History::touch_trees` and `state.mark_trees`.
 
-**Undo** (`tools/history.rs`): an edit stores the old and new heights of 64×64 tiles; Generate stores the whole map (`History::replace`); trees are swapped. New and Open start an empty history. Oldest steps drop beyond 512 MiB.
+**Undo** (`tools/history.rs`): an edit stores the old and new heights of 64×64 tiles; Generate stores the whole map (`History::replace`); trees are swapped; the entities are swapped as a whole snapshot of the `World` (`History::touch_entities`, `commit_entities`). New and Open start an empty history. Oldest steps drop beyond 512 MiB.
 
 ## Generate (`ui/generator_panel.rs`)
 

@@ -9,8 +9,6 @@ mod capture;
 mod cli;
 mod clouds;
 mod display;
-// The editor uses it from the next commits on.
-#[allow(dead_code)]
 mod ecs;
 mod editor;
 mod fps;

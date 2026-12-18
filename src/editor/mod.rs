@@ -13,6 +13,7 @@ mod ui;
 
 pub use app::run;
 
+use crate::ecs::world::World;
 use crate::terrain::{
     generator::GeneratorParams,
     map::{DirtyRect, TerrainMap},
@@ -55,6 +56,9 @@ pub struct ViewState {
 /// Everything the editor owns. Panels and menus read and change it.
 pub struct EditorState {
     pub map: TerrainMap,
+    /// The entities of the scene. They are saved with the map but are not part
+    /// of it: generating a map leaves them where they are.
+    pub entities: World,
     pub history: History,
     /// The active tool and its settings.
     pub brush: Brush,
@@ -93,6 +97,7 @@ impl EditorState {
                 ..GeneratorParams::default()
             },
             map,
+            entities: World::default(),
             history: History::default(),
             brush: Brush::default(),
             path: None,
@@ -117,6 +122,14 @@ impl EditorState {
             MapChange::Region(other) => MapChange::Region(other.union(rect)),
             MapChange::Replaced => MapChange::Replaced,
         };
+    }
+
+    /// The entities, for a change that is one undo step. Call it before the change.
+    /// The step ends when no field is being edited any more.
+    pub fn edit_entities(&mut self) -> &mut World {
+        self.history.touch_entities(&self.entities);
+        self.unsaved = true;
+        &mut self.entities
     }
 
     /// Asks for the forest to be scattered again under `area`, where trees were

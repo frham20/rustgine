@@ -1,11 +1,65 @@
 //! The Scene panel: the elements of the scene in a tree. The one that is
-//! selected is what the Properties panel shows.
+//! selected is what the Properties panel shows. The entities are a group of the
+//! tree, nested by parent, with the buttons that add, copy and delete them.
 
 use super::{SceneItem, Shell};
-use crate::editor::EditorState;
-use dear_imgui_rs::{TreeNodeToken, Ui, WindowFlags, WindowKey};
+use crate::{
+    camera::Camera as EditorCamera,
+    ecs::{
+        component::{Camera, Light},
+        id::EntityId,
+        transform::Transform,
+        world::{Error, World, MAX_ENTITIES},
+    },
+    editor::{tools::pick::pick, EditorState},
+};
+use dear_imgui_rs::{
+    DragDropTargetFlags, Key, MouseButton, StyleColor, TreeNodeToken, Ui, WindowFlags, WindowKey,
+};
+use glam::Vec3;
 
-/// The tree of the scene: the atmosphere, and the terrain with its biomes.
+/// How far in front of the camera a new entity goes when the middle of the view
+/// shows no ground, in metres.
+const PLACE_AHEAD_M: f32 = 20.0;
+/// The colour of what the entities say went wrong.
+const WARNING: [f32; 4] = [1.0, 0.62, 0.3, 1.0];
+const DRAG_NAME: &str = "ENTITY";
+
+/// What the tree and the properties of the entities remember between frames.
+#[derive(Default)]
+pub struct EntityUi {
+    /// The entity whose name is being typed in the tree, and the name.
+    rename: Option<(EntityId, String)>,
+    /// The rename has just begun, so that its field takes the keys.
+    rename_focus: bool,
+    /// Why the last change was refused, until the next one.
+    pub notice: Option<String>,
+    /// The name that the Properties panel is being typed in, and whose it is.
+    pub name_edit: Option<(EntityId, String)>,
+}
+
+/// What the tree asked for while it drew; done once it has been drawn, because the
+/// tree reads the entities.
+#[derive(Default)]
+struct Asked {
+    select: Option<EntityId>,
+    rename: Option<EntityId>,
+    /// An entity that was dropped on another, or on the group to be unparented.
+    reparent: Option<(EntityId, Option<EntityId>)>,
+    /// A name that was typed in a row.
+    renamed: Option<(EntityId, String)>,
+}
+
+/// The kinds of entity that the Add menu makes.
+#[derive(Clone, Copy)]
+enum Kind {
+    Empty,
+    Camera,
+    Light,
+}
+
+/// The tree of the scene: the atmosphere, the terrain with its biomes, and the
+/// entities.
 pub fn draw(ui: &Ui, key: &WindowKey, open: &mut bool, state: &mut EditorState, shell: &mut Shell) {
     if !*open {
         return;
@@ -14,6 +68,7 @@ pub fn draw(ui: &Ui, key: &WindowKey, open: &mut bool, state: &mut EditorState, 
         .opened(open)
         .flags(WindowFlags::NO_COLLAPSE)
         .build(|| {
+            buttons(ui, state, shell);
             let selected = shell.selection;
             let mut picked = None;
             let mut row =
@@ -44,7 +99,357 @@ pub fn draw(ui: &Ui, key: &WindowKey, open: &mut bool, state: &mut EditorState, 
                 // A tool belongs to the element whose properties show it.
                 state.deselect_tool();
             }
+            entities(ui, state, shell);
         });
+}
+
+/// Add, Duplicate and Delete, above the tree.
+fn buttons(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
+    let selected = selected_entity(state, shell);
+    let full = state.entities.len() >= MAX_ENTITIES;
+    {
+        let _disabled = ui.begin_disabled_with_cond(full);
+        if ui.button("Add") {
+            ui.open_popup("##add_entity");
+        }
+    }
+    if ui.is_item_hovered_with_flags(dear_imgui_rs::ItemHoveredFlags::ALLOW_WHEN_DISABLED) {
+        ui.tooltip_text(if full {
+            "A scene has at most 10 000 entities."
+        } else {
+            "Add an entity where the middle of the view meets the ground."
+        });
+    }
+    if let Some(_popup) = ui.begin_popup("##add_entity") {
+        for (kind, name, help) in [
+            (
+                Kind::Empty,
+                "Empty",
+                "An entity with a transform and nothing else.",
+            ),
+            (
+                Kind::Camera,
+                "Camera",
+                "A point of view that Play can start from.",
+            ),
+            (Kind::Light, "Light", "A point or spot light."),
+        ] {
+            if ui.menu_item(name) {
+                add(state, shell, kind);
+            }
+            if ui.is_item_hovered() {
+                ui.tooltip_text(help);
+            }
+        }
+    }
+    ui.same_line();
+    {
+        let _disabled = ui.begin_disabled_with_cond(selected.is_none() || full);
+        if ui.button("Duplicate") {
+            if let Some(id) = selected {
+                duplicate(state, shell, id);
+            }
+        }
+    }
+    if ui.is_item_hovered_with_flags(dear_imgui_rs::ItemHoveredFlags::ALLOW_WHEN_DISABLED) {
+        ui.tooltip_text("Copy the selected entity and what is under it. Ctrl+D");
+    }
+    ui.same_line();
+    {
+        let _disabled = ui.begin_disabled_with_cond(selected.is_none());
+        if ui.button("Delete") {
+            if let Some(id) = selected {
+                delete(state, shell, id);
+            }
+        }
+    }
+    if ui.is_item_hovered_with_flags(dear_imgui_rs::ItemHoveredFlags::ALLOW_WHEN_DISABLED) {
+        ui.tooltip_text("Delete the selected entity and what is under it. Del");
+    }
+    if let Some(notice) = &shell.entity_ui.notice {
+        ui.text_colored(WARNING, notice);
+    }
+    ui.spacing();
+}
+
+/// The entity whose properties are shown, if there is one.
+pub fn selected_entity(state: &EditorState, shell: &Shell) -> Option<EntityId> {
+    shell
+        .entity
+        .filter(|&id| shell.selection == SceneItem::Entity && state.entities.contains(id))
+}
+
+/// Selects an entity, and puts the tool down like any other change of selection.
+pub fn select(state: &mut EditorState, shell: &mut Shell, id: EntityId) {
+    shell.selection = SceneItem::Entity;
+    shell.entity = Some(id);
+    state.deselect_tool();
+    shell.entity_ui.notice = None;
+}
+
+/// Where a new entity goes: the ground under the middle of the view, or else a
+/// little way in front of the camera.
+fn placement(state: &EditorState, camera: &EditorCamera) -> Vec3 {
+    let forward = camera.forward();
+    let curve = state.view.map_or(0.0, |view| view.curve);
+    let map = &state.map;
+    match pick(map, camera.eye, forward, curve) {
+        Some(hit) => Vec3::new(hit.x, hit.y.max(map.water_level), hit.z),
+        None => camera.eye + forward * PLACE_AHEAD_M,
+    }
+}
+
+fn add(state: &mut EditorState, shell: &mut Shell, kind: Kind) {
+    let at = placement(state, &shell.camera);
+    let name = match kind {
+        Kind::Empty => "Entity",
+        Kind::Camera => "Camera",
+        Kind::Light => "Light",
+    };
+    let world = state.edit_entities();
+    match world.spawn(name, Transform::at(at), None) {
+        Ok(id) => {
+            match kind {
+                Kind::Empty => {}
+                Kind::Camera => drop(world.insert(id, Camera::default())),
+                Kind::Light => drop(world.insert(id, Light::default())),
+            }
+            select(state, shell, id);
+        }
+        Err(error) => shell.entity_ui.notice = Some(error.to_string()),
+    }
+}
+
+fn duplicate(state: &mut EditorState, shell: &mut Shell, id: EntityId) {
+    match state.edit_entities().duplicate(id) {
+        Ok(copy) => select(state, shell, copy),
+        Err(error) => shell.entity_ui.notice = Some(error.to_string()),
+    }
+}
+
+fn delete(state: &mut EditorState, shell: &mut Shell, id: EntityId) {
+    let parent = state.entities.parent(id);
+    state.edit_entities().remove(id);
+    shell.entity_ui.rename = None;
+    shell.entity_ui.notice = None;
+    match parent {
+        Some(parent) => select(state, shell, parent),
+        None => shell.selection = SceneItem::Terrain,
+    }
+}
+
+/// The Entities group of the tree, and everything under it.
+fn entities(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
+    let count = state.entities.len();
+    let group = ui
+        .tree_node_config(format!("Entities  {count}###entities"))
+        .span_avail_width(true)
+        .default_open(true)
+        .push();
+    if ui.is_item_hovered() {
+        ui.tooltip_text(
+            "Things in the scene with a position, a name and components. \
+             Drop an entity here to take it out of its parent.",
+        );
+    }
+    let mut asked = Asked::default();
+    if let Some(target) = ui.drag_drop_target() {
+        if let Some(Ok(dropped)) =
+            target.accept_payload::<EntityId, _>(DRAG_NAME, DragDropTargetFlags::NONE)
+        {
+            if dropped.delivery {
+                asked.reparent = Some((dropped.data, None));
+            }
+        }
+    }
+    if group.is_some() {
+        let roots: Vec<EntityId> = state.entities.roots().collect();
+        let selected = selected_entity(state, shell);
+        for id in roots {
+            row(ui, &state.entities, shell, selected, id, &mut asked);
+        }
+    }
+    drop(group);
+    apply(state, shell, asked);
+}
+
+/// One entity of the tree, and its children under it.
+fn row(
+    ui: &Ui,
+    world: &World,
+    shell: &mut Shell,
+    selected: Option<EntityId>,
+    id: EntityId,
+    asked: &mut Asked,
+) {
+    let children: Vec<EntityId> = world.children(id).collect();
+    let name = world.name(id).unwrap_or_default();
+    let renaming = shell
+        .entity_ui
+        .rename
+        .as_ref()
+        .is_some_and(|(who, _)| *who == id);
+    // The identity of the row is the entity's, so that a rename does not close it.
+    let label = if renaming {
+        format!("###{:016x}", id.bits())
+    } else {
+        format!("{name}###{:016x}", id.bits())
+    };
+    let token: Option<TreeNodeToken> = ui
+        .tree_node_config(label)
+        .open_on_arrow(true)
+        .span_avail_width(true)
+        .default_open(true)
+        .leaf(children.is_empty())
+        .selected(selected == Some(id))
+        .push();
+    if renaming {
+        rename_field(ui, shell, id, asked);
+    } else {
+        if ui.is_item_clicked() && !ui.is_item_toggled_open() {
+            asked.select = Some(id);
+        }
+        if ui.is_item_hovered() && ui.is_mouse_double_clicked(MouseButton::Left) {
+            asked.rename = Some(id);
+        }
+        kinds(ui, world, id);
+        if ui.is_item_hovered() {
+            ui.tooltip_text(format!("{name}\nID {id}"));
+        }
+    }
+    if let Some(source) = ui.drag_drop_source_config(DRAG_NAME).begin_payload(id) {
+        ui.text(name);
+        source.end();
+    }
+    if let Some(target) = ui.drag_drop_target() {
+        if let Some(Ok(dropped)) =
+            target.accept_payload::<EntityId, _>(DRAG_NAME, DragDropTargetFlags::NONE)
+        {
+            if dropped.delivery && dropped.data != id {
+                asked.reparent = Some((dropped.data, Some(id)));
+            }
+        }
+    }
+    if token.is_some() {
+        for child in children {
+            row(ui, world, shell, selected, child, asked);
+        }
+    }
+}
+
+/// What the entity has, at the right end of its row.
+fn kinds(ui: &Ui, world: &World, id: EntityId) {
+    let mut kinds = Vec::new();
+    if world.get::<Camera>(id).is_some() {
+        kinds.push("Camera");
+    }
+    if world.get::<Light>(id).is_some() {
+        kinds.push("Light");
+    }
+    if kinds.is_empty() {
+        return;
+    }
+    let text = kinds.join(", ");
+    let (min, max) = (ui.item_rect_min(), ui.item_rect_max());
+    let color = ui.style_color(StyleColor::TextDisabled);
+    let x = max[0] - ui.calc_text_size(&text)[0] - 8.0;
+    ui.with_window_draw_list(|list| list.add_text([x, min[1]], color, &text));
+}
+
+/// The text field of a row that is being renamed. Enter or leaving the field keeps
+/// the name, Escape drops it.
+fn rename_field(ui: &Ui, shell: &mut Shell, id: EntityId, asked: &mut Asked) {
+    let focus = std::mem::take(&mut shell.entity_ui.rename_focus);
+    let Some((_, text)) = shell.entity_ui.rename.as_mut() else {
+        return;
+    };
+    ui.same_line();
+    if focus {
+        ui.set_keyboard_focus_here();
+    }
+    ui.set_next_item_width(-1.0);
+    let entered = ui
+        .input_text("##rename", text)
+        .auto_select_all(true)
+        .enter_returns_true(true)
+        .build();
+    if ui.is_key_pressed_with_repeat(Key::Escape, false) {
+        shell.entity_ui.rename = None;
+    } else if entered || ui.is_item_deactivated() {
+        if let Some((_, text)) = shell.entity_ui.rename.take() {
+            asked.renamed = Some((id, text));
+        }
+    }
+}
+
+/// Does what the tree asked for.
+fn apply(state: &mut EditorState, shell: &mut Shell, asked: Asked) {
+    if let Some(id) = asked.select {
+        select(state, shell, id);
+    }
+    if let Some(id) = asked.rename {
+        begin_rename(state, shell, id);
+    }
+    if let Some((id, name)) = asked.renamed {
+        rename(state, shell, id, &name);
+    }
+    if let Some((id, parent)) = asked.reparent {
+        // Nothing to do if the entity stays where it is: no step, no change.
+        if state.entities.parent(id) != parent {
+            state.history.touch_entities(&state.entities);
+            match state.entities.set_parent(id, parent) {
+                Ok(()) => {
+                    state.unsaved = true;
+                    shell.entity_ui.notice = None;
+                }
+                Err(error) => shell.entity_ui.notice = Some(error.to_string()),
+            }
+        }
+    }
+}
+
+/// Calls the entity `name`. A name that another entity has is refused: the old one
+/// stays, and the panel says so.
+pub fn rename(state: &mut EditorState, shell: &mut Shell, id: EntityId, name: &str) {
+    state.history.touch_entities(&state.entities);
+    match state.entities.rename(id, name) {
+        Ok(()) => {
+            state.unsaved = true;
+            shell.entity_ui.notice = None;
+        }
+        Err(error @ Error::NameTaken(_)) => {
+            let kept = state.entities.name(id).unwrap_or_default();
+            shell.entity_ui.notice = Some(format!("{error} The name stays {kept}."));
+        }
+        Err(error) => shell.entity_ui.notice = Some(error.to_string()),
+    }
+}
+
+/// Starts typing a new name in the tree.
+fn begin_rename(state: &EditorState, shell: &mut Shell, id: EntityId) {
+    if let Some(name) = state.entities.name(id) {
+        shell.entity_ui.rename = Some((id, name.to_owned()));
+        shell.entity_ui.rename_focus = true;
+    }
+}
+
+/// F2 renames, Delete deletes and Ctrl+D duplicates the selected entity. Not while
+/// text is being typed, or a field or a handle is held.
+pub fn shortcuts(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
+    let io = ui.io();
+    let Some(id) = selected_entity(state, shell) else {
+        return;
+    };
+    if io.want_text_input() || ui.is_any_item_active() || shell.entity_ui.rename.is_some() {
+        return;
+    }
+    if ui.is_key_pressed_with_repeat(Key::F2, false) {
+        begin_rename(state, shell, id);
+    } else if ui.is_key_pressed_with_repeat(Key::Delete, false) {
+        delete(state, shell, id);
+    } else if io.key_ctrl() && ui.is_key_pressed_with_repeat(Key::D, false) {
+        duplicate(state, shell, id);
+    }
 }
 
 /// One row of the tree. A click on the arrow opens or closes the row and does not
