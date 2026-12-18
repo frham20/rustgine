@@ -1,5 +1,5 @@
 //! The preview of the tree: the picture that the renderer draws, turned with the
-//! mouse, and the toolbar under it.
+//! mouse, and the toolbar over it.
 
 use super::panels::tooltip;
 use crate::{
@@ -64,14 +64,12 @@ fn contents(ui: &Ui, editor: &mut TreeEditor, scale: f32) {
     // The image covers whole pixels, so that it is shown one to one.
     let corner = Vec2::from(ui.cursor_screen_pos());
     let available = Vec2::from(ui.content_region_avail());
-    let min = (corner * scale).ceil();
-    let across = ((corner.x + available.x) * scale).floor() - min.x;
-    // The bar is laid out for the width of the picture, which fixes its height.
+    let across = ((corner.x + available.x) * scale).floor() - (corner.x * scale).ceil();
+    // The bar is laid out for the width of the picture, which fixes its height, and
+    // the picture takes what is under it.
     let (places, bar) = bar_layout(ui, &bar_widths(ui), across / scale);
-    let pixels = Vec2::new(
-        across,
-        ((corner.y + available.y - bar) * scale).floor() - min.y,
-    );
+    let min = (Vec2::new(corner.x, corner.y + bar) * scale).ceil();
+    let pixels = Vec2::new(across, ((corner.y + available.y) * scale).floor() - min.y);
     if pixels.x < 1.0 || pixels.y < 1.0 {
         return;
     }
@@ -108,7 +106,7 @@ fn contents(ui: &Ui, editor: &mut TreeEditor, scale: f32) {
     toolbar(
         ui,
         editor,
-        position + Vec2::new(0.0, size.y),
+        Vec2::new(position.x, corner.y),
         size.x,
         (places, bar),
     );
@@ -147,7 +145,7 @@ fn bar_layout(ui: &Ui, widths: &[f32], width: f32) -> (Vec<Vec2>, f32) {
     (places, y + ui.frame_height() + BAR_PADDING)
 }
 
-/// The bar under the picture: how the tree is drawn, which level of detail, the
+/// The bar over the picture: how the tree is drawn, which level of detail, the
 /// ground, the turntable and the framing.
 fn toolbar(
     ui: &Ui,

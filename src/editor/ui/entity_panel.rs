@@ -18,7 +18,7 @@ use crate::{
     editor::EditorState,
     terrain::floor::Floor,
 };
-use dear_imgui_rs::{StyleColor, Ui};
+use dear_imgui_rs::Ui;
 use glam::{Vec2, Vec3};
 
 pub fn draw(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
@@ -328,13 +328,6 @@ fn light(ui: &Ui, state: &mut EditorState, id: EntityId) {
             &mut light.spot_angle_deg,
         );
         tooltip(ui, "The whole opening of the cone.");
-    }
-    {
-        let _grey = ui.push_style_color(StyleColor::Text, ui.style_color(StyleColor::TextDisabled));
-        ui.text_wrapped(
-            "Lights shine on the ground, trees and grass, 32 at most, without shadows. \
-             100 is as bright as noon sunlight at 4.5 m.",
-        );
     }
     if light != old {
         state.edit_entities().insert(id, light);

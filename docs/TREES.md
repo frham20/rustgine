@@ -63,7 +63,7 @@ Drawn by the GPU: `renderer/tree_preview.rs` and `shaders/tree_preview.hlsl`. `e
 * **Lit:** the cards are alpha-tested against their picture; the bark takes its colour and its relief from the two bark textures. The tree is shaded once a sample (`sample` inputs), which smooths the edges that the test cuts. Light is one Sun (a fixed direction, 140° of azimuth and 42° of elevation, that the preview does not let move) and a sky ambient, scaled by `occlusion`; foliage is lit with a wrap so that light passes through needles. The colours are tone mapped in the shader, and gamma 2 stands for sRGB.
 * **Background:** one triangle over the picture. The ground is not geometry: each pixel above the horizon line meets the plane `y = 0`, with a soft shadow of the crown and haze with distance.
 * **Modes:** Lit, Wireframe (dimmed lit image, then the triangles again in wireframe with a small depth bias), Skeleton (each segment a quad of constant width on screen).
-* **Controls:** over the picture, drag any button to turn the camera, wheel to zoom, F to frame the tree. The toolbar under the picture, which goes on to another row when the panel is narrow, holds the three modes (Lit, Wireframe, Skeleton), the Level of detail drop-down, the Ground and Turntable toggles and the Frame the tree button. The two labels over the picture give the controls and the facts of the mesh (triangles, cards, height, width).
+* **Controls:** over the picture, drag any button to turn the camera, wheel to zoom, F to frame the tree. The toolbar over the picture, which goes on to another row when the panel is narrow, holds the three modes (Lit, Wireframe, Skeleton), the Level of detail drop-down, the Ground and Turntable toggles and the Frame the tree button. The two labels over the picture give the controls and the facts of the mesh (triangles, cards, height, width).
 
 ## Workspaces and panels (`editor/ui/`)
 
@@ -72,7 +72,7 @@ Drawn by the GPU: `renderer/tree_preview.rs` and `shaders/tree_preview.hlsl`. `e
 | Window | File | Holds |
 |---|---|---|
 | Tree (left) | `tree_panel.rs` | Species (presets, seed), Trunk, Branches, Foliage, Bark |
-| Preview (centre) | `tree_preview.rs` | The picture, the two labels over it, the toolbar under it |
+| Preview (centre) | `tree_preview.rs` | The picture, the two labels over it, the toolbar above it |
 | Library (right) | `tree_library.rs` | Saved trees, Export USDZ |
 
 The status bar shows the tree (height, width, triangles, seed) instead of the map. The View menu shows the panels of the workspace that is on. Their visibility is saved (`panel_tree`, `panel_tree_preview`, `panel_tree_library`).

@@ -53,7 +53,7 @@ struct Asked {
 /// The kinds of entity that the Add menu makes.
 #[derive(Clone, Copy)]
 enum Kind {
-    Empty,
+    Entity,
     Camera,
     Light,
 }
@@ -123,8 +123,8 @@ fn buttons(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
     if let Some(_popup) = ui.begin_popup("##add_entity") {
         for (kind, name, help) in [
             (
-                Kind::Empty,
-                "Empty",
+                Kind::Entity,
+                "Entity",
                 "An entity with a transform and nothing else.",
             ),
             (
@@ -212,7 +212,7 @@ fn placement(state: &EditorState, camera: &EditorCamera) -> Vec3 {
 fn add(state: &mut EditorState, shell: &mut Shell, kind: Kind) {
     let at = placement(state, &shell.camera);
     let name = match kind {
-        Kind::Empty => "Entity",
+        Kind::Entity => "Entity",
         Kind::Camera => "Camera",
         Kind::Light => "Light",
     };
@@ -220,7 +220,7 @@ fn add(state: &mut EditorState, shell: &mut Shell, kind: Kind) {
     match world.spawn(name, Transform::at(at), None) {
         Ok(id) => {
             match kind {
-                Kind::Empty => {}
+                Kind::Entity => {}
                 Kind::Camera => drop(world.insert(id, Camera::default())),
                 Kind::Light => drop(world.insert(id, Light::default())),
             }
