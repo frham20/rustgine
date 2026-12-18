@@ -1,7 +1,8 @@
 // Beams of sunlight in the air. The haze along each view ray is marched at a
 // quarter of the scene's size, and each step asks the shadow cascades and the
 // cloud shadow map whether the Sun reaches it. The result is then laid over the
-// lit scene: the air in the Sun glows and the air in shadow darkens.
+// lit scene: the air in the Sun glows. The air in shadow is left as it is, so
+// that the clouds and the land do not cast dark beams of their own.
 
 #include "lighting.hlsli"
 #include "aerial.hlsli"
@@ -116,11 +117,10 @@ float4 god_rays_ps(float4 position : SV_Position) : SV_Target {
     float mu = dot(direction, sun.xyz);
     float daylight = smoothstep(0.015, 0.14, sun.y);
     float toward = lerp(0.35, 1.0, smoothstep(-0.2, 0.9, mu));
-    // Air that gets more of the Sun than most brightens, and air in the shadow
-    // of a cloud or of the land darkens. The land always shades a little.
-    // No pixel loses more than the share of it that the air makes.
+    // Air that gets more of the Sun than most brightens. Air in shadow is not
+    // darkened: the beams only add light, so nothing dark hangs under a cloud.
     float gain = godRayIntensity * 10 * toward * (lit - 0.9 * mean * whole);
-    gain = gain > 0 ? min(gain * 0.15, 0.12) : max(gain, -min(whole, 0.6));
+    gain = min(max(gain, 0) * 0.15, 0.12);
     float share = 1 + gain * daylight;
 
     // The haze sends most of the light on, a little deflected.

@@ -52,7 +52,7 @@ Enabled (on), draw distance 5 to 1 000 m (1 000), LOD ends (96, 224, 640, 1 000 
 
 ## God rays — `GodRaySettings` (`scene.rs`), `god_rays.hlsl`
 
-Enabled (on), intensity 0 to 3 (1), samples 0 to 96 (32). Beams of sunlight in the haze, up to 14 km: each view ray is marched at a quarter of the scene's size against the shadow cascades and the cloud shadow map, then the air that gets more of the Sun than the clouds let through on average brightens and the air in shadow darkens. They work with the Sun out of view. No pass runs with them off or the Sun at the horizon. RG: `RG_OFF=god_rays`.
+Enabled (on), intensity 0 to 3 (1), samples 0 to 96 (32). Beams of sunlight in the haze, up to 14 km: each view ray is marched at a quarter of the scene's size against the shadow cascades and the cloud shadow map, then the air that gets more of the Sun than the clouds let through on average brightens; the air in shadow is never darkened. They work with the Sun out of view. No pass runs with them off or the Sun at the horizon. RG: `RG_OFF=god_rays`.
 
 ## Rendering, camera, HDR
 

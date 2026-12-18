@@ -37,7 +37,7 @@ What each shader does, briefly:
 
 * `deferred_ps`: sky (atmosphere, clouds, Sun disk, sea or ground below the horizon) or surface (`shadeSurface`: GGX sun, sky fill, shadows × cloud shadows), bed seen through water (`throughWater`, Beer-Lambert per channel), aerial perspective, clouds in front.
 * `god_rays_march_ps`: at a quarter of the scene's size, the haze along each view ray and how much of it the Sun reaches (shadow cascades, cloud shadow map), in a 2 × 2 pattern of offsets.
-* `god_rays_ps`: a tent filter over that pattern, then `colour × share + light` blended over the lit scene: air lit more than the clouds' mean brightens, air in shadow darkens, never by more than the air makes of the pixel.
+* `god_rays_ps`: a tent filter over that pattern, then `colour × share + light` blended over the lit scene: air lit more than the clouds' mean brightens; air in shadow is left alone, so no dark beams hang under the clouds.
 * `clouds_ps`: each layer is marched with a few samples toward the Sun; `silverLining` then adds, from the ray's transmittance alone, the light that a thin fringe sends on near the Sun.
 * `water_ps`: refraction of the bed, Fresnel, screen-space reflection with the sky as fallback, clouds, Sun glitter, shore fade, foam, horizon blend.
 * `output_ps`: the only place with tone mapping.

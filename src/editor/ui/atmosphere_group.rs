@@ -377,10 +377,7 @@ fn god_rays(ui: &Ui, enabled: &mut bool, rays: &mut GodRaySettings) {
         "%.2f",
         &mut rays.intensity,
     );
-    tooltip(
-        ui,
-        "How much the air in the Sun glows and the air in shadow darkens.",
-    );
+    tooltip(ui, "How much the air in the Sun glows.");
     label(ui, column, "Samples");
     count(
         ui,
