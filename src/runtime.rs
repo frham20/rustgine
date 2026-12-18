@@ -32,7 +32,10 @@ pub unsafe fn run(
     let mut display_check = DisplayCheck::new();
     let mut fps = FpsCounter::new(previous);
     let mut playing = true;
-    let mut camera = Camera::start(renderer.terrain_map().height_at(glam::Vec2::ZERO));
+    let mut camera = {
+        let map = renderer.terrain_map();
+        Camera::start(map.side_m(), map.height_at(glam::Vec2::ZERO))
+    };
     let mut animation = Animation::new(f64::from(options.time));
     animation.set_day_minutes(9.75 * 60.0);
     let mut exposure = 0.0f32;

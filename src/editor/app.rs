@@ -68,7 +68,7 @@ pub unsafe fn run(
     renderer.set_atmosphere(&state.map.atmosphere);
     // The sky that the renderer and the animation were last given.
     let mut atmosphere_seen = state.map.atmosphere;
-    let mut camera = Camera::start(state.map.height_at(glam::Vec2::ZERO));
+    let mut camera = Camera::start(state.map.side_m(), state.map.height_at(glam::Vec2::ZERO));
     camera.speed_kmh = Camera::speed_for(state.map.side_m());
     let mut shell = Shell::new(camera, animation);
     let mut measure = super::measure::Measure::from_env();

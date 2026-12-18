@@ -25,11 +25,11 @@ pub struct Camera {
 }
 
 impl Camera {
-    /// Stands at the southern end of a map whose middle is at `ground`, looking
-    /// north across it.
-    pub fn start(ground: f32) -> Self {
+    /// Stands near the southern end of a map of `side` metres whose middle is at
+    /// `ground`, looking north across it, over the map and not past its edge.
+    pub fn start(side: f32, ground: f32) -> Self {
         Self {
-            eye: Vec3::new(0.0, ground + 40.0, 700.0),
+            eye: Vec3::new(0.0, ground + 40.0, 0.35 * side),
             yaw: 0.0,
             pitch: -0.06,
             speed_kmh: 50.0,
