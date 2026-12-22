@@ -1,6 +1,7 @@
 use crate::{
     camera::{frustum_planes, Camera},
     clouds::CloudSettings,
+    ecs::id::ModelId,
     terrain::TerrainConstants,
 };
 use glam::{Mat4, Vec3};
@@ -284,6 +285,15 @@ pub struct SceneLight {
     pub spot: Option<Spot>,
 }
 
+/// A model of the scene, at a place. Copies of the same model are drawn together.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct ModelInstance {
+    pub model: ModelId,
+    /// From the space of the model to the world.
+    pub world: Mat4,
+    pub cast_shadows: bool,
+}
+
 /// What a frame sees, in the form that tests a box quickly and never misses
 /// a box that is in view.
 pub struct Sight {
@@ -499,6 +509,17 @@ impl Frame {
             eye,
             rays,
         }
+    }
+
+    /// Whether the camera may see something of a ball, which it sees lowered by the
+    /// curve of the Earth.
+    pub fn sees_ball(&self, center: Vec3, radius: f32) -> bool {
+        let eye = Vec3::from_array([self.camera[0], self.camera[1], self.camera[2]]);
+        let away = (center - eye).with_y(0.0).length_squared();
+        let seen = center - Vec3::Y * (away * self.depth_projection[2]);
+        self.terrain_frustum
+            .iter()
+            .all(|&[a, b, c, d]| a * seen.x + b * seen.y + c * seen.z + d >= -radius)
     }
 
     /// Sets the water of this frame. `drawn` is whether any water is on the map,

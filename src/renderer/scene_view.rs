@@ -12,7 +12,7 @@ use crate::{
     camera::Camera,
     capture::Readback,
     gpu::{readback_u32, resource, texture, transition},
-    scene::{Animation, SceneLight},
+    scene::{Animation, ModelInstance, SceneLight},
     AppResult,
 };
 use dear_imgui_rs::{render::PendingFrame, TextureId};
@@ -36,6 +36,8 @@ pub struct SceneView<'a> {
     pub mode: RenderMode,
     /// Every light of the scene's entities; the frame takes those that matter.
     pub lights: &'a [SceneLight],
+    /// Every copy of a model that the scene's entities show.
+    pub models: &'a [ModelInstance],
     /// Lines that the editor draws into the picture, hidden by what is in front.
     pub guides: &'a [Guide],
 }
@@ -55,7 +57,8 @@ pub fn view_texture() -> TextureId {
 impl Renderer {
     /// Draws the interface, with the scene in its view panel if it shows one, and
     /// the tree preview drawn into its picture if the interface shows that.
-    /// Returns whether the terrain mesh of that view is still changing.
+    /// Returns whether the terrain mesh of that view is still changing, or a model is
+    /// still being loaded.
     pub unsafe fn draw_editor(
         &mut self,
         interface: PendingFrame<'_>,
@@ -99,6 +102,7 @@ impl Renderer {
                 view.mode,
                 [0; 4],
                 view.lights,
+                view.models,
                 timer.as_ref(),
             )?;
             let color = &self.view.as_ref().unwrap().color;
@@ -205,6 +209,11 @@ impl Renderer {
             if let Some(triangles) = triangles {
                 let count = readback_u32(&triangles)?;
                 println!("Terrain: {count} active triangles.");
+                let drawn = self.scene.models.drawn();
+                println!(
+                    "Models: {} copies, {} draws, {} triangles.",
+                    drawn.copies, drawn.draws, drawn.triangles
+                );
             }
         }
         self.check_debug()?;

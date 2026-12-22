@@ -38,6 +38,12 @@ pub const WATER_CLOUDS_ROOT: u32 = 16;
 pub const TREE_PICTURES_ROOT: u32 = 17;
 /// The indices of the trees that the culling kept for the draw, `t14`.
 pub const TREE_LIST_ROOT: u32 = 18;
+/// The pictures of the material of a model: its colour (`t22`), its normals (`t23`) and
+/// its surface (`t24`).
+pub const MODEL_PICTURES_ROOT: u32 = 19;
+/// The rest of the material of a model, `b4`: `MODEL_CONSTANTS` numbers.
+pub const MODEL_MATERIAL_ROOT: u32 = 20;
+pub const MODEL_CONSTANTS: u32 = 7;
 /// The root constant of the passes that have no cascade to name: the size of a
 /// bloom level, or the number of levels that the output adds.
 pub const PASS_CONSTANT_ROOT: u32 = 1;
@@ -132,6 +138,7 @@ unsafe fn signature(device: &ID3D12Device) -> Result<ID3D12RootSignature> {
         (18, 1),
         (19, 1),
         (20, 2),
+        (22, 3),
     ]
     .map(|(register, count)| D3D12_DESCRIPTOR_RANGE {
         RangeType: D3D12_DESCRIPTOR_RANGE_TYPE_SRV,
@@ -208,6 +215,20 @@ unsafe fn signature(device: &ID3D12Device) -> Result<ID3D12RootSignature> {
     debug_assert_eq!(params.len() as u32, TREE_PICTURES_ROOT + 1);
     params.push(root_descriptor(D3D12_ROOT_PARAMETER_TYPE_SRV, 14));
     debug_assert_eq!(params.len() as u32, TREE_LIST_ROOT + 1);
+    params.push(table(10));
+    debug_assert_eq!(params.len() as u32, MODEL_PICTURES_ROOT + 1);
+    params.push(D3D12_ROOT_PARAMETER {
+        ParameterType: D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS,
+        ShaderVisibility: D3D12_SHADER_VISIBILITY_PIXEL,
+        Anonymous: D3D12_ROOT_PARAMETER_0 {
+            Constants: D3D12_ROOT_CONSTANTS {
+                ShaderRegister: 4,
+                RegisterSpace: 0,
+                Num32BitValues: MODEL_CONSTANTS,
+            },
+        },
+    });
+    debug_assert_eq!(params.len() as u32, MODEL_MATERIAL_ROOT + 1);
     let shadow_sampler = D3D12_STATIC_SAMPLER_DESC {
         Filter: D3D12_FILTER_COMPARISON_MIN_MAG_LINEAR_MIP_POINT,
         AddressU: D3D12_TEXTURE_ADDRESS_MODE_BORDER,
@@ -356,6 +377,39 @@ pub struct ScenePipelines {
     pub grass: Option<GrassPipeline>,
     pub terrain: TerrainGraphics,
     pub scenery: SceneryPipelines,
+    pub models: ModelPipelines,
+}
+
+/// How the triangles of a material of a model are drawn.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ModelFaces {
+    /// Seen from outside only.
+    Front,
+    TwoSided,
+    /// Two-sided, and cut out by the alpha of the picture of the colour.
+    Cutout,
+}
+
+impl ModelFaces {
+    const ALL: [Self; 3] = [Self::Front, Self::TwoSided, Self::Cutout];
+}
+
+struct ModelPipeline {
+    surface: SurfacePipelines,
+    shadow: ID3D12PipelineState,
+}
+
+/// The pipelines of the models, in the order of `ModelFaces::ALL`.
+pub struct ModelPipelines(Vec<ModelPipeline>);
+
+impl ModelPipelines {
+    pub fn surface(&self, faces: ModelFaces, pass: SurfacePass) -> &ID3D12PipelineState {
+        self.0[faces as usize].surface.get(pass)
+    }
+
+    pub fn shadow(&self, faces: ModelFaces) -> &ID3D12PipelineState {
+        &self.0[faces as usize].shadow
+    }
 }
 
 pub struct SceneryPipelines {
@@ -475,8 +529,8 @@ impl Pipelines {
                 ..Default::default()
             }
         });
-        // The trees of the forest also carry the coordinates of a picture, how much
-        // light reaches them and a colour.
+        // The trees of the forest also carry the coordinates of a picture, as the models
+        // do, how much light reaches them and a colour.
         let tree_layout = [
             (s!("POSITION"), 0, DXGI_FORMAT_R32G32B32_FLOAT),
             (s!("NORMAL"), 12, DXGI_FORMAT_R32G32B32_FLOAT),
@@ -733,7 +787,47 @@ impl Pipelines {
                 )?,
             }
         };
+        let models = {
+            let model_layout = &tree_layout[..3];
+            let states = |shadow: bool, faces: ModelFaces| {
+                let format = if shadow {
+                    DXGI_FORMAT_UNKNOWN
+                } else {
+                    SCENE_FORMAT
+                };
+                let mut desc = states(true, shadow, format, RasterFaces::Front);
+                if faces != ModelFaces::Front {
+                    // The pixel shader still tells the outside from the inside.
+                    desc.RasterizerState.CullMode = D3D12_CULL_MODE_NONE;
+                }
+                desc
+            };
+            let pipeline = |faces| {
+                let (pixel, shadow_pixel) = if faces == ModelFaces::Cutout {
+                    (shader!("model_cutout_ps"), shader!("model_shadow_ps"))
+                } else {
+                    (shader!("model_ps"), Default::default())
+                };
+                Ok(ModelPipeline {
+                    surface: SurfacePipelines::new(
+                        states(false, faces),
+                        SurfaceTarget::GBuffer,
+                        pixel,
+                        |desc, pixel| with_layout(desc, shader!("model_vs"), pixel, model_layout),
+                    )?,
+                    shadow: with_layout(
+                        states(true, faces),
+                        shader!("model_vs"),
+                        shadow_pixel,
+                        model_layout,
+                    )?,
+                })
+            };
+            let all: Result<Vec<_>> = ModelFaces::ALL.into_iter().map(pipeline).collect();
+            ModelPipelines(all?)
+        };
         let scene_pipelines = ScenePipelines {
+            models,
             grass,
             terrain,
             scenery,

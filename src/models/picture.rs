@@ -2,6 +2,7 @@
 //! that it keeps.
 
 use super::model::{Picture, MAX_PICTURE_SIDE};
+use crate::trees::texture::keep_coverage;
 use std::io::Cursor;
 use zune_jpeg::{
     zune_core::{colorspace::ColorSpace, options::DecoderOptions},
@@ -93,9 +94,22 @@ pub fn encode(picture: &Picture) -> Result<Vec<u8>, png::EncodingError> {
     Ok(bytes)
 }
 
-/// Halves the picture until neither side is over `MAX_PICTURE_SIDE`. `srgb` is
-/// whether its colours are averaged as light.
-pub fn shrink(mut picture: Picture, srgb: bool) -> Picture {
+/// How the texels of a picture are averaged into a smaller one.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Content {
+    /// Colours in sRGB, averaged as light.
+    Color,
+    /// Colours whose texels are cut out where their alpha is under this: what is cut
+    /// out does not tint the rest, and the smaller pictures lose no more than the
+    /// large one.
+    Cutout(f32),
+    /// Numbers: normals, roughness, metal.
+    Data,
+}
+
+/// The picture of half the size.
+fn halve(picture: &Picture, content: Content) -> Picture {
+    let srgb = content != Content::Data;
     let light: [f32; 256] = std::array::from_fn(|i| {
         let value = i as f32 / 255.0;
         if srgb {
@@ -108,33 +122,75 @@ pub fn shrink(mut picture: Picture, srgb: bool) -> Picture {
         let value = if srgb { value.powf(1.0 / 2.2) } else { value };
         (value * 255.0 + 0.5) as u8
     };
-    while picture.size[0].max(picture.size[1]) > MAX_PICTURE_SIDE {
-        let [width, height] = picture.size.map(|side| side as usize);
-        let size = picture.size.map(|side| (side / 2).max(1));
-        let mut rgba = Vec::with_capacity(size[0] as usize * size[1] as usize * 4);
-        for y in 0..size[1] as usize {
-            for x in 0..size[0] as usize {
-                let texels = [(0, 0), (1, 0), (0, 1), (1, 1)].map(|(dx, dy)| {
-                    let (x, y) = ((2 * x + dx).min(width - 1), (2 * y + dy).min(height - 1));
-                    (y * width + x) * 4
-                });
-                for channel in 0..3 {
-                    let sum: f32 = texels
-                        .iter()
-                        .map(|at| light[usize::from(picture.rgba[at + channel])])
-                        .sum();
-                    rgba.push(back(sum * 0.25));
+    let [width, height] = picture.size.map(|side| side as usize);
+    let size = picture.size.map(|side| (side / 2).max(1));
+    let mut rgba = Vec::with_capacity(size[0] as usize * size[1] as usize * 4);
+    for y in 0..size[1] as usize {
+        for x in 0..size[0] as usize {
+            let texels = [(0, 0), (1, 0), (0, 1), (1, 1)].map(|(dx, dy)| {
+                let (x, y) = ((2 * x + dx).min(width - 1), (2 * y + dy).min(height - 1));
+                (y * width + x) * 4
+            });
+            let alphas = texels.map(|at| picture.rgba[at + 3]);
+            let alpha: u32 = alphas.iter().map(|&alpha| u32::from(alpha)).sum();
+            let shares = match content {
+                Content::Cutout(_) if alpha > 0 => {
+                    alphas.map(|share| f32::from(share) / alpha as f32)
                 }
-                let alpha: u32 = texels
+                _ => [0.25; 4],
+            };
+            for channel in 0..3 {
+                let sum: f32 = texels
                     .iter()
-                    .map(|at| u32::from(picture.rgba[at + 3]))
+                    .zip(shares)
+                    .map(|(at, share)| share * light[usize::from(picture.rgba[at + channel])])
                     .sum();
-                rgba.push(((alpha + 2) / 4) as u8);
+                rgba.push(back(sum));
             }
+            rgba.push(((alpha + 2) / 4) as u8);
         }
-        picture = Picture { size, rgba };
+    }
+    Picture { size, rgba }
+}
+
+/// Halves the picture until neither side is over `MAX_PICTURE_SIDE`.
+pub fn shrink(mut picture: Picture, content: Content) -> Picture {
+    while picture.size[0].max(picture.size[1]) > MAX_PICTURE_SIDE {
+        picture = halve(&picture, content);
     }
     picture
+}
+
+/// How many levels a picture has, down to one texel.
+pub fn level_count(picture: &Picture) -> u32 {
+    picture.size[0].max(picture.size[1]).max(1).ilog2() + 1
+}
+
+/// The picture and the smaller ones that follow it, each half as wide and as high,
+/// down to one texel, all in one buffer.
+pub fn with_levels(picture: &Picture, content: Content) -> Vec<u8> {
+    let mut data = picture.rgba.clone();
+    let mut smaller = Vec::new();
+    for _ in 1..level_count(picture) {
+        let next = halve(smaller.last().unwrap_or(picture), content);
+        smaller.push(next);
+    }
+    let share = |cut: f32| {
+        let passing = picture.rgba.as_chunks::<4>().0.iter();
+        passing.filter(|t| f32::from(t[3]) >= cut).count() as f32 / (data.len() / 4) as f32
+    };
+    // After all of them were made, so that the scales do not add up.
+    if let Content::Cutout(cutoff) = content {
+        let cut = cutoff * 255.0;
+        let share = share(cut);
+        for level in &mut smaller {
+            keep_coverage(&mut level.rgba, share, cut);
+        }
+    }
+    for level in smaller {
+        data.extend(level.rgba);
+    }
+    data
 }
 
 /// A picture whose channels each come from a channel of another one, or are a

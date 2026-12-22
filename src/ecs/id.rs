@@ -67,7 +67,7 @@ mod tests {
 
 /// Tells a model of the library apart from every other. The scenes keep it, so the
 /// file of a model can be renamed or imported again.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Debug)]
 pub struct ModelId(NonZeroU64);
 
 impl ModelId {

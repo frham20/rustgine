@@ -1,0 +1,501 @@
+//! The models of the entities: loads them from their files, and draws the copies
+//! that the scene has of each, one batch for each level of detail and material.
+
+mod batches;
+mod loading;
+
+use self::{
+    batches::{Batch, Batches, Placement, Shape},
+    loading::{Answer, GpuModel, Loader, Upload},
+};
+use super::layout::{BUFFER_COUNT, MODEL_MATERIALS, MODEL_PICTURES_SRV, PICTURES_PER_MATERIAL};
+use crate::{
+    ecs::id::ModelId,
+    gpu::{buffer, transition, upload, Descriptors, SRV},
+    models::model::{Material, Vertex},
+    pipeline::{
+        ModelFaces, ModelPipelines, SurfacePass, INSTANCE_BASE_ROOT, MODEL_CONSTANTS,
+        MODEL_MATERIAL_ROOT, MODEL_PICTURES_ROOT, PASS_CONSTANT_ROOT, TREE_LIST_ROOT,
+    },
+    scene::{Frame, ModelInstance, SHADOW_CASCADES},
+    terrain::Projection,
+};
+use std::{collections::HashMap, mem::size_of, path::PathBuf};
+use windows::{
+    core::{Interface, Result},
+    Win32::Graphics::{Direct3D12::*, Dxgi::Common::*},
+};
+
+// The bits of the material in `model.hlsl`.
+const HAS_COLOR: u32 = 1;
+const HAS_NORMAL: u32 = 2;
+const HAS_SURFACE: u32 = 4;
+
+/// The root parameter of the placements, `t2`.
+const PLACEMENTS_ROOT: u32 = 4;
+/// The least that the buffer of the placements holds.
+const MIN_FRAME_BYTES: u64 = 64 << 10;
+
+/// `ModelMaterial` of `model.hlsl`.
+#[repr(C)]
+struct MaterialConstants {
+    color: [f32; 3],
+    metal: f32,
+    roughness: f32,
+    cutoff: f32,
+    bits: u32,
+}
+const _: () = assert!(size_of::<MaterialConstants>() == 4 * MODEL_CONSTANTS as usize);
+
+/// What a material is to the draws.
+struct Look {
+    /// The pictures of the material, by the place of their table in the heap.
+    slot: usize,
+    faces: ModelFaces,
+    constants: MaterialConstants,
+}
+
+/// A model that can be drawn.
+struct Ready {
+    gpu: GpuModel,
+    looks: Vec<Look>,
+}
+
+#[derive(Default)]
+struct Entry {
+    /// The last request for this model: the answers to the others are left out.
+    ticket: u64,
+    waiting: bool,
+    ready: Option<Ready>,
+    /// Why its file could not be loaded, the last time.
+    failure: Option<String>,
+}
+
+/// What a frame has stopped using, until the GPU has done with the frames before.
+#[derive(Default)]
+struct Retired {
+    models: Vec<Ready>,
+    commands: Vec<(ID3D12GraphicsCommandList, ID3D12CommandAllocator)>,
+    resources: Vec<ID3D12Resource>,
+}
+
+/// What was drawn of the models in the last frame, without the shadows.
+#[derive(Clone, Copy, Default)]
+pub struct ModelsDrawn {
+    pub copies: usize,
+    pub draws: usize,
+    pub triangles: u64,
+}
+
+pub struct Models {
+    pipes: ModelPipelines,
+    loader: Loader,
+    entries: HashMap<ModelId, Entry>,
+    next_ticket: u64,
+    /// The tables of the heap that no material has.
+    free: Vec<usize>,
+    /// Models that were let go since the last frame.
+    dropped: Vec<Ready>,
+    /// By frame slot.
+    retired: [Retired; BUFFER_COUNT],
+    /// What the frames were given, to tell when the shadows change.
+    instances: Vec<ModelInstance>,
+    changed: bool,
+    batches: Batches,
+    /// The placements and the list of the frame: the copy that each frame slot writes,
+    /// and the one that the shaders read.
+    written: [Option<ID3D12Resource>; BUFFER_COUNT],
+    read: Option<ID3D12Resource>,
+}
+
+fn capacity(buffer: &Option<ID3D12Resource>) -> u64 {
+    buffer
+        .as_ref()
+        .map_or(0, |buffer| unsafe { buffer.GetDesc() }.Width)
+}
+
+impl Models {
+    pub(super) unsafe fn new(
+        device: &ID3D12Device,
+        heap: &Descriptors,
+        pipes: ModelPipelines,
+    ) -> Self {
+        // Slot 0 holds nothing, for the materials without pictures.
+        for picture in 0..PICTURES_PER_MATERIAL {
+            write_nothing(device, heap.cpu(MODEL_PICTURES_SRV + picture));
+        }
+        Self {
+            pipes,
+            loader: Loader::new(device),
+            entries: HashMap::new(),
+            next_ticket: 0,
+            free: (1..MODEL_MATERIALS).rev().collect(),
+            dropped: Vec::new(),
+            retired: Default::default(),
+            instances: Vec::new(),
+            changed: false,
+            batches: Batches::default(),
+            written: Default::default(),
+            read: None,
+        }
+    }
+
+    /// Whether this model was asked for, whatever became of it.
+    pub fn knows(&self, id: ModelId) -> bool {
+        self.entries.contains_key(&id)
+    }
+
+    /// Loads a model, or loads it again if its file changed: the old one is drawn until
+    /// the new one is there.
+    pub fn load(&mut self, id: ModelId, path: PathBuf) {
+        self.next_ticket += 1;
+        let entry = self.entries.entry(id).or_default();
+        entry.ticket = self.next_ticket;
+        entry.waiting = true;
+        self.loader.ask(id, entry.ticket, path);
+    }
+
+    /// Lets go of the models that `wanted` refuses.
+    pub fn keep(&mut self, wanted: impl Fn(ModelId) -> bool) {
+        let gone: Vec<ModelId> = self
+            .entries
+            .keys()
+            .copied()
+            .filter(|&id| !wanted(id))
+            .collect();
+        for id in gone {
+            let ready = self.entries.remove(&id).and_then(|entry| entry.ready);
+            self.changed |= ready.is_some();
+            self.dropped.extend(ready);
+        }
+    }
+
+    /// Why a model could not be loaded.
+    pub fn failure(&self, id: ModelId) -> Option<&str> {
+        self.entries.get(&id)?.failure.as_deref()
+    }
+
+    /// Whether a model is still being loaded.
+    pub fn loading(&self) -> bool {
+        self.entries.values().any(|entry| entry.waiting)
+    }
+
+    pub fn drawn(&self) -> ModelsDrawn {
+        let mut drawn = ModelsDrawn::default();
+        for batch in self.batches.camera() {
+            let Some(ready) = self.ready(batch.model) else {
+                continue;
+            };
+            let level = &ready.gpu.levels[batch.level];
+            drawn.copies += batch.run.len();
+            drawn.draws += level.parts.len();
+            drawn.triangles += batch.run.len() as u64 * u64::from(level.index_count / 3);
+        }
+        drawn
+    }
+
+    fn ready(&self, id: ModelId) -> Option<&Ready> {
+        self.entries.get(&id)?.ready.as_ref()
+    }
+
+    /// Takes in the models that were loaded, and what the scene has now. Returns whether
+    /// that may change the shadows. The GPU has done with frame slot `i`.
+    pub(super) unsafe fn begin(
+        &mut self,
+        device: &ID3D12Device,
+        queue: &ID3D12CommandQueue,
+        heap: &Descriptors,
+        i: usize,
+        instances: &[ModelInstance],
+    ) -> Result<bool> {
+        for model in std::mem::take(&mut self.retired[i]).models {
+            let slots = model.looks.iter().map(|look| look.slot);
+            self.free.extend(slots.filter(|&slot| slot != 0));
+        }
+        self.retired[i].models.append(&mut self.dropped);
+        let answers: Vec<Answer> = self.loader.answers().collect();
+        for Answer { id, ticket, upload } in answers {
+            if self
+                .entries
+                .get(&id)
+                .is_none_or(|entry| entry.ticket != ticket)
+            {
+                continue;
+            }
+            // The model that the file had is gone from it: it goes from the screen too.
+            let (ready, failure) = match upload {
+                Ok(upload) => (Some(self.take_in(device, queue, heap, i, upload)?), None),
+                Err(error) => {
+                    eprintln!("A model could not be loaded: {error}");
+                    (None, Some(error))
+                }
+            };
+            let entry = self.entries.entry(id).or_default();
+            entry.waiting = false;
+            entry.failure = failure;
+            let old = std::mem::replace(&mut entry.ready, ready);
+            self.retired[i].models.extend(old);
+            self.changed = true;
+        }
+        if self.instances != instances {
+            self.instances.clear();
+            self.instances.extend_from_slice(instances);
+            self.changed = true;
+        }
+        Ok(std::mem::take(&mut self.changed))
+    }
+
+    /// Submits the commands that fill a model, and gives its materials their tables.
+    unsafe fn take_in(
+        &mut self,
+        device: &ID3D12Device,
+        queue: &ID3D12CommandQueue,
+        heap: &Descriptors,
+        i: usize,
+        upload: Upload,
+    ) -> Result<Ready> {
+        let Upload {
+            model,
+            list,
+            allocator,
+            staging,
+        } = upload;
+        queue.ExecuteCommandLists(&[Some(list.cast()?)]);
+        self.retired[i].commands.push((list, allocator));
+        self.retired[i].resources.extend(staging);
+        let mut looks = Vec::with_capacity(model.materials.len());
+        for material in &model.materials {
+            let pictures = [
+                material.color_map,
+                material.normal_map,
+                material.surface_map,
+            ];
+            let slot = if pictures.iter().all(Option::is_none) {
+                0
+            } else if let Some(slot) = self.free.pop() {
+                for (place, picture) in pictures.into_iter().enumerate() {
+                    let view = heap.cpu(MODEL_PICTURES_SRV + PICTURES_PER_MATERIAL * slot + place);
+                    match picture {
+                        Some(picture) => device.CopyDescriptorsSimple(
+                            1,
+                            view,
+                            model.views.cpu(picture as usize),
+                            D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV,
+                        ),
+                        None => write_nothing(device, view),
+                    }
+                }
+                slot
+            } else {
+                eprintln!(
+                    "More than {} materials with pictures: {} is drawn without its own.",
+                    MODEL_MATERIALS - 1,
+                    material.name
+                );
+                0
+            };
+            looks.push(Look::new(material, slot));
+        }
+        Ok(Ready { gpu: model, looks })
+    }
+
+    /// Chooses what the frame draws of each model, and records the upload of the
+    /// places. `shadow_cascades` are the cascades that are drawn if the shadows are.
+    pub(super) unsafe fn prepare(
+        &mut self,
+        device: &ID3D12Device,
+        list: &ID3D12GraphicsCommandList,
+        i: usize,
+        frame: &Frame,
+        shadow_size: u32,
+        shadow_cascades: [bool; SHADOW_CASCADES],
+    ) -> Result<()> {
+        let shape = |id| {
+            let model = &self.ready(id)?.gpu;
+            Some(Shape {
+                center: model.center,
+                radius: model.radius,
+                distances: model.distances,
+                levels: model.levels.len(),
+            })
+        };
+        self.batches = Batches::new(&self.instances, shape, frame, shadow_size, shadow_cascades);
+        if self.batches.list.is_empty() {
+            return Ok(());
+        }
+        let list_at = size_of_val(self.batches.placements.as_slice());
+        let bytes = (list_at + size_of_val(self.batches.list.as_slice())) as u64;
+        let room = bytes.next_power_of_two().max(MIN_FRAME_BYTES);
+        if capacity(&self.written[i]) < bytes {
+            // The GPU has done with the last frame that read it.
+            self.written[i] = Some(buffer(
+                device,
+                room,
+                D3D12_HEAP_TYPE_UPLOAD,
+                D3D12_RESOURCE_STATE_GENERIC_READ,
+            )?);
+        }
+        if capacity(&self.read) < bytes {
+            let grown = buffer(
+                device,
+                room,
+                D3D12_HEAP_TYPE_DEFAULT,
+                D3D12_RESOURCE_STATE_COMMON,
+            )?;
+            self.retired[i].resources.extend(self.read.replace(grown));
+        }
+        if let (Some(written), Some(read)) = (&self.written[i], &self.read) {
+            // One buffer holds both, the list after the placements.
+            let words: Vec<u32> = self
+                .batches
+                .placements
+                .as_flattened()
+                .as_flattened()
+                .iter()
+                .map(|value| value.to_bits())
+                .chain(self.batches.list.iter().copied())
+                .collect();
+            upload(written, &words)?;
+            // A buffer comes back to the common state at the end of a frame.
+            list.CopyBufferRegion(read, 0, written, 0, bytes);
+            transition(list, read, D3D12_RESOURCE_STATE_COPY_DEST, SRV);
+        }
+        Ok(())
+    }
+
+    unsafe fn draw_batches<'a>(
+        &self,
+        list: &ID3D12GraphicsCommandList,
+        heap: &Descriptors,
+        batches: &[Batch],
+        projection: Projection,
+        pipeline: impl Fn(ModelFaces) -> &'a ID3D12PipelineState,
+    ) {
+        let (Some(places), false) = (&self.read, batches.is_empty()) else {
+            return;
+        };
+        let address = places.GetGPUVirtualAddress();
+        let list_at = (self.batches.placements.len() * size_of::<Placement>()) as u64;
+        list.SetGraphicsRootShaderResourceView(PLACEMENTS_ROOT, address);
+        list.SetGraphicsRootShaderResourceView(TREE_LIST_ROOT, address + list_at);
+        list.SetGraphicsRoot32BitConstant(PASS_CONSTANT_ROOT, projection as u32, 0);
+        let shadow = matches!(projection, Projection::Shadow);
+        let mut faces_set = None;
+        for batch in batches {
+            let Some(ready) = self.ready(batch.model) else {
+                continue;
+            };
+            let level = &ready.gpu.levels[batch.level];
+            list.IASetVertexBuffers(
+                0,
+                Some(&[D3D12_VERTEX_BUFFER_VIEW {
+                    BufferLocation: level.vertices.GetGPUVirtualAddress(),
+                    SizeInBytes: level.vertex_bytes,
+                    StrideInBytes: size_of::<Vertex>() as u32,
+                }]),
+            );
+            list.IASetIndexBuffer(Some(&D3D12_INDEX_BUFFER_VIEW {
+                BufferLocation: level.indices.GetGPUVirtualAddress(),
+                SizeInBytes: level.index_count * 4,
+                Format: DXGI_FORMAT_R32_UINT,
+            }));
+            list.SetGraphicsRoot32BitConstant(INSTANCE_BASE_ROOT, batch.run.start, 0);
+            for part in &level.parts {
+                let look = &ready.looks[part.material as usize];
+                if faces_set != Some(look.faces) {
+                    list.SetPipelineState(pipeline(look.faces));
+                    faces_set = Some(look.faces);
+                }
+                // The shadow of what is not cut out has no pixel shader.
+                if !shadow || look.faces == ModelFaces::Cutout {
+                    list.SetGraphicsRootDescriptorTable(
+                        MODEL_PICTURES_ROOT,
+                        heap.gpu(MODEL_PICTURES_SRV + PICTURES_PER_MATERIAL * look.slot),
+                    );
+                    list.SetGraphicsRoot32BitConstants(
+                        MODEL_MATERIAL_ROOT,
+                        MODEL_CONSTANTS,
+                        std::ptr::from_ref(&look.constants).cast(),
+                        0,
+                    );
+                }
+                list.DrawIndexedInstanced(part.count, batch.run.len() as u32, part.first, 0, 0);
+            }
+        }
+    }
+
+    pub(super) unsafe fn surfaces(
+        &self,
+        list: &ID3D12GraphicsCommandList,
+        heap: &Descriptors,
+        pass: SurfacePass,
+    ) {
+        let batches = self.batches.camera();
+        self.draw_batches(list, heap, batches, Projection::Camera, |faces| {
+            self.pipes.surface(faces, pass)
+        });
+    }
+
+    pub(super) unsafe fn shadows(
+        &self,
+        list: &ID3D12GraphicsCommandList,
+        heap: &Descriptors,
+        cascade: usize,
+    ) {
+        let batches = self.batches.shadow(cascade);
+        self.draw_batches(list, heap, batches, Projection::Shadow, |faces| {
+            self.pipes.shadow(faces)
+        });
+    }
+}
+
+impl Look {
+    fn new(material: &Material, slot: usize) -> Self {
+        let has = |picture: Option<u32>, bit| {
+            if slot != 0 && picture.is_some() {
+                bit
+            } else {
+                0
+            }
+        };
+        let bits = has(material.color_map, HAS_COLOR)
+            | has(material.normal_map, HAS_NORMAL)
+            | has(material.surface_map, HAS_SURFACE);
+        Self {
+            slot,
+            faces: if material.cutoff > 0.0 && bits & HAS_COLOR != 0 {
+                ModelFaces::Cutout
+            } else if material.double_sided {
+                ModelFaces::TwoSided
+            } else {
+                ModelFaces::Front
+            },
+            constants: MaterialConstants {
+                color: material.color,
+                metal: material.metal,
+                roughness: material.roughness,
+                cutoff: material.cutoff,
+                bits,
+            },
+        }
+    }
+}
+
+/// A view of no picture, which reads as zero.
+unsafe fn write_nothing(device: &ID3D12Device, view: D3D12_CPU_DESCRIPTOR_HANDLE) {
+    device.CreateShaderResourceView(
+        None,
+        Some(&D3D12_SHADER_RESOURCE_VIEW_DESC {
+            Format: DXGI_FORMAT_R8G8B8A8_UNORM,
+            ViewDimension: D3D12_SRV_DIMENSION_TEXTURE2D,
+            Shader4ComponentMapping: D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING,
+            Anonymous: D3D12_SHADER_RESOURCE_VIEW_DESC_0 {
+                Texture2D: D3D12_TEX2D_SRV {
+                    MipLevels: 1,
+                    ..Default::default()
+                },
+            },
+        }),
+        view,
+    );
+}

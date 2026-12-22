@@ -14,13 +14,14 @@
 
 | # | Pass | Code | Shaders | Skipped when | Timer (`GpuMark` interval) |
 |---|---|---|---|---|---|
+| 0 | Models: those that were loaded come in, the CPU chooses their copies and levels, their places are copied (a copy, no draw) | `Models::begin`, `Models::prepare` ([MODELS](MODELS.md)) | | no model in the scene | `lod` |
 | 1 | Terrain level of detail (compute) | `Terrain::prepare` | `terrain_lod.hlsl`, `terrain_seams.hlsl` | the mesh is settled for this view | `lod` |
 | 2 | Forest culling (compute): `count_forest`, `scan_forest`, `scatter_forest` for each tree of the biome, a level for each tree of the forest | `Landscape::prepare_forest_draws` | `forest_cull.hlsl` | views unchanged | `forest_draws` |
 | 3 | Trees settle on the refined ground | `Landscape::anchor_trees` | `forest_anchor.hlsl` | terrain unchanged | `anchor` |
 | 4 | Grass generation (compute) | `Grass::prepare` | `grass_generate.hlsl` | grass off | `grass_gen` |
-| 5 | Shadow cascades (4) | `shadow_pass` | `terrain_vs`, `land_vs`, `forest_vs` | Sun below horizon, wireframe only, or nothing changed | `shadows` |
+| 5 | Shadow cascades (4) | `shadow_pass` | `terrain_vs`, `land_vs`, `forest_vs`, `model_vs` | Sun below horizon, wireframe only, or nothing changed | `shadows` |
 | 6 | Cloud shadow map, 256² `R8` | `cloud_shadow_pass` | `cloud_shadow_ps` | Sun below horizon, shadow samples 0 | `shadows` |
-| 7 | G-buffer: terrain, ranges, trees | `scene_pass` → `RenderScene::draw_surfaces` | `terrain_ps`, `land_ps`, `forest_ps` | | `surfaces` |
+| 7 | G-buffer: terrain, ranges, trees, models | `scene_pass` → `RenderScene::draw_surfaces` | `terrain_ps`, `land_ps`, `forest_ps`, `model_ps`, `model_cutout_ps` | | `surfaces` |
 | 8 | G-buffer: grass | `Grass::draw` | `grass.hlsl` | grass off | `grass` |
 | 9 | Water surface target | `water_surface_pass` | `lake_vs`, `lake_ps` | no water in view (`see_water`) | `clouds` |
 | 10 | Clouds at reduced resolution | `cloud_pass` | `clouds_ps` | clouds off | `clouds` |
@@ -77,7 +78,7 @@ Main graphics root signature (`pipeline.rs`, `signature`):
 | 1 | `PASS_CONSTANT_ROOT` | one constant `b1` (projection, draw flags, bloom level size or count, cloud shadow size) |
 | 2 | | table `t0` (scene colour, cloud layer, bloom source) |
 | 3 | | table `t1` shadow array |
-| 4 | `GRASS_PATCHES_ROOT` | root SRV `t2` (grass patches or tree instances) |
+| 4 | `GRASS_PATCHES_ROOT` | root SRV `t2` (grass patches, tree instances or places of the models) |
 | 5, 6 | | root SRV `t7`, `t8` (active leaves, resolved vertices) |
 | 7 | | table `t9`–`t11` G-buffer and depth |
 | 8 | `TERRAIN_TEXTURES_ROOT` | table `t12` terrain tiles **or** cloud noise (rebound by the cloud passes) |
@@ -86,7 +87,9 @@ Main graphics root signature (`pipeline.rs`, `signature`):
 | 11 | `CASCADE_ROOT` | constant `b3` |
 | 12 to 16 | `CLOUD_SHADOW_ROOT`, `LANDFORMS_ROOT`, `DETAIL_SLOPES_ROOT`, `WATER_SURFACE_ROOT`, `WATER_CLOUDS_ROOT` | tables `t15`, `t16`, `t17`, `t18`, `t19` |
 | 17 | `TREE_PICTURES_ROOT` | table `t20`, `t21`: the picture of a spray of needles and the picture of the crossed cards of the forest |
-| 18 | `TREE_LIST_ROOT` | root SRV `t14`: the indices of the trees that the culling kept at the level and view being drawn |
+| 18 | `TREE_LIST_ROOT` | root SRV `t14`: the indices of the trees that the culling kept at the level and view being drawn, or of the places of the models |
+| 19 | `MODEL_PICTURES_ROOT` | table `t22` to `t24`: the colour, the normals and the surface of a model's material |
+| 20 | `MODEL_MATERIAL_ROOT` | seven constants `b4`: the rest of that material |
 
 Static samplers: `s0` shadow comparison, `s1` anisotropic wrap, `s2` linear wrap (clouds), `s3` anisotropic clamp (landforms, bloom).
 
@@ -116,6 +119,7 @@ HLSL trap: `condition ? f() : g()` evaluates both sides. Put costly work under `
 | Grass blades and groups | `grass.rs` `MAX_BLADES`, `grass/compute.rs` `GROUP_WIDTH` | `grass_common.hlsli`, `grass_generate.hlsl` |
 | Grass wind period | `scene.rs` `WIND_PERIOD` | `grass.hlsl` (0.65 rad/s) |
 | Levels of the forest 5 and their order | `trees/map_mesh.rs` `LEVELS`, `renderer/scenery/mod.rs` `LODS_PER_VIEW` and the eleven root constants of `prepare_forest_draws` (`FOREST_CONSTANTS`: the stand count and the tree count, the four distances at which the tree's levels end, five indices) | `forest_cull.hlsl` `LODS`, `ForestCull`; `scenery.hlsl` `CARDS_LOD`, `FACING_LOD` |
+| Material, places and vertices of the models | `renderer/models/mod.rs` `MaterialConstants` and the bits above it, `batches.rs` `Placement`, `models/model.rs` `Vertex` | `model.hlsl` |
 | Tree seed scale 13.198 | `terrain/trees.rs` `SEED_SCALE` | `scenery.hlsl` |
 | Scale of the beams of sunlight 4 | `renderer/layout.rs` `GOD_RAYS_DIVISOR` | `god_rays.hlsl` `RAYS_DIVISOR` |
 | Cloud shapes and constants | `clouds.rs` `Shape`, `CloudSettings::constants` | `clouds.hlsli` |

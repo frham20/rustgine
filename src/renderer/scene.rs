@@ -1,10 +1,12 @@
 use super::{
+    layout::{FOREST_PICTURES_SRV, LANDFORMS_SRV},
+    models::Models,
     sampled_texture,
     scenery::{Landscape, PictureSlot},
 };
 use crate::{
     biomes::biome::MAX_TREES,
-    gpu::texture,
+    gpu::{texture, Descriptors},
     grass::Grass,
     pipeline::{ScenePipelines, SurfacePass, TerrainGraphics},
     scene::SceneOptions,
@@ -66,6 +68,8 @@ pub(super) struct RenderScene {
     pub(super) terrain: Terrain,
     pub(super) grass: Option<Grass>,
     pub(super) scenery: Landscape,
+    /// The models of the entities.
+    pub(super) models: Models,
     /// The lakes and rivers of the terrain, if it has any.
     pub(super) water: Option<Water>,
     terrain_graphics: TerrainGraphics,
@@ -83,12 +87,16 @@ impl RenderScene {
         pipelines: ScenePipelines,
         frame_count: usize,
         options: SceneOptions,
-        landform_srv: D3D12_CPU_DESCRIPTOR_HANDLE,
-        pictures: [PictureSlot; MAX_TREES],
+        heap: &Descriptors,
         staging: &mut Vec<ID3D12Resource>,
     ) -> Result<Self> {
         let terrain = Terrain::new(device, list, staging)?;
         let around = Surroundings::new(terrain.map());
+        let landform_srv = heap.cpu(LANDFORMS_SRV);
+        let pictures: [PictureSlot; MAX_TREES] = std::array::from_fn(|tree| {
+            let first = FOREST_PICTURES_SRV + 2 * tree;
+            ([heap.cpu(first), heap.cpu(first + 1)], heap.gpu(first))
+        });
         // The map that the renderer starts with is dry.
         let scenery = Landscape::new(
             device,
@@ -120,6 +128,7 @@ impl RenderScene {
             .transpose()?;
         Ok(Self {
             scenery,
+            models: Models::new(device, heap, pipelines.models),
             water: None,
             terrain,
             grass,
@@ -178,22 +187,34 @@ impl RenderScene {
         Ok(())
     }
 
-    pub(super) unsafe fn draw_shadow(&self, list: &ID3D12GraphicsCommandList, cascade: usize) {
+    pub(super) unsafe fn draw_shadow(
+        &self,
+        list: &ID3D12GraphicsCommandList,
+        heap: &Descriptors,
+        cascade: usize,
+    ) {
         self.terrain.draw(
             list,
             &self.terrain_graphics.shadow,
             terrain::Projection::Shadow,
         );
         self.scenery.shadows(list, cascade);
+        self.models.shadows(list, heap, cascade);
     }
 
-    pub(super) unsafe fn draw_surfaces(&self, list: &ID3D12GraphicsCommandList, pass: SurfacePass) {
+    pub(super) unsafe fn draw_surfaces(
+        &self,
+        list: &ID3D12GraphicsCommandList,
+        heap: &Descriptors,
+        pass: SurfacePass,
+    ) {
         self.terrain.draw(
             list,
             self.terrain_graphics.surface.get(pass),
             terrain::Projection::Camera,
         );
         self.scenery.surfaces(list, pass);
+        self.models.surfaces(list, heap, pass);
     }
 
     pub(super) unsafe fn draw_water(&self, list: &ID3D12GraphicsCommandList) {

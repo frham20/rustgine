@@ -9,7 +9,7 @@ The code is `editor/measure.rs`. `RG_MEASURE=1` with a release build: the editor
 | `RG_SIDE_KM`, `RG_STEP_M` | Map size (5) and spacing (side / 512) |
 | `RG_SEED`, `RG_PRESET=hills` | Seed (1), preset (High mountains) |
 | `RG_VISTA` | `kind,seed,height,scale,roughness,blend,foot,depth,shore`; kind `mountains\|hills\|flat\|water` |
-| `RG_FLATMAP`, `RG_LOAD=file` | Flat map or a saved one instead of generating |
+| `RG_FLATMAP`, `RG_LOAD=file` | Flat map or a saved one, with its entities, instead of generating |
 | `RG_SCENARIOS` | `all` or `stroke`: still high, still low, fly, small stroke, large stroke, settle (`all`); `plant`; `play`; `none` (only show the map); anything else, e.g. `still`: the first three |
 | `RG_POSE=low` | Low camera when nothing is measured |
 | `RG_CAM` | `x,z,height,yaw,pitch` for still phases and captures |
@@ -19,6 +19,7 @@ The code is `editor/measure.rs`. `RG_MEASURE=1` with a release build: the editor
 | `RG_WATER` | `absorption,visibility,refraction,reflect` (all four) |
 | `RG_OFF` | `clouds,god_rays,grass,lights` |
 | `RG_LIGHTS` | `count,range_m,intensity`: point lights in a spiral over the map, 3 m over the ground (0, 250, 50) |
+| `RG_MODEL` | `name,count,spacing_m`: copies of a model of the library on a square grid around the middle of the map (1, 10) |
 | `RG_MEASURE_MAX` | Maximise the window |
 | `RG_FLY_SHOT=frame:path` | Picture of one frame of the fly-through |
 | `RG_FILE=path`, `RG_KEEP` | Time save and load; keep the file |

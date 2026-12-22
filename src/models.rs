@@ -5,6 +5,6 @@
 
 pub mod file;
 pub mod model;
-mod picture;
+pub mod picture;
 mod triangulate;
 pub mod usd;

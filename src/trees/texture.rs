@@ -100,28 +100,33 @@ impl Texture {
         // Each level is scaled after all of them were made, so that the scales
         // do not add up.
         for (start, texels) in ranges {
-            let level = &mut data[start..start + 4 * texels];
-            let wanted = share * texels as f32;
-            let (mut low, mut high) = (1.0f32, 16.0f32);
-            for _ in 0..12 {
-                let scale = (low + high) * 0.5;
-                let passing = level
-                    .as_chunks::<4>()
-                    .0
-                    .iter()
-                    .filter(|t| f32::from(t[3]) * scale >= 128.0)
-                    .count() as f32;
-                if passing < wanted {
-                    low = scale;
-                } else {
-                    high = scale;
-                }
-            }
-            for texel in level.as_chunks_mut::<4>().0 {
-                texel[3] = (f32::from(texel[3]) * high).min(255.0) as u8;
-            }
+            keep_coverage(&mut data[start..start + 4 * texels], share, 128.0);
         }
         data
+    }
+}
+
+/// Scales the alpha of the texels, up at most, until about `share` of them pass a
+/// cut at `cut` (of 255).
+pub fn keep_coverage(level: &mut [u8], share: f32, cut: f32) {
+    let wanted = share * (level.len() / 4) as f32;
+    let (mut low, mut high) = (1.0f32, 16.0f32);
+    for _ in 0..12 {
+        let scale = (low + high) * 0.5;
+        let passing = level
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .filter(|t| f32::from(t[3]) * scale >= cut)
+            .count() as f32;
+        if passing < wanted {
+            low = scale;
+        } else {
+            high = scale;
+        }
+    }
+    for texel in level.as_chunks_mut::<4>().0 {
+        texel[3] = (f32::from(texel[3]) * high).min(255.0) as u8;
     }
 }
 

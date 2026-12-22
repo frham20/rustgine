@@ -51,7 +51,25 @@ impl Descriptors {
         kind: D3D12_DESCRIPTOR_HEAP_TYPE,
         count: u32,
     ) -> Result<Self> {
-        let visible = kind == D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
+        Self::create(
+            device,
+            kind,
+            count,
+            kind == D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV,
+        )
+    }
+
+    /// Views of resources that wait to be copied into the heap that the shaders see.
+    pub unsafe fn waiting(device: &ID3D12Device, count: u32) -> Result<Self> {
+        Self::create(device, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, count, false)
+    }
+
+    unsafe fn create(
+        device: &ID3D12Device,
+        kind: D3D12_DESCRIPTOR_HEAP_TYPE,
+        count: u32,
+        visible: bool,
+    ) -> Result<Self> {
         Ok(Self {
             heap: device.CreateDescriptorHeap(&D3D12_DESCRIPTOR_HEAP_DESC {
                 Type: kind,

@@ -2,7 +2,7 @@
 
 A model is a mesh with materials, pictures and levels of detail, made in another program and brought in from a USD file. The library keeps the models as `.rgmodel` files; an entity shows one with its `Model` component ([ENTITIES](ENTITIES.md)). The data, the file and the import are in `src/models/` (no Direct3D).
 
-**The models are not drawn yet.** The library, the import and the component are in place; the view shows an entity's marker and nothing of its model. The distances of a model are kept and shown, but cannot be edited yet.
+The distances of a model are kept, shown and followed, but cannot be edited yet.
 
 ## The data (`models/model.rs`)
 
@@ -13,7 +13,7 @@ A model is a mesh with materials, pictures and levels of detail, made in another
 | `Material` | linear colour, metal, roughness, alpha cutoff (0 cuts nothing), two-sided, and up to three pictures: colour with alpha (sRGB), normal (green up), surface (roughness in the green, metal in the blue). The numbers multiply the pictures |
 | `Distances` | where levels 0, 1 and 2 give way to the next, and where the model is no longer drawn (or never) |
 
-There are no tangents: the basis of a normal map is to come from the derivatives of the position and the texture coordinates in the pixel shader.
+There are no tangents: the basis of a normal map comes from the derivatives of the position and the texture coordinates in the pixel shader (`bumped`, `model.hlsl`).
 
 A new model of radius r (half the diagonal of its box) gets 20 r, 50 r and 120 r for its levels and is not drawn past 400 r, where it is about five pixels high on a screen of 1080 lines. `Distances::ordered` keeps each distance at least as far as the one before.
 
@@ -41,6 +41,17 @@ Limits: 5 million triangles per level, 256 materials, pictures of 2048 pixels a 
 A mesh that belongs to no level is in all of them, and a group with fewer levels than another keeps its last. A file without levels gives one; none is made for it yet.
 
 Left out, with a remark that the Model window shows: shapes that are not meshes (spheres, curves, points), copies placed by a `PointInstancer`, skeletons (the mesh stays in its pose at rest), emission, partial transparency (cut out at half, or opaque if it is a constant), the transform of a texture, pictures in tiles (UDIM), other shaders (MaterialX), files that are missing. A subdivision surface is not subdivided. The wrap mode of textures is ignored: they repeat.
+
+## Drawing (`renderer/models/`, `shaders/model.hlsl`)
+
+The editor gives the renderer, each frame, the copies that the entities show: `SceneView::models`, a list of `ModelInstance` (model, matrix, whether it casts shadows) made by `view_panel::scene_models`. `ModelLibrary::serve` asks for the files of the models that the scene shows (`Models::load`), lets go of the others (`Models::keep`), and asks again after a new import; the old model is drawn until the new one is there. The biome patch and `--runtime` have no entities, so no models.
+
+* **Loading** (`loading.rs`). One thread reads the file, makes the smaller levels of the pictures (`models/picture.rs`: colours averaged as light, cut-out pictures keep their coverage), fills the buffers and records the copies in a command list of its own. The frame that takes the model in only submits that list and copies the descriptors. A file that cannot be read is said in the Properties of the entity.
+* **Choice** (`batches.rs`, CPU). For each copy: the distance from the camera to the middle of its box gives its level (`Distances::level_at`) or hides it, whatever its scale; its ball is tested against the camera, lowered by the curve of the Earth, and against each shadow cascade that is drawn. A cascade leaves out the casters smaller than one of its texels. The shadows use the level of the camera. Copies change level at once, without a fade.
+* **Batches.** The copies that a view sees are sorted by model and level. Each group is one `DrawIndexedInstanced` for each material of the level, whatever the number of copies. The matrices and the lists of the views go up once a frame in one buffer.
+* **Materials.** `materialSample` with the standard class: GGX for the Sun and the entities' lights, and the environment of `shadeSurface`. Three pipelines (`ModelFaces`): from outside, two-sided, cut out; only the last has a pixel shader for its shadow. A cut-out material is always two-sided. Pictures are 8 bits a channel, uncompressed: one of 2048 x 2048 takes 22 MB of video memory with its levels. There is room for 4 095 materials with pictures at once.
+
+`RG_MODEL=name,count,spacing_m` puts copies of a model of the library on a grid, to look at it or to measure ([PERFORMANCE](PERFORMANCE.md)).
 
 ## File `.rgmodel` (`models/file.rs`, version 1, little-endian)
 

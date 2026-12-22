@@ -20,7 +20,7 @@ use crate::{
         SurfacePass, CASCADE_ROOT, CLOUD_SHADOW_ROOT, LANDFORMS_ROOT, PASS_CONSTANT_ROOT,
         TERRAIN_TEXTURES_ROOT, WATER_CLOUDS_ROOT, WATER_SURFACE_ROOT,
     },
-    scene::{Animation, Frame, SceneLight, SHADOW_CASCADES},
+    scene::{Animation, Frame, ModelInstance, SceneLight, SHADOW_CASCADES},
     terrain::vista::VistaKind,
     AppResult,
 };
@@ -61,7 +61,7 @@ impl Renderer {
             list.OMSetRenderTargets(0, None, false, Some(&depth));
             list.ClearDepthStencilView(depth, D3D12_CLEAR_FLAG_DEPTH, SHADOW_DEPTH_CLEAR, 0, &[]);
             list.SetGraphicsRoot32BitConstant(CASCADE_ROOT, cascade as u32, 0);
-            self.scene.draw_shadow(list, cascade);
+            self.scene.draw_shadow(list, &self.srv, cascade);
         }
         transition(
             list,
@@ -289,7 +289,7 @@ impl Renderer {
             );
             SurfacePass::Geometry
         };
-        self.scene.draw_surfaces(list, base_pass);
+        self.scene.draw_surfaces(list, &self.srv, base_pass);
         if let Some(timer) = timer {
             timer.mark(list, GpuMark::SurfacesReady);
         }
@@ -323,7 +323,8 @@ impl Renderer {
         }
         if mode != RenderMode::Normal {
             list.OMSetRenderTargets(1, Some(&color), false, Some(&depth));
-            self.scene.draw_surfaces(list, SurfacePass::Wireframe);
+            self.scene
+                .draw_surfaces(list, &self.srv, SurfacePass::Wireframe);
             if let Some(grass) = &self.scene.grass {
                 grass.draw(list, frame_index, SurfacePass::Wireframe);
             }
@@ -383,7 +384,7 @@ impl Renderer {
 
     /// Records the scene into the scene targets, for `record_output` to tone
     /// map, on the open command list of frame slot `i`. Returns whether the
-    /// terrain mesh is still changing.
+    /// terrain mesh is still changing or a model is still being loaded.
     #[allow(clippy::too_many_arguments)]
     pub(super) unsafe fn record_scene(
         &mut self,
@@ -394,6 +395,7 @@ impl Renderer {
         mode: RenderMode,
         fps: [u32; 4],
         lights: &[SceneLight],
+        models: &[ModelInstance],
         timer: Option<&SceneTimer>,
     ) -> AppResult<bool> {
         let (levels, _) = self.hdr_levels();
@@ -441,6 +443,18 @@ impl Renderer {
         }
         upload(&slot.constants, slice::from_ref(&frame))?;
         let list = &self.list;
+        let drawn = &mut self.scene.models;
+        if drawn.begin(&self.device, &self.queue, &self.srv, i, models)? {
+            self.scenery_shadows_valid = false;
+        }
+        drawn.prepare(
+            &self.device,
+            list,
+            i,
+            &frame,
+            self.shadow_size,
+            shadow_plan.draw,
+        )?;
         if let Some(timer) = timer {
             timer.mark(list, GpuMark::Start);
         }
@@ -524,7 +538,7 @@ impl Renderer {
         // The output adds the levels that it is told of.
         let levels = if bloom { targets.bloom_sizes.len() } else { 0 };
         list.SetGraphicsRoot32BitConstant(PASS_CONSTANT_ROOT, levels as u32, 0);
-        Ok(terrain_changed)
+        Ok(terrain_changed || self.scene.models.loading())
     }
 
     /// Tone maps the recorded scene into a target of its size, in the format of

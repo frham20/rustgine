@@ -52,6 +52,13 @@ pub(super) const TREE_SRV: usize = GOD_RAYS_SRV + 1;
 /// from the side, which its crossed cards wear. The pair of a tree is bound as one
 /// table.
 pub(super) const FOREST_PICTURES_SRV: usize = TREE_SRV + TEXTURE_COUNT;
-pub(super) const IMGUI_SRV: usize = FOREST_PICTURES_SRV + 2 * MAX_TREES;
+/// The pictures that the models wear, `PICTURES_PER_MATERIAL` for each material that
+/// has any: its colour, its normals and its surface, bound as one table. The first
+/// ones hold nothing, for the materials without pictures.
+pub(super) const MODEL_PICTURES_SRV: usize = FOREST_PICTURES_SRV + 2 * MAX_TREES;
+pub(super) const PICTURES_PER_MATERIAL: usize = 3;
+/// How many materials with pictures there can be at once, all models together.
+pub(super) const MODEL_MATERIALS: usize = 4096;
+pub(super) const IMGUI_SRV: usize = MODEL_PICTURES_SRV + PICTURES_PER_MATERIAL * MODEL_MATERIALS;
 
 pub(super) const SAMPLE_STATE: D3D12_RESOURCE_STATES = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;

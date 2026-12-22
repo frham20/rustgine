@@ -4,7 +4,7 @@
 use super::{value, Outcome, Warnings};
 use crate::models::{
     model::{Material, Picture},
-    picture::{combine, decode, shrink, Channel},
+    picture::{combine, decode, shrink, Channel, Content},
 };
 use glam::Vec3;
 use openusd::{
@@ -420,7 +420,14 @@ impl Materials {
                 .and_then(|bytes| decode(&bytes))
         };
         let picture = match read {
-            Ok(picture) => Some(Rc::new(shrink(picture, is_color))),
+            Ok(picture) => {
+                let content = if is_color {
+                    Content::Color
+                } else {
+                    Content::Data
+                };
+                Some(Rc::new(shrink(picture, content)))
+            }
             Err(error) => {
                 warnings.add(format!(
                     "The picture {} is left out: {error}.",

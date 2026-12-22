@@ -1,0 +1,215 @@
+//! Reads the models from their files and brings them to the GPU, on a thread of its
+//! own: the frames only submit the commands that it recorded.
+
+use crate::{
+    ecs::id::ModelId,
+    gpu::{texture, upload_to_gpu, Descriptors},
+    models::{
+        file,
+        model::{Distances, Level, Material, Model, Part, Picture, Vertex},
+        picture::{level_count, with_levels, Content},
+    },
+    renderer::sampled_texture::upload_mips,
+};
+use glam::Vec3;
+use rayon::prelude::*;
+use std::{
+    path::PathBuf,
+    sync::mpsc::{channel, Receiver, Sender},
+    thread,
+};
+use windows::{
+    core::Result,
+    Win32::Graphics::{Direct3D12::*, Dxgi::Common::*},
+};
+
+/// The pictures of a model that are made at once: they wait in memory for the upload.
+const PICTURES_AT_ONCE: usize = 8;
+
+pub(super) struct GpuLevel {
+    pub vertices: ID3D12Resource,
+    pub vertex_bytes: u32,
+    pub indices: ID3D12Resource,
+    pub index_count: u32,
+    pub parts: Vec<Part>,
+}
+
+/// A model on the GPU.
+pub(super) struct GpuModel {
+    pub center: Vec3,
+    pub radius: f32,
+    pub distances: Distances,
+    pub levels: Vec<GpuLevel>,
+    pub materials: Vec<Material>,
+    /// Kept for their views.
+    pub _pictures: Vec<ID3D12Resource>,
+    /// A view of each picture, which the shaders cannot see.
+    pub views: Descriptors,
+}
+
+/// Recorded commands that fill a model, with all that they read.
+pub(super) struct Upload {
+    pub model: GpuModel,
+    pub list: ID3D12GraphicsCommandList,
+    pub allocator: ID3D12CommandAllocator,
+    pub staging: Vec<ID3D12Resource>,
+}
+
+struct Request {
+    id: ModelId,
+    ticket: u64,
+    path: PathBuf,
+}
+
+pub(super) struct Answer {
+    pub id: ModelId,
+    /// The one that the request was given.
+    pub ticket: u64,
+    pub upload: std::result::Result<Upload, String>,
+}
+
+/// The thread that loads the models, one after the other. It ends with this.
+pub(super) struct Loader {
+    requests: Sender<Request>,
+    answers: Receiver<Answer>,
+}
+
+impl Loader {
+    pub fn new(device: &ID3D12Device) -> Self {
+        let (requests, work) = channel::<Request>();
+        let (done, answers) = channel();
+        let device = device.clone();
+        thread::spawn(move || {
+            for Request { id, ticket, path } in work {
+                let upload = file::load(&path).and_then(|model| {
+                    unsafe { upload(&device, model) }.map_err(|error| error.to_string())
+                });
+                if done.send(Answer { id, ticket, upload }).is_err() {
+                    return;
+                }
+            }
+        });
+        Self { requests, answers }
+    }
+
+    pub fn ask(&self, id: ModelId, ticket: u64, path: PathBuf) {
+        // The thread only ends with the loader, or with a failure of its own, after
+        // which nothing more is loaded.
+        let _ = self.requests.send(Request { id, ticket, path });
+    }
+
+    pub fn answers(&self) -> impl Iterator<Item = Answer> + '_ {
+        self.answers.try_iter()
+    }
+}
+
+unsafe fn upload(device: &ID3D12Device, model: Model) -> Result<Upload> {
+    let allocator: ID3D12CommandAllocator =
+        device.CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT)?;
+    let list: ID3D12GraphicsCommandList =
+        device.CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, &allocator, None)?;
+    let mut staging = Vec::new();
+    let levels = model
+        .levels
+        .into_iter()
+        .map(|level| upload_level(device, &list, &mut staging, level))
+        .collect::<Result<_>>()?;
+    let views = Descriptors::waiting(device, model.pictures.len().max(1) as u32)?;
+    let mut pictures = Vec::with_capacity(model.pictures.len());
+    for some in model.pictures.chunks(PICTURES_AT_ONCE) {
+        let first = pictures.len();
+        let ready: Vec<(D3D12_RESOURCE_DESC, Vec<u8>)> = some
+            .par_iter()
+            .enumerate()
+            .map(|(i, picture)| {
+                let content = content(first + i, &model.materials);
+                (description(picture, content), with_levels(picture, content))
+            })
+            .collect();
+        for (desc, levels) in ready {
+            let view = views.cpu(pictures.len());
+            pictures.push(upload_mips(
+                device,
+                &list,
+                view,
+                &mut staging,
+                &desc,
+                &[&levels],
+            )?);
+        }
+    }
+    list.Close()?;
+    Ok(Upload {
+        model: GpuModel {
+            center: (model.min + model.max) * 0.5,
+            radius: (model.max - model.min).length() * 0.5,
+            distances: model.distances,
+            levels,
+            materials: model.materials,
+            _pictures: pictures,
+            views,
+        },
+        list,
+        allocator,
+        staging,
+    })
+}
+
+unsafe fn upload_level(
+    device: &ID3D12Device,
+    list: &ID3D12GraphicsCommandList,
+    staging: &mut Vec<ID3D12Resource>,
+    mut level: Level,
+) -> Result<GpuLevel> {
+    // A level may have nothing to draw, and a buffer cannot be empty.
+    if level.indices.is_empty() {
+        level.indices.push(0);
+        level.vertices.push(Vertex {
+            position: [0.0; 3],
+            normal: [0.0; 3],
+            uv: [0.0; 2],
+        });
+    }
+    Ok(GpuLevel {
+        vertices: upload_to_gpu(
+            device,
+            list,
+            &level.vertices,
+            D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER,
+            staging,
+        )?,
+        vertex_bytes: (level.vertices.len() * size_of::<Vertex>()) as u32,
+        indices: upload_to_gpu(
+            device,
+            list,
+            &level.indices,
+            D3D12_RESOURCE_STATE_INDEX_BUFFER,
+            staging,
+        )?,
+        index_count: level.indices.len() as u32,
+        parts: level.parts,
+    })
+}
+
+/// What a picture holds, which the materials that wear it say.
+fn content(picture: usize, materials: &[Material]) -> Content {
+    let worn = materials
+        .iter()
+        .find(|material| material.color_map == Some(picture as u32));
+    match worn {
+        Some(material) if material.cutoff > 0.0 => Content::Cutout(material.cutoff),
+        Some(_) => Content::Color,
+        None => Content::Data,
+    }
+}
+
+fn description(picture: &Picture, content: Content) -> D3D12_RESOURCE_DESC {
+    let format = match content {
+        Content::Data => DXGI_FORMAT_R8G8B8A8_UNORM,
+        Content::Color | Content::Cutout(_) => DXGI_FORMAT_R8G8B8A8_UNORM_SRGB,
+    };
+    let [width, height] = picture.size;
+    let mut desc = texture(width, height, format, D3D12_RESOURCE_FLAG_NONE);
+    desc.MipLevels = level_count(picture) as u16;
+    desc
+}

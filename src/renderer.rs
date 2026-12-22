@@ -5,6 +5,7 @@ mod icon_atlas;
 mod imgui;
 mod layout;
 mod map_sync;
+mod models;
 mod passes;
 mod sampled_texture;
 mod scene;
@@ -16,14 +17,15 @@ mod tree_preview;
 
 pub use self::guides::{layout as guide_layout, Guide};
 pub use self::icon_atlas::{icon_texture, SIZE as ICON_ATLAS_SIZE};
+pub use self::models::Models;
 pub use self::scene_view::{view_texture, SceneView};
 pub use self::tree_preview::{preview_texture, TreePreview};
 use self::{
     imgui::Overlay,
     layout::{
         BUFFER_COUNT, CLOUD_NOISE_SRV, CLOUD_SHADOW_RTV, CLOUD_SHADOW_SIZE, CLOUD_SHADOW_SRV,
-        DETAIL_SLOPES_SRV, FOREST_PICTURES_SRV, IMGUI_SRV, LANDFORMS_SRV, PREVIEW_DSV, PREVIEW_RTV,
-        SAMPLE_STATE, TERRAIN_TEXTURES_SRV, UNUSED_SRV,
+        DETAIL_SLOPES_SRV, IMGUI_SRV, PREVIEW_DSV, PREVIEW_RTV, SAMPLE_STATE, TERRAIN_TEXTURES_SRV,
+        UNUSED_SRV,
     },
     map_sync::MapSync,
     scene::RenderScene,
@@ -278,11 +280,7 @@ impl Renderer {
             scene_pipelines,
             slots.len(),
             options,
-            srv.cpu(LANDFORMS_SRV),
-            std::array::from_fn(|tree| {
-                let first = FOREST_PICTURES_SRV + 2 * tree;
-                ([srv.cpu(first), srv.cpu(first + 1)], srv.gpu(first))
-            }),
+            &srv,
             &mut staging,
         )?;
         println!("Grass path: {grass_path}");
@@ -482,6 +480,11 @@ impl Renderer {
         self.scene.grass.as_mut().map(|grass| &mut grass.settings)
     }
 
+    /// The models of the entities: which are loaded, and what was drawn of them.
+    pub fn models(&mut self) -> &mut Models {
+        &mut self.scene.models
+    }
+
     pub fn lights_skipped(&self) -> usize {
         self.lights_skipped
     }
@@ -611,6 +614,7 @@ impl Renderer {
             exposure,
             mode,
             fps_hud,
+            &[],
             &[],
             timer.as_ref(),
         )?;

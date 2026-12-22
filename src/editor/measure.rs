@@ -220,7 +220,8 @@ impl Measure {
         };
         let t = Instant::now();
         let map = if let Ok(f) = std::env::var("RG_LOAD") {
-            let m = file::load(std::path::Path::new(&f))?.0;
+            let (m, entities) = file::load(std::path::Path::new(&f))?;
+            state.entities = entities;
             println!("LOADED vista={:?} cells={}", m.vista, m.cells);
             m
         } else if std::env::var_os("RG_FLATMAP").is_some() {
@@ -377,6 +378,37 @@ impl Measure {
                             ..Default::default()
                         },
                     );
+                }
+            }
+        }
+        // `RG_MODEL=name,count,spacing_m`: copies of a model of the library, on a square
+        // grid around the middle of the map, on the ground.
+        if let Ok(value) = std::env::var("RG_MODEL") {
+            let mut words = value.split(',').map(str::trim);
+            let name = words.next().unwrap_or_default();
+            let count: usize = words.next().and_then(|w| w.parse().ok()).unwrap_or(1);
+            let spacing: f32 = words.next().and_then(|w| w.parse().ok()).unwrap_or(10.0);
+            let found = state.models.entries().iter().find(|e| e.name == name);
+            let model = found.map(|entry| entry.id);
+            if model.is_none() {
+                eprintln!("RG_MODEL: the library has no model named {name}");
+            }
+            let side = (count as f32).sqrt().ceil() as usize;
+            for i in 0..count {
+                let place = Vec2::new((i % side) as f32, (i / side) as f32);
+                let spot = (place - 0.5 * (side as f32 - 1.0)) * spacing;
+                let position = Vec3::new(spot.x, state.map.height_at(spot), spot.y);
+                let world = state.edit_entities();
+                if let Ok(id) = world.spawn(
+                    &format!("Model {}", i + 1),
+                    crate::ecs::transform::Transform::at(position),
+                    None,
+                ) {
+                    let model = crate::ecs::component::Model {
+                        model,
+                        ..Default::default()
+                    };
+                    world.insert(id, model);
                 }
             }
         }

@@ -8,8 +8,11 @@ use crate::{
         model::{Distances, Model},
         usd,
     },
+    renderer::Models,
+    scene::ModelInstance,
 };
 use std::{
+    collections::HashSet,
     env, fs, io,
     path::{Path, PathBuf},
     thread::{self, JoinHandle},
@@ -80,6 +83,10 @@ pub struct ModelLibrary {
     ignored: Vec<String>,
     selection: Option<Selection>,
     job: Option<Job>,
+    /// Models whose files changed, for the renderer to load again.
+    renewed: Vec<ModelId>,
+    /// The models of the scene that the renderer could not load, and why.
+    failures: Vec<(ModelId, String)>,
     /// Asks for the dialog that chooses a file to import, between frames.
     pub import_asked: bool,
     /// Asks for the chosen model to be imported again, between frames.
@@ -97,6 +104,8 @@ impl ModelLibrary {
             ignored: Vec::new(),
             selection: None,
             job: None,
+            renewed: Vec::new(),
+            failures: Vec::new(),
             import_asked: false,
             again_asked: false,
         };
@@ -135,6 +144,8 @@ impl ModelLibrary {
         found.sort_by_key(|(name, _)| name.to_lowercase());
         self.entries.clear();
         self.ignored.clear();
+        // Their files may be sound now.
+        self.renewed.extend(self.failures.iter().map(|(id, _)| *id));
         for (name, path) in found {
             match file::load_id(&path) {
                 Ok(id) if self.name(id).is_none() => self.entries.push(Entry { name, id }),
@@ -249,6 +260,32 @@ impl ModelLibrary {
         job.worker.join().unwrap_or(Err(failed))?;
         self.scan();
         self.select(job.id);
+        self.renewed.push(job.id);
         Ok(())
+    }
+
+    /// Has the renderer load the models that the entities show, and let go of the
+    /// others. Call it every frame.
+    pub fn serve(&mut self, models: &mut Models, shown: &[ModelInstance]) {
+        let wanted: HashSet<ModelId> = shown.iter().map(|instance| instance.model).collect();
+        models.keep(|id| wanted.contains(&id));
+        let renewed = std::mem::take(&mut self.renewed);
+        for &id in &wanted {
+            if !models.knows(id) || renewed.contains(&id) {
+                if let Some(path) = self.path(id) {
+                    models.load(id, path);
+                }
+            }
+        }
+        self.failures = wanted
+            .into_iter()
+            .filter_map(|id| Some((id, models.failure(id)?.to_owned())))
+            .collect();
+    }
+
+    /// Why a model of the scene is not drawn, if its file could not be read.
+    pub fn failure(&self, id: ModelId) -> Option<&str> {
+        let (_, why) = self.failures.iter().find(|(failed, _)| *failed == id)?;
+        Some(why)
     }
 }

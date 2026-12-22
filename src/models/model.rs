@@ -17,7 +17,9 @@ pub const MAX_PICTURE_SIDE: u32 = 2048;
 /// The farthest that a distance of a model can be, in metres.
 pub const MAX_DISTANCE_M: f32 = 100_000.0;
 
-/// A corner of a triangle. Metres, `y` up; `v` runs down the picture.
+/// A corner of a triangle, laid out as the vertex shader reads it. Metres, `y` up;
+/// `v` runs down the picture.
+#[repr(C)]
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Vertex {
     pub position: [f32; 3],
@@ -122,6 +124,16 @@ impl Distances {
         }
         self.hide_m = self.hide_m.map(|hide| hide.max(least).min(MAX_DISTANCE_M));
         self
+    }
+
+    /// The level that a model of `levels` levels shows at this distance; `None` past
+    /// the one where it is no longer drawn.
+    pub fn level_at(&self, distance_m: f32, levels: usize) -> Option<usize> {
+        if self.hide_m.is_some_and(|hide| distance_m >= hide) {
+            return None;
+        }
+        let ends = &self.ends_m[..levels - 1];
+        Some(ends.iter().filter(|&&end| distance_m >= end).count())
     }
 }
 

@@ -373,6 +373,9 @@ fn model(ui: &Ui, state: &mut EditorState, shell: &mut Shell, id: EntityId) {
     if known == Some(None) {
         ui.text_wrapped("The library has no model with the identity that the scene keeps.");
     }
+    if let Some(why) = model.model.and_then(|id| state.models.failure(id)) {
+        ui.text_wrapped(format!("The model could not be loaded: {why}"));
+    }
     toggle(
         ui,
         column,

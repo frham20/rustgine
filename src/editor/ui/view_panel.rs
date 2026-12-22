@@ -12,11 +12,11 @@ use crate::editor::{tools::tree_tool, EditorState, ViewState};
 use crate::{
     camera::Camera,
     ecs::{
-        component::{Light, LightKind},
+        component::{Light, LightKind, Model},
         world::World,
     },
     renderer::{view_texture, RenderMode, SceneView},
-    scene::{Frame, SceneLight, Spot},
+    scene::{Frame, ModelInstance, SceneLight, Spot},
 };
 use dear_imgui_rs::{
     InvisibleButtonMouseButtons, InvisibleButtonOptions, Key, MouseButton, StyleVar, Ui,
@@ -278,6 +278,7 @@ pub fn scene_view<'a>(
     shell: &'a Shell,
     camera: &'a Camera,
     lights: &'a [SceneLight],
+    models: &'a [ModelInstance],
 ) -> Option<SceneView<'a>> {
     shell.scene_size.map(|size| SceneView {
         size,
@@ -285,6 +286,7 @@ pub fn scene_view<'a>(
         animation: shell.animation,
         mode: shell.render_mode,
         lights,
+        models,
         guides: &shell.guides,
     })
 }
@@ -309,6 +311,20 @@ pub fn scene_lights(world: &World) -> Vec<SceneLight> {
                 intensity: light.intensity,
                 range_m: light.range_m,
                 spot,
+            })
+        })
+        .collect()
+}
+
+/// The models that the entities show, as the renderer takes them.
+pub fn scene_models(world: &World) -> Vec<ModelInstance> {
+    world
+        .components::<Model>()
+        .filter_map(|(id, model)| {
+            Some(ModelInstance {
+                model: model.model?,
+                world: world.world_matrix(id)?,
+                cast_shadows: model.cast_shadows,
             })
         })
         .collect()

@@ -104,7 +104,7 @@ pub unsafe fn run(
     let mut was_playing = false;
     let mut display_check = DisplayCheck::new();
     let mut frame = 0u64;
-    // Whether the last frame still changed the terrain mesh.
+    // Whether the last frame still changed the terrain mesh, or waited for a model.
     let mut refining = true;
     let result = (|| -> AppResult<()> {
         loop {
@@ -208,9 +208,14 @@ pub unsafe fn run(
             } else {
                 view_panel::scene_lights(&state.entities)
             };
+            let mut models = view_panel::scene_models(&state.entities);
+            state.models.serve(renderer.models(), &models);
+            if patch_wanted {
+                models.clear();
+            }
             refining = renderer.draw_editor(
                 overlay,
-                view_panel::scene_view(&shell, camera, &lights)
+                view_panel::scene_view(&shell, camera, &lights, &models)
                     .filter(|_| patch_wanted == on_patch),
                 (shell.workspace == Workspace::Trees && shell.panels.tree_preview)
                     .then(|| state.tree_editor.preview())
@@ -303,7 +308,7 @@ pub unsafe fn run(
             }
             if capture_now.is_some() {
                 if refining {
-                    eprintln!("The terrain was still changing after {frame} frames.");
+                    eprintln!("The scene was still changing after {frame} frames.");
                 }
                 return Ok(());
             }

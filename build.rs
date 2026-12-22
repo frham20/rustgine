@@ -71,6 +71,10 @@ fn main() {
         ("land_vs", "vs_6_0"),
         ("land_ps", "ps_6_0"),
         ("forest_vs", "vs_6_0"),
+        ("model_vs", "vs_6_0"),
+        ("model_ps", "ps_6_0"),
+        ("model_cutout_ps", "ps_6_0"),
+        ("model_shadow_ps", "ps_6_0"),
         ("anchor_trees", "cs_6_0"),
         ("count_forest", "cs_6_0"),
         ("scan_forest", "cs_6_0"),
@@ -107,6 +111,8 @@ fn main() {
             || entry.starts_with("lake_")
         {
             "shaders/scenery.hlsl"
+        } else if entry.starts_with("model_") {
+            "shaders/model.hlsl"
         } else if entry.starts_with("god_rays_") {
             "shaders/god_rays.hlsl"
         } else if entry.starts_with("bloom_") {
