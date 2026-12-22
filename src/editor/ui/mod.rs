@@ -634,7 +634,10 @@ fn status_bar(ui: &Ui, state: &EditorState, shell: &Shell) {
         return;
     }
     if shell.workspace == Workspace::Models {
-        ui.text(format!("{} models", state.models.entries().len()));
+        ui.text(match state.models.entries().len() {
+            1 => "1 model".to_owned(),
+            count => format!("{count} models"),
+        });
         return;
     }
     if shell.workspace == Workspace::Trees {

@@ -40,17 +40,12 @@ const VERTEX_FLOATS: usize = 8;
 
 fn checksum(bytes: &[u8]) -> u64 {
     // By words of 8 bytes, as a model may be large.
-    let mut words = bytes.chunks_exact(8);
+    let (words, rest) = bytes.as_chunks::<8>();
     let step = |hash: u64, word: u64| (hash ^ word).wrapping_mul(0x0000_0100_0000_01B3);
-    let hash = words.by_ref().fold(0xCBF2_9CE4_8422_2325, |hash, word| {
-        step(
-            hash,
-            u64::from_le_bytes(word.try_into().unwrap_or_default()),
-        )
+    let hash = words.iter().fold(0xCBF2_9CE4_8422_2325, |hash, &word| {
+        step(hash, u64::from_le_bytes(word))
     });
-    words
-        .remainder()
-        .iter()
+    rest.iter()
         .fold(hash, |hash, &byte| step(hash, u64::from(byte)))
 }
 
@@ -171,8 +166,10 @@ impl<'a> Reader<'a> {
     fn words(&mut self, count: usize) -> Result<impl Iterator<Item = u32> + 'a, String> {
         Ok(self
             .take(count * 4)?
-            .chunks_exact(4)
-            .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]])))
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|&word| u32::from_le_bytes(word)))
     }
 
     fn floats<const N: usize>(&mut self) -> Result<[f32; N], String> {
@@ -202,11 +199,13 @@ fn read_level(reader: &mut Reader, materials: usize) -> Result<Level, String> {
         .map(f32::from_bits)
         .collect();
     let vertices = numbers
-        .chunks_exact(VERTEX_FLOATS)
-        .map(|v| Vertex {
-            position: [v[0], v[1], v[2]],
-            normal: [v[3], v[4], v[5]],
-            uv: [v[6], v[7]],
+        .as_chunks::<VERTEX_FLOATS>()
+        .0
+        .iter()
+        .map(|&[px, py, pz, nx, ny, nz, u, v]| Vertex {
+            position: [px, py, pz],
+            normal: [nx, ny, nz],
+            uv: [u, v],
         })
         .collect();
     let indices: Vec<u32> = reader.words(index_count)?.collect();

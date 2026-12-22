@@ -768,8 +768,8 @@ mod tests {
         assert!(model.min.abs_diff_eq(Vec3::new(-2.0, 0.5, -1.0), 1.0e-5));
         assert!(model.max.abs_diff_eq(Vec3::new(0.0, 0.5, 0.0), 1.0e-5));
         for level in &model.levels {
-            for triangle in level.indices.chunks_exact(3) {
-                let [a, b, c] = [0, 1, 2].map(|i| level.vertices[triangle[i] as usize]);
+            for triangle in level.indices.as_chunks::<3>().0 {
+                let [a, b, c] = triangle.map(|i| level.vertices[i as usize]);
                 let points = [a, b, c].map(|v| Vec3::from(v.position));
                 assert!(area_normal(&points).y > 0.0);
                 assert!(a.normal[1] > 0.99);
