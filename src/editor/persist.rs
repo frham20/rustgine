@@ -160,6 +160,7 @@ fn visit(v: &mut dyn Visitor, shell: &mut Shell, state: &mut EditorState, render
     let panels = &mut shell.panels;
     v.flag("panel_viewport", &mut panels.view);
     v.flag("panel_scene", &mut panels.scene);
+    v.flag("panel_scene_models", &mut panels.models);
     v.flag("panel_properties", &mut panels.properties);
     v.flag("panel_settings", &mut panels.settings);
     v.flag("panel_status_bar", &mut panels.status);
@@ -170,6 +171,7 @@ fn visit(v: &mut dyn Visitor, shell: &mut Shell, state: &mut EditorState, render
     v.flag("panel_biome_preview", &mut panels.biome_preview);
     v.flag("panel_biome_library", &mut panels.biome_library);
     v.flag("panel_model", &mut panels.model);
+    v.flag("panel_model_preview", &mut panels.model_preview);
     v.flag("panel_model_library", &mut panels.model_library);
     let export = &mut state.tree_editor.export;
     v.flag("tree_export_z_up", &mut export.z_up);

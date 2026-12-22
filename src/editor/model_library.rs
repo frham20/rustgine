@@ -1,6 +1,7 @@
 //! The library of models: one `.rgmodel` file each, in a folder of the user's, and
 //! the import that adds to it, which works on a thread of its own.
 
+use super::file_name::file_name;
 use crate::{
     ecs::id::ModelId,
     models::{
@@ -11,6 +12,7 @@ use crate::{
     renderer::Models,
     scene::ModelInstance,
 };
+use glam::Vec3;
 use std::{
     collections::HashSet,
     env, fs, io,
@@ -32,8 +34,9 @@ pub struct Entry {
 pub struct Facts {
     pub source: String,
     pub warnings: Vec<String>,
-    /// Width, height and depth in metres.
-    pub size_m: [f32; 3],
+    /// The box around the finest level, in metres.
+    pub min: Vec3,
+    pub max: Vec3,
     /// The vertices and the triangles of each level of detail.
     pub levels: Vec<[usize; 2]>,
     pub distances: Distances,
@@ -45,7 +48,8 @@ pub struct Facts {
 impl From<Model> for Facts {
     fn from(model: Model) -> Self {
         Self {
-            size_m: (model.max - model.min).to_array(),
+            min: model.min,
+            max: model.max,
             levels: model
                 .levels
                 .iter()
@@ -62,8 +66,8 @@ impl From<Model> for Facts {
 
 struct Selection {
     id: ModelId,
-    /// Why the file could not be read, if it could not.
-    facts: Result<Facts, String>,
+    /// Read when they are first asked for. Why the file could not be, if it could not.
+    facts: Option<Result<Facts, String>>,
 }
 
 /// An import at work.
@@ -91,6 +95,10 @@ pub struct ModelLibrary {
     pub import_asked: bool,
     /// Asks for the chosen model to be imported again, between frames.
     pub again_asked: bool,
+    /// The distances of the chosen model are not in its file yet.
+    pub distances_changed: bool,
+    /// Asks for them to be saved, between frames.
+    pub save_asked: bool,
 }
 
 impl ModelLibrary {
@@ -108,6 +116,8 @@ impl ModelLibrary {
             failures: Vec::new(),
             import_asked: false,
             again_asked: false,
+            distances_changed: false,
+            save_asked: false,
         };
         library.scan();
         library
@@ -174,20 +184,79 @@ impl ModelLibrary {
 
     /// Chooses the model that the interface shows, if the library has it.
     pub fn select(&mut self, id: ModelId) {
-        self.selection = self.path(id).map(|path| Selection {
-            id,
-            facts: file::load(&path).map(Facts::from),
-        });
+        let known = self.name(id).is_some();
+        self.selection = known.then_some(Selection { id, facts: None });
+        self.distances_changed = false;
     }
 
     pub fn selected(&self) -> Option<ModelId> {
         self.selection.as_ref().map(|selection| selection.id)
     }
 
-    /// What is known of the chosen model.
-    pub fn facts(&self) -> Option<Result<&Facts, &str>> {
-        let selection = self.selection.as_ref()?;
-        Some(selection.facts.as_ref().map_err(String::as_str))
+    /// What is known of the chosen model. The first call reads its file.
+    pub fn facts(&mut self) -> Option<Result<&Facts, &str>> {
+        let path = self.path(self.selected()?)?;
+        let selection = self.selection.as_mut()?;
+        let read = || file::load(&path).map(Facts::from);
+        let facts = selection.facts.get_or_insert_with(read);
+        Some(facts.as_ref().map_err(|error| error.as_str()))
+    }
+
+    /// Sets how far the chosen model is drawn. The scene follows at once, the file once
+    /// `save_distances` is called.
+    pub fn set_distances(&mut self, distances: Distances) {
+        let facts = self.selection.as_mut().and_then(|s| s.facts.as_mut());
+        if let Some(Ok(facts)) = facts {
+            facts.distances = distances.fitted(facts.levels.len());
+            self.distances_changed = true;
+        }
+    }
+
+    pub fn save_distances(&mut self) -> Result<(), String> {
+        self.distances_changed = false;
+        let Some(Selection {
+            id,
+            facts: Some(Ok(facts)),
+        }) = &self.selection
+        else {
+            return Ok(());
+        };
+        let path = self.path(*id).ok_or("The model is missing.")?;
+        file::save_distances(&facts.distances, &path)
+            .map_err(|error| format!("Could not save {}\n\n{error}", path.display()))
+    }
+
+    /// Gives a model another name. The scenes know it by its identity, so they keep it.
+    pub fn rename(&mut self, id: ModelId, name: &str) -> Result<(), String> {
+        let name = file_name(name)?;
+        let old = self.path(id).ok_or("The model is missing.")?;
+        let current = self.name(id).unwrap_or_default();
+        if name == current {
+            return Ok(());
+        }
+        let new = old.with_file_name(format!("{name}.{}", file::EXTENSION));
+        // Windows takes a change of letter case alone for the same file.
+        if new.exists() && name.to_lowercase() != current.to_lowercase() {
+            return Err(format!("There is already a model named {name}."));
+        }
+        fs::rename(&old, &new)
+            .map_err(|error| format!("Could not rename {}\n\n{error}", old.display()))?;
+        self.scan();
+        Ok(())
+    }
+
+    /// Deletes the file of a model.
+    pub fn delete(&mut self, id: ModelId) -> Result<(), String> {
+        let path = self.path(id).ok_or("The model is missing.")?;
+        fs::remove_file(&path)
+            .map_err(|error| format!("Could not delete {}\n\n{error}", path.display()))?;
+        self.scan();
+        Ok(())
+    }
+
+    /// Whether an import is about to write the file of this model.
+    pub fn is_busy(&self, id: ModelId) -> bool {
+        self.job.as_ref().is_some_and(|job| job.id == id)
     }
 
     /// The name of the file that is being imported.
@@ -219,11 +288,11 @@ impl ModelLibrary {
     /// Reads the USD file of the chosen model again. It keeps its identity, its
     /// name and its distances.
     pub fn import_again(&mut self) -> Result<(), String> {
-        let selection = self.selection.as_ref().ok_or("No model is chosen.")?;
-        let facts = selection.facts.as_ref().map_err(Clone::clone)?;
-        let path = self.path(selection.id).ok_or("The model is missing.")?;
+        let id = self.selected().ok_or("No model is chosen.")?;
+        let path = self.path(id).ok_or("The model is missing.")?;
+        let facts = self.facts().ok_or("The model is missing.")??;
         let (source, distances) = (PathBuf::from(&facts.source), facts.distances);
-        self.start(source, path, selection.id, Some(distances))
+        self.start(source, path, id, Some(distances))
     }
 
     fn start(
@@ -264,10 +333,17 @@ impl ModelLibrary {
         Ok(())
     }
 
-    /// Has the renderer load the models that the entities show, and let go of the
-    /// others. Call it every frame.
-    pub fn serve(&mut self, models: &mut Models, shown: &[ModelInstance]) {
-        let wanted: HashSet<ModelId> = shown.iter().map(|instance| instance.model).collect();
+    /// Has the renderer load the models of the library that the entities or the preview
+    /// show, and let go of the others. Call it every frame.
+    pub fn serve(
+        &mut self,
+        models: &mut Models,
+        shown: &[ModelInstance],
+        previewed: Option<ModelId>,
+    ) {
+        let mut wanted: HashSet<ModelId> = shown.iter().map(|instance| instance.model).collect();
+        wanted.extend(previewed);
+        wanted.retain(|&id| self.name(id).is_some());
         models.keep(|id| wanted.contains(&id));
         let renewed = std::mem::take(&mut self.renewed);
         for &id in &wanted {
@@ -276,6 +352,14 @@ impl ModelLibrary {
                     models.load(id, path);
                 }
             }
+        }
+        // The distances that are being changed are not in the file.
+        if let Some(Selection {
+            id,
+            facts: Some(Ok(facts)),
+        }) = &self.selection
+        {
+            models.set_distances(*id, facts.distances);
         }
         self.failures = wanted
             .into_iter()

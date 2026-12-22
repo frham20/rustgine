@@ -2,8 +2,6 @@
 
 A model is a mesh with materials, pictures and levels of detail, made in another program and brought in from a USD file. The library keeps the models as `.rgmodel` files; an entity shows one with its `Model` component ([ENTITIES](ENTITIES.md)). The data, the file and the import are in `src/models/` (no Direct3D).
 
-The distances of a model are kept, shown and followed, but cannot be edited yet.
-
 ## The data (`models/model.rs`)
 
 | Part | Holds |
@@ -15,7 +13,7 @@ The distances of a model are kept, shown and followed, but cannot be edited yet.
 
 There are no tangents: the basis of a normal map comes from the derivatives of the position and the texture coordinates in the pixel shader (`bumped`, `model.hlsl`).
 
-A new model of radius r (half the diagonal of its box) gets 20 r, 50 r and 120 r for its levels and is not drawn past 400 r, where it is about five pixels high on a screen of 1080 lines. `Distances::ordered` keeps each distance at least as far as the one before.
+A new model of radius r (half the diagonal of its box) gets 20 r, 50 r and 120 r for its levels and is not drawn past 400 r, where it is about five pixels high on a screen of 1080 lines. `Distances::ordered` keeps each distance at least as far as the one before; `fitted` does so for the levels that the model has, when they are edited.
 
 Limits: 5 million triangles per level, 256 materials, pictures of 2048 pixels a side (larger ones are halved at the import, colours in linear light).
 
@@ -44,7 +42,7 @@ Left out, with a remark that the Model window shows: shapes that are not meshes 
 
 ## Drawing (`renderer/models/`, `shaders/model.hlsl`)
 
-The editor gives the renderer, each frame, the copies that the entities show: `SceneView::models`, a list of `ModelInstance` (model, matrix, whether it casts shadows) made by `view_panel::scene_models`. `ModelLibrary::serve` asks for the files of the models that the scene shows (`Models::load`), lets go of the others (`Models::keep`), and asks again after a new import; the old model is drawn until the new one is there. The biome patch and `--runtime` have no entities, so no models.
+The editor gives the renderer, each frame, the copies that the entities show: `SceneView::models`, a list of `ModelInstance` (model, matrix, whether it casts shadows) made by `view_panel::scene_models`. `ModelLibrary::serve` asks for the files of the models that the scene shows (`Models::load`), lets go of the others (`Models::keep`), and asks again after a new import; the old model is drawn until the new one is there. The model of the preview is served the same way. Distances that are being edited go straight to the loaded model (`Models::set_distances`). The biome patch and `--runtime` have no entities, so no models.
 
 * **Loading** (`loading.rs`). One thread reads the file, makes the smaller levels of the pictures (`models/picture.rs`: colours averaged as light, cut-out pictures keep their coverage), fills the buffers and records the copies in a command list of its own. The frame that takes the model in only submits that list and copies the descriptors. A file that cannot be read is said in the Properties of the entity.
 * **Choice** (`batches.rs`, CPU). For each copy: the distance from the camera to the middle of its box gives its level (`Distances::level_at`) or hides it, whatever its scale; its ball is tested against the camera, lowered by the curve of the Earth, and against each shadow cascade that is drawn. A cascade leaves out the casters smaller than one of its texels. The shadows use the level of the camera. Copies change level at once, without a fade.
@@ -55,7 +53,7 @@ The editor gives the renderer, each frame, the copies that the entities show: `S
 
 ## File `.rgmodel` (`models/file.rs`, version 1, little-endian)
 
-Magic `RGMODEL\0`, `u32` version, `u64` identity, `u64` length and FNV-1a checksum (over words of 8 bytes) of the rest; then the source, the remarks, the distances, the box, the materials, the levels and the pictures as PNG. The head of the file gives the layout. The library reads only the first 36 bytes to list a model. `load` checks the length, the checksum, the counts, the indices and that every number is finite; `save` writes a temporary file and renames it.
+Magic `RGMODEL\0`, `u32` version, `u64` identity, `u64` length and FNV-1a checksum (over words of 8 bytes) of the rest; then the source, the remarks, the distances, the box, the materials, the levels and the pictures as PNG. The head of the file gives the layout. The library reads only the first 36 bytes to list a model. `save_distances` changes the distances and the checksum, and leaves the pictures packed. `load` checks the length, the checksum, the counts, the indices and that every number is finite; `save` writes a temporary file and renames it.
 
 ## Library (`editor/model_library.rs`)
 
@@ -63,6 +61,22 @@ One file per model, in `RG_MODELS` or `%APPDATA%\Rustgine\models`. The name of a
 
 An import runs on a thread of its own (`ModelLibrary::import`), and `model_panel::perform` takes in the result between frames. A name that is taken gets a number: `Rock`, `Rock 2`. **Import again** reads the USD file at the path that the model remembers, and keeps the identity, the name and the distances.
 
-## The Models workspace (`editor/ui/model_panel.rs`)
+## The Models workspace (`editor/ui/model_panel.rs`, `editor/ui/model_preview.rs`)
 
-**Model library**: **Import a model...** (one USD file), the models by name, and a button that reads the folder again. **Model**: source, size, materials, pictures, the triangles and the reach of each level, the remarks of the import, and **Import again**. `RG_WORKSPACE=models` opens it.
+`RG_WORKSPACE=models` opens it, with the model of `RG_MODEL` chosen if there is one.
+
+| Panel | What it does |
+|---|---|
+| Model library (left) | **Import a model...** (one USD file), a search field (the names that hold the text), the models by name; **Add to the scene**, **Rename** (or a double click), **Delete...** and a button that reads the folder again. Delete asks first, says how many entities of the open scene show the model, and removes the file for good; those entities then have a **Missing model** |
+| Model preview (centre) | The chosen model, one level at a time: **Lit** or **Wireframe**, **LOD 0** to **LOD 3**, **Ground**, **Turntable**, **Frame the model**. Drag to turn, wheel to zoom, F to frame |
+| Model (right) | The triangles of each level; **Distances**: where each level but the last ends, whether the model is hidden when far and past which distance (1 m to 100 km), **Defaults**; source, size, materials, pictures, the remarks of the import, and **Import again** |
+
+A distance is measured from the camera to the middle of the model, whatever the scale of the entity. The scene follows a slider at once; the file is written when it is let go. A model that is being imported again cannot be edited, renamed or deleted meanwhile. None of this is in the undo history, which belongs to the map.
+
+**The preview** (`editor/model_view.rs`, `renderer/preview/model.rs`, `shaders/model_preview.hlsl`) draws the buffers and the pictures that the scene uses, so it needs the model loaded, and brings every model to a radius of 5 units so that one camera, one ground and one haze suit them all. Its light is simpler than the scene's: one Sun without shadows and a reflection of a plain sky.
+
+## In the scene
+
+**Models** panel (`model_panel::beside_scene`), under the Scene panel: the same list with its search. Dragging a model over the Viewport shows it on the ground under the mouse (`Shell::dropping`, one more copy for the renderer, with its shadow), and letting go adds an entity there, under the name of the model. A double click adds it in the middle of the view, as **Add to the scene** does. Its origin goes on the ground, or on the water.
+
+**Clicks** (`tools/model_pick.rs`, `models/hit.rs`). A click that takes no symbol goes to the nearest model that its ray meets, unless the ground is nearer. The triangles are those of the coarsest level that has at least 200 of them, kept in main memory (12 bytes a vertex and 12 a triangle), so the holes of a cut-out picture count as full. An entity whose model is drawn has no symbol and no name in the view, unless it is selected or has a camera or a light; the one that is selected shows its box.

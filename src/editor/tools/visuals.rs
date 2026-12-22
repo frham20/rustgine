@@ -1,28 +1,29 @@
 //! What the selected entity's components look like in the view: how far a light
-//! reaches, where a spot points and what a camera sees. They are lines of the
+//! reaches, where a spot points, what a camera sees and the box of a model. They are lines of the
 //! world that the renderer draws into the picture of the view, hidden by whatever
 //! is in front of them, so they are seen in the editor only.
 
 use super::transform_gizmo::unit_at;
 use crate::ecs::{
-    component::{Camera, Light, LightKind},
+    component::{Camera, Light, LightKind, Model},
     id::EntityId,
 };
 use crate::editor::{EditorState, ViewState};
-use crate::renderer::Guide;
-use glam::{Quat, Vec3};
+use crate::renderer::{Guide, Models};
+use glam::{Mat4, Quat, Vec3};
 use std::f32::consts::TAU;
 
 const SEGMENTS: usize = 64;
 /// How far a camera's frustum is drawn, in the gizmo's units.
 const FRUSTUM_DEPTH: f32 = 1.2;
+const MODEL_COLOR: [f32; 3] = [1.0, 0.78, 0.25];
 const CAMERA_COLOR: [f32; 3] = [0.65, 0.85, 1.0];
 /// How wide a line is in pixels, not counting its halo.
 const WIDTH: f32 = 1.5;
 
-/// The lines of the range of the light and of the frustum of the camera of the
-/// selected entity, if it has them.
-pub fn guides(state: &EditorState, selected: Option<EntityId>) -> Vec<Guide> {
+/// The lines of the range of the light, of the frustum of the camera and of the box of
+/// the model of the selected entity, if it has them.
+pub fn guides(state: &EditorState, models: &Models, selected: Option<EntityId>) -> Vec<Guide> {
     let (Some(view), Some(id)) = (state.view, selected) else {
         return Vec::new();
     };
@@ -37,6 +38,10 @@ pub fn guides(state: &EditorState, selected: Option<EntityId>) -> Vec<Guide> {
     }
     if let (Some(camera), Some(unit)) = (world.get::<Camera>(id), unit_at(&view, origin)) {
         pen.camera(&view, &camera, origin, rotation, unit * FRUSTUM_DEPTH);
+    }
+    let model = world.get::<Model>(id).and_then(|model| model.model);
+    if let Some((min, max)) = model.and_then(|model| models.bounds(model)) {
+        pen.frame(&matrix, min, max);
     }
     pen.lines
 }
@@ -54,6 +59,20 @@ impl Pen {
             color: [color[0], color[1], color[2], 0.95],
             width: WIDTH,
         });
+    }
+
+    /// The edges of a box in the space of `matrix`.
+    fn frame(&mut self, matrix: &Mat4, min: Vec3, max: Vec3) {
+        // Bit `axis` of a corner says on which side of the box it is.
+        let corner = |bits: usize| {
+            let side = |axis: usize| if bits >> axis & 1 == 0 { min } else { max }[axis];
+            matrix.transform_point3(Vec3::new(side(0), side(1), side(2)))
+        };
+        for axis in 0..3 {
+            for bits in (0..8).filter(|bits| bits >> axis & 1 == 0) {
+                self.line(corner(bits), corner(bits | 1 << axis), MODEL_COLOR);
+            }
+        }
     }
 
     /// A circle about `center`, in the plane spanned by `u` and `v`.

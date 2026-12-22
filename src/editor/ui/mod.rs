@@ -11,6 +11,8 @@ pub mod generator_panel;
 pub mod hdr_panel;
 pub mod icons;
 pub mod model_panel;
+pub mod model_preview;
+pub mod orbit;
 pub mod panels;
 pub mod play;
 pub mod properties_panel;
@@ -26,7 +28,7 @@ pub mod view_panel;
 use super::{
     tools::{
         markers::{self, Click},
-        sculpt, transform_tool, visuals,
+        model_pick, sculpt, transform_tool, visuals,
     },
     EditorState,
 };
@@ -35,7 +37,7 @@ use crate::{
     ecs::{component::Camera as EntityCamera, id::EntityId, world::World},
     player::Player,
     renderer::{Guide, RenderMode, Renderer},
-    scene::Animation,
+    scene::{Animation, ModelInstance},
 };
 use dear_imgui_rs::{
     Condition, DockLayout, DockLayoutApply, DockSplit, Key, MouseCursor, PopupQueryFlags,
@@ -55,7 +57,7 @@ pub enum Workspace {
     Trees,
     /// The biomes: the trees and the grass of a map, seen on a test patch.
     Biomes,
-    /// The models: the library, the import and what a model is made of.
+    /// The models: the library, the import, the preview and the distances of a model.
     Models,
 }
 
@@ -81,6 +83,8 @@ pub struct Panels {
     pub view: bool,
     pub scene: bool,
     pub properties: bool,
+    /// The library of models beside the scene.
+    pub models: bool,
     pub settings: bool,
     pub status: bool,
     pub tree: bool,
@@ -90,6 +94,7 @@ pub struct Panels {
     pub biome_preview: bool,
     pub biome_library: bool,
     pub model: bool,
+    pub model_preview: bool,
     pub model_library: bool,
 }
 
@@ -99,6 +104,7 @@ impl Default for Panels {
             view: true,
             scene: true,
             properties: true,
+            models: true,
             settings: true,
             status: true,
             tree: true,
@@ -108,6 +114,7 @@ impl Default for Panels {
             biome_preview: true,
             biome_library: true,
             model: true,
+            model_preview: true,
             model_library: true,
         }
     }
@@ -127,6 +134,10 @@ pub struct Shell {
     pub entity: Option<EntityId>,
     /// What the panels of the entities remember between frames.
     pub entity_ui: scene_panel::EntityUi,
+    /// What the lists of models remember between frames.
+    pub model_ui: model_panel::ModelUi,
+    /// The model that is held over the view, at the place where it would go.
+    pub dropping: Option<ModelInstance>,
     /// Text for the clipboard, which the frame loop hands to the interface once
     /// the frame is built.
     pub copy: Option<String>,
@@ -166,6 +177,8 @@ struct Windows {
     scene: WindowKey,
     /// What the selected element is made of, with its tools.
     properties: WindowKey,
+    /// The library of models, under the elements of the scene.
+    models: WindowKey,
     /// The rendering settings, a tab beside the properties.
     settings: WindowKey,
     /// The Trees workspace: the parameters, the preview with its toolbar, and the
@@ -178,8 +191,10 @@ struct Windows {
     biome: WindowKey,
     biome_preview: WindowKey,
     biome_library: WindowKey,
-    /// The Models workspace: what the chosen model is made of, and the library.
+    /// The Models workspace: what the chosen model is made of, the preview with its
+    /// toolbar, and the library.
     model: WindowKey,
+    model_preview: WindowKey,
     model_library: WindowKey,
 }
 
@@ -195,6 +210,8 @@ impl Shell {
             selection: SceneItem::default(),
             entity: None,
             entity_ui: Default::default(),
+            model_ui: Default::default(),
+            dropping: None,
             copy: None,
             settings: Default::default(),
             view_input: ViewInput::default(),
@@ -206,6 +223,7 @@ impl Shell {
                 view: key("viewport", "Viewport"),
                 scene: key("scene", "Scene"),
                 properties: key("properties", "Properties"),
+                models: key("scene_models", "Models"),
                 settings: key("settings", "Settings"),
                 tree: key("tree", "Tree"),
                 tree_preview: key("tree_preview", "Preview"),
@@ -214,6 +232,7 @@ impl Shell {
                 biome_preview: key("biome_preview", "Biome preview"),
                 biome_library: key("biome_library", "Biome library"),
                 model: key("model", "Model"),
+                model_preview: key("model_preview", "Model preview"),
                 model_library: key("model_library", "Model library"),
             },
             reset_layout: false,
@@ -249,6 +268,7 @@ impl Shell {
 
 pub fn draw(ui: &Ui, state: &mut EditorState, shell: &mut Shell, renderer: &mut Renderer) {
     shell.guides.clear();
+    shell.dropping = None;
     if shell.stop_play {
         play::stop(shell);
     }
@@ -264,7 +284,7 @@ pub fn draw(ui: &Ui, state: &mut EditorState, shell: &mut Shell, renderer: &mut 
         Workspace::Scene => scene_workspace(ui, state, shell, renderer),
         Workspace::Trees => trees_workspace(ui, state, shell),
         Workspace::Biomes => biomes_workspace(ui, state, shell),
-        Workspace::Models => models_workspace(ui, state, shell),
+        Workspace::Models => models_workspace(ui, state, shell, renderer),
     }
 }
 
@@ -293,6 +313,16 @@ fn scene_workspace(ui: &Ui, state: &mut EditorState, shell: &mut Shell, renderer
     }
     scene_panel::draw(ui, &scene, &mut open, state, shell);
     shell.panels.scene = open;
+    let added = model_panel::beside_scene(
+        ui,
+        &shell.windows.models,
+        &mut shell.panels.models,
+        &mut state.models,
+        &mut shell.model_ui,
+    );
+    if let Some(model) = added {
+        scene_panel::add_model(state, shell, model, None);
+    }
     let mut open = shell.panels.properties;
     properties_panel::draw(ui, &properties, &mut open, state, shell);
     shell.panels.properties = open;
@@ -317,11 +347,16 @@ fn scene_workspace(ui: &Ui, state: &mut EditorState, shell: &mut Shell, renderer
         let selected = scene_panel::selected_entity(state, shell);
         let flying = shell.view_input.flying;
         // Hidden by what is in front of them, unlike the handles drawn next.
-        shell.guides = visuals::guides(state, selected);
+        shell.guides = visuals::guides(state, renderer.models(), selected);
         let taken = transform_tool::update(ui, state, selected, flying);
-        match markers::update(ui, state, selected, taken) {
+        match markers::update(ui, state, renderer.models(), selected, taken) {
             Some(Click::Marker(id)) => scene_panel::select(state, shell, id),
-            Some(Click::Empty) => scene_panel::clear_selection(shell),
+            Some(Click::Scene(view, ray)) => {
+                match model_pick::under(state, renderer.models(), &view, ray) {
+                    Some(id) => scene_panel::select(state, shell, id),
+                    None => scene_panel::clear_selection(shell),
+                }
+            }
             None => {}
         }
     }
@@ -402,7 +437,7 @@ fn biomes_workspace(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
 }
 
 /// The panels of the models. The scene is not drawn, and no tool is at work.
-fn models_workspace(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
+fn models_workspace(ui: &Ui, state: &mut EditorState, shell: &mut Shell, renderer: &mut Renderer) {
     state.view = None;
     shell.through = None;
     shell.scene_size = None;
@@ -410,13 +445,29 @@ fn models_workspace(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
     let windows = &shell.windows;
     let panels = &mut shell.panels;
     let library = &mut state.models;
-    model_panel::library(
+    let added = model_panel::library(
         ui,
         &windows.model_library,
         &mut panels.model_library,
         library,
+        &mut shell.model_ui,
+        &state.entities,
+        state.files.error_mut(),
     );
     model_panel::facts(ui, &windows.model, &mut panels.model, library);
+    model_preview::draw(
+        ui,
+        &windows.model_preview,
+        &mut panels.model_preview,
+        library,
+        renderer.models(),
+        &mut state.model_view,
+        shell.scale,
+    );
+    if let Some(model) = added {
+        scene_panel::add_model(state, shell, model, None);
+        shell.workspace = Workspace::Scene;
+    }
     file_menu::draw(ui, state);
     shell.cursor = ui.mouse_cursor();
 }
@@ -440,6 +491,7 @@ fn menu_bar(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
             Workspace::Scene => {
                 ui.menu_item_toggle_no_shortcut("Viewport", &mut panels.view, true);
                 ui.menu_item_toggle_no_shortcut("Scene", &mut panels.scene, true);
+                ui.menu_item_toggle_no_shortcut("Models", &mut panels.models, true);
                 ui.menu_item_toggle_no_shortcut("Properties", &mut panels.properties, true);
                 ui.menu_item_toggle_no_shortcut("Settings", &mut panels.settings, true);
             }
@@ -454,6 +506,7 @@ fn menu_bar(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
                 ui.menu_item_toggle_no_shortcut("Library", &mut panels.biome_library, true);
             }
             Workspace::Models => {
+                ui.menu_item_toggle_no_shortcut("Preview", &mut panels.model_preview, true);
                 ui.menu_item_toggle_no_shortcut("Model", &mut panels.model, true);
                 ui.menu_item_toggle_no_shortcut("Library", &mut panels.model_library, true);
             }
@@ -482,13 +535,18 @@ fn frame(state: &mut EditorState, shell: &mut Shell) {
     }
 }
 
-/// The scene on the left, the properties and the settings as tabs on the right,
+/// The scene over the models on the left, the properties and the settings as tabs on the right,
 /// the view in the rest.
 fn scene_layout(windows: &Windows) -> DockLayout {
     DockLayout::split(
         DockSplit::Left,
         0.16,
-        DockLayout::tabs([&windows.scene]),
+        DockLayout::split(
+            DockSplit::Down,
+            0.4,
+            DockLayout::tabs([&windows.models]),
+            DockLayout::tabs([&windows.scene]),
+        ),
         DockLayout::split(
             DockSplit::Right,
             0.26,
@@ -529,13 +587,18 @@ fn biomes_layout(windows: &Windows) -> DockLayout {
     )
 }
 
-/// The library on the left, the model in the rest.
+/// The library on the left, the model on the right, the preview in the rest.
 fn models_layout(windows: &Windows) -> DockLayout {
     DockLayout::split(
         DockSplit::Left,
-        0.24,
+        0.2,
         DockLayout::tabs([&windows.model_library]),
-        DockLayout::tabs([&windows.model]),
+        DockLayout::split(
+            DockSplit::Right,
+            0.32,
+            DockLayout::tabs([&windows.model]),
+            DockLayout::tabs([&windows.model_preview]),
+        ),
     )
 }
 
@@ -582,12 +645,12 @@ fn dock_space(ui: &Ui, state: &EditorState, shell: &mut Shell) {
             let (root, layout) = match shell.workspace {
                 // The name changes when a window joins the layout, so that a saved layout
                 // without it makes way for the new one.
-                Workspace::Scene => ("SceneDockSpace", scene_layout(&shell.windows)),
+                Workspace::Scene => ("SceneDockSpace2", scene_layout(&shell.windows)),
                 // The name changes when a window joins the layout, so that a
                 // saved layout without it makes way for the new one.
                 Workspace::Trees => ("TreeDockSpace2", trees_layout(&shell.windows)),
                 Workspace::Biomes => ("BiomeDockSpace", biomes_layout(&shell.windows)),
-                Workspace::Models => ("ModelDockSpace", models_layout(&shell.windows)),
+                Workspace::Models => ("ModelDockSpace2", models_layout(&shell.windows)),
             };
             let apply = if std::mem::take(&mut shell.reset_layout) {
                 DockLayoutApply::Replace

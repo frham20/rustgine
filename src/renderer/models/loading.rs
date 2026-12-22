@@ -6,6 +6,7 @@ use crate::{
     gpu::{texture, upload_to_gpu, Descriptors},
     models::{
         file,
+        hit::Solid,
         model::{Distances, Level, Material, Model, Part, Picture, Vertex},
         picture::{level_count, with_levels, Content},
     },
@@ -36,9 +37,13 @@ pub(super) struct GpuLevel {
 
 /// A model on the GPU.
 pub(super) struct GpuModel {
+    pub min: Vec3,
+    pub max: Vec3,
     pub center: Vec3,
     pub radius: f32,
     pub distances: Distances,
+    /// For the clicks in the editor's view.
+    pub solid: Solid,
     pub levels: Vec<GpuLevel>,
     pub materials: Vec<Material>,
     /// Kept for their views.
@@ -109,6 +114,7 @@ unsafe fn upload(device: &ID3D12Device, model: Model) -> Result<Upload> {
     let list: ID3D12GraphicsCommandList =
         device.CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, &allocator, None)?;
     let mut staging = Vec::new();
+    let solid = Solid::new(&model.levels);
     let levels = model
         .levels
         .into_iter()
@@ -141,9 +147,12 @@ unsafe fn upload(device: &ID3D12Device, model: Model) -> Result<Upload> {
     list.Close()?;
     Ok(Upload {
         model: GpuModel {
+            min: model.min,
+            max: model.max,
             center: (model.min + model.max) * 0.5,
             radius: (model.max - model.min).length() * 0.5,
             distances: model.distances,
+            solid,
             levels,
             materials: model.materials,
             _pictures: pictures,

@@ -7,7 +7,7 @@ use crate::{
     camera::Camera as EditorCamera,
     ecs::{
         component::{Camera, Light, Model},
-        id::EntityId,
+        id::{EntityId, ModelId},
         transform::Transform,
         world::{Error, World, MAX_ENTITIES},
     },
@@ -203,15 +203,40 @@ pub fn clear_selection(shell: &mut Shell) {
     shell.entity_ui.notice = None;
 }
 
-/// Where a new entity goes: the ground under the middle of the view, or else a
-/// little way in front of the camera.
+/// Where a new entity goes: the ground under the middle of the view.
 fn placement(state: &EditorState, camera: &EditorCamera) -> Vec3 {
-    let forward = camera.forward();
+    placement_along(state, camera.eye, camera.forward())
+}
+
+/// Where a ray of the view meets the ground or the water, or else a little way along
+/// it.
+pub fn placement_along(state: &EditorState, eye: Vec3, direction: Vec3) -> Vec3 {
     let curve = state.view.map_or(0.0, |view| view.curve);
     let map = &state.map;
-    match pick(map, camera.eye, forward, curve) {
+    match pick(map, eye, direction, curve) {
         Some(hit) => Vec3::new(hit.x, hit.y.max(map.water_level), hit.z),
-        None => camera.eye + forward * PLACE_AHEAD_M,
+        None => eye + direction * PLACE_AHEAD_M,
+    }
+}
+
+/// Adds an entity that shows a model, under its name: at `at`, or else in the middle of
+/// the view.
+pub fn add_model(state: &mut EditorState, shell: &mut Shell, model: ModelId, at: Option<Vec3>) {
+    let at = at.unwrap_or_else(|| placement(state, &shell.camera));
+    let name = state.models.name(model).unwrap_or("Model").to_owned();
+    let world = state.edit_entities();
+    match world.spawn(&name, Transform::at(at), None) {
+        Ok(id) => {
+            world.insert(
+                id,
+                Model {
+                    model: Some(model),
+                    ..Default::default()
+                },
+            );
+            select(state, shell, id);
+        }
+        Err(error) => shell.entity_ui.notice = Some(error.to_string()),
     }
 }
 

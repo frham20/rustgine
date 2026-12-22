@@ -1,22 +1,8 @@
-// The preview of the tree editor: a sky and a ground behind the tree, then the
-// tree lit by one Sun, the edges of its triangles, or its skeleton. The colours
-// written are the ones of the display (sRGB), as the interface draws them.
+#include "preview.hlsli"
 
-// The same block as `Constants` in `renderer/tree_preview.rs`.
-cbuffer Preview : register(b0) {
-    float3 eye;
-    float tanHalfFov;
-    float3 forward;
-    float aspect;
-    float3 right;
-    uint mode;
-    float3 up;
-    uint ground;
-    float3 sun;
-    float crownRadius;
-    float2 size;
-    float treeHeight;
-};
+// The tree of the tree editor, lit by one Sun, the edges of its triangles, or its
+// skeleton.
+
 cbuffer Draw : register(b1) {
     uint needles;
 };
@@ -28,65 +14,8 @@ Texture2D<float4> barkNormal : register(t2);
 SamplerState linearClamp : register(s0);
 SamplerState anisotropicWrap : register(s1);
 
-static const uint MODE_WIREFRAME = 1;
-static const uint MODE_SKELETON = 2;
-static const float NEAR_PLANE = 0.05;
-static const float3 HORIZON = float3(0.74, 0.82, 0.89);
-static const float3 ZENITH = float3(0.27, 0.45, 0.72);
-static const float3 FAR_GROUND = float3(0.36, 0.42, 0.26);
-static const float3 NEAR_GROUND = float3(0.37, 0.43, 0.27);
-static const float3 SKELETON_BACKGROUND = float3(0.09, 0.09, 0.10);
 static const float3 SKELETON_TRUNK = float3(210.0, 160.0, 110.0) / 255.0;
 static const float3 SKELETON_BRANCH = float3(120.0, 200.0, 140.0) / 255.0;
-
-// Reversed depth with no far plane: the depth is the near plane over the
-// distance along the view.
-float4 project(float3 position) {
-    float3 v = position - eye;
-    return float4(dot(v, right) / (tanHalfFov * aspect), dot(v, up) / tanHalfFov,
-                  NEAR_PLANE, dot(v, forward));
-}
-
-// Filmic curve that keeps the sunlit needles from clipping, then the encoding
-// of the display, for which gamma 2 stands.
-float3 display(float3 color) {
-    float3 mapped = (color * (2.51 * color + 0.03)) / (color * (2.43 * color + 0.59) + 0.14);
-    return sqrt(saturate(mapped));
-}
-
-float4 tree_sky_vs(uint id : SV_VertexID) : SV_Position {
-    return float4(id == 1 ? 3.0 : -1.0, id == 2 ? 3.0 : -1.0, 0.0, 1.0);
-}
-
-float4 tree_sky_ps(float4 position : SV_Position) : SV_Target {
-    if (mode == MODE_SKELETON) {
-        return float4(SKELETON_BACKGROUND, 1.0);
-    }
-    float2 ndc = float2(position.x / size.x * 2.0 - 1.0, 1.0 - position.y / size.y * 2.0);
-    float3 ray = normalize(forward + right * ndc.x * tanHalfFov * aspect + up * ndc.y * tanHalfFov);
-    if (ray.y > -1e-3) {
-        return float4(lerp(HORIZON, ZENITH, sqrt(smoothstep(0.0, 0.7, ray.y))), 1.0);
-    }
-    if (!ground) {
-        return float4(lerp(HORIZON, FAR_GROUND, 0.4), 1.0);
-    }
-    // The ground is the plane y = 0, with a soft oval for the shadow of the
-    // crown and a darkening at the foot of the trunk.
-    float t = -eye.y / ray.y;
-    float3 hit = eye + ray * t;
-    float2 ahead = sun.xz;
-    float2 toward = dot(ahead, ahead) > 1e-8 ? normalize(ahead) : float2(1.0, 0.0);
-    float height = max(sun.y, 0.25);
-    float2 d = hit.xz + toward * treeHeight * 0.21 / height;
-    float along = dot(d, toward) / (1.0 + 0.5 / height);
-    float across = dot(d, float2(-toward.y, toward.x));
-    float r = length(float2(along, across)) / max(crownRadius * 0.9, 0.5);
-    float shadow = 1.0 - 0.5 * (1.0 - smoothstep(0.5, 1.1, r));
-    float trunk = length(hit.xz) / max(crownRadius * 0.35, 0.4);
-    float contact = 1.0 - 0.35 * exp(-trunk * trunk);
-    // The ground fades into the haze with distance.
-    return float4(lerp(NEAR_GROUND * shadow * contact, HORIZON, smoothstep(25.0, 140.0, t)), 1.0);
-}
 
 struct TreeVertex {
     float3 position : POSITION;
@@ -158,12 +87,12 @@ float4 tree_ps(TreeSurface surface) : SV_Target {
     // Foliage is lit round the edge of its shade, since light goes through
     // needles.
     float direct = needles ? saturate((facing + 0.45) / 1.45) : max(facing, 0.0);
-    float3 sky = lerp(float3(0.06, 0.08, 0.05), float3(0.22, 0.30, 0.46), normal.y * 0.5 + 0.5);
+    float3 sky = skylight(normal);
     float occlusion = surface.occlusion;
     float shade = occlusion * occlusion * occlusion;
-    float3 color = albedo * (float3(2.6, 2.4, 2.05) * direct * shade + sky * occlusion);
+    float3 color = albedo * (SUNLIGHT * direct * shade + sky * occlusion);
     if (mode == MODE_WIREFRAME) {
-        color *= 0.45;
+        color *= WIREFRAME_DIM;
     }
     return float4(display(color), 1.0);
 }
@@ -174,7 +103,7 @@ float4 tree_wire_ps(TreeSurface surface) : SV_Target {
     if (needles) {
         needle(surface.uv);
     }
-    return float4(display(float3(1.2, 1.2, 1.2)), 1.0);
+    return float4(display(WIREFRAME), 1.0);
 }
 
 struct Segment {

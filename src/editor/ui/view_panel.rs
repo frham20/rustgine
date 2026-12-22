@@ -4,23 +4,24 @@
 
 use super::{
     icons::Icon,
-    panels,
+    model_panel, panels,
     panels::{button_grid, ToolButton},
-    Shell,
+    scene_panel, Shell,
 };
 use crate::editor::{tools::tree_tool, EditorState, ViewState};
 use crate::{
     camera::Camera,
     ecs::{
         component::{Light, LightKind, Model},
+        id::ModelId,
         world::World,
     },
     renderer::{view_texture, RenderMode, SceneView},
     scene::{Frame, ModelInstance, SceneLight, Spot},
 };
 use dear_imgui_rs::{
-    InvisibleButtonMouseButtons, InvisibleButtonOptions, Key, MouseButton, StyleVar, Ui,
-    WindowFlags, WindowHoveredFlags, WindowKey,
+    DragDropTargetFlags, InvisibleButtonMouseButtons, InvisibleButtonOptions, Key, MouseButton,
+    StyleVar, Ui, WindowFlags, WindowHoveredFlags, WindowKey,
 };
 use glam::{Mat4, Vec2, Vec3};
 
@@ -137,6 +138,7 @@ fn contents(ui: &Ui, key: &WindowKey, state: &mut EditorState, shell: &mut Shell
     // Taking every button also ends text editing in another panel.
     let options = InvisibleButtonOptions::new().mouse_buttons(InvisibleButtonMouseButtons::all());
     ui.invisible_button_options("##scene", size.to_array(), options);
+    let held = held_model(ui);
     let hovered = ui.is_item_hovered();
     let mouse = Vec2::from(ui.mouse_pos());
     let over = ui
@@ -188,8 +190,36 @@ fn contents(ui: &Ui, key: &WindowKey, state: &mut EditorState, shell: &mut Shell
     match shell.through.and_then(|id| state.entities.name(id)) {
         // Seen through a camera the view is a picture: no tool works on it.
         Some(name) => frame_of_camera(ui, position, size, name),
-        None => state.view = Some(view),
+        None => {
+            state.view = Some(view);
+            if let Some((model, dropped)) = held {
+                let (eye, direction) = view.ray_through(mouse);
+                let at = scene_panel::placement_along(state, eye, direction);
+                if dropped {
+                    scene_panel::add_model(state, shell, model, Some(at));
+                } else {
+                    // The view shows it where it would go.
+                    shell.dropping = Some(ModelInstance {
+                        model,
+                        world: Mat4::from_translation(at),
+                        cast_shadows: true,
+                    });
+                }
+            }
+        }
     }
+}
+
+/// The model that is dragged over the image that was just drawn, and whether it was let
+/// go there.
+fn held_model(ui: &Ui) -> Option<(ModelId, bool)> {
+    let flags = DragDropTargetFlags::BEFORE_DELIVERY
+        | DragDropTargetFlags::NO_DRAW_DEFAULT_RECT
+        | DragDropTargetFlags::NO_PREVIEW_TOOLTIP;
+    let target = ui.drag_drop_target()?;
+    let payload = target.accept_payload::<ModelId, _>(model_panel::DRAG_NAME, flags)?;
+    let held = payload.ok()?;
+    Some((held.data, held.delivery))
 }
 
 const CAMERA_FRAME: [f32; 4] = [1.0, 0.78, 0.25, 1.0];

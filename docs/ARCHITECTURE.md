@@ -13,7 +13,7 @@ Dependencies (`Cargo.toml`): `windows`, `glam`, `rayon`, `dear-imgui-rs`, `png` 
 | `src/interface.rs` | Dear ImGui context and the input that it receives (editor only) |
 | `src/runtime.rs` | The fly-through loop |
 | `src/editor/` | Editor state, loop (`app.rs`), panels (`ui/`), tools (`tools/`), settings (`persist.rs`), files (`map_file.rs`), measurement (`measure.rs`) |
-| `src/renderer.rs`, `src/renderer/` | `Renderer`: device, frame recording (`passes.rs`, `scene_view.rs`), targets, descriptor slots (`layout.rs`), map updates (`map_sync.rs`), scenery, interface drawing, tree preview (`tree_preview.rs`) |
+| `src/renderer.rs`, `src/renderer/` | `Renderer`: device, frame recording (`passes.rs`, `scene_view.rs`), targets, descriptor slots (`layout.rs`), map updates (`map_sync.rs`), scenery, interface drawing, previews of a tree and of a model (`preview.rs`, `preview/`) |
 | `src/pipeline.rs` | Main root signature and the graphics pipelines |
 | `src/gpu.rs` | Small D3D12 helpers: resources, barriers, uploads, descriptors, `Timeline`, formats |
 | `src/display.rs` | Adapter choice, HDR/SDR detection and levels |

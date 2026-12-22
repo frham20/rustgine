@@ -14,7 +14,7 @@
 
 | # | Pass | Code | Shaders | Skipped when | Timer (`GpuMark` interval) |
 |---|---|---|---|---|---|
-| 0 | Models: those that were loaded come in, the CPU chooses their copies and levels, their places are copied (a copy, no draw) | `Models::begin`, `Models::prepare` ([MODELS](MODELS.md)) | | no model in the scene | `lod` |
+| 0 | Models: those that were loaded come in, the CPU chooses their copies and levels, their places are copied (a copy, no draw) | `Models::receive`, `Models::show`, `Models::prepare` ([MODELS](MODELS.md)) | | no model in the scene | `lod` |
 | 1 | Terrain level of detail (compute) | `Terrain::prepare` | `terrain_lod.hlsl`, `terrain_seams.hlsl` | the mesh is settled for this view | `lod` |
 | 2 | Forest culling (compute): `count_forest`, `scan_forest`, `scatter_forest` for each tree of the biome, a level for each tree of the forest | `Landscape::prepare_forest_draws` | `forest_cull.hlsl` | views unchanged | `forest_draws` |
 | 3 | Trees settle on the refined ground | `Landscape::anchor_trees` | `forest_anchor.hlsl` | terrain unchanged | `anchor` |
@@ -62,7 +62,7 @@ What each shader does, briefly:
 | shadow array | `D32_FLOAT`, 4 layers | 512 to 4096 |
 | cloud shadow | `R8_UNORM` | 256², 96 m per texel, on the water-level plane |
 | view (editor) | swap chain format | viewport |
-| tree preview: colour and depth at 4 samples, resolved picture (`renderer/tree_preview.rs`) | `R8G8B8A8_UNORM`, `D32_FLOAT` | preview panel |
+| preview of a tree or a model: colour and depth at 4 samples, resolved picture (`renderer/preview.rs`) | `R8G8B8A8_UNORM`, `D32_FLOAT` | preview panel |
 
 Material classes (`gbuffer.hlsli`): 1 standard (the models), 2 matte ground (the land and the plants). Both take the same light from the Sun, the sky and the ground; the matte one has a weaker highlight and no reflection of the sky. Water kinds: 0 lake or sea, 1 river, 2 to 3 foam.
 
@@ -93,7 +93,7 @@ Main graphics root signature (`pipeline.rs`, `signature`):
 
 Static samplers: `s0` shadow comparison, `s1` anisotropic wrap, `s2` linear wrap (clouds), `s3` anisotropic clamp (landforms, bloom).
 
-Other root signatures: terrain LOD (`LodPipeline` in `terrain.rs`), forest compute (`Pipelines::new`: `forest_root` for the anchoring, `cull_root` for the culling, which reads the stands and the trees and writes the counts, the lists and the commands), grass compute (`grass/compute.rs`), ImGui (`renderer/imgui.rs`), tree preview (`renderer/tree_preview.rs`: constants `b0` and `b1`, table `t0`–`t2` with the cards, the bark colour and the bark normal; static samplers `s0` linear clamp, `s1` anisotropic wrap).
+Other root signatures: terrain LOD (`LodPipeline` in `terrain.rs`), forest compute (`Pipelines::new`: `forest_root` for the anchoring, `cull_root` for the culling, which reads the stands and the trees and writes the counts, the lists and the commands), grass compute (`grass/compute.rs`), ImGui (`renderer/imgui.rs`), previews (`renderer/preview.rs`: constants `b0`, constants `b1` with whether needles are drawn or the material of a model, table `t0`–`t2` with the cards, the bark colour and the bark normal, or the pictures of that material; static samplers `s0` linear clamp, `s1` anisotropic wrap).
 
 Surface pipelines come in three variants (`SurfacePipelines`: geometry, depth, wireframe). Grass uses mesh shaders when supported, else instancing (`--grass-path`).
 
@@ -119,11 +119,12 @@ HLSL trap: `condition ? f() : g()` evaluates both sides. Put costly work under `
 | Grass blades and groups | `grass.rs` `MAX_BLADES`, `grass/compute.rs` `GROUP_WIDTH` | `grass_common.hlsli`, `grass_generate.hlsl` |
 | Grass wind period | `scene.rs` `WIND_PERIOD` | `grass.hlsl` (0.65 rad/s) |
 | Levels of the forest 5 and their order | `trees/map_mesh.rs` `LEVELS`, `renderer/scenery/mod.rs` `LODS_PER_VIEW` and the eleven root constants of `prepare_forest_draws` (`FOREST_CONSTANTS`: the stand count and the tree count, the four distances at which the tree's levels end, five indices) | `forest_cull.hlsl` `LODS`, `ForestCull`; `scenery.hlsl` `CARDS_LOD`, `FACING_LOD` |
-| Material, places and vertices of the models | `renderer/models/mod.rs` `MaterialConstants` and the bits above it, `batches.rs` `Placement`, `models/model.rs` `Vertex` | `model.hlsl` |
+| Material, places and vertices of the models | `renderer/models/mod.rs` `MaterialConstants` and the bits above it, `batches.rs` `Placement`, `models/model.rs` `Vertex` | `model.hlsl`; the material in `model_preview.hlsl` too |
 | Tree seed scale 13.198 | `terrain/trees.rs` `SEED_SCALE` | `scenery.hlsl` |
 | Scale of the beams of sunlight 4 | `renderer/layout.rs` `GOD_RAYS_DIVISOR` | `god_rays.hlsl` `RAYS_DIVISOR` |
 | Cloud shapes and constants | `clouds.rs` `Shape`, `CloudSettings::constants` | `clouds.hlsli` |
-| Tree preview constants, view modes and vertex layout | `renderer/tree_preview.rs` `Constants`, `trees/model.rs` `Vertex` | `tree_preview.hlsl` |
+| Preview constants and view modes | `renderer/preview.rs` `Constants` | `preview.hlsli` |
+| Vertices of the previews | `trees/model.rs` `Vertex`, `models/model.rs` `Vertex` | `tree_preview.hlsl`, `model_preview.hlsl` |
 | Root and slot indices | `pipeline.rs`, `renderer/layout.rs` | the `register(...)` of each shader |
 
 A mismatch compiles and runs: it shows as a wrong picture or a device removal.

@@ -1,5 +1,6 @@
 //! The saved biomes: one `.rgbiome` file each, in a folder of the user's.
 
+use super::file_name::file_name;
 use crate::biomes::{biome::Biome, file};
 use std::{env, fs, path::PathBuf};
 
@@ -63,12 +64,7 @@ impl BiomeLibrary {
             .folder
             .as_ref()
             .ok_or("There is no folder for biomes.")?;
-        let name = name.trim();
-        let forbidden = |c: char| c.is_control() || "<>:\"/\\|?*".contains(c);
-        if name.is_empty() || name.ends_with('.') || name.contains(forbidden) {
-            return Err(format!("\"{name}\" cannot be the name of a file."));
-        }
-        Ok(folder.join(format!("{name}.{}", file::EXTENSION)))
+        Ok(folder.join(format!("{}.{}", file_name(name)?, file::EXTENSION)))
     }
 
     /// Whether `name` can be saved under.

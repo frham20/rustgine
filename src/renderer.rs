@@ -7,19 +7,19 @@ mod layout;
 mod map_sync;
 mod models;
 mod passes;
+mod preview;
 mod sampled_texture;
 mod scene;
 mod scene_view;
 mod scenery;
 mod targets;
 mod terrain_textures;
-mod tree_preview;
 
 pub use self::guides::{layout as guide_layout, Guide};
 pub use self::icon_atlas::{icon_texture, SIZE as ICON_ATLAS_SIZE};
 pub use self::models::Models;
+pub use self::preview::{preview_texture, ModelPreview, Preview, TreePreview};
 pub use self::scene_view::{view_texture, SceneView};
-pub use self::tree_preview::{preview_texture, TreePreview};
 use self::{
     imgui::Overlay,
     layout::{
@@ -28,10 +28,10 @@ use self::{
         UNUSED_SRV,
     },
     map_sync::MapSync,
+    preview::Previewer,
     scene::RenderScene,
     scene_view::ViewTarget,
     targets::{create_cloud_target, create_shadow, Targets},
-    tree_preview::TreePreviewer,
 };
 use crate::{
     atmosphere::Atmosphere,
@@ -151,8 +151,8 @@ pub struct Renderer {
     scene: RenderScene,
     /// The image of the scene that the editor shows in a panel.
     view: Option<ViewTarget>,
-    /// What draws the preview of the tree editor.
-    preview: TreePreviewer,
+    /// What draws the previews of the Trees and Models workspaces.
+    preview: Previewer,
     width: u32,
     height: u32,
     output: Output,
@@ -321,7 +321,7 @@ impl Renderer {
             overlay.user_descriptor(&srv, imgui::ICON_SLOT),
             &mut staging,
         )?;
-        let preview = TreePreviewer::new(&device)?;
+        let preview = Previewer::new(&device)?;
         list.Close()?;
         let mut timeline = Timeline::new(&device)?;
         queue.ExecuteCommandLists(&[Some(list.cast()?)]);

@@ -12,7 +12,7 @@ use super::layout::{BUFFER_COUNT, MODEL_MATERIALS, MODEL_PICTURES_SRV, PICTURES_
 use crate::{
     ecs::id::ModelId,
     gpu::{buffer, transition, upload, Descriptors, SRV},
-    models::model::{Material, Vertex},
+    models::model::{Distances, Material, Vertex},
     pipeline::{
         ModelFaces, ModelPipelines, SurfacePass, INSTANCE_BASE_ROOT, MODEL_CONSTANTS,
         MODEL_MATERIAL_ROOT, MODEL_PICTURES_ROOT, PASS_CONSTANT_ROOT, TREE_LIST_ROOT,
@@ -20,6 +20,7 @@ use crate::{
     scene::{Frame, ModelInstance, SHADOW_CASCADES},
     terrain::Projection,
 };
+use glam::{Mat4, Vec3};
 use std::{collections::HashMap, mem::size_of, path::PathBuf};
 use windows::{
     core::{Interface, Result},
@@ -198,16 +199,15 @@ impl Models {
         self.entries.get(&id)?.ready.as_ref()
     }
 
-    /// Takes in the models that were loaded, and what the scene has now. Returns whether
-    /// that may change the shadows. The GPU has done with frame slot `i`.
-    pub(super) unsafe fn begin(
+    /// Takes in the models that were loaded. Call it once a frame, when the GPU has done
+    /// with frame slot `i`.
+    pub(super) unsafe fn receive(
         &mut self,
         device: &ID3D12Device,
         queue: &ID3D12CommandQueue,
         heap: &Descriptors,
         i: usize,
-        instances: &[ModelInstance],
-    ) -> Result<bool> {
+    ) -> Result<()> {
         for model in std::mem::take(&mut self.retired[i]).models {
             let slots = model.looks.iter().map(|look| look.slot);
             self.free.extend(slots.filter(|&slot| slot != 0));
@@ -237,12 +237,52 @@ impl Models {
             self.retired[i].models.extend(old);
             self.changed = true;
         }
+        Ok(())
+    }
+
+    /// Takes the copies that the scene has now. Returns whether they, or what became of
+    /// their models, may change the shadows.
+    pub(super) fn show(&mut self, instances: &[ModelInstance]) -> bool {
         if self.instances != instances {
             self.instances.clear();
             self.instances.extend_from_slice(instances);
             self.changed = true;
         }
-        Ok(std::mem::take(&mut self.changed))
+        std::mem::take(&mut self.changed)
+    }
+
+    /// Whether a model is there to be drawn.
+    pub fn drawable(&self, id: ModelId) -> bool {
+        self.ready(id).is_some()
+    }
+
+    /// The box of a model, if it is there.
+    pub fn bounds(&self, id: ModelId) -> Option<(Vec3, Vec3)> {
+        let model = &self.ready(id)?.gpu;
+        Some((model.min, model.max))
+    }
+
+    /// Sets how far a model is drawn, in place of what its file said.
+    pub fn set_distances(&mut self, id: ModelId, distances: Distances) {
+        let ready = self.entries.get_mut(&id).and_then(|e| e.ready.as_mut());
+        if let Some(ready) = ready.filter(|ready| ready.gpu.distances != distances) {
+            ready.gpu.distances = distances;
+            self.changed = true;
+        }
+    }
+
+    /// How far along a ray, in lengths of `direction`, a copy of a model is met. A copy
+    /// too far from `origin` to be drawn is not.
+    pub fn hit(&self, id: ModelId, world: &Mat4, origin: Vec3, direction: Vec3) -> Option<f32> {
+        let model = &self.ready(id)?.gpu;
+        let distance = world.transform_point3(model.center).distance(origin);
+        model.distances.level_at(distance, model.levels.len())?;
+        // A length along the ray is the same in the space of the model.
+        let to_model = world.inverse();
+        model.solid.hit(
+            to_model.transform_point3(origin),
+            to_model.transform_vector3(direction),
+        )
     }
 
     /// Submits the commands that fill a model, and gives its materials their tables.
@@ -385,42 +425,42 @@ impl Models {
             let Some(ready) = self.ready(batch.model) else {
                 continue;
             };
-            let level = &ready.gpu.levels[batch.level];
-            list.IASetVertexBuffers(
-                0,
-                Some(&[D3D12_VERTEX_BUFFER_VIEW {
-                    BufferLocation: level.vertices.GetGPUVirtualAddress(),
-                    SizeInBytes: level.vertex_bytes,
-                    StrideInBytes: size_of::<Vertex>() as u32,
-                }]),
-            );
-            list.IASetIndexBuffer(Some(&D3D12_INDEX_BUFFER_VIEW {
-                BufferLocation: level.indices.GetGPUVirtualAddress(),
-                SizeInBytes: level.index_count * 4,
-                Format: DXGI_FORMAT_R32_UINT,
-            }));
             list.SetGraphicsRoot32BitConstant(INSTANCE_BASE_ROOT, batch.run.start, 0);
-            for part in &level.parts {
-                let look = &ready.looks[part.material as usize];
-                if faces_set != Some(look.faces) {
-                    list.SetPipelineState(pipeline(look.faces));
-                    faces_set = Some(look.faces);
-                }
+            ready.draw(
+                list,
+                heap,
+                (batch.level, batch.run.len() as u32),
+                [MODEL_PICTURES_ROOT, MODEL_MATERIAL_ROOT],
                 // The shadow of what is not cut out has no pixel shader.
-                if !shadow || look.faces == ModelFaces::Cutout {
-                    list.SetGraphicsRootDescriptorTable(
-                        MODEL_PICTURES_ROOT,
-                        heap.gpu(MODEL_PICTURES_SRV + PICTURES_PER_MATERIAL * look.slot),
-                    );
-                    list.SetGraphicsRoot32BitConstants(
-                        MODEL_MATERIAL_ROOT,
-                        MODEL_CONSTANTS,
-                        std::ptr::from_ref(&look.constants).cast(),
-                        0,
-                    );
-                }
-                list.DrawIndexedInstanced(part.count, batch.run.len() as u32, part.first, 0, 0);
-            }
+                |faces| !shadow || faces == ModelFaces::Cutout,
+                &mut faces_set,
+                &pipeline,
+            );
+        }
+    }
+
+    /// Draws one copy of a level of a model with the pipelines of someone else, whose
+    /// root parameters for the pictures and for the material are `roots`.
+    pub(super) unsafe fn draw_alone<'a>(
+        &self,
+        list: &ID3D12GraphicsCommandList,
+        heap: &Descriptors,
+        id: ModelId,
+        level: usize,
+        roots: [u32; 2],
+        pipeline: impl Fn(ModelFaces) -> &'a ID3D12PipelineState,
+    ) {
+        let ready = self.ready(id);
+        if let Some(ready) = ready.filter(|ready| level < ready.gpu.levels.len()) {
+            ready.draw(
+                list,
+                heap,
+                (level, 1),
+                roots,
+                |_| true,
+                &mut None,
+                &pipeline,
+            );
         }
     }
 
@@ -446,6 +486,57 @@ impl Models {
         self.draw_batches(list, heap, batches, Projection::Shadow, |faces| {
             self.pipes.shadow(faces)
         });
+    }
+}
+
+impl Ready {
+    /// Draws copies of a level, a draw for each of its materials. `looks` says which
+    /// faces need their material, and `faces_set` holds those whose pipeline is set.
+    #[allow(clippy::too_many_arguments)]
+    unsafe fn draw<'a>(
+        &self,
+        list: &ID3D12GraphicsCommandList,
+        heap: &Descriptors,
+        (level, copies): (usize, u32),
+        [pictures_root, material_root]: [u32; 2],
+        looks: impl Fn(ModelFaces) -> bool,
+        faces_set: &mut Option<ModelFaces>,
+        pipeline: &impl Fn(ModelFaces) -> &'a ID3D12PipelineState,
+    ) {
+        let level = &self.gpu.levels[level];
+        list.IASetVertexBuffers(
+            0,
+            Some(&[D3D12_VERTEX_BUFFER_VIEW {
+                BufferLocation: level.vertices.GetGPUVirtualAddress(),
+                SizeInBytes: level.vertex_bytes,
+                StrideInBytes: size_of::<Vertex>() as u32,
+            }]),
+        );
+        list.IASetIndexBuffer(Some(&D3D12_INDEX_BUFFER_VIEW {
+            BufferLocation: level.indices.GetGPUVirtualAddress(),
+            SizeInBytes: level.index_count * 4,
+            Format: DXGI_FORMAT_R32_UINT,
+        }));
+        for part in &level.parts {
+            let look = &self.looks[part.material as usize];
+            if *faces_set != Some(look.faces) {
+                list.SetPipelineState(pipeline(look.faces));
+                *faces_set = Some(look.faces);
+            }
+            if looks(look.faces) {
+                list.SetGraphicsRootDescriptorTable(
+                    pictures_root,
+                    heap.gpu(MODEL_PICTURES_SRV + PICTURES_PER_MATERIAL * look.slot),
+                );
+                list.SetGraphicsRoot32BitConstants(
+                    material_root,
+                    MODEL_CONSTANTS,
+                    std::ptr::from_ref(&look.constants).cast(),
+                    0,
+                );
+            }
+            list.DrawIndexedInstanced(part.count, copies, part.first, 0, 0);
+        }
     }
 }
 

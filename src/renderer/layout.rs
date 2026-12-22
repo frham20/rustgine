@@ -1,7 +1,7 @@
 //! Where each target lives in the descriptor heaps of the renderer, and the
 //! register tables of the shaders follow the same order.
 
-use super::tree_preview::TEXTURE_COUNT;
+use super::preview::TEXTURE_COUNT;
 use crate::{biomes::biome::MAX_TREES, gpu::GBUFFER_FORMATS, scene::SHADOW_CASCADES};
 use windows::Win32::Graphics::Direct3D12::*;
 
@@ -16,7 +16,7 @@ pub(super) const BLOOM_RTV: usize = WATER_RTV + 1;
 pub(super) const BLOOM_LEVELS: usize = 6;
 pub(super) const GOD_RAYS_RTV: usize = BLOOM_RTV + BLOOM_LEVELS;
 pub(super) const VIEW_RTV: usize = GOD_RAYS_RTV + 1;
-/// The multisampled target of the tree preview.
+/// The multisampled target of the previews.
 pub(super) const PREVIEW_RTV: usize = VIEW_RTV + 1;
 /// The beams of sunlight are marched at this fraction of the scene's size, as
 /// `RAYS_DIVISOR` in `god_rays.hlsl`.
@@ -24,7 +24,7 @@ pub(super) const GOD_RAYS_DIVISOR: u32 = 4;
 pub(super) const CLOUD_SHADOW_SIZE: u32 = 256;
 pub(super) const DEPTH_DSV: usize = 0;
 pub(super) const SHADOW_DSV: usize = 1;
-/// The multisampled depth of the tree preview, after the shadow cascades.
+/// The multisampled depth of the previews, after the shadow cascades.
 pub(super) const PREVIEW_DSV: usize = SHADOW_DSV + SHADOW_CASCADES;
 pub(super) const COLOR_SRV: usize = 0;
 pub(super) const SHADOW_SRV: usize = 1;

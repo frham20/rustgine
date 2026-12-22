@@ -85,8 +85,11 @@ fn main() {
         ("lake_ps", "ps_6_0"),
         ("imgui_vs", "vs_6_0"),
         ("imgui_ps", "ps_6_0"),
-        ("tree_sky_vs", "vs_6_0"),
-        ("tree_sky_ps", "ps_6_0"),
+        ("preview_sky_vs", "vs_6_0"),
+        ("preview_sky_ps", "ps_6_0"),
+        ("model_preview_vs", "vs_6_0"),
+        ("model_preview_ps", "ps_6_0"),
+        ("model_preview_wire_ps", "ps_6_0"),
         ("tree_vs", "vs_6_0"),
         ("tree_ps", "ps_6_0"),
         ("tree_wire_ps", "ps_6_0"),
@@ -111,6 +114,10 @@ fn main() {
             || entry.starts_with("lake_")
         {
             "shaders/scenery.hlsl"
+        } else if entry.starts_with("preview_") {
+            "shaders/preview_sky.hlsl"
+        } else if entry.starts_with("model_preview_") {
+            "shaders/model_preview.hlsl"
         } else if entry.starts_with("model_") {
             "shaders/model.hlsl"
         } else if entry.starts_with("god_rays_") {

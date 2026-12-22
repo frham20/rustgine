@@ -3,9 +3,11 @@
 mod app;
 mod biome_editor;
 mod biome_library;
+mod file_name;
 mod map_file;
 mod measure;
 mod model_library;
+mod model_view;
 mod persist;
 mod tools;
 mod tree_editor;
@@ -128,6 +130,8 @@ pub struct EditorState {
     pub biomes: biome_editor::BiomeEditor,
     /// The models that the entities can show, and their import.
     pub models: model_library::ModelLibrary,
+    /// How the Models workspace looks at the chosen model.
+    pub model_view: model_view::ModelView,
     /// Taken by the frame loop after each frame.
     pub change: MapChange,
     /// Where the trees placed by hand changed, taken after each frame like
@@ -161,6 +165,7 @@ impl EditorState {
             tree_editor: tree_editor::TreeEditor::new(),
             biomes: biome_editor::BiomeEditor::new(),
             models: model_library::ModelLibrary::open(),
+            model_view: Default::default(),
             change: MapChange::None,
             tree_change: None,
             unsaved: false,

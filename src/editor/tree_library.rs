@@ -1,5 +1,6 @@
 //! The saved trees: one `.rgtree` file each, in a folder of the user's.
 
+use super::file_name::file_name;
 use crate::trees::file::{self, Tree};
 use std::{env, fs, path::PathBuf};
 
@@ -66,12 +67,7 @@ impl TreeLibrary {
             .folder
             .as_ref()
             .ok_or("There is no folder for trees.")?;
-        let name = name.trim();
-        let forbidden = |c: char| c.is_control() || "<>:\"/\\|?*".contains(c);
-        if name.is_empty() || name.ends_with('.') || name.contains(forbidden) {
-            return Err(format!("\"{name}\" cannot be the name of a file."));
-        }
-        Ok(folder.join(format!("{name}.{}", file::EXTENSION)))
+        Ok(folder.join(format!("{}.{}", file_name(name)?, file::EXTENSION)))
     }
 
     /// Whether `name` can be saved under.

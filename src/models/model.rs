@@ -126,6 +126,24 @@ impl Distances {
         self
     }
 
+    /// The same for a model of `levels` levels: only the distances that it uses hold back
+    /// one another, and the others stay between the last of them and the end.
+    pub fn fitted(mut self, levels: usize) -> Self {
+        let (used, unused) = self.ends_m.split_at_mut(levels - 1);
+        let mut least = 0.0_f32;
+        for end in used {
+            *end = end.max(least).min(MAX_DISTANCE_M);
+            least = *end;
+        }
+        self.hide_m = self.hide_m.map(|hide| hide.max(least).min(MAX_DISTANCE_M));
+        let most = self.hide_m.unwrap_or(MAX_DISTANCE_M);
+        for end in unused {
+            *end = end.clamp(least, most);
+            least = *end;
+        }
+        self
+    }
+
     /// The level that a model of `levels` levels shows at this distance; `None` past
     /// the one where it is no longer drawn.
     pub fn level_at(&self, distance_m: f32, levels: usize) -> Option<usize> {

@@ -382,7 +382,7 @@ impl Measure {
             }
         }
         // `RG_MODEL=name,count,spacing_m`: copies of a model of the library, on a square
-        // grid around the middle of the map, on the ground.
+        // grid around the middle of the map, on the ground. The Models workspace shows it.
         if let Ok(value) = std::env::var("RG_MODEL") {
             let mut words = value.split(',').map(str::trim);
             let name = words.next().unwrap_or_default();
@@ -390,8 +390,9 @@ impl Measure {
             let spacing: f32 = words.next().and_then(|w| w.parse().ok()).unwrap_or(10.0);
             let found = state.models.entries().iter().find(|e| e.name == name);
             let model = found.map(|entry| entry.id);
-            if model.is_none() {
-                eprintln!("RG_MODEL: the library has no model named {name}");
+            match model {
+                Some(id) => state.models.select(id),
+                None => eprintln!("RG_MODEL: the library has no model named {name}"),
             }
             let side = (count as f32).sqrt().ceil() as usize;
             for i in 0..count {

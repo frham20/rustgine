@@ -1,0 +1,97 @@
+//! How the Models workspace looks at the chosen model. The renderer draws the preview
+//! from this.
+
+use super::model_library::Facts;
+use crate::{
+    ecs::id::ModelId,
+    renderer::ModelPreview,
+    trees::view::{OrbitCamera, ViewSettings, FOV_Y},
+};
+use glam::{Vec2, Vec3};
+
+/// The radius, in the space of the preview, that every model is brought to: the camera,
+/// the ground and the haze are made for things of the size of a tree.
+const RADIUS: f32 = 5.0;
+/// The room left around the model.
+const MARGIN: f32 = 1.1;
+
+pub struct ModelView {
+    pub view: ViewSettings,
+    pub camera: OrbitCamera,
+    /// Whether the model turns on its own.
+    pub turntable: bool,
+    /// The level of detail that is shown.
+    pub level: usize,
+    /// The model that the camera was put in front of, with its box.
+    framed: Option<(ModelId, Vec3, Vec3)>,
+    /// The size of the preview in pixels, once it has been shown.
+    size: Option<[u32; 2]>,
+}
+
+impl Default for ModelView {
+    fn default() -> Self {
+        Self {
+            view: ViewSettings::default(),
+            camera: OrbitCamera::framing(2.0 * RADIUS),
+            turntable: false,
+            level: 0,
+            framed: None,
+            size: None,
+        }
+    }
+}
+
+/// What the sizes of a model are multiplied by in the preview.
+fn fit(min: Vec3, max: Vec3) -> f32 {
+    RADIUS / (0.5 * (max - min).length()).max(1e-6)
+}
+
+impl ModelView {
+    /// Puts the camera back to see the whole model, from the side that it looks at.
+    pub fn frame(&mut self) {
+        let Some((_, min, max)) = self.framed else {
+            return;
+        };
+        let turn = self.camera.yaw;
+        self.camera = OrbitCamera {
+            distance: MARGIN * RADIUS / (FOV_Y * 0.5).sin(),
+            target: Vec3::Y * (0.5 * (max.y - min.y) * fit(min, max)),
+            ..OrbitCamera::framing(1.0)
+        };
+        self.camera.yaw = turn;
+    }
+
+    /// Brings the camera and the level up to date for a preview of `size` pixels of
+    /// this model. `seconds` is the time since the last frame.
+    pub fn refresh(&mut self, size: [u32; 2], seconds: f32, id: ModelId, facts: &Facts) {
+        if self.turntable {
+            self.camera.yaw += seconds.min(0.1) * 0.5;
+        }
+        let seen = Some((id, facts.min, facts.max));
+        if self.framed != seen {
+            self.framed = seen;
+            self.level = 0;
+            self.frame();
+        }
+        self.level = self.level.min(facts.levels.len() - 1);
+        self.size = Some(size);
+    }
+
+    /// What the renderer draws in the preview.
+    pub fn preview(&self, id: ModelId) -> Option<ModelPreview> {
+        let (_, min, max) = self.framed.filter(|(framed, ..)| *framed == id)?;
+        let fit = fit(min, max);
+        let sides = max - min;
+        Some(ModelPreview {
+            size: self.size?,
+            model: id,
+            level: self.level,
+            camera: self.camera,
+            view: self.view,
+            origin: Vec3::new(0.5 * (min.x + max.x), min.y, 0.5 * (min.z + max.z)),
+            fit,
+            height: sides.y * fit,
+            foot_radius: 0.5 * Vec2::new(sides.x, sides.z).max_element() * fit,
+        })
+    }
+}

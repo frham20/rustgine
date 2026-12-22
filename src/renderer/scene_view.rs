@@ -5,7 +5,7 @@
 use super::{
     imgui::user_texture_id,
     layout::{SAMPLE_STATE, VIEW_RTV},
-    tree_preview::TreePreview,
+    preview::Preview,
     Guide, RenderMode, Renderer,
 };
 use crate::{
@@ -56,14 +56,14 @@ pub fn view_texture() -> TextureId {
 
 impl Renderer {
     /// Draws the interface, with the scene in its view panel if it shows one, and
-    /// the tree preview drawn into its picture if the interface shows that.
-    /// Returns whether the terrain mesh of that view is still changing, or a model is
-    /// still being loaded.
+    /// the preview of a workspace drawn into its picture if the interface shows one.
+    /// Returns whether the terrain mesh of that view is still changing, or a model of the
+    /// view or of the preview is still being loaded.
     pub unsafe fn draw_editor(
         &mut self,
         interface: PendingFrame<'_>,
         view: Option<SceneView<'_>>,
-        preview: Option<TreePreview<'_>>,
+        preview: Option<Preview<'_>>,
         capture: Option<&Path>,
     ) -> AppResult<bool> {
         let started = std::time::Instant::now();
@@ -83,6 +83,9 @@ impl Renderer {
         slot.overlay_staging.clear();
         slot.allocator.Reset()?;
         self.list.Reset(&slot.allocator, None)?;
+        let models = &mut self.scene.models;
+        models.receive(&self.device, &self.queue, &self.srv, i)?;
+        let mut refining = matches!(preview, Some(Preview::Model(_))) && models.loading();
         if let Some(preview) = &preview {
             self.record_preview(i, preview)?;
         }
@@ -91,7 +94,6 @@ impl Renderer {
         } else {
             None
         };
-        let mut refining = false;
         let mut triangles = None;
         if let Some(view) = &view {
             refining = self.record_scene(

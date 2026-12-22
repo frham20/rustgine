@@ -36,8 +36,7 @@ pub(super) const TEXTURE_SLOTS: usize = MANAGED_SLOTS + USER_SLOTS;
 /// it, and in the colours of the style. The other user slots hold images that
 /// are already finished.
 pub(super) const ICON_SLOT: usize = 1;
-/// The user slot of the picture of the tree preview, which the editor renders on
-/// the CPU in sRGB. It is drawn like the icons.
+/// The user slot of the picture of a preview, in sRGB. It is drawn like the icons.
 pub(super) const PREVIEW_SLOT: usize = 2;
 
 /// The id under which the interface draws the user texture of `slot`.

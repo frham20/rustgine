@@ -1,5 +1,5 @@
 //! The entities in the view: a symbol and the name of each one at its place, which
-//! a click selects. They are drawn by the interface over the image, so they are
+//! a click selects. One whose model is drawn has none, as its model is there to click. They are drawn by the interface over the image, so they are
 //! seen in the editor and not in the game.
 
 use crate::ecs::{
@@ -7,9 +7,10 @@ use crate::ecs::{
     id::EntityId,
     world::World,
 };
-use crate::editor::{ui::icons::Glyph, EditorState};
+use crate::editor::{ui::icons::Glyph, EditorState, ViewState};
+use crate::renderer::Models;
 use dear_imgui_rs::{MouseButton, Ui};
-use glam::Vec2;
+use glam::{Vec2, Vec3};
 
 /// How many entities get a marker. A scene with more still works; the rest only
 /// show in the tree.
@@ -38,8 +39,16 @@ fn glyph(world: &World, id: EntityId) -> Glyph {
 pub enum Click {
     /// It took the marker of this entity.
     Marker(EntityId),
-    /// It took nothing that can be selected.
-    Empty,
+    /// It took no marker: the ray of the view under the mouse.
+    Scene(ViewState, (Vec3, Vec3)),
+}
+
+/// Whether the view shows the entity by its model alone.
+fn shown_by_model(world: &World, models: &Models, id: EntityId) -> bool {
+    let model = world.get::<Model>(id).and_then(|model| model.model);
+    model.is_some_and(|model| models.drawable(model))
+        && world.get::<Camera>(id).is_none()
+        && world.get::<Light>(id).is_none()
 }
 
 /// Draws the markers, and returns what a left click on the view took. A brush owns
@@ -47,6 +56,7 @@ pub enum Click {
 pub fn update(
     ui: &Ui,
     state: &EditorState,
+    models: &Models,
     selected: Option<EntityId>,
     taken: bool,
 ) -> Option<Click> {
@@ -54,7 +64,8 @@ pub fn update(
     let world = &state.entities;
     let mouse = Vec2::from(ui.mouse_pos());
     let mut markers = Vec::new();
-    for id in world.ids().into_iter().take(MAX_MARKERS) {
+    let marked = |&id: &EntityId| Some(id) == selected || !shown_by_model(world, models, id);
+    for id in world.ids().into_iter().filter(marked).take(MAX_MARKERS) {
         let Some(matrix) = world.world_matrix(id) else {
             continue;
         };
@@ -99,8 +110,6 @@ pub fn update(
             }
         }
     });
-    if free.is_none() || !ui.is_mouse_clicked(MouseButton::Left) {
-        return None;
-    }
-    Some(hovered.map_or(Click::Empty, Click::Marker))
+    let ray = free.filter(|_| ui.is_mouse_clicked(MouseButton::Left))?;
+    Some(hovered.map_or(Click::Scene(view, ray), Click::Marker))
 }

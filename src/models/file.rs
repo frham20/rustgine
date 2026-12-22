@@ -78,8 +78,7 @@ fn encode(model: &Model) -> Result<Vec<u8>, String> {
     for warning in &model.warnings {
         out.text(warning);
     }
-    out.floats(&model.distances.ends_m);
-    out.floats(&[model.distances.hide_m.unwrap_or(0.0)]);
+    write_distances(&mut out, &model.distances);
     out.floats(&model.min.to_array());
     out.floats(&model.max.to_array());
     out.count(model.materials.len());
@@ -127,13 +126,24 @@ fn encode(model: &Model) -> Result<Vec<u8>, String> {
     }
     let body = out.0;
     let mut bytes = Vec::with_capacity(HEADER_BYTES + body.len());
-    bytes.extend(MAGIC);
-    bytes.extend(VERSION.to_le_bytes());
-    bytes.extend(model.id.bits().to_le_bytes());
-    bytes.extend((body.len() as u64).to_le_bytes());
-    bytes.extend(checksum(&body).to_le_bytes());
+    bytes.extend(header(model.id, &body));
     bytes.extend(body);
     Ok(bytes)
+}
+
+fn header(id: ModelId, body: &[u8]) -> Vec<u8> {
+    let mut bytes = Vec::with_capacity(HEADER_BYTES);
+    bytes.extend(MAGIC);
+    bytes.extend(VERSION.to_le_bytes());
+    bytes.extend(id.bits().to_le_bytes());
+    bytes.extend((body.len() as u64).to_le_bytes());
+    bytes.extend(checksum(body).to_le_bytes());
+    bytes
+}
+
+fn write_distances(out: &mut Writer, distances: &Distances) {
+    out.floats(&distances.ends_m);
+    out.floats(&[distances.hide_m.unwrap_or(0.0)]);
 }
 
 /// Reads values out of the body of a file, which is an error once it has run out.
@@ -251,18 +261,29 @@ fn read_header(bytes: &[u8]) -> Result<(ModelId, u64, u64), String> {
     Ok((id, long()?, long()?))
 }
 
-fn decode(bytes: &[u8]) -> Result<Model, String> {
+/// The identity in a file, and the body once its checksum has been checked.
+fn open(bytes: &[u8]) -> Result<(ModelId, Reader<'_>), String> {
     let (id, length, sum) = read_header(bytes)?;
     let body = &bytes[HEADER_BYTES..];
     if body.len() as u64 != length || checksum(body) != sum {
         return Err("It is cut short or damaged.".into());
     }
-    let mut reader = Reader(body);
+    Ok((id, Reader(body)))
+}
+
+/// The source and the warnings, which the distances follow.
+fn read_origin(reader: &mut Reader) -> Result<(String, Vec<String>), String> {
     let source = reader.text()?;
     let mut warnings = Vec::new();
     for _ in 0..reader.count(MAX_WARNINGS)? {
         warnings.push(reader.text()?);
     }
+    Ok((source, warnings))
+}
+
+fn decode(bytes: &[u8]) -> Result<Model, String> {
+    let (id, mut reader) = open(bytes)?;
+    let (source, warnings) = read_origin(&mut reader)?;
     let ends_m = reader.floats()?;
     let [hide] = reader.floats()?;
     let distances = Distances {
@@ -341,10 +362,58 @@ pub fn load_id(path: &Path) -> Result<ModelId, String> {
     read_header(&bytes).map(|(id, ..)| id)
 }
 
-/// Writes beside the file first, so that a failure does not lose the old one.
 pub fn save(model: &Model, path: &Path) -> io::Result<()> {
-    let bytes = encode(model).map_err(io::Error::other)?;
+    write(&encode(model).map_err(io::Error::other)?, path)
+}
+
+/// Puts other distances in a file, and leaves the rest of it as it is.
+pub fn save_distances(distances: &Distances, path: &Path) -> Result<(), String> {
+    let mut bytes = fs::read(path).map_err(|error| error.to_string())?;
+    let (id, mut reader) = open(&bytes)?;
+    read_origin(&mut reader)?;
+    let at = bytes.len() - reader.0.len();
+    let mut out = Writer::default();
+    write_distances(&mut out, distances);
+    bytes[at..at + out.0.len()].copy_from_slice(&out.0);
+    let header = header(id, &bytes[HEADER_BYTES..]);
+    bytes[..HEADER_BYTES].copy_from_slice(&header);
+    write(&bytes, path).map_err(|error| error.to_string())
+}
+
+/// Writes beside the file first, so that a failure does not lose the old one.
+fn write(bytes: &[u8], path: &Path) -> io::Result<()> {
     let partial = path.with_extension("partial");
     fs::write(&partial, bytes)?;
     fs::rename(&partial, path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn distances_are_saved_alone() {
+        let mut model = Model {
+            id: ModelId::random(),
+            source: "C:/models/rock.usdz".into(),
+            warnings: vec!["Two lights left out.".into()],
+            distances: Distances::for_radius(1.0),
+            min: Vec3::ZERO,
+            max: Vec3::ONE,
+            levels: vec![Level::default()],
+            materials: vec![Material::default()],
+            pictures: Vec::new(),
+        };
+        let name = format!("{:x}.{EXTENSION}", model.id.bits());
+        let path = std::env::temp_dir().join(name);
+        save(&model, &path).unwrap();
+        model.distances = Distances {
+            ends_m: [3.0, 4.0, 5.0],
+            hide_m: None,
+        };
+        save_distances(&model.distances, &path).unwrap();
+        let read = load(&path);
+        fs::remove_file(&path).unwrap();
+        assert_eq!(read.unwrap(), model);
+    }
 }

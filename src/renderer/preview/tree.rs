@@ -1,0 +1,287 @@
+//! The preview of the tree editor: the tree that was just grown, its triangles or
+//! its skeleton.
+
+use super::{element, pipeline, Constants, Depth, DRAW_ROOT, TEXTURES_ROOT};
+use crate::{
+    gpu::*,
+    pipeline::shader,
+    renderer::{
+        layout::TREE_SRV,
+        sampled_texture::{rgba_mips, upload_mips},
+    },
+    trees::{
+        model::{TreeMesh, Vertex},
+        texture::{Maps, Texture},
+        view::{OrbitCamera, ViewMode, ViewSettings},
+    },
+};
+use glam::Vec3;
+use std::mem::{size_of, size_of_val};
+use windows::{
+    core::{s, Result},
+    Win32::Graphics::{Direct3D12::*, Dxgi::Common::*},
+};
+
+// The pictures of the tree, `t0` to `t2`: the cards, then the colour and the
+// normals of the bark.
+pub(in crate::renderer) const TEXTURE_COUNT: usize = 3;
+
+/// The tree that the preview shows in one frame.
+pub struct TreePreview<'a> {
+    /// Size of the picture in pixels.
+    pub size: [u32; 2],
+    pub mesh: &'a TreeMesh,
+    /// Changes with the mesh.
+    pub serial: u64,
+    /// The picture on the cards of the foliage: the spray of needles, or the
+    /// two views of a billboard.
+    pub cards: &'a Texture,
+    pub bark: &'a Maps,
+    pub camera: OrbitCamera,
+    pub view: ViewSettings,
+}
+
+/// A segment of the skeleton, as the line vertex shader reads it.
+#[repr(C)]
+struct Segment {
+    from: Vec3,
+    to: Vec3,
+    trunk: f32,
+}
+
+const _: () = assert!(size_of::<Vertex>() == 36 && size_of::<Segment>() == 28);
+
+/// The tree on the GPU.
+struct GpuMesh {
+    serial: u64,
+    /// The buffers that the views below point into.
+    _buffers: [ID3D12Resource; 3],
+    /// The pictures behind the descriptors of the preview.
+    _textures: [ID3D12Resource; TEXTURE_COUNT],
+    vertex_view: D3D12_VERTEX_BUFFER_VIEW,
+    index_view: D3D12_INDEX_BUFFER_VIEW,
+    segment_view: D3D12_VERTEX_BUFFER_VIEW,
+    /// Indices of the bark, then of the needles.
+    bark: u32,
+    needles: u32,
+    segment_count: u32,
+}
+
+pub(super) struct TreePreviewer {
+    tree: ID3D12PipelineState,
+    wireframe: ID3D12PipelineState,
+    lines: ID3D12PipelineState,
+    mesh: Option<GpuMesh>,
+}
+
+impl TreePreviewer {
+    /// Makes the pipelines. A tree and its pictures are uploaded when it is
+    /// first drawn.
+    pub(super) unsafe fn new(device: &ID3D12Device, root: &ID3D12RootSignature) -> Result<Self> {
+        let vertex = D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA;
+        let instance = D3D12_INPUT_CLASSIFICATION_PER_INSTANCE_DATA;
+        let tree_layout = [
+            element(s!("POSITION"), DXGI_FORMAT_R32G32B32_FLOAT, 0, vertex),
+            element(s!("NORMAL"), DXGI_FORMAT_R32G32B32_FLOAT, 12, vertex),
+            element(s!("TEXCOORD"), DXGI_FORMAT_R32G32_FLOAT, 24, vertex),
+            element(s!("OCCLUSION"), DXGI_FORMAT_R32_FLOAT, 32, vertex),
+        ];
+        let line_layout = [
+            element(s!("START"), DXGI_FORMAT_R32G32B32_FLOAT, 0, instance),
+            element(s!("END"), DXGI_FORMAT_R32G32B32_FLOAT, 12, instance),
+            element(s!("TRUNK"), DXGI_FORMAT_R32_FLOAT, 24, instance),
+        ];
+        let tree = pipeline(
+            device,
+            root,
+            shader!("tree_vs"),
+            shader!("tree_ps"),
+            &tree_layout,
+            Depth::Written,
+            D3D12_CULL_MODE_NONE,
+        )?;
+        let wireframe = pipeline(
+            device,
+            root,
+            shader!("tree_vs"),
+            shader!("tree_wire_ps"),
+            &tree_layout,
+            Depth::Wireframe,
+            D3D12_CULL_MODE_NONE,
+        )?;
+        let lines = pipeline(
+            device,
+            root,
+            shader!("tree_line_vs"),
+            shader!("tree_line_ps"),
+            &line_layout,
+            Depth::Ignored,
+            D3D12_CULL_MODE_NONE,
+        )?;
+        Ok(Self {
+            tree,
+            wireframe,
+            lines,
+            mesh: None,
+        })
+    }
+
+    /// Whether the tree changed since the one on the GPU.
+    pub(super) fn is_stale(&self, preview: &TreePreview<'_>) -> bool {
+        self.mesh
+            .as_ref()
+            .is_some_and(|mesh| mesh.serial != preview.serial)
+    }
+
+    /// Lets go of the tree on the GPU, which must have done with it.
+    pub(super) fn forget(&mut self) {
+        self.mesh = None;
+    }
+
+    /// Records the upload of the tree if the GPU does not have it.
+    pub(super) unsafe fn take_in(
+        &mut self,
+        device: &ID3D12Device,
+        list: &ID3D12GraphicsCommandList,
+        heap: &Descriptors,
+        preview: &TreePreview<'_>,
+        staging: &mut Vec<ID3D12Resource>,
+    ) -> Result<()> {
+        if self.mesh.is_none() {
+            let views = std::array::from_fn(|slot| heap.cpu(TREE_SRV + slot));
+            self.mesh = Some(upload_tree(device, list, preview, views, staging)?);
+        }
+        Ok(())
+    }
+
+    pub(super) unsafe fn draw(
+        &self,
+        list: &ID3D12GraphicsCommandList,
+        heap: &Descriptors,
+        preview: &TreePreview<'_>,
+    ) {
+        let Some(mesh) = &self.mesh else {
+            return;
+        };
+        list.SetGraphicsRootDescriptorTable(TEXTURES_ROOT, heap.gpu(TREE_SRV));
+        if preview.view.mode == ViewMode::Skeleton {
+            list.SetPipelineState(&self.lines);
+            list.IASetVertexBuffers(0, Some(&[mesh.segment_view]));
+            list.DrawInstanced(6, mesh.segment_count, 0, 0);
+            return;
+        }
+        list.IASetVertexBuffers(0, Some(&[mesh.vertex_view]));
+        list.IASetIndexBuffer(Some(&mesh.index_view));
+        let wireframe = (preview.view.mode == ViewMode::Wireframe).then_some(&self.wireframe);
+        for pipeline in [Some(&self.tree), wireframe].into_iter().flatten() {
+            list.SetPipelineState(pipeline);
+            list.SetGraphicsRoot32BitConstant(DRAW_ROOT, 0, 0);
+            list.DrawIndexedInstanced(mesh.bark, 1, 0, 0, 0);
+            list.SetGraphicsRoot32BitConstant(DRAW_ROOT, 1, 0);
+            list.DrawIndexedInstanced(mesh.needles, 1, mesh.bark, 0, 0);
+        }
+    }
+}
+
+impl TreePreview<'_> {
+    pub(super) fn constants(&self) -> Constants {
+        Constants {
+            foot_radius: self.mesh.crown_diameter() * 0.5,
+            height: self.mesh.max.y,
+            ..Constants::new(self.size, &self.camera, &self.view)
+        }
+    }
+}
+
+/// Records the upload of a picture, with `mips` levels, whose view goes to
+/// `view`.
+unsafe fn upload_picture(
+    device: &ID3D12Device,
+    list: &ID3D12GraphicsCommandList,
+    picture: &Texture,
+    format: DXGI_FORMAT,
+    mips: bool,
+    view: D3D12_CPU_DESCRIPTOR_HANDLE,
+    staging: &mut Vec<ID3D12Resource>,
+) -> Result<ID3D12Resource> {
+    let [width, height] = picture.size;
+    let mut desc = texture(width, height, format, D3D12_RESOURCE_FLAG_NONE);
+    // Only the square pictures, those of the bark, have smaller levels.
+    let data = if mips {
+        desc.MipLevels = (width.ilog2() + 1) as u16;
+        rgba_mips(picture.rgba.clone(), width as usize, false)
+    } else {
+        picture.rgba.clone()
+    };
+    upload_mips(device, list, view, staging, &desc, &[&data])
+}
+
+/// Records the upload of a tree and its pictures into resources of their own.
+unsafe fn upload_tree(
+    device: &ID3D12Device,
+    list: &ID3D12GraphicsCommandList,
+    preview: &TreePreview<'_>,
+    views: [D3D12_CPU_DESCRIPTOR_HANDLE; TEXTURE_COUNT],
+    staging: &mut Vec<ID3D12Resource>,
+) -> Result<GpuMesh> {
+    let mesh = preview.mesh;
+    let srgb = DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
+    let cards = upload_picture(device, list, preview.cards, srgb, false, views[0], staging)?;
+    let color = &preview.bark.color;
+    let bark_color = upload_picture(device, list, color, srgb, true, views[1], staging)?;
+    let normal = &preview.bark.normal;
+    let format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    let bark_normal = upload_picture(device, list, normal, format, true, views[2], staging)?;
+    let segments: Vec<Segment> = mesh
+        .skeleton
+        .iter()
+        .enumerate()
+        .flat_map(|(index, line)| {
+            // The first line is the trunk.
+            let trunk = if index == 0 { 1.0 } else { 0.0 };
+            line.windows(2).map(move |pair| Segment {
+                from: pair[0],
+                to: pair[1],
+                trunk,
+            })
+        })
+        .collect();
+    let vertex_state = D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER;
+    let vertices = upload_to_gpu(device, list, &mesh.vertices, vertex_state, staging)?;
+    let indices = upload_to_gpu(
+        device,
+        list,
+        &mesh.indices,
+        D3D12_RESOURCE_STATE_INDEX_BUFFER,
+        staging,
+    )?;
+    let segment_buffer = upload_to_gpu(device, list, &segments, vertex_state, staging)?;
+    let view = |buffer: &ID3D12Resource, bytes: usize, stride: usize| D3D12_VERTEX_BUFFER_VIEW {
+        BufferLocation: buffer.GetGPUVirtualAddress(),
+        SizeInBytes: bytes as u32,
+        StrideInBytes: stride as u32,
+    };
+    Ok(GpuMesh {
+        serial: preview.serial,
+        _textures: [cards, bark_color, bark_normal],
+        vertex_view: view(
+            &vertices,
+            size_of_val(mesh.vertices.as_slice()),
+            size_of::<Vertex>(),
+        ),
+        index_view: D3D12_INDEX_BUFFER_VIEW {
+            BufferLocation: indices.GetGPUVirtualAddress(),
+            SizeInBytes: size_of_val(mesh.indices.as_slice()) as u32,
+            Format: DXGI_FORMAT_R32_UINT,
+        },
+        segment_view: view(
+            &segment_buffer,
+            size_of_val(segments.as_slice()),
+            size_of::<Segment>(),
+        ),
+        bark: mesh.needle_start as u32,
+        needles: (mesh.indices.len() - mesh.needle_start) as u32,
+        segment_count: segments.len() as u32,
+        _buffers: [vertices, indices, segment_buffer],
+    })
+}

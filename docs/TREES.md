@@ -57,7 +57,7 @@ The Library window saves the parameters under a name, one `.rgtree` file each, i
 
 ## Preview
 
-Drawn by the GPU: `renderer/tree_preview.rs` and `shaders/tree_preview.hlsl`. `editor/tree_editor.rs` holds what it shows and gives the renderer a `TreePreview` (size in pixels, mesh and its `serial`, pictures of the cards and of the bark, camera, view settings), which `Renderer::draw_editor` takes as its third argument.
+Drawn by the GPU: `renderer/preview/tree.rs` and `shaders/tree_preview.hlsl`, with the camera, the sky and the ground that the preview of the models shares (`renderer/preview.rs`, `shaders/preview.hlsli`, `shaders/preview_sky.hlsl`). `editor/tree_editor.rs` holds what it shows and gives the renderer a `TreePreview` (size in pixels, mesh and its `serial`, pictures of the cards and of the bark, camera, view settings), which `Renderer::draw_editor` takes as its third argument.
 
 * **Targets:** colour and depth of the size of the panel at 4 samples a pixel, resolved into an RGBA8 picture that the interface draws from user slot `PREVIEW_SLOT`. That slot is drawn like the icons (in the colours of the style), so HDR needs no special case. They are remade, after an `idle`, when the panel changes size. The picture is drawn again every frame.
 * **Mesh and textures:** vertices, indices, the segments of the skeleton and the three pictures (cards, bark colour, bark normal; the bark ones with smaller levels) go to buffers and textures of their own when `serial` changes, after an `idle`.

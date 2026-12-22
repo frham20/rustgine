@@ -444,7 +444,7 @@ impl Renderer {
         upload(&slot.constants, slice::from_ref(&frame))?;
         let list = &self.list;
         let drawn = &mut self.scene.models;
-        if drawn.begin(&self.device, &self.queue, &self.srv, i, models)? {
+        if drawn.show(models) {
             self.scenery_shadows_valid = false;
         }
         drawn.prepare(

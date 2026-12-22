@@ -4,6 +4,7 @@
 //! another name does not change. CPU only, no Direct3D.
 
 pub mod file;
+pub mod hit;
 pub mod model;
 pub mod picture;
 mod triangulate;

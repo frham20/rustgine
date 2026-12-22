@@ -10,7 +10,7 @@ use crate::{
     camera::Camera,
     fps::pace_frame,
     interface::Interface,
-    renderer::Renderer,
+    renderer::{Preview, Renderer},
     scene::Animation,
     terrain::{floor::Floor, trees::Area},
     window::{visible_size, DisplayCheck},
@@ -209,17 +209,28 @@ pub unsafe fn run(
                 view_panel::scene_lights(&state.entities)
             };
             let mut models = view_panel::scene_models(&state.entities);
-            state.models.serve(renderer.models(), &models);
+            models.extend(shell.dropping);
+            let previewed = (shell.workspace == Workspace::Models && shell.panels.model_preview)
+                .then(|| state.models.selected())
+                .flatten();
+            state.models.serve(renderer.models(), &models, previewed);
             if patch_wanted {
                 models.clear();
             }
+            let preview = match shell.workspace {
+                Workspace::Trees if shell.panels.tree_preview => {
+                    state.tree_editor.preview().map(Preview::Tree)
+                }
+                Workspace::Models => previewed
+                    .and_then(|id| state.model_view.preview(id))
+                    .map(Preview::Model),
+                _ => None,
+            };
             refining = renderer.draw_editor(
                 overlay,
                 view_panel::scene_view(&shell, camera, &lights, &models)
                     .filter(|_| patch_wanted == on_patch),
-                (shell.workspace == Workspace::Trees && shell.panels.tree_preview)
-                    .then(|| state.tree_editor.preview())
-                    .flatten(),
+                preview,
                 capture_now.or(shot),
             )?;
             shell.lights_skipped = renderer.lights_skipped();
