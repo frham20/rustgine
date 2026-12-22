@@ -7,7 +7,7 @@ Remove an entry in the commit that fixes it.
 * At most two cloud layers, and no cloud crosses both. Inside a thick layer the fog is uniform. There is no ground fog.
 * Right at the horizon the Sun can show through far clouds.
 * Night is very dark, under clouds or not.
-* Water mirrors only what is on screen, clouds included. The far sea can show faint hatching.
+* Water mirrors only what is on screen, clouds included. The far sea can show faint hatching. Fine pale streaks can show on it at the horizon beside a near model with thin parts, such as a tree (seen with one imported pine; the cause has not been confirmed).
 * The curve of the Earth is a matter of drawing, and at its real size shows little from low down. The air and the clouds keep the real radius whatever the setting.
 * The beams of sunlight reach 14 km, and those of the clouds come from the cloud shadow map (24 km square). Under a clear or an even sky, only the land casts them.
 * A thin layer of cloud seen nearly edge-on shows faint horizontal bands.
@@ -19,6 +19,7 @@ Remove an entry in the commit that fixes it.
 * A panic in the water worker ends the editor (`settle_map` joins it with `expect`).
 * `RG_WATER` with fewer than four values panics (measurement only).
 * Damaged `.rgterrain` files are refused and the open map is kept; settings values are clamped.
+* With thousands of entities the interface takes most of the CPU time of a frame (6 ms at 10 000), and their markers and names cover the view.
 
 ## Technical debt
 

@@ -61,6 +61,17 @@ Lights of the entities (still views at 5 km, maximised window, `lighting` interv
 
 That is at most about +0.25 ms (high) and +0.13 ms (low) for the 32 allowed, with every pixel in range of every light. Measured with another copy of the editor open, so the numbers are only good to about ±0.1 ms.
 
+Models of the entities (5 km, maximised window, `RG_MODEL=Tree,count,12`: the Pine preset exported and imported, 7 652 / 3 012 / 1 266 / 4 triangles; means in ms). 9 999 pines are 3 draws and 6.4 million triangles in the low view:
+
+| Case | GPU high / low / fly | `shadows` fly | `surfaces` fly | Interface, CPU |
+|---|---|---|---|---|
+| No model | 3.75 / 3.47 / 4.48 | 0.75 | 1.52 | 0.3 |
+| 1 000 pines | 3.97 / 3.56 / 4.79 | 0.90 | 1.67 | 2.0 |
+| 9 999 pines | 4.87 / 4.78 / 7.36 | 2.41 | 2.70 | 5.9 |
+| 9 999 spheres hidden past 160 m | 4.41 / 4.35 / 4.76 | 0.79 | 1.62 | 5.8 |
+
+The interface pays for the marker, the name and the row of every entity, whatever its components: with thousands of them it costs more than the drawing.
+
 Distances of the levels of detail of each tree (the `Fly` phase of a 5 km mountain map with 196 741 trees, `RG_SCENARIOS=all`, GPU mean 3.24 ms before and 3.22 ms after the tree's own distances replaced the constants of `forest_cull.hlsl`; `forest_draws` 0.046 ms both; they are root constants, so the cost is nil).
 
 The level of each tree, by its own distance (the same flight, three runs each, ms): before, the level was that of the tile (125 m) by its nearest point, which gave the whole tile the level of its nearest tree; after, a tree has the level that its distance calls for, and the draws are one for each level and view instead of one for each run of tiles.
