@@ -53,12 +53,12 @@ float3 baseColor(float2 uv) {
     return materialColor * texel.rgb;
 }
 
-// What a mirror that faces `ray` shows: the sky or the ground, in linear light.
-float3 surroundings(float3 ray) {
-    float3 sky = lerp(HORIZON, ZENITH, sqrt(smoothstep(0.0, 0.7, ray.y)));
-    float3 color = lerp(NEAR_GROUND, sky, smoothstep(-0.05, 0.05, ray.y));
-    return color * color;
-}
+// The light of a model next to the one of the tree editor, whose foliage shades itself.
+static const float LIGHT = 0.65;
+// The sky and the ground as a model mirrors them: near gray, so that a metal keeps its
+// colour.
+static const float3 MIRRORED_SKY = float3(0.52, 0.60, 0.68);
+static const float3 MIRRORED_GROUND = float3(0.20, 0.18, 0.14);
 
 float4 model_preview_ps(ModelSurface surface, bool front : SV_IsFrontFace) : SV_Target {
     float3 base = saturate(baseColor(surface.uv));
@@ -80,19 +80,19 @@ float4 model_preview_ps(ModelSurface surface, bool front : SV_IsFrontFace) : SV_
     float nv = max(dot(n, view), 1e-3), nl = saturate(dot(n, sun)), nh = saturate(dot(n, halfway));
     float3 facing = lerp(float3(0.04, 0.04, 0.04), base, metal);
     // The highlight of the Sun (GGX), without the pi that its light leaves out.
-    float a = rough * rough, a2 = a * a;
+    float a2 = rough * rough * rough * rough;
     float spread = nh * nh * (a2 - 1.0) + 1.0;
     float3 fresnel = facing + (1.0 - facing) * pow(1.0 - saturate(dot(view, halfway)), 5.0);
     float visible = 0.5 / (nl * sqrt(nv * nv * (1.0 - a2) + a2) + nv * sqrt(nl * nl * (1.0 - a2) + a2) + 1e-4);
     float3 highlight = fresnel * (a2 / (spread * spread) * visible);
-    // What the surface mirrors of the sky and the ground, by the fit of Lazarov and Karis.
-    float4 r = rough * float4(-1.0, -0.0275, -0.572, 0.022) + float4(1.0, 0.0425, 1.04, -0.04);
-    float grazing = min(r.x * r.x, exp2(-9.28 * nv)) * r.x + r.y;
-    float3 mirrored = facing * (-1.04 * grazing + r.z) + 1.04 * grazing + r.w;
-    float3 around = lerp(surroundings(reflect(-view, n)), skylight(n), a);
+    // As `shadeSurface` in lighting.hlsli: the rougher the more blurred, and the less at
+    // grazing angles.
+    float grazing = pow(saturate(1.0 - nv), 5.0);
+    float3 mirrored = facing + (max((float3)(1.0 - rough), facing) - facing) * grazing;
+    float3 around = lerp(MIRRORED_GROUND, MIRRORED_SKY, smoothstep(-0.22 - rough, 0.35 + rough, reflect(-view, n).y));
 
     float3 matte = base * (1.0 - metal);
-    float3 color = SUNLIGHT * nl * (matte + highlight) + skylight(n) * matte + around * mirrored;
+    float3 color = LIGHT * (SUNLIGHT * nl * (matte + highlight) + skylight(n) * matte) + around * mirrored;
     if (mode == MODE_WIREFRAME) color *= WIREFRAME_DIM;
     return float4(display(color), 1.0);
 }

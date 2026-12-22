@@ -306,14 +306,49 @@ fn entities(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
         }
     }
     if group.is_some() {
-        let roots: Vec<EntityId> = state.entities.roots().collect();
         let selected = selected_entity(state, shell);
-        for id in roots {
-            row(ui, &state.entities, shell, selected, id, &mut asked);
-        }
+        let world = &state.entities;
+        rows(ui, world, shell, selected, world.roots(), &mut asked);
     }
     drop(group);
     apply(state, shell, asked);
+}
+
+/// Entities of the tree that follow each other. Those without children are only drawn
+/// where the panel shows them, as a scene may have thousands.
+fn rows(
+    ui: &Ui,
+    world: &World,
+    shell: &mut Shell,
+    selected: Option<EntityId>,
+    siblings: impl Iterator<Item = EntityId>,
+    asked: &mut Asked,
+) {
+    // Dear ImGui puts every line on a whole unit.
+    let pitch = ui.text_line_height_with_spacing().trunc();
+    let top = ui.window_pos()[1];
+    let bottom = top + ui.window_size()[1];
+    let spacing = ui.clone_style().item_spacing()[1];
+    let leave_room = |lines: f32| {
+        if lines > 0.0 {
+            ui.dummy([0.0, lines * pitch - spacing]);
+        }
+    };
+    let mut y = ui.cursor_screen_pos()[1];
+    let mut skipped = 0.0;
+    for id in siblings {
+        let at = y + skipped * pitch;
+        let renamed = shell.entity_ui.rename.as_ref().map(|(who, _)| *who);
+        let hidden = at + pitch < top || at > bottom;
+        if hidden && renamed != Some(id) && world.children(id).next().is_none() {
+            skipped += 1.0;
+            continue;
+        }
+        leave_room(std::mem::take(&mut skipped));
+        row(ui, world, shell, selected, id, asked);
+        y = ui.cursor_screen_pos()[1];
+    }
+    leave_room(skipped);
 }
 
 /// One entity of the tree, and its children under it.
@@ -325,7 +360,7 @@ fn row(
     id: EntityId,
     asked: &mut Asked,
 ) {
-    let children: Vec<EntityId> = world.children(id).collect();
+    let leaf = world.children(id).next().is_none();
     let name = world.name(id).unwrap_or_default();
     let renaming = shell
         .entity_ui
@@ -343,7 +378,7 @@ fn row(
         .open_on_arrow(true)
         .span_avail_width(true)
         .default_open(true)
-        .leaf(children.is_empty())
+        .leaf(leaf)
         .selected(selected == Some(id))
         .push();
     if renaming {
@@ -374,9 +409,7 @@ fn row(
         }
     }
     if token.is_some() {
-        for child in children {
-            row(ui, world, shell, selected, child, asked);
-        }
+        rows(ui, world, shell, selected, world.children(id), asked);
     }
 }
 

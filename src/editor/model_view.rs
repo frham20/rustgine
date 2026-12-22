@@ -12,8 +12,6 @@ use glam::{Vec2, Vec3};
 /// The radius, in the space of the preview, that every model is brought to: the camera,
 /// the ground and the haze are made for things of the size of a tree.
 const RADIUS: f32 = 5.0;
-/// The room left around the model.
-const MARGIN: f32 = 1.1;
 
 pub struct ModelView {
     pub view: ViewSettings,
@@ -54,7 +52,7 @@ impl ModelView {
         };
         let turn = self.camera.yaw;
         self.camera = OrbitCamera {
-            distance: MARGIN * RADIUS / (FOV_Y * 0.5).sin(),
+            distance: RADIUS / (FOV_Y * 0.5).sin(),
             target: Vec3::Y * (0.5 * (max.y - min.y) * fit(min, max)),
             ..OrbitCamera::framing(1.0)
         };
