@@ -225,10 +225,9 @@ mod tests {
                 );
             }
         }
-        // The nearest cascade holds the one behind the camera, and not the model that
+        // The nearest cascade holds the one behind the camera too, and not the model that
         // casts nothing.
-        let casters: usize = batches.shadow(0).iter().map(|b| b.run.len()).sum();
-        assert_eq!(casters, 3);
+        assert_eq!(batches.shadow(0)[0].run.len(), 3);
         assert!(batches.shadow(0).iter().all(|b| b.model == id(1)));
         assert!(batches.shadow(1).is_empty());
     }

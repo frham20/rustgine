@@ -205,15 +205,13 @@ float3 entityLights(float3 world, float3 n, float3 v, float3 base, float metal, 
         float irradiance = reach * reach * spot / (d2 + 1);
         sum += surfaceResponse(l, v, n, base, metal, rough, matteGround) * color.rgb * irradiance;
     }
-    return sum * (matteGround ? 0.65 : 1.0);
+    return sum * 0.65;
 }
 
 float3 shadeSurface(float3 world, float3 n, float3 base, float metal, float rough, bool matteGround) {
     float3 v = normalize(camera.xyz - world);
     float3 l = sun.xyz;
-    float nv = max(saturate(dot(n, v)), 0.001);
-    float3 f0 = lerp(matteGround ? 0.025 : 0.04, base, metal);
-    float irradiance = sun.w * (matteGround ? 0.65 : 1.0) * smoothstep(0.0, 0.11, l.y);
+    float irradiance = sun.w * 0.65 * smoothstep(0.0, 0.11, l.y);
     float3 color = 0;
     if (irradiance > 0.0 && dot(n, l) > 0.0) {
         color = surfaceResponse(l, v, n, base, metal, rough, matteGround) * irradiance
@@ -223,20 +221,22 @@ float3 shadeSurface(float3 world, float3 n, float3 base, float metal, float roug
         color += entityLights(world, n, v, base, metal, rough, matteGround);
     }
 
-    float hemi = 0.5 + 0.5 * n.y;
+    // The light of the sky and of the ground around, which every surface shares.
+    const float3 skyLight = float3(0.26, 0.30, 0.34), groundLight = float3(0.10, 0.09, 0.07);
     float fill = daylightFill();
-    if (matteGround) {
-        // Diffuse outdoor fill avoids white grazing reflections across rough soil and foliage.
-        return color + fill * base * lerp(float3(0.10, 0.09, 0.07), float3(0.26, 0.30, 0.34), hemi);
-    }
+    color += fill * (1 - metal) * base * lerp(groundLight, skyLight, 0.5 + 0.5 * n.y);
+    // Soil and foliage reflect none of it, which would whiten them at grazing angles.
+    if (matteGround) return color;
 
-    // Low-frequency studio environment. The broad reflection keeps unlit metal readable.
-    color += fill * (1 - metal) * base * lerp(float3(0.12, 0.15, 0.16), float3(0.48, 0.58, 0.66), hemi);
+    // The others mirror it, the rougher the more blurred and the less at grazing
+    // angles. The normals of foliage can face away from the camera: they count as if
+    // they faced it.
+    float3 f0 = lerp(0.04, base, metal);
+    float grazing = pow(saturate(1 - abs(dot(n, v))), 5);
+    float3 mirrored = f0 + (max((float3)(1 - rough), f0) - f0) * grazing;
     float3 reflected = reflect(-v, n);
-    float sky = smoothstep(-0.22 - rough, 0.35 + rough, reflected.y);
-    float strip = smoothstep(0.84 - rough * 0.28, 0.99, dot(reflected, normalize(float3(1, 0.8, -0.3))));
-    color += fill * fresnel(nv, f0) * (lerp(float3(0.10, 0.15, 0.17), float3(0.75, 0.91, 1.12), sky)
-                           + strip * float3(0.8, 0.94, 1.0)) * (1 - rough * 0.55);
+    float up = smoothstep(-0.22 - rough, 0.35 + rough, reflected.y);
+    color += fill * mirrored * lerp(groundLight, skyLight, up);
     return color;
 }
 
