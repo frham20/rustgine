@@ -1,0 +1,351 @@
+//! `.rgmodel`: a model ready to be drawn, all little-endian.
+//!
+//! - the magic `RGMODEL\0`, a `u32` version, the identity as a `u64`;
+//! - the length in bytes of what follows and its FNV-1a checksum, as `u64`s;
+//! - the path of the USD file, then a `u32` count of warnings and the warnings;
+//! - the distances: three `f32` where the levels end, then where the model is no
+//!   longer drawn (0 for never);
+//! - the box, six `f32`;
+//! - a `u32` count of materials, and each: its name, the colour, metal, roughness
+//!   and cutoff as `f32`, a `u32` for double-sided, and its three pictures as
+//!   `u32` (all ones for none);
+//! - a `u32` count of levels, and each: its counts of vertices, indices and parts,
+//!   the vertices (eight `f32`), the indices and the parts (three `u32`);
+//! - a `u32` count of pictures, and each: its length in bytes, then a PNG.
+//!
+//! A text is its length in bytes as a `u32`, then UTF-8.
+
+use super::{
+    model::{
+        Distances, Level, Material, Model, Part, Picture, Vertex, MAX_LEVELS, MAX_MATERIALS,
+        MAX_PICTURES, MAX_PICTURE_SIDE, MAX_TRIANGLES, MAX_WARNINGS,
+    },
+    picture,
+};
+use crate::ecs::id::ModelId;
+use glam::Vec3;
+use rayon::prelude::*;
+use std::{
+    fs::{self, File},
+    io::{self, Read},
+    path::Path,
+};
+
+pub const EXTENSION: &str = "rgmodel";
+const MAGIC: [u8; 8] = *b"RGMODEL\0";
+const VERSION: u32 = 1;
+const HEADER_BYTES: usize = 36;
+const NO_PICTURE: u32 = u32::MAX;
+const VERTEX_FLOATS: usize = 8;
+
+fn checksum(bytes: &[u8]) -> u64 {
+    // By words of 8 bytes, as a model may be large.
+    let mut words = bytes.chunks_exact(8);
+    let step = |hash: u64, word: u64| (hash ^ word).wrapping_mul(0x0000_0100_0000_01B3);
+    let hash = words.by_ref().fold(0xCBF2_9CE4_8422_2325, |hash, word| {
+        step(
+            hash,
+            u64::from_le_bytes(word.try_into().unwrap_or_default()),
+        )
+    });
+    words
+        .remainder()
+        .iter()
+        .fold(hash, |hash, &byte| step(hash, u64::from(byte)))
+}
+
+#[derive(Default)]
+struct Writer(Vec<u8>);
+
+impl Writer {
+    fn word(&mut self, value: u32) {
+        self.0.extend(value.to_le_bytes());
+    }
+
+    fn count(&mut self, value: usize) {
+        self.word(value as u32);
+    }
+
+    fn floats(&mut self, values: &[f32]) {
+        self.0.extend(values.iter().flat_map(|v| v.to_le_bytes()));
+    }
+
+    fn text(&mut self, text: &str) {
+        self.count(text.len());
+        self.0.extend(text.as_bytes());
+    }
+}
+
+fn encode(model: &Model) -> Result<Vec<u8>, String> {
+    let mut out = Writer::default();
+    out.text(&model.source);
+    out.count(model.warnings.len());
+    for warning in &model.warnings {
+        out.text(warning);
+    }
+    out.floats(&model.distances.ends_m);
+    out.floats(&[model.distances.hide_m.unwrap_or(0.0)]);
+    out.floats(&model.min.to_array());
+    out.floats(&model.max.to_array());
+    out.count(model.materials.len());
+    for material in &model.materials {
+        out.text(&material.name);
+        out.floats(&material.color);
+        out.floats(&[material.metal, material.roughness, material.cutoff]);
+        out.word(u32::from(material.double_sided));
+        for map in [
+            material.color_map,
+            material.normal_map,
+            material.surface_map,
+        ] {
+            out.word(map.unwrap_or(NO_PICTURE));
+        }
+    }
+    out.count(model.levels.len());
+    for level in &model.levels {
+        out.count(level.vertices.len());
+        out.count(level.indices.len());
+        out.count(level.parts.len());
+        for vertex in &level.vertices {
+            out.floats(&vertex.position);
+            out.floats(&vertex.normal);
+            out.floats(&vertex.uv);
+        }
+        for &index in &level.indices {
+            out.word(index);
+        }
+        for part in &level.parts {
+            for word in [part.material, part.first, part.count] {
+                out.word(word);
+            }
+        }
+    }
+    let packed: Vec<Vec<u8>> = model
+        .pictures
+        .par_iter()
+        .map(|picture| picture::encode(picture).map_err(|error| error.to_string()))
+        .collect::<Result<_, _>>()?;
+    out.count(packed.len());
+    for png in packed {
+        out.count(png.len());
+        out.0.extend(png);
+    }
+    let body = out.0;
+    let mut bytes = Vec::with_capacity(HEADER_BYTES + body.len());
+    bytes.extend(MAGIC);
+    bytes.extend(VERSION.to_le_bytes());
+    bytes.extend(model.id.bits().to_le_bytes());
+    bytes.extend((body.len() as u64).to_le_bytes());
+    bytes.extend(checksum(&body).to_le_bytes());
+    bytes.extend(body);
+    Ok(bytes)
+}
+
+/// Reads values out of the body of a file, which is an error once it has run out.
+struct Reader<'a>(&'a [u8]);
+
+impl<'a> Reader<'a> {
+    fn take(&mut self, length: usize) -> Result<&'a [u8], String> {
+        let (taken, rest) = self
+            .0
+            .split_at_checked(length)
+            .ok_or("It is cut short or damaged.")?;
+        self.0 = rest;
+        Ok(taken)
+    }
+
+    fn word(&mut self) -> Result<u32, String> {
+        let bytes = self.take(4)?;
+        Ok(u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]))
+    }
+
+    fn count(&mut self, most: usize) -> Result<usize, String> {
+        let count = self.word()? as usize;
+        if count > most {
+            return Err("It holds more than a model can.".into());
+        }
+        Ok(count)
+    }
+
+    /// `count` words, which are looked for before room is made for them.
+    fn words(&mut self, count: usize) -> Result<impl Iterator<Item = u32> + 'a, String> {
+        Ok(self
+            .take(count * 4)?
+            .chunks_exact(4)
+            .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]])))
+    }
+
+    fn floats<const N: usize>(&mut self) -> Result<[f32; N], String> {
+        let mut values = [0.0; N];
+        for (value, word) in values.iter_mut().zip(self.words(N)?) {
+            *value = f32::from_bits(word);
+        }
+        if values.iter().all(|value| value.is_finite()) {
+            Ok(values)
+        } else {
+            Err("It has a value that is not a number.".into())
+        }
+    }
+
+    fn text(&mut self) -> Result<String, String> {
+        let length = self.word()? as usize;
+        String::from_utf8(self.take(length)?.to_vec()).map_err(|error| error.to_string())
+    }
+}
+
+fn read_level(reader: &mut Reader, materials: usize) -> Result<Level, String> {
+    let vertex_count = reader.count(3 * MAX_TRIANGLES)?;
+    let index_count = reader.count(3 * MAX_TRIANGLES)?;
+    let part_count = reader.count(MAX_MATERIALS)?;
+    let numbers: Vec<f32> = reader
+        .words(vertex_count * VERTEX_FLOATS)?
+        .map(f32::from_bits)
+        .collect();
+    let vertices = numbers
+        .chunks_exact(VERTEX_FLOATS)
+        .map(|v| Vertex {
+            position: [v[0], v[1], v[2]],
+            normal: [v[3], v[4], v[5]],
+            uv: [v[6], v[7]],
+        })
+        .collect();
+    let indices: Vec<u32> = reader.words(index_count)?.collect();
+    let mut parts = Vec::with_capacity(part_count);
+    for _ in 0..part_count {
+        parts.push(Part {
+            material: reader.word()?,
+            first: reader.word()?,
+            count: reader.word()?,
+        });
+    }
+    let sound = numbers.iter().all(|value| value.is_finite())
+        && indices.iter().all(|&index| (index as usize) < vertex_count)
+        && parts.iter().all(|part| {
+            (part.material as usize) < materials
+                && part.count % 3 == 0
+                && u64::from(part.first) + u64::from(part.count) <= index_count as u64
+        });
+    if !sound {
+        return Err("A level of detail is not valid.".into());
+    }
+    Ok(Level {
+        vertices,
+        indices,
+        parts,
+    })
+}
+
+/// The identity in the header, and how long the body is and its checksum.
+fn read_header(bytes: &[u8]) -> Result<(ModelId, u64, u64), String> {
+    let mut reader = Reader(bytes);
+    if reader.take(MAGIC.len())? != MAGIC {
+        return Err("It is not a Rustgine model.".into());
+    }
+    let version = reader.word()?;
+    if version != VERSION {
+        return Err(format!(
+            "Its version is {version}, this program reads {VERSION}."
+        ));
+    }
+    let mut long = || Ok::<_, String>(u64::from(reader.word()?) | u64::from(reader.word()?) << 32);
+    let id = ModelId::from_bits(long()?).ok_or("It has no identity.")?;
+    Ok((id, long()?, long()?))
+}
+
+fn decode(bytes: &[u8]) -> Result<Model, String> {
+    let (id, length, sum) = read_header(bytes)?;
+    let body = &bytes[HEADER_BYTES..];
+    if body.len() as u64 != length || checksum(body) != sum {
+        return Err("It is cut short or damaged.".into());
+    }
+    let mut reader = Reader(body);
+    let source = reader.text()?;
+    let mut warnings = Vec::new();
+    for _ in 0..reader.count(MAX_WARNINGS)? {
+        warnings.push(reader.text()?);
+    }
+    let ends_m = reader.floats()?;
+    let [hide] = reader.floats()?;
+    let distances = Distances {
+        ends_m,
+        hide_m: (hide > 0.0).then_some(hide),
+    }
+    .ordered();
+    let (min, max) = (Vec3::from(reader.floats()?), Vec3::from(reader.floats()?));
+    let mut materials = Vec::new();
+    for _ in 0..reader.count(MAX_MATERIALS)? {
+        let name = reader.text()?;
+        let color = reader.floats()?;
+        let [metal, roughness, cutoff] = reader.floats()?;
+        let double_sided = reader.word()? != 0;
+        let mut map = || Ok::<_, String>(Some(reader.word()?).filter(|&map| map != NO_PICTURE));
+        materials.push(Material {
+            name,
+            color,
+            metal,
+            roughness,
+            cutoff,
+            double_sided,
+            color_map: map()?,
+            normal_map: map()?,
+            surface_map: map()?,
+        });
+    }
+    let mut levels = Vec::new();
+    for _ in 0..reader.count(MAX_LEVELS)? {
+        levels.push(read_level(&mut reader, materials.len())?);
+    }
+    let mut packed = Vec::new();
+    for _ in 0..reader.count(MAX_PICTURES)? {
+        let length = reader.word()? as usize;
+        packed.push(reader.take(length)?);
+    }
+    let pictures: Vec<Picture> = packed
+        .into_par_iter()
+        .map(picture::decode)
+        .collect::<Result<_, _>>()?;
+    let mut maps = materials
+        .iter()
+        .flat_map(|m| [m.color_map, m.normal_map, m.surface_map])
+        .flatten();
+    if levels.is_empty()
+        || maps.any(|map| map as usize >= pictures.len())
+        || pictures
+            .iter()
+            .any(|p| p.size[0].max(p.size[1]) > MAX_PICTURE_SIDE)
+    {
+        return Err("It is not valid.".into());
+    }
+    Ok(Model {
+        id,
+        source,
+        warnings,
+        distances,
+        min,
+        max,
+        levels,
+        materials,
+        pictures,
+    })
+}
+
+pub fn load(path: &Path) -> Result<Model, String> {
+    decode(&fs::read(path).map_err(|error| error.to_string())?)
+}
+
+/// The identity of the model in a file, without reading the rest.
+pub fn load_id(path: &Path) -> Result<ModelId, String> {
+    let mut bytes = [0; HEADER_BYTES];
+    File::open(path)
+        .and_then(|mut file| file.read_exact(&mut bytes))
+        .map_err(|error| error.to_string())?;
+    read_header(&bytes).map(|(id, ..)| id)
+}
+
+/// Writes beside the file first, so that a failure does not lose the old one.
+pub fn save(model: &Model, path: &Path) -> io::Result<()> {
+    let bytes = encode(model).map_err(io::Error::other)?;
+    let partial = path.with_extension("partial");
+    fs::write(&partial, bytes)?;
+    fs::rename(&partial, path)
+}

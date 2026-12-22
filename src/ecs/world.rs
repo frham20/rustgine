@@ -321,9 +321,14 @@ impl World {
         self.by_id.remove(&id);
         self.by_name.remove(&key);
         let index = handle.index as usize;
-        let Columns { cameras, lights } = &mut self.columns;
+        let Columns {
+            cameras,
+            lights,
+            models,
+        } = &mut self.columns;
         cameras.set(index, None);
         lights.set(index, None);
+        models.set(index, None);
         let slot = &mut self.slots[index];
         slot.entity = None;
         slot.generation = slot.generation.wrapping_add(1);
@@ -355,7 +360,11 @@ impl World {
                 self.add(new_id, name, transform, parent, None)
             };
             copies.insert(handle, copy);
-            let Columns { cameras, lights } = &mut self.columns;
+            let Columns {
+                cameras,
+                lights,
+                models,
+            } = &mut self.columns;
             let (from, to) = (handle.index as usize, copy.index as usize);
             // A copy of the camera that plays does not play.
             let camera = cameras.get(from).map(|camera| Camera {
@@ -363,8 +372,10 @@ impl World {
                 ..*camera
             });
             let light = lights.get(from).copied();
+            let model = models.get(from).copied();
             cameras.set(to, camera);
             lights.set(to, light);
+            models.set(to, model);
         }
         self.entity(copies[&original])
             .map(|entity| entity.id)

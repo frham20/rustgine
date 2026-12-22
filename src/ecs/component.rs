@@ -3,6 +3,7 @@
 //! that lacks it leaves a hole, and the entities that have it are found by
 //! walking the column.
 
+use super::id::ModelId;
 use std::fmt::Debug;
 
 /// Vertical field of view of a camera, in degrees.
@@ -72,6 +73,24 @@ impl Default for Light {
     }
 }
 
+/// A model of the library that is shown at the entity, with its transform.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Model {
+    /// `None` until one is chosen. The scene keeps the identity of a model that the
+    /// library does not have.
+    pub model: Option<ModelId>,
+    pub cast_shadows: bool,
+}
+
+impl Default for Model {
+    fn default() -> Self {
+        Self {
+            model: None,
+            cast_shadows: true,
+        }
+    }
+}
+
 /// The values that a component keeps to, as a number that is not finite takes
 /// the default and the others come back into their range.
 fn within(value: f32, fallback: f32, min: f32, max: f32) -> f32 {
@@ -87,6 +106,7 @@ fn within(value: f32, fallback: f32, min: f32, max: f32) -> f32 {
 pub struct Columns {
     pub cameras: Column<Camera>,
     pub lights: Column<Light>,
+    pub models: Column<Model>,
 }
 
 /// The components of one kind, by slot.
@@ -198,5 +218,19 @@ impl Component for Light {
                 MAX_SPOT_ANGLE_DEG,
             ),
         }
+    }
+}
+
+impl Component for Model {
+    fn column(columns: &Columns) -> &Column<Self> {
+        &columns.models
+    }
+
+    fn column_mut(columns: &mut Columns) -> &mut Column<Self> {
+        &mut columns.models
+    }
+
+    fn clamped(self) -> Self {
+        self
     }
 }

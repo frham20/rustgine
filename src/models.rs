@@ -1,0 +1,10 @@
+//! Models: meshes with materials, brought in from USD files, that the entities of
+//! a scene show with their `Model` component. A model is imported once into a `.rgmodel` file, which holds all
+//! that drawing needs, and is told apart by an identity that a new import or
+//! another name does not change. CPU only, no Direct3D.
+
+pub mod file;
+pub mod model;
+mod picture;
+mod triangulate;
+pub mod usd;

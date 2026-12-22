@@ -169,6 +169,8 @@ fn visit(v: &mut dyn Visitor, shell: &mut Shell, state: &mut EditorState, render
     v.flag("panel_biome", &mut panels.biome);
     v.flag("panel_biome_preview", &mut panels.biome_preview);
     v.flag("panel_biome_library", &mut panels.biome_library);
+    v.flag("panel_model", &mut panels.model);
+    v.flag("panel_model_library", &mut panels.model_library);
     let export = &mut state.tree_editor.export;
     v.flag("tree_export_z_up", &mut export.z_up);
     v.flag("tree_export_centimetres", &mut export.centimetres);
@@ -184,10 +186,11 @@ fn visit(v: &mut dyn Visitor, shell: &mut Shell, state: &mut EditorState, render
     v.flag("gizmo_local", &mut state.transform.local);
     v.flag("gizmo_snap", &mut state.transform.snap);
     let mut workspace = shell.workspace as u32;
-    v.choice("workspace", &mut workspace, &[0, 1, 2]);
+    v.choice("workspace", &mut workspace, &[0, 1, 2, 3]);
     shell.workspace = match workspace {
         1 => Workspace::Trees,
         2 => Workspace::Biomes,
+        3 => Workspace::Models,
         _ => Workspace::Scene,
     };
     // An entity is not kept: the entities belong to the map, and a map that is

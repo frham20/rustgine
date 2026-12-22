@@ -2,7 +2,11 @@
 //! a click selects. They are drawn by the interface over the image, so they are
 //! seen in the editor and not in the game.
 
-use crate::ecs::{component::Camera, component::Light, id::EntityId, world::World};
+use crate::ecs::{
+    component::{Camera, Light, Model},
+    id::EntityId,
+    world::World,
+};
 use crate::editor::{ui::icons::Glyph, EditorState};
 use dear_imgui_rs::{MouseButton, Ui};
 use glam::Vec2;
@@ -23,6 +27,8 @@ fn glyph(world: &World, id: EntityId) -> Glyph {
         Glyph::Camera
     } else if world.get::<Light>(id).is_some() {
         Glyph::Light
+    } else if world.get::<Model>(id).is_some() {
+        Glyph::Model
     } else {
         Glyph::Empty
     }

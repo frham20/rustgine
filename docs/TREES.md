@@ -68,7 +68,7 @@ Drawn by the GPU: `renderer/tree_preview.rs` and `shaders/tree_preview.hlsl`. `e
 
 ## Workspaces and panels (`editor/ui/`)
 
-`Shell::workspace` (`Workspace::Scene`, `Trees` or `Biomes`, saved as `workspace`) is chosen by the buttons of the toolbar, next to Play (a third one opens the Biomes workspace, [BIOMES](BIOMES.md#the-biomes-workspace)). Each workspace has its own dock space (`SceneDockSpace`, `TreeDockSpace2`) and default layout, so each keeps its arrangement; "Reset layout" resets the one that is shown. In Trees the scene is not drawn (`shell.scene_size` is `None`, so the renderer skips it), no tool works, and the File menu still acts on the map.
+`Shell::workspace` (`Workspace::Scene`, `Trees`, `Biomes` or `Models`, saved as `workspace`) is chosen by the buttons of the toolbar, next to Play (the others open the Biomes workspace, [BIOMES](BIOMES.md#the-biomes-workspace), and the Models workspace, [MODELS](MODELS.md)). Each workspace has its own dock space (`SceneDockSpace`, `TreeDockSpace2`) and default layout, so each keeps its arrangement; "Reset layout" resets the one that is shown. In Trees the scene is not drawn (`shell.scene_size` is `None`, so the renderer skips it), no tool works, and the File menu still acts on the map.
 
 | Window | File | Holds |
 |---|---|---|

@@ -814,7 +814,8 @@ mod tests {
     #[test]
     fn entities_survive_a_save() {
         use crate::ecs::{
-            component::{Camera, Light, LightKind},
+            component::{Camera, Light, LightKind, Model},
+            id::ModelId,
             transform::Transform,
         };
         use glam::Vec3;
@@ -854,6 +855,14 @@ mod tests {
                 ..Light::default()
             },
         );
+        world.insert(
+            lamp,
+            Model {
+                model: Some(ModelId::random()),
+                cast_shadows: false,
+            },
+        );
+        world.insert(rig, Model::default());
         let path = temporary("entities");
         save(&map, &world, &path).unwrap();
         let (back, entities) = load(&path).unwrap();

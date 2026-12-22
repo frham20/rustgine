@@ -1,0 +1,57 @@
+# Models
+
+A model is a mesh with materials, pictures and levels of detail, made in another program and brought in from a USD file. The library keeps the models as `.rgmodel` files; an entity shows one with its `Model` component ([ENTITIES](ENTITIES.md)). The data, the file and the import are in `src/models/` (no Direct3D).
+
+**The models are not drawn yet.** The library, the import and the component are in place; the view shows an entity's marker and nothing of its model. The distances of a model are kept and shown, but cannot be edited yet.
+
+## The data (`models/model.rs`)
+
+| Part | Holds |
+|---|---|
+| `Model` | identity (`ModelId`, 64 bits, `ecs/id.rs`), path of the USD file, remarks of the import, distances, the box of the finest level, levels, materials, pictures |
+| `Level` | vertices (position in metres with `y` up, normal, texture coordinates with `v` down: 32 bytes), indices, and `Part`s: the run of indices that wears one material. 1 to 4 levels, the finest first |
+| `Material` | linear colour, metal, roughness, alpha cutoff (0 cuts nothing), two-sided, and up to three pictures: colour with alpha (sRGB), normal (green up), surface (roughness in the green, metal in the blue). The numbers multiply the pictures |
+| `Distances` | where levels 0, 1 and 2 give way to the next, and where the model is no longer drawn (or never) |
+
+There are no tangents: the basis of a normal map is to come from the derivatives of the position and the texture coordinates in the pixel shader.
+
+A new model of radius r (half the diagonal of its box) gets 20 r, 50 r and 120 r for its levels and is not drawn past 400 r, where it is about five pixels high on a screen of 1080 lines. `Distances::ordered` keeps each distance at least as far as the one before.
+
+Limits: 5 million triangles per level, 256 materials, pictures of 2048 pixels a side (larger ones are halved at the import, colours in linear light).
+
+## Import (`models/usd.rs`, `models/usd/materials.rs`)
+
+`.usd`, `.usda`, `.usdc` and `.usdz`, read by the crates `openusd` and `openusd-schemas`, pure Rust; these two files are the only ones that know them. Their interface changes between minor versions, so `Cargo.toml` pins them. JPEG pictures are read by `zune-jpeg`, PNG ones by `png`.
+
+| Of the file | What the model gets |
+|---|---|
+| Scene | every visible mesh, in the pose of the first frame, joined into one mesh per level, in the place that the file gives it (its origin is the entity's) |
+| Unit and up axis | metres and `y` up, from `metersPerUnit` (USD's default is the centimetre) and `upAxis` |
+| Faces | polygons are cut into triangles by ears, holes left out, the winding turned for `leftHanded` meshes and mirrored transforms |
+| Normals | the file's, in any interpolation; else smooth for a subdivision surface and faceted for the others |
+| Texture coordinates | the set that the material names, else `st`, `UVMap`, or the first that there is |
+| Materials | `UsdPreviewSurface`, per mesh or per `GeomSubset`: colour, metal, roughness, normal, opacity as a cutout, with the channel, scale and bias of each texture, so packed pictures work; `displayColor` where there is no material |
+
+**Levels of detail**, in any of these ways:
+
+- a variant set named `lod`, which is how the tree editor exports ([TREES](TREES.md#export-usdz)): numbered variants in order, `billboard` or `impostor` last;
+- prims with the `LODRootAPI` of OpenUSD, whose children are the levels; the `thresholds` of a `LODDistanceHeuristic` become the distances;
+- names that end in `LOD0`, `LOD1`... (`Rock_LOD0`), on a mesh or on what is above it.
+
+A mesh that belongs to no level is in all of them, and a group with fewer levels than another keeps its last. A file without levels gives one; none is made for it yet.
+
+Left out, with a remark that the Model window shows: shapes that are not meshes (spheres, curves, points), copies placed by a `PointInstancer`, skeletons (the mesh stays in its pose at rest), emission, partial transparency (cut out at half, or opaque if it is a constant), the transform of a texture, pictures in tiles (UDIM), other shaders (MaterialX), files that are missing. A subdivision surface is not subdivided. The wrap mode of textures is ignored: they repeat.
+
+## File `.rgmodel` (`models/file.rs`, version 1, little-endian)
+
+Magic `RGMODEL\0`, `u32` version, `u64` identity, `u64` length and FNV-1a checksum (over words of 8 bytes) of the rest; then the source, the remarks, the distances, the box, the materials, the levels and the pictures as PNG. The head of the file gives the layout. The library reads only the first 36 bytes to list a model. `load` checks the length, the checksum, the counts, the indices and that every number is finite; `save` writes a temporary file and renames it.
+
+## Library (`editor/model_library.rs`)
+
+One file per model, in `RG_MODELS` or `%APPDATA%\Rustgine\models`. The name of a model is the name of its file, and may change; its identity does not, and is what the scenes keep. A file that is damaged, or that has the identity of another (a copy made in Explorer), is not listed, and the library says so.
+
+An import runs on a thread of its own (`ModelLibrary::import`), and `model_panel::perform` takes in the result between frames. A name that is taken gets a number: `Rock`, `Rock 2`. **Import again** reads the USD file at the path that the model remembers, and keeps the identity, the name and the distances.
+
+## The Models workspace (`editor/ui/model_panel.rs`)
+
+**Model library**: **Import a model...** (one USD file), the models by name, and a button that reads the folder again. **Model**: source, size, materials, pictures, the triangles and the reach of each level, the remarks of the import, and **Import again**. `RG_WORKSPACE=models` opens it.

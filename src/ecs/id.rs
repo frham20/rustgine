@@ -1,13 +1,28 @@
-//! The identity of an entity: 64 random bits, never zero, that a rename does not
-//! change.
+//! Identities: 64 random bits, never zero, that a rename does not change.
 
 use std::{
     collections::hash_map::RandomState,
     fmt,
     hash::BuildHasher,
+    num::NonZeroU64,
     sync::atomic::{AtomicU64, Ordering},
     time::{SystemTime, UNIX_EPOCH},
 };
+
+/// Bits for a new identity: the clock and a counter, hashed with the random keys
+/// that the standard library draws from the system for each hasher.
+fn random_bits() -> NonZeroU64 {
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    loop {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |time| time.as_nanos());
+        let count = COUNTER.fetch_add(1, Ordering::Relaxed);
+        if let Some(bits) = NonZeroU64::new(RandomState::new().hash_one((nanos, count))) {
+            return bits;
+        }
+    }
+}
 
 /// Told apart from every other entity of the scene by 64 bits that were drawn
 /// when it was created, so that two scenes rarely give the same one twice.
@@ -15,20 +30,9 @@ use std::{
 pub struct EntityId(u64);
 
 impl EntityId {
-    /// A new identity: the clock and a counter, hashed with the random keys that
-    /// the standard library draws from the system for each hasher.
+    /// A new identity.
     pub fn random() -> Self {
-        static COUNTER: AtomicU64 = AtomicU64::new(0);
-        loop {
-            let nanos = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .map_or(0, |time| time.as_nanos());
-            let count = COUNTER.fetch_add(1, Ordering::Relaxed);
-            let bits = RandomState::new().hash_one((nanos, count));
-            if let Some(id) = Self::from_bits(bits) {
-                return id;
-            }
-        }
+        Self(random_bits().get())
     }
 
     /// The identity with these bits; `None` for zero, which means no entity.
@@ -58,5 +62,26 @@ mod tests {
         let id = EntityId::from_bits(0x9F3A_61C2_D07B_4E18).unwrap();
         assert_eq!(id.to_string(), "9F3A·61C2·D07B·4E18");
         assert!(EntityId::from_bits(0).is_none());
+    }
+}
+
+/// Tells a model of the library apart from every other. The scenes keep it, so the
+/// file of a model can be renamed or imported again.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct ModelId(NonZeroU64);
+
+impl ModelId {
+    /// A new identity.
+    pub fn random() -> Self {
+        Self(random_bits())
+    }
+
+    /// The identity with these bits; `None` for zero, which means no model.
+    pub fn from_bits(bits: u64) -> Option<Self> {
+        NonZeroU64::new(bits).map(Self)
+    }
+
+    pub fn bits(self) -> u64 {
+        self.0.get()
     }
 }

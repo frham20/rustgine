@@ -177,7 +177,7 @@ pub fn perform(hwnd: HWND, state: &mut EditorState) {
         };
         PathBuf::from(format!("{name}.usdz"))
     });
-    let kind = ("USD package", "usdz");
+    let kind = ("USD package", ["usdz"].as_slice());
     let result = choose_path(hwnd, Dialog::Save, Some(&suggested), kind).and_then(|path| {
         path.map_or(Ok(()), |path| {
             editor

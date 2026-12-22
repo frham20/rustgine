@@ -2,7 +2,7 @@
 
 use super::{
     persist::Persist,
-    ui::{self, file_menu, theme, tree_library, view_panel, Shell, Workspace},
+    ui::{self, file_menu, model_panel, theme, tree_library, view_panel, Shell, Workspace},
     EditorState, MapChange,
 };
 use crate::{
@@ -77,13 +77,15 @@ pub unsafe fn run(
     if let Some(persist) = persist.as_mut() {
         persist.load(hwnd, interface, &mut shell, &mut state, renderer);
     }
-    // `RG_WORKSPACE=trees` or `biomes` opens that editor, which a capture cannot choose
-    // from the saved settings.
+    // `RG_WORKSPACE=trees`, `biomes` or `models` opens that workspace, which a
+    // capture cannot choose from the saved settings.
     if let Ok(name) = std::env::var("RG_WORKSPACE") {
         if name.eq_ignore_ascii_case("trees") {
             shell.workspace = Workspace::Trees;
         } else if name.eq_ignore_ascii_case("biomes") {
             shell.workspace = Workspace::Biomes;
+        } else if name.eq_ignore_ascii_case("models") {
+            shell.workspace = Workspace::Models;
         }
     }
     if let Some(measure) = measure.as_mut() {
@@ -222,6 +224,7 @@ pub unsafe fn run(
             }
             file_menu::perform(hwnd, &mut state);
             tree_library::perform(hwnd, &mut state);
+            model_panel::perform(hwnd, &mut state);
             if playing != was_playing {
                 was_playing = playing;
                 if let Some(persist) = persist.as_mut() {

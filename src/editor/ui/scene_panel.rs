@@ -6,7 +6,7 @@ use super::{SceneItem, Shell};
 use crate::{
     camera::Camera as EditorCamera,
     ecs::{
-        component::{Camera, Light},
+        component::{Camera, Light, Model},
         id::EntityId,
         transform::Transform,
         world::{Error, World, MAX_ENTITIES},
@@ -56,6 +56,7 @@ enum Kind {
     Entity,
     Camera,
     Light,
+    Model,
 }
 
 /// The tree of the scene: the atmosphere, the terrain with its biomes, and the
@@ -133,6 +134,11 @@ fn buttons(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
                 "A point of view that Play can start from.",
             ),
             (Kind::Light, "Light", "A point or spot light."),
+            (
+                Kind::Model,
+                "Model",
+                "A model of the library, which its properties choose.",
+            ),
         ] {
             if ui.menu_item(name) {
                 add(state, shell, kind);
@@ -215,6 +221,7 @@ fn add(state: &mut EditorState, shell: &mut Shell, kind: Kind) {
         Kind::Entity => "Entity",
         Kind::Camera => "Camera",
         Kind::Light => "Light",
+        Kind::Model => "Model",
     };
     let world = state.edit_entities();
     match world.spawn(name, Transform::at(at), None) {
@@ -223,6 +230,7 @@ fn add(state: &mut EditorState, shell: &mut Shell, kind: Kind) {
                 Kind::Entity => {}
                 Kind::Camera => drop(world.insert(id, Camera::default())),
                 Kind::Light => drop(world.insert(id, Light::default())),
+                Kind::Model => drop(world.insert(id, Model::default())),
             }
             select(state, shell, id);
         }
@@ -355,6 +363,9 @@ fn kinds(ui: &Ui, world: &World, id: EntityId) {
     }
     if world.get::<Light>(id).is_some() {
         kinds.push("Light");
+    }
+    if world.get::<Model>(id).is_some() {
+        kinds.push("Model");
     }
     if kinds.is_empty() {
         return;

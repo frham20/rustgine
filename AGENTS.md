@@ -46,6 +46,7 @@ The map of the source is in [Source layout](docs/ARCHITECTURE.md#source-layout).
 - `src/terrain/`: the map, the generator, water, trees, vista, and the terrain on the GPU.
 - `src/biomes/`: the biome of a map (its trees and the look of its grass) and its files (no Direct3D).
 - `src/trees/`: the procedural conifer of the tree editor, its textures and files, and the camera of its preview (no Direct3D; `src/renderer/tree_preview.rs` draws it).
+- `src/models/`: the models of the entities, their `.rgmodel` files and their import from USD (no Direct3D).
 - `shaders/`: HLSL, compiled by DXC in `build.rs` with warnings as errors and embedded in the executable.
 - `tools/`: scripts that bake assets. `docs/`: architecture, rendering, terrain, editor, features, recipes, performance, known issues.
 

@@ -54,6 +54,8 @@ The **Trees** workspace has its own panels and dock layout (Tree, with the dista
 
 The **Biomes** workspace (Biome panel, Preview, Library; `ui/biome_panel.rs`, `biome_library.rs`, `biome_preview.rs`, state in `editor/biome_editor.rs`) edits a biome apart from the map and shows it on a test patch: see [BIOMES](BIOMES.md#the-biomes-workspace). `RG_WORKSPACE=biomes` opens it.
 
+The **Models** workspace (Model library, Model; `ui/model_panel.rs`, state in `editor/model_library.rs`) imports models from USD files: see [MODELS](MODELS.md). `RG_WORKSPACE=models` opens it.
+
 Interface rules: label on the left, control on the right, one column per group (`value_column`, `label`, `slider`, `logarithmic`, `count`, `toggle`, `tooltip`, `section` in `ui/panels.rs`); ids unique (`##name`); every non-obvious control has a tooltip; an effect that is off greys its settings. Style in `ui/theme.rs`, icons in `ui/icons.rs` and [the atlas](../assets/editor/icons_atlas.md) (decoded by `renderer/icon_atlas.rs`, 640×256); the symbols of the entity tools and markers are not in the atlas: `Glyph` in `ui/icons.rs` draws them with the draw list, in any colour and size).
 
 ## Tools

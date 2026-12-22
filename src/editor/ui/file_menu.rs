@@ -308,9 +308,10 @@ pub(super) enum Dialog {
     Save,
 }
 
-/// What a file of a kind is called, and its extension.
-const TERRAIN: (&str, &str) = ("Rustgine terrain", file::EXTENSION);
-const BIOME: (&str, &str) = ("Rustgine biome", biomes::file::EXTENSION);
+/// What a file of a kind is called, and its extensions, the
+/// usual one first.
+const TERRAIN: (&str, &[&str]) = ("Rustgine terrain", &[file::EXTENSION]);
+const BIOME: (&str, &[&str]) = ("Rustgine biome", &[biomes::file::EXTENSION]);
 
 /// Shows the Windows file dialog for files of `kind`. Returns `None` if the user
 /// cancelled it.
@@ -318,13 +319,16 @@ pub(super) fn choose_path(
     hwnd: HWND,
     dialog: Dialog,
     current: Option<&Path>,
-    (description, extension): (&str, &str),
+    (description, extensions): (&str, &[&str]),
 ) -> Result<Option<PathBuf>, String> {
     let wide = |text: &str| text.encode_utf16().chain(Some(0)).collect::<Vec<u16>>();
+    let patterns: Vec<String> = extensions.iter().map(|e| format!("*.{e}")).collect();
     let filter = wide(&format!(
-        "{description} (*.{extension})\0*.{extension}\0All files (*.*)\0*.*\0"
+        "{description} ({})\0{}\0All files (*.*)\0*.*\0",
+        patterns.join(", "),
+        patterns.join(";"),
     ));
-    let default_extension = wide(extension);
+    let default_extension = wide(extensions.first().unwrap_or(&""));
     // Save As starts from the current file, Open from its folder.
     let mut buffer = vec![0u16; 32_768];
     if let (Dialog::Save, Some(path)) = (dialog, current) {

@@ -4,12 +4,12 @@
 use super::{
     panels::{format, label, logarithmic, section, slider, toggle, tooltip, value_column},
     scene_panel::{self, selected_entity},
-    Shell,
+    Shell, Workspace,
 };
 use crate::{
     ecs::{
         component::{
-            Camera, Light, LightKind, MAX_FOV_DEG, MAX_INTENSITY, MAX_NEAR_M, MAX_RANGE_M,
+            Camera, Light, LightKind, Model, MAX_FOV_DEG, MAX_INTENSITY, MAX_NEAR_M, MAX_RANGE_M,
             MAX_SPOT_ANGLE_DEG, MIN_FOV_DEG, MIN_NEAR_M, MIN_RANGE_M, MIN_SPOT_ANGLE_DEG,
         },
         id::EntityId,
@@ -32,6 +32,7 @@ pub fn draw(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
     }
     camera(ui, state, shell, id);
     light(ui, state, id);
+    model(ui, state, shell, id);
     ui.spacing();
     add_component(ui, state, id);
 }
@@ -337,11 +338,69 @@ fn light(ui: &Ui, state: &mut EditorState, id: EntityId) {
     }
 }
 
+fn model(ui: &Ui, state: &mut EditorState, shell: &mut Shell, id: EntityId) {
+    let Some(old) = state.entities.get::<Model>(id) else {
+        return;
+    };
+    if !section(ui, "Model##entity_model", true) {
+        return;
+    }
+    let mut model = old;
+    let column = value_column(ui, &["Cast shadows"]);
+    label(ui, column, "Model");
+    let known = model.model.map(|id| state.models.name(id));
+    let shown = match known {
+        None => "None",
+        Some(Some(name)) => name,
+        Some(None) => "Missing model",
+    };
+    ui.set_next_item_width(-1.0);
+    if let Some(_combo) = ui.begin_combo("##model", shown) {
+        let none = model.model.is_none();
+        if ui.selectable_config("None").selected(none).build() {
+            model.model = None;
+        }
+        for entry in state.models.entries() {
+            let current = model.model == Some(entry.id);
+            // The name of a model may be the one of the line above.
+            let row = format!("{}##{:x}", entry.name, entry.id.bits());
+            if ui.selectable_config(row).selected(current).build() {
+                model.model = Some(entry.id);
+            }
+        }
+    }
+    tooltip(ui, "One of the models of the library.");
+    if known == Some(None) {
+        ui.text_wrapped("The library has no model with the identity that the scene keeps.");
+    }
+    toggle(
+        ui,
+        column,
+        "Cast shadows",
+        "##model_shadows",
+        &mut model.cast_shadows,
+    );
+    if model != old {
+        state.edit_entities().insert(id, model);
+    }
+    if ui.button_with_size("Open the library", [-1.0, 0.0]) {
+        if let Some(id) = model.model {
+            state.models.select(id);
+        }
+        shell.workspace = Workspace::Models;
+    }
+    tooltip(ui, "The Models workspace, where models are imported.");
+    if ui.button_with_size("Remove Model", [-1.0, 0.0]) {
+        state.edit_entities().remove_component::<Model>(id);
+    }
+}
+
 /// The button that adds a component that the entity lacks.
 fn add_component(ui: &Ui, state: &mut EditorState, id: EntityId) {
     let has_camera = state.entities.get::<Camera>(id).is_some();
     let has_light = state.entities.get::<Light>(id).is_some();
-    let _disabled = ui.begin_disabled_with_cond(has_camera && has_light);
+    let has_model = state.entities.get::<Model>(id).is_some();
+    let _disabled = ui.begin_disabled_with_cond(has_camera && has_light && has_model);
     if ui.button_with_size("Add component", [-1.0, 0.0]) {
         ui.open_popup("##add_component");
     }
@@ -351,6 +410,9 @@ fn add_component(ui: &Ui, state: &mut EditorState, id: EntityId) {
         }
         if !has_light && ui.menu_item("Light") {
             state.edit_entities().insert(id, Light::default());
+        }
+        if !has_model && ui.menu_item("Model") {
+            state.edit_entities().insert(id, Model::default());
         }
     }
 }

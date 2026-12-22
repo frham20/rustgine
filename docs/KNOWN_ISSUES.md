@@ -15,6 +15,7 @@ Remove an entry in the commit that fixes it.
 
 ## Robustness
 
+* The models of the entities are imported and saved, but not drawn yet ([MODELS](MODELS.md)).
 * A panic in the water worker ends the editor (`settle_map` joins it with `expect`).
 * `RG_WATER` with fewer than four values panics (measurement only).
 * Damaged `.rgterrain` files are refused and the open map is kept; settings values are clamped.

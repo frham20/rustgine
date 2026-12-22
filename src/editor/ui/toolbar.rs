@@ -76,6 +76,11 @@ fn workspace_switch(ui: &Ui, shell: &mut Shell) {
             "Biomes",
             "Choose the trees and the grass of a map, and see them on a patch.",
         ),
+        (
+            Workspace::Models,
+            "Models",
+            "Import models from USD files, for the entities to show.",
+        ),
     ] {
         ui.same_line();
         let active = shell.workspace == workspace;

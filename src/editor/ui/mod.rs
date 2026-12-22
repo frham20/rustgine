@@ -10,6 +10,7 @@ pub mod file_menu;
 pub mod generator_panel;
 pub mod hdr_panel;
 pub mod icons;
+pub mod model_panel;
 pub mod panels;
 pub mod play;
 pub mod properties_panel;
@@ -54,6 +55,8 @@ pub enum Workspace {
     Trees,
     /// The biomes: the trees and the grass of a map, seen on a test patch.
     Biomes,
+    /// The models: the library, the import and what a model is made of.
+    Models,
 }
 
 /// An element of the scene, as the Scene panel lists it: the one that is selected
@@ -86,6 +89,8 @@ pub struct Panels {
     pub biome: bool,
     pub biome_preview: bool,
     pub biome_library: bool,
+    pub model: bool,
+    pub model_library: bool,
 }
 
 impl Default for Panels {
@@ -102,6 +107,8 @@ impl Default for Panels {
             biome: true,
             biome_preview: true,
             biome_library: true,
+            model: true,
+            model_library: true,
         }
     }
 }
@@ -171,6 +178,9 @@ struct Windows {
     biome: WindowKey,
     biome_preview: WindowKey,
     biome_library: WindowKey,
+    /// The Models workspace: what the chosen model is made of, and the library.
+    model: WindowKey,
+    model_library: WindowKey,
 }
 
 impl Shell {
@@ -203,6 +213,8 @@ impl Shell {
                 biome: key("biome", "Biome"),
                 biome_preview: key("biome_preview", "Biome preview"),
                 biome_library: key("biome_library", "Biome library"),
+                model: key("model", "Model"),
+                model_library: key("model_library", "Model library"),
             },
             reset_layout: false,
             reset_settings: false,
@@ -252,6 +264,7 @@ pub fn draw(ui: &Ui, state: &mut EditorState, shell: &mut Shell, renderer: &mut 
         Workspace::Scene => scene_workspace(ui, state, shell, renderer),
         Workspace::Trees => trees_workspace(ui, state, shell),
         Workspace::Biomes => biomes_workspace(ui, state, shell),
+        Workspace::Models => models_workspace(ui, state, shell),
     }
 }
 
@@ -388,6 +401,26 @@ fn biomes_workspace(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
     shell.cursor = ui.mouse_cursor();
 }
 
+/// The panels of the models. The scene is not drawn, and no tool is at work.
+fn models_workspace(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
+    state.view = None;
+    shell.through = None;
+    shell.scene_size = None;
+    shell.view_input = ViewInput::default();
+    let windows = &shell.windows;
+    let panels = &mut shell.panels;
+    let library = &mut state.models;
+    model_panel::library(
+        ui,
+        &windows.model_library,
+        &mut panels.model_library,
+        library,
+    );
+    model_panel::facts(ui, &windows.model, &mut panels.model, library);
+    file_menu::draw(ui, state);
+    shell.cursor = ui.mouse_cursor();
+}
+
 fn menu_bar(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
     if !ui.io().want_text_input() && ui.is_key_pressed(Key::Home) {
         frame(state, shell);
@@ -419,6 +452,10 @@ fn menu_bar(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
                 ui.menu_item_toggle_no_shortcut("Preview", &mut panels.biome_preview, true);
                 ui.menu_item_toggle_no_shortcut("Biome", &mut panels.biome, true);
                 ui.menu_item_toggle_no_shortcut("Library", &mut panels.biome_library, true);
+            }
+            Workspace::Models => {
+                ui.menu_item_toggle_no_shortcut("Model", &mut panels.model, true);
+                ui.menu_item_toggle_no_shortcut("Library", &mut panels.model_library, true);
             }
         }
         ui.menu_item_toggle_no_shortcut("Status bar", &mut panels.status, true);
@@ -492,6 +529,16 @@ fn biomes_layout(windows: &Windows) -> DockLayout {
     )
 }
 
+/// The library on the left, the model in the rest.
+fn models_layout(windows: &Windows) -> DockLayout {
+    DockLayout::split(
+        DockSplit::Left,
+        0.24,
+        DockLayout::tabs([&windows.model_library]),
+        DockLayout::tabs([&windows.model]),
+    )
+}
+
 /// Fills the area under the menu bar with the dock space, and keeps one line at
 /// the bottom for the status bar.
 fn dock_space(ui: &Ui, state: &EditorState, shell: &mut Shell) {
@@ -540,6 +587,7 @@ fn dock_space(ui: &Ui, state: &EditorState, shell: &mut Shell) {
                 // saved layout without it makes way for the new one.
                 Workspace::Trees => ("TreeDockSpace2", trees_layout(&shell.windows)),
                 Workspace::Biomes => ("BiomeDockSpace", biomes_layout(&shell.windows)),
+                Workspace::Models => ("ModelDockSpace", models_layout(&shell.windows)),
             };
             let apply = if std::mem::take(&mut shell.reset_layout) {
                 DockLayoutApply::Replace
@@ -583,6 +631,10 @@ fn status_bar(ui: &Ui, state: &EditorState, shell: &Shell) {
         } else {
             ui.new_line();
         }
+        return;
+    }
+    if shell.workspace == Workspace::Models {
+        ui.text(format!("{} models", state.models.entries().len()));
         return;
     }
     if shell.workspace == Workspace::Trees {

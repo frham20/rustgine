@@ -16,6 +16,11 @@ windows = { version = "0.58", features = [
     "Win32_UI_HiDpi", "Win32_UI_Input", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging",
 ] }
 png = { version = "0.17", default-features = false }
+# Read the models to import. The interface of openusd still changes between minor
+# versions, so both are pinned.
+openusd = "=0.9.0"
+openusd-schemas = { version = "=0.9.0", features = ["geom", "shade"] }
+zune-jpeg = "0.5"
 
 [features]
 # Counts the allocations of a measurement run (see `src/alloc_stats.rs`).

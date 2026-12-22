@@ -1,0 +1,151 @@
+//! What a model is made of.
+
+use crate::ecs::id::ModelId;
+use glam::Vec3;
+
+/// The most levels of detail of a model.
+pub const MAX_LEVELS: usize = 4;
+/// The most triangles that a level may have, and the most materials and pictures
+/// of a model: a file that goes past them is refused rather than fill the memory.
+pub const MAX_TRIANGLES: usize = 5_000_000;
+pub const MAX_MATERIALS: usize = 256;
+pub const MAX_PICTURES: usize = 3 * MAX_MATERIALS;
+/// The most remarks of an import that are kept.
+pub const MAX_WARNINGS: usize = 100;
+/// The longest side of a picture, in pixels. Larger ones are halved at the import.
+pub const MAX_PICTURE_SIDE: u32 = 2048;
+/// The farthest that a distance of a model can be, in metres.
+pub const MAX_DISTANCE_M: f32 = 100_000.0;
+
+/// A corner of a triangle. Metres, `y` up; `v` runs down the picture.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Vertex {
+    pub position: [f32; 3],
+    pub normal: [f32; 3],
+    pub uv: [f32; 2],
+}
+
+/// The triangles of a level that wear one material: a run of its indices.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Part {
+    pub material: u32,
+    pub first: u32,
+    pub count: u32,
+}
+
+/// The mesh of a level of detail. Triangles turn counterclockwise seen from
+/// outside.
+#[derive(Clone, PartialEq, Default, Debug)]
+pub struct Level {
+    pub vertices: Vec<Vertex>,
+    pub indices: Vec<u32>,
+    pub parts: Vec<Part>,
+}
+
+impl Level {
+    pub fn triangles(&self) -> usize {
+        self.indices.len() / 3
+    }
+}
+
+/// How a surface looks. The numbers multiply the pictures, where there are any.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Material {
+    pub name: String,
+    /// Linear.
+    pub color: [f32; 3],
+    pub metal: f32,
+    pub roughness: f32,
+    /// Texels whose alpha is under this are cut out. 0 cuts nothing.
+    pub cutoff: f32,
+    pub double_sided: bool,
+    /// The colour, sRGB, with the alpha.
+    pub color_map: Option<u32>,
+    /// The normal in the space of the texture, as USD has it: green is up.
+    pub normal_map: Option<u32>,
+    /// The roughness in the green, the metal in the blue.
+    pub surface_map: Option<u32>,
+}
+
+impl Default for Material {
+    /// What `UsdPreviewSurface` is when nothing is set.
+    fn default() -> Self {
+        Self {
+            name: "Default".into(),
+            color: [0.18; 3],
+            metal: 0.0,
+            roughness: 0.5,
+            cutoff: 0.0,
+            double_sided: false,
+            color_map: None,
+            normal_map: None,
+            surface_map: None,
+        }
+    }
+}
+
+/// RGBA, 8 bits a channel, the top row first.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Picture {
+    pub size: [u32; 2],
+    pub rgba: Vec<u8>,
+}
+
+/// How far a model is drawn, in metres from the camera.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Distances {
+    /// Where each level but the last gives way to the next.
+    pub ends_m: [f32; MAX_LEVELS - 1],
+    /// Past it the model is not drawn at all; `None` draws it to the horizon.
+    pub hide_m: Option<f32>,
+}
+
+impl Distances {
+    /// The distances that suit a model of this radius: at the last one it is about
+    /// five pixels high on a screen of 1080 lines.
+    pub fn for_radius(radius_m: f32) -> Self {
+        let at = |radii: f32| (radii * radius_m).clamp(1.0, MAX_DISTANCE_M);
+        Self {
+            ends_m: [20.0, 50.0, 120.0].map(at),
+            hide_m: Some(at(400.0)),
+        }
+        .ordered()
+    }
+
+    /// The same with each distance no less than the one before it, and in range.
+    pub fn ordered(mut self) -> Self {
+        let mut least = 0.0_f32;
+        for end in &mut self.ends_m {
+            // `max` leaves out what is not a number.
+            *end = end.max(least).min(MAX_DISTANCE_M);
+            least = *end;
+        }
+        self.hide_m = self.hide_m.map(|hide| hide.max(least).min(MAX_DISTANCE_M));
+        self
+    }
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub struct Model {
+    pub id: ModelId,
+    /// The USD file that it came from.
+    pub source: String,
+    /// What the import had to leave out.
+    pub warnings: Vec<String>,
+    pub distances: Distances,
+    /// The box around the finest level.
+    pub min: Vec3,
+    pub max: Vec3,
+    /// The finest first; there is always one.
+    pub levels: Vec<Level>,
+    pub materials: Vec<Material>,
+    pub pictures: Vec<Picture>,
+}
+
+/// The box around the vertices of a level.
+pub fn bounds(level: &Level) -> (Vec3, Vec3) {
+    level.vertices.iter().map(|v| Vec3::from(v.position)).fold(
+        (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN)),
+        |(min, max), p| (min.min(p), max.max(p)),
+    )
+}

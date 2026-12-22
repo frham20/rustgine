@@ -6,17 +6,20 @@
 //!   identity and its parent's as `u64` (0 for none), the length of its name in
 //!   bytes as `u32` then the UTF-8 name padded with zeros to whole words, the
 //!   transform relative to the parent as ten `f32` (position, quaternion x y z w,
-//!   scale), a `u32` mask of the components (bit 0 camera, bit 1 light), then the
+//!   scale), a `u32` mask of the components (bit 0 camera, bit 1 light,
+//!   bit 2 model), then the
 //!   fields of each component present, in that order: camera, field of view, near
 //!   plane and a `u32` flag for "play from here"; light, a `u32` kind (0 point,
 //!   1 spot), red, green, blue, intensity, range and spot angle as `f32`;
+//!   model, the identity of the model as `u64` (0 for none) and a `u32` flag for
+//!   its shadows;
 //! - the length in bytes of the whole section, itself included, as a `u32`. The
 //!   biome before the section takes whatever the file has left, so this last
 //!   word is what says where the section begins.
 
 use super::{
-    component::{Camera, Light, LightKind},
-    id::EntityId,
+    component::{Camera, Light, LightKind, Model},
+    id::{EntityId, ModelId},
     transform::Transform,
     world::{World, MAX_ENTITIES, MAX_NAME_BYTES},
 };
@@ -24,11 +27,12 @@ use glam::{Quat, Vec3};
 
 const CAMERA: u32 = 1;
 const LIGHT: u32 = 2;
+const MODEL: u32 = 4;
 /// The count and the length: a scene without entities.
 pub const MIN_BYTES: usize = 8;
 /// The longest an entity can be: the name at its longest, the transform, the
-/// mask and both components.
-const MAX_ENTITY_BYTES: usize = 8 + 8 + 4 + MAX_NAME_BYTES + 40 + 4 + 12 + 28;
+/// mask and every component.
+const MAX_ENTITY_BYTES: usize = 8 + 8 + 4 + MAX_NAME_BYTES + 40 + 4 + 12 + 28 + 12;
 pub const MAX_BYTES: usize = MIN_BYTES + MAX_ENTITIES * MAX_ENTITY_BYTES;
 
 fn floats(bytes: &mut Vec<u8>, values: &[f32]) {
@@ -54,8 +58,10 @@ pub fn encode(world: &World) -> Vec<u8> {
         floats(&mut bytes, &[px, py, pz, rx, ry, rz, rw, sx, sy, sz]);
         let camera = world.get::<Camera>(id);
         let light = world.get::<Light>(id);
-        let mask =
-            if camera.is_some() { CAMERA } else { 0 } | if light.is_some() { LIGHT } else { 0 };
+        let model = world.get::<Model>(id);
+        let mask = if camera.is_some() { CAMERA } else { 0 }
+            | if light.is_some() { LIGHT } else { 0 }
+            | if model.is_some() { MODEL } else { 0 };
         bytes.extend(mask.to_le_bytes());
         if let Some(camera) = camera {
             floats(&mut bytes, &[camera.fov_deg, camera.near_m]);
@@ -75,6 +81,10 @@ pub fn encode(world: &World) -> Vec<u8> {
                     light.spot_angle_deg,
                 ],
             );
+        }
+        if let Some(model) = model {
+            bytes.extend(model.model.map_or(0, ModelId::bits).to_le_bytes());
+            bytes.extend(u32::from(model.cast_shadows).to_le_bytes());
         }
     }
     let length = (bytes.len() + 4) as u32;
@@ -137,7 +147,7 @@ pub fn decode(bytes: &[u8]) -> Result<World, String> {
             scale: Vec3::new(sx, sy, sz),
         };
         let mask = reader.word().ok_or_else(truncated)?;
-        if mask & !(CAMERA | LIGHT) != 0 {
+        if mask & !(CAMERA | LIGHT | MODEL) != 0 {
             return Err(bad("an entity has a component that is not known"));
         }
         world
@@ -184,6 +194,21 @@ pub fn decode(bytes: &[u8]) -> Result<World, String> {
                     intensity,
                     range_m,
                     spot_angle_deg,
+                },
+            );
+        }
+        if mask & MODEL != 0 {
+            let (Some(bits), Some(shadows)) = (reader.long(), reader.word()) else {
+                return Err(truncated());
+            };
+            if shadows > 1 {
+                return Err(bad("a model has a value that is not valid"));
+            }
+            world.insert(
+                id,
+                Model {
+                    model: ModelId::from_bits(bits),
+                    cast_shadows: shadows == 1,
                 },
             );
         }

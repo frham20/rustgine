@@ -5,6 +5,7 @@ mod biome_editor;
 mod biome_library;
 mod map_file;
 mod measure;
+mod model_library;
 mod persist;
 mod tools;
 mod tree_editor;
@@ -125,6 +126,8 @@ pub struct EditorState {
     pub tree_editor: tree_editor::TreeEditor,
     /// The biome that the Biomes workspace edits.
     pub biomes: biome_editor::BiomeEditor,
+    /// The models that the entities can show, and their import.
+    pub models: model_library::ModelLibrary,
     /// Taken by the frame loop after each frame.
     pub change: MapChange,
     /// Where the trees placed by hand changed, taken after each frame like
@@ -157,6 +160,7 @@ impl EditorState {
             transform: Default::default(),
             tree_editor: tree_editor::TreeEditor::new(),
             biomes: biome_editor::BiomeEditor::new(),
+            models: model_library::ModelLibrary::open(),
             change: MapChange::None,
             tree_change: None,
             unsaved: false,

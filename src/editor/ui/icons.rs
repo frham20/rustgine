@@ -81,6 +81,7 @@ pub enum Glyph {
     Scale,
     Camera,
     Light,
+    Model,
     Empty,
 }
 
@@ -191,6 +192,25 @@ impl Glyph {
                     let (s, c) = angle.sin_cos();
                     line([x + c * h * 0.65, y + s * h * 0.65], [x + c * h, y + s * h]);
                 }
+            }
+            Self::Model => {
+                // A cube seen from above one of its corners.
+                let (w, q) = (h * 0.87, h * 0.5);
+                let corners = [
+                    [x, y - h],
+                    [x + w, y - q],
+                    [x + w, y + q],
+                    [x, y + h],
+                    [x - w, y + q],
+                    [x - w, y - q],
+                ];
+                list.add_polyline(corners.to_vec(), color)
+                    .thickness(1.6)
+                    .flags(dear_imgui_rs::DrawFlags::CLOSED)
+                    .build();
+                line(center, corners[1]);
+                line(center, corners[3]);
+                line(center, corners[5]);
             }
             Self::Empty => {
                 let corners = [[x, y - h], [x + h, y], [x, y + h], [x - h, y]];
