@@ -51,9 +51,14 @@ impl ModelView {
             return;
         };
         let turn = self.camera.yaw;
+        let half = 0.5 * fit(min, max) * (max - min);
+        let around = Vec2::new(half.x, half.z);
+        // Its height at the near side of the model, or its width from corner to corner.
+        let tall = half.y / (FOV_Y * 0.5).tan() + around.max_element();
+        let wide = around.length() / (FOV_Y * 0.5).sin();
         self.camera = OrbitCamera {
-            distance: RADIUS / (FOV_Y * 0.5).sin(),
-            target: Vec3::Y * (0.5 * (max.y - min.y) * fit(min, max)),
+            distance: tall.max(wide),
+            target: Vec3::Y * half.y,
             ..OrbitCamera::framing(1.0)
         };
         self.camera.yaw = turn;

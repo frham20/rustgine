@@ -53,8 +53,9 @@ float3 baseColor(float2 uv) {
     return materialColor * texel.rgb;
 }
 
-// The light of a model next to the one of the tree editor, whose foliage shades itself.
-static const float LIGHT = 0.65;
+// The light of a model next to the one of the tree editor, whose foliage shades itself:
+// nothing here casts a shadow.
+static const float LIGHT = 0.5;
 // The sky and the ground as a model mirrors them: near gray, so that a metal keeps its
 // colour.
 static const float3 MIRRORED_SKY = float3(0.52, 0.60, 0.68);
@@ -77,7 +78,8 @@ float4 model_preview_ps(ModelSurface surface, bool front : SV_IsFrontFace) : SV_
 
     float3 view = -normalize(surface.fromEye);
     float3 halfway = normalize(view + sun);
-    float nv = max(dot(n, view), 1e-3), nl = saturate(dot(n, sun)), nh = saturate(dot(n, halfway));
+    // The normals of foliage can face away from the camera: they count as if they faced it.
+    float nv = max(abs(dot(n, view)), 1e-3), nl = saturate(dot(n, sun)), nh = saturate(dot(n, halfway));
     float3 facing = lerp(float3(0.04, 0.04, 0.04), base, metal);
     // The highlight of the Sun (GGX), without the pi that its light leaves out.
     float a2 = rough * rough * rough * rough;

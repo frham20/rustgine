@@ -19,7 +19,7 @@ Remove an entry in the commit that fixes it.
 * A panic in the water worker ends the editor (`settle_map` joins it with `expect`).
 * `RG_WATER` with fewer than four values panics (measurement only).
 * Damaged `.rgterrain` files are refused and the open map is kept; settings values are clamped.
-* With thousands of entities the interface takes most of the CPU time of a frame (6 ms at 10 000), and their markers and names cover the view.
+* With thousands of entities without a model, their markers and names cover the view.
 
 ## Technical debt
 

@@ -65,12 +65,12 @@ Models of the entities (5 km, maximised window, `RG_MODEL=Tree,count,12`: the Pi
 
 | Case | GPU high / low / fly | `shadows` fly | `surfaces` fly | Interface, CPU |
 |---|---|---|---|---|
-| No model | 3.75 / 3.47 / 4.48 | 0.75 | 1.52 | 0.3 |
-| 1 000 pines | 3.97 / 3.56 / 4.79 | 0.90 | 1.67 | 2.0 |
-| 9 999 pines | 4.87 / 4.78 / 7.36 | 2.41 | 2.70 | 5.9 |
-| 9 999 spheres hidden past 160 m | 4.41 / 4.35 / 4.76 | 0.79 | 1.62 | 5.8 |
+| No model | 3.75 / 3.47 / 4.48 | 0.75 | 1.52 | 0.4 |
+| 1 000 pines | 3.97 / 3.56 / 4.79 | 0.90 | 1.67 | 0.7 |
+| 9 999 pines | 4.87 / 4.78 / 7.36 | 2.41 | 2.70 | 0.8 to 1.3 |
+| 9 999 spheres hidden past 160 m | 4.41 / 4.35 / 4.76 | 0.79 | 1.62 | not measured again |
 
-The interface pays for the marker, the name and the row of every entity, whatever its components: with thousands of them it costs more than the drawing.
+The interface was 2.0 ms with 1 000 pines and 5.9 ms with 9 999 while the Scene panel built a row for every entity. It now builds those in sight (`scene_panel::rows`), and an entity whose model is drawn has no marker. The GPU columns were measured before that.
 
 Distances of the levels of detail of each tree (the `Fly` phase of a 5 km mountain map with 196 741 trees, `RG_SCENARIOS=all`, GPU mean 3.24 ms before and 3.22 ms after the tree's own distances replaced the constants of `forest_cull.hlsl`; `forest_draws` 0.046 ms both; they are root constants, so the cost is nil).
 
