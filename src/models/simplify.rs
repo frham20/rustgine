@@ -192,14 +192,23 @@ fn pieces(mesh: &Level) -> Option<Vec<Vec<[u32; 3]>>> {
     many.then_some(pieces)
 }
 
-/// One in `one_in` of the pieces, enlarged about their middle to cover as much.
+/// One in `one_in` of the pieces, enlarged to cover as much. Each grows from its corner
+/// that is farthest from the middle of the mesh, so that the outline stays.
 fn thinned(mesh: &Level, pieces: &[Vec<[u32; 3]>], one_in: usize) -> Level {
     let scale = (one_in as f32).sqrt();
+    let at = |vertex: &Vertex| Vec3::from(vertex.position);
+    let middle = mesh.vertices.iter().map(at).sum::<Vec3>() / mesh.vertices.len() as f32;
     let mut thinned = Level::default();
-    for piece in pieces.iter().step_by(one_in) {
-        let piece = alone(mesh, piece.as_flattened());
-        let sum: Vec3 = piece.vertices.iter().map(|v| Vec3::from(v.position)).sum();
-        let middle = sum / piece.vertices.len() as f32;
+    for (turn, group) in pieces.chunks(one_in).enumerate() {
+        // Pieces often come in a pattern, such as two crossed cards, of which a fixed
+        // step would always keep the same one. The golden ratio repeats no pattern.
+        let chosen = (turn as f32 * 0.618_034).fract() * group.len() as f32;
+        let piece = alone(mesh, group[chosen as usize].as_flattened());
+        let far = |v: &Vec3| v.distance_squared(middle);
+        let corners = piece.vertices.iter().map(at);
+        let Some(fixed) = corners.max_by(|a, b| far(a).total_cmp(&far(b))) else {
+            continue;
+        };
         let base = thinned.vertices.len() as u32;
         thinned
             .indices
@@ -207,7 +216,7 @@ fn thinned(mesh: &Level, pieces: &[Vec<[u32; 3]>], one_in: usize) -> Level {
         thinned
             .vertices
             .extend(piece.vertices.iter().map(|v| Vertex {
-                position: (middle + scale * (Vec3::from(v.position) - middle)).to_array(),
+                position: (fixed + scale * (at(v) - fixed)).to_array(),
                 ..*v
             }));
     }

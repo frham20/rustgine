@@ -72,6 +72,22 @@ Models of the entities (5 km, maximised window, `RG_MODEL=Tree,count,12`: the Pi
 
 The interface was 2.0 ms with 1 000 pines and 5.9 ms with 9 999 while the Scene panel built a row for every entity. It now builds those in sight (`scene_panel::rows`), and an entity whose model is drawn has no marker. The GPU columns were measured before that.
 
+Levels made by the import (`models/simplify.rs`; 5 km, a view of 2380 × 1837, `RG_MODEL=…,count,spacing`, means in ms). The pine is the finest level of the one above, 12 m apart; the rock has 202 500 triangles and one more level of 1 797, 8 m apart:
+
+| Case | GPU high / low / fly | `shadows` fly | `surfaces` fly | Interface, CPU |
+|---|---|---|---|---|
+| No model | 3.97 / 3.78 / 4.65 | 0.79 | 1.61 | 0.3 |
+| 1 000 pines, one level | 4.56 / 4.46 / 6.16 | 1.61 | 2.32 | 0.6 |
+| 1 000 pines, levels made | 4.01 / 3.67 / 4.88 | 0.88 | 1.73 | 0.5 |
+| 9 999 pines, one level | 10.98 / 10.63 / 19.11 | 8.84 | 8.06 | 3.2 |
+| 9 999 pines, levels made | 4.27 / 4.35 / 6.82 | 1.99 | 2.61 | 1.4 |
+| 1 000 rocks, one level | 3.81 / 8.57 / 28.27 | 10.24 | 15.83 | 1.8 |
+| 1 000 rocks, levels made | 4.01 / 3.60 / 4.81 | 0.84 | 1.72 | 0.5 |
+| 9 999 rocks, one level | 4.00 / 68.47 / 215.54 | 89.53 | 123.81 | 5.2 |
+| 9 999 rocks, levels made | 4.04 / 4.04 / 6.22 | 1.49 | 2.49 | 1.2 |
+
+The pines were measured before the choice of the leaves that are kept changed; their numbers of triangles did not.
+
 Distances of the levels of detail of each tree (the `Fly` phase of a 5 km mountain map with 196 741 trees, `RG_SCENARIOS=all`, GPU mean 3.24 ms before and 3.22 ms after the tree's own distances replaced the constants of `forest_cull.hlsl`; `forest_draws` 0.046 ms both; they are root constants, so the cost is nil).
 
 The level of each tree, by its own distance (the same flight, three runs each, ms): before, the level was that of the tile (125 m) by its nearest point, which gave the whole tile the level of its nearest tree; after, a tree has the level that its distance calls for, and the draws are one for each level and view instead of one for each run of tiles.
