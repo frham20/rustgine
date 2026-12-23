@@ -105,8 +105,9 @@ impl World {
 }
 
 impl Renderer {
-    /// Draws a frame of the editor's windows, each with its own letters. Returns whether the terrain mesh of a view is
-    /// still changing, or a model of the scene or of the preview is still being loaded.
+    /// Draws a frame of the editor's windows, each with its own letters. Returns whether
+    /// the terrain mesh of a view is still changing, or a model of the scene or of the preview
+    /// is still being loaded.
     pub unsafe fn draw_editor(
         &mut self,
         frame: EditorFrame<'_>,
@@ -153,12 +154,12 @@ impl Renderer {
         if let Some(preview) = &preview {
             self.record_preview(i, preview)?;
         }
-        let timer = || -> Result<Option<SceneTimer>> {
-            self.measuring
+        let timer = |drawn: bool| -> Result<Option<SceneTimer>> {
+            (self.measuring && drawn)
                 .then(|| SceneTimer::new(&self.gpu.device))
                 .transpose()
         };
-        let timers = [view.as_ref().and(timer()?), patch.as_ref().and(timer()?)];
+        let timers = [timer(view.is_some())?, timer(patch.is_some())?];
         let mut triangles = None;
         if let Some(view) = &view {
             refining |=
