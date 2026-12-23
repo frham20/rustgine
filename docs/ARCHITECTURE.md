@@ -13,6 +13,7 @@ Dependencies (`Cargo.toml`): `windows`, `glam`, `rayon`, `dear-imgui-rs`, `png` 
 | `src/interface.rs` | Dear ImGui context and the input that it receives (editor only) |
 | `src/runtime.rs` | The fly-through loop |
 | `src/editor/` | Editor state, loop (`app.rs`), panels (`ui/`), tools (`tools/`), settings (`persist.rs`), files (`map_file.rs`), measurement (`measure.rs`) |
+| `src/editor/gpui_prototype.rs`, `src/editor/gpui_prototype/` | The prototype of the interface with GPUI, see below |
 | `src/renderer.rs`, `src/renderer/` | `Renderer`: device, frame recording (`passes.rs`, `scene_view.rs`), targets, descriptor slots (`layout.rs`), map updates (`map_sync.rs`), scenery, interface drawing, previews of a tree and of a model (`preview.rs`, `preview/`) |
 | `src/pipeline.rs` | Main root signature and the graphics pipelines |
 | `src/gpu.rs` | Small D3D12 helpers: resources, barriers, uploads, descriptors, `Timeline`, formats |
@@ -90,3 +91,12 @@ After `PAUSE` (250 ms) without edits, `settle_map` updates what derives from the
 * **Rebuilds** (`record_now`, resize, shadow size, cloud resolution, view size, tree preview size or tree mesh) call `idle()` first.
 * Resting states: textures in `SAMPLE_STATE` (pixel shader resource), depth in `DEPTH_WRITE`, back buffers in `PRESENT`. A pass that changes a state puts it back.
 * Debug builds enable the debug layer; `check_debug` prints its messages after each frame and fails on errors.
+
+## The GPUI prototype (`--gpui`)
+
+A throwaway trial of an interface drawn by GPUI in place of Dear ImGui. `cargo run --release --locked -- --gpui` opens it; it saves nothing, and the editor is not affected.
+
+- **Layers:** the window has two DirectComposition targets. GPUI draws the interface on the topmost one, transparent where the view is, and the engine presents on the other (`Surface::UnderInterface`, `src/renderer/layer.rs`), so the scene keeps its HDR output. The published `gpui_renderer_d3d11` takes the lower target: `vendor/` holds a copy with that one word changed.
+- **Threads:** GPUI runs on the main thread and the engine on its own (`engine.rs`). They share a `Link`: commands in order one way, a snapshot of the state the other way, which the panels read ten times a second.
+- **Input:** GPUI decides which clicks reach the view, so that a menu covers it. The keys and the mouse look come from a subclass of the window (`window.rs`).
+- It needs a newer Rust than the rest (1.100.0 works, 1.97.0 does not) and `fxc.exe` from the Windows SDK.

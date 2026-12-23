@@ -32,7 +32,7 @@ static ALLOCATOR: alloc_stats::Counting = alloc_stats::Counting;
 
 use cli::Options;
 use interface::Interface;
-use renderer::Renderer;
+use renderer::{Renderer, Surface};
 use std::env;
 use window::OwnedWindow;
 use windows::{
@@ -47,6 +47,9 @@ const EDITOR_CLIENT_SIZE: [i32; 2] = [1920, 1200];
 type AppResult<T> = Result<T, Box<dyn std::error::Error>>;
 
 unsafe fn run(options: &Options) -> AppResult<()> {
+    if options.gpui {
+        return editor::run_gpui(options);
+    }
     let window = OwnedWindow::create(
         options.capture.is_none(),
         if options.runtime {
@@ -62,6 +65,7 @@ unsafe fn run(options: &Options) -> AppResult<()> {
         options.warp,
         options.sdr || options.capture.is_some(),
         options.scene,
+        Surface::Window,
         &mut interface.context,
     )?;
     if options.capture.is_none() {

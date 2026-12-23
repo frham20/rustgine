@@ -3,6 +3,7 @@ mod far_shadows;
 mod guides;
 mod icon_atlas;
 mod imgui;
+mod layer;
 mod layout;
 mod map_sync;
 mod models;
@@ -22,6 +23,7 @@ pub use self::preview::{preview_texture, ModelPreview, Preview, TreePreview};
 pub use self::scene_view::{view_texture, SceneView};
 use self::{
     imgui::Overlay,
+    layer::Layer,
     layout::{
         BUFFER_COUNT, CLOUD_NOISE_SRV, CLOUD_SHADOW_RTV, CLOUD_SHADOW_SIZE, CLOUD_SHADOW_SRV,
         DETAIL_SLOPES_SRV, IMGUI_SRV, PREVIEW_DSV, PREVIEW_RTV, SAMPLE_STATE, TERRAIN_TEXTURES_SRV,
@@ -99,6 +101,15 @@ impl RenderMode {
     }
 }
 
+/// What the window shows of the frames.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Surface {
+    /// The frames are all that the window shows.
+    Window,
+    /// The frames are a layer under the interface of another renderer.
+    UnderInterface,
+}
+
 struct FrameSlot {
     allocator: ID3D12CommandAllocator,
     constants: ID3D12Resource,
@@ -116,6 +127,8 @@ pub struct Renderer {
     queue: ID3D12CommandQueue,
     swap: IDXGISwapChain3,
     swap_flags: DXGI_SWAP_CHAIN_FLAG,
+    /// Keeps the swap chain on screen for `Surface::UnderInterface`.
+    _layer: Option<Layer>,
     list: ID3D12GraphicsCommandList,
     timeline: Timeline,
     slots: Vec<FrameSlot>,
@@ -177,6 +190,7 @@ impl Renderer {
         warp: bool,
         force_sdr: bool,
         options: SceneOptions,
+        surface: Surface,
         imgui: &mut Context,
     ) -> Result<Self> {
         let mut debug: Option<ID3D12Debug> = None;
@@ -194,7 +208,8 @@ impl Renderer {
         let grass_path = options.grass_path.resolve(supports_mesh_shaders(&device))?;
         let queue: ID3D12CommandQueue =
             device.CreateCommandQueue(&D3D12_COMMAND_QUEUE_DESC::default())?;
-        let swap_flags = if supports_tearing(&factory) {
+        // A composed layer cannot tear.
+        let swap_flags = if surface == Surface::Window && supports_tearing(&factory) {
             DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING
         } else {
             DXGI_SWAP_CHAIN_FLAG(0)
@@ -212,10 +227,19 @@ impl Renderer {
             Flags: swap_flags.0 as u32,
             ..Default::default()
         };
-        let swap = factory
-            .CreateSwapChainForHwnd(&queue, hwnd, &desc, None, None)?
-            .cast()?;
-        factory.MakeWindowAssociation(hwnd, DXGI_MWA_NO_ALT_ENTER)?;
+        let (swap, layer) = match surface {
+            Surface::Window => {
+                let swap = factory.CreateSwapChainForHwnd(&queue, hwnd, &desc, None, None)?;
+                factory.MakeWindowAssociation(hwnd, DXGI_MWA_NO_ALT_ENTER)?;
+                (swap, None)
+            }
+            Surface::UnderInterface => {
+                let swap = factory.CreateSwapChainForComposition(&queue, &desc, None)?;
+                let layer = Layer::new(hwnd, &swap)?;
+                (swap, Some(layer))
+            }
+        };
+        let swap = swap.cast()?;
         let rtv = Descriptors::new(
             &device,
             D3D12_DESCRIPTOR_HEAP_TYPE_RTV,
@@ -339,6 +363,7 @@ impl Renderer {
             queue,
             swap,
             swap_flags,
+            _layer: layer,
             list,
             timeline,
             slots,

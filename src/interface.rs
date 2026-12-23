@@ -123,6 +123,11 @@ impl InterfaceInput {
         }
     }
 
+    /// Adds a message that another window procedure, or another thread, received.
+    pub fn push(&self, message: u32, w: WPARAM, l: LPARAM) {
+        self.events.borrow_mut().push((message, w, l));
+    }
+
     fn feed(&self, context: &mut Context, dpi_scale: f32) -> bool {
         let mut events = self.events.borrow_mut();
         let had_events = !events.is_empty();

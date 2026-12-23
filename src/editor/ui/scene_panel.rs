@@ -55,7 +55,7 @@ struct Asked {
 
 /// The kinds of entity that the Add menu makes.
 #[derive(Clone, Copy)]
-enum Kind {
+pub(in crate::editor) enum Kind {
     Entity,
     Camera,
     Light,
@@ -263,7 +263,7 @@ pub fn add_model(state: &mut EditorState, shell: &mut Shell, model: ModelId, at:
     }
 }
 
-fn add(state: &mut EditorState, shell: &mut Shell, kind: Kind) {
+pub(in crate::editor) fn add(state: &mut EditorState, shell: &mut Shell, kind: Kind) {
     let at = placement(state, &shell.camera);
     let name = match kind {
         Kind::Entity => "Entity",

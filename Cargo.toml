@@ -9,11 +9,11 @@ glam = "0.30"
 dear-imgui-rs = "0.24"
 rayon = "1"
 windows = { version = "0.58", features = [
-    "Win32_Foundation", "Win32_Graphics_Direct3D", "Win32_Devices_Display", "Win32_Graphics_Direct3D12", "Win32_Graphics_Dwm",
+    "Win32_Foundation", "Win32_Graphics_Direct3D", "Win32_Devices_Display", "Win32_Graphics_Direct3D12", "Win32_Graphics_DirectComposition", "Win32_Graphics_Dwm",
     "Win32_Graphics_Dxgi", "Win32_Graphics_Dxgi_Common", "Win32_Graphics_Gdi",
     "Win32_System_LibraryLoader", "Win32_System_Threading", "Win32_Security",
     "Win32_UI_Controls_Dialogs",
-    "Win32_UI_HiDpi", "Win32_UI_Input", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging",
+    "Win32_UI_HiDpi", "Win32_UI_Input", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging",
 ] }
 png = { version = "0.17", default-features = false }
 # Read the models to import. The interface of openusd still changes between minor
@@ -23,6 +23,14 @@ openusd-schemas = { version = "=0.9.0", features = ["geom", "shade"] }
 zune-jpeg = "0.5"
 # Makes the levels of detail that a model lacks. It compiles meshoptimizer, in C++.
 meshopt = "0.7"
+# The prototype of the editor's interface with GPUI (`--gpui`).
+gpui-kit = { version = "=1.1.0", default-features = false, features = ["gpui-pre", "component", "assets"] }
+raw-window-handle = "0.6"
+
+# One word differs from the published crate: the interface is the topmost layer of
+# the window, so that the scene can be under it.
+[patch.crates-io]
+gpui_renderer_d3d11 = { path = "vendor/gpui_renderer_d3d11" }
 
 [features]
 # Counts the allocations of a measurement run (see `src/alloc_stats.rs`).

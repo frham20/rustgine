@@ -114,7 +114,7 @@ fn shortcuts(ui: &Ui, state: &mut EditorState) {
 }
 
 /// Undoes or redoes one step and asks for the map to be shown again.
-fn travel(
+pub(in crate::editor) fn travel(
     state: &mut EditorState,
     step: fn(&mut History, &mut TerrainMap, &mut World) -> DirtyRect,
 ) {

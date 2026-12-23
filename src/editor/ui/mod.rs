@@ -343,27 +343,36 @@ fn scene_workspace(ui: &Ui, state: &mut EditorState, shell: &mut Shell, renderer
     if shell.through.is_some() {
         leave_camera_view(ui, shell);
     } else {
-        // The tools of the entities, and their markers, over the view of this frame.
-        let selected = scene_panel::selected_entity(state, shell);
-        let flying = shell.view_input.flying;
-        // Hidden by what is in front of them, unlike the handles drawn next.
-        shell.guides = visuals::guides(state, renderer.models(), selected);
-        let taken = transform_tool::update(ui, state, selected, flying);
-        match markers::update(ui, state, renderer.models(), selected, taken) {
-            Some(Click::Marker(id)) => scene_panel::select(state, shell, id),
-            Some(Click::Scene(view, ray)) => {
-                match model_pick::under(state, renderer.models(), &view, ray) {
-                    Some(id) => scene_panel::select(state, shell, id),
-                    None => scene_panel::clear_selection(shell),
-                }
-            }
-            None => {}
-        }
+        entity_tools(ui, state, shell, renderer);
     }
     scene_panel::shortcuts(ui, state, shell);
     // After the panels, so that it sees the view of this frame.
     sculpt::update(ui, state);
     shell.cursor = ui.mouse_cursor();
+}
+
+/// The tools of the entities, and their markers, over the view of this frame.
+pub(in crate::editor) fn entity_tools(
+    ui: &Ui,
+    state: &mut EditorState,
+    shell: &mut Shell,
+    renderer: &mut Renderer,
+) {
+    let selected = scene_panel::selected_entity(state, shell);
+    let flying = shell.view_input.flying;
+    // Hidden by what is in front of them, unlike the handles drawn next.
+    shell.guides = visuals::guides(state, renderer.models(), selected);
+    let taken = transform_tool::update(ui, state, selected, flying);
+    match markers::update(ui, state, renderer.models(), selected, taken) {
+        Some(Click::Marker(id)) => scene_panel::select(state, shell, id),
+        Some(Click::Scene(view, ray)) => {
+            match model_pick::under(state, renderer.models(), &view, ray) {
+                Some(id) => scene_panel::select(state, shell, id),
+                None => scene_panel::clear_selection(shell),
+            }
+        }
+        None => {}
+    }
 }
 
 /// Escape ends the view through a camera, unless it means something else: closing a

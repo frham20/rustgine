@@ -54,7 +54,10 @@ pub fn draw(ui: &Ui, key: &WindowKey, state: &mut EditorState, shell: &mut Shell
                     | WindowFlags::NO_COLLAPSE
                     | WindowFlags::NO_NAV_INPUTS,
             )
-            .build(|| contents(ui, key, state, shell, curve));
+            .build(|| {
+                toolbar(ui, shell);
+                contents(ui, key, state, shell, curve);
+            });
         shell.panels.view = open;
     }
     if shell.scene_size.is_none() {
@@ -110,8 +113,15 @@ pub(super) fn toolbar(ui: &Ui, shell: &mut Shell) {
     ui.set_cursor_pos([left, below]);
 }
 
-fn contents(ui: &Ui, key: &WindowKey, state: &mut EditorState, shell: &mut Shell, curve: f32) {
-    toolbar(ui, shell);
+/// The image of the scene in what is left of the current window, with the camera
+/// controls.
+pub(in crate::editor) fn contents(
+    ui: &Ui,
+    key: &WindowKey,
+    state: &mut EditorState,
+    shell: &mut Shell,
+    curve: f32,
+) {
     // The image covers whole pixels, so that the scene is shown one to one.
     let scale = shell.scale;
     let corner = Vec2::from(ui.cursor_screen_pos());
