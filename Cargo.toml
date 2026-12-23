@@ -21,6 +21,8 @@ png = { version = "0.17", default-features = false }
 openusd = "=0.9.0"
 openusd-schemas = { version = "=0.9.0", features = ["geom", "shade"] }
 zune-jpeg = "0.5"
+# Makes the levels of detail that a model lacks. It compiles meshoptimizer, in C++.
+meshopt = "0.7"
 
 [features]
 # Counts the allocations of a measurement run (see `src/alloc_stats.rs`).

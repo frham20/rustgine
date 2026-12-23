@@ -36,7 +36,9 @@ Limits: 5 million triangles per level, 256 materials, pictures of 2048 pixels a 
 - prims with the `LODRootAPI` of OpenUSD, whose children are the levels; the `thresholds` of a `LODDistanceHeuristic` become the distances;
 - names that end in `LOD0`, `LOD1`... (`Rock_LOD0`), on a mesh or on what is above it.
 
-A mesh that belongs to no level is in all of them, and a group with fewer levels than another keeps its last. A file without levels gives one; none is made for it yet.
+A mesh that belongs to no level is in all of them, and a group with fewer levels than another keeps its last. A file without levels gets some made for it (below).
+
+**Levels that are made** (`models/simplify.rs`, with [meshoptimizer](https://github.com/zeux/meshoptimizer) through the crate `meshopt`), when the file gives one level of at least 300 triangles. They are made from the finest, each to stay within a pixel of it (0.7 mrad, a screen of 1440 lines) at the distance where it begins: 20, 50 and 120 radii. A level that does not save 30 % of the one before is left out. Each material is simplified alone; small pieces go once they are smaller than the error. A material that is cut out or two-sided and made of many small pieces, such as leaves, is thinned instead: one piece in 2, 5 and 9 is left, enlarged to cover as much. The remarks say how many levels were made; **Import again** makes them for a model that was imported before. A head of 252 000 triangles gets 875, 396 and 181, in about a second.
 
 Left out, with a remark that the Model window shows: shapes that are not meshes (spheres, curves, points), copies placed by a `PointInstancer`, skeletons (the mesh stays in its pose at rest), emission, partial transparency (cut out at half, or opaque if it is a constant), the transform of a texture, pictures in tiles (UDIM), other shaders (MaterialX), files that are missing. A subdivision surface is not subdivided. The wrap mode of textures is ignored: they repeat.
 

@@ -1,3 +1,11 @@
+// The normal of the inside of a surface with two sides: only what it has along the face
+// turns round, so that leaves whose normals follow the crown keep the light from above.
+float3 inside(float3 n, float3 toSurface) {
+    float3 face = cross(ddx(toSurface), ddy(toSurface));
+    float size = dot(face, face);
+    return size > 1e-30 ? n - face * (2 * dot(n, face) / size) : -n;
+}
+
 // The normal of the picture, in the basis that the texture coordinates give on the
 // screen: a model has no tangents. The coordinates run down the picture, its green up.
 float3 bumped(float3 n, float3 toSurface, float2 uv, float3 texel) {

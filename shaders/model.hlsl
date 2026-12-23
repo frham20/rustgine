@@ -57,8 +57,8 @@ ModelSurface model_vs(ModelVertex v, uint instance : SV_InstanceID) {
 
 GBuffer modelMaterial(ModelSurface input, bool front, float4 texel) {
     float3 n = normalize(input.normal);
-    // The inside of a surface with two sides.
-    if (!front) n = -n;
+    float3 turned = inside(n, input.toSurface);
+    if (!front) n = turned;
     float3 base = materialColor;
     if (modelBits & HAS_COLOR) base *= texel.rgb;
     float metal = materialMetal, rough = materialRoughness;

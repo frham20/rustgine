@@ -7,5 +7,6 @@ pub mod file;
 pub mod hit;
 pub mod model;
 pub mod picture;
+mod simplify;
 mod triangulate;
 pub mod usd;

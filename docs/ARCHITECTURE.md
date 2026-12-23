@@ -2,7 +2,7 @@
 
 One executable, two modes: the **editor** (default) and the **runtime** (`--runtime`, a fly-through of the default map). Both draw with the same `Renderer`. x64 Windows, Direct3D 12, one direct queue, no engine framework.
 
-Dependencies (`Cargo.toml`): `windows`, `glam`, `rayon`, `dear-imgui-rs`, `png` (the icon atlas and the pictures of the models), `openusd`, `openusd-schemas` and `zune-jpeg` (the import of [models](MODELS.md)). Feature `alloc-stats` counts allocations.
+Dependencies (`Cargo.toml`): `windows`, `glam`, `rayon`, `dear-imgui-rs`, `png` (the icon atlas and the pictures of the models), `openusd`, `openusd-schemas` and `zune-jpeg` (the import of [models](MODELS.md)), `meshopt` (their missing levels of detail; it compiles C++, so the build needs the compiler of the Visual Studio Build Tools). Feature `alloc-stats` counts allocations.
 
 ## Source layout
 

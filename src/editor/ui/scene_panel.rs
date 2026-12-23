@@ -14,13 +14,16 @@ use crate::{
     editor::{tools::pick::pick, EditorState},
 };
 use dear_imgui_rs::{
-    DragDropTargetFlags, Key, MouseButton, StyleColor, TreeNodeToken, Ui, WindowFlags, WindowKey,
+    DragDropTargetFlags, Key, MouseButton, StyleColor, StyleVar, TreeNodeToken, Ui, WindowFlags,
+    WindowKey,
 };
-use glam::Vec3;
+use glam::{Vec2, Vec3};
 
 /// How far in front of the camera a new entity goes when the middle of the view
 /// shows no ground, in metres.
 const PLACE_AHEAD_M: f32 = 20.0;
+/// How far ahead the ground can be, in heights of the camera over it.
+const PLACE_REACH: f32 = 3.0;
 /// The colour of what the entities say went wrong.
 const WARNING: [f32; 4] = [1.0, 0.62, 0.3, 1.0];
 const DRAG_NAME: &str = "ENTITY";
@@ -70,6 +73,14 @@ pub fn draw(ui: &Ui, key: &WindowKey, open: &mut bool, state: &mut EditorState, 
         .flags(WindowFlags::NO_COLLAPSE)
         .build(|| {
             buttons(ui, state, shell);
+            // The rows touch, so that no click falls between two of them.
+            let style = ui.clone_style();
+            let [across, between] = style.item_spacing();
+            let _padding = ui.push_style_var(StyleVar::FramePadding([
+                style.frame_padding()[0],
+                0.5 * between,
+            ]));
+            let _spacing = ui.push_style_var(StyleVar::ItemSpacing([across, 0.0]));
             let selected = shell.selection;
             let mut picked = None;
             let mut row =
@@ -203,9 +214,21 @@ pub fn clear_selection(shell: &mut Shell) {
     shell.entity_ui.notice = None;
 }
 
-/// Where a new entity goes: the ground under the middle of the view.
+/// Where a new entity goes: the ground under the middle of the view. A view along the
+/// ground meets it far away, and what is put there would not be seen: then it is the
+/// ground ahead that is nearer.
 fn placement(state: &EditorState, camera: &EditorCamera) -> Vec3 {
-    placement_along(state, camera.eye, camera.forward())
+    let (eye, forward) = (camera.eye, camera.forward());
+    let map = &state.map;
+    let ground = |at: Vec2| map.height_at(at).max(map.water_level);
+    let from = Vec2::new(eye.x, eye.z);
+    let middle = placement_along(state, eye, forward);
+    let most = PLACE_AHEAD_M.max(PLACE_REACH * (eye.y - ground(from)));
+    if from.distance(Vec2::new(middle.x, middle.z)) <= most {
+        return middle;
+    }
+    let near = from + Vec2::new(forward.x, forward.z).normalize_or_zero() * most;
+    Vec3::new(near.x, ground(near), near.y)
 }
 
 /// Where a ray of the view meets the ground or the water, or else a little way along
@@ -287,6 +310,7 @@ fn entities(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
     let group = ui
         .tree_node_config(format!("Entities  {count}###entities"))
         .span_avail_width(true)
+        .frame_padding(true)
         .default_open(true)
         .push();
     if ui.is_item_hovered() {
@@ -325,13 +349,12 @@ fn rows(
     asked: &mut Asked,
 ) {
     // Dear ImGui puts every line on a whole unit.
-    let pitch = ui.text_line_height_with_spacing().trunc();
+    let pitch = ui.frame_height().trunc();
     let top = ui.window_pos()[1];
     let bottom = top + ui.window_size()[1];
-    let spacing = ui.clone_style().item_spacing()[1];
     let leave_room = |lines: f32| {
         if lines > 0.0 {
-            ui.dummy([0.0, lines * pitch - spacing]);
+            ui.dummy([0.0, lines * pitch]);
         }
     };
     let mut y = ui.cursor_screen_pos()[1];
@@ -377,6 +400,7 @@ fn row(
         .tree_node_config(label)
         .open_on_arrow(true)
         .span_avail_width(true)
+        .frame_padding(true)
         .default_open(true)
         .leaf(leaf)
         .selected(selected == Some(id))
@@ -432,7 +456,8 @@ fn kinds(ui: &Ui, world: &World, id: EntityId) {
     let (min, max) = (ui.item_rect_min(), ui.item_rect_max());
     let color = ui.style_color(StyleColor::TextDisabled);
     let x = max[0] - ui.calc_text_size(&text)[0] - 8.0;
-    ui.with_window_draw_list(|list| list.add_text([x, min[1]], color, &text));
+    let y = min[1] + ui.clone_style().frame_padding()[1];
+    ui.with_window_draw_list(|list| list.add_text([x, y], color, &text));
 }
 
 /// The text field of a row that is being renamed. Enter or leaving the field keeps
@@ -546,6 +571,7 @@ fn node<'ui>(
         .tree_node_config(name)
         .open_on_arrow(true)
         .span_avail_width(true)
+        .frame_padding(true)
         .default_open(true)
         .leaf(leaf)
         .selected(selected == item)

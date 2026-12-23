@@ -73,7 +73,8 @@ float4 model_preview_ps(ModelSurface surface, bool front : SV_IsFrontFace) : SV_
     rough = clamp(rough, 0.05, 1.0);
     metal = saturate(metal);
     float3 n = dot(surface.normal, surface.normal) > 1e-8 ? normalize(surface.normal) : float3(0.0, 1.0, 0.0);
-    if (!front) n = -n;
+    float3 turned = inside(n, surface.fromEye);
+    if (!front) n = turned;
     if (materialBits & HAS_NORMAL) n = bumped(n, surface.fromEye, surface.uv, bump);
 
     float3 view = -normalize(surface.fromEye);

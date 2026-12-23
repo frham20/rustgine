@@ -15,6 +15,7 @@ use super::{
         bounds, Distances, Level, Model, Part, Vertex, MAX_LEVELS, MAX_MATERIALS, MAX_TRIANGLES,
         MAX_WARNINGS,
     },
+    simplify,
     triangulate::{area_normal, triangles},
 };
 use crate::ecs::id::ModelId;
@@ -131,6 +132,19 @@ fn read(path: &Path, id: ModelId) -> Outcome<Model> {
         *end = threshold;
     }
     let (materials, pictures) = reader.materials.finish();
+    if let [finest] = &levels[..] {
+        let made = simplify::coarser(finest, &materials, (max - min).length() * 0.5);
+        if !made.is_empty() {
+            reader.warnings.add(format!(
+                "The file has one level of detail: {} more were made.",
+                made.len()
+            ));
+        }
+        for (end, (start, level)) in distances.ends_m.iter_mut().zip(made) {
+            *end = start;
+            levels.push(level);
+        }
+    }
     Ok(Model {
         id,
         source: source.to_owned(),
