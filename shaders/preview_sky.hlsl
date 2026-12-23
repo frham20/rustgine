@@ -12,7 +12,9 @@ float checkerboard(float2 place, float2 width) {
     width = max(width, 1e-4);
     float2 wave = abs(frac((place - 0.5 * width) * 0.5) - 0.5) - abs(frac((place + 0.5 * width) * 0.5) - 0.5);
     float2 mean = 2.0 * wave / width;
-    return 0.5 - 0.5 * mean.x * mean.y;
+    // Squares near the size of a pixel would leave a false pattern.
+    float seen = 1.0 - smoothstep(0.4, 1.0, max(width.x, width.y));
+    return 0.5 - 0.5 * mean.x * mean.y * seen;
 }
 
 float4 preview_sky_ps(float4 position : SV_Position) : SV_Target {
