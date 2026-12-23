@@ -6,6 +6,15 @@ float4 preview_sky_vs(uint id : SV_VertexID) : SV_Position {
     return float4(id == 1 ? 3.0 : -1.0, id == 2 ? 3.0 : -1.0, 0.0, 1.0);
 }
 
+// A checkerboard with sides of 1, averaged over a pixel that covers `width`, so that the
+// far squares melt into one gray instead of shimmering. From 0 to 1.
+float checkerboard(float2 place, float2 width) {
+    width = max(width, 1e-4);
+    float2 wave = abs(frac((place - 0.5 * width) * 0.5) - 0.5) - abs(frac((place + 0.5 * width) * 0.5) - 0.5);
+    float2 mean = 2.0 * wave / width;
+    return 0.5 - 0.5 * mean.x * mean.y;
+}
+
 float4 preview_sky_ps(float4 position : SV_Position) : SV_Target {
     if (mode == MODE_SKELETON) {
         return float4(SKELETON_BACKGROUND, 1.0);
@@ -32,6 +41,10 @@ float4 preview_sky_ps(float4 position : SV_Position) : SV_Target {
     float shadow = 1.0 - 0.5 * (1.0 - smoothstep(0.5, 1.1, r));
     float foot = length(hit.xz) / max(footRadius * 0.35, 0.4);
     float contact = 1.0 - 0.35 * exp(-foot * foot);
+    // A pixel covers more ground along the ray than across it.
+    float pixel = t * 2.0 * tanHalfFov / size.y;
+    float2 width = pixel * (1.0 + abs(ray.xz) / -ray.y);
+    float3 squares = lerp(DARK_SQUARE, LIGHT_SQUARE, checkerboard(hit.xz / fit, width / fit));
     // The ground fades into the haze with distance.
-    return float4(lerp(NEAR_GROUND * shadow * contact, HORIZON, smoothstep(25.0, 140.0, t)), 1.0);
+    return float4(lerp(squares * shadow * contact, HORIZON, smoothstep(25.0, 140.0, t)), 1.0);
 }

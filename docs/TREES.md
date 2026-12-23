@@ -80,7 +80,7 @@ The status bar shows the tree (height, width, triangles, seed) instead of the ma
 
 ## Limits
 
-* Preview: the shadow on the ground is a soft oval, not the silhouette of the tree; the ground has no texture; the crown has no self-shadowing beyond `occlusion`; the roughness map is not used. The card picture has no smaller levels, so distant foliage can shimmer while the tree turns.
+* Preview: the shadow on the ground is a soft oval, not the silhouette of the tree; the ground is a checkerboard with squares of 1 m; the crown has no self-shadowing beyond `occlusion`; the roughness map is not used. The card picture has no smaller levels, so distant foliage can shimmer while the tree turns.
 * The billboard cards are flat: a viewer lights each as a plane, and one can shade the other.
 * The pictures are remade on the CPU while a slider moves: about 60 ms for the needles and bark, and 150 to 300 ms more while the billboard is shown (release build).
 * The library has no thumbnails, and no rename or delete.

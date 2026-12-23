@@ -75,7 +75,7 @@ An import runs on a thread of its own (`ModelLibrary::import`), and `model_panel
 
 A distance is measured from the camera to the middle of the model, whatever the scale of the entity. The scene follows a slider at once; the file is written when it is let go. A model that is being imported again cannot be edited, renamed or deleted meanwhile. None of this is in the undo history, which belongs to the map.
 
-**The preview** (`editor/model_view.rs`, `renderer/preview/model.rs`, `shaders/model_preview.hlsl`) draws the buffers and the pictures that the scene uses, so it needs the model loaded, and brings every model to a radius of 5 units so that one camera, one ground and one haze suit them all.. Its light is simpler than the scene's: one Sun without shadows and a reflection of a plain sky.
+**The preview** (`editor/model_view.rs`, `renderer/preview/model.rs`, `shaders/model_preview.hlsl`) draws the buffers and the pictures that the scene uses, so it needs the model loaded, and brings every model to a radius of 5 units so that one camera and one haze suit them all. The ground is a checkerboard whose squares stay 1 m wide at the size of the model. Its light is simpler than the scene's: one Sun without shadows and a reflection of a plain sky.
 
 ## In the scene
 

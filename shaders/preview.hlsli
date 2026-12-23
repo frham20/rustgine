@@ -26,7 +26,9 @@ static const float NEAR_PLANE = 0.05;
 static const float3 HORIZON = float3(0.74, 0.82, 0.89);
 static const float3 ZENITH = float3(0.27, 0.45, 0.72);
 static const float3 FAR_GROUND = float3(0.36, 0.42, 0.26);
-static const float3 NEAR_GROUND = float3(0.37, 0.43, 0.27);
+// The squares of the ground, one metre wide.
+static const float3 DARK_SQUARE = float3(0.40, 0.40, 0.41);
+static const float3 LIGHT_SQUARE = float3(0.54, 0.54, 0.55);
 static const float3 SKELETON_BACKGROUND = float3(0.09, 0.09, 0.10);
 static const float3 SUNLIGHT = float3(2.6, 2.4, 2.05);
 // The edges of the triangles, over what they belong to, dimmed.
