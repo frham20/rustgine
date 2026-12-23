@@ -16,7 +16,7 @@ const PNG: &[u8] = include_bytes!("../../assets/editor/icons_atlas.png");
 /// The size of the picture. The icons are 128 pixels square and shown at about a
 /// fifth of that, so it keeps a few smaller levels. Each is half the one before
 /// it exactly.
-pub const SIZE: [u32; 2] = [640, 256];
+pub const SIZE: [u32; 2] = [640, 384];
 const MIPS: usize = 6;
 
 fn invalid(message: &str) -> Error {
@@ -38,7 +38,7 @@ pub fn decode() -> Result<Vec<u8>> {
         || info.color_type != png::ColorType::Rgba
         || info.bit_depth != png::BitDepth::Eight
     {
-        return Err(invalid("The icon atlas is not a 640 x 256 RGBA8 picture"));
+        return Err(invalid("The icon atlas is not a 640 x 384 RGBA8 picture"));
     }
     pixels.truncate(info.buffer_size());
     Ok(pixels)

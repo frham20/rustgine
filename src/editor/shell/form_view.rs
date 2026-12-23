@@ -270,7 +270,7 @@ impl FormView {
             }
             Control::Choice { names, current } => self.choice(id, names, *current, enabled, cx),
             Control::Color(color) => self.color(id, *color, window, cx),
-            Control::Tools { tools, side } => self.tools(id, tools, *side, cx),
+            Control::Tools { tools, side } => self.tools(id, tools, *side, enabled, cx),
             Control::Menu { name, choices } => {
                 wide = false;
                 self.menu(id, name, choices, enabled, cx)
@@ -438,8 +438,8 @@ impl FormView {
     }
 
     /// Buttons that share the width, on as many rows as they need.
-    fn tools(&self, id: Id, tools: &[Tool], side: f32, cx: &App) -> AnyElement {
-        // A low button has its name beside its icon.
+    fn tools(&self, id: Id, tools: &[Tool], side: f32, enabled: bool, cx: &App) -> AnyElement {
+        // A low button has its name beside its icon, or no name at all in a bar.
         let tall = side >= 2.0 * ROW;
         let picture = if tall { side - 28.0 } else { side - 10.0 };
         let buttons = tools.iter().enumerate().map(|(index, tool)| {
@@ -447,6 +447,7 @@ impl FormView {
                 .icon
                 .and_then(|icon| icons::image(icon, cx))
                 .map(|image| img(image).flex_none().size(px(picture)));
+            let named = !self.bar || icon.is_none();
             let button = div()
                 .id((ElementId::from(("tool", id)), index.to_string()))
                 .h(px(side))
@@ -467,12 +468,14 @@ impl FormView {
                 } else {
                     cx.theme().secondary
                 })
-                .hover(|style| style.bg(cx.theme().secondary_hover))
                 .text_xs()
                 .whitespace_nowrap()
                 .children(icon)
-                .child(tool.name.clone())
-                .on_click(self.sender(id, move |_: &ClickEvent| Action::Index(index)))
+                .when(named, |div| div.child(tool.name.clone()))
+                .when(enabled, |div| {
+                    div.hover(|style| style.bg(cx.theme().secondary_hover))
+                        .on_click(self.sender(id, move |_: &ClickEvent| Action::Index(index)))
+                })
                 .when(!tool.help.is_empty(), |div| {
                     div.tooltip(help(tool.help.clone()))
                 });

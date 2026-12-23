@@ -12,12 +12,14 @@ use crate::editor::{tools::tree_tool, EditorState, ViewState};
 use crate::{
     camera::Camera,
     ecs::{
-        component::{Light, LightKind, Model},
+        component::{Camera as EntityCamera, Light, LightKind, Model},
+        id::EntityId,
         world::World,
     },
-    interface::{MouseButton, Sketch, Texture, VK_A, VK_D, VK_E, VK_F1, VK_Q, VK_S, VK_W},
-    renderer::{RenderMode, SceneView},
+    interface::{MouseButton, Sketch, Texture, VK_A, VK_D, VK_E, VK_F1, VK_Q, VK_S, VK_W, VK_X},
+    renderer::{Models, RenderMode, SceneView},
     scene::{Frame, ModelInstance, SceneLight, Spot},
+    terrain::floor::Floor,
 };
 use glam::{Mat4, Vec2, Vec3};
 
@@ -81,19 +83,19 @@ const MODES: [(RenderMode, Icon, &str, &str); 3] = [
         RenderMode::Normal,
         Icon::Standard,
         "Standard",
-        "The lit scene. F1 cycles the three modes.",
+        "Standard: the lit scene. F1 cycles the three modes.",
     ),
     (
         RenderMode::WireframeOverlay,
         Icon::Wireframe,
         "Wireframe",
-        "The lit scene with the wireframe over it.",
+        "Wireframe: the lit scene with the wireframe over it.",
     ),
     (
         RenderMode::WireframeOnly,
         Icon::WireframeOnly,
         "Wireframe only",
-        "The wireframe alone on an empty background.",
+        "Wireframe only: the wireframe alone on an empty background.",
     ),
 ];
 const TOOLBAR_HEIGHT: f32 = 32.0;
@@ -101,17 +103,105 @@ const TOOLBAR_HEIGHT: f32 = 32.0;
 /// A row of buttons above the image that sets the rendering mode. F1 cycles
 /// the same modes, so both stay in step.
 pub(super) fn toolbar(ui: &Ui, shell: &mut Shell) {
+    ui.panel(Panel::ViewBar, || mode_buttons(ui, shell));
+}
+
+/// The same row over the scene, with the button that frames the selected entity.
+pub(super) fn scene_toolbar(ui: &Ui, state: &EditorState, shell: &mut Shell, models: &Models) {
     ui.panel(Panel::ViewBar, || {
-        let buttons = MODES.map(|(mode, icon, name, help)| ToolButton {
-            name,
-            help,
-            active: shell.render_mode == mode,
-            icon: Some(icon),
-        });
-        if let Some(picked) = button_grid(ui, "##mode", buttons, TOOLBAR_HEIGHT) {
-            shell.render_mode = MODES[picked].0;
+        mode_buttons(ui, shell);
+        ui.same_line();
+        ui.space();
+        ui.same_line();
+        let selected = scene_panel::selected_entity(state, shell);
+        let _disabled = ui.disabled(selected.is_none());
+        let button = ToolButton {
+            name: "Frame the selection",
+            help: "Frame the selection: moves the camera to see the whole selected entity, \
+                   with what is under it in the tree (X).",
+            active: false,
+            icon: Some(Icon::FrameSelection),
+        };
+        let pressed = button_grid(ui, "##frame", [button], TOOLBAR_HEIGHT).is_some();
+        if let Some(id) = selected.filter(|_| pressed) {
+            frame_entity(state, shell, models, id);
         }
     });
+}
+
+fn mode_buttons(ui: &Ui, shell: &mut Shell) {
+    let buttons = MODES.map(|(mode, icon, name, help)| ToolButton {
+        name,
+        help,
+        active: shell.render_mode == mode,
+        icon: Some(icon),
+    });
+    if let Some(picked) = button_grid(ui, "##mode", buttons, TOOLBAR_HEIGHT) {
+        shell.render_mode = MODES[picked].0;
+    }
+}
+
+/// X does what the button does. Not while flying, while text is being typed, or while a
+/// field or a handle is held.
+pub(super) fn frame_key(sketch: &Sketch, state: &EditorState, shell: &mut Shell, models: &Models) {
+    let input = sketch.input;
+    if shell.view_input.flying || sketch.busy || input.ctrl() || input.alt() {
+        return;
+    }
+    if sketch.is_key_pressed(VK_X) {
+        if let Some(id) = scene_panel::selected_entity(state, shell) {
+            frame_entity(state, shell, models, id);
+        }
+    }
+}
+
+/// Moves the editor's camera to see an entity and its descendants.
+fn frame_entity(state: &EditorState, shell: &mut Shell, models: &Models, id: EntityId) {
+    /// The least that is framed: an entity without a model has no size, and the eyes
+    /// stay too high above the ground to come close to a small one.
+    const MIN_RADIUS_M: f32 = 1.5;
+    let (mut min, mut max) = (Vec3::INFINITY, Vec3::NEG_INFINITY);
+    extend_box(&state.entities, models, id, &mut min, &mut max);
+    if !(min.is_finite() && max.is_finite()) {
+        return;
+    }
+    let radius = (0.5 * min.distance(max)).max(MIN_RADIUS_M);
+    let [width, height] = shell.scene_size.unwrap_or([1, 1]);
+    // The editor's camera moves, so the view comes back to it.
+    shell.through = None;
+    shell.camera.frame_sphere(
+        0.5 * (min + max),
+        radius,
+        width as f32 / height as f32,
+        &Floor::new(&state.map),
+    );
+}
+
+/// Grows a box of the world to hold an entity and its descendants: their models, or
+/// the places of those that show none. An entity that only groups others does not count.
+fn extend_box(world: &World, models: &Models, id: EntityId, min: &mut Vec3, max: &mut Vec3) {
+    let groups = world.children(id).next().is_some()
+        && world.get::<Model>(id).is_none()
+        && world.get::<Light>(id).is_none()
+        && world.get::<EntityCamera>(id).is_none();
+    if let Some(matrix) = world.world_matrix(id).filter(|_| !groups) {
+        let model = world.get::<Model>(id).and_then(|model| model.model);
+        let (low, high) = model
+            .and_then(|model| models.bounds(model))
+            .unwrap_or_default();
+        for x in [low.x, high.x] {
+            for y in [low.y, high.y] {
+                for z in [low.z, high.z] {
+                    let corner = matrix.transform_point3(Vec3::new(x, y, z));
+                    *min = min.min(corner);
+                    *max = max.max(corner);
+                }
+            }
+        }
+    }
+    for child in world.children(id) {
+        extend_box(world, models, child, min, max);
+    }
 }
 
 /// The key that goes with the toolbar.

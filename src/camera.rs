@@ -106,6 +106,28 @@ impl Camera {
         self.speed_kmh = Self::speed_for(side);
     }
 
+    /// Moves so that a view `aspect` times as wide as it is high shows the whole sphere
+    /// around `center`. It keeps looking the same way, unless the ground is in the way.
+    pub fn frame_sphere(&mut self, center: Vec3, radius: f32, aspect: f32, floor: &Floor) {
+        /// The room left around the sphere.
+        const MARGIN: f32 = 1.1;
+        let half_height = (0.5 * self.lens.fov_deg.to_radians()).tan();
+        let half_angle = (half_height * aspect.min(1.0)).atan();
+        let distance = MARGIN * radius / half_angle.sin();
+        let mut away = -self.forward();
+        // Each lift off the ground changes the distance, which the next turn restores.
+        for _ in 0..8 {
+            self.eye = center + away * distance;
+            let wanted = self.eye.y;
+            self.keep_above(floor);
+            if self.eye.y == wanted {
+                break;
+            }
+            away = (self.eye - center).normalize_or(away);
+            self.look_along(-away);
+        }
+    }
+
     /// A comfortable flying speed over a square map of `side` metres.
     pub fn speed_for(side: f32) -> f32 {
         (side * 0.12).clamp(100.0, 2_000.0)

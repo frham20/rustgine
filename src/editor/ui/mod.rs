@@ -298,7 +298,7 @@ fn scene_panels(ui: &Ui, state: &mut EditorState, shell: &mut Shell, renderer: &
     }
     properties_panel::draw(ui, state, shell);
     settings_panel::draw(ui, shell, renderer);
-    view_panel::toolbar(ui, shell);
+    view_panel::scene_toolbar(ui, state, shell, renderer.models());
 }
 
 /// The view of the scene, and the tools at work in it.
@@ -309,6 +309,8 @@ fn scene_view(
     renderer: &mut Renderer,
 ) {
     forget_missing(state, shell);
+    // Before the view, so that all of this frame sees the camera where it goes.
+    view_panel::frame_key(sketch, state, shell, renderer.models());
     let curve = renderer.look().drop_per_square_metre();
     view_panel::draw(sketch, state, shell, curve);
     if shell.through.is_some() {

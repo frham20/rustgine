@@ -21,6 +21,7 @@
 | Viewport | Wheel (not flying, tool active) | Brush radius |
 | Viewport | Left button | Apply the tool; Shift smooths (or erases with a tree tool) |
 | Anywhere | Home | Frame the map |
+| Anywhere (not typing, not flying), or its button in the toolbar of the Viewport | X | Frame the selection: move the camera to see the whole selected entity |
 | Anywhere | F1 | Standard → Wireframe → Wireframe only |
 | Anywhere | Ctrl+N, Ctrl+O, Ctrl+S | New, Open, Save |
 | Anywhere | Ctrl+Z, Ctrl+Y or Ctrl+Shift+Z | Undo, redo |
@@ -36,7 +37,7 @@
 
 ## Window (`ui/mod.rs`, `shell/`)
 
-Menu bar (File, Edit, View), toolbar with the Play button, the **Scene | Trees | Biomes | Models** workspace switch and, in the Scene workspace, the Move, Rotate and Scale tools with the **World/Local** and **Snap** buttons (`ui/toolbar.rs`), docked panels (`shell/docks.rs`; they move by their tabs, their × hides them): the **Scene** panel on the left with the **Models** panel under it (the library, to drag into the view: [MODELS](MODELS.md#in-the-scene)), **Properties** and **Settings** as tabs on the right, **Viewport** in the middle with three rendering-mode buttons, status bar. View shows or hides the panels of the workspace, "Reset layout", "Reset all settings". `Shell` holds the window state, `EditorState` the map and tools.
+Menu bar (File, Edit, View), toolbar with the Play button, the **Scene | Trees | Biomes | Models** workspace switch and, in the Scene workspace, the Move, Rotate and Scale tools with the **World/Local** and **Snap** buttons (`ui/toolbar.rs`), docked panels (`shell/docks.rs`; they move by their tabs, their × hides them): the **Scene** panel on the left with the **Models** panel under it (the library, to drag into the view: [MODELS](MODELS.md#in-the-scene)), **Properties** and **Settings** as tabs on the right, **Viewport** in the middle with a toolbar of icons (three rendering-mode buttons and **Frame the selection** (X), greyed when no entity is selected), status bar. View shows or hides the panels of the workspace, "Reset layout", "Reset all settings". `Shell` holds the window state, `EditorState` the map and tools.
 
 The **Scene** workspace is the scene of the map as a tree (`ui/scene_panel.rs`): **Atmosphere**, **Terrain** with its child **Biomes**, and the **Entities** group (below). The element that is selected (`Shell::selection`, saved as `scene_selection`; Terrain at first) is what **Properties** shows (`ui/properties_panel.rs`):
 
@@ -59,7 +60,7 @@ The **Models** workspace (Model library, Model preview, Model; `ui/model_panel.r
 
 The panels are forms that GPUI draws: see [ARCHITECTURE](ARCHITECTURE.md#the-interface-of-the-editor). A number is a bar: drag it, or type a value after Ctrl and a click or a double click (Enter keeps it, Escape does not); a number without a bar changes as the mouse is dragged, Shift faster, Alt slower.
 
-Interface rules: label on the left, control on the right, one column per group (`value_column`, `label`, `slider`, `logarithmic`, `count`, `toggle`, `tooltip`, `section` in `ui/panels.rs`); ids unique (`##name`); every non-obvious control has a tooltip; an effect that is off greys its settings. Icons in `ui/icons.rs` and [the atlas](../assets/editor/icons_atlas.md) (decoded by `renderer/icon_atlas.rs`, 640×256); the symbols of the entity tools and markers are not in the atlas: `Glyph` in `ui/icons.rs` draws them over the view, in any colour and size).
+Interface rules: label on the left, control on the right, one column per group (`value_column`, `label`, `slider`, `logarithmic`, `count`, `toggle`, `tooltip`, `section` in `ui/panels.rs`); ids unique (`##name`); every non-obvious control has a tooltip; an effect that is off greys its settings. Icons in `ui/icons.rs` and [the atlas](../assets/editor/icons_atlas.md) (decoded by `renderer/icon_atlas.rs`, 640×384); the symbols of the entity tools and markers are not in the atlas: `Glyph` in `ui/icons.rs` draws them over the view, in any colour and size).
 
 ## Tools
 

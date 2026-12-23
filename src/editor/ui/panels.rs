@@ -135,8 +135,8 @@ const TOOL_HEIGHT: f32 = 40.0;
 pub(in crate::editor) const MAX_SEED: u32 = i32::MAX as u32;
 
 /// Buttons side by side, wrapping onto further rows in a narrow panel. The one that is
-/// active stands out; each has a tooltip. Those with an icon show it alone. Returns the
-/// index of the one clicked.
+/// active stands out; each has a tooltip. In a bar, those with an icon show it alone.
+/// Returns the index of the one clicked.
 pub(in crate::editor) fn button_grid<const N: usize>(
     ui: &Ui,
     id: &str,
