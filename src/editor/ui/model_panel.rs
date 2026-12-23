@@ -69,8 +69,6 @@ pub fn beside_scene(
                 Some(Asked::Open(id)) => added = Some(id),
                 Some(Asked::Rename(..)) | None => {}
             }
-            ui.spacing();
-            import_button(ui, library);
         });
     added
 }
@@ -181,6 +179,9 @@ fn list(
     }
     if library.entries().is_empty() {
         ui.text_disabled("No model yet.");
+        if drag.is_some() {
+            ui.text_wrapped("Import one in the Models workspace.");
+        }
     } else if listed == 0 {
         ui.text_disabled("No model of that name.");
     }
