@@ -40,8 +40,9 @@ use windows::Win32::{
 
 // The first frames still load what the scene needs.
 const MIN_CAPTURE_FRAME: u64 = 3;
-// A capture is taken by then even if the terrain mesh keeps changing.
-const MAX_CAPTURE_FRAME: u64 = 600;
+// A capture is taken by then even if the scene keeps changing. A debug build takes seconds
+// to load a model or to grow the trees of a biome.
+const MAX_CAPTURE_WAIT: Duration = Duration::from_secs(30);
 // The vista is drawn again once its settings have stood this long.
 const VISTA_PAUSE: Duration = Duration::from_millis(250);
 /// The panels are built again this often, and as soon as the user does something in
@@ -250,6 +251,8 @@ pub unsafe fn run(host: Host, renderer: &mut Renderer) -> AppResult<()> {
     let (mut frames, mut counted) = (0u32, Instant::now());
     let mut previous = Instant::now();
     let mut frame = 0u64;
+    // Since when a capture waits for the scene to stop changing.
+    let mut waited = Instant::now();
     // Whether the last frame still changed the terrain mesh, or waited for a model.
     let mut refining = true;
     let result = (|| -> AppResult<()> {
@@ -409,7 +412,7 @@ pub unsafe fn run(host: Host, renderer: &mut Renderer) -> AppResult<()> {
             let capture_now = capture.filter(|_| {
                 measure.is_none()
                     && frame >= MIN_CAPTURE_FRAME
-                    && (!refining || frame >= MAX_CAPTURE_FRAME)
+                    && (!refining || waited.elapsed() >= MAX_CAPTURE_WAIT)
             });
             let shot = measure.as_ref().and_then(|measure| measure.fly_shot());
             let camera = shell.view_camera(&state.entities);
@@ -490,7 +493,7 @@ pub unsafe fn run(host: Host, renderer: &mut Renderer) -> AppResult<()> {
                     patch
                         .update_trees(trees, Area::around(Vec2::ZERO, preview::FOREST_RADIUS_M))?;
                 }
-                patch.update_biome(&state.biomes.edited)?;
+                refining |= patch.update_biome(&state.biomes.edited)?;
             }
             match std::mem::take(&mut state.change) {
                 MapChange::None => {}
@@ -513,7 +516,7 @@ pub unsafe fn run(host: Host, renderer: &mut Renderer) -> AppResult<()> {
             if let Some(area) = state.tree_change.take() {
                 renderer.map().update_trees(&state.map.trees, area)?;
             }
-            renderer.map().update_biome(&state.map.biome)?;
+            refining |= renderer.map().update_biome(&state.map.biome)?;
             // The scenery follows an edit after a pause, and a capture waits for it.
             let update_ms = update_started.elapsed().as_secs_f64() * 1000.0;
             let settle_started = Instant::now();
@@ -532,6 +535,7 @@ pub unsafe fn run(host: Host, renderer: &mut Renderer) -> AppResult<()> {
                     }
                     measure = None;
                     frame = 0;
+                    waited = Instant::now();
                     refining = true;
                 }
                 frame += 1;

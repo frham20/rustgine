@@ -199,7 +199,7 @@ impl Stage<'_> {
         self.show_grass(&map.biome);
         // The editor's first map is usually the one that was built at startup.
         if self.world.scene.terrain.shows(map) {
-            return self.show_trees(&map.biome, true);
+            return self.show_trees(&map.biome, true).map(drop);
         }
         // The trees come before the map, which sows its forest from them.
         self.show_species(&map.biome)?;
@@ -278,8 +278,8 @@ impl Stage<'_> {
     /// Draws the forest and the grass as the biome of the map has them. This is
     /// cheap while the biome is the one on screen: call it every frame. Trees that
     /// are new to the forest are grown on other threads, and the forest shows
-    /// the biome once they are.
-    pub unsafe fn update_biome(&mut self, biome: &Biome) -> Result<()> {
+    /// the biome once they are. Returns whether they are still growing, or have just come.
+    pub unsafe fn update_biome(&mut self, biome: &Biome) -> Result<bool> {
         self.show_grass(biome);
         self.show_trees(biome, false)
     }
@@ -319,8 +319,9 @@ impl Stage<'_> {
     }
 
     /// Shows the trees of `biome` on the map that is on screen, where it sows
-    /// them. With `wait`, the trees are grown before this returns.
-    unsafe fn show_trees(&mut self, biome: &Biome, wait: bool) -> Result<()> {
+    /// them. With `wait`, the trees are grown before this returns. Returns whether they
+    /// are still growing, or have just come.
+    unsafe fn show_trees(&mut self, biome: &Biome, wait: bool) -> Result<bool> {
         if self.shows_species(biome) {
             // How far each tree is drawn follows the biome at once, whatever the trees.
             self.world
@@ -328,16 +329,17 @@ impl Stage<'_> {
                 .scenery
                 .set_distances(biome.trees.iter().map(|tree| tree.lod));
             // The forest is sown again when the biome changes how it is sown.
-            if self.world.scene.terrain.set_biome(biome) {
+            let resown = self.world.scene.terrain.set_biome(biome);
+            if resown {
                 let area = Area::around(Vec2::ZERO, self.world.scene.terrain.map().side_m());
                 self.submit(|device, list, staging, scene| {
                     scene.update_trees(device, list, staging, area)
                 })?;
             }
-            return Ok(());
+            return Ok(resown);
         }
         if !self.gpu.growth.ready(biome, wait) {
-            return Ok(());
+            return Ok(true);
         }
         let grown = self.gpu.growth.trees_of(biome);
         // The pictures of the needles are replaced under their descriptors, so the
@@ -362,7 +364,7 @@ impl Stage<'_> {
             Ok(())
         })?;
         self.gpu.growth.keep_only(biome);
-        Ok(())
+        Ok(true)
     }
 
     /// Brings the scenery up to date once the edits have paused. Returns whether
