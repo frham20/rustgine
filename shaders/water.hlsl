@@ -65,11 +65,25 @@ struct Trace {
     // the one at the edge of the picture where it left. The ray may not touch it,
     // and what lies past it is unknown, but a gap in a crown or at the edge of the
     // picture is far more likely to be more of the same than the bright sky that
-    // fills the rest of a miss.
-    bool stand;
+    // fills the rest of a miss. `stand` is how likely: 1 for a near miss, 0 for a
+    // ray that passed well clear of the surface, which then mirrors the sky.
+    float stand;
     float2 standUv;
-    float passedBehind;
 };
+
+// How far behind a surface a ray may pass and still touch it. The land and the
+// plants are taken to be as thick as the setting says. The models have thin parts
+// with nothing behind them, such as the wings of a plane, that a thick guess
+// would stretch down the water.
+float surfaceThickness(float material, float viewDepth) {
+    float thickness = waterReflection.y + 0.02 * viewDepth;
+    return material == MATERIAL_STANDARD ? min(thickness, 0.5 + 0.01 * viewDepth) : thickness;
+}
+
+// How likely a surface is to go on to where a ray missed it by `miss` metres.
+float standsFor(float miss, float thickness) {
+    return 1 - smoothstep(3, 8, miss / thickness);
+}
 
 // Marches the ray through the depth of the picture in steps of equal length on
 // screen, and refines the first place where it passes behind a surface.
@@ -78,9 +92,8 @@ Trace traceReflection(float3 start, float3 direction, float2 size, float2 pixel)
     result.hit = false;
     result.uv = 0;
     result.fade = 0;
-    result.stand = false;
+    result.stand = 0;
     result.standUv = 0;
-    result.passedBehind = 0;
     float range = waterReflection.w;
     if (waterReflection.x < 1) return result;
     float4 clip0 = projectView(start);
@@ -124,28 +137,41 @@ Trace traceReflection(float3 start, float3 direction, float2 size, float2 pixel)
         float2 hitUv = (from + step * hi) / size;
         float hitScene = viewDepthAt(hitUv, size);
         float hitRay = 1 / lerp(k0, k1, hi);
-        float thickness = waterReflection.y + 0.02 * hitScene;
-        bool surface = normalRoughMaterial.Load(int3(clamp(hitUv * size, 0, size - 1), 0)).w != 0;
-        if (surface && hitRay - hitScene < thickness) {
+        float behind = hitRay - hitScene;
+        float material = normalRoughMaterial.Load(int3(clamp(hitUv * size, 0, size - 1), 0)).w;
+        float thickness = surfaceThickness(material, hitScene);
+        if (material != 0 && behind < thickness) {
             float metres = range * reach * (hitRay - clip0.w) / max(1e-4, (1 / k1 - clip0.w));
             result.hit = true;
             result.uv = hitUv;
             result.fade = 1 - smoothstep(0.6, 1.0, metres / range);
             return result;
         }
-        // A surface that the ray only passed behind: go on from here.
-        float behind = hitRay - hitScene;
-        if (surface && (result.passedBehind == 0 || behind < result.passedBehind)) {
-            result.stand = true;
-            result.standUv = hitUv;
-            result.passedBehind = behind;
+        // A surface that the ray only passed behind: go on from here. A model
+        // stands for nothing but itself.
+        if (material == MATERIAL_MATTE_GROUND) {
+            float stand = standsFor(behind, thickness);
+            if (stand > result.stand) {
+                result.stand = stand;
+                result.standUv = hitUv;
+            }
         }
         inFront = false;
     }
-    if (!result.stand && last < 1 && inFront) {
+    if (result.stand == 0 && last < 1 && inFront) {
         float2 edgeUv = clamp((from + step * last) / size, 0, 1);
-        if (normalRoughMaterial.Load(int3(clamp(edgeUv * size, 0, size - 1), 0)).w != 0) {
-            result.stand = true;
+        int3 edge = int3(clamp(edgeUv * size, 0, size - 1), 0);
+        // Over water, the picture shows a bed that the ray cannot reach.
+        float edgeScene = viewDepthAt(edgeUv, size);
+        float edgeWater = waterSurface.Load(edge).z;
+        bool wet = edgeWater > 0 && edgeWater < edgeScene;
+        if (normalRoughMaterial.Load(edge).w == MATERIAL_MATTE_GROUND && !wet) {
+            // The ray left in front of the land. Unless it is low when it gets
+            // there, it goes over whatever the land does past the edge.
+            float3 land = flattened(camera.xyz + cameraRay(edgeUv) * edgeScene);
+            float climb = direction.y / max(length(direction.xz), 1e-4);
+            float over = start.y + climb * distance(land.xz, start.xz) - land.y;
+            result.stand = standsFor(over, surfaceThickness(MATERIAL_MATTE_GROUND, edgeScene));
             result.standUv = edgeUv;
         }
     }
@@ -221,9 +247,9 @@ float4 water_ps(float4 position : SV_Position) : SV_Target {
         // A ray that comes back toward the camera cannot see what lies behind the water.
         float away = smoothstep(-0.2, 0.25, dot(mirror, view));
         reflection = lerp(reflection, sceneAt(trace.uv, size), trace.fade * away);
-    } else if (trace.stand) {
+    } else if (trace.stand > 0) {
         float away = smoothstep(-0.2, 0.25, dot(mirror, view));
-        reflection = lerp(reflection, sceneAt(trace.standUv, size), away);
+        reflection = lerp(reflection, sceneAt(trace.standUv, size), trace.stand * away);
     }
     // From above the clouds, they stand in front of the water. The bed already
     // lies behind them; what the surface mirrors must too.
