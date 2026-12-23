@@ -486,6 +486,9 @@ impl World {
         if let Some(timer) = timer {
             timer.mark(list, GpuMark::GrassReady);
         }
+        // The world drawn before this one leaves tables of its own heap, which the same root
+        // signature would keep.
+        list.ClearState(None);
         list.SetGraphicsRootSignature(&gpu.pipes.root);
         list.SetDescriptorHeaps(&[Some(self.srv.heap.clone())]);
         list.SetGraphicsRootConstantBufferView(0, slot.constants.GetGPUVirtualAddress());
