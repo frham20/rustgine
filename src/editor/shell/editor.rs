@@ -296,7 +296,7 @@ impl Editor {
         *requests = asked;
         if let Some(library) = &*self.main.library.borrow() {
             if !library.link.is_finished() {
-                window::raise(library.hwnd);
+                window::raise(library.hwnd, cx);
                 return;
             }
         }
@@ -317,7 +317,7 @@ impl Editor {
 
     /// Tells the engine where the asset that is dragged out of the library is over the main
     /// window, which gets no message of the mouse meanwhile.
-    fn carry(&mut self, dropped: bool) {
+    fn carry(&mut self, dropped: bool, cx: &App) {
         let Role::Library(library) = &mut self.role else {
             return;
         };
@@ -337,14 +337,14 @@ impl Editor {
             library.carried = None;
             // The keys go to the scene, for Undo, unless this would hide the library.
             if over && !window::overlap(library.hwnd, self.main.hwnd) {
-                window::raise(self.main.hwnd);
+                window::raise(self.main.hwnd, cx);
             }
         }
     }
 
-    fn drop_carried(&mut self) {
+    fn drop_carried(&mut self, cx: &App) {
         if matches!(&self.role, Role::Library(library) if library.carried.is_some()) {
-            self.carry(true);
+            self.carry(true, cx);
         }
     }
 
@@ -361,7 +361,7 @@ impl Editor {
         }
         if !cx.has_active_drag() {
             library.carried = None;
-            self.carry(false);
+            self.carry(false, cx);
         }
     }
 
@@ -724,7 +724,7 @@ impl Render for Editor {
                     (&mut this.role, event.drag(cx))
                 {
                     library.carried = Some(asset.clone());
-                    this.carry(false);
+                    this.carry(false, cx);
                 }
             }))
             // Goes last, once the views have their places.
@@ -745,7 +745,7 @@ impl Render for Editor {
                                 && event.button == MouseButton::Left
                                 && cx.has_active_drag();
                             if ends {
-                                let _ = dropping.update(cx, |this, _| this.drop_carried());
+                                let _ = dropping.update(cx, |this, cx| this.drop_carried(cx));
                             }
                         });
                     },

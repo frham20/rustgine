@@ -3,6 +3,7 @@
 
 use super::link::Link;
 use glam::{IVec2, Vec2};
+use gpui_kit::App;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use std::{
     cell::Cell,
@@ -165,14 +166,16 @@ pub fn is_escape_down() -> bool {
     unsafe { GetAsyncKeyState(i32::from(VK_ESCAPE.0)) < 0 }
 }
 
-/// Brings a window to the front, with the keys.
-pub fn raise(hwnd: HWND) {
-    unsafe {
+/// Brings a window to the front, with the keys. Windows calls the window at once for this,
+/// so it waits until GPUI is not in the middle of an update.
+pub fn raise(hwnd: HWND, cx: &App) {
+    cx.spawn(async move |_| unsafe {
         if IsIconic(hwnd).as_bool() {
             let _ = ShowWindow(hwnd, SW_RESTORE);
         }
         let _ = SetForegroundWindow(hwnd);
-    }
+    })
+    .detach();
 }
 
 /// Whether two windows are over each other.
