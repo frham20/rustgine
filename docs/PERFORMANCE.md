@@ -101,6 +101,16 @@ The level of each tree, by its own distance (the same flight, three runs each, m
 
 The test of each tree costs 0.007 ms more than the test of a tile in `forest_draws`, and the picture is lighter because the trees that were drawn at a finer level than their own distance asked for no longer are (a tile with a tree at 40 m had all its trees as LOD 0). The still views have no cost: the culling is only recorded again when a view changes. The lists take 4 bytes for each tree and view (3.9 MB for the 196 741 trees; video memory 293 to 296 MB after loading), the counts 143 KB. With a second tree of the biome, 6 000 trees placed by hand and an erased disc: 3.8 ms against 6.7 before, `forest_draws` 0.08 ms; 0.08% of the pixels differ between the two ways of culling, at the trees where a level changes. (Measured with a temporary variable that set the distances of the first tree; to try some, set them in the Tree panel and use the tree on the map.)
 
+The Asset Library, beside the scene (release, 5 km map, maximised window, RTX 3080). Its test patch is a second world, which holds memory and GPU time only while a biome is shown:
+
+| Library | Scene, high / low / flight (GPU ms) | Test patch (GPU ms) | Video memory (MB) |
+|---|---|---|---|
+| Closed | 4.1 / 3.75 / 4.9 | none | 722 |
+| On a tree | 4.1 / 3.7 / 4.8 | none (the preview is not timed) | 822 |
+| On a biome | 4.0 / 3.7 / 4.8 | 2.4 | 992 |
+
+The CPU time of a frame is about 0.7 ms with the library closed, as it was before there was one, and 1.2 to 1.5 ms with a biome shown.
+
 ## Where the time goes
 
 GPU bound everywhere. The terrain G-buffer is the largest pass (about 2 ms of shading, 0.5 ms of geometry at 5 km). A lake in view adds 0.45 ms of reflection. Shadows cost 0.8 to 1.3 ms while the camera moves and 0.08 ms when it is still. A stroke restarts the refinement and redraws the shadows. The beams of sunlight add 0.25 to 0.45 ms at 16 km (`lighting` interval), at a quarter of the scene's size with 32 samples.
