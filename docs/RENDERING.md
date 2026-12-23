@@ -43,7 +43,7 @@ What each shader does, briefly:
 * `god_rays_march_ps`: at a quarter of the scene's size, the haze along each view ray and how much of it the Sun reaches (shadow cascades, cloud shadow map), in a 2 × 2 pattern of offsets.
 * `god_rays_ps`: a tent filter over that pattern, then `colour × share + light` blended over the lit scene: air lit more than the clouds' mean brightens; air in shadow is left alone, so no dark beams hang under the clouds.
 * `clouds_ps`: each layer is marched with a few samples toward the Sun; `silverLining` then adds, from the ray's transmittance alone, the light that a thin fringe sends on near the Sun.
-* `water_ps`: refraction of the bed, Fresnel, screen-space reflection with the sky as fallback (a ray that barely misses land or plants takes their colour, to close the gaps in crowns; one that misses by more, or misses a model, takes the sky), clouds, Sun glitter, shore fade, foam, horizon blend.
+* `water_ps`: refraction of the bed, Fresnel, screen-space reflection with the sky as fallback for every ray that touches nothing, clouds, Sun glitter, shore fade, foam, horizon blend.
 * `output_ps`: the only place with tone mapping.
 * `terrain_ps`: materials from height, slope and the landform maps (`terrain_materials.hlsli`), rock detail (`geology.hlsli`), meadow tint shared with the blades.
 

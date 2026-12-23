@@ -113,7 +113,7 @@ impl Default for WaterSettings {
         Self {
             reflect: true,
             steps: 40,
-            thickness: 4.0,
+            thickness: 0.5,
             intensity: 1.0,
             max_distance: 8_000.0,
             absorption: 1.0,

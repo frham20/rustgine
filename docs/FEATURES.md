@@ -46,9 +46,9 @@ Enabled (on; Settings › Lights, saved as `lights_enabled`; off sends none and 
 
 ## Water — `WaterSettings` (`scene.rs`), `water.hlsl`, `water.hlsli`
 
-Absorption 0 to 4 (1), visibility depth 1 to 80 m (14), deep colour, refraction 0 to 2 (1), reflect the scene (on), steps 4 to 96 (40), thickness 0.5 to 40 m (4), intensity 0 to 2 (1), farthest distance 100 to 20 000 m (8 000). RG: `RG_WATER`.
+Absorption 0 to 4 (1), visibility depth 1 to 80 m (14), deep colour, refraction 0 to 2 (1), reflect the scene (on), steps 4 to 96 (40), thickness 0.5 to 40 m (0.5), intensity 0 to 2 (1), farthest distance 100 to 20 000 m (8 000). RG: `RG_WATER`.
 
-Transparent with depth colour, refraction (IOR 1.33), screen-space reflection with sky and cloud fallback, Sun glitter, foam on falling rivers. Only what is on screen is mirrored. The thickness is that of the land and the plants; models are taken to be thin (0.5 m, plus 1 % of their distance), so that a plane leaves no trail under it. No cost without water in view.
+Transparent with depth colour, refraction (IOR 1.33), screen-space reflection with sky and cloud fallback, Sun glitter, foam on falling rivers. Only what is on screen is mirrored. A ray that touches nothing mirrors the sky, whatever it passed behind: the land, the plants and the models follow the same rule. A larger thickness stretches their outlines down the water. No cost without water in view.
 
 ## Grass — `GrassSettings` (`grass.rs`)
 

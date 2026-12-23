@@ -265,7 +265,12 @@ fn visit(v: &mut dyn Visitor, shell: &mut Shell, state: &mut EditorState, render
         4,
         WaterSettings::MAX_STEPS,
     );
-    v.float("water_thickness", &mut water.thickness, 0.5, 40.0);
+    v.float(
+        "water_reflection_thickness",
+        &mut water.thickness,
+        0.5,
+        40.0,
+    );
     v.float("water_reflection_intensity", &mut water.intensity, 0.0, 2.0);
     v.float(
         "water_max_distance",

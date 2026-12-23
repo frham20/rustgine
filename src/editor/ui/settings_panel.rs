@@ -238,7 +238,7 @@ fn water_settings(ui: &Ui, water: &mut WaterSettings) {
         );
         tooltip(
             ui,
-            "How far behind the land or a plant a ray still counts as touching it. Models are always taken to be thin. Small values lose thin objects, large ones smear the edges of what stands in front.",
+            "How far behind a surface a ray still counts as touching it. Small values lose thin objects, large ones smear the edges of what stands in front.",
         );
         label(ui, column, "Maximum distance");
         logarithmic(
