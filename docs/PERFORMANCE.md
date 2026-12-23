@@ -78,15 +78,13 @@ Levels made by the import (`models/simplify.rs`; 5 km, a view of 2380 × 1837, `
 |---|---|---|---|---|
 | No model | 3.97 / 3.78 / 4.65 | 0.79 | 1.61 | 0.3 |
 | 1 000 pines, one level | 4.56 / 4.46 / 6.16 | 1.61 | 2.32 | 0.6 |
-| 1 000 pines, levels made | 4.01 / 3.67 / 4.88 | 0.88 | 1.73 | 0.5 |
+| 1 000 pines, levels made | 3.88 / 3.71 / 4.91 | 0.87 | 1.75 | 0.5 |
 | 9 999 pines, one level | 10.98 / 10.63 / 19.11 | 8.84 | 8.06 | 3.2 |
-| 9 999 pines, levels made | 4.27 / 4.35 / 6.82 | 1.99 | 2.61 | 1.4 |
+| 9 999 pines, levels made | 4.21 / 4.38 / 6.85 | 2.00 | 2.62 | 0.9 |
 | 1 000 rocks, one level | 3.81 / 8.57 / 28.27 | 10.24 | 15.83 | 1.8 |
 | 1 000 rocks, levels made | 4.01 / 3.60 / 4.81 | 0.84 | 1.72 | 0.5 |
 | 9 999 rocks, one level | 4.00 / 68.47 / 215.54 | 89.53 | 123.81 | 5.2 |
 | 9 999 rocks, levels made | 4.04 / 4.04 / 6.22 | 1.49 | 2.49 | 1.2 |
-
-The pines were measured before the choice of the leaves that are kept changed; their numbers of triangles did not.
 
 Distances of the levels of detail of each tree (the `Fly` phase of a 5 km mountain map with 196 741 trees, `RG_SCENARIOS=all`, GPU mean 3.24 ms before and 3.22 ms after the tree's own distances replaced the constants of `forest_cull.hlsl`; `forest_draws` 0.046 ms both; they are root constants, so the cost is nil).
 
