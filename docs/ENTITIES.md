@@ -27,6 +27,10 @@ An entity has no parent or one. Its `Transform` (position in metres, rotation as
 
 Rotation is edited as yaw, pitch and roll in degrees with the signs of `Camera` (`camera.rs`): yaw 0 faces -Z and turns toward +X, a positive pitch looks up.
 
+### Folders
+
+A folder is an entity that only groups others in the tree (`World::spawn_folder`, `is_folder`). It has an identity and a name like any other and counts among the entities and the levels, but its transform stays the identity and it takes no component. It is at the top or in another folder, never under an entity (`Error::FolderUnderEntity`), so what goes in or out of one keeps its transform to the bit.
+
 ### Components (`ecs/component.rs`)
 
 | Component | Fields |
@@ -41,7 +45,7 @@ A camera and a light look along the -Z axis of their entity. Point and Spot ligh
 
 The entities are `EditorState::entities`, next to the map and not in it: generating a map leaves them alone, New and Open clear them.
 
-**Scene panel** (`ui/scene_panel.rs`). The **Entities  N** group lists them nested by parent, with their components at the right end of the row. **Add** (Entity, Camera, Light, Model) puts a new entity on the ground under the middle of the view (`tools/pick.rs`, never under the water), nearer if that is farther than three times the height of the camera over the ground (at least 20 m), or 20 m in front of the camera where there is none; **Duplicate** (Ctrl+D) and **Delete** (Del) act on the selection and what is under it. Double-click or F2 renames in the tree (Enter keeps, Escape drops). Dragging an entity onto another makes it a child and keeps its place in the world; dropping it on the group header takes it out of its parent. The row's identity is the entity's, so a rename does not close it. A change that is refused (a taken name, a cycle, too many entities) is said in red under the buttons.
+**Scene panel** (`ui/scene_panel.rs`). The entities are rows of the tree like Atmosphere and Terrain, nested by parent, with their components at the right end of the row. The folders come first at each level, with the icon of a folder and the number of things directly in them. What is added goes to the top of the tree, outside any folder. **New folder** (the button with a folder) makes one whose name is typed at once. **Add** (Entity, Camera, Light, Model) puts a new entity on the ground under the middle of the view (`tools/pick.rs`, never under the water), nearer if that is farther than three times the height of the camera over the ground (at least 20 m), or 20 m in front of the camera where there is none; **Duplicate** (Ctrl+D) and **Delete** (Del) act on the selection and what is under it. Double-click or F2 renames in the tree (Enter keeps, Escape drops). Dragging an entity onto a folder puts it in, and onto another entity makes it a child; it keeps its place in the world. Dropping it on Atmosphere, Terrain, Biomes or the empty room under the tree takes it back to the top (`Ui::drop_room`). Deleting a folder deletes what is in it. A folder has no marker and no handles in the view. The row's identity is the entity's, so a rename does not close it. A change that is refused (a taken name, a cycle, too many entities) is said in red under the buttons.
 
 **Properties** (`ui/entity_panel.rs`). The name (a taken one is refused and the old one stays), the ID with a **Copy** button (16 digits), the parent, **Transform** (position in metres, yaw, pitch and roll in degrees, scale per axis, all relative to the parent; **Place on ground** sets the world height to the ground's, `Floor::ground`), then a section per component with **Remove**, and **Add component**. The Model section chooses among the models of the library, says **Missing model** when the scene's is not in it, and opens the Models workspace on it. Fields are drag boxes and sliders, so a field is one step and not one per frame.
 

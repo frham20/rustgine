@@ -165,6 +165,8 @@ pub struct Tool {
 pub struct Line {
     pub id: Id,
     pub depth: u16,
+    /// Before the name.
+    pub picture: Option<Picture>,
     pub name: String,
     /// At the right end, dimmed.
     pub detail: String,
@@ -245,6 +247,8 @@ pub enum Control {
     },
     Progress(f32),
     Lines(Vec<Line>),
+    /// The height that is left in the panel, where entities can be dropped.
+    DropRoom,
     /// Room that the engine fills, under the interface.
     Patch([f32; 2]),
 }
@@ -257,6 +261,9 @@ pub enum Picture {
     Move,
     Rotate,
     Scale,
+    Folder,
+    FolderOpen,
+    NewFolder,
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -810,6 +817,22 @@ impl Ui {
             self.put(DISMISS, Control::Lines(vec![line]));
         }
         actions
+    }
+
+    /// The height that is left under the rest of the panel. Returns the entity that was
+    /// dropped there.
+    pub fn drop_room(&self, label: &str) -> Option<EntityId> {
+        let id = self.id(label);
+        let mut dropped = None;
+        self.take(id, |action| match action {
+            Action::Drop(Drag::Entity(entity)) => {
+                dropped = Some(*entity);
+                true
+            }
+            _ => false,
+        });
+        self.put(id, Control::DropRoom);
+        dropped
     }
 
     /// Whether what is under a line shows. It does until the line is closed.

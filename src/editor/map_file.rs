@@ -845,8 +845,10 @@ mod tests {
         map.biome.name = "Test".into();
         map.atmosphere.look.sun_elevation = 12.5;
         let mut world = World::default();
+        // Made in the order of the file, since a world also compares its slots.
+        let folder = world.spawn_folder().unwrap();
         let rig = world
-            .spawn("Rig", Transform::at(Vec3::new(1.0, 2.0, 3.0)), None)
+            .spawn("Rig", Transform::at(Vec3::new(1.0, 2.0, 3.0)), Some(folder))
             .unwrap();
         let eye = world
             .spawn(

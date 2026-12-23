@@ -6,6 +6,10 @@
 //! speaks in `EntityId`s, which are the identity that is saved in files.
 //! Siblings keep the order in which they were added: it is the order of the tree
 //! in the editor and in the file.
+//!
+//! A folder is an entity that only groups others: it has no place of its own (its
+//! transform stays the identity) and no component, and it is at the top or in
+//! another folder, so that what it holds stays where it is in the world.
 
 use super::{
     component::{Camera, Columns, Component},
@@ -24,6 +28,8 @@ pub const MAX_NAME_BYTES: usize = 128;
 pub const MAX_DEPTH: usize = 64;
 /// The name of an entity that is given none.
 pub const DEFAULT_NAME: &str = "Entity";
+/// The name of a new folder.
+const FOLDER_NAME: &str = "Folder";
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 struct Handle {
@@ -37,8 +43,10 @@ struct Entity {
     name: String,
     parent: Option<Handle>,
     children: Vec<Handle>,
-    /// Relative to the parent, or to the world without one.
+    /// Relative to the parent, or to the world without one. The identity for a
+    /// folder.
     transform: Transform,
+    folder: bool,
 }
 
 /// A place for an entity. The generation grows each time the entity leaves, which
@@ -66,6 +74,8 @@ pub enum Error {
     BadName,
     /// The hierarchy would have more than `MAX_DEPTH` levels.
     TooDeep,
+    /// A folder can only be at the top or in another folder.
+    FolderUnderEntity,
 }
 
 impl fmt::Display for Error {
@@ -79,6 +89,10 @@ impl fmt::Display for Error {
                 "An entity cannot be put under one of its own children."
             ),
             Self::TooDeep => write!(out, "The hierarchy has at most {MAX_DEPTH} levels."),
+            Self::FolderUnderEntity => write!(
+                out,
+                "A folder can only be in another folder, not under an entity."
+            ),
             Self::IdTaken => write!(out, "The identity is already used."),
             Self::BadName => write!(
                 out,
@@ -220,6 +234,32 @@ impl World {
         Ok(id)
     }
 
+    /// Makes an empty folder at the top, with the first free name.
+    pub fn spawn_folder(&mut self) -> Result<EntityId, Error> {
+        let id = self.spawn(FOLDER_NAME, Transform::IDENTITY, None)?;
+        self.make_folder(id)?;
+        Ok(id)
+    }
+
+    /// Turns an entity that has just been made, and has no component, into a folder.
+    pub fn make_folder(&mut self, id: EntityId) -> Result<(), Error> {
+        if self
+            .parent(id)
+            .is_some_and(|parent| !self.is_folder(parent))
+        {
+            return Err(Error::FolderUnderEntity);
+        }
+        let handle = self.handle(id).ok_or(Error::Missing)?;
+        let entity = self.entity_mut(handle).ok_or(Error::Missing)?;
+        entity.folder = true;
+        entity.transform = Transform::IDENTITY;
+        Ok(())
+    }
+
+    pub fn is_folder(&self, id: EntityId) -> bool {
+        self.lookup(id).is_some_and(|entity| entity.folder)
+    }
+
     /// Puts back an entity as a file kept it: with its identity and its name, as
     /// they are. The parent has to be there already.
     pub fn restore(
@@ -290,6 +330,7 @@ impl World {
             parent,
             children: Vec::new(),
             transform,
+            folder: false,
         });
         let siblings = self.siblings_mut(parent);
         match after.and_then(|after| siblings.iter().position(|&h| h == after)) {
@@ -351,6 +392,7 @@ impl World {
                 continue;
             };
             let (name, transform, parent) = (entity.name.clone(), entity.transform, entity.parent);
+            let folder = entity.folder;
             let name = self.unique_name(&name);
             let new_id = self.new_id();
             let copy = if handle == original {
@@ -359,6 +401,9 @@ impl World {
                 let parent = parent.and_then(|parent| copies.get(&parent).copied());
                 self.add(new_id, name, transform, parent, None)
             };
+            if let Some(copy) = self.entity_mut(copy) {
+                copy.folder = folder;
+            }
             copies.insert(handle, copy);
             let Columns {
                 cameras,
@@ -512,6 +557,10 @@ impl World {
             return Ok(());
         }
         if let Some(parent) = parent {
+            let folder = |handle| self.entity(handle).is_some_and(|entity| entity.folder);
+            if folder(handle) && !folder(parent) {
+                return Err(Error::FolderUnderEntity);
+            }
             let mut up = Some(parent);
             while let Some(above) = up {
                 if above == handle {
@@ -523,13 +572,16 @@ impl World {
                 return Err(Error::TooDeep);
             }
         }
-        let world = self.matrix(Some(handle));
+        let (from, to) = (self.matrix(old), self.matrix(parent));
         self.siblings_mut(old).retain(|&h| h != handle);
         self.siblings_mut(parent).push(handle);
-        let local = self.matrix(parent).inverse() * world;
         let entity = self.entity_mut(handle).ok_or(Error::Missing)?;
         entity.parent = parent;
-        entity.transform = Transform::from_matrix(local);
+        // In and out of a folder nothing changes, not even by a rounding.
+        if from != to {
+            let local = to.inverse() * from * entity.transform.matrix();
+            entity.transform = Transform::from_matrix(local);
+        }
         Ok(())
     }
 
@@ -540,9 +592,12 @@ impl World {
         self.lookup(id).map(|entity| entity.transform)
     }
 
+    /// A folder has none to set.
     pub fn set_transform(&mut self, id: EntityId, transform: Transform) {
         if let Some(entity) = self.handle(id).and_then(|h| self.entity_mut(h)) {
-            entity.transform = transform.sanitized();
+            if !entity.folder {
+                entity.transform = transform.sanitized();
+            }
         }
     }
 
@@ -717,5 +772,35 @@ mod tests {
         assert_eq!(world.remove(root), 2);
         assert!(!world.contains(child));
         assert_eq!(world.len(), 3);
+    }
+
+    /// What goes in and out of folders does not move, and a folder is never under
+    /// an entity.
+    #[test]
+    fn folders_group_without_moving() {
+        let mut world = World::default();
+        let turned = Transform {
+            rotation: Quat::from_rotation_y(0.7),
+            scale: Vec3::new(1.0, 2.0, 0.3),
+            ..Transform::at(Vec3::new(7.0, 1.0, -3.0))
+        };
+        let lamp = world.spawn("Lamp", turned, None).unwrap();
+        let (outer, inner) = (world.spawn_folder().unwrap(), world.spawn_folder().unwrap());
+        assert_eq!(world.name(inner), Some("Folder 2"));
+        world.set_parent(inner, Some(outer)).unwrap();
+        world.set_parent(lamp, Some(inner)).unwrap();
+        world.set_transform(outer, turned);
+        assert_eq!(world.transform(lamp), Some(turned));
+        assert_eq!(world.world_matrix(lamp), Some(turned.matrix()));
+        assert_eq!(world.world_matrix(outer), Some(Mat4::IDENTITY));
+        assert_eq!(
+            world.set_parent(outer, Some(lamp)),
+            Err(Error::FolderUnderEntity)
+        );
+        assert_eq!(world.set_parent(outer, Some(inner)), Err(Error::Cycle));
+        let copy = world.duplicate(outer).unwrap();
+        assert!(world.is_folder(copy) && world.len() == 6);
+        world.set_parent(lamp, None).unwrap();
+        assert_eq!(world.transform(lamp), Some(turned));
     }
 }

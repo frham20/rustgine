@@ -1,9 +1,10 @@
 //! The Scene panel: the elements of the scene in a tree. The one that is
-//! selected is what the Properties panel shows. The entities are a group of the
-//! tree, nested by parent, with the buttons that add, copy and delete them.
+//! selected is what the Properties panel shows. The entities follow the atmosphere
+//! and the terrain, nested by parent and grouped in folders, with the buttons that
+//! add, copy and delete them.
 
 use super::{
-    form::{Drag, Line, Panel, Ui},
+    form::{Drag, Line, Panel, Picture, Ui},
     SceneItem, Shell,
 };
 use crate::{
@@ -42,7 +43,8 @@ pub struct EntityUi {
 struct Asked {
     select: Option<EntityId>,
     rename: Option<EntityId>,
-    /// An entity that was dropped on another, or on the group to be unparented.
+    /// An entity that was dropped on another or on a folder, or where it goes back to
+    /// the top.
     reparent: Option<(EntityId, Option<EntityId>)>,
     /// A name that was typed in a row.
     renamed: Option<(EntityId, String)>,
@@ -66,6 +68,7 @@ pub(in crate::editor) enum Kind {
 pub fn draw(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
     ui.panel(Panel::Scene, || {
         buttons(ui, state, shell);
+        let mut asked = Asked::default();
         let mut picked = None;
         let mut row = |item, depth, name: &str, help: &str, open| {
             let actions = ui.line(
@@ -76,11 +79,16 @@ pub fn draw(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
                     help: help.to_owned(),
                     selected: shell.selection == item,
                     open,
+                    // The way back to the top when the tree fills the panel.
+                    takes_entities: true,
                     ..Default::default()
                 },
             );
             if actions.clicked {
                 picked = Some(item);
+            }
+            if let Some(id) = actions.dropped {
+                asked.reparent = Some((id, None));
             }
         };
         row(
@@ -112,11 +120,11 @@ pub fn draw(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
             // A tool belongs to the element whose properties show it.
             state.deselect_tool();
         }
-        entities(ui, state, shell);
+        entities(ui, state, shell, asked);
     });
 }
 
-/// Add, Duplicate and Delete, above the tree.
+/// Add, New folder, Duplicate and Delete, above the tree.
 fn buttons(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
     const KINDS: [(Kind, (&str, &str)); 4] = [
         (
@@ -149,6 +157,15 @@ fn buttons(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
     });
     if let Some(index) = added {
         add(state, shell, KINDS[index].0);
+    }
+    ui.same_line();
+    let folder = {
+        let _disabled = ui.disabled(full);
+        ui.picture_button("New folder", Picture::NewFolder, false)
+    };
+    ui.tooltip("New folder. Drag entities onto it to group them; they do not move.");
+    if folder {
+        add_folder(state, shell);
     }
     ui.same_line();
     let duplicated = {
@@ -271,6 +288,17 @@ pub(in crate::editor) fn add(state: &mut EditorState, shell: &mut Shell, kind: K
     }
 }
 
+/// Adds a folder at the top of the tree, whose name is typed at once.
+fn add_folder(state: &mut EditorState, shell: &mut Shell) {
+    match state.edit_entities().spawn_folder() {
+        Ok(id) => {
+            select(state, shell, id);
+            shell.entity_ui.rename = Some(id);
+        }
+        Err(error) => shell.entity_ui.notice = Some(error.to_string()),
+    }
+}
+
 fn duplicate(state: &mut EditorState, shell: &mut Shell, id: EntityId) {
     match state.edit_entities().duplicate(id) {
         Ok(copy) => select(state, shell, copy),
@@ -289,32 +317,18 @@ fn delete(state: &mut EditorState, shell: &mut Shell, id: EntityId) {
     }
 }
 
-/// The Entities group of the tree, and everything under it.
-fn entities(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
-    let mut asked = Asked::default();
-    let open = ui.is_line_open("Entities");
-    let group = ui.line(
-        "Entities",
-        Line {
-            name: format!("Entities  {}", state.entities.len()),
-            help: "Things in the scene with a position, a name and components. \
-                   Drop an entity here to take it out of its parent."
-                .to_owned(),
-            open: Some(open),
-            takes_entities: true,
-            ..Default::default()
-        },
-    );
-    asked.reparent = group.dropped.map(|id| (id, None));
-    if open {
-        let world = &state.entities;
-        let tree = Tree {
-            ui,
-            world,
-            selected: selected_entity(state, shell),
-            renaming: shell.entity_ui.rename,
-        };
-        tree.rows(world.roots(), 1, &mut asked);
+/// The entities, at the top of the tree or under their parent.
+fn entities(ui: &Ui, state: &mut EditorState, shell: &mut Shell, mut asked: Asked) {
+    let world = &state.entities;
+    let tree = Tree {
+        ui,
+        world,
+        selected: selected_entity(state, shell),
+        renaming: shell.entity_ui.rename,
+    };
+    tree.rows(&world.roots().collect::<Vec<_>>(), 0, &mut asked);
+    if let Some(id) = ui.drop_room("top of the tree") {
+        asked.reparent = Some((id, None));
     }
     // It may be under a row that is closed.
     asked.cancelled |= !asked.typing;
@@ -330,18 +344,31 @@ struct Tree<'a> {
 }
 
 impl Tree<'_> {
-    /// Entities that follow each other, each with its children under it.
-    fn rows(&self, siblings: impl Iterator<Item = EntityId>, depth: u16, asked: &mut Asked) {
-        for id in siblings {
-            let leaf = self.world.children(id).next().is_none();
+    /// The entities of a level, the folders first, each with its children under it.
+    fn rows(&self, siblings: &[EntityId], depth: u16, asked: &mut Asked) {
+        let (folders, others): (Vec<_>, Vec<_>) =
+            siblings.iter().partition(|&&id| self.world.is_folder(id));
+        for id in folders.into_iter().chain(others) {
+            let children: Vec<_> = self.world.children(id).collect();
+            let leaf = children.is_empty();
             let open = !leaf && self.ui.is_line_open(id.bits());
             let name = self.world.name(id).unwrap_or_default();
+            let folder = self.world.is_folder(id);
             let actions = self.ui.line(
                 id.bits(),
                 Line {
                     depth,
+                    picture: folder.then_some(if open {
+                        Picture::FolderOpen
+                    } else {
+                        Picture::Folder
+                    }),
                     name: name.to_owned(),
-                    detail: kinds(self.world, id),
+                    detail: if folder {
+                        children.len().to_string()
+                    } else {
+                        kinds(self.world, id)
+                    },
                     help: format!("{name}\nID {id}"),
                     selected: self.selected == Some(id),
                     open: (!leaf).then_some(open),
@@ -366,7 +393,7 @@ impl Tree<'_> {
                 asked.reparent = Some((dropped, Some(id)));
             }
             if open {
-                self.rows(self.world.children(id), depth + 1, asked);
+                self.rows(&children, depth + 1, asked);
             }
         }
     }

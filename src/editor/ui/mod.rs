@@ -332,7 +332,9 @@ fn entity_tools(
     shell: &mut Shell,
     renderer: &mut Renderer,
 ) {
-    let selected = scene_panel::selected_entity(state, shell);
+    // A folder has no place in the view: no handles and no marker.
+    let selected =
+        scene_panel::selected_entity(state, shell).filter(|&id| !state.entities.is_folder(id));
     let flying = shell.view_input.flying;
     // Hidden by what is in front of them, unlike the handles drawn next.
     shell.guides = visuals::guides(state, renderer.models(), selected);

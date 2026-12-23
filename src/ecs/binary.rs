@@ -7,7 +7,7 @@
 //!   bytes as `u32` then the UTF-8 name padded with zeros to whole words, the
 //!   transform relative to the parent as ten `f32` (position, quaternion x y z w,
 //!   scale), a `u32` mask of the components (bit 0 camera, bit 1 light,
-//!   bit 2 model), then the
+//!   bit 2 model, or bit 3 alone for a folder, which has none), then the
 //!   fields of each component present, in that order: camera, field of view, near
 //!   plane and a `u32` flag for "play from here"; light, a `u32` kind (0 point,
 //!   1 spot), red, green, blue, intensity, range and spot angle as `f32`;
@@ -28,6 +28,7 @@ use glam::{Quat, Vec3};
 const CAMERA: u32 = 1;
 const LIGHT: u32 = 2;
 const MODEL: u32 = 4;
+const FOLDER: u32 = 8;
 /// The count and the length: a scene without entities.
 pub const MIN_BYTES: usize = 8;
 /// The longest an entity can be: the name at its longest, the transform, the
@@ -61,7 +62,8 @@ pub fn encode(world: &World) -> Vec<u8> {
         let model = world.get::<Model>(id);
         let mask = if camera.is_some() { CAMERA } else { 0 }
             | if light.is_some() { LIGHT } else { 0 }
-            | if model.is_some() { MODEL } else { 0 };
+            | if model.is_some() { MODEL } else { 0 }
+            | if world.is_folder(id) { FOLDER } else { 0 };
         bytes.extend(mask.to_le_bytes());
         if let Some(camera) = camera {
             floats(&mut bytes, &[camera.fov_deg, camera.near_m]);
@@ -95,7 +97,7 @@ pub fn encode(world: &World) -> Vec<u8> {
 /// Reads the words that `encode` made. A file that is not valid is refused:
 /// numbers that are not finite, a rotation that is not a unit quaternion, an
 /// identity that is zero or used twice, a parent that comes later or is missing,
-/// names that are empty, long or used twice, more entities than a scene holds, or
+/// names that are empty, long or used twice, a folder under an entity, more entities than a scene holds, or
 /// more than one camera that plays.
 pub fn decode(bytes: &[u8]) -> Result<World, String> {
     let bad = |what: &str| format!("the entities of the file are not valid: {what}");
@@ -147,12 +149,17 @@ pub fn decode(bytes: &[u8]) -> Result<World, String> {
             scale: Vec3::new(sx, sy, sz),
         };
         let mask = reader.word().ok_or_else(truncated)?;
-        if mask & !(CAMERA | LIGHT | MODEL) != 0 {
+        if mask != FOLDER && mask & !(CAMERA | LIGHT | MODEL) != 0 {
             return Err(bad("an entity has a component that is not known"));
         }
         world
             .restore(id, &name, transform, parent)
             .map_err(|error| bad(&error.to_string()))?;
+        if mask == FOLDER {
+            world
+                .make_folder(id)
+                .map_err(|error| bad(&error.to_string()))?;
+        }
         if mask & CAMERA != 0 {
             let (fov, near) = (reader.float(), reader.float());
             let play = reader.word();

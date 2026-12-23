@@ -18,6 +18,9 @@ pub fn path(picture: Picture) -> &'static str {
         Picture::Move => "icons/move.svg",
         Picture::Rotate => "icons/rotate-cw.svg",
         Picture::Scale => "icons/scaling.svg",
+        Picture::Folder => "icons/folder.svg",
+        Picture::FolderOpen => "icons/folder-open.svg",
+        Picture::NewFolder => "icons/folder-plus.svg",
     }
 }
 

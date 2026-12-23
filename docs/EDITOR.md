@@ -39,13 +39,14 @@
 
 Menu bar (File, Edit, View), toolbar with the Play button, the **Scene | Trees | Biomes | Models** workspace switch and, in the Scene workspace, the Move, Rotate and Scale tools with the **World/Local** and **Snap** buttons (`ui/toolbar.rs`), docked panels (`shell/docks.rs`; they move by their tabs, their × hides them): the **Scene** panel on the left with the **Models** panel under it (the library, to drag into the view: [MODELS](MODELS.md#in-the-scene)), **Properties** and **Settings** as tabs on the right, **Viewport** in the middle with a toolbar of icons (three rendering-mode buttons and **Frame the selection** (X), greyed when no entity is selected), status bar. View shows or hides the panels of the workspace, "Reset layout", "Reset all settings". `Shell` holds the window state, `EditorState` the map and tools.
 
-The **Scene** workspace is the scene of the map as a tree (`ui/scene_panel.rs`): **Atmosphere**, **Terrain** with its child **Biomes**, and the **Entities** group (below). The element that is selected (`Shell::selection`, saved as `scene_selection`; Terrain at first) is what **Properties** shows (`ui/properties_panel.rs`):
+The **Scene** workspace is the scene of the map as a tree (`ui/scene_panel.rs`): **Atmosphere**, **Terrain** with its child **Biomes**, then the entities and their folders ([ENTITIES](ENTITIES.md#in-the-editor)). The element that is selected (`Shell::selection`, saved as `scene_selection`; Terrain at first) is what **Properties** shows (`ui/properties_panel.rs`):
 
 | Element | Properties |
 |---|---|
 | Atmosphere | The groups Atmosphere (elevation and azimuth of the Sun, its look, air, lens), Clouds (the kind of sky, two layers, wind and light) and God rays (`ui/atmosphere_group.rs`). They are saved in the map: see [FEATURES](FEATURES.md) |
 | Terrain | Tools (the sculpting tools and the brush), Generate, Infos |
 | Biomes | Tools (Plant and Erase with their settings), Biome (name, forest, grass, trees, **Open biome...**, and a button to the Biomes workspace), Grass (density, height, colour) |
+| A folder | Name, ID, parent |
 | An entity | Name, ID, parent, Transform with **Place on ground**, its components with **Add component** (`ui/entity_panel.rs`): see [ENTITIES](ENTITIES.md#in-the-editor) |
 
 An entity that is selected is `SceneItem::Entity` with `Shell::entity`; `SceneItem::None` is nothing selected (no row of the tree lit, Properties shows "Nothing selected"). The selection that is saved never names an entity and is never nothing, so an editor that starts on one opens on Terrain.

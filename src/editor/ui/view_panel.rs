@@ -180,10 +180,11 @@ fn frame_entity(state: &EditorState, shell: &mut Shell, models: &Models, id: Ent
 /// Grows a box of the world to hold an entity and its descendants: their models, or
 /// the places of those that show none. An entity that only groups others does not count.
 fn extend_box(world: &World, models: &Models, id: EntityId, min: &mut Vec3, max: &mut Vec3) {
-    let groups = world.children(id).next().is_some()
-        && world.get::<Model>(id).is_none()
-        && world.get::<Light>(id).is_none()
-        && world.get::<EntityCamera>(id).is_none();
+    let groups = world.is_folder(id)
+        || world.children(id).next().is_some()
+            && world.get::<Model>(id).is_none()
+            && world.get::<Light>(id).is_none()
+            && world.get::<EntityCamera>(id).is_none();
     if let Some(matrix) = world.world_matrix(id).filter(|_| !groups) {
         let model = world.get::<Model>(id).and_then(|model| model.model);
         let (low, high) = model

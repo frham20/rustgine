@@ -1,8 +1,8 @@
 //! The lists and the trees. A long one only has elements for the lines that show.
 
-use super::{arrow, help, Dragged, FormView, Kind, ROW};
-use crate::editor::ui::form::{Action, Drag, Line};
-use component::{input::Input, ActiveTheme as _, Sizable as _, StyledExt as _};
+use super::{arrow, help, icons, Dragged, FormView, Kind, ROW};
+use crate::editor::ui::form::{Action, Drag, Event, Id, Line};
+use component::{input::Input, ActiveTheme as _, Icon as Symbol, Sizable as _, StyledExt as _};
 use gpui_kit::{prelude::FluentBuilder as _, *};
 use std::ops::Range;
 
@@ -97,8 +97,14 @@ impl FormView {
         let tree = line.open.is_some() || line.depth > 0 || line.takes_entities;
         let link = self.shared.link.clone();
         let hover = cx.theme().list_hover;
-        let drop_target = cx.theme().drop_target;
-        div()
+        let picture = line.picture.map(|picture| {
+            Symbol::empty()
+                .path(icons::path(picture))
+                .small()
+                .flex_none()
+                .text_color(cx.theme().muted_foreground)
+        });
+        let row = div()
             .id(("line", id))
             .h_flex()
             .flex_none()
@@ -115,6 +121,7 @@ impl FormView {
                     toggle.unwrap_or_else(|| div().id("no toggle").flex_none().size(px(INDENT))),
                 )
             })
+            .children(picture)
             .child(div().flex_1().min_w_0().truncate().child(line.name.clone()))
             .child(
                 div()
@@ -129,7 +136,7 @@ impl FormView {
                 } else {
                     Action::Press
                 };
-                link.event(crate::editor::ui::form::Event { id, action });
+                link.event(Event { id, action });
             })
             .when(!line.help.is_empty(), |div| {
                 div.tooltip(help(line.help.clone()))
@@ -140,20 +147,39 @@ impl FormView {
                     cx.stop_propagation();
                     cx.new(|_| Dragged(name.clone()))
                 })
+            });
+        if line.takes_entities {
+            self.takes_entities(id, row, cx).into_any_element()
+        } else {
+            row.into_any_element()
+        }
+    }
+
+    /// The height that is left under the rows, where entities can be dropped.
+    pub fn drop_room(&self, id: Id, cx: &App) -> AnyElement {
+        let room = div()
+            .id(("room", id))
+            .flex_1()
+            .w_full()
+            .min_h(px(2.0 * ROW))
+            .rounded(cx.theme().radius);
+        self.takes_entities(id, room, cx).into_any_element()
+    }
+
+    /// Lets entities be dropped on `element`, for the control `id`.
+    fn takes_entities(&self, id: Id, element: Stateful<Div>, cx: &App) -> Stateful<Div> {
+        let link = self.shared.link.clone();
+        let drop_target = cx.theme().drop_target;
+        element
+            .can_drop(|dragged, _, _| {
+                matches!(dragged.downcast_ref::<Drag>(), Some(Drag::Entity(_)))
             })
-            .when(line.takes_entities, |div| {
-                let link = self.shared.link.clone();
-                div.can_drop(|dragged, _, _| {
-                    matches!(dragged.downcast_ref::<Drag>(), Some(Drag::Entity(_)))
-                })
-                .drag_over::<Drag>(move |style, _, _, _| style.bg(drop_target))
-                .on_drop(move |drag: &Drag, _, _| {
-                    link.event(crate::editor::ui::form::Event {
-                        id,
-                        action: Action::Drop(*drag),
-                    });
-                })
+            .drag_over::<Drag>(move |style, _, _, _| style.bg(drop_target))
+            .on_drop(move |drag: &Drag, _, _| {
+                link.event(Event {
+                    id,
+                    action: Action::Drop(*drag),
+                });
             })
-            .into_any_element()
     }
 }

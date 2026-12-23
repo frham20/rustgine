@@ -64,7 +64,9 @@ pub fn update(
     let world = &state.entities;
     let mouse = sketch.mouse();
     let mut markers = Vec::new();
-    let marked = |&id: &EntityId| Some(id) == selected || !shown_by_model(world, models, id);
+    let marked = |&id: &EntityId| {
+        Some(id) == selected || !(world.is_folder(id) || shown_by_model(world, models, id))
+    };
     for id in world.ids().into_iter().filter(marked).take(MAX_MARKERS) {
         let Some(matrix) = world.world_matrix(id) else {
             continue;

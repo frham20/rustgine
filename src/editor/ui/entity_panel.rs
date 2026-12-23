@@ -27,6 +27,12 @@ pub fn draw(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
         return;
     };
     identity(ui, state, shell, id);
+    if state.entities.is_folder(id) {
+        ui.text_wrapped(
+            "A folder groups what it holds in the Scene panel. It has no place and no component.",
+        );
+        return;
+    }
     if section(ui, "Transform", true) {
         transform(ui, state, id);
     }
