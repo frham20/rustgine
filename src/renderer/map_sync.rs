@@ -5,7 +5,7 @@
 use super::{
     scene::{LandformMaps, RenderScene},
     scenery::Follow,
-    Renderer,
+    world::Stage,
 };
 use crate::{
     biomes::biome::{Biome, MAX_TREES},
@@ -77,7 +77,7 @@ fn tree_key(params: &ConiferParams) -> TreeKey {
 /// Growing a tree takes about as long as a second, so a job does it on other
 /// threads while the frames go on.
 #[derive(Default)]
-struct Growth {
+pub(super) struct Growth {
     grown: HashMap<TreeKey, Arc<MapTrees>>,
     job: Option<JoinHandle<Vec<(TreeKey, MapTrees)>>>,
 }
@@ -172,7 +172,6 @@ pub(super) struct MapSync {
     changes: Changes,
     edited: Instant,
     water: Option<WaterJob>,
-    growth: Growth,
 }
 
 impl MapSync {
@@ -190,24 +189,23 @@ impl MapSync {
             changes: Changes::default(),
             edited: Instant::now(),
             water: None,
-            growth: Growth::default(),
         })
     }
 }
 
-impl Renderer {
+impl Stage<'_> {
     /// Shows another map, which may have another size.
     pub unsafe fn load_map(&mut self, map: &TerrainMap) -> Result<()> {
         self.show_grass(&map.biome);
         // The editor's first map is usually the one that was built at startup.
-        if self.scene.terrain.shows(map) {
+        if self.world.scene.terrain.shows(map) {
             return self.show_trees(&map.biome, true);
         }
         // The trees come before the map, which sows its forest from them.
         self.show_species(&map.biome)?;
-        self.map_sync.changes = Changes::default();
+        self.world.map_sync.changes = Changes::default();
         // A job for the previous map is left to finish by itself.
-        self.map_sync.water = None;
+        self.world.map_sync.water = None;
         self.record_now(|device, list, staging, scene| scene.load_map(device, list, staging, map))?;
         self.start_water(Changes::default());
         Ok(())
@@ -216,10 +214,10 @@ impl Renderer {
     /// Works out the water of the map on screen, for the scenery to follow with
     /// `changes` once it is ready.
     fn start_water(&mut self, changes: Changes) {
-        let Some(rivers) = self.scene.terrain.hydrology() else {
+        let Some(rivers) = self.world.scene.terrain.hydrology() else {
             return;
         };
-        let snapshot = self.scene.terrain.map().clone();
+        let snapshot = self.world.scene.terrain.map().clone();
         let worker = thread::spawn(move || {
             let started = Instant::now();
             let water = Water::new(&snapshot, &rivers);
@@ -229,7 +227,7 @@ impl Renderer {
             );
             water
         });
-        self.map_sync.water = Some(WaterJob { worker, changes });
+        self.world.map_sync.water = Some(WaterJob { worker, changes });
     }
 
     /// Refreshes the edited area of the map that is on screen.
@@ -237,14 +235,14 @@ impl Renderer {
         if rect.is_empty() {
             return Ok(());
         }
-        let shown = self.scene.terrain.map();
+        let shown = self.world.scene.terrain.map();
         if (shown.cells, shown.step_m, shown.water_level)
             != (map.cells, map.step_m, map.water_level)
-            || self.scene.terrain.hydrology() != terrain::hydrology(map)
+            || self.world.scene.terrain.hydrology() != terrain::hydrology(map)
         {
             return self.load_map(map);
         }
-        let mut changes = std::mem::take(&mut self.map_sync.changes);
+        let mut changes = std::mem::take(&mut self.world.map_sync.changes);
         let mut changed = false;
         self.submit(|device, list, staging, scene| {
             changed =
@@ -253,9 +251,9 @@ impl Renderer {
                     .update_region(device, list, staging, map, rect, &mut changes)?;
             Ok(())
         })?;
-        self.map_sync.changes = changes;
+        self.world.map_sync.changes = changes;
         if changed {
-            self.map_sync.edited = Instant::now();
+            self.world.map_sync.edited = Instant::now();
         }
         Ok(())
     }
@@ -264,7 +262,7 @@ impl Renderer {
     /// samples: the ground and the water beyond the edge, and the landform maps
     /// that reach past it.
     pub unsafe fn update_vista(&mut self, vista: VistaParams) -> Result<()> {
-        if self.scene.terrain.map().vista == vista {
+        if self.world.scene.terrain.map().vista == vista {
             return Ok(());
         }
         self.submit(|device, list, staging, scene| scene.update_vista(device, list, staging, vista))
@@ -273,7 +271,7 @@ impl Renderer {
     /// Shows the trees placed by hand and the erased areas of the map on screen,
     /// which changed within `area`.
     pub unsafe fn update_trees(&mut self, trees: &TreeLayer, area: Area) -> Result<()> {
-        self.scene.terrain.set_trees(trees);
+        self.world.scene.terrain.set_trees(trees);
         self.submit(|device, list, staging, scene| scene.update_trees(device, list, staging, area))
     }
 
@@ -287,14 +285,15 @@ impl Renderer {
     }
 
     fn show_grass(&mut self, biome: &Biome) {
-        if let Some(grass) = &mut self.scene.grass {
+        if let Some(grass) = &mut self.world.scene.grass {
             grass.settings.look = biome.grass;
         }
     }
 
     /// Whether the meshes on screen are those of the trees of `biome`.
     fn shows_species(&self, biome: &Biome) -> bool {
-        self.scene
+        self.world
+            .scene
             .scenery
             .species()
             .eq(biome.trees.iter().map(|tree| &tree.params))
@@ -306,15 +305,16 @@ impl Renderer {
         if self.shows_species(biome) {
             return Ok(());
         }
-        self.map_sync.growth.ready(biome, true);
-        let grown = self.map_sync.growth.trees_of(biome);
+        self.gpu.growth.ready(biome, true);
+        let grown = self.gpu.growth.trees_of(biome);
         self.record_now(|device, list, staging, scene| {
             scene.scenery.set_trees(device, list, staging, &grown)
         })?;
-        self.scene
+        self.world
+            .scene
             .scenery
             .set_distances(biome.trees.iter().map(|tree| tree.lod));
-        self.map_sync.growth.keep_only(biome);
+        self.gpu.growth.keep_only(biome);
         Ok(())
     }
 
@@ -323,22 +323,23 @@ impl Renderer {
     unsafe fn show_trees(&mut self, biome: &Biome, wait: bool) -> Result<()> {
         if self.shows_species(biome) {
             // How far each tree is drawn follows the biome at once, whatever the trees.
-            self.scene
+            self.world
+                .scene
                 .scenery
                 .set_distances(biome.trees.iter().map(|tree| tree.lod));
             // The forest is sown again when the biome changes how it is sown.
-            if self.scene.terrain.set_biome(biome) {
-                let area = Area::around(Vec2::ZERO, self.scene.terrain.map().side_m());
+            if self.world.scene.terrain.set_biome(biome) {
+                let area = Area::around(Vec2::ZERO, self.world.scene.terrain.map().side_m());
                 self.submit(|device, list, staging, scene| {
                     scene.update_trees(device, list, staging, area)
                 })?;
             }
             return Ok(());
         }
-        if !self.map_sync.growth.ready(biome, wait) {
+        if !self.gpu.growth.ready(biome, wait) {
             return Ok(());
         }
-        let grown = self.map_sync.growth.trees_of(biome);
+        let grown = self.gpu.growth.trees_of(biome);
         // The pictures of the needles are replaced under their descriptors, so the
         // GPU has to be idle.
         self.record_now(|device, list, staging, scene| {
@@ -360,7 +361,7 @@ impl Renderer {
             scene.terrain.restart();
             Ok(())
         })?;
-        self.map_sync.growth.keep_only(biome);
+        self.gpu.growth.keep_only(biome);
         Ok(())
     }
 
@@ -368,21 +369,22 @@ impl Renderer {
     /// it was still behind.
     pub unsafe fn settle_map(&mut self) -> Result<bool> {
         if self
+            .world
             .map_sync
             .water
             .as_ref()
             .is_some_and(|job| job.worker.is_finished())
         {
-            let job = self.map_sync.water.take().expect("a job was found");
+            let job = self.world.map_sync.water.take().expect("a job was found");
             let water = job.worker.join().expect("the water could not be built");
             self.submit(|device, list, staging, scene| {
                 scene.update_scenery(device, list, staging, &job.changes, Some(water))
             })?;
         }
-        let sync = &self.map_sync;
+        let sync = &self.world.map_sync;
         if sync.water.is_none() && !sync.changes.is_empty() && sync.edited.elapsed() >= PAUSE {
-            let changes = std::mem::take(&mut self.map_sync.changes);
-            if self.scene.terrain.hydrology().is_some() {
+            let changes = std::mem::take(&mut self.world.map_sync.changes);
+            if self.world.scene.terrain.hydrology().is_some() {
                 self.start_water(changes);
             } else {
                 self.submit(|device, list, staging, scene| {
@@ -390,7 +392,7 @@ impl Renderer {
                 })?;
             }
         }
-        Ok(self.map_sync.water.is_some() || !self.map_sync.changes.is_empty())
+        Ok(self.world.map_sync.water.is_some() || !self.world.map_sync.changes.is_empty())
     }
 
     /// Submits commands between frames without waiting for them. The queue runs
@@ -405,18 +407,25 @@ impl Renderer {
             &mut RenderScene,
         ) -> Result<()>,
     ) -> Result<()> {
-        let slot = &mut self.map_sync.uploads[self.map_sync.next];
-        self.scene.terrain.upload_slot = self.map_sync.next;
-        self.map_sync.next ^= 1;
-        self.timeline.wait(slot.fence_value)?;
+        let slot = &mut self.world.map_sync.uploads[self.world.map_sync.next];
+        self.world.scene.terrain.upload_slot = self.world.map_sync.next;
+        self.world.map_sync.next ^= 1;
+        self.gpu.timeline.wait(slot.fence_value)?;
         slot.staging.clear();
         slot.allocator.Reset()?;
-        self.list.Reset(&slot.allocator, None)?;
-        let result = record(&self.device, &self.list, &mut slot.staging, &mut self.scene);
-        self.list.Close()?;
+        self.gpu.list.Reset(&slot.allocator, None)?;
+        let result = record(
+            &self.gpu.device,
+            &self.gpu.list,
+            &mut slot.staging,
+            &mut self.world.scene,
+        );
+        self.gpu.list.Close()?;
         result?;
-        self.queue.ExecuteCommandLists(&[Some(self.list.cast()?)]);
-        slot.fence_value = self.timeline.signal(&self.queue)?;
+        self.gpu
+            .queue
+            .ExecuteCommandLists(&[Some(self.gpu.list.cast()?)]);
+        slot.fence_value = self.gpu.timeline.signal(&self.gpu.queue)?;
         Ok(())
     }
 
@@ -431,19 +440,11 @@ impl Renderer {
             &mut RenderScene,
         ) -> Result<()>,
     ) -> Result<()> {
-        self.idle()?;
-        let allocator = &self.slots[0].allocator;
-        allocator.Reset()?;
-        self.list.Reset(allocator, None)?;
-        let mut staging = Vec::new();
-        let result = record(&self.device, &self.list, &mut staging, &mut self.scene);
-        self.list.Close()?;
-        result?;
-        self.queue.ExecuteCommandLists(&[Some(self.list.cast()?)]);
-        let done = self.timeline.signal(&self.queue)?;
-        self.timeline.wait(done)?;
-        self.scenery_shadows_valid = false;
-        self.far_shadows.redraw();
+        let scene = &mut self.world.scene;
+        self.gpu
+            .run_now(|gpu, staging| record(&gpu.device, &gpu.list, staging, scene))?;
+        self.world.scenery_shadows_valid = false;
+        self.world.far_shadows.redraw();
         Ok(())
     }
 }

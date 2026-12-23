@@ -1,11 +1,10 @@
-//! The preview of the Models workspace: the chosen model at one of its levels of
+//! The preview of a model: the chosen model at one of its levels of
 //! detail, and the toolbar over it.
 
 use super::{
     form::{Panel, Ui},
     orbit,
-    view_panel::Area,
-    Shell,
+    view_panel::Pane,
 };
 use crate::{
     editor::{model_library::ModelLibrary, model_view::ModelView, EditorState},
@@ -25,13 +24,13 @@ const VIEW_MODES: [(ViewMode, &str, &str); 2] = [
 const LEVELS: [&str; crate::models::model::MAX_LEVELS] = ["LOD 0", "LOD 1", "LOD 2", "LOD 3"];
 
 /// Draws the preview in the view of the workspace.
-pub fn draw(sketch: &Sketch, state: &mut EditorState, models: &Models, shell: &Shell) {
+pub fn draw(sketch: &Sketch, state: &mut EditorState, models: &Models, pane: &Pane) {
     let (library, view) = (&mut state.models, &mut state.model_view);
-    let Some(area) = Area::of(shell) else {
+    let Some(area) = pane.area() else {
         return;
     };
     let Some(id) = library.selected() else {
-        orbit::labels(sketch, &area, "No model selected.", "");
+        orbit::labels(sketch, &area, "No model is open.", "");
         return;
     };
     let facts = match library.facts() {

@@ -4,7 +4,7 @@
 //! add, copy and delete them.
 
 use super::{
-    form::{Drag, Line, Panel, Picture, Ui},
+    form::{Drag, Line, Panel, Picture, Takes, Ui},
     SceneItem, Shell,
 };
 use crate::{
@@ -80,14 +80,14 @@ pub fn draw(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
                     selected: shell.selection == item,
                     open,
                     // The way back to the top when the tree fills the panel.
-                    takes_entities: true,
+                    takes: Takes::Entities,
                     ..Default::default()
                 },
             );
             if actions.clicked {
                 picked = Some(item);
             }
-            if let Some(id) = actions.dropped {
+            if let Some(Drag::Entity(id)) = actions.dropped {
                 asked.reparent = Some((id, None));
             }
         };
@@ -327,7 +327,7 @@ fn entities(ui: &Ui, state: &mut EditorState, shell: &mut Shell, mut asked: Aske
         renaming: shell.entity_ui.rename,
     };
     tree.rows(&world.roots().collect::<Vec<_>>(), 0, &mut asked);
-    if let Some(id) = ui.drop_room("top of the tree") {
+    if let Some(Drag::Entity(id)) = ui.drop_room("top of the tree", Takes::Entities) {
         asked.reparent = Some((id, None));
     }
     // It may be under a row that is closed.
@@ -374,7 +374,7 @@ impl Tree<'_> {
                     open: (!leaf).then_some(open),
                     renaming: self.renaming == Some(id),
                     drag: Some(Drag::Entity(id)),
-                    takes_entities: true,
+                    takes: Takes::Entities,
                     ..Default::default()
                 },
             );
@@ -389,8 +389,11 @@ impl Tree<'_> {
             }
             asked.cancelled |= actions.cancelled;
             asked.typing |= self.renaming == Some(id);
-            if let Some(dropped) = actions.dropped.filter(|&dropped| dropped != id) {
-                asked.reparent = Some((dropped, Some(id)));
+            match actions.dropped {
+                Some(Drag::Entity(dropped)) if dropped != id => {
+                    asked.reparent = Some((dropped, Some(id)));
+                }
+                _ => {}
             }
             if open {
                 self.rows(&children, depth + 1, asked);

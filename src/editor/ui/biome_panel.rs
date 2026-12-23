@@ -1,25 +1,34 @@
 //! The panel of the biome editor: the biome, its trees and their shares, the
 //! grass, and the button that puts the biome on the map.
 
-use super::form::{Panel, Scale, Ui};
+use super::form::{Drag, Line, Panel, Scale, Takes, Ui};
 use super::panels::{label, section, slider, tooltip, value_column};
 use crate::{
     biomes::biome::{
-        GrassLook, MAX_DENSITY_PERCENT, MAX_FOREST_DENSITY, MAX_HEIGHT_PERCENT, MAX_NAME_BYTES,
-        MAX_SHARE, MIN_HEIGHT_PERCENT,
+        Biome, GrassLook, MAX_DENSITY_PERCENT, MAX_FOREST_DENSITY, MAX_HEIGHT_PERCENT, MAX_SHARE,
+        MIN_HEIGHT_PERCENT,
     },
-    editor::EditorState,
+    editor::{
+        assets::{tree_for, Asset},
+        EditorState,
+    },
     trees::params::{MAX_HEIGHT_M, MIN_HEIGHT_M},
 };
 
-pub fn draw(ui: &Ui, state: &mut EditorState) {
+/// `error` receives what went wrong with a tree of the library.
+pub fn draw(ui: &Ui, state: &mut EditorState, error: &mut Option<String>) {
     ui.panel(Panel::Biome, || {
+        if state.biomes.library.opened().is_none() {
+            ui.text_dim("No biome is open.");
+            return;
+        }
+        let mut added = None;
         let column = value_column(ui, &["Forest density", "Grass height"]);
         if section(ui, "Biome", true) {
             general(ui, column, state);
         }
         if section(ui, "Trees", true) {
-            trees(ui, column, state);
+            added = trees(ui, column, state, error);
         }
         if section(ui, "Grass", true) {
             grass(ui, column, &mut state.biomes.edited.grass);
@@ -27,18 +36,15 @@ pub fn draw(ui: &Ui, state: &mut EditorState) {
         if section(ui, "On the map", true) {
             on_the_map(ui, state);
         }
+        added = added.or(ui.drop_room("a tree", Takes::Trees));
+        if let Some(Drag::Asset(Asset::Tree(name))) = added {
+            *error = add_tree(state, &name).err();
+        }
     });
 }
 
 fn general(ui: &Ui, column: f32, state: &mut EditorState) {
     let biome = &mut state.biomes.edited;
-    label(ui, column, "Name");
-    ui.field("##biome_name", "", &mut biome.name);
-    // A name that fits in a file.
-    while biome.name.len() > MAX_NAME_BYTES {
-        biome.name.pop();
-    }
-    tooltip(ui, "The name of the biome, and of its file in the library.");
     label(ui, column, "Forest density");
     slider(
         ui,
@@ -55,12 +61,44 @@ fn general(ui: &Ui, column: f32, state: &mut EditorState) {
     );
 }
 
-fn trees(ui: &Ui, column: f32, state: &mut EditorState) {
+/// Puts a copy of a tree of the library in the biome, as common as the others.
+fn add_tree(state: &mut EditorState, name: &str) -> Result<(), String> {
+    let tree = state.current_tree(name)?;
+    let biome = &mut state.biomes.edited;
+    let share = if biome.trees.is_empty() {
+        MAX_SHARE
+    } else {
+        biome.trees.iter().map(|tree| tree.share).sum::<f32>() / biome.trees.len() as f32
+    };
+    biome.trees.push(tree_for(biome, name, tree, share)?);
+    state.biomes.selected = biome.trees.len() - 1;
+    Ok(())
+}
+
+/// Returns the tree that is to be added.
+fn trees(
+    ui: &Ui,
+    column: f32,
+    state: &mut EditorState,
+    error: &mut Option<String>,
+) -> Option<Drag> {
+    let names = state.tree_editor.library.names();
+    let choices: Vec<_> = names.iter().map(|name| (name.as_str(), "")).collect();
+    let picked = {
+        let _none = ui.disabled(choices.is_empty());
+        ui.menu_button("Add a tree", &choices)
+    };
+    tooltip(
+        ui,
+        "Adds a copy of a tree of the library. A tree that is dragged onto the panel does the \
+         same.",
+    );
+    let mut added = picked.map(|index| Drag::Asset(Asset::Tree(names[index].clone())));
     let editor = &mut state.biomes;
     editor.clamp_selection();
     if editor.edited.trees.is_empty() {
-        ui.text_wrapped("No trees: the forest grows nothing. Add trees from the Library.");
-        return;
+        ui.text_wrapped("No trees: the forest grows nothing.");
+        return added;
     }
     let total: f32 = editor.edited.trees.iter().map(|tree| tree.share).sum();
     let mut picked = None;
@@ -70,10 +108,20 @@ fn trees(ui: &Ui, column: f32, state: &mut EditorState) {
         } else {
             0.0
         };
-        let text = format!("{}   {percent:.0} %##tree_{i}", tree.name);
-        if ui.selectable(&text, i == editor.selected) {
+        let actions = ui.line(
+            i,
+            Line {
+                name: tree.name.clone(),
+                detail: format!("{percent:.0} %"),
+                selected: i == editor.selected,
+                takes: Takes::Trees,
+                ..Default::default()
+            },
+        );
+        if actions.clicked {
             picked = Some(i);
         }
+        added = added.or(actions.dropped);
     }
     if let Some(i) = picked {
         editor.selected = i;
@@ -98,7 +146,7 @@ fn trees(ui: &Ui, column: f32, state: &mut EditorState) {
     tree.height_max_m = tree.height_max_m.max(tree.height_min_m);
     tooltip(ui, "The forest grows the tree at a height between the two.");
     // The tree of the library that has the name of this one.
-    let again = library.holds(&tree.name);
+    let again = library.find(&tree.name).is_some();
     let reread = {
         let _none = ui.disabled(!again);
         ui.wide_button("Read it from the library again")
@@ -113,13 +161,14 @@ fn trees(ui: &Ui, column: f32, state: &mut EditorState) {
                 tree.params = saved.params;
                 tree.lod = saved.lod;
             }
-            Err(message) => *state.files.error_mut() = Some(message),
+            Err(message) => *error = Some(message),
         }
     }
     if ui.wide_button("Remove the tree") {
         editor.edited.trees.remove(selected);
         editor.clamp_selection();
     }
+    added
 }
 
 fn height_slider(ui: &Ui, id: &str, value: &mut f32) {
@@ -179,10 +228,14 @@ fn on_the_map(ui: &Ui, state: &mut EditorState) {
     };
     tooltip(
         ui,
-        "Brings the biome of the map here, in place of this one.",
+        "Copies the biome of the map over this one, which keeps its name.",
     );
     if taken {
-        state.biomes.edited = state.map.biome.clone();
+        let name = std::mem::take(&mut state.biomes.edited.name);
+        state.biomes.edited = Biome {
+            name,
+            ..state.map.biome.clone()
+        };
         state.biomes.selected = 0;
     }
 }

@@ -136,6 +136,36 @@ pub(super) fn trees(
     }
 }
 
+/// Where a tree that is dragged over the terrain would stand, with its name.
+pub fn tree_place(
+    sketch: &Sketch,
+    view: &ViewState,
+    map: &TerrainMap,
+    center: Vec2,
+    radius: f32,
+    name: &str,
+) {
+    let Some(canvas) = Canvas::new(sketch, view, map) else {
+        return;
+    };
+    canvas.disc(center, radius, PLANT, |_| 0.2);
+    canvas.outline(center, radius, None, rgba(PLANT, 1.0), 2.5);
+    canvas.badge(center, Icon::Plant, PLANT);
+    if let Some([x, y]) = canvas.ground(center) {
+        let size = sketch.text_size(name);
+        let (left, top) = (x - 0.5 * size.x, y + 22.0);
+        canvas.clipped(|| {
+            sketch.rect_filled(
+                [left - 6.0, top - 3.0],
+                [left + size.x + 6.0, top + LINE_HEIGHT + 3.0],
+                [0.06, 0.06, 0.07, 0.82],
+                4.0,
+            );
+            sketch.text([left, top], [0.95, 0.95, 0.95, 1.0], name);
+        });
+    }
+}
+
 /// The view that things are drawn over, and the terrain that they lie on.
 struct Canvas<'a> {
     sketch: &'a Sketch<'a>,

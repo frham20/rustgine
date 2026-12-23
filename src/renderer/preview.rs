@@ -319,7 +319,7 @@ impl Renderer {
             Preview::Tree(tree) => {
                 if self.preview.tree.is_stale(tree) {
                     // The old buffers may still be in use by the GPU.
-                    self.idle()?;
+                    self.gpu.idle()?;
                     self.preview.tree.forget();
                 }
                 tree.size
@@ -334,7 +334,7 @@ impl Renderer {
         {
             return Ok(());
         }
-        self.idle()?;
+        self.gpu.idle()?;
         self.preview.targets = None;
         let [width, height] = size;
         let multisampled = |format, flags| {
@@ -343,32 +343,34 @@ impl Renderer {
             desc
         };
         let color = resource(
-            &self.device,
+            &self.gpu.device,
             D3D12_HEAP_TYPE_DEFAULT,
             &multisampled(SDR_FORMAT, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET),
             D3D12_RESOURCE_STATE_RENDER_TARGET,
             None,
         )?;
         let depth = resource(
-            &self.device,
+            &self.gpu.device,
             D3D12_HEAP_TYPE_DEFAULT,
             &multisampled(DEPTH_FORMAT, D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL),
             D3D12_RESOURCE_STATE_DEPTH_WRITE,
             Some(&depth_clear(CAMERA_DEPTH_CLEAR)),
         )?;
         let picture = resource(
-            &self.device,
+            &self.gpu.device,
             D3D12_HEAP_TYPE_DEFAULT,
             &texture(width, height, SDR_FORMAT, D3D12_RESOURCE_FLAG_NONE),
             SAMPLE_STATE,
             None,
         )?;
-        self.device
-            .CreateRenderTargetView(&color, None, self.rtv.cpu(PREVIEW_RTV));
-        self.device
-            .CreateDepthStencilView(&depth, None, self.dsv.cpu(PREVIEW_DSV));
+        self.gpu
+            .device
+            .CreateRenderTargetView(&color, None, self.map.rtv.cpu(PREVIEW_RTV));
+        self.gpu
+            .device
+            .CreateDepthStencilView(&depth, None, self.map.dsv.cpu(PREVIEW_DSV));
         self.overlay
-            .set_texture(&self.device, &self.srv, Texture::Preview, &picture);
+            .set_texture(&self.gpu.device, &self.map.srv, Texture::Preview, &picture);
         self.preview.targets = Some(PreviewTargets {
             size,
             color,
@@ -383,23 +385,27 @@ impl Renderer {
     pub(super) unsafe fn record_preview(&mut self, i: usize, preview: &Preview<'_>) -> Result<()> {
         if let Preview::Tree(tree) = preview {
             // The slot keeps the staging buffers until its commands have run.
-            let staging = &mut self.slots[i].overlay_staging;
-            self.preview
-                .tree
-                .take_in(&self.device, &self.list, &self.srv, tree, staging)?;
+            let staging = &mut self.gpu.slots[i].staging;
+            self.preview.tree.take_in(
+                &self.gpu.device,
+                &self.gpu.list,
+                &self.map.srv,
+                tree,
+                staging,
+            )?;
         }
         let previewer = &self.preview;
         let Some(targets) = &previewer.targets else {
             return Ok(());
         };
-        let list = &self.list;
+        let list = &self.gpu.list;
         let constants = match preview {
             Preview::Tree(tree) => tree.constants(),
             Preview::Model(model) => model.constants(),
         };
         let [width, height] = targets.size;
-        let target = self.rtv.cpu(PREVIEW_RTV);
-        let depth = self.dsv.cpu(PREVIEW_DSV);
+        let target = self.map.rtv.cpu(PREVIEW_RTV);
+        let depth = self.map.dsv.cpu(PREVIEW_DSV);
         list.OMSetRenderTargets(1, Some(&target), false, Some(&depth));
         list.ClearDepthStencilView(depth, D3D12_CLEAR_FLAG_DEPTH, CAMERA_DEPTH_CLEAR, 0, &[]);
         list.RSSetViewports(&[D3D12_VIEWPORT {
@@ -414,7 +420,7 @@ impl Renderer {
             right: width as i32,
             bottom: height as i32,
         }]);
-        list.SetDescriptorHeaps(&[Some(self.srv.heap.clone())]);
+        list.SetDescriptorHeaps(&[Some(self.map.srv.heap.clone())]);
         list.SetGraphicsRootSignature(&previewer.root);
         list.SetGraphicsRoot32BitConstants(
             CONSTANTS_ROOT,
@@ -426,11 +432,11 @@ impl Renderer {
         list.SetPipelineState(&previewer.sky);
         list.DrawInstanced(3, 1, 0, 0);
         match preview {
-            Preview::Tree(tree) => previewer.tree.draw(list, &self.srv, tree),
+            Preview::Tree(tree) => previewer.tree.draw(list, &self.map.srv, tree),
             Preview::Model(model) => {
                 previewer
                     .models
-                    .draw(list, &self.srv, &self.scene.models, model);
+                    .draw(list, &self.map.srv, &self.map.scene.models, model);
             }
         }
         transition(

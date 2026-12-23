@@ -359,8 +359,8 @@ impl Terrain {
         device: &ID3D12Device,
         list: &ID3D12GraphicsCommandList,
         staging: &mut Vec<ID3D12Resource>,
+        map: &TerrainMap,
     ) -> Result<Self> {
-        let map = TerrainMap::default();
         let mut terrain = Self {
             pipeline: LodPipeline::new(device)?,
             relief: Relief::new(device, map.cells)?,
@@ -374,7 +374,7 @@ impl Terrain {
             )?,
             tree: storage(device, u64::from(3 * BITMAP_WORDS) * 4)?,
             arguments: storage(device, STABLE_OFFSET + 4)?,
-            constants: constants(&map),
+            constants: constants(map),
             hydrology: None,
             map: TerrainMap {
                 heights: Vec::new(),
@@ -382,7 +382,7 @@ impl Terrain {
                 sediment: None,
                 trees: Default::default(),
                 biome: map.biome.clone(),
-                ..map
+                ..*map
             },
             initialized: false,
             catch_up: false,
@@ -393,7 +393,7 @@ impl Terrain {
             generation: 0,
             settled: false,
         };
-        terrain.rebuild(device, list, staging, &map)?;
+        terrain.rebuild(device, list, staging, map)?;
         Ok(terrain)
     }
 

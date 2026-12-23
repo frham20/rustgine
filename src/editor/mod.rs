@@ -1,8 +1,9 @@
 //! The terrain editor, which is the default mode.
 
 mod app;
+mod asset_folder;
+mod assets;
 mod biome_editor;
-mod biome_library;
 mod file_name;
 mod map_file;
 mod measure;
@@ -12,7 +13,6 @@ mod persist;
 mod shell;
 mod tools;
 mod tree_editor;
-mod tree_library;
 mod ui;
 
 pub use shell::{capture, run};
@@ -125,13 +125,13 @@ pub struct EditorState {
     pub trees: TreeTool,
     /// The Move, Rotate and Scale tools.
     pub transform: TransformTool,
-    /// The tree that the Trees workspace edits.
+    /// The tree that the Asset Library edits.
     pub tree_editor: tree_editor::TreeEditor,
-    /// The biome that the Biomes workspace edits.
+    /// The biome that the Asset Library edits.
     pub biomes: biome_editor::BiomeEditor,
     /// The models that the entities can show, and their import.
     pub models: model_library::ModelLibrary,
-    /// How the Models workspace looks at the chosen model.
+    /// How the Asset Library looks at the chosen model.
     pub model_view: model_view::ModelView,
     /// Taken by the frame loop after each frame.
     pub change: MapChange,

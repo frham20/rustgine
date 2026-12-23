@@ -4,8 +4,7 @@
 use super::{
     form::{Panel, Ui},
     orbit,
-    view_panel::Area,
-    Shell,
+    view_panel::Pane,
 };
 use crate::{
     editor::tree_editor::{Shown, TreeEditor},
@@ -34,10 +33,14 @@ const LEVELS: [(Shown, &str); 4] = [
 ];
 
 /// Draws the preview in the view of the workspace.
-pub fn draw(sketch: &Sketch, editor: &mut TreeEditor, shell: &Shell) {
-    let Some(area) = Area::of(shell) else {
+pub fn draw(sketch: &Sketch, editor: &mut TreeEditor, pane: &Pane) {
+    let Some(area) = pane.area() else {
         return;
     };
+    if editor.library.opened().is_none() {
+        orbit::labels(sketch, &area, "No tree is open.", "");
+        return;
+    }
     editor.refresh(area.pixels, sketch.seconds);
     if orbit::show(sketch, &area, &mut editor.camera) {
         editor.frame();

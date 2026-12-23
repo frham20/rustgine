@@ -2,19 +2,16 @@
 
 use super::{
     layout::{
-        BLOOM_LEVELS, BLOOM_RTV, BLOOM_SRV, BUFFER_COUNT, CLOUD_RTV, CLOUD_SRV, COLOR_COPY_SRV,
-        COLOR_RTV, COLOR_SRV, DEPTH_DSV, DEPTH_SRV, GBUFFER_RTV, GBUFFER_SRV, GOD_RAYS_DIVISOR,
-        GOD_RAYS_RTV, GOD_RAYS_SRV, SAMPLE_STATE, SHADOW_DSV, SHADOW_SRV, WATER_RTV, WATER_SRV,
+        BLOOM_LEVELS, BLOOM_RTV, BLOOM_SRV, CLOUD_RTV, CLOUD_SRV, COLOR_COPY_SRV, COLOR_RTV,
+        COLOR_SRV, DEPTH_DSV, DEPTH_SRV, GBUFFER_RTV, GBUFFER_SRV, GOD_RAYS_DIVISOR, GOD_RAYS_RTV,
+        GOD_RAYS_SRV, SAMPLE_STATE, SHADOW_DSV, SHADOW_SRV, WATER_RTV, WATER_SRV,
     },
     WIREFRAME_BACKGROUND,
 };
 use crate::gpu::*;
 use windows::{
     core::Result,
-    Win32::Graphics::{
-        Direct3D12::*,
-        Dxgi::{Common::*, *},
-    },
+    Win32::Graphics::{Direct3D12::*, Dxgi::Common::*},
 };
 
 pub(super) struct Targets {
@@ -23,7 +20,6 @@ pub(super) struct Targets {
     pub(super) clouds: ID3D12Resource,
     /// The beams of sunlight, before they are laid over the scene.
     pub(super) god_rays: ID3D12Resource,
-    pub(super) back: Vec<ID3D12Resource>,
     pub(super) color: ID3D12Resource,
     pub(super) color_copy: ID3D12Resource,
     pub(super) water: ID3D12Resource,
@@ -110,19 +106,12 @@ pub(super) unsafe fn create_cloud_target(
 impl Targets {
     pub(super) unsafe fn new(
         device: &ID3D12Device,
-        swap: &IDXGISwapChain3,
         rtv: &Descriptors,
         dsv: &Descriptors,
         srv: &Descriptors,
         [width, height]: [u32; 2],
         cloud_divisor: u32,
     ) -> Result<Self> {
-        let mut back = Vec::with_capacity(BUFFER_COUNT);
-        for i in 0..BUFFER_COUNT {
-            let buffer: ID3D12Resource = swap.GetBuffer(i as u32)?;
-            device.CreateRenderTargetView(&buffer, None, rtv.cpu(i));
-            back.push(buffer);
-        }
         let clear = D3D12_CLEAR_VALUE {
             Format: SCENE_FORMAT,
             Anonymous: D3D12_CLEAR_VALUE_0 {
@@ -222,7 +211,6 @@ impl Targets {
             size: [width, height],
             clouds,
             god_rays,
-            back,
             color,
             color_copy,
             water,

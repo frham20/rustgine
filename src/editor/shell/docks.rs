@@ -19,57 +19,39 @@ use std::{rc::Rc, sync::Arc};
 type Entry = (&'static str, &'static str, Option<Panel>);
 
 /// The columns of a workspace as it opens at first, from left to right: the part of the
-/// width of the window, and the panels. Those of `Stack` are one above the other.
-type Column = (f32, Group);
+/// width that they share, and the panels, one behind the other.
+type Column = (f32, &'static [Entry]);
 
-enum Group {
-    Tabs(&'static [Entry]),
-    Stack(&'static [Entry]),
-}
-
-fn columns(workspace: Workspace) -> [Column; 3] {
-    use Group::{Stack, Tabs};
+fn columns(workspace: Workspace) -> Vec<Column> {
     match workspace {
-        Workspace::Scene => [
-            (
-                0.16,
-                Stack(&[
-                    ("scene", "Scene", Some(Panel::Scene)),
-                    ("scene_models", "Models", Some(Panel::SceneModels)),
-                ]),
-            ),
-            (0.62, Tabs(&[("viewport", "Viewport", None)])),
+        Workspace::Scene => vec![
+            (0.16, &[("scene", "Scene", Some(Panel::Scene))]),
+            (0.62, &[("viewport", "Viewport", None)]),
             (
                 0.22,
-                Tabs(&[
+                &[
                     ("properties", "Properties", Some(Panel::Properties)),
                     ("settings", "Settings", Some(Panel::Settings)),
-                ]),
+                ],
             ),
         ],
-        Workspace::Trees => [
-            (0.22, Tabs(&[("tree", "Tree", Some(Panel::Tree))])),
-            (0.56, Tabs(&[("tree_preview", "Preview", None)])),
+        Workspace::Trees => vec![
+            (0.72, &[("tree_preview", "Preview", None)]),
             (
-                0.22,
-                Tabs(&[("tree_library", "Library", Some(Panel::TreeLibrary))]),
+                0.28,
+                &[
+                    ("tree", "Tree", Some(Panel::Tree)),
+                    ("tree_export", "Export", Some(Panel::TreeExport)),
+                ],
             ),
         ],
-        Workspace::Biomes => [
-            (0.24, Tabs(&[("biome", "Biome", Some(Panel::Biome))])),
-            (0.54, Tabs(&[("biome_preview", "Biome preview", None)])),
-            (
-                0.22,
-                Tabs(&[("biome_library", "Biome library", Some(Panel::BiomeLibrary))]),
-            ),
+        Workspace::Biomes => vec![
+            (0.72, &[("biome_preview", "Biome preview", None)]),
+            (0.28, &[("biome", "Biome", Some(Panel::Biome))]),
         ],
-        Workspace::Models => [
-            (
-                0.2,
-                Tabs(&[("model_library", "Model library", Some(Panel::ModelLibrary))]),
-            ),
-            (0.5, Tabs(&[("model_preview", "Model preview", None)])),
-            (0.3, Tabs(&[("model", "Model", Some(Panel::Model))])),
+        Workspace::Models => vec![
+            (0.7, &[("model_preview", "Model preview", None)]),
+            (0.3, &[("model", "Model", Some(Panel::Model))]),
         ],
     }
 }
@@ -211,7 +193,7 @@ impl dock::Panel for DockPanel {
 
 /// The panels of a workspace, and where they are.
 pub struct Docks {
-    workspace: Workspace,
+    pub workspace: Workspace,
     pub area: Entity<DockArea>,
     pub panels: Vec<Entity<DockPanel>>,
 }
@@ -220,12 +202,13 @@ impl Docks {
     pub fn new(
         workspace: Workspace,
         saved: Option<&str>,
+        width: Pixels,
         shared: &Rc<Shared>,
         window: &mut Window,
         cx: &mut App,
     ) -> Self {
         let mut panels = Vec::new();
-        for (_, Group::Tabs(entries) | Group::Stack(entries)) in columns(workspace) {
+        for (_, entries) in columns(workspace) {
             for &entry in entries {
                 let panel = cx.new(|cx| DockPanel::new(entry, shared, cx));
                 panels.push(panel.clone());
@@ -248,7 +231,7 @@ impl Docks {
             panels,
         };
         if !docks.load(saved, window, cx) {
-            docks.reset(window, cx);
+            docks.reset(width, window, cx);
         }
         docks
     }
@@ -271,12 +254,11 @@ impl Docks {
         self.area.read(cx).dump(cx)
     }
 
-    /// Shows every panel at its first place.
-    pub fn reset(&self, window: &mut Window, cx: &mut App) {
+    /// Shows every panel at its first place, in `width`.
+    pub fn reset(&self, width: Pixels, window: &mut Window, cx: &mut App) {
         for panel in &self.panels {
             panel.update(cx, |panel, _| panel.visible = true);
         }
-        let size = window.viewport_size();
         let handle = |entry: &Entry, cx: &App| -> Option<Arc<dyn BasePanelView>> {
             let panel = self
                 .panels
@@ -290,21 +272,11 @@ impl Docks {
                 .filter_map(|entry| handle(entry, cx))
                 .fold(DockLayout::tabs(), |tabs, panel| tabs.panel_view(panel, cx))
         };
-        let layout = columns(self.workspace).into_iter().fold(
-            DockLayout::h_split(),
-            |layout, (part, group)| {
-                let column = match group {
-                    Group::Tabs(entries) => tabs(entries, cx),
-                    Group::Stack(entries) => {
-                        let height = Some(size.height * (0.8 / entries.len() as f32));
-                        entries.iter().fold(DockLayout::v_split(), |stack, entry| {
-                            stack.child(tabs(std::slice::from_ref(entry), cx), height)
-                        })
-                    }
-                };
-                layout.child(column, Some(size.width * part))
-            },
-        );
+        let layout = columns(self.workspace)
+            .into_iter()
+            .fold(DockLayout::h_split(), |layout, (part, entries)| {
+                layout.child(tabs(entries, cx), Some(width * part))
+            });
         self.area
             .update(cx, |area, cx| area.set_center(layout, window, cx));
     }
@@ -471,10 +443,12 @@ impl TabGroupRenderer for ViewTabs {
 
 /// Whether the panel of that name is a view, which the engine draws.
 fn is_view(name: &str) -> bool {
-    WORKSPACES.into_iter().flat_map(columns).any(|(_, group)| {
-        let (Group::Tabs(entries) | Group::Stack(entries)) = group;
-        entries
-            .iter()
-            .any(|&(entry, _, form)| entry == name && form.is_none())
-    })
+    WORKSPACES
+        .into_iter()
+        .flat_map(columns)
+        .any(|(_, entries)| {
+            entries
+                .iter()
+                .any(|&(entry, _, form)| entry == name && form.is_none())
+        })
 }

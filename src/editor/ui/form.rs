@@ -8,7 +8,7 @@
 //! that have the same name.
 
 use super::icons::Icon;
-use crate::ecs::id::{EntityId, ModelId};
+use crate::{ecs::id::EntityId, editor::assets::Asset};
 use std::{
     cell::{Cell, RefCell},
     collections::HashMap,
@@ -22,16 +22,15 @@ pub enum Panel {
     Toolbar,
     /// The buttons above the picture of a workspace.
     ViewBar,
+    /// The tree of the assets of the library.
+    Assets,
     Scene,
-    SceneModels,
     Properties,
     Settings,
     Tree,
-    TreeLibrary,
+    TreeExport,
     Biome,
-    BiomeLibrary,
     Model,
-    ModelLibrary,
     /// The HDR calibration, over the view.
     Calibration,
     /// The dialog that blocks the rest.
@@ -42,10 +41,30 @@ pub enum Panel {
 pub type Id = u64;
 
 /// What is dragged from a list.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, PartialEq, Eq, Debug)]
 pub enum Drag {
     Entity(EntityId),
-    Model(ModelId),
+    /// Of the library, over the scene too.
+    Asset(Asset),
+}
+
+/// What can be dropped on a row or on the room under the rows.
+#[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
+pub enum Takes {
+    #[default]
+    Nothing,
+    Entities,
+    Trees,
+}
+
+impl Takes {
+    pub fn accepts(self, drag: &Drag) -> bool {
+        match self {
+            Self::Nothing => false,
+            Self::Entities => matches!(drag, Drag::Entity(_)),
+            Self::Trees => matches!(drag, Drag::Asset(Asset::Tree(_))),
+        }
+    }
 }
 
 /// What the user did to a control.
@@ -60,6 +79,8 @@ pub enum Action {
     Text(String),
     Color([f32; 3]),
     Drop(Drag),
+    /// The button at the end of a row, which adds something under it.
+    Add,
     /// A field was left with its text, or a slider let go.
     Leave,
     /// A field was left with Escape.
@@ -177,8 +198,9 @@ pub struct Line {
     /// The name is being typed in its place.
     pub renaming: bool,
     pub drag: Option<Drag>,
-    /// Entities can be dropped on it.
-    pub takes_entities: bool,
+    pub takes: Takes,
+    /// The help of the button that adds something under the row, if it has one.
+    pub add: Option<String>,
 }
 
 /// What happened to a line.
@@ -189,7 +211,8 @@ pub struct LineActions {
     pub toggled: bool,
     pub renamed: Option<String>,
     pub cancelled: bool,
-    pub dropped: Option<EntityId>,
+    pub dropped: Option<Drag>,
+    pub added: bool,
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -247,8 +270,8 @@ pub enum Control {
     },
     Progress(f32),
     Lines(Vec<Line>),
-    /// The height that is left in the panel, where entities can be dropped.
-    DropRoom,
+    /// The height that is left in the panel, where something can be dropped.
+    DropRoom(Takes),
     /// Room that the engine fills, under the interface.
     Patch([f32; 2]),
 }
@@ -794,7 +817,8 @@ impl Ui {
                 Action::Toggle => actions.toggled = true,
                 Action::Text(name) => actions.renamed = Some(name.clone()),
                 Action::Cancel => actions.cancelled = true,
-                Action::Drop(Drag::Entity(id)) => actions.dropped = Some(*id),
+                Action::Drop(drag) => actions.dropped = Some(drag.clone()),
+                Action::Add => actions.added = true,
                 _ => return false,
             }
             true
@@ -819,19 +843,18 @@ impl Ui {
         actions
     }
 
-    /// The height that is left under the rest of the panel. Returns the entity that was
-    /// dropped there.
-    pub fn drop_room(&self, label: &str) -> Option<EntityId> {
+    /// The height that is left under the rest of the panel. Returns what was dropped there.
+    pub fn drop_room(&self, label: &str, takes: Takes) -> Option<Drag> {
         let id = self.id(label);
         let mut dropped = None;
         self.take(id, |action| match action {
-            Action::Drop(Drag::Entity(entity)) => {
-                dropped = Some(*entity);
+            Action::Drop(drag) => {
+                dropped = Some(drag.clone());
                 true
             }
             _ => false,
         });
-        self.put(id, Control::DropRoom);
+        self.put(id, Control::DropRoom(takes));
         dropped
     }
 
@@ -841,19 +864,6 @@ impl Ui {
         (self.panel.get(), "line", key).hash(&mut hasher);
         let id = hasher.finish() | 1;
         self.open.borrow().get(&id).copied().unwrap_or(true)
-    }
-
-    /// A line of a list that only answers to a click.
-    pub fn selectable(&self, label: &str, selected: bool) -> bool {
-        self.line(
-            label,
-            Line {
-                name: shown(label),
-                selected,
-                ..Default::default()
-            },
-        )
-        .clicked
     }
 
     /// Room for the engine to draw in, in interface units. Returns where the interface

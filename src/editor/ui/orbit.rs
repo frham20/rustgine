@@ -1,4 +1,4 @@
-//! What the previews of the Trees and Models workspaces share: the picture that the
+//! What the previews of the trees and of the models share: the picture that the
 //! renderer draws, turned with the mouse, and the labels over it.
 
 use super::view_panel::Area;

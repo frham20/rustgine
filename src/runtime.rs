@@ -87,7 +87,7 @@ pub unsafe fn run(
             continue;
         };
         let now = Instant::now();
-        renderer.refresh(hwnd, size[0], size[1], display_check.due(now))?;
+        renderer.refresh(size, display_check.due(now))?;
         let seconds = now.duration_since(previous).as_secs_f64();
         let (movement, mouse, boost) = window.input.sample(hwnd);
         camera.update(movement, mouse, seconds.min(0.1) as f32, boost);

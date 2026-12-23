@@ -1,4 +1,4 @@
-//! The preview of the Models workspace: a model of the library at one of its levels
+//! The preview of a model: a model of the library at one of its levels
 //! of detail, as the scene has it on the GPU.
 
 use super::{element, pipeline, Constants, Depth, DRAW_ROOT, TEXTURES_ROOT};

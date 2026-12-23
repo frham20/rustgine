@@ -14,11 +14,18 @@ pub fn help(text: impl Into<SharedString>) -> impl Fn(&mut Window, &mut App) -> 
     }
 }
 
-/// What follows the mouse while something is dragged.
-pub struct Dragged(pub SharedString);
+/// What follows the mouse while something is dragged, in the window that it comes from:
+/// the others do not know where the mouse is.
+pub struct Dragged {
+    pub name: SharedString,
+    pub source: AnyWindowHandle,
+}
 
 impl Render for Dragged {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if window.window_handle() != self.source {
+            return div();
+        }
         div()
             .px_2()
             .py_1()
@@ -26,6 +33,6 @@ impl Render for Dragged {
             .bg(cx.theme().popover)
             .text_color(cx.theme().popover_foreground)
             .text_sm()
-            .child(self.0.clone())
+            .child(self.name.clone())
     }
 }

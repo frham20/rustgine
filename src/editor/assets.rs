@@ -1,0 +1,252 @@
+//! The assets of the library, whatever their kind: the trees and the biomes, which the
+//! user makes here, and the models, which are imported.
+
+use super::{ui::Workspace, EditorState};
+use crate::{
+    biomes::biome::{Biome, BiomeTree, MAX_TREES},
+    ecs::id::ModelId,
+    trees::{
+        file::Tree,
+        params::{MAX_HEIGHT_M, MIN_HEIGHT_M},
+    },
+};
+
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+pub enum Asset {
+    /// By the name of its file.
+    Tree(String),
+    Biome(String),
+    Model(ModelId),
+}
+
+impl Asset {
+    /// The workspace that edits it.
+    pub fn workspace(&self) -> Workspace {
+        match self {
+            Self::Tree(_) => Workspace::Trees,
+            Self::Biome(_) => Workspace::Biomes,
+            Self::Model(_) => Workspace::Models,
+        }
+    }
+
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Self::Tree(_) => "tree",
+            Self::Biome(_) => "biome",
+            Self::Model(_) => "model",
+        }
+    }
+}
+
+impl EditorState {
+    /// The asset that a workspace of the library has open.
+    pub fn opened(&self, workspace: Workspace) -> Option<Asset> {
+        match workspace {
+            Workspace::Scene => None,
+            Workspace::Trees => Some(Asset::Tree(self.tree_editor.library.opened()?.into())),
+            Workspace::Biomes => Some(Asset::Biome(self.biomes.library.opened()?.into())),
+            Workspace::Models => self.models.selected().map(Asset::Model),
+        }
+    }
+
+    /// The assets of a kind, in order.
+    pub fn assets(&self, workspace: Workspace) -> Vec<Asset> {
+        let named = |names: &[String], of: fn(String) -> Asset| {
+            names.iter().cloned().map(of).collect::<Vec<_>>()
+        };
+        match workspace {
+            Workspace::Scene => Vec::new(),
+            Workspace::Trees => named(self.tree_editor.library.names(), Asset::Tree),
+            Workspace::Biomes => named(self.biomes.library.names(), Asset::Biome),
+            Workspace::Models => {
+                let entries = self.models.entries().iter();
+                entries.map(|entry| Asset::Model(entry.id)).collect()
+            }
+        }
+    }
+
+    pub fn asset_name(&self, asset: &Asset) -> String {
+        match asset {
+            Asset::Tree(name) | Asset::Biome(name) => name.clone(),
+            Asset::Model(id) => self.models.name(*id).unwrap_or("Missing model").to_owned(),
+        }
+    }
+
+    /// Whether the asset is open and has edits that its file does not have. Those of a
+    /// model are saved as they are made.
+    pub fn is_asset_unsaved(&self, asset: &Asset) -> bool {
+        let trees = &self.tree_editor;
+        match asset {
+            Asset::Tree(name) => {
+                trees.library.opened() == Some(name) && trees.library.is_unsaved(&trees.tree())
+            }
+            Asset::Biome(name) => {
+                self.biomes.library.opened() == Some(name)
+                    && self.biomes.library.is_unsaved(&self.biomes.edited)
+            }
+            Asset::Model(_) => false,
+        }
+    }
+
+    /// Opens an asset in the workspace that edits it. The edits of the one that was open
+    /// there are lost, unless it is the same.
+    pub fn open_asset(&mut self, asset: &Asset) -> Result<(), String> {
+        if self.opened(asset.workspace()).as_ref() == Some(asset) {
+            return Ok(());
+        }
+        match asset {
+            Asset::Tree(name) => {
+                let tree = self.tree_editor.library.open(name)?;
+                self.tree_editor.show(tree);
+            }
+            Asset::Biome(name) => {
+                self.biomes.edited = self.biomes.library.open(name)?;
+                self.biomes.selected = 0;
+            }
+            Asset::Model(id) => self.models.select(*id),
+        }
+        Ok(())
+    }
+
+    /// Writes the edits of the asset that a workspace has open.
+    pub fn save_asset(&mut self, workspace: Workspace) -> Result<(), String> {
+        match workspace {
+            Workspace::Trees => {
+                let tree = self.tree_editor.tree();
+                self.tree_editor.library.save(&tree)
+            }
+            Workspace::Biomes => self.biomes.library.save(&self.biomes.edited),
+            Workspace::Scene | Workspace::Models => Ok(()),
+        }
+    }
+
+    /// Adds a new tree or a new biome.
+    pub fn new_asset(&mut self, workspace: Workspace) -> Result<Option<Asset>, String> {
+        Ok(match workspace {
+            Workspace::Trees => {
+                let tree = Tree::default();
+                let name = tree.params.preset_name().unwrap_or("Tree");
+                Some(Asset::Tree(self.tree_editor.library.add(name, tree)?))
+            }
+            Workspace::Biomes => {
+                let biome = Biome::default();
+                Some(Asset::Biome(self.biomes.library.add("Biome", biome)?))
+            }
+            Workspace::Scene | Workspace::Models => None,
+        })
+    }
+
+    /// Adds a copy of an asset, with the edits that it has.
+    pub fn duplicate_asset(&mut self, asset: &Asset) -> Result<Asset, String> {
+        Ok(match asset {
+            Asset::Tree(name) => {
+                let tree = self.current_tree(name)?;
+                Asset::Tree(self.tree_editor.library.add(name, tree)?)
+            }
+            Asset::Biome(name) => {
+                let biome = self.current_biome(name)?;
+                Asset::Biome(self.biomes.library.add(name, biome)?)
+            }
+            Asset::Model(id) => Asset::Model(self.models.duplicate(*id)?),
+        })
+    }
+
+    /// Gives an asset another name. Returns it as it is known then.
+    pub fn rename_asset(&mut self, asset: &Asset, name: &str) -> Result<Asset, String> {
+        Ok(match asset {
+            Asset::Tree(old) => Asset::Tree(self.tree_editor.library.rename(old, name)?),
+            Asset::Biome(old) => {
+                let name = self.biomes.library.rename(old, name)?;
+                if self.biomes.library.opened() == Some(&name) {
+                    self.biomes.edited.name.clone_from(&name);
+                }
+                Asset::Biome(name)
+            }
+            Asset::Model(id) => {
+                self.models.rename(*id, name)?;
+                asset.clone()
+            }
+        })
+    }
+
+    pub fn delete_asset(&mut self, asset: &Asset) -> Result<(), String> {
+        match asset {
+            Asset::Tree(name) => self.tree_editor.library.delete(name),
+            Asset::Biome(name) => self.biomes.library.delete(name),
+            Asset::Model(id) => self.models.delete(*id),
+        }
+    }
+
+    /// Reads the folders of the library again.
+    pub fn scan_assets(&mut self) {
+        self.tree_editor.library.scan();
+        self.biomes.library.scan();
+        self.models.scan();
+    }
+
+    /// A tree of the library, with the edits that it has if it is open.
+    pub fn current_tree(&self, name: &str) -> Result<Tree, String> {
+        let editor = &self.tree_editor;
+        if editor.library.opened() == Some(name) {
+            return Ok(editor.tree());
+        }
+        editor.library.read(name)
+    }
+
+    /// The same for a biome.
+    pub fn current_biome(&self, name: &str) -> Result<Biome, String> {
+        if self.biomes.library.opened() == Some(name) {
+            return Ok(self.biomes.edited.clone());
+        }
+        self.biomes.library.read(name)
+    }
+
+    /// The asset of the biome of the map: the one of its name, or else a new one that
+    /// holds it.
+    pub fn asset_of_map(&mut self) -> Result<Asset, String> {
+        let biome = &self.map.biome;
+        if let Some(name) = self.biomes.library.find(&biome.name) {
+            return Ok(Asset::Biome(name.to_owned()));
+        }
+        let name = self.biomes.library.add(&biome.name, biome.clone())?;
+        Ok(Asset::Biome(name))
+    }
+
+    /// The trees and the biomes that have edits which are not in their files.
+    pub fn unsaved_assets(&self) -> Vec<Asset> {
+        [Workspace::Trees, Workspace::Biomes]
+            .into_iter()
+            .filter_map(|workspace| self.opened(workspace))
+            .filter(|asset| self.is_asset_unsaved(asset))
+            .collect()
+    }
+}
+
+/// A tree of the library as `biome` takes it in: under a name that none of its trees has,
+/// and at about the height that it has in the library. Without a share, the forest never
+/// grows it.
+pub fn tree_for(biome: &Biome, name: &str, tree: Tree, share: f32) -> Result<BiomeTree, String> {
+    if biome.trees.len() >= MAX_TREES {
+        return Err(format!(
+            "The biome {} already has {MAX_TREES} trees, which is the most that a biome can have.",
+            biome.name
+        ));
+    }
+    // "Pine", then "Pine 2".
+    let name = (1..)
+        .map(|number| match number {
+            1 => name.to_owned(),
+            _ => format!("{name} {number}"),
+        })
+        .find(|name| biome.trees.iter().all(|tree| tree.name != *name))
+        .unwrap_or_default();
+    let height = tree.params.clamped().height_m;
+    Ok(BiomeTree {
+        name,
+        params: tree.params,
+        lod: tree.lod,
+        share,
+        height_min_m: (height * 0.7).clamp(MIN_HEIGHT_M, MAX_HEIGHT_M),
+        height_max_m: (height * 1.3).clamp(MIN_HEIGHT_M, MAX_HEIGHT_M),
+    })
+}

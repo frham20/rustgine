@@ -1,7 +1,7 @@
 //! The state of the biome editor: the biome being edited, the library of saved
 //! biomes, and the test patch that the preview shows it on.
 
-use super::biome_library::BiomeLibrary;
+use super::asset_folder::AssetFolder;
 use crate::{
     biomes::{biome::Biome, preview},
     camera::{Camera, Lens},
@@ -14,14 +14,11 @@ pub struct BiomeEditor {
     pub edited: Biome,
     /// The tree of `edited` whose numbers the panel shows.
     pub selected: usize,
-    pub library: BiomeLibrary,
+    pub library: AssetFolder<Biome>,
     /// The camera of the preview, apart from the one that looks over the map.
     pub camera: Camera,
-    /// The patch that the renderer shows while the Biomes workspace is open.
+    /// The patch that the renderer shows while the library shows a biome.
     patch: Option<TerrainMap>,
-    /// Whether the workspace has been opened, which starts from the biome of
-    /// the map.
-    started: bool,
 }
 
 impl BiomeEditor {
@@ -29,10 +26,9 @@ impl BiomeEditor {
         Self {
             edited: Biome::default(),
             selected: 0,
-            library: BiomeLibrary::open(),
+            library: AssetFolder::new(),
             camera: Self::start_camera(),
             patch: None,
-            started: false,
         }
     }
 
@@ -55,12 +51,8 @@ impl BiomeEditor {
         self.camera = Self::start_camera();
     }
 
-    /// The patch to show the biome on, made when the workspace opens.
-    /// The first time, the biome being edited is the one of `map`.
-    pub fn enter(&mut self, map: &TerrainMap) -> &TerrainMap {
-        if !std::mem::replace(&mut self.started, true) {
-            self.edited = map.biome.clone();
-        }
+    /// The patch to show the biome on, made when the preview opens.
+    pub fn enter(&mut self) -> &TerrainMap {
         self.patch.insert(preview::patch(&self.edited))
     }
 

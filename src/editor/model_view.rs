@@ -1,4 +1,4 @@
-//! How the Models workspace looks at the chosen model. The renderer draws the preview
+//! How the Asset Library looks at the open model. The renderer draws the preview
 //! from this.
 
 use super::model_library::Facts;

@@ -119,6 +119,7 @@ const MAX_BLADES: u32 = 32;
 const VERTICES_PER_BLADE: u16 = 8;
 const INDICES_PER_BLADE: u32 = 18;
 
+#[derive(Clone)]
 pub enum GrassPipeline {
     Mesh(SurfacePipelines),
     Instanced(SurfacePipelines),
@@ -138,6 +139,7 @@ pub struct Grass {
     pub settings: GrassSettings,
 }
 
+#[derive(Clone, Copy)]
 pub struct GrassSettings {
     /// Off, no blade is generated or drawn.
     pub enabled: bool,
@@ -159,6 +161,11 @@ impl Default for GrassSettings {
 }
 
 impl GrassSettings {
+    /// These settings with another look: the look belongs to a biome, the rest to the user.
+    pub fn with_look(self, look: GrassLook) -> Self {
+        Self { look, ..self }
+    }
+
     pub fn lod_ends(&self) -> [f32; LOD_COUNT] {
         self.lod_ends
     }

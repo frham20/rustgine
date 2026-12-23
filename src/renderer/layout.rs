@@ -6,7 +6,7 @@ use crate::{biomes::biome::MAX_TREES, gpu::GBUFFER_FORMATS, scene::SHADOW_CASCAD
 use windows::Win32::Graphics::Direct3D12::*;
 
 pub(super) const BUFFER_COUNT: usize = 2;
-pub(super) const COLOR_RTV: usize = BUFFER_COUNT;
+pub(super) const COLOR_RTV: usize = 0;
 pub(super) const GBUFFER_RTV: usize = COLOR_RTV + 1;
 pub(super) const CLOUD_RTV: usize = GBUFFER_RTV + GBUFFER_FORMATS.len();
 pub(super) const CLOUD_SHADOW_RTV: usize = CLOUD_RTV + 1;

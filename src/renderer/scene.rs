@@ -89,15 +89,16 @@ impl RenderScene {
         options: SceneOptions,
         heap: &Descriptors,
         staging: &mut Vec<ID3D12Resource>,
+        map: &TerrainMap,
     ) -> Result<Self> {
-        let terrain = Terrain::new(device, list, staging)?;
+        let terrain = Terrain::new(device, list, staging, map)?;
         let around = Surroundings::new(terrain.map());
         let landform_srv = heap.cpu(LANDFORMS_SRV);
         let pictures: [PictureSlot; MAX_TREES] = std::array::from_fn(|tree| {
             let first = FOREST_PICTURES_SRV + 2 * tree;
             ([heap.cpu(first), heap.cpu(first + 1)], heap.gpu(first))
         });
-        // The map that the renderer starts with is dry.
+        // Its water, if it has any, comes once it has been worked out.
         let scenery = Landscape::new(
             device,
             list,

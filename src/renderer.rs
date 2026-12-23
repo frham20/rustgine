@@ -8,51 +8,43 @@ mod map_sync;
 mod models;
 mod overlay;
 mod passes;
+mod presenter;
 mod preview;
 mod sampled_texture;
 mod scene;
 mod scene_view;
 mod scenery;
+mod shared;
 mod targets;
 mod terrain_textures;
+mod world;
 
 pub use self::guides::{layout as guide_layout, Guide};
 pub use self::icon_atlas::{decode as icon_pixels, SIZE as ICON_ATLAS_SIZE};
 pub use self::models::Models;
 pub use self::preview::{ModelPreview, Preview, TreePreview};
-pub use self::scene_view::SceneView;
+pub use self::scene_view::{EditorFrame, SceneView};
+pub use self::world::Stage;
 use self::{
-    layer::Layer,
-    layout::{
-        BUFFER_COUNT, CLOUD_NOISE_SRV, CLOUD_SHADOW_RTV, CLOUD_SHADOW_SIZE, CLOUD_SHADOW_SRV,
-        DETAIL_SLOPES_SRV, OVERLAY_SRV, PREVIEW_DSV, PREVIEW_RTV, SAMPLE_STATE,
-        TERRAIN_TEXTURES_SRV, UNUSED_SRV,
-    },
-    map_sync::MapSync,
+    layout::{OVERLAY_SRV, SAMPLE_STATE},
     overlay::Overlay,
+    presenter::{Displays, Presenter},
     preview::Previewer,
-    scene::RenderScene,
-    scene_view::ViewTarget,
-    targets::{create_cloud_target, create_shadow, Targets},
+    shared::Shared,
+    world::World,
 };
 use crate::{
     atmosphere::Atmosphere,
     camera::Camera,
     capture::{Readback, SceneTimer},
-    clouds::{CloudSettings, Drift},
-    display::{
-        choose_device, supports_mesh_shaders, supports_tearing, windows_white_nits, HdrLevels,
-        HdrSettings, Output, DEFAULT_WHITE_NITS, FALLBACK_WHITE_NITS,
-    },
+    clouds::CloudSettings,
+    display::{choose_device, supports_mesh_shaders, HdrLevels, HdrSettings, Output},
     gpu::*,
     grass::{Grass, GrassSettings},
     interface::Texture,
     pipeline::Pipelines,
-    scene::{
-        Animation, CloudQuality, Effects, Frame, GodRaySettings, LookSettings, SceneOptions,
-        WaterSettings, SHADOW_CASCADES,
-    },
-    terrain::LodFeedback,
+    scene::{Animation, CloudQuality, Effects, LookSettings, SceneOptions, WaterSettings},
+    terrain::map::TerrainMap,
     AppResult,
 };
 use std::{mem::size_of, path::Path, slice};
@@ -60,10 +52,7 @@ use windows::{
     core::{Error, Interface, Result},
     Win32::{
         Foundation::{E_FAIL, HWND},
-        Graphics::{
-            Direct3D12::*,
-            Dxgi::{Common::*, *},
-        },
+        Graphics::{Direct3D12::*, Dxgi::*},
     },
 };
 
@@ -110,83 +99,40 @@ pub enum Surface {
     UnderInterface,
 }
 
-struct FrameSlot {
-    allocator: ID3D12CommandAllocator,
-    constants: ID3D12Resource,
-    lod_feedback: LodFeedback,
-    fence_value: u64,
-    overlay_mesh: Option<ID3D12Resource>,
-    overlay_staging: Vec<ID3D12Resource>,
-    /// The lines of the editor's guides, as the view draws them.
-    guides: ID3D12Resource,
-}
-
 pub struct Renderer {
-    factory: IDXGIFactory4,
-    device: ID3D12Device,
-    queue: ID3D12CommandQueue,
-    swap: IDXGISwapChain3,
-    swap_flags: DXGI_SWAP_CHAIN_FLAG,
-    /// Keeps the swap chain on screen for `Surface::UnderInterface`.
-    _layer: Option<Layer>,
-    list: ID3D12GraphicsCommandList,
-    timeline: Timeline,
-    slots: Vec<FrameSlot>,
-    rtv: Descriptors,
-    dsv: Descriptors,
-    srv: Descriptors,
-    targets: Option<Targets>,
-    shadow: ID3D12Resource,
-    cloud_shadow: ID3D12Resource,
-    cloud_quality: CloudQuality,
-    god_rays: GodRaySettings,
-    effects: Effects,
-    /// How many lights that mattered the last frame left out.
-    lights_skipped: usize,
-    clouds: CloudSettings,
-    cloud_drift: Drift,
-    water: WaterSettings,
-    look: LookSettings,
-    shadow_size: u32,
-    scenery_shadows_valid: bool,
-    far_shadows: far_shadows::FarShadows,
-    pub last_gpu_ms: [f64; 10],
-    pub last_record_ms: f64,
-    /// Whether `RG_MEASURE` is set: the frames are timed, and wait for the GPU.
-    measuring: bool,
-    map_sync: MapSync,
-    overlay: Overlay,
-    _terrain_textures: ID3D12Resource,
-    _detail_slopes: ID3D12Resource,
-    _cloud_noise: ID3D12Resource,
-    _icons: ID3D12Resource,
-    pipes: Pipelines,
-    scene: RenderScene,
-    /// The image of the scene that the editor shows in a panel.
-    view: Option<ViewTarget>,
-    /// What draws the previews of the Trees and Models workspaces.
-    preview: Previewer,
-    width: u32,
-    height: u32,
-    output: Output,
-    requested_output: Output,
-    force_sdr: bool,
+    displays: Displays,
+    gpu: Shared,
+    /// The frame slot of the next frame.
+    slot: usize,
+    /// The map of the scene, whose heaps also hold what the previews and the interface use.
+    map: World,
+    /// The test patch of the biome editor, while it is shown.
+    patch: Option<World>,
+    window: Presenter,
+    /// The window of the Asset Library, while it is open.
+    library: Option<Presenter>,
     /// What the user set in the HDR calibration.
     hdr: HdrSettings,
-    /// The white that the HDR output uses until the user sets another.
-    white_default: f32,
-    /// Whether that white is the one that Windows gives to SDR content.
-    follow_windows_white: bool,
     /// The patches of the calibration, drawn over the interface in nits, for
     /// the next frame only.
     calibration: Vec<CalibrationPatch>,
+    overlay: Overlay,
+    _icons: ID3D12Resource,
+    /// What draws the previews of the trees and of the models.
+    preview: Previewer,
+    pub last_gpu_ms: [f64; 10],
+    /// The whole of the test patch in the last frame, if it was drawn.
+    pub last_patch_ms: f64,
+    pub last_record_ms: f64,
+    /// Whether `RG_MEASURE` is set: the frames are timed, and wait for the GPU.
+    measuring: bool,
     debug_queue: Option<ID3D12InfoQueue>,
 }
 
 impl Renderer {
     pub unsafe fn new(
         hwnd: HWND,
-        [width, height]: [u32; 2],
+        size: [u32; 2],
         warp: bool,
         force_sdr: bool,
         options: SceneOptions,
@@ -203,376 +149,235 @@ impl Renderer {
         }
         let factory: IDXGIFactory4 = CreateDXGIFactory2(DXGI_CREATE_FACTORY_FLAGS(0))?;
         let device = choose_device(&factory, warp)?;
-        let map_sync = MapSync::new(&device)?;
         let grass_path = options.grass_path.resolve(supports_mesh_shaders(&device))?;
         let queue: ID3D12CommandQueue =
             device.CreateCommandQueue(&D3D12_COMMAND_QUEUE_DESC::default())?;
-        // A composed layer cannot tear.
-        let swap_flags = if surface == Surface::Window && supports_tearing(&factory) {
-            DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING
-        } else {
-            DXGI_SWAP_CHAIN_FLAG(0)
-        };
-        let desc = DXGI_SWAP_CHAIN_DESC1 {
-            Width: width,
-            Height: height,
-            Format: SDR_FORMAT,
-            SampleDesc: SAMPLE,
-            BufferUsage: DXGI_USAGE_RENDER_TARGET_OUTPUT,
-            BufferCount: BUFFER_COUNT as u32,
-            SwapEffect: DXGI_SWAP_EFFECT_FLIP_DISCARD,
-            Scaling: DXGI_SCALING_STRETCH,
-            AlphaMode: DXGI_ALPHA_MODE_IGNORE,
-            Flags: swap_flags.0 as u32,
-            ..Default::default()
-        };
-        let (swap, layer) = match surface {
-            Surface::Window => {
-                let swap = factory.CreateSwapChainForHwnd(&queue, hwnd, &desc, None, None)?;
-                factory.MakeWindowAssociation(hwnd, DXGI_MWA_NO_ALT_ENTER)?;
-                (swap, None)
-            }
-            Surface::UnderInterface => {
-                let swap = factory.CreateSwapChainForComposition(&queue, &desc, None)?;
-                let layer = Layer::new(hwnd, &swap)?;
-                (swap, Some(layer))
-            }
-        };
-        let swap = swap.cast()?;
-        let rtv = Descriptors::new(
-            &device,
-            D3D12_DESCRIPTOR_HEAP_TYPE_RTV,
-            PREVIEW_RTV as u32 + 1,
-        )?;
-        let dsv = Descriptors::new(
-            &device,
-            D3D12_DESCRIPTOR_HEAP_TYPE_DSV,
-            PREVIEW_DSV as u32 + 1,
-        )?;
-        let srv = Descriptors::new(
-            &device,
-            D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV,
-            (OVERLAY_SRV + overlay::TEXTURE_SLOTS) as u32,
-        )?;
-        let mut slots = Vec::new();
-        let bytes = size_of::<Frame>()
-            .next_multiple_of(D3D12_CONSTANT_BUFFER_DATA_PLACEMENT_ALIGNMENT as usize);
-        for _ in 0..BUFFER_COUNT {
-            slots.push(FrameSlot {
-                lod_feedback: LodFeedback::new(&device)?,
-                allocator: device.CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT)?,
-                constants: buffer(
-                    &device,
-                    bytes as u64,
-                    D3D12_HEAP_TYPE_UPLOAD,
-                    D3D12_RESOURCE_STATE_GENERIC_READ,
-                )?,
-                fence_value: 0,
-                overlay_mesh: None,
-                overlay_staging: Vec::new(),
-                guides: guides::vertex_buffer(&device)?,
-            });
-        }
-        let list: ID3D12GraphicsCommandList = device.CreateCommandList(
-            0,
-            D3D12_COMMAND_LIST_TYPE_DIRECT,
-            &slots[0].allocator,
-            None,
-        )?;
-        let (pipes, scene_pipelines) = Pipelines::new(&device, grass_path)?;
-        let mut staging = Vec::new();
-        let noise = cloud_noise::load(&device, &list, srv.cpu(CLOUD_NOISE_SRV), &mut staging)?;
-        let terrain_textures = terrain_textures::load(
-            &device,
-            &list,
-            srv.cpu(TERRAIN_TEXTURES_SRV),
-            &mut staging,
-            terrain_textures::ALBEDO,
-        )?;
-        let detail_slopes = terrain_textures::load(
-            &device,
-            &list,
-            srv.cpu(DETAIL_SLOPES_SRV),
-            &mut staging,
-            terrain_textures::DETAIL_SLOPES,
-        )?;
-        let scene = RenderScene::new(
-            &device,
-            &list,
-            &pipes.root,
-            scene_pipelines,
-            slots.len(),
-            options,
-            &srv,
-            &mut staging,
-        )?;
-        println!("Grass path: {grass_path}");
-        let shadow = create_shadow(&device, &dsv, &srv, DEFAULT_SHADOW_SIZE, SHADOW_CASCADES)?;
-        let cloud_shadow = resource(
-            &device,
-            D3D12_HEAP_TYPE_DEFAULT,
-            &texture(
-                CLOUD_SHADOW_SIZE,
-                CLOUD_SHADOW_SIZE,
-                DXGI_FORMAT_R8_UNORM,
-                D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET,
-            ),
-            SAMPLE_STATE,
-            None,
-        )?;
-        device.CreateRenderTargetView(&cloud_shadow, None, rtv.cpu(CLOUD_SHADOW_RTV));
-        device.CreateShaderResourceView(&cloud_shadow, None, srv.cpu(CLOUD_SHADOW_SRV));
-        device.CreateShaderResourceView(
-            None,
-            Some(&D3D12_SHADER_RESOURCE_VIEW_DESC {
-                Format: DXGI_FORMAT_R8G8B8A8_UNORM,
-                ViewDimension: D3D12_SRV_DIMENSION_TEXTURE2D,
-                Shader4ComponentMapping: D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING,
-                Anonymous: D3D12_SHADER_RESOURCE_VIEW_DESC_0 {
-                    Texture2D: D3D12_TEX2D_SRV {
-                        MipLevels: 1,
-                        ..Default::default()
-                    },
-                },
-            }),
-            srv.cpu(UNUSED_SRV),
-        );
-        let overlay = Overlay::new(&device, &srv, OVERLAY_SRV)?;
-        let icons = icon_atlas::load(
-            &device,
-            &list,
-            overlay.descriptor(&srv, Texture::Icons),
-            &mut staging,
-        )?;
-        let preview = Previewer::new(&device)?;
-        list.Close()?;
-        let mut timeline = Timeline::new(&device)?;
-        queue.ExecuteCommandLists(&[Some(list.cast()?)]);
-        let upload_done = timeline.signal(&queue)?;
-        timeline.wait(upload_done)?;
-        drop(staging);
+        let mut displays = Displays::new(factory, force_sdr);
+        let window = Presenter::new(&device, &queue, &mut displays, hwnd, size, surface)?;
         let debug_queue = if debug.is_some() {
             device.cast().ok()
         } else {
             None
         };
-        let mut renderer = Self {
-            device,
-            factory,
-            queue,
-            swap,
-            swap_flags,
-            _layer: layer,
-            list,
-            timeline,
-            slots,
-            rtv,
-            dsv,
-            srv,
-            targets: None,
-            shadow,
-            cloud_shadow,
-            cloud_quality: CloudQuality::default(),
-            god_rays: GodRaySettings::default(),
-            effects: Effects::default(),
-            lights_skipped: 0,
-            clouds: CloudSettings::default(),
-            cloud_drift: Drift::default(),
-            water: WaterSettings::default(),
-            look: LookSettings::default(),
-            shadow_size: DEFAULT_SHADOW_SIZE,
-            scenery_shadows_valid: false,
-            far_shadows: far_shadows::FarShadows::new(),
+        let srv = world::texture_heap(&device)?;
+        let pipes = Pipelines::new(&device, grass_path)?;
+        let mut gpu = Shared::new(device, queue, pipes, options, &srv)?;
+        let overlay = Overlay::new(&gpu.device, &srv, OVERLAY_SRV)?;
+        let icons = gpu.run_now(|gpu, staging| {
+            let view = overlay.descriptor(&srv, Texture::Icons);
+            icon_atlas::load(&gpu.device, &gpu.list, view, staging)
+        })?;
+        let preview = Previewer::new(&gpu.device)?;
+        let map = World::new(&mut gpu, srv, &TerrainMap::default())?;
+        println!("Grass path: {grass_path}");
+        Ok(Self {
+            displays,
+            gpu,
+            slot: 0,
+            map,
+            patch: None,
+            window,
+            library: None,
+            hdr: HdrSettings::default(),
+            calibration: Vec::new(),
+            overlay,
+            _icons: icons,
+            preview,
             last_gpu_ms: [0.0; 10],
+            last_patch_ms: 0.0,
             last_record_ms: 0.0,
             measuring: std::env::var_os("RG_MEASURE").is_some(),
-            map_sync,
-            overlay,
-            _terrain_textures: terrain_textures,
-            _detail_slopes: detail_slopes,
-            _cloud_noise: noise,
-            _icons: icons,
-            pipes,
-            scene,
-            view: None,
-            preview,
-            width: 0,
-            height: 0,
-            force_sdr,
-            requested_output: Output::SDR,
-            output: Output::SDR,
-            hdr: HdrSettings::default(),
-            white_default: DEFAULT_WHITE_NITS,
-            follow_windows_white: false,
-            calibration: Vec::new(),
             debug_queue,
+        })
+    }
+
+    /// Makes the frames of the main window match its size, and its display if
+    /// `check_display` is set.
+    pub unsafe fn refresh(&mut self, size: [u32; 2], check_display: bool) -> Result<()> {
+        Self::follow(
+            &mut self.displays,
+            &mut self.gpu,
+            &mut self.window,
+            size,
+            check_display,
+        )
+    }
+
+    /// The same for the window of the Asset Library, if it is open.
+    pub unsafe fn refresh_library(&mut self, size: [u32; 2], check_display: bool) -> Result<()> {
+        let Some(library) = &mut self.library else {
+            return Ok(());
         };
-        let requested = renderer.display_for(hwnd)?;
-        renderer.configure(width, height, requested)?;
-        Ok(renderer)
+        Self::follow(
+            &mut self.displays,
+            &mut self.gpu,
+            library,
+            size,
+            check_display,
+        )
     }
 
-    unsafe fn display_for(&mut self, hwnd: HWND) -> Result<Output> {
-        if self.force_sdr {
-            return Ok(Output::SDR);
-        }
-        if !self.factory.IsCurrent().as_bool() {
-            self.factory = CreateDXGIFactory2(DXGI_CREATE_FACTORY_FLAGS(0))?;
-        }
-        Ok(Output::detect(&self.factory, hwnd))
-    }
-
-    pub unsafe fn refresh(
-        &mut self,
-        hwnd: HWND,
-        width: u32,
-        height: u32,
+    unsafe fn follow(
+        displays: &mut Displays,
+        gpu: &mut Shared,
+        window: &mut Presenter,
+        size: [u32; 2],
         check_display: bool,
     ) -> Result<()> {
         let requested = if check_display {
-            if self.follow_windows_white {
-                self.white_default = windows_white_nits(hwnd).unwrap_or(FALLBACK_WHITE_NITS);
-            }
-            self.display_for(hwnd)?
+            window.look(displays)?
         } else {
-            self.requested_output
+            window.requested()
         };
-        if (width, height, requested) != (self.width, self.height, self.requested_output) {
-            self.configure(width, height, requested)?;
+        if (size, requested) != (window.size, window.requested()) {
+            gpu.idle()?;
+            window.configure(&gpu.device, size, requested)?;
         }
         Ok(())
     }
 
-    unsafe fn configure(&mut self, width: u32, height: u32, requested: Output) -> Result<()> {
-        self.idle()?;
-        self.targets.take(); // Release every GetBuffer reference before ResizeBuffers.
-        let configure_swap = |mode: Output| -> Result<()> {
-            self.swap.ResizeBuffers(
-                BUFFER_COUNT as u32,
-                width,
-                height,
-                mode.format(),
-                self.swap_flags,
-            )?;
-            mode.apply(&self.swap)
-        };
-        let mut output = requested;
-        if let Err(e) = configure_swap(requested) {
-            if !requested.hdr {
-                return Err(e);
-            }
-            eprintln!("scRGB presentation unavailable ({e}). Selecting SDR.");
-            output = Output::SDR;
-            configure_swap(output)?;
-        }
-        self.create_targets([width, height])?;
-        if self.width == 0 || self.output != output {
-            println!(
-                "Presentation: {} ({} nits)",
-                if output.hdr { "HDR scRGB" } else { "SDR sRGB" },
-                output.peak_nits
-            );
-        }
-        (self.width, self.height, self.output, self.requested_output) =
-            (width, height, output, requested);
-        Ok(())
-    }
-
-    /// Creates the targets for a swap chain of the `window` size. The GPU must
-    /// be idle.
-    unsafe fn create_targets(&mut self, window: [u32; 2]) -> Result<()> {
-        self.targets.take();
-        self.targets = Some(Targets::new(
-            &self.device,
-            &self.swap,
-            &self.rtv,
-            &self.dsv,
-            &self.srv,
-            self.view.as_ref().map_or(window, |view| view.size),
-            self.cloud_quality.resolution_divisor,
+    /// Starts to draw in the window of the Asset Library, under its interface.
+    pub unsafe fn open_library(&mut self, hwnd: HWND, size: [u32; 2]) -> Result<()> {
+        self.close_library()?;
+        self.library = Some(Presenter::new(
+            &self.gpu.device,
+            &self.gpu.queue,
+            &mut self.displays,
+            hwnd,
+            size,
+            Surface::UnderInterface,
         )?);
         Ok(())
     }
 
+    /// Lets go of that window.
+    pub unsafe fn close_library(&mut self) -> Result<()> {
+        if self.library.is_some() {
+            self.gpu.idle()?;
+            self.library = None;
+        }
+        Ok(())
+    }
+
+    /// The map of the scene, to change it.
+    pub fn map(&mut self) -> Stage<'_> {
+        Stage {
+            gpu: &mut self.gpu,
+            world: &mut self.map,
+        }
+    }
+
+    /// The test patch of the biome editor, to change it, while there is one.
+    pub fn patch(&mut self) -> Option<Stage<'_>> {
+        let world = self.patch.as_mut()?;
+        Some(Stage {
+            gpu: &mut self.gpu,
+            world,
+        })
+    }
+
+    /// Makes the world of the test patch. Its trees come with the first `update_biome`.
+    pub unsafe fn open_patch(&mut self, map: &TerrainMap) -> Result<()> {
+        let mut bare = map.clone();
+        bare.biome.trees.clear();
+        let heap = world::texture_heap(&self.gpu.device)?;
+        self.patch = Some(World::new(&mut self.gpu, heap, &bare)?);
+        Ok(())
+    }
+
+    /// Frees that world.
+    pub unsafe fn close_patch(&mut self) -> Result<()> {
+        if self.patch.is_some() {
+            self.gpu.idle()?;
+            self.patch = None;
+        }
+        Ok(())
+    }
+
     pub fn adjust_grass_distance(&mut self, increase: bool) {
-        if let Some(grass) = &mut self.scene.grass {
+        if let Some(grass) = &mut self.map.scene.grass {
             grass.adjust_distance(increase);
         }
     }
 
     pub fn grass_settings(&mut self) -> Option<&mut GrassSettings> {
-        self.scene.grass.as_mut().map(|grass| &mut grass.settings)
+        self.map
+            .scene
+            .grass
+            .as_mut()
+            .map(|grass| &mut grass.settings)
     }
 
     /// The models of the entities: which are loaded, and what was drawn of them.
     pub fn models(&mut self) -> &mut Models {
-        &mut self.scene.models
+        &mut self.map.scene.models
     }
 
     pub fn lights_skipped(&self) -> usize {
-        self.lights_skipped
+        self.map.lights_skipped
     }
 
     pub fn effects(&mut self) -> &mut Effects {
-        &mut self.effects
+        &mut self.gpu.effects
     }
 
     pub fn clouds(&mut self) -> &mut CloudSettings {
-        &mut self.clouds
+        &mut self.gpu.clouds
     }
 
     pub fn water(&mut self) -> &mut WaterSettings {
-        &mut self.water
+        &mut self.gpu.water
     }
 
     pub fn look(&mut self) -> &mut LookSettings {
-        &mut self.look
+        &mut self.gpu.look
     }
 
     /// Takes the sky of a scene: the place of the Sun, its look, clouds and
     /// god rays.
     pub fn set_atmosphere(&mut self, atmosphere: &Atmosphere) {
-        self.look = atmosphere.look;
-        self.clouds = atmosphere.clouds;
-        self.god_rays = atmosphere.god_rays;
-        self.effects.clouds = atmosphere.clouds_enabled;
-        self.effects.god_rays = atmosphere.god_rays_enabled;
+        self.gpu.look = atmosphere.look;
+        self.gpu.clouds = atmosphere.clouds;
+        self.gpu.god_rays = atmosphere.god_rays;
+        self.gpu.effects.clouds = atmosphere.clouds_enabled;
+        self.gpu.effects.god_rays = atmosphere.god_rays_enabled;
     }
 
     pub fn cloud_quality(&self) -> CloudQuality {
-        self.cloud_quality
+        self.gpu.cloud_quality
     }
 
     pub unsafe fn set_cloud_quality(&mut self, quality: CloudQuality) -> Result<()> {
-        if quality.resolution_divisor != self.cloud_quality.resolution_divisor {
+        let divisor = quality.resolution_divisor;
+        if divisor != self.gpu.cloud_quality.resolution_divisor {
             // The descriptors and old target may still be in use by the GPU.
-            self.idle()?;
-            let targets = self.targets.as_mut().unwrap();
-            targets.clouds = create_cloud_target(
-                &self.device,
-                &self.rtv,
-                &self.srv,
-                targets.size,
-                quality.resolution_divisor,
-            )?;
+            self.gpu.idle()?;
+            for world in [Some(&mut self.map), self.patch.as_mut()]
+                .into_iter()
+                .flatten()
+            {
+                world.resize_clouds(&self.gpu, divisor)?;
+            }
         }
-        self.cloud_quality = quality;
+        self.gpu.cloud_quality = quality;
         Ok(())
     }
 
     pub fn shadow_size(&self) -> u32 {
-        self.shadow_size
+        self.gpu.shadow_size
     }
 
     pub unsafe fn set_shadow_size(&mut self, size: u32) -> Result<()> {
-        if size != self.shadow_size {
+        if size != self.gpu.shadow_size {
             // Both descriptors may be referenced by submitted command lists.
-            self.idle()?;
-            let layers = SHADOW_CASCADES;
-            self.shadow = create_shadow(&self.device, &self.dsv, &self.srv, size, layers)?;
-            self.shadow_size = size;
-            self.scenery_shadows_valid = false;
-            self.far_shadows.redraw();
+            self.gpu.idle()?;
+            for world in [Some(&mut self.map), self.patch.as_mut()]
+                .into_iter()
+                .flatten()
+            {
+                world.resize_shadow(&self.gpu, size)?;
+            }
+            self.gpu.shadow_size = size;
             println!("Shadow map: {size} x {size}.");
         }
         Ok(())
@@ -580,14 +385,14 @@ impl Renderer {
 
     /// The editor uses the white that Windows gives to SDR content, as the
     /// desktop does, instead of the fixed one of the runtime.
-    pub unsafe fn follow_windows_white(&mut self, hwnd: HWND) {
-        self.follow_windows_white = true;
-        self.white_default = windows_white_nits(hwnd).unwrap_or(FALLBACK_WHITE_NITS);
+    pub unsafe fn follow_windows_white(&mut self) -> Result<()> {
+        self.displays.follow_white = true;
+        self.window.look(&mut self.displays).map(drop)
     }
 
-    /// How the window is presented now.
+    /// How the main window is presented now.
     pub fn output(&self) -> Output {
-        self.output
+        self.window.output
     }
 
     /// What the user set in the HDR calibration.
@@ -595,12 +400,11 @@ impl Renderer {
         &mut self.hdr
     }
 
-    /// The levels in use, and the ones of the display, in that order.
+    /// The levels in use in the main window, and the ones of its display, in that order.
     pub fn hdr_levels(&self) -> (HdrLevels, HdrLevels) {
-        let display = HdrSettings::default();
         (
-            self.hdr.levels(self.white_default, self.output.peak_nits),
-            display.levels(self.white_default, self.output.peak_nits),
+            self.window.levels(self.hdr),
+            self.window.levels(HdrSettings::default()),
         )
     }
 
@@ -620,15 +424,16 @@ impl Renderer {
         capture: Option<&Path>,
         fps_hud: [u32; 4],
     ) -> AppResult<()> {
-        let i = self.swap.GetCurrentBackBufferIndex() as usize;
-        let slot = &mut self.slots[i];
-        self.timeline.wait(slot.fence_value)?;
-        slot.overlay_staging.clear();
-        let timer = capture.map(|_| SceneTimer::new(&self.device)).transpose()?;
-        slot.allocator.Reset()?;
-        self.list.Reset(&slot.allocator, None)?;
-        self.record_scene(
+        self.map.fit_targets(&mut self.gpu, self.window.size)?;
+        let i = self.begin_frame()?;
+        let display = self.window.display(self.hdr);
+        let timer = capture
+            .map(|_| SceneTimer::new(&self.gpu.device))
+            .transpose()?;
+        self.map.record_scene(
+            &self.gpu,
             i,
+            display,
             camera,
             animation,
             exposure,
@@ -638,16 +443,16 @@ impl Renderer {
             &[],
             timer.as_ref(),
         )?;
-        let list = &self.list;
-        let targets = self.targets.as_ref().unwrap();
-        let back = &targets.back[i];
+        let (device, list) = (&self.gpu.device, &self.gpu.list);
+        let targets = self.map.targets.as_ref().unwrap();
+        let (back, target) = self.window.back();
         transition(
             list,
             back,
             D3D12_RESOURCE_STATE_PRESENT,
             D3D12_RESOURCE_STATE_RENDER_TARGET,
         );
-        self.record_output(self.rtv.cpu(i));
+        self.map.record_output(&self.gpu, display.hdr, target);
         if let Some(timer) = &timer {
             timer.finish(list);
         }
@@ -664,14 +469,15 @@ impl Renderer {
                 SAMPLE_STATE,
                 D3D12_RESOURCE_STATE_COPY_SOURCE,
             );
-            let scene = Readback::record(&self.device, list, &targets.color)?;
-            let display = Readback::record(&self.device, list, back)?;
-            let terrain_count = self.scene.terrain.capture_count(&self.device, list)?;
+            let scene = Readback::record(device, list, &targets.color)?;
+            let display = Readback::record(device, list, back)?;
+            let terrain_count = self.map.scene.terrain.capture_count(device, list)?;
             let grass_counts = self
+                .map
                 .scene
                 .grass
                 .as_ref()
-                .map(|grass| grass.capture_counts(&self.device, list, i))
+                .map(|grass| grass.capture_counts(device, list, i))
                 .transpose()?
                 .flatten();
             transition(
@@ -684,18 +490,19 @@ impl Renderer {
         } else {
             None
         };
-        self.present_frame(
-            i,
-            if capture.is_some() {
-                D3D12_RESOURCE_STATE_COPY_SOURCE
-            } else {
-                D3D12_RESOURCE_STATE_RENDER_TARGET
-            },
-        )?;
+        let state = if capture.is_some() {
+            D3D12_RESOURCE_STATE_COPY_SOURCE
+        } else {
+            D3D12_RESOURCE_STATE_RENDER_TARGET
+        };
+        transition(list, back, state, D3D12_RESOURCE_STATE_PRESENT);
+        self.submit_frame()?;
+        self.window.present()?;
+        self.end_frame(i)?;
         if let (Some(path), Some((scene, display, terrain_count, grass_counts))) =
             (capture, readbacks)
         {
-            self.timeline.wait(self.slots[i].fence_value)?;
+            self.gpu.timeline.wait(self.gpu.slots[i].fence_value)?;
             let (peak, count) = scene.scene_peak()?;
             display.write_ppm(path)?;
             println!(
@@ -704,7 +511,7 @@ impl Renderer {
             );
             if let Some(timer) = timer {
                 let [lod, forest, anchor, grass_generate, shadows, surfaces, grass_ms, clouds, resolve, output] =
-                    timer.detail_milliseconds(self.queue.GetTimestampFrequency()?)?;
+                    timer.detail_milliseconds(self.gpu.queue.GetTimestampFrequency()?)?;
                 let prepare = lod + forest + anchor;
                 let scene_ms =
                     prepare + grass_generate + shadows + surfaces + grass_ms + clouds + resolve;
@@ -715,7 +522,7 @@ impl Renderer {
                     .map(|readback| Grass::read_counts(readback))
                     .transpose()?
                     .unwrap_or_default();
-                if let Some(grass) = &self.scene.grass {
+                if let Some(grass) = &self.map.scene.grass {
                     println!("Grass distance: {} m.", grass.draw_distance());
                 }
                 print!("Grass: {patches} visible patches, {blades_triangles} candidate triangles. GPU: {scene_ms:.3} ms scene");
@@ -732,21 +539,33 @@ impl Renderer {
         Ok(())
     }
 
-    /// Ends a frame: hands back buffer `i`, left in `state`, to the swap chain,
-    /// submits the command list, presents, and records the fence value that the
-    /// slot waits for before it is reused.
-    unsafe fn present_frame(&mut self, i: usize, state: D3D12_RESOURCE_STATES) -> Result<()> {
-        let back = &self.targets.as_ref().unwrap().back[i];
-        transition(&self.list, back, state, D3D12_RESOURCE_STATE_PRESENT);
-        self.list.Close()?;
-        self.queue.ExecuteCommandLists(&[Some(self.list.cast()?)]);
-        let present_flags = if self.swap_flags.contains(DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING) {
-            DXGI_PRESENT_ALLOW_TEARING
-        } else {
-            DXGI_PRESENT(0)
-        };
-        self.swap.Present(0, present_flags).ok()?;
-        self.slots[i].fence_value = self.timeline.signal(&self.queue)?;
+    /// Opens the command list of the next frame slot, once the GPU has done with the frame
+    /// that used it last. Returns the slot.
+    unsafe fn begin_frame(&mut self) -> Result<usize> {
+        let i = self.slot;
+        let slot = &mut self.gpu.slots[i];
+        self.gpu.timeline.wait(slot.fence_value)?;
+        slot.staging.clear();
+        slot.allocator.Reset()?;
+        self.gpu.list.Reset(&slot.allocator, None)?;
+        Ok(i)
+    }
+
+    /// Submits the command list of the frame, whose back buffers are ready to be
+    /// presented.
+    unsafe fn submit_frame(&mut self) -> Result<()> {
+        self.gpu.list.Close()?;
+        self.gpu
+            .queue
+            .ExecuteCommandLists(&[Some(self.gpu.list.cast()?)]);
+        Ok(())
+    }
+
+    /// Ends a frame that was presented: records the fence value that its slot waits for
+    /// before it is used again.
+    unsafe fn end_frame(&mut self, i: usize) -> Result<()> {
+        self.gpu.slots[i].fence_value = self.gpu.timeline.signal(&self.gpu.queue)?;
+        self.slot = (i + 1) % self.gpu.slots.len();
         Ok(())
     }
 
@@ -783,32 +602,27 @@ impl Renderer {
     }
 
     /// The map on screen.
-    pub fn terrain_map(&self) -> &crate::terrain::map::TerrainMap {
-        self.scene.terrain.map()
+    pub fn terrain_map(&self) -> &TerrainMap {
+        self.map.scene.terrain.map()
     }
 
     pub fn forest_size(&self) -> (u32, u32) {
-        self.scene.scenery.forest_size()
+        self.map.scene.scenery.forest_size()
     }
 
     pub unsafe fn video_memory(&self) -> Result<(u64, u64)> {
-        let luid = self.device.GetAdapterLuid();
-        let adapter: IDXGIAdapter3 = self.factory.EnumAdapterByLuid(luid)?;
+        let luid = self.gpu.device.GetAdapterLuid();
+        let adapter: IDXGIAdapter3 = self.displays.factory().EnumAdapterByLuid(luid)?;
         let mut info = DXGI_QUERY_VIDEO_MEMORY_INFO::default();
         adapter.QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &mut info)?;
         Ok((info.CurrentUsage, info.Budget))
-    }
-
-    unsafe fn idle(&mut self) -> Result<()> {
-        let value = self.timeline.signal(&self.queue)?;
-        self.timeline.wait(value)
     }
 }
 
 impl Drop for Renderer {
     fn drop(&mut self) {
         unsafe {
-            let _ = self.idle();
+            let _ = self.gpu.idle();
         }
     }
 }

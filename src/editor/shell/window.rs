@@ -2,7 +2,7 @@
 //! the mouse look.
 
 use super::link::Link;
-use glam::IVec2;
+use glam::{IVec2, Vec2};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use std::{
     cell::Cell,
@@ -13,11 +13,13 @@ use windows::{
     core::{Error, Result},
     Win32::{
         Foundation::{E_FAIL, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
+        Graphics::Gdi::ScreenToClient,
         UI::{
             Input::{
-                GetRawInputData, RegisterRawInputDevices, HRAWINPUT, MOUSE_MOVE_ABSOLUTE,
-                MOUSE_VIRTUAL_DESKTOP, RAWINPUT, RAWINPUTDEVICE, RAWINPUTHEADER, RAWMOUSE,
-                RID_INPUT, RIM_TYPEMOUSE,
+                GetRawInputData,
+                KeyboardAndMouse::{GetAsyncKeyState, VK_ESCAPE},
+                RegisterRawInputDevices, HRAWINPUT, MOUSE_MOVE_ABSOLUTE, MOUSE_VIRTUAL_DESKTOP,
+                RAWINPUT, RAWINPUTDEVICE, RAWINPUTHEADER, RAWMOUSE, RID_INPUT, RIM_TYPEMOUSE,
             },
             Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
             WindowsAndMessaging::*,
@@ -48,6 +50,12 @@ pub unsafe fn hook(hwnd: HWND, link: Arc<Link>) -> Result<()> {
         drop(Arc::from_raw(data));
         return Err(Error::new(E_FAIL, "The window refused the input hook"));
     }
+    take_raw_mouse(hwnd)
+}
+
+/// Has Windows send the movements of the mouse to this window: a process has only one that
+/// gets them.
+unsafe fn take_raw_mouse(hwnd: HWND) -> Result<()> {
     RegisterRawInputDevices(
         &[RAWINPUTDEVICE {
             usUsagePage: 1,
@@ -84,7 +92,10 @@ unsafe extern "system" fn hooked(
             }
             link.input(WM_KILLFOCUS, 0, 0);
         }
-        WM_SETFOCUS => link.input(message, 0, 0),
+        WM_SETFOCUS => {
+            let _ = take_raw_mouse(hwnd);
+            link.input(message, 0, 0);
+        }
         WM_KEYDOWN | WM_SYSKEYDOWN if !link.typing.load(Relaxed) => {
             link.input(message, w.0, l.0);
         }
@@ -135,6 +146,49 @@ pub fn end_look(link: &Link) {
     }
 }
 
+/// Where the mouse is in the client area of `hwnd`, in pixels, if no other window is over it
+/// there.
+pub fn mouse_in(hwnd: HWND) -> Option<Vec2> {
+    let mut point = POINT::default();
+    unsafe {
+        GetCursorPos(&mut point).ok()?;
+        let under = GetAncestor(WindowFromPoint(point), GA_ROOT);
+        if under != hwnd || !ScreenToClient(hwnd, &mut point).as_bool() {
+            return None;
+        }
+    }
+    Some(IVec2::new(point.x, point.y).as_vec2())
+}
+
+pub fn is_escape_down() -> bool {
+    // The top bit says that the key is down.
+    unsafe { GetAsyncKeyState(i32::from(VK_ESCAPE.0)) < 0 }
+}
+
+/// Brings a window to the front, with the keys.
+pub fn raise(hwnd: HWND) {
+    unsafe {
+        if IsIconic(hwnd).as_bool() {
+            let _ = ShowWindow(hwnd, SW_RESTORE);
+        }
+        let _ = SetForegroundWindow(hwnd);
+    }
+}
+
+/// Whether two windows are over each other.
+pub fn overlap(a: HWND, b: HWND) -> bool {
+    let place = |hwnd| {
+        let mut rect = RECT::default();
+        unsafe { GetWindowRect(hwnd, &mut rect) }
+            .ok()
+            .map(|()| rect)
+    };
+    let (Some(a), Some(b)) = (place(a), place(b)) else {
+        return false;
+    };
+    a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom
+}
+
 /// The lines that one notch of the wheel scrolls, which GPUI multiplies its
 /// movement by.
 pub fn lines_per_notch() -> f32 {
@@ -180,7 +234,7 @@ fn movement(mouse: &RAWMOUSE) -> IVec2 {
         [SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN]
     };
     let [width, height] = screen.map(|metric| unsafe { GetSystemMetrics(metric) } as f32);
-    let pixels = (at.as_vec2() * glam::Vec2::new(width, height) / ABSOLUTE_RANGE).as_ivec2();
+    let pixels = (at.as_vec2() * Vec2::new(width, height) / ABSOLUTE_RANGE).as_ivec2();
     ABSOLUTE
         .replace(Some(pixels))
         .map_or(IVec2::ZERO, |last| pixels - last)

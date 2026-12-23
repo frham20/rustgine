@@ -1,8 +1,10 @@
-//! What the thread of the interface and the thread of the engine tell each other.
+//! What the thread of the interface and the thread of the engine tell each other about a
+//! window. The editor has one link for each of its windows.
 
 use crate::editor::ui::{
+    drop_asset::HeldAsset,
     form::{Event, Forms, Id},
-    HeldModel, Workspace, WORKSPACES,
+    Workspace, WORKSPACES,
 };
 use glam::{IVec2, Vec2};
 use std::{
@@ -16,9 +18,27 @@ use std::{
         Arc, Mutex, MutexGuard, PoisonError,
     },
 };
+use windows::Win32::Foundation::HWND;
 
-/// The layout of the panels of each workspace, as the interface writes it.
-pub type Layouts = [Option<String>; WORKSPACES.len()];
+/// Where the panels are, as the interface has them.
+#[derive(Clone, Default, PartialEq)]
+pub struct Layouts {
+    /// Of each workspace, as the interface writes it.
+    pub panels: [Option<String>; WORKSPACES.len()],
+    /// The width of the tree of the assets, in interface units.
+    pub assets_width: Option<f32>,
+}
+
+/// A window that the interface opened for the Asset Library, for the engine to draw in.
+pub struct OpenedLibrary {
+    pub hwnd: HWND,
+    pub link: Arc<Link>,
+    pub commands: Receiver<Command>,
+}
+
+// A window handle is only a number, and Windows lets every thread of the process draw in
+// the window.
+unsafe impl Send for OpenedLibrary {}
 
 /// What the interface asks of the engine, in order.
 pub enum Command {
@@ -28,8 +48,10 @@ pub enum Command {
     Event(Event),
     /// The control that is being dragged or typed in, if there is one.
     Hold(Option<Id>),
-    /// The model that is dragged over the view, if there is one.
-    HoldModel(Option<HeldModel>),
+    /// The asset that is dragged from the library over this window, if there is one.
+    HoldAsset(Option<HeldAsset>),
+    /// The Asset Library has a window.
+    OpenLibrary(OpenedLibrary),
     /// The panels were moved.
     Layouts(Layouts),
     /// The user wants to leave.
@@ -46,6 +68,8 @@ pub struct Published {
     pub seen: u64,
     /// How many times the layout of the panels was reset.
     pub layout_resets: u32,
+    /// How many times the window of the Asset Library was asked for, in the main window.
+    pub library_requests: u32,
 }
 
 /// Places in the window, in physical pixels: left, top, right, bottom.

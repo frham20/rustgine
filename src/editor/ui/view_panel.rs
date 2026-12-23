@@ -3,6 +3,7 @@
 //! the tools.
 
 use super::{
+    drop_asset,
     form::{Panel, Ui},
     icons::Icon,
     panels::{self, button_grid, ToolButton},
@@ -48,20 +49,49 @@ pub struct Area {
     pub size: Vec2,
 }
 
-impl Area {
-    /// The place that the interface left for the view of the workspace, if it shows one.
-    /// It goes a little under the panels around it, rather than leave a gap.
-    pub fn of(shell: &Shell) -> Option<Self> {
-        let [left, top, right, bottom] = shell.view_rect?;
+/// The view of a window: where the interface left room for it, and what the user does in
+/// it.
+pub struct Pane {
+    /// Physical pixels per interface unit.
+    pub scale: f32,
+    /// The place in the window, in physical pixels: left, top, right, bottom. `None` while
+    /// the interface shows no view.
+    pub rect: Option<[f32; 4]>,
+    /// Mouse movement in pixels while the cursor is held for mouse look.
+    pub look: Option<Vec2>,
+    pub input: ViewInput,
+    /// The size in pixels of the scene that this frame shows, if it shows one.
+    pub size: Option<[u32; 2]>,
+}
+
+impl Default for Pane {
+    fn default() -> Self {
+        Self {
+            scale: 1.0,
+            rect: None,
+            look: None,
+            input: ViewInput::default(),
+            size: None,
+        }
+    }
+}
+
+impl Pane {
+    /// The place of the view, if there is one. It goes a little under the panels around it,
+    /// rather than leave a gap.
+    pub fn area(&self) -> Option<Area> {
+        let [left, top, right, bottom] = self.rect?;
         let min = Vec2::new(left, top).floor();
         let size = Vec2::new(right, bottom).ceil() - min;
-        (size.min_element() >= 1.0).then(|| Self {
+        (size.min_element() >= 1.0).then(|| Area {
             pixels: [size.x as u32, size.y as u32],
-            min: min / shell.scale,
-            size: size / shell.scale,
+            min: min / self.scale,
+            size: size / self.scale,
         })
     }
+}
 
+impl Area {
     pub fn max(&self) -> Vec2 {
         self.min + self.size
     }
@@ -102,14 +132,14 @@ const TOOLBAR_HEIGHT: f32 = 32.0;
 
 /// A row of buttons above the image that sets the rendering mode. F1 cycles
 /// the same modes, so both stay in step.
-pub(super) fn toolbar(ui: &Ui, shell: &mut Shell) {
-    ui.panel(Panel::ViewBar, || mode_buttons(ui, shell));
+pub(super) fn toolbar(ui: &Ui, mode: &mut RenderMode) {
+    ui.panel(Panel::ViewBar, || mode_buttons(ui, mode));
 }
 
 /// The same row over the scene, with the button that frames the selected entity.
 pub(super) fn scene_toolbar(ui: &Ui, state: &EditorState, shell: &mut Shell, models: &Models) {
     ui.panel(Panel::ViewBar, || {
-        mode_buttons(ui, shell);
+        mode_buttons(ui, &mut shell.render_mode);
         ui.same_line();
         ui.space();
         ui.same_line();
@@ -129,15 +159,15 @@ pub(super) fn scene_toolbar(ui: &Ui, state: &EditorState, shell: &mut Shell, mod
     });
 }
 
-fn mode_buttons(ui: &Ui, shell: &mut Shell) {
+fn mode_buttons(ui: &Ui, current: &mut RenderMode) {
     let buttons = MODES.map(|(mode, icon, name, help)| ToolButton {
         name,
         help,
-        active: shell.render_mode == mode,
+        active: *current == mode,
         icon: Some(icon),
     });
     if let Some(picked) = button_grid(ui, "##mode", buttons, TOOLBAR_HEIGHT) {
-        shell.render_mode = MODES[picked].0;
+        *current = MODES[picked].0;
     }
 }
 
@@ -145,7 +175,7 @@ fn mode_buttons(ui: &Ui, shell: &mut Shell) {
 /// field or a handle is held.
 pub(super) fn frame_key(sketch: &Sketch, state: &EditorState, shell: &mut Shell, models: &Models) {
     let input = sketch.input;
-    if shell.view_input.flying || sketch.busy || input.ctrl() || input.alt() {
+    if shell.pane.input.flying || sketch.busy || input.ctrl() || input.alt() {
         return;
     }
     if sketch.is_key_pressed(VK_X) {
@@ -166,7 +196,7 @@ fn frame_entity(state: &EditorState, shell: &mut Shell, models: &Models, id: Ent
         return;
     }
     let radius = (0.5 * min.distance(max)).max(MIN_RADIUS_M);
-    let [width, height] = shell.scene_size.unwrap_or([1, 1]);
+    let [width, height] = shell.pane.size.unwrap_or([1, 1]);
     // The editor's camera moves, so the view comes back to it.
     shell.through = None;
     shell.camera.frame_sphere(
@@ -206,38 +236,38 @@ fn extend_box(world: &World, models: &Models, id: EntityId, min: &mut Vec3, max:
 }
 
 /// The key that goes with the toolbar.
-pub(super) fn cycle_mode(sketch: &Sketch, shell: &mut Shell) {
+pub(super) fn cycle_mode(sketch: &Sketch, mode: &mut RenderMode) {
     if sketch.is_key_pressed(VK_F1) {
-        shell.render_mode = shell.render_mode.next();
+        *mode = mode.next();
     }
 }
 
 /// The image of the scene, with the camera controls.
 pub fn draw(sketch: &Sketch, state: &mut EditorState, shell: &mut Shell, curve: f32) {
-    cycle_mode(sketch, shell);
-    let Some(area) = Area::of(shell) else {
+    cycle_mode(sketch, &mut shell.render_mode);
+    let Some(area) = shell.pane.area() else {
         return;
     };
     let scene_size = area.pixels;
-    shell.scene_size = Some(scene_size);
+    shell.pane.size = Some(scene_size);
     area.show(sketch, Texture::View);
     let mut mouse = sketch.mouse();
-    let held = shell.held_model;
+    let held = shell.held.clone();
     if let Some(held) = &held {
         // The interface keeps the mouse for itself during the drag.
-        mouse = held.at / shell.scale;
+        mouse = held.at / shell.pane.scale;
     }
     let hovered = area.contains(mouse);
 
     // Only once the button is down: the click frame still holds the mouse
     // movement that led to it.
-    if shell.view_input.flying {
-        fly(sketch, shell.look, &mut shell.camera);
+    if shell.pane.input.flying {
+        fly(sketch, shell.pane.look, &mut shell.camera);
     }
-    if hovered && !shell.view_input.flying && state.tool_active() {
+    if hovered && !shell.pane.input.flying && state.tool_active() {
         resize_brush(sketch, state);
     }
-    let input = &mut shell.view_input;
+    let input = &mut shell.pane.input;
     input.flying &= sketch.is_mouse_down(MouseButton::Right);
     input.stroke &= sketch.is_mouse_down(MouseButton::Left);
     if !input.flying && !input.stroke && hovered {
@@ -270,19 +300,7 @@ pub fn draw(sketch: &Sketch, state: &mut EditorState, shell: &mut Shell, curve: 
         None => {
             state.view = Some(view);
             if let Some(held) = held.filter(|_| hovered) {
-                let model = held.model;
-                let (eye, direction) = view.ray_through(mouse);
-                let at = scene_panel::placement_along(state, eye, direction);
-                if held.dropped {
-                    scene_panel::add_model(state, shell, model, Some(at));
-                } else {
-                    // The view shows it where it would go.
-                    shell.dropping = Some(ModelInstance {
-                        model,
-                        world: Mat4::from_translation(at),
-                        cast_shadows: true,
-                    });
-                }
+                drop_asset::over(sketch, state, shell, &area, &view, held, mouse);
             }
         }
     }
@@ -361,7 +379,7 @@ pub fn scene_view<'a>(
     lights: &'a [SceneLight],
     models: &'a [ModelInstance],
 ) -> Option<SceneView<'a>> {
-    shell.scene_size.map(|size| SceneView {
+    shell.pane.size.map(|size| SceneView {
         size,
         camera,
         animation: shell.animation,

@@ -5,17 +5,19 @@
 use super::{
     layout::{SAMPLE_STATE, VIEW_RTV},
     preview::Preview,
+    shared::Shared,
+    world::World,
     Guide, RenderMode, Renderer,
 };
 use crate::{
     camera::Camera,
-    capture::Readback,
-    gpu::{readback_u32, resource, texture, transition},
+    capture::{Readback, SceneTimer},
+    gpu::{readback_u32, transition},
     interface::{Glyphs, Picture, Texture},
     scene::{Animation, ModelInstance, SceneLight},
     AppResult,
 };
-use std::path::Path;
+use std::{path::Path, time::Instant};
 use windows::{
     core::Result,
     Win32::{Foundation::RECT, Graphics::Direct3D12::*},
@@ -39,171 +41,178 @@ pub struct SceneView<'a> {
     pub guides: &'a [Guide],
 }
 
-/// The tone mapped image of the scene, in the encoding of the swap chain.
-pub(super) struct ViewTarget {
-    color: ID3D12Resource,
-    pub(super) size: [u32; 2],
-    hdr: bool,
+/// What the windows of the editor show in one frame.
+#[derive(Default)]
+pub struct EditorFrame<'a> {
+    /// What goes over the views of the main window, unless it is hidden.
+    pub main: Option<&'a Picture>,
+    /// The same in the window of the Asset Library.
+    pub library: Option<&'a Picture>,
+    /// The scene, which `Texture::View` shows.
+    pub view: Option<SceneView<'a>>,
+    /// The test patch of the biome editor, which `Texture::Patch` shows.
+    pub patch: Option<SceneView<'a>>,
+    /// The tree or the model that `Texture::Preview` shows.
+    pub preview: Option<Preview<'a>>,
+    /// Where to save a picture of the main window.
+    pub capture: Option<&'a Path>,
+}
+
+impl World {
+    /// Records the image of the view. Returns whether it is still changing.
+    unsafe fn record_view(
+        &mut self,
+        gpu: &Shared,
+        i: usize,
+        display: super::presenter::Display,
+        view: &SceneView<'_>,
+        timer: Option<&SceneTimer>,
+    ) -> AppResult<bool> {
+        let refining = self.record_scene(
+            gpu,
+            i,
+            display,
+            view.camera,
+            view.animation,
+            0.0,
+            view.mode,
+            [0; 4],
+            view.lights,
+            view.models,
+            timer,
+        )?;
+        let color = &self.view.as_ref().unwrap().color;
+        transition(
+            &gpu.list,
+            color,
+            SAMPLE_STATE,
+            D3D12_RESOURCE_STATE_RENDER_TARGET,
+        );
+        self.record_output(gpu, display.hdr, self.rtv.cpu(VIEW_RTV));
+        let targets = self.targets.as_ref().unwrap();
+        self.record_guides(gpu, i, display, targets, view.size, view.guides)?;
+        if let Some(timer) = timer {
+            timer.finish(&gpu.list);
+        }
+        transition(
+            &gpu.list,
+            color,
+            D3D12_RESOURCE_STATE_RENDER_TARGET,
+            SAMPLE_STATE,
+        );
+        Ok(refining)
+    }
 }
 
 impl Renderer {
-    /// Draws `picture`, with the scene in its view if it shows one, and the preview of
-    /// a workspace in its own if it shows one.
-    /// Returns whether the terrain mesh of that view is still changing, or a model of the
-    /// view or of the preview is still being loaded.
+    /// Draws a frame of the editor's windows, each with its own letters. Returns whether the terrain mesh of a view is
+    /// still changing, or a model of the scene or of the preview is still being loaded.
     pub unsafe fn draw_editor(
         &mut self,
-        picture: &Picture,
-        glyphs: &mut Glyphs,
-        view: Option<SceneView<'_>>,
-        preview: Option<Preview<'_>>,
-        capture: Option<&Path>,
+        frame: EditorFrame<'_>,
+        [main_glyphs, library_glyphs]: [&mut Glyphs; 2],
     ) -> AppResult<bool> {
-        let started = std::time::Instant::now();
-        let measure = self.measuring;
+        let started = Instant::now();
+        let EditorFrame {
+            view,
+            patch,
+            preview,
+            capture,
+            ..
+        } = frame;
+        let main_display = self.window.display(self.hdr);
+        let library_display = self
+            .library
+            .as_ref()
+            .unwrap_or(&self.window)
+            .display(self.hdr);
+        // The heap of the map also holds what the interface shows.
         if let Some(view) = &view {
-            self.fit_view(view.size)?;
+            let color = self.map.fit_view(&mut self.gpu, view.size, main_display)?;
+            if let Some(color) = color.cloned() {
+                let heap = &self.map.srv;
+                self.overlay
+                    .set_texture(&self.gpu.device, heap, Texture::View, &color);
+            }
+        }
+        if let (Some(view), Some(world)) = (&patch, &mut self.patch) {
+            let color = world.fit_view(&mut self.gpu, view.size, library_display)?;
+            if let Some(color) = color {
+                let heap = &self.map.srv;
+                self.overlay
+                    .set_texture(&self.gpu.device, heap, Texture::Patch, color);
+            }
         }
         if let Some(preview) = &preview {
             self.fit_preview(preview)?;
         }
-        let i = self.swap.GetCurrentBackBufferIndex() as usize;
-        let slot = &mut self.slots[i];
-        self.timeline.wait(slot.fence_value)?;
-        slot.overlay_staging.clear();
-        slot.allocator.Reset()?;
-        self.list.Reset(&slot.allocator, None)?;
-        let models = &mut self.scene.models;
-        models.receive(&self.device, &self.queue, &self.srv, i)?;
+        let i = self.begin_frame()?;
+        let models = &mut self.map.scene.models;
+        models.receive(&self.gpu.device, &self.gpu.queue, &self.map.srv, i)?;
         let mut refining = matches!(preview, Some(Preview::Model(_))) && models.loading();
         if let Some(preview) = &preview {
             self.record_preview(i, preview)?;
         }
-        let timer = if measure {
-            Some(crate::capture::SceneTimer::new(&self.device)?)
-        } else {
-            None
+        let timer = || -> Result<Option<SceneTimer>> {
+            self.measuring
+                .then(|| SceneTimer::new(&self.gpu.device))
+                .transpose()
         };
+        let timers = [view.as_ref().and(timer()?), patch.as_ref().and(timer()?)];
         let mut triangles = None;
         if let Some(view) = &view {
-            refining = self.record_scene(
-                i,
-                view.camera,
-                view.animation,
-                0.0,
-                view.mode,
-                [0; 4],
-                view.lights,
-                view.models,
-                timer.as_ref(),
-            )?;
-            let color = &self.view.as_ref().unwrap().color;
-            transition(
-                &self.list,
-                color,
-                SAMPLE_STATE,
-                D3D12_RESOURCE_STATE_RENDER_TARGET,
-            );
-            self.record_output(self.rtv.cpu(VIEW_RTV));
-            self.record_guides(i, self.targets.as_ref().unwrap(), view.size, view.guides)?;
-            if let Some(timer) = &timer {
-                timer.finish(&self.list);
-            }
-            transition(
-                &self.list,
-                color,
-                D3D12_RESOURCE_STATE_RENDER_TARGET,
-                SAMPLE_STATE,
-            );
+            refining |=
+                self.map
+                    .record_view(&self.gpu, i, main_display, view, timers[0].as_ref())?;
             if capture.is_some() {
-                triangles = Some(self.scene.terrain.capture_count(&self.device, &self.list)?);
+                let terrain = &self.map.scene.terrain;
+                triangles = Some(terrain.capture_count(&self.gpu.device, &self.gpu.list)?);
             }
         }
-        let list = &self.list;
-        let back = &self.targets.as_ref().unwrap().back[i];
-        transition(
-            list,
-            back,
-            D3D12_RESOURCE_STATE_PRESENT,
-            D3D12_RESOURCE_STATE_RENDER_TARGET,
-        );
-        let target = self.rtv.cpu(i);
-        list.OMSetRenderTargets(1, Some(&target), false, None);
-        // scRGB is linear, with the same white level as the interface shader.
-        let (levels, _) = self.hdr_levels();
-        let gain = if self.output.hdr {
-            levels.interface_gain()
-        } else {
-            0.0
-        };
-        let gray = if self.output.hdr {
-            gain * ((BACKGROUND + 0.055) / 1.055).powf(2.4)
-        } else {
-            BACKGROUND
-        };
-        list.ClearRenderTargetView(target, &[gray, gray, gray, 1.0], None);
-        list.SetDescriptorHeaps(&[Some(self.srv.heap.clone())]);
-        let slot = &mut self.slots[i];
-        self.overlay.draw(
-            &self.device,
-            list,
-            &self.srv,
-            &mut slot.overlay_mesh,
-            &mut slot.overlay_staging,
-            picture,
-            glyphs,
-            [self.width, self.height],
-            gain,
-        )?;
-        // The calibration patches go over the interface, at their own nits.
-        for patch in &self.calibration {
-            if self.output.hdr {
-                let level = patch.nits / 80.0;
-                let [left, top, right, bottom] = patch.rect;
-                list.ClearRenderTargetView(
-                    target,
-                    &[level, level, level, 1.0],
-                    Some(&[RECT {
-                        left,
-                        top,
-                        right,
-                        bottom,
-                    }]),
-                );
+        if let (Some(view), Some(world)) = (&patch, &mut self.patch) {
+            // How far the grass is drawn is the same everywhere.
+            if let (Some(grass), Some(like)) = (&mut world.scene.grass, &self.map.scene.grass) {
+                grass.settings = like.settings.with_look(grass.settings.look);
             }
+            refining |=
+                world.record_view(&self.gpu, i, library_display, view, timers[1].as_ref())?;
         }
-        let readback = if capture.is_some() {
-            transition(
-                list,
-                back,
-                D3D12_RESOURCE_STATE_RENDER_TARGET,
-                D3D12_RESOURCE_STATE_COPY_SOURCE,
-            );
-            Some(Readback::record(&self.device, list, back)?)
-        } else {
-            None
-        };
-        self.present_frame(
-            i,
-            if capture.is_some() {
-                D3D12_RESOURCE_STATE_COPY_SOURCE
-            } else {
-                D3D12_RESOURCE_STATE_RENDER_TARGET
-            },
-        )?;
-        if let Some(timer) = &timer {
+        let mut readback = None;
+        if let Some(picture) = frame.main {
+            readback = self.compose(i, false, picture, main_glyphs, capture.is_some())?;
+        }
+        if let Some(picture) = frame.library {
+            self.compose(i, true, picture, library_glyphs, false)?;
+        }
+        self.submit_frame()?;
+        if frame.main.is_some() {
+            self.window.present()?;
+        }
+        if let Some(library) = self.library.as_ref().filter(|_| frame.library.is_some()) {
+            library.present()?;
+        }
+        self.end_frame(i)?;
+        if timers.iter().any(Option::is_some) {
             self.last_record_ms = started.elapsed().as_secs_f64() * 1000.0;
-            self.timeline.wait(self.slots[i].fence_value)?;
-            self.last_gpu_ms = timer.detail_milliseconds(self.queue.GetTimestampFrequency()?)?;
+            self.gpu.timeline.wait(self.gpu.slots[i].fence_value)?;
+            let frequency = self.gpu.queue.GetTimestampFrequency()?;
+            let [view, patch] = timers;
+            if let Some(timer) = view {
+                self.last_gpu_ms = timer.detail_milliseconds(frequency)?;
+            }
+            self.last_patch_ms = match patch {
+                Some(timer) => timer.detail_milliseconds(frequency)?.iter().sum(),
+                None => 0.0,
+            };
         }
         if let (Some(path), Some(readback)) = (capture, readback) {
-            self.timeline.wait(self.slots[i].fence_value)?;
+            self.gpu.timeline.wait(self.gpu.slots[i].fence_value)?;
             readback.write_ppm(path)?;
             println!("Saved {}.", path.display());
             if let Some(triangles) = triangles {
                 let count = readback_u32(&triangles)?;
                 println!("Terrain: {count} active triangles.");
-                let drawn = self.scene.models.drawn();
+                let drawn = self.map.scene.models.drawn();
                 println!(
                     "Models: {} copies, {} draws, {} triangles.",
                     drawn.copies, drawn.draws, drawn.triangles
@@ -214,35 +223,81 @@ impl Renderer {
         Ok(refining)
     }
 
-    /// Makes the view image and the scene targets match `size` and the display.
-    unsafe fn fit_view(&mut self, size: [u32; 2]) -> Result<()> {
-        let hdr = self.output.hdr;
-        if self
-            .view
-            .as_ref()
-            .is_some_and(|view| view.size == size && view.hdr == hdr)
-        {
-            return Ok(());
-        }
-        // The old image and targets may still be in use by the GPU.
-        self.idle()?;
-        let color = resource(
-            &self.device,
-            D3D12_HEAP_TYPE_DEFAULT,
-            &texture(
-                size[0],
-                size[1],
-                self.output.format(),
-                D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET,
-            ),
-            SAMPLE_STATE,
-            None,
+    /// Draws `picture` into the next back buffer of a window, that of the Asset Library if
+    /// `library` is set, and leaves it ready to be presented. Copies it out for a capture.
+    unsafe fn compose(
+        &mut self,
+        i: usize,
+        library: bool,
+        picture: &Picture,
+        glyphs: &mut Glyphs,
+        capture: bool,
+    ) -> AppResult<Option<Readback>> {
+        let window = match &self.library {
+            Some(window) if library => window,
+            None if library => return Ok(None),
+            _ => &self.window,
+        };
+        let (device, list) = (&self.gpu.device, &self.gpu.list);
+        let (back, target) = window.back();
+        transition(
+            list,
+            back,
+            D3D12_RESOURCE_STATE_PRESENT,
+            D3D12_RESOURCE_STATE_RENDER_TARGET,
+        );
+        list.OMSetRenderTargets(1, Some(&target), false, None);
+        // scRGB is linear, with the same white level as the interface shader.
+        let gain = window.display(self.hdr).interface_gain();
+        let gray = if window.output.hdr {
+            gain * ((BACKGROUND + 0.055) / 1.055).powf(2.4)
+        } else {
+            BACKGROUND
+        };
+        list.ClearRenderTargetView(target, &[gray, gray, gray, 1.0], None);
+        list.SetDescriptorHeaps(&[Some(self.map.srv.heap.clone())]);
+        let slot = &mut self.gpu.slots[i];
+        self.overlay.draw(
+            device,
+            list,
+            &self.map.srv,
+            &mut slot.meshes[usize::from(library)],
+            &mut slot.staging,
+            usize::from(library),
+            picture,
+            glyphs,
+            window.size,
+            gain,
         )?;
-        self.device
-            .CreateRenderTargetView(&color, None, self.rtv.cpu(VIEW_RTV));
-        self.overlay
-            .set_texture(&self.device, &self.srv, Texture::View, &color);
-        self.view = Some(ViewTarget { color, size, hdr });
-        self.create_targets([self.width, self.height])
+        // The calibration patches go over the interface, at their own nits.
+        let patches = if window.output.hdr && !library {
+            self.calibration.as_slice()
+        } else {
+            &[]
+        };
+        for patch in patches {
+            let level = patch.nits / 80.0;
+            let [left, top, right, bottom] = patch.rect;
+            list.ClearRenderTargetView(
+                target,
+                &[level, level, level, 1.0],
+                Some(&[RECT {
+                    left,
+                    top,
+                    right,
+                    bottom,
+                }]),
+            );
+        }
+        let mut state = D3D12_RESOURCE_STATE_RENDER_TARGET;
+        let mut readback = None;
+        if capture {
+            let source = D3D12_RESOURCE_STATE_COPY_SOURCE;
+            transition(list, back, state, source);
+            state = source;
+            readback = Some(Readback::record(device, list, back)?);
+        }
+        transition(list, back, state, D3D12_RESOURCE_STATE_PRESENT);
+        Ok(readback)
     }
 }

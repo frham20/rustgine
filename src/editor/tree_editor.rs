@@ -1,8 +1,8 @@
 //! The state of the tree editor: the parameters of the conifer, the mesh and the
-//! materials that grew from them, how the preview looks at it, the library and
+//! materials that grew from them, how the preview looks at it, the saved trees and
 //! the choices of the export. The renderer draws the preview from this.
 
-use super::tree_library::TreeLibrary;
+use super::asset_folder::AssetFolder;
 use crate::{
     renderer::TreePreview,
     trees::{
@@ -42,7 +42,7 @@ pub struct TreeEditor {
     /// Whether the tree turns on its own.
     pub turntable: bool,
     pub shown: Shown,
-    pub library: TreeLibrary,
+    pub library: AssetFolder<Tree>,
     /// What an export writes, which the settings keep.
     pub export: ExportSettings,
     /// Set by the Export buttons: the file is chosen and written after the frame.
@@ -74,7 +74,7 @@ impl TreeEditor {
             camera: OrbitCamera::framing(params.height_m),
             turntable: false,
             shown: Shown::default(),
-            library: TreeLibrary::open(),
+            library: AssetFolder::new(),
             export: ExportSettings::default(),
             export_asked: false,
             exported: None,
@@ -95,6 +95,14 @@ impl TreeEditor {
             params: self.params.clamped(),
             lod: self.lod.clamped(),
         }
+    }
+
+    /// Edits a tree of the library in place of the last one.
+    pub fn show(&mut self, tree: Tree) {
+        self.params = tree.params;
+        self.lod = tree.lod;
+        self.export_report = None;
+        self.frame();
     }
 
     /// The mesh that the preview shows.
@@ -146,7 +154,8 @@ impl TreeEditor {
 
     /// What the renderer draws in the preview.
     pub fn preview(&self) -> Option<TreePreview<'_>> {
-        self.size.map(|size| TreePreview {
+        let size = self.size.filter(|_| self.library.opened().is_some())?;
+        Some(TreePreview {
             size,
             mesh: &self.mesh,
             serial: self.serial,

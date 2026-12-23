@@ -24,6 +24,10 @@ const BUTTON_HEIGHT: f32 = 26.0;
 pub fn parameters(ui: &Ui, editor: &mut TreeEditor, on_map: &mut Biome) -> bool {
     let mut replaced = false;
     ui.panel(Panel::Tree, || {
+        if editor.library.opened().is_none() {
+            ui.text_dim("No tree is open.");
+            return;
+        }
         let column = value_column(ui, &["Branches per whorl", "Sprays per side"]);
         if section(ui, "Species", true) {
             species(ui, column, editor);
@@ -69,10 +73,7 @@ fn use_on_map(ui: &Ui, editor: &TreeEditor, on_map: &mut Biome) -> bool {
          Each keeps its own height. Save the map to keep it.",
     );
     if pressed {
-        let name = match editor.library.name.trim() {
-            "" => edited.params.preset_name().unwrap_or("Tree"),
-            saved => saved,
-        };
+        let name = editor.library.opened().unwrap_or("Tree");
         let mut tree = current
             .cloned()
             .unwrap_or_else(|| BiomeTree::new(name, edited.params));
@@ -242,8 +243,8 @@ fn foliage(ui: &Ui, column: f32, params: &mut ConiferParams) {
     );
 }
 
-/// How far each level of the tree is drawn on the map, in the Scene and in the
-/// Biomes workspace. The preview is not affected: its drop-down picks a level.
+/// How far each level of the tree is drawn on the map, in the scene and on the
+/// test patch of a biome. The preview is not affected: its drop-down picks a level.
 fn distances(ui: &Ui, column: f32, lod: &mut LodDistances) {
     for (level, name) in LEVEL_NAMES.into_iter().enumerate() {
         let [min, max] = lod.bounds(level);

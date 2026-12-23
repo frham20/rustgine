@@ -1,7 +1,7 @@
 //! The lists and the trees. A long one only has elements for the lines that show.
 
 use super::{arrow, help, icons, Dragged, FormView, Kind, ROW};
-use crate::editor::ui::form::{Action, Drag, Event, Id, Line};
+use crate::editor::ui::form::{Action, Drag, Event, Id, Line, Takes};
 use component::{input::Input, ActiveTheme as _, Icon as Symbol, Sizable as _, StyledExt as _};
 use gpui_kit::{prelude::FluentBuilder as _, *};
 use std::ops::Range;
@@ -94,7 +94,7 @@ impl FormView {
                 .child(arrow(open))
                 .on_click(self.sender(id, |_: &ClickEvent| Action::Toggle))
         });
-        let tree = line.open.is_some() || line.depth > 0 || line.takes_entities;
+        let tree = line.open.is_some() || line.depth > 0 || line.takes == Takes::Entities;
         let link = self.shared.link.clone();
         let hover = cx.theme().list_hover;
         let picture = line.picture.map(|picture| {
@@ -141,44 +141,64 @@ impl FormView {
             .when(!line.help.is_empty(), |div| {
                 div.tooltip(help(line.help.clone()))
             })
-            .when_some(line.drag, |div, drag| {
+            .when_some(line.add.clone(), |row, text| {
+                row.child(
+                    div()
+                        .id("add")
+                        .flex_none()
+                        .h_flex()
+                        .justify_center()
+                        .size(px(ROW - 4.0))
+                        .rounded(cx.theme().radius)
+                        .hover(|style| style.bg(cx.theme().secondary_hover))
+                        .tooltip(help(text))
+                        .child(Symbol::empty().path("icons/plus.svg").xsmall())
+                        .on_click(self.sender(id, |_: &ClickEvent| Action::Add)),
+                )
+            })
+            .when_some(line.drag.clone(), |div, drag| {
                 let name = SharedString::from(line.name.clone());
-                div.on_drag(drag, move |_, _, _, cx| {
+                div.on_drag(drag, move |_, _, window, cx| {
                     cx.stop_propagation();
-                    cx.new(|_| Dragged(name.clone()))
+                    let source = window.window_handle();
+                    cx.new(|_| Dragged {
+                        name: name.clone(),
+                        source,
+                    })
                 })
             });
-        if line.takes_entities {
-            self.takes_entities(id, row, cx).into_any_element()
+        if line.takes != Takes::Nothing {
+            self.takes(id, line.takes, row, cx).into_any_element()
         } else {
             row.into_any_element()
         }
     }
 
-    /// The height that is left under the rows, where entities can be dropped.
-    pub fn drop_room(&self, id: Id, cx: &App) -> AnyElement {
+    /// The height that is left under the rows, where something can be dropped.
+    pub fn drop_room(&self, id: Id, takes: Takes, cx: &App) -> AnyElement {
         let room = div()
             .id(("room", id))
             .flex_1()
             .w_full()
             .min_h(px(2.0 * ROW))
             .rounded(cx.theme().radius);
-        self.takes_entities(id, room, cx).into_any_element()
+        self.takes(id, takes, room, cx).into_any_element()
     }
 
-    /// Lets entities be dropped on `element`, for the control `id`.
-    fn takes_entities(&self, id: Id, element: Stateful<Div>, cx: &App) -> Stateful<Div> {
+    /// Lets what `takes` accepts be dropped on `element`, for the control `id`.
+    fn takes(&self, id: Id, takes: Takes, element: Stateful<Div>, cx: &App) -> Stateful<Div> {
         let link = self.shared.link.clone();
         let drop_target = cx.theme().drop_target;
         element
-            .can_drop(|dragged, _, _| {
-                matches!(dragged.downcast_ref::<Drag>(), Some(Drag::Entity(_)))
+            .can_drop(move |dragged, _, _| {
+                let drag = dragged.downcast_ref::<Drag>();
+                drag.is_some_and(|drag| takes.accepts(drag))
             })
             .drag_over::<Drag>(move |style, _, _, _| style.bg(drop_target))
             .on_drop(move |drag: &Drag, _, _| {
                 link.event(Event {
                     id,
-                    action: Action::Drop(*drag),
+                    action: Action::Drop(drag.clone()),
                 });
             })
     }

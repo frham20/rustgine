@@ -6,7 +6,7 @@ use super::{
     form::{Panel, Ui},
     generator_panel,
     panels::{infos, planting_tools, sculpt_tools, section, value_column},
-    SceneItem, Shell, Workspace,
+    SceneItem, Shell,
 };
 use crate::editor::EditorState;
 
@@ -52,10 +52,16 @@ fn biomes(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
     }
     if section(ui, "Biome", true) {
         biome_group::draw(ui, state);
-        if ui.wide_button("Biomes workspace") {
-            shell.workspace = Workspace::Biomes;
+        if ui.wide_button("Edit in the Asset Library") {
+            match state.asset_of_map() {
+                Ok(asset) => shell.library.show_asset(state, asset),
+                Err(error) => state.files.report(error),
+            }
         }
-        ui.tooltip("Edit the trees and the grass of a biome on a test patch.");
+        ui.tooltip(
+            "Opens the biome of this name, on a test patch, or adds this one to the library if it \
+             has none.",
+        );
     }
     if section(ui, "Grass", true) {
         let before = state.map.biome.grass;

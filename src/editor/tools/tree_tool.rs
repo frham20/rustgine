@@ -114,7 +114,7 @@ impl TreeTool {
     }
 
     /// A number in `0..1`.
-    fn random(&mut self) -> f32 {
+    pub fn random(&mut self) -> f32 {
         self.rng ^= self.rng << 13;
         self.rng ^= self.rng >> 17;
         self.rng ^= self.rng << 5;
@@ -364,8 +364,8 @@ fn species_menu(ui: &Ui, biome: &Biome, species: &mut u8) {
     if biome.trees.is_empty() {
         ui.text_dim("Add a tree to the biome first");
         ui.tooltip(
-            "The biome of the map has no tree. Use a tree of the Trees workspace on the map, \
-                 or add one in the Biomes workspace.",
+            "The biome of the map has no tree. Drag one from the Asset Library into the view, \
+                 or a biome that has trees.",
         );
         return;
     }

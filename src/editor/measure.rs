@@ -288,7 +288,7 @@ impl Measure {
         }
         state.map = map;
         let t = Instant::now();
-        renderer.load_map(&state.map)?;
+        renderer.map().load_map(&state.map)?;
         println!("LOAD_MAP ms={:.0}", t.elapsed().as_secs_f64() * 1000.0);
         println!("FOREST trees_stands={:?}", renderer.forest_size());
         mem(renderer, "after_load");
@@ -396,7 +396,7 @@ impl Measure {
             }
         }
         // `RG_MODEL=name,count,spacing_m`: copies of a model of the library, on a square
-        // grid around the middle of the map, on the ground. The Models workspace shows it.
+        // grid around the middle of the map, on the ground. The Asset Library opens it.
         if let Ok(value) = std::env::var("RG_MODEL") {
             let mut words = value.split(',').map(str::trim);
             let name = words.next().unwrap_or_default();
@@ -493,7 +493,7 @@ impl Measure {
         }
         let kind = self.kinds[self.index];
         if kind == Kind::StillHigh && !self.waiting && self.samples.is_empty() {
-            println!("VIEW size={:?}", shell.scene_size);
+            println!("VIEW size={:?}", shell.pane.size);
         }
         match kind {
             Kind::Fly if !self.waiting => {

@@ -5,7 +5,7 @@ use super::form::{Scale, Ui};
 use super::{
     panels::{label, logarithmic, section, slider, toggle, tooltip, value_column},
     scene_panel::{self, selected_entity},
-    Shell, Workspace,
+    Shell,
 };
 use crate::{
     ecs::{
@@ -16,7 +16,7 @@ use crate::{
         id::EntityId,
         transform::{Transform, MAX_POSITION_M, MAX_SCALE, MIN_SCALE},
     },
-    editor::EditorState,
+    editor::{assets::Asset, EditorState},
     terrain::floor::Floor,
 };
 use glam::{Vec2, Vec3};
@@ -376,12 +376,15 @@ fn model(ui: &Ui, state: &mut EditorState, shell: &mut Shell, id: EntityId) {
         state.edit_entities().insert(id, model);
     }
     if ui.wide_button("Open the library") {
-        if let Some(id) = model.model {
-            state.models.select(id);
+        match model.model.filter(|_| !missing) {
+            Some(id) => shell.library.show_asset(state, Asset::Model(id)),
+            None => shell.library.show(),
         }
-        shell.workspace = Workspace::Models;
     }
-    tooltip(ui, "The Models workspace, where models are imported.");
+    tooltip(
+        ui,
+        "The Asset Library, where models are imported, and dragged into the scene.",
+    );
     if ui.wide_button("Remove Model") {
         state.edit_entities().remove_component::<Model>(id);
     }

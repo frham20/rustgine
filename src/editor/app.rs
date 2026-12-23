@@ -1,13 +1,14 @@
-//! The editor's frame loop, on the thread of the engine.
+//! The editor's frame loop, on the thread of the engine. It draws the main window and that
+//! of the Asset Library, while it is open.
 
 use super::{
     measure::Measure,
     persist::Persist,
-    shell::{Command, Link, Published},
+    shell::{Command, Link, OpenedLibrary, Places, Published},
     ui::{
         self, file_menu,
         form::{Event, Ui},
-        model_panel, tree_library, view_panel, Shell, Workspace,
+        library, model_panel, tree_export, view_panel, Shell, Workspace,
     },
     EditorState, MapChange,
 };
@@ -16,7 +17,7 @@ use crate::{
     camera::Camera,
     fps::pace_frame,
     interface::{Glyphs, Input, Picture, Sketch},
-    renderer::{Preview, Renderer},
+    renderer::{EditorFrame, Preview, Renderer},
     scene::Animation,
     terrain::{floor::Floor, trees::Area},
     window::DisplayCheck,
@@ -26,7 +27,7 @@ use glam::Vec2;
 use std::{
     cell::RefCell,
     path::Path,
-    sync::{atomic::Ordering::Relaxed, mpsc::Receiver},
+    sync::{atomic::Ordering::Relaxed, mpsc::Receiver, Arc},
     time::{Duration, Instant},
 };
 use windows::Win32::{
@@ -53,8 +54,8 @@ const HIDDEN_PAUSE: Duration = Duration::from_millis(20);
 /// What the loop runs for, and who it speaks to.
 pub struct Host<'a> {
     pub hwnd: HWND,
-    pub link: &'a Link,
-    pub commands: &'a Receiver<Command>,
+    pub link: Arc<Link>,
+    pub commands: Receiver<Command>,
     pub persist: Option<Persist>,
     /// The picture of the view that this run is for, after which it ends.
     pub capture: Option<&'a Path>,
@@ -62,11 +63,102 @@ pub struct Host<'a> {
     pub before_frame: &'a mut dyn FnMut(),
 }
 
-/// What came from the interface since the last frame.
-#[derive(Default)]
-struct Inbox {
+/// A window, and what came from its interface since the last frame.
+struct Screen {
+    hwnd: HWND,
+    link: Arc<Link>,
+    commands: Receiver<Command>,
+    input: Input,
+    ui: Ui,
     events: Vec<Event>,
+    /// How many events the panels were given, and when they were last built.
+    seen: u64,
+    built: Option<Instant>,
+    /// What goes over its view.
+    picture: RefCell<Picture>,
+    display_check: DisplayCheck,
+}
+
+/// What the windows ask of the loop.
+#[derive(Default)]
+struct Asked {
     close: bool,
+    library: Option<OpenedLibrary>,
+}
+
+impl Screen {
+    fn new(hwnd: HWND, link: Arc<Link>, commands: Receiver<Command>) -> Self {
+        Self {
+            hwnd,
+            link,
+            commands,
+            input: Input::default(),
+            ui: Ui::default(),
+            events: Vec::new(),
+            seen: 0,
+            built: None,
+            picture: RefCell::default(),
+            display_check: DisplayCheck::new(),
+        }
+    }
+
+    fn receive(&mut self, shell: &mut Shell, persist: &mut Option<Persist>) -> Asked {
+        let mut asked = Asked::default();
+        for command in self.commands.try_iter() {
+            match command {
+                Command::Input(message, w, l) => self.input.push(message, WPARAM(w), LPARAM(l)),
+                Command::Event(event) => self.events.push(event),
+                Command::Hold(id) => self.ui.held.set(id),
+                // A drop has to be seen, even if the mouse moves on at once.
+                Command::HoldAsset(held) => {
+                    if shell.held.as_ref().is_none_or(|held| !held.dropped) {
+                        shell.held = held;
+                    }
+                }
+                Command::OpenLibrary(opened) => asked.library = Some(opened),
+                Command::Layouts(layouts) => {
+                    if let Some(persist) = persist {
+                        persist.layouts = layouts;
+                    }
+                }
+                Command::Close => asked.close = true,
+            }
+        }
+        asked
+    }
+
+    unsafe fn scale(&self) -> f32 {
+        GetDpiForWindow(self.hwnd).max(96) as f32 / 96.0
+    }
+
+    /// Whether it is time to build the panels again, even if nothing happened in them.
+    fn is_due(&self, places: &Places) -> bool {
+        self.built
+            .is_none_or(|built| built.elapsed() >= PANELS_PERIOD)
+            || *self.ui.patches.borrow() != places.patches
+    }
+
+    /// Builds the panels, with what happened in them. Returns what to publish of them.
+    fn build(&mut self, places: Places, panels: impl FnOnce(&Ui)) -> Published {
+        self.built = Some(Instant::now());
+        self.seen += self.events.len() as u64;
+        self.ui.patches.replace(places.patches);
+        self.ui.begin(std::mem::take(&mut self.events));
+        panels(&self.ui);
+        Published {
+            forms: self.ui.finish(),
+            seen: self.seen,
+            ..Default::default()
+        }
+    }
+
+    /// The drawing over the view for the next frame.
+    fn sketch<'a>(&'a self, scale: f32, seconds: f32, glyphs: &'a RefCell<Glyphs>) -> Sketch<'a> {
+        let mut sketch = Sketch::new(&self.input, scale, seconds, &self.picture, glyphs);
+        sketch.typing = self.link.typing.load(Relaxed);
+        sketch.busy = self.ui.held.get().is_some();
+        sketch
+    }
 }
 
 /// The size of the client area in pixels, unless nothing of it is visible.
@@ -77,33 +169,19 @@ unsafe fn visible_size(hwnd: HWND) -> AppResult<Option<[u32; 2]>> {
     Ok(visible.then_some([rect.right as u32, rect.bottom as u32]))
 }
 
-fn receive(
-    commands: &Receiver<Command>,
-    inbox: &mut Inbox,
-    input: &mut Input,
-    ui: &Ui,
-    shell: &mut Shell,
-    persist: &mut Option<Persist>,
-) {
-    for command in commands.try_iter() {
-        match command {
-            Command::Input(message, w, l) => input.push(message, WPARAM(w), LPARAM(l)),
-            Command::Event(event) => inbox.events.push(event),
-            Command::Hold(id) => ui.held.set(id),
-            // A drop has to be seen, even if the mouse moves on at once.
-            Command::HoldModel(held) => {
-                if shell.held_model.is_none_or(|held| !held.dropped) {
-                    shell.held_model = held;
-                }
-            }
-            Command::Layouts(layouts) => {
-                if let Some(persist) = persist {
-                    persist.layouts = layouts;
-                }
-            }
-            Command::Close => inbox.close = true,
-        }
-    }
+/// What `RG_WORKSPACE` asks to see: `trees`, `biomes` or `models`, with the name of an asset
+/// after a slash, or else the first one of the kind.
+fn asked_workspace() -> Option<(Workspace, Option<String>)> {
+    let asked = std::env::var("RG_WORKSPACE").ok()?;
+    let (kind, name) = match asked.split_once('/') {
+        Some((kind, name)) => (kind, Some(name.to_owned())),
+        None => (asked.as_str(), None),
+    };
+    let kinds = [Workspace::Trees, Workspace::Biomes, Workspace::Models];
+    let workspace = kinds
+        .into_iter()
+        .find(|workspace| workspace.name().eq_ignore_ascii_case(kind))?;
+    Some((workspace, name))
 }
 
 /// Runs the editor until the interface asks it to close, or until it has saved the
@@ -119,7 +197,7 @@ pub unsafe fn run(host: Host, renderer: &mut Renderer) -> AppResult<()> {
     } = host;
     // On an HDR screen the marks over the view take the white that Windows gives to
     // SDR content, like the interface around it.
-    renderer.follow_windows_white(hwnd);
+    renderer.follow_windows_white()?;
     let mut state = EditorState::new();
     // `RG_BIOME=file.rgbiome` gives the first map that biome.
     if let Some(path) = std::env::var_os("RG_BIOME") {
@@ -128,7 +206,7 @@ pub unsafe fn run(host: Host, renderer: &mut Renderer) -> AppResult<()> {
             Err(error) => eprintln!("RG_BIOME: {error}"),
         }
     }
-    renderer.load_map(&state.map)?;
+    renderer.map().load_map(&state.map)?;
     renderer.set_atmosphere(&state.map.atmosphere);
     // The sky that the renderer was last given.
     let mut atmosphere_seen = state.map.atmosphere;
@@ -139,15 +217,19 @@ pub unsafe fn run(host: Host, renderer: &mut Renderer) -> AppResult<()> {
     if let Some(persist) = persist.as_mut() {
         persist.load(hwnd, &mut shell, &mut state, renderer);
     }
-    // `RG_WORKSPACE=trees`, `biomes` or `models` opens that workspace, which a
-    // capture cannot choose from the saved settings.
-    if let Ok(name) = std::env::var("RG_WORKSPACE") {
-        if name.eq_ignore_ascii_case("trees") {
-            shell.workspace = Workspace::Trees;
-        } else if name.eq_ignore_ascii_case("biomes") {
-            shell.workspace = Workspace::Biomes;
-        } else if name.eq_ignore_ascii_case("models") {
-            shell.workspace = Workspace::Models;
+    // A capture has one window, which shows the library in place of the scene.
+    let mut alone = false;
+    if let Some((workspace, name)) = asked_workspace() {
+        shell.library.workspace = workspace;
+        let mut assets = state.assets(workspace).into_iter();
+        let asset = assets.find(|asset| {
+            let wanted = name.as_ref();
+            wanted.is_none_or(|name| state.asset_name(asset).eq_ignore_ascii_case(name))
+        });
+        alone = capture.is_some();
+        match asset {
+            Some(asset) => shell.library.show_asset(&mut state, asset),
+            None => shell.library.show(),
         }
     }
     if let Some(measure) = measure.as_mut() {
@@ -156,45 +238,81 @@ pub unsafe fn run(host: Host, renderer: &mut Renderer) -> AppResult<()> {
     if measure.as_ref().is_some_and(Measure::idle) {
         measure = None;
     }
-    // Whether the renderer shows the test patch of the biome editor, which takes
-    // the place of the map while the Biomes workspace is open.
+    // Whether the renderer has the test patch of the biome editor.
     let mut on_patch = false;
     let mut side_m = state.map.side_m();
     let mut vista_seen = (state.map.vista, Instant::now());
 
-    let picture = RefCell::new(Picture::default());
-    let glyphs = RefCell::new(Glyphs::new());
-    let (mut input, ui) = (Input::default(), Ui::default());
-    let mut inbox = Inbox::default();
-    // How many events the panels were given, and when they were last built.
-    let (mut seen_events, mut panels_built) = (0, None::<Instant>);
+    let mut screen = Screen::new(hwnd, link.clone(), commands);
+    let mut library: Option<Screen> = None;
+    // Those of the main window and of the library, which may have another scale.
+    let glyphs = [(); 2].map(|()| RefCell::new(Glyphs::new()));
     let (mut frames, mut counted) = (0u32, Instant::now());
     let mut previous = Instant::now();
-    let mut display_check = DisplayCheck::new();
     let mut frame = 0u64;
     // Whether the last frame still changed the terrain mesh, or waited for a model.
     let mut refining = true;
     let result = (|| -> AppResult<()> {
         loop {
             before_frame();
-            receive(
-                commands,
-                &mut inbox,
-                &mut input,
-                &ui,
-                &mut shell,
-                &mut persist,
-            );
-            if std::mem::take(&mut inbox.close) && file_menu::may_discard(hwnd, &mut state) {
+            let asked = screen.receive(&mut shell, &mut persist);
+            if asked.close
+                && file_menu::may_discard(hwnd, &mut state)
+                && library::may_discard(hwnd, &mut state)
+            {
                 return Ok(());
             }
-            let Some(size) = visible_size(hwnd)? else {
+            if let Some(opened) = asked.library {
+                if let Some(persist) = &persist {
+                    persist.restore_library(opened.hwnd);
+                }
+                let size = visible_size(opened.hwnd)?.unwrap_or([1, 1]);
+                match renderer.open_library(opened.hwnd, size) {
+                    Ok(()) => {
+                        let OpenedLibrary {
+                            hwnd,
+                            link,
+                            commands,
+                        } = opened;
+                        library = Some(Screen::new(hwnd, link, commands));
+                    }
+                    Err(error) => {
+                        opened.link.finish();
+                        let message = format!("The Asset Library could not open.\n\n{error}");
+                        state.files.report(message);
+                    }
+                }
+            }
+            if let Some(open) = &mut library {
+                if open.receive(&mut shell, &mut persist).close {
+                    // The edits stay, with the marks of what is not saved.
+                    if let Some(persist) = persist.as_mut() {
+                        let windows = [Some(hwnd), Some(open.hwnd)];
+                        persist.save(true, windows, &mut shell, &mut state, renderer);
+                    }
+                    renderer.close_library()?;
+                    open.link.finish();
+                    library = None;
+                    shell.library.pane = Default::default();
+                }
+            }
+            let size = visible_size(hwnd)?;
+            let library_size = match &library {
+                Some(library) => visible_size(library.hwnd)?,
+                None => None,
+            };
+            if size.is_none() && library_size.is_none() {
                 std::thread::sleep(HIDDEN_PAUSE);
                 previous = Instant::now();
                 continue;
-            };
+            }
             let now = Instant::now();
-            renderer.refresh(hwnd, size[0], size[1], display_check.due(now))?;
+            if let Some(size) = size {
+                renderer.refresh(size, screen.display_check.due(now))?;
+            }
+            if let (Some(size), Some(library)) = (library_size, &mut library) {
+                renderer.refresh_library(size, library.display_check.due(now))?;
+            }
             let seconds = now.duration_since(previous).as_secs_f32();
             previous = now;
             // A capture does not depend on how long its frames took.
@@ -210,38 +328,65 @@ pub unsafe fn run(host: Host, renderer: &mut Renderer) -> AppResult<()> {
                 }
                 shell.reset_layout();
             }
-            shell.scale = GetDpiForWindow(hwnd).max(96) as f32 / 96.0;
-            shell.look = link.take_look();
-            let places = link.places();
-            shell.view_rect = places.view;
             let ui_started = Instant::now();
             let playing = shell.playing.is_some();
-            let due = panels_built.is_none_or(|built| built.elapsed() >= PANELS_PERIOD)
-                || *ui.patches.borrow() != places.patches;
+            let places = screen.link.places();
+            shell.pane.scale = screen.scale();
+            shell.pane.look = screen.link.take_look();
+            shell.pane.rect = places.view.filter(|_| size.is_some());
+            let due = screen.is_due(&places);
             if playing || due {
                 // The panels ask for them again if they still show.
                 renderer.show_calibration(Vec::new());
             }
-            if !playing && (due || !inbox.events.is_empty()) {
-                panels_built = Some(now);
-                seen_events += inbox.events.len() as u64;
-                ui.patches.replace(places.patches);
-                ui.begin(std::mem::take(&mut inbox.events));
-                ui::panels(&ui, &mut state, &mut shell, renderer);
+            if !playing && (due || !screen.events.is_empty()) {
+                let published = screen.build(places, |ui| {
+                    ui::panels(ui, &mut state, &mut shell, renderer);
+                });
                 link.publish(Published {
-                    forms: ui.finish(),
-                    workspace: shell.workspace,
                     playing: shell.playing.is_some(),
-                    seen: seen_events,
                     layout_resets: shell.layout_resets,
+                    library_requests: shell.library.requests,
+                    ..published
                 });
             }
-            let mut sketch = Sketch::new(&input, shell.scale, seconds, &picture, &glyphs);
-            sketch.typing = link.typing.load(Relaxed);
-            sketch.busy = ui.held.get().is_some();
-            ui::views(&sketch, &mut state, &mut shell, renderer);
-            input.next_frame();
-            shell.held_model = shell.held_model.filter(|held| !held.dropped);
+            if let Some(library) = &mut library {
+                let places = library.link.places();
+                shell.library.pane.scale = library.scale();
+                shell.library.pane.look = library.link.take_look();
+                shell.library.pane.rect = places.view.filter(|_| library_size.is_some());
+                if library.is_due(&places) || !library.events.is_empty() {
+                    let published = library.build(places, |ui| {
+                        library::panels(ui, &mut state, &mut shell);
+                    });
+                    library.link.publish(Published {
+                        workspace: shell.library.workspace,
+                        layout_resets: shell.library.layout_resets,
+                        ..published
+                    });
+                }
+            }
+            if alone {
+                shell.library.pane.scale = shell.pane.scale;
+                shell.library.pane.rect = shell.pane.rect;
+            } else {
+                let sketch = screen.sketch(shell.pane.scale, seconds, &glyphs[0]);
+                ui::views(&sketch, &mut state, &mut shell, renderer);
+            }
+            let shows_library = alone || library.is_some();
+            if shows_library {
+                let (screen, glyphs) = match &library {
+                    Some(library) => (library, &glyphs[1]),
+                    None => (&screen, &glyphs[0]),
+                };
+                let sketch = screen.sketch(shell.library.pane.scale, seconds, glyphs);
+                library::views(&sketch, &mut state, &mut shell.library, renderer, on_patch);
+            }
+            screen.input.next_frame();
+            if let Some(library) = &mut library {
+                library.input.next_frame();
+            }
+            shell.held = shell.held.take().filter(|held| !held.dropped);
             if playing && shell.playing.is_none() {
                 link.publish(Published {
                     playing: false,
@@ -259,112 +404,123 @@ pub unsafe fn run(host: Host, renderer: &mut Renderer) -> AppResult<()> {
             }
             // After the keys and the brush of this frame, so that the ground that
             // rises under the camera lifts it before it is drawn.
-            if on_patch {
-                state.biomes.keep_camera_above_ground();
-            } else {
-                shell.camera.keep_above(&Floor::new(&state.map));
-            }
+            shell.camera.keep_above(&Floor::new(&state.map));
+            state.biomes.keep_camera_above_ground();
             let capture_now = capture.filter(|_| {
                 measure.is_none()
                     && frame >= MIN_CAPTURE_FRAME
                     && (!refining || frame >= MAX_CAPTURE_FRAME)
             });
             let shot = measure.as_ref().and_then(|measure| measure.fly_shot());
-            // The workspace changes the scene between frames: until it has, the
-            // view that its panel asks for would draw the other scene.
-            let patch_wanted = shell.workspace == Workspace::Biomes;
-            let seen = shell.view_camera(&state.entities);
-            let camera = if patch_wanted {
-                &state.biomes.camera
-            } else {
-                &seen
-            };
-            // The patch of the biome editor has no entities.
-            let lights = if patch_wanted {
-                Vec::new()
-            } else {
-                view_panel::scene_lights(&state.entities)
-            };
+            let camera = shell.view_camera(&state.entities);
+            let lights = view_panel::scene_lights(&state.entities);
             let mut models = view_panel::scene_models(&state.entities);
             models.extend(shell.dropping);
-            let shows_preview = shell.view_rect.is_some();
-            let previewed = (shell.workspace == Workspace::Models && shows_preview)
+            let kind = shell.library.workspace;
+            let shows_preview = shows_library && shell.library.pane.rect.is_some();
+            let previewed = (kind == Workspace::Models && shows_preview)
                 .then(|| state.models.selected())
                 .flatten();
             state.models.serve(renderer.models(), &models, previewed);
-            if patch_wanted {
-                models.clear();
-            }
-            let preview = match shell.workspace {
+            let preview = match kind {
                 Workspace::Trees if shows_preview => state.tree_editor.preview().map(Preview::Tree),
                 Workspace::Models => previewed
                     .and_then(|id| state.model_view.preview(id))
                     .map(Preview::Model),
                 _ => None,
             };
+            let patch = library::patch_view(&shell.library, &state.biomes.camera, shell.animation)
+                .filter(|_| shows_library && on_patch && kind == Workspace::Biomes);
+            let pictures = [
+                size.map(|_| screen.picture.borrow()),
+                (library.as_ref())
+                    .filter(|_| library_size.is_some())
+                    .map(|library| library.picture.borrow()),
+            ];
+            let [main_glyphs, library_glyphs] = &glyphs;
             refining = renderer.draw_editor(
-                &picture.borrow(),
-                &mut glyphs.borrow_mut(),
-                view_panel::scene_view(&shell, camera, &lights, &models)
-                    .filter(|_| patch_wanted == on_patch),
-                preview,
-                capture_now.or(shot),
+                EditorFrame {
+                    main: pictures[0].as_deref(),
+                    library: pictures[1].as_deref(),
+                    view: view_panel::scene_view(&shell, &camera, &lights, &models),
+                    patch,
+                    preview,
+                    capture: capture_now.or(shot),
+                },
+                [
+                    &mut main_glyphs.borrow_mut(),
+                    &mut library_glyphs.borrow_mut(),
+                ],
             )?;
+            drop(pictures);
             shell.lights_skipped = renderer.lights_skipped();
             if let Some(text) = shell.copy.take() {
                 link.copy(text);
             }
             // After the frame, because a file dialog holds this thread.
             file_menu::perform(hwnd, &mut state);
-            tree_library::perform(hwnd, &mut state);
-            model_panel::perform(hwnd, &mut state);
+            let owner = library.as_ref().map_or(hwnd, |library| library.hwnd);
+            let failed = tree_export::perform(owner, &mut state)
+                .and(model_panel::perform(owner, &mut state))
+                .err();
+            if let Some(error) = failed {
+                // An import can end once the library is closed.
+                if library.is_some() {
+                    shell.library.error = Some(error);
+                } else {
+                    state.files.report(error);
+                }
+            }
             let update_started = Instant::now();
+            let patch_wanted =
+                shows_library && kind == Workspace::Biomes && state.opened(kind).is_some();
             if patch_wanted != on_patch {
                 on_patch = patch_wanted;
                 if on_patch {
-                    renderer.load_map(state.biomes.enter(&state.map))?;
+                    renderer.open_patch(state.biomes.enter())?;
+                    // A capture waits for it.
+                    refining = true;
                 } else {
                     state.biomes.leave();
-                    // The map changed meanwhile as a whole, or not at all.
-                    state.change = MapChange::Replaced;
-                    state.tree_change = None;
+                    renderer.close_patch()?;
                 }
             }
-            if on_patch {
+            if let Some(mut patch) = renderer.patch() {
                 if let Some(trees) = state.biomes.forest_change() {
-                    renderer
+                    patch
                         .update_trees(trees, Area::around(Vec2::ZERO, preview::FOREST_RADIUS_M))?;
                 }
-                renderer.update_biome(&state.biomes.edited)?;
-            } else {
-                match std::mem::take(&mut state.change) {
-                    MapChange::None => {}
-                    MapChange::Region(rect) => renderer.update_map_region(&state.map, rect)?,
-                    MapChange::Replaced => {
-                        renderer.load_map(&state.map)?;
-                        // The camera only moves for a map of another size.
-                        if state.map.side_m() != side_m {
-                            side_m = state.map.side_m();
-                            shell.frame_map(&state);
-                        }
+                patch.update_biome(&state.biomes.edited)?;
+            }
+            match std::mem::take(&mut state.change) {
+                MapChange::None => {}
+                MapChange::Region(rect) => renderer.map().update_map_region(&state.map, rect)?,
+                MapChange::Replaced => {
+                    renderer.map().load_map(&state.map)?;
+                    // The camera only moves for a map of another size.
+                    if state.map.side_m() != side_m {
+                        side_m = state.map.side_m();
+                        shell.frame_map(&state);
                     }
                 }
-                // What lies beyond the edge follows its settings once they stop
-                // moving.
-                if state.map.vista != vista_seen.0 {
-                    vista_seen = (state.map.vista, Instant::now());
-                } else if vista_seen.1.elapsed() >= VISTA_PAUSE {
-                    renderer.update_vista(state.map.vista)?;
-                }
-                if let Some(area) = state.tree_change.take() {
-                    renderer.update_trees(&state.map.trees, area)?;
-                }
-                renderer.update_biome(&state.map.biome)?;
             }
+            // What lies beyond the edge follows its settings once they stop moving.
+            if state.map.vista != vista_seen.0 {
+                vista_seen = (state.map.vista, Instant::now());
+            } else if vista_seen.1.elapsed() >= VISTA_PAUSE {
+                renderer.map().update_vista(state.map.vista)?;
+            }
+            if let Some(area) = state.tree_change.take() {
+                renderer.map().update_trees(&state.map.trees, area)?;
+            }
+            renderer.map().update_biome(&state.map.biome)?;
             // The scenery follows an edit after a pause, and a capture waits for it.
             let update_ms = update_started.elapsed().as_secs_f64() * 1000.0;
             let settle_started = Instant::now();
-            refining |= renderer.settle_map()?;
+            refining |= renderer.map().settle_map()?;
+            if let Some(mut patch) = renderer.patch() {
+                refining |= patch.settle_map()?;
+            }
             let settle_ms = settle_started.elapsed().as_secs_f64() * 1000.0;
             if let Some(running) = measure.as_mut() {
                 let wall_ms = now.elapsed().as_secs_f64() * 1000.0;
@@ -388,7 +544,8 @@ pub unsafe fn run(host: Host, renderer: &mut Renderer) -> AppResult<()> {
                 return Ok(());
             }
             if let Some(persist) = persist.as_mut() {
-                persist.save(false, hwnd, &mut shell, &mut state, renderer);
+                let windows = [Some(hwnd), library.as_ref().map(|library| library.hwnd)];
+                persist.save(false, windows, &mut shell, &mut state, renderer);
             }
             frames += 1;
             let elapsed = counted.elapsed();
@@ -404,7 +561,13 @@ pub unsafe fn run(host: Host, renderer: &mut Renderer) -> AppResult<()> {
     })();
     // However the loop ended, the settings of this run are kept.
     if let Some(persist) = persist.as_mut() {
-        persist.save(true, hwnd, &mut shell, &mut state, renderer);
+        let windows = [Some(hwnd), library.as_ref().map(|library| library.hwnd)];
+        persist.save(true, windows, &mut shell, &mut state, renderer);
+    }
+    if let Some(library) = library {
+        // Its window closes with the main one, which nothing draws in any more.
+        renderer.close_library()?;
+        library.link.finish();
     }
     result
 }

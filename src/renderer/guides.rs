@@ -2,7 +2,9 @@
 //! far a light reaches. They are drawn into the picture of the view, tested
 //! against the depth of the scene, so that the land and the trees hide them.
 
-use super::{layout::DEPTH_DSV, targets::Targets, Renderer};
+use super::{
+    layout::DEPTH_DSV, presenter::Display, shared::Shared, targets::Targets, world::World,
+};
 use crate::{
     gpu::{buffer, upload},
     pipeline::PASS_CONSTANT_ROOT,
@@ -74,13 +76,15 @@ pub fn layout() -> [D3D12_INPUT_ELEMENT_DESC; 4] {
     })
 }
 
-impl Renderer {
+impl World {
     /// Draws `guides` over the picture of the view, which the output has just
     /// written, with the depth of the scene that the picture shows. Their depth
     /// is written too, so that the nearer of two lines hides the other.
     pub(super) unsafe fn record_guides(
         &self,
+        gpu: &Shared,
         i: usize,
+        display: Display,
         targets: &Targets,
         view: [u32; 2],
         guides: &[Guide],
@@ -102,13 +106,8 @@ impl Renderer {
             .collect();
         let vertices = &self.slots[i].guides;
         upload(vertices, &corners)?;
-        let list = &self.list;
-        let (levels, _) = self.hdr_levels();
-        let gain = if self.output.hdr {
-            levels.interface_gain()
-        } else {
-            0.0
-        };
+        let list = &gpu.list;
+        let gain = display.interface_gain();
         // The view is as large as the scene targets: the depth fits it.
         debug_assert_eq!(targets.size, view);
         list.OMSetRenderTargets(
@@ -117,11 +116,11 @@ impl Renderer {
             false,
             Some(&self.dsv.cpu(DEPTH_DSV)),
         );
-        self.viewport(view[0], view[1]);
-        list.SetPipelineState(if self.output.hdr {
-            &self.pipes.guides_hdr
+        gpu.viewport(view[0], view[1]);
+        list.SetPipelineState(if display.hdr {
+            &gpu.pipes.guides_hdr
         } else {
-            &self.pipes.guides_sdr
+            &gpu.pipes.guides_sdr
         });
         list.SetGraphicsRoot32BitConstant(PASS_CONSTANT_ROOT, gain.to_bits(), 0);
         list.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);

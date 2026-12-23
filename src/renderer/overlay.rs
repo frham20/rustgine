@@ -22,15 +22,19 @@ use windows::{
 const CONSTANT_COUNT: u32 = 6;
 // The constants before this one hold for a whole frame, and it for one command.
 const USER_CONSTANT: u32 = CONSTANT_COUNT - 1;
-/// One descriptor for each `interface::Texture`.
-pub(super) const TEXTURE_SLOTS: usize = 4;
+/// One descriptor for each `interface::Texture`, and one for the letters of the second
+/// window.
+pub(super) const TEXTURE_SLOTS: usize = 6;
+/// The descriptors of the letters of each window, which may have another scale.
+const GLYPH_SLOTS: [usize; 2] = [Texture::Glyphs as usize, TEXTURE_SLOTS - 1];
 
 pub(super) struct Overlay {
     root: ID3D12RootSignature,
     sdr: ID3D12PipelineState,
     hdr: ID3D12PipelineState,
-    /// The letters. A frame that needs new ones takes the whole picture again.
-    glyphs: ID3D12Resource,
+    /// The letters of each window. A frame that needs new ones takes the whole picture
+    /// again.
+    glyphs: Vec<ID3D12Resource>,
     first_srv: usize,
 }
 
@@ -91,37 +95,38 @@ impl Overlay {
         )?;
         let sdr = create_pipeline(device, &root, SDR_FORMAT)?;
         let hdr = create_pipeline(device, &root, SCENE_FORMAT)?;
-        let glyphs = resource(
-            device,
-            D3D12_HEAP_TYPE_DEFAULT,
-            &texture(
-                ATLAS_SIDE,
-                ATLAS_SIDE,
-                DXGI_FORMAT_R8_UNORM,
-                D3D12_RESOURCE_FLAG_NONE,
-            ),
-            SAMPLE_STATE,
-            None,
-        )?;
         // White, as opaque as the letter.
         let one = D3D12_SHADER_COMPONENT_MAPPING_FORCE_VALUE_1.0 as u32;
         let red = D3D12_SHADER_COMPONENT_MAPPING_FROM_MEMORY_COMPONENT_0.0 as u32;
         let mapping = one | one << 3 | one << 6 | red << 9 | 1 << 12;
-        device.CreateShaderResourceView(
-            &glyphs,
-            Some(&D3D12_SHADER_RESOURCE_VIEW_DESC {
-                Format: DXGI_FORMAT_R8_UNORM,
-                ViewDimension: D3D12_SRV_DIMENSION_TEXTURE2D,
-                Shader4ComponentMapping: mapping,
-                Anonymous: D3D12_SHADER_RESOURCE_VIEW_DESC_0 {
-                    Texture2D: D3D12_TEX2D_SRV {
-                        MipLevels: 1,
-                        ..Default::default()
-                    },
+        let view = D3D12_SHADER_RESOURCE_VIEW_DESC {
+            Format: DXGI_FORMAT_R8_UNORM,
+            ViewDimension: D3D12_SRV_DIMENSION_TEXTURE2D,
+            Shader4ComponentMapping: mapping,
+            Anonymous: D3D12_SHADER_RESOURCE_VIEW_DESC_0 {
+                Texture2D: D3D12_TEX2D_SRV {
+                    MipLevels: 1,
+                    ..Default::default()
                 },
-            }),
-            srv.cpu(first_srv + Texture::Glyphs as usize),
-        );
+            },
+        };
+        let mut glyphs = Vec::new();
+        for slot in GLYPH_SLOTS {
+            let letters = resource(
+                device,
+                D3D12_HEAP_TYPE_DEFAULT,
+                &texture(
+                    ATLAS_SIDE,
+                    ATLAS_SIDE,
+                    DXGI_FORMAT_R8_UNORM,
+                    D3D12_RESOURCE_FLAG_NONE,
+                ),
+                SAMPLE_STATE,
+                None,
+            )?;
+            device.CreateShaderResourceView(&letters, Some(&view), srv.cpu(first_srv + slot));
+            glyphs.push(letters);
+        }
         Ok(Self {
             root,
             sdr,
@@ -153,7 +158,8 @@ impl Overlay {
         device.CreateShaderResourceView(resource, None, self.descriptor(srv, texture));
     }
 
-    /// Draws `picture` over a back buffer of `size` pixels. `gain` is the white of the
+    /// Draws `picture` over a back buffer of `size` pixels, with the letters of the window
+    /// of that number. `gain` is the white of the
     /// interface in units of 80 nits, or zero in SDR.
     #[allow(clippy::too_many_arguments)]
     pub(super) unsafe fn draw(
@@ -163,13 +169,19 @@ impl Overlay {
         srv: &Descriptors,
         mesh: &mut Option<ID3D12Resource>,
         staging: &mut Vec<ID3D12Resource>,
+        window: usize,
         picture: &Picture,
         glyphs: &mut Glyphs,
         size: [u32; 2],
         gain: f32,
     ) -> Result<()> {
         if std::mem::take(&mut glyphs.changed) {
-            staging.push(self.upload_glyphs(device, list, &glyphs.pixels)?);
+            staging.push(upload_glyphs(
+                device,
+                list,
+                &self.glyphs[window],
+                &glyphs.pixels,
+            )?);
         }
         if picture.indices.is_empty() {
             return Ok(());
@@ -245,62 +257,66 @@ impl Overlay {
                 continue;
             }
             list.RSSetScissorRects(&[clip]);
-            let slot = self.first_srv + command.texture as usize;
+            let slot = self.first_srv
+                + match command.texture {
+                    Texture::Glyphs => GLYPH_SLOTS[window],
+                    texture => texture as usize,
+                };
             list.SetGraphicsRootDescriptorTable(1, srv.gpu(slot));
-            let finished = u32::from(command.texture == Texture::View);
+            let finished = u32::from(matches!(command.texture, Texture::View | Texture::Patch));
             list.SetGraphicsRoot32BitConstant(0, finished, USER_CONSTANT);
             let indices = &command.indices;
             list.DrawIndexedInstanced(indices.end - indices.start, 1, indices.start, 0, 0);
         }
         Ok(())
     }
+}
 
-    /// Records the copy of the letters. What this returns has to live until the frame
-    /// has been drawn.
-    unsafe fn upload_glyphs(
-        &self,
-        device: &ID3D12Device,
-        list: &ID3D12GraphicsCommandList,
-        pixels: &[u8],
-    ) -> Result<ID3D12Resource> {
-        // A row is a multiple of the alignment of the copy already.
-        const { assert!(ATLAS_SIDE.is_multiple_of(D3D12_TEXTURE_DATA_PITCH_ALIGNMENT)) };
-        let staging = buffer(
-            device,
-            pixels.len() as u64,
-            D3D12_HEAP_TYPE_UPLOAD,
-            D3D12_RESOURCE_STATE_GENERIC_READ,
-        )?;
-        upload(&staging, pixels)?;
-        let mut from = D3D12_TEXTURE_COPY_LOCATION {
-            pResource: ManuallyDrop::new(Some(staging.clone())),
-            Type: D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT,
-            Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 {
-                PlacedFootprint: D3D12_PLACED_SUBRESOURCE_FOOTPRINT {
-                    Offset: 0,
-                    Footprint: D3D12_SUBRESOURCE_FOOTPRINT {
-                        Format: DXGI_FORMAT_R8_UNORM,
-                        Width: ATLAS_SIDE,
-                        Height: ATLAS_SIDE,
-                        Depth: 1,
-                        RowPitch: ATLAS_SIDE,
-                    },
+/// Records the copy of the letters. What this returns has to live until the frame
+/// has been drawn.
+unsafe fn upload_glyphs(
+    device: &ID3D12Device,
+    list: &ID3D12GraphicsCommandList,
+    glyphs: &ID3D12Resource,
+    pixels: &[u8],
+) -> Result<ID3D12Resource> {
+    // A row is a multiple of the alignment of the copy already.
+    const { assert!(ATLAS_SIDE.is_multiple_of(D3D12_TEXTURE_DATA_PITCH_ALIGNMENT)) };
+    let staging = buffer(
+        device,
+        pixels.len() as u64,
+        D3D12_HEAP_TYPE_UPLOAD,
+        D3D12_RESOURCE_STATE_GENERIC_READ,
+    )?;
+    upload(&staging, pixels)?;
+    let mut from = D3D12_TEXTURE_COPY_LOCATION {
+        pResource: ManuallyDrop::new(Some(staging.clone())),
+        Type: D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT,
+        Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 {
+            PlacedFootprint: D3D12_PLACED_SUBRESOURCE_FOOTPRINT {
+                Offset: 0,
+                Footprint: D3D12_SUBRESOURCE_FOOTPRINT {
+                    Format: DXGI_FORMAT_R8_UNORM,
+                    Width: ATLAS_SIDE,
+                    Height: ATLAS_SIDE,
+                    Depth: 1,
+                    RowPitch: ATLAS_SIDE,
                 },
             },
-        };
-        let mut to = D3D12_TEXTURE_COPY_LOCATION {
-            pResource: ManuallyDrop::new(Some(self.glyphs.clone())),
-            Type: D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX,
-            ..Default::default()
-        };
-        let write = D3D12_RESOURCE_STATE_COPY_DEST;
-        transition(list, &self.glyphs, SAMPLE_STATE, write);
-        list.CopyTextureRegion(&to, 0, 0, 0, &from, None);
-        transition(list, &self.glyphs, write, SAMPLE_STATE);
-        ManuallyDrop::drop(&mut from.pResource);
-        ManuallyDrop::drop(&mut to.pResource);
-        Ok(staging)
-    }
+        },
+    };
+    let mut to = D3D12_TEXTURE_COPY_LOCATION {
+        pResource: ManuallyDrop::new(Some(glyphs.clone())),
+        Type: D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX,
+        ..Default::default()
+    };
+    let write = D3D12_RESOURCE_STATE_COPY_DEST;
+    transition(list, glyphs, SAMPLE_STATE, write);
+    list.CopyTextureRegion(&to, 0, 0, 0, &from, None);
+    transition(list, glyphs, write, SAMPLE_STATE);
+    ManuallyDrop::drop(&mut from.pResource);
+    ManuallyDrop::drop(&mut to.pResource);
+    Ok(staging)
 }
 
 unsafe fn create_pipeline(

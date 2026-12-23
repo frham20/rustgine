@@ -2,10 +2,7 @@
 //! turns the camera and the camera is a person walking on the terrain.
 //! Escape goes back to the editor.
 
-use super::{
-    view_panel::{Area, ViewInput},
-    Shell,
-};
+use super::{view_panel::ViewInput, Shell};
 use crate::{
     camera::Lens,
     editor::EditorState,
@@ -33,7 +30,7 @@ pub fn start(state: &EditorState, shell: &mut Shell) {
     let floor = Floor::new(&state.map);
     shell.playing = Some(Player::new(shell.camera.eye, &floor, MAX_DROP_M));
     shell.stop_play = false;
-    shell.view_input = ViewInput::default();
+    shell.pane.input = ViewInput::default();
 }
 
 /// Leaves play mode. The editor's camera stays where the player's eyes are,
@@ -51,15 +48,15 @@ pub fn stop(shell: &mut Shell) {
 pub fn frame(sketch: &Sketch, state: &mut EditorState, shell: &mut Shell) {
     // No edit happens in the game, and no tool shows its brush.
     state.view = None;
-    shell.scene_size = None;
+    shell.pane.size = None;
     // Escape is only taken once the frame is over, so that the editor's own
     // frame, which comes next, does not also see it.
     if sketch.input.is_key_pressed(VK_ESCAPE) {
         shell.stop_play = true;
     }
     walk(sketch, state, shell);
-    if let Some(area) = Area::of(shell) {
-        shell.scene_size = Some(area.pixels);
+    if let Some(area) = shell.pane.area() {
+        shell.pane.size = Some(area.pixels);
         area.show(sketch, Texture::View);
     }
 }
@@ -68,7 +65,7 @@ fn walk(sketch: &Sketch, state: &EditorState, shell: &mut Shell) {
     let input = sketch.input;
     let seconds = sketch.seconds.min(0.1);
     // The mouse turns the head, in pixels as in the editor's mouse look.
-    let look = shell.look.unwrap_or(Vec2::ZERO);
+    let look = shell.pane.look.unwrap_or(Vec2::ZERO);
     shell.camera.update(Vec2::ZERO, look, 0.0, false);
     let key = |key| f32::from(u8::from(input.is_key_down(key)));
     let walk = Walk {

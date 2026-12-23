@@ -1,11 +1,8 @@
 //! A 3D view: a hole in the interface, through which the picture of the engine shows,
 //! that hands it the mouse.
 
-use super::{pixel_rect, window, Command, Link, Shared};
-use crate::{
-    editor::ui::{form::Drag, HeldModel},
-    interface::{WHEEL_NOTCH, WM_MOUSELEAVE},
-};
+use super::{pixel_rect, window, Link, Shared};
+use crate::interface::{WHEEL_NOTCH, WM_MOUSELEAVE};
 use gpui_kit::*;
 use std::{
     cell::Cell,
@@ -54,20 +51,6 @@ impl Viewport {
 
     pub fn place(&self) -> Option<[f32; 4]> {
         self.place.get()
-    }
-
-    /// Tells the engine about a model that is dragged over the view.
-    fn hold_model(&self, drag: Drag, at: Option<Point<Pixels>>, dropped: bool, window: &Window) {
-        let Drag::Model(model) = drag else { return };
-        let held = at.map(|at| {
-            let scale = window.scale_factor();
-            HeldModel {
-                model,
-                at: glam::Vec2::new(f32::from(at.x), f32::from(at.y)) * scale,
-                dropped,
-            }
-        });
-        self.shared.link.send(Command::HoldModel(held));
     }
 }
 
@@ -152,32 +135,18 @@ impl Focusable for Viewport {
 }
 
 impl Render for Viewport {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         let place = self.place.clone();
         let (link, focus) = (self.shared.link.clone(), self.focus.clone());
-        div()
-            .id("view")
-            .size_full()
-            .track_focus(&self.focus)
-            .on_drag_move(
-                cx.listener(|this, event: &DragMoveEvent<Drag>, window, cx| {
-                    let at = event.event.position;
-                    let inside = event.bounds.contains(&at).then_some(at);
-                    this.hold_model(*event.drag(cx), inside, false, window);
-                }),
+        div().id("view").size_full().track_focus(&self.focus).child(
+            canvas(
+                move |bounds, window, _| {
+                    place.set(Some(pixel_rect(bounds, window)));
+                    window.insert_hitbox(bounds, HitboxBehavior::Normal)
+                },
+                move |_, hitbox, window, _| forward_mouse(&link, &focus, &hitbox, window),
             )
-            .on_drop(cx.listener(|this, drag: &Drag, window, _| {
-                this.hold_model(*drag, Some(window.mouse_position()), true, window);
-            }))
-            .child(
-                canvas(
-                    move |bounds, window, _| {
-                        place.set(Some(pixel_rect(bounds, window)));
-                        window.insert_hitbox(bounds, HitboxBehavior::Normal)
-                    },
-                    move |_, hitbox, window, _| forward_mouse(&link, &focus, &hitbox, window),
-                )
-                .size_full(),
-            )
+            .size_full(),
+        )
     }
 }

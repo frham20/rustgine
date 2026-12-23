@@ -1,7 +1,10 @@
-//! The window of the editor. GPUI draws the panels, on the main thread, from the forms
-//! that the engine publishes (`ui::form`), and sends back what the user does to them.
-//! The engine draws the views on a thread of its own (`app`), in a layer of the window
-//! under the interface, which leaves them transparent.
+//! The windows of the editor: that of the scene, and the Asset Library. GPUI draws the
+//! panels, on the main thread, from the forms that the engine publishes (`ui::form`), and
+//! sends back what the user does to them. The engine draws the views on a thread of its own
+//! (`app`), in a layer of each window under the interface, which leaves them transparent.
+//!
+//! Each window has its own link to the engine. The library is closed and opened again while
+//! the editor runs; closing the main window ends them both.
 
 mod docks;
 mod editor;
@@ -11,7 +14,7 @@ mod link;
 mod view;
 mod window;
 
-pub use link::{Command, Layouts, Link, Places, Published};
+pub use link::{Command, Layouts, Link, OpenedLibrary, Places, Published};
 
 use super::{app, measure::Measure, persist::Persist};
 use crate::{
@@ -20,6 +23,7 @@ use crate::{
     window::OwnedWindow,
     AppResult,
 };
+use editor::{Editor, LibraryWindow, MainWindow};
 use gpui_kit::*;
 use std::{
     cell::RefCell,
@@ -37,6 +41,7 @@ use windows::Win32::{
 
 /// The interface units of the window when it opens.
 const WINDOW_SIZE: [f32; 2] = [1600.0, 1000.0];
+const LIBRARY_SIZE: [f32; 2] = [1200.0, 800.0];
 /// The pixels of a capture.
 const CAPTURE_SIZE: [i32; 2] = [1920, 1200];
 
@@ -56,19 +61,8 @@ pub fn run(options: Options) -> AppResult<()> {
         .run(move |cx| {
             gpui_kit::init(cx);
             component::Theme::change(component::ThemeMode::Dark, None, cx);
-            cx.on_window_closed(|cx, _| cx.quit()).detach();
-            let area = size(px(WINDOW_SIZE[0]), px(WINDOW_SIZE[1]));
-            let window = WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, area, cx))),
-                titlebar: Some(TitlebarOptions {
-                    title: Some("Rustgine  |  Terrain editor".into()),
-                    ..Default::default()
-                }),
-                // The views are under the interface.
-                window_background: WindowBackgroundAppearance::Transparent,
-                ..Default::default()
-            };
-            let opened = cx.open_window(window, {
+            let looks = window_options("Rustgine  |  Terrain editor", WINDOW_SIZE, cx);
+            let opened = cx.open_window(looks, {
                 let failure = failure.clone();
                 move |window, cx| open(options, failure, window, cx)
             });
@@ -82,6 +76,62 @@ pub fn run(options: Options) -> AppResult<()> {
         });
     let failed = seen.lock().unwrap_or_else(PoisonError::into_inner).take();
     failed.map_or(Ok(()), |error| Err(error.into()))
+}
+
+fn window_options(title: &'static str, [width, height]: [f32; 2], cx: &App) -> WindowOptions {
+    let area = size(px(width), px(height));
+    WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, area, cx))),
+        titlebar: Some(TitlebarOptions {
+            title: Some(title.into()),
+            ..Default::default()
+        }),
+        // The views are under the interface.
+        window_background: WindowBackgroundAppearance::Transparent,
+        ..Default::default()
+    }
+}
+
+/// Opens the window of the Asset Library, and hands it to the engine of the main one.
+fn open_library(
+    main: MainWindow,
+    cx: &mut App,
+) -> Task<gpui_kit::Result<WindowHandle<base::Root>>> {
+    let looks = window_options("Rustgine  |  Asset Library", LIBRARY_SIZE, cx);
+    cx.open_window(looks, move |window, cx| {
+        let (link, commands) = Link::new();
+        let link = Arc::new(link);
+        let hwnd = window::handle(window).unwrap_or_default();
+        // The hook goes first, so that the engine misses no message.
+        match unsafe { window::hook(hwnd, link.clone()) } {
+            Ok(()) => main.link.send(Command::OpenLibrary(OpenedLibrary {
+                hwnd,
+                link: link.clone(),
+                commands,
+            })),
+            Err(error) => {
+                eprintln!("The Asset Library could not open: {error}");
+                link.finish();
+            }
+        }
+        *main.library.borrow_mut() = Some(LibraryWindow {
+            hwnd,
+            link: link.clone(),
+        });
+        close_through(&link, window, cx);
+        let view = cx.new(|cx| Editor::library(main, hwnd, link, window, cx));
+        cx.new(|cx| base::Root::new(view, window, cx).bg(transparent_black()))
+    })
+}
+
+/// Has the engine close the window: it asks about the changes that are not saved, and lets
+/// go of the window before it is destroyed.
+fn close_through(link: &Arc<Link>, window: &Window, cx: &App) {
+    let link = link.clone();
+    window.on_window_should_close(cx, move |_, _| {
+        link.send(Command::Close);
+        false
+    });
 }
 
 /// Starts the engine in the new window, and builds its interface.
@@ -99,7 +149,16 @@ fn open(
         .as_ref()
         .map(|persist| persist.layouts.clone())
         .unwrap_or_default();
-    let engine = window::handle(window)
+    // The Asset Library does not outlive the main window.
+    let main = window.window_handle().window_id();
+    cx.on_window_closed(move |cx, closed| {
+        if closed == main {
+            cx.quit();
+        }
+    })
+    .detach();
+    let handle = window::handle(window);
+    let engine = handle
         .ok_or_else(|| "The window has no handle.".to_owned())
         .and_then(|hwnd| {
             // The hook goes first, so that the engine misses no message.
@@ -118,14 +177,14 @@ fn open(
             link.finish();
         })
         .ok();
-    let closing = link.clone();
-    // The engine asks about the changes that are not saved, and lets go of the window
-    // before it is destroyed.
-    window.on_window_should_close(cx, move |_, _| {
-        closing.send(Command::Close);
-        false
-    });
-    let view = cx.new(|cx| editor::Editor::new(link, engine, layouts, window, cx));
+    close_through(&link, window, cx);
+    let main = MainWindow {
+        hwnd: handle.unwrap_or_default(),
+        link,
+        layouts: Rc::new(RefCell::new(layouts)),
+        library: Rc::default(),
+    };
+    let view = cx.new(|cx| Editor::new(main, engine, window, cx));
     // The root would otherwise paint the background of the theme over the views.
     cx.new(|cx| base::Root::new(view, window, cx).bg(transparent_black()))
 }
@@ -156,8 +215,8 @@ fn start(
                 )?;
                 let host = app::Host {
                     hwnd,
-                    link: &link,
-                    commands: &commands,
+                    link: link.clone(),
+                    commands,
                     persist,
                     capture: None,
                     before_frame: &mut || {},
@@ -196,14 +255,15 @@ pub unsafe fn capture(options: &Options, path: &Path) -> AppResult<()> {
         Surface::Window,
     )?;
     let (link, commands) = Link::new();
+    let link = Arc::new(link);
     link.set_places(Places {
         view: Some([0.0, 0.0, size[0] as f32, size[1] as f32]),
         ..Default::default()
     });
     let host = app::Host {
         hwnd,
-        link: &link,
-        commands: &commands,
+        link,
+        commands,
         persist: None,
         capture: Some(path),
         before_frame: &mut || {

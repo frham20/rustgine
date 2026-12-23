@@ -1,51 +1,31 @@
-//! The bar under the menu bar, over the whole width of the window: Play, the choice of
-//! the workspace and the tools of the entities.
+//! The bar under the menu bar, over the whole width of the window: Play, the Asset
+//! Library and the tools of the entities.
 
 use super::{
     form::{Panel, Picture, Ui},
-    play, Shell, Workspace,
+    play, Shell,
 };
 use crate::editor::{tools::transform_tool::Tool, EditorState};
 
 pub fn draw(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
     ui.panel(Panel::Toolbar, || {
-        if play_button(ui, state, shell) {
+        if play_button(ui, state) {
             play::start(state, shell);
         }
         ui.same_line();
         ui.space();
-        workspace_switch(ui, shell);
-        if shell.workspace == Workspace::Scene {
-            ui.same_line();
-            ui.space();
-            entity_tools(ui, state);
-        }
-    });
-}
-
-/// The buttons that choose what the window is for.
-fn workspace_switch(ui: &Ui, shell: &mut Shell) {
-    for (workspace, help) in [
-        (
-            Workspace::Scene,
-            "Edit the scene: its sky, its terrain and its biomes.",
-        ),
-        (Workspace::Trees, "Make trees and see them in a preview."),
-        (
-            Workspace::Biomes,
-            "Choose the trees and the grass of a map, and see them on a patch.",
-        ),
-        (
-            Workspace::Models,
-            "Import models from USD files, for the entities to show.",
-        ),
-    ] {
         ui.same_line();
-        if ui.toggle_button(workspace.name(), shell.workspace == workspace) {
-            shell.workspace = workspace;
+        if ui.button("Asset Library") {
+            shell.library.show();
         }
-        ui.tooltip(help);
-    }
+        ui.tooltip(
+            "The window of the trees, the biomes and the models, to edit them and to drag them \
+             into the scene.",
+        );
+        ui.same_line();
+        ui.space();
+        entity_tools(ui, state);
+    });
 }
 
 /// The tools that select, move, turn and scale entities, and what they work in.
@@ -94,18 +74,14 @@ fn entity_tools(ui: &Ui, state: &mut EditorState) {
 }
 
 /// The button that starts the game. Returns whether it was pressed.
-fn play_button(ui: &Ui, state: &EditorState, shell: &Shell) -> bool {
-    // Not while the map is being generated, since the ground is not there yet,
-    // and not while the biome editor shows its patch in place of the map.
-    let patch = shell.workspace == Workspace::Biomes;
-    let blocked = state.generation_running() || patch;
+fn play_button(ui: &Ui, state: &EditorState) -> bool {
+    // Not while the map is being generated, since the ground is not there yet.
+    let blocked = state.generation_running();
     let pressed = {
         let _disabled = ui.disabled(blocked);
         ui.picture_button("Play", Picture::Play, false)
     };
-    ui.tooltip(if patch {
-        "Play walks on the map: leave the Biomes workspace first."
-    } else if blocked {
+    ui.tooltip(if blocked {
         "Play is not available while the map is generating."
     } else {
         "Play (Esc to exit). Starts from the camera entity that is set to play, \

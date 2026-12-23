@@ -245,6 +245,37 @@ impl ModelLibrary {
         Ok(())
     }
 
+    /// Adds a copy of a model, with an identity of its own. Returns that.
+    pub fn duplicate(&mut self, id: ModelId) -> Result<ModelId, String> {
+        let from = self.path(id).ok_or("The model is missing.")?;
+        let name = self.name(id).unwrap_or_default().to_owned();
+        let to = self.free_path(&name)?;
+        let mut model = file::load(&from)
+            .map_err(|error| format!("Could not open {}\n\n{error}", from.display()))?;
+        model.id = ModelId::random();
+        file::save(&model, &to)
+            .map_err(|error| format!("Could not save {}\n\n{error}", to.display()))?;
+        self.scan();
+        Ok(model.id)
+    }
+
+    /// The file of a new model of that name, or of the first free one after it.
+    fn free_path(&self, name: &str) -> Result<PathBuf, String> {
+        let folder = self
+            .folder
+            .as_ref()
+            .ok_or("There is no folder for models.")?;
+        let path = (1..)
+            .map(|number| match number {
+                1 => format!("{name}.{}", file::EXTENSION),
+                _ => format!("{name} {number}.{}", file::EXTENSION),
+            })
+            .map(|name| folder.join(name))
+            .find(|path| !path.exists())
+            .ok_or("There is no free name.")?;
+        Ok(path)
+    }
+
     /// Deletes the file of a model.
     pub fn delete(&mut self, id: ModelId) -> Result<(), String> {
         let path = self.path(id).ok_or("The model is missing.")?;
@@ -274,14 +305,7 @@ impl ModelLibrary {
         fs::create_dir_all(folder)
             .map_err(|error| format!("Could not make {}\n\n{error}", folder.display()))?;
         let stem = source.file_stem().unwrap_or_default().to_string_lossy();
-        let target = (1..)
-            .map(|number| match number {
-                1 => format!("{stem}.{}", file::EXTENSION),
-                _ => format!("{stem} {number}.{}", file::EXTENSION),
-            })
-            .map(|name| folder.join(name))
-            .find(|path| !path.exists())
-            .ok_or("There is no free name.")?;
+        let target = self.free_path(&stem)?;
         self.start(source.to_owned(), target, ModelId::random(), None)
     }
 

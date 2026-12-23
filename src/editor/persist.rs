@@ -172,13 +172,12 @@ fn visit(v: &mut dyn Visitor, shell: &mut Shell, state: &mut EditorState, render
     );
     v.flag("gizmo_local", &mut state.transform.local);
     v.flag("gizmo_snap", &mut state.transform.snap);
-    let mut workspace = shell.workspace as u32;
-    v.choice("workspace", &mut workspace, &[0, 1, 2, 3]);
-    shell.workspace = match workspace {
-        1 => Workspace::Trees,
+    let mut kind = shell.library.workspace as u32;
+    v.choice("library_workspace", &mut kind, &[1, 2, 3]);
+    shell.library.workspace = match kind {
         2 => Workspace::Biomes,
         3 => Workspace::Models,
-        _ => Workspace::Scene,
+        _ => Workspace::Trees,
     };
     // An entity is not kept: the entities belong to the map, and a map that is
     // open when the editor starts has none. Nor is the absence of a selection.
@@ -340,18 +339,22 @@ pub struct Persist {
     defaults: HashMap<String, String>,
     /// What the file held when it was opened.
     saved: HashMap<String, String>,
-    /// The layout of the panels, of each workspace that has one.
+    /// The layout of the panels.
     pub layouts: Layouts,
     pending_since: Option<Instant>,
     checked: Instant,
-    /// The last placement of the window that could be read, for the last save,
-    /// after the window is gone.
-    window: Option<String>,
+    /// The last placements of the windows that could be read: a window can be closed, or
+    /// already gone at the last save.
+    placements: [Option<String>; 2],
 }
 
 fn layout_key(workspace: Workspace) -> String {
-    format!("layout_{}", workspace.name().to_lowercase())
+    format!("panels_{}", workspace.name().to_lowercase())
 }
+
+const ASSETS_WIDTH: &str = "library_assets_width";
+/// The placement of the main window and of the Asset Library.
+const WINDOWS: [&str; 2] = ["window", "library_window"];
 
 impl Persist {
     /// Opens the file that this run keeps, unless the run does not use one. The
@@ -371,13 +374,16 @@ impl Persist {
         let saved = read(&path).map(|text| section(&text)).unwrap_or_default();
         Some(Self {
             path,
-            layouts: WORKSPACES.map(|workspace| saved.get(&layout_key(workspace)).cloned()),
+            layouts: Layouts {
+                panels: WORKSPACES.map(|workspace| saved.get(&layout_key(workspace)).cloned()),
+                assets_width: saved.get(ASSETS_WIDTH).and_then(|width| width.parse().ok()),
+            },
+            placements: WINDOWS.map(|key| saved.get(key).cloned()),
             saved,
             written: String::new(),
             defaults: HashMap::new(),
             pending_since: None,
             checked: Instant::now(),
-            window: None,
         })
     }
 
@@ -396,14 +402,25 @@ impl Persist {
             return;
         }
         visit(&mut Reader(&self.saved), shell, state, renderer);
-        restore_window(hwnd, &self.saved);
-        self.written = self.text(hwnd, shell, state, renderer);
+        self.restore_window(hwnd, 0);
+        self.written = self.text([Some(hwnd), None], shell, state, renderer);
+    }
+
+    /// Puts the window of the Asset Library where it was.
+    pub fn restore_library(&self, hwnd: HWND) {
+        self.restore_window(hwnd, 1);
+    }
+
+    fn restore_window(&self, hwnd: HWND, index: usize) {
+        if let Some(placement) = &self.placements[index] {
+            place_window(hwnd, placement);
+        }
     }
 
     /// What the file would hold.
     fn text(
         &mut self,
-        hwnd: HWND,
+        windows: [Option<HWND>; 2],
         shell: &mut Shell,
         state: &mut EditorState,
         renderer: &mut Renderer,
@@ -411,24 +428,30 @@ impl Persist {
         let mut writer = Writer::default();
         writer.line("version", VERSION);
         visit(&mut writer, shell, state, renderer);
-        self.window = window_line(hwnd).or(self.window.take());
-        if let Some(window) = &self.window {
-            writer.line("window", window);
+        for ((key, last), hwnd) in WINDOWS.into_iter().zip(&mut self.placements).zip(windows) {
+            *last = hwnd.and_then(window_line).or(last.take());
+            if let Some(placement) = last {
+                writer.line(key, placement);
+            }
         }
-        for (workspace, layout) in WORKSPACES.into_iter().zip(&self.layouts) {
+        for (workspace, layout) in WORKSPACES.into_iter().zip(&self.layouts.panels) {
             if let Some(layout) = layout {
                 writer.line(&layout_key(workspace), layout);
             }
+        }
+        if let Some(width) = self.layouts.assets_width {
+            writer.line(ASSETS_WIDTH, width);
         }
         format!("{SECTION}\n{}", writer.0)
     }
 
     /// Writes the file if something changed and stood still for a moment, and
-    /// when `force` is set. A running clock alone does not count as a change.
+    /// when `force` is set. A running clock alone does not count as a change. `windows` are
+    /// those of the editor and of the Asset Library, which may be closed.
     pub fn save(
         &mut self,
         force: bool,
-        hwnd: HWND,
+        windows: [Option<HWND>; 2],
         shell: &mut Shell,
         state: &mut EditorState,
         renderer: &mut Renderer,
@@ -438,7 +461,7 @@ impl Persist {
             return;
         }
         self.checked = now;
-        let text = self.text(hwnd, shell, state, renderer);
+        let text = self.text(windows, shell, state, renderer);
         let same = text == self.written;
         if same && !force {
             self.pending_since = None;
@@ -534,10 +557,7 @@ fn window_line(hwnd: HWND) -> Option<String> {
 }
 
 // Puts the window where it was, if some screen still shows it.
-fn restore_window(hwnd: HWND, values: &HashMap<String, String>) {
-    let Some(text) = values.get("window") else {
-        return;
-    };
+fn place_window(hwnd: HWND, text: &str) {
     let parts: Vec<i32> = text
         .split(',')
         .filter_map(|part| part.trim().parse().ok())

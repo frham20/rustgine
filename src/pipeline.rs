@@ -373,6 +373,7 @@ pub struct Pipelines {
     pub guides_hdr: ID3D12PipelineState,
 }
 
+#[derive(Clone)]
 pub struct ScenePipelines {
     pub grass: Option<GrassPipeline>,
     pub terrain: TerrainGraphics,
@@ -394,12 +395,14 @@ impl ModelFaces {
     const ALL: [Self; 3] = [Self::Front, Self::TwoSided, Self::Cutout];
 }
 
+#[derive(Clone)]
 struct ModelPipeline {
     surface: SurfacePipelines,
     shadow: ID3D12PipelineState,
 }
 
 /// The pipelines of the models, in the order of `ModelFaces::ALL`.
+#[derive(Clone)]
 pub struct ModelPipelines(Vec<ModelPipeline>);
 
 impl ModelPipelines {
@@ -412,6 +415,7 @@ impl ModelPipelines {
     }
 }
 
+#[derive(Clone)]
 pub struct SceneryPipelines {
     /// Settles the trees on the ground.
     pub forest_root: ID3D12RootSignature,
@@ -431,6 +435,7 @@ pub struct SceneryPipelines {
     pub cloud_shadow: ID3D12PipelineState,
 }
 
+#[derive(Clone)]
 pub struct TerrainGraphics {
     pub surface: SurfacePipelines,
     pub shadow: ID3D12PipelineState,
@@ -456,6 +461,7 @@ pub enum SurfaceTarget {
     Water,
 }
 
+#[derive(Clone)]
 pub struct SurfacePipelines {
     geometry: ID3D12PipelineState,
     depth: ID3D12PipelineState,

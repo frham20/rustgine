@@ -1,0 +1,233 @@
+//! A map on the GPU, with all that it takes to draw it: its terrain and what grows on it,
+//! its shadows and the targets of its picture. The renderer has one for the map of the
+//! scene, and another for the test patch while the biome editor shows it.
+
+use super::{
+    far_shadows, guides,
+    layout::{
+        BUFFER_COUNT, CLOUD_SHADOW_RTV, CLOUD_SHADOW_SIZE, CLOUD_SHADOW_SRV, OVERLAY_SRV,
+        PREVIEW_DSV, PREVIEW_RTV, SAMPLE_STATE, VIEW_RTV,
+    },
+    map_sync::MapSync,
+    overlay,
+    presenter::Display,
+    scene::RenderScene,
+    shared::Shared,
+    targets::{create_cloud_target, create_shadow, Targets},
+};
+use crate::{
+    clouds::Drift,
+    gpu::*,
+    scene::{Frame, SHADOW_CASCADES},
+    terrain::{map::TerrainMap, LodFeedback},
+};
+use std::mem::size_of;
+use windows::{
+    core::Result,
+    Win32::Graphics::{Direct3D12::*, Dxgi::Common::*},
+};
+
+/// What one frame in flight writes for a world.
+pub(super) struct WorldSlot {
+    pub(super) constants: ID3D12Resource,
+    pub(super) lod_feedback: LodFeedback,
+    /// The lines of the editor's guides, as the view draws them.
+    pub(super) guides: ID3D12Resource,
+}
+
+/// The tone mapped image of a world, in the encoding of the window that shows it.
+pub(super) struct ViewTarget {
+    pub(super) color: ID3D12Resource,
+    size: [u32; 2],
+    hdr: bool,
+}
+
+pub(super) struct World {
+    pub(super) rtv: Descriptors,
+    pub(super) dsv: Descriptors,
+    pub(super) srv: Descriptors,
+    pub(super) slots: Vec<WorldSlot>,
+    pub(super) targets: Option<Targets>,
+    pub(super) shadow: ID3D12Resource,
+    pub(super) cloud_shadow: ID3D12Resource,
+    pub(super) cloud_drift: Drift,
+    /// How many lights that mattered the last frame left out.
+    pub(super) lights_skipped: usize,
+    pub(super) scenery_shadows_valid: bool,
+    pub(super) far_shadows: far_shadows::FarShadows,
+    pub(super) map_sync: MapSync,
+    pub(super) scene: RenderScene,
+    /// The image that the editor shows in a panel.
+    pub(super) view: Option<ViewTarget>,
+}
+
+/// The heap of a world, which its shaders and those of the interface read.
+pub(super) unsafe fn texture_heap(device: &ID3D12Device) -> Result<Descriptors> {
+    Descriptors::new(
+        device,
+        D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV,
+        (OVERLAY_SRV + overlay::TEXTURE_SLOTS) as u32,
+    )
+}
+
+impl World {
+    /// Shows `map`, with the views of its textures in `srv`. Waits for the GPU.
+    pub(super) unsafe fn new(gpu: &mut Shared, srv: Descriptors, map: &TerrainMap) -> Result<Self> {
+        gpu.show_textures(&srv);
+        let scene = gpu.run_now(|gpu, staging| {
+            RenderScene::new(
+                &gpu.device,
+                &gpu.list,
+                &gpu.pipes.root,
+                gpu.scene_pipes.clone(),
+                BUFFER_COUNT,
+                gpu.options,
+                &srv,
+                staging,
+                map,
+            )
+        })?;
+        let device = &gpu.device;
+        let rtv = Descriptors::new(
+            device,
+            D3D12_DESCRIPTOR_HEAP_TYPE_RTV,
+            PREVIEW_RTV as u32 + 1,
+        )?;
+        let dsv = Descriptors::new(
+            device,
+            D3D12_DESCRIPTOR_HEAP_TYPE_DSV,
+            PREVIEW_DSV as u32 + 1,
+        )?;
+        let bytes = size_of::<Frame>()
+            .next_multiple_of(D3D12_CONSTANT_BUFFER_DATA_PLACEMENT_ALIGNMENT as usize);
+        let mut slots = Vec::new();
+        for _ in 0..BUFFER_COUNT {
+            slots.push(WorldSlot {
+                lod_feedback: LodFeedback::new(device)?,
+                constants: buffer(
+                    device,
+                    bytes as u64,
+                    D3D12_HEAP_TYPE_UPLOAD,
+                    D3D12_RESOURCE_STATE_GENERIC_READ,
+                )?,
+                guides: guides::vertex_buffer(device)?,
+            });
+        }
+        let shadow = create_shadow(device, &dsv, &srv, gpu.shadow_size, SHADOW_CASCADES)?;
+        let cloud_shadow = resource(
+            device,
+            D3D12_HEAP_TYPE_DEFAULT,
+            &texture(
+                CLOUD_SHADOW_SIZE,
+                CLOUD_SHADOW_SIZE,
+                DXGI_FORMAT_R8_UNORM,
+                D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET,
+            ),
+            SAMPLE_STATE,
+            None,
+        )?;
+        device.CreateRenderTargetView(&cloud_shadow, None, rtv.cpu(CLOUD_SHADOW_RTV));
+        device.CreateShaderResourceView(&cloud_shadow, None, srv.cpu(CLOUD_SHADOW_SRV));
+        Ok(Self {
+            slots,
+            targets: None,
+            shadow,
+            cloud_shadow,
+            cloud_drift: Drift::default(),
+            lights_skipped: 0,
+            scenery_shadows_valid: false,
+            far_shadows: far_shadows::FarShadows::new(),
+            map_sync: MapSync::new(device)?,
+            scene,
+            view: None,
+            rtv,
+            dsv,
+            srv,
+        })
+    }
+
+    /// Makes the targets of the scene match `size`.
+    pub(super) unsafe fn fit_targets(&mut self, gpu: &mut Shared, size: [u32; 2]) -> Result<()> {
+        if self
+            .targets
+            .as_ref()
+            .is_some_and(|targets| targets.size == size)
+        {
+            return Ok(());
+        }
+        // The old ones may still be in use by the GPU.
+        gpu.idle()?;
+        self.targets = None;
+        self.targets = Some(Targets::new(
+            &gpu.device,
+            &self.rtv,
+            &self.dsv,
+            &self.srv,
+            size,
+            gpu.cloud_quality.resolution_divisor,
+        )?);
+        Ok(())
+    }
+
+    /// Makes the image and the targets of the scene match `size` and the window that shows
+    /// them. Returns the image if it is another one.
+    pub(super) unsafe fn fit_view(
+        &mut self,
+        gpu: &mut Shared,
+        size: [u32; 2],
+        display: Display,
+    ) -> Result<Option<&ID3D12Resource>> {
+        self.fit_targets(gpu, size)?;
+        if self
+            .view
+            .as_ref()
+            .is_some_and(|view| view.size == size && view.hdr == display.hdr)
+        {
+            return Ok(None);
+        }
+        gpu.idle()?;
+        let color = resource(
+            &gpu.device,
+            D3D12_HEAP_TYPE_DEFAULT,
+            &texture(
+                size[0],
+                size[1],
+                display.format(),
+                D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET,
+            ),
+            SAMPLE_STATE,
+            None,
+        )?;
+        gpu.device
+            .CreateRenderTargetView(&color, None, self.rtv.cpu(VIEW_RTV));
+        let view = self.view.insert(ViewTarget {
+            color,
+            size,
+            hdr: display.hdr,
+        });
+        Ok(Some(&view.color))
+    }
+
+    /// Takes the resolution of the clouds. The GPU must be idle.
+    pub(super) unsafe fn resize_clouds(&mut self, gpu: &Shared, divisor: u32) -> Result<()> {
+        if let Some(targets) = &mut self.targets {
+            targets.clouds =
+                create_cloud_target(&gpu.device, &self.rtv, &self.srv, targets.size, divisor)?;
+        }
+        Ok(())
+    }
+
+    /// Takes the size of the shadow map. The GPU must be idle.
+    pub(super) unsafe fn resize_shadow(&mut self, gpu: &Shared, size: u32) -> Result<()> {
+        self.shadow = create_shadow(&gpu.device, &self.dsv, &self.srv, size, SHADOW_CASCADES)?;
+        self.scenery_shadows_valid = false;
+        self.far_shadows.redraw();
+        Ok(())
+    }
+}
+
+/// A world, for what changes the map that it shows.
+pub struct Stage<'a> {
+    pub(super) gpu: &'a mut Shared,
+    pub(super) world: &'a mut World,
+}

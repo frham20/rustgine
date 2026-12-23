@@ -74,11 +74,6 @@ impl FileMenu {
     pub fn report(&mut self, message: String) {
         self.error = Some(message);
     }
-
-    /// What the dialog of the file errors shows, to be set by a panel.
-    pub fn error_mut(&mut self) -> &mut Option<String> {
-        &mut self.error
-    }
 }
 
 /// Draws the items of the File menu, while it is open.

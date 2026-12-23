@@ -5,7 +5,7 @@ use crate::biomes::biome::Biome;
 use crate::ecs::world::World;
 use crate::terrain::{
     map::{DirtyRect, TerrainMap},
-    trees::{Area, TreeLayer},
+    trees::{Area, PlacedTree, TreeLayer},
 };
 use glam::UVec2;
 use std::{
@@ -34,7 +34,12 @@ enum Step {
     Map(Box<TerrainMap>),
     /// The placed trees and erased discs on the other side of this step, swapped
     /// with the current ones, and the part of the map plane that they changed.
-    Trees { other: TreeLayer, area: Area },
+    /// The biome goes with them if the step added the species of a tree to it.
+    Trees {
+        other: TreeLayer,
+        area: Area,
+        biome: Option<Box<Biome>>,
+    },
     /// The biome on the other side of this step, swapped with the current one.
     Biome(Box<Biome>),
     /// The entities on the other side of this step, swapped with the current ones.
@@ -56,7 +61,9 @@ impl Step {
                     .sum::<usize>()
                     + map.trees.bytes()
             }
-            Self::Trees { other, .. } => other.bytes(),
+            Self::Trees { other, biome, .. } => {
+                other.bytes() + biome.as_ref().map_or(0, |_| size_of::<Biome>())
+            }
             Self::Biome(_) => size_of::<Biome>(),
             Self::Entities(world) => world.bytes(),
         }
@@ -68,6 +75,10 @@ impl Step {
             Self::Trees { area, .. } => Some(*area),
             _ => None,
         }
+    }
+
+    fn changes_biome(&self) -> bool {
+        matches!(self, Self::Biome(_) | Self::Trees { biome: Some(_), .. })
     }
 
     /// Writes the old or the new side of the step into `map`. Returns `None` when
@@ -96,8 +107,11 @@ impl Step {
                 std::mem::swap(&mut map.atmosphere, &mut other.atmosphere);
                 Some(DirtyRect::all(map))
             }
-            Self::Trees { other, .. } => {
+            Self::Trees { other, biome, .. } => {
                 std::mem::swap(&mut map.trees, other);
+                if let Some(biome) = biome {
+                    std::mem::swap(&mut map.biome, biome);
+                }
                 Some(DirtyRect::EMPTY)
             }
             Self::Biome(other) => {
@@ -235,6 +249,7 @@ impl History {
                 self.push(Step::Trees {
                     other: before,
                     area,
+                    biome: None,
                 });
             }
         }
@@ -282,6 +297,22 @@ impl History {
         self.push(Step::Biome(Box::new(old)));
     }
 
+    /// Plants a tree as one undo step, after the map has taken `biome` if the tree is of a
+    /// species that only this one has.
+    pub fn plant(
+        &mut self,
+        map: &mut TerrainMap,
+        area: Area,
+        tree: PlacedTree,
+        biome: Option<Biome>,
+    ) {
+        self.commit(map);
+        let other = map.trees.clone();
+        map.trees.placed.push(tree);
+        let biome = biome.map(|biome| Box::new(std::mem::replace(&mut map.biome, biome)));
+        self.push(Step::Trees { other, area, biome });
+    }
+
     /// Whether undo or redo changed the biome since the last call.
     pub fn take_biome_change(&mut self) -> bool {
         std::mem::take(&mut self.biome_change)
@@ -313,7 +344,7 @@ impl History {
             return DirtyRect::EMPTY;
         };
         let area = step.tree_area();
-        self.biome_change |= matches!(step, Step::Biome(_));
+        self.biome_change |= step.changes_biome();
         self.entities_change |= matches!(step, Step::Entities(_));
         match step.apply(map, world, true) {
             Some(changed) => {
@@ -332,7 +363,7 @@ impl History {
             return DirtyRect::EMPTY;
         };
         let area = step.tree_area();
-        self.biome_change |= matches!(step, Step::Biome(_));
+        self.biome_change |= step.changes_biome();
         self.entities_change |= matches!(step, Step::Entities(_));
         match step.apply(map, world, false) {
             Some(changed) => {

@@ -21,7 +21,9 @@ pub enum Texture {
     Icons,
     /// The image of the scene, already in the encoding of the swap chain.
     View,
-    /// The picture of the preview of a workspace.
+    /// The image of the test patch of the biome editor, encoded alike.
+    Patch,
+    /// The picture of the preview of the tree editor or of the models.
     Preview,
 }
 

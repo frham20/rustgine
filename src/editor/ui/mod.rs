@@ -4,15 +4,16 @@
 
 pub mod atmosphere_group;
 pub mod biome_group;
-pub mod biome_library;
 pub mod biome_panel;
 pub mod biome_preview;
+pub mod drop_asset;
 pub mod entity_panel;
 pub mod file_menu;
 pub mod form;
 pub mod generator_panel;
 pub mod hdr_panel;
 pub mod icons;
+pub mod library;
 pub mod model_panel;
 pub mod model_preview;
 pub mod orbit;
@@ -22,7 +23,7 @@ pub mod properties_panel;
 pub mod scene_panel;
 pub mod settings_panel;
 pub mod toolbar;
-pub mod tree_library;
+pub mod tree_export;
 pub mod tree_panel;
 pub mod tree_preview;
 pub mod view_panel;
@@ -36,32 +37,30 @@ use super::{
 };
 use crate::{
     camera::Camera,
-    ecs::{
-        component::Camera as EntityCamera,
-        id::{EntityId, ModelId},
-        world::World,
-    },
+    ecs::{component::Camera as EntityCamera, id::EntityId, world::World},
     interface::{Sketch, VK_ESCAPE, VK_HOME},
     player::Player,
     renderer::{Guide, RenderMode, Renderer},
     scene::{Animation, ModelInstance},
 };
+use drop_asset::HeldAsset;
 use form::Ui;
-use glam::Vec2;
-use view_panel::ViewInput;
+use library::Library;
+use view_panel::{Pane, ViewInput};
 
-/// What the window is for: each has its own panels and its own layout.
+/// A set of panels around a view, with a layout of its own. The main window has that of the
+/// scene, and the Asset Library that of the kind of the asset that is open in it.
 #[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
 pub enum Workspace {
-    /// The scene: its sky, its terrain and its biomes, with the tools that edit
-    /// them.
+    /// The scene: its sky, its terrain, its biomes and its entities, with the tools that
+    /// edit them.
     #[default]
     Scene,
     /// The trees: their parameters and their preview.
     Trees,
     /// The biomes: the trees and the grass of a map, seen on a test patch.
     Biomes,
-    /// The models: the library, the import, the preview and the distances of a model.
+    /// The models: the preview of one, its facts and its distances.
     Models,
 }
 
@@ -105,16 +104,6 @@ pub enum SceneItem {
     None = 4,
 }
 
-/// A model that is dragged from the library over the view.
-#[derive(Clone, Copy)]
-pub struct HeldModel {
-    pub model: ModelId,
-    /// Where the mouse is, in pixels.
-    pub at: Vec2,
-    /// It was let go there.
-    pub dropped: bool,
-}
-
 /// The state of the window around the map: its panels and the camera.
 pub struct Shell {
     pub camera: Camera,
@@ -123,31 +112,22 @@ pub struct Shell {
     pub render_mode: RenderMode,
     /// Whether the status bar is shown.
     pub status_bar: bool,
-    pub workspace: Workspace,
+    pub library: Library,
     /// The element of the scene whose properties are shown.
     pub selection: SceneItem,
     /// The entity that `SceneItem::Entity` is.
     pub entity: Option<EntityId>,
     /// What the panels of the entities remember between frames.
     pub entity_ui: scene_panel::EntityUi,
-    /// What the lists of models remember between frames.
-    pub model_ui: model_panel::ModelUi,
-    pub held_model: Option<HeldModel>,
+    /// The asset that is dragged from the library over the window.
+    pub held: Option<HeldAsset>,
     /// The model that is held over the view, at the place where it would go.
     pub dropping: Option<ModelInstance>,
     /// Text for the clipboard, which the interface takes.
     pub copy: Option<String>,
     pub settings: settings_panel::SettingsState,
-    pub view_input: ViewInput,
-    /// Physical pixels per interface unit.
-    pub scale: f32,
-    /// Mouse movement in pixels while the cursor is held for mouse look.
-    pub look: Option<Vec2>,
-    /// The size in pixels of the view that this frame shows, if it shows one.
-    pub scene_size: Option<[u32; 2]>,
-    /// The place of the view of the workspace in the window, in physical pixels: left,
-    /// top, right, bottom. `None` while the interface shows none.
-    pub view_rect: Option<[f32; 4]>,
+    /// The view of the scene in its window.
+    pub pane: Pane,
     pub fps: u32,
     /// Set by the View menu: every setting goes back to its default.
     pub reset_settings: bool,
@@ -173,20 +153,15 @@ impl Shell {
             animation,
             render_mode: RenderMode::default(),
             status_bar: true,
-            workspace: Workspace::default(),
+            library: Library::default(),
             selection: SceneItem::default(),
             entity: None,
             entity_ui: Default::default(),
-            model_ui: Default::default(),
-            held_model: None,
+            held: None,
             dropping: None,
             copy: None,
             settings: Default::default(),
-            view_input: ViewInput::default(),
-            scale: 1.0,
-            look: None,
-            scene_size: None,
-            view_rect: None,
+            pane: Pane::default(),
             fps: 0,
             layout_resets: 0,
             reset_settings: false,
@@ -218,29 +193,19 @@ impl Shell {
     }
 }
 
-/// The panels, the menus and the dialogs, which may change anything.
+/// The panels, the menus and the dialogs of the main window, which may change anything.
 pub fn panels(ui: &Ui, state: &mut EditorState, shell: &mut Shell, renderer: &mut Renderer) {
     toolbar::draw(ui, state, shell);
-    // The rest is still that of the workspace that is on screen, or of the next one.
-    match shell.workspace {
-        Workspace::Scene => scene_panels(ui, state, shell, renderer),
-        Workspace::Trees => trees_panels(ui, state),
-        Workspace::Biomes => {
-            view_panel::toolbar(ui, shell);
-            biome_panel::draw(ui, state);
-            biome_library::draw(ui, state);
-        }
-        Workspace::Models => models_panels(ui, state, shell),
-    }
+    scene_panels(ui, state, shell, renderer);
     menus(ui, state, shell);
     if shell.status_bar {
-        status_bar(ui, state, shell);
+        scene_status(ui, state, shell);
     }
     file_menu::dialogs(ui, state);
     generator_panel::running_dialog(ui, state);
 }
 
-/// The view of the workspace, its tools and the keys, once per frame.
+/// The view of the scene, its tools and the keys, once per frame.
 pub fn views(sketch: &Sketch, state: &mut EditorState, shell: &mut Shell, renderer: &mut Renderer) {
     shell.guides.clear();
     shell.dropping = None;
@@ -253,22 +218,13 @@ pub fn views(sketch: &Sketch, state: &mut EditorState, shell: &mut Shell, render
     }
     file_menu::shortcuts(sketch, state);
     if sketch.is_key_pressed(VK_HOME) {
-        frame(state, shell);
+        shell.frame_map(state);
     }
     state.view = None;
-    shell.scene_size = None;
-    if shell.workspace == Workspace::Scene {
-        scene_view(sketch, state, shell, renderer);
-    } else {
-        shell.through = None;
-        match shell.workspace {
-            Workspace::Trees => tree_preview::draw(sketch, &mut state.tree_editor, shell),
-            Workspace::Models => model_preview::draw(sketch, state, renderer.models(), shell),
-            _ => biome_preview::draw(sketch, state, shell),
-        }
-    }
-    if shell.scene_size.is_none() {
-        shell.view_input = ViewInput::default();
+    shell.pane.size = None;
+    scene_view(sketch, state, shell, renderer);
+    if shell.pane.size.is_none() {
+        shell.pane.input = ViewInput::default();
     }
 }
 
@@ -292,10 +248,6 @@ fn forget_missing(state: &EditorState, shell: &mut Shell) {
 fn scene_panels(ui: &Ui, state: &mut EditorState, shell: &mut Shell, renderer: &mut Renderer) {
     forget_missing(state, shell);
     scene_panel::draw(ui, state, shell);
-    let added = model_panel::beside_scene(ui, &mut state.models, &mut shell.model_ui);
-    if let Some(model) = added {
-        scene_panel::add_model(state, shell, model, None);
-    }
     properties_panel::draw(ui, state, shell);
     settings_panel::draw(ui, shell, renderer);
     view_panel::scene_toolbar(ui, state, shell, renderer.models());
@@ -335,7 +287,7 @@ fn entity_tools(
     // A folder has no place in the view: no handles and no marker.
     let selected =
         scene_panel::selected_entity(state, shell).filter(|&id| !state.entities.is_folder(id));
-    let flying = shell.view_input.flying;
+    let flying = shell.pane.input.flying;
     // Hidden by what is in front of them, unlike the handles drawn next.
     shell.guides = visuals::guides(state, renderer.models(), selected);
     let taken = transform_tool::update(sketch, state, selected, flying);
@@ -351,38 +303,6 @@ fn entity_tools(
     }
 }
 
-/// The panels of the trees.
-fn trees_panels(ui: &Ui, state: &mut EditorState) {
-    let before = state.map.biome.clone();
-    if tree_panel::parameters(ui, &mut state.tree_editor, &mut state.map.biome) {
-        // Taking the tree for the map is one step that Undo takes back.
-        let after = std::mem::replace(&mut state.map.biome, before);
-        state.history.replace_biome(&mut state.map, after);
-        state.unsaved = true;
-    }
-    let error = state.files.error_mut();
-    tree_library::draw(ui, &mut state.tree_editor, error);
-    tree_preview::toolbar(ui, &mut state.tree_editor);
-}
-
-/// The panels of the models.
-fn models_panels(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
-    let library = &mut state.models;
-    let added = model_panel::library(
-        ui,
-        library,
-        &mut shell.model_ui,
-        &state.entities,
-        state.files.error_mut(),
-    );
-    model_panel::facts(ui, library);
-    model_preview::toolbar(ui, library, &mut state.model_view);
-    if let Some(model) = added {
-        scene_panel::add_model(state, shell, model, None);
-        shell.workspace = Workspace::Scene;
-    }
-}
-
 /// The menu bar. The interface adds what shows and hides the panels to the View menu.
 fn menus(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
     ui.menu("File", || file_menu::items(ui, state));
@@ -391,7 +311,7 @@ fn menus(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
         ui.menu_toggle("Status bar", &mut shell.status_bar);
         ui.menu_separator();
         if ui.menu_item("Frame the map", "Home", true) {
-            frame(state, shell);
+            shell.frame_map(state);
         }
         if ui.menu_item("Reset layout", "", true) {
             shell.reset_layout();
@@ -402,69 +322,8 @@ fn menus(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
     });
 }
 
-/// Puts the camera of the workspace back: over the map, or at the forest of the
-/// preview.
-fn frame(state: &mut EditorState, shell: &mut Shell) {
-    if shell.workspace == Workspace::Biomes {
-        state.biomes.reset_camera();
-    } else {
-        shell.frame_map(state);
-    }
-}
-
-/// The facts of the workspace on the left, and the controls on the right.
-fn status_bar(ui: &Ui, state: &EditorState, shell: &Shell) {
-    let fps = shell.fps;
-    let (left, right) = match shell.workspace {
-        Workspace::Biomes => {
-            let biome = &state.biomes.edited;
-            (
-                format!(
-                    "Biome {}   |   {} trees   |   Forest density {:.2}   |   Grass {} %",
-                    biome.name,
-                    biome.trees.len(),
-                    biome.forest_density,
-                    biome.grass.density_percent,
-                ),
-                format!("Hold the right button to fly   |   {fps} FPS"),
-            )
-        }
-        Workspace::Models => (
-            match state.models.entries().len() {
-                1 => "1 model".to_owned(),
-                count => format!("{count} models"),
-            },
-            format!("{fps} FPS"),
-        ),
-        Workspace::Trees => {
-            let mesh = state.tree_editor.mesh();
-            (
-                format!(
-                    "Tree   |   {:.1} m high, {:.1} m wide   |   {} triangles   |   Seed {}",
-                    mesh.max.y,
-                    mesh.crown_diameter(),
-                    mesh.triangle_count(),
-                    state.tree_editor.params.seed,
-                ),
-                format!("Drag to turn   Wheel to zoom   |   {fps} FPS"),
-            )
-        }
-        Workspace::Scene => (
-            scene_status(state, shell),
-            if shell.view_input.flying {
-                format!(
-                    "WASD, Q/E fly  Shift faster  Wheel {:.0} km/h",
-                    shell.camera.speed_kmh
-                )
-            } else {
-                format!("Wheel brush size   Hold the right button to fly   |   {fps} FPS")
-            },
-        ),
-    };
-    ui.status(left, right);
-}
-
-fn scene_status(state: &EditorState, shell: &Shell) -> String {
+/// The facts of the map on the left of the status bar, and the controls on the right.
+fn scene_status(ui: &Ui, state: &EditorState, shell: &Shell) {
     let map = &state.map;
     let side_km = map.side_m() / 1000.0;
     let eye = shell.camera.eye;
@@ -484,5 +343,16 @@ fn scene_status(state: &EditorState, shell: &Shell) -> String {
             crate::scene::MAX_LIGHTS
         );
     }
-    description
+    let controls = if shell.pane.input.flying {
+        format!(
+            "WASD, Q/E fly  Shift faster  Wheel {:.0} km/h",
+            shell.camera.speed_kmh
+        )
+    } else {
+        format!(
+            "Wheel brush size   Hold the right button to fly   |   {} FPS",
+            shell.fps
+        )
+    };
+    ui.status(description, controls);
 }
