@@ -221,7 +221,7 @@ pub unsafe fn capture(options: &Options, path: &Path) -> AppResult<()> {
 pub struct Shared {
     link: Arc<Link>,
     published: RefCell<Arc<Published>>,
-    /// Where the views and the patches are, as this frame lays them out.
+    /// Where the patches are, as this frame lays them out.
     places: RefCell<Places>,
 }
 

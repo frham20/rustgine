@@ -1,13 +1,13 @@
 //! The panels around the view of each workspace, which the user moves, hides and
 //! shows, and their layout in the settings file.
 
-use super::{form_view::FormView, view::Viewport, Shared};
+use super::{form_view::FormView, view::Viewport, Published, Shared};
 use crate::editor::ui::{form::Panel, Workspace, WORKSPACES};
 use component::{
     button::{Button, ButtonVariants as _},
     dock::{
         self, BasePanelView, DockArea, DockAreaRenderer, DockAreaState, DockLayout, DockSkin,
-        PanelInfo, PanelState, TabGroupRenderer,
+        PanelInfo, PanelState, TabGroup, TabGroupRenderer,
     },
     ActiveTheme as _, Icon, Sizable as _, StyledExt as _,
 };
@@ -80,6 +80,8 @@ pub struct DockPanel {
     title: &'static str,
     content: Content,
     visible: bool,
+    /// The tabs that it is one of.
+    group: Option<WeakEntity<TabGroup>>,
 }
 
 enum Content {
@@ -104,6 +106,7 @@ impl DockPanel {
             title,
             content,
             visible: true,
+            group: None,
         }
     }
 
@@ -170,6 +173,10 @@ impl dock::BasePanel for DockPanel {
 
     fn zoomable(&self, _: &App) -> bool {
         false
+    }
+
+    fn on_added_to(&mut self, group: WeakEntity<TabGroup>, _: &mut Window, _: &mut Context<Self>) {
+        self.group = Some(group);
     }
 
     fn dump(&self, _: &App) -> PanelState {
@@ -300,6 +307,37 @@ impl Docks {
         );
         self.area
             .update(cx, |area, cx| area.set_center(layout, window, cx));
+    }
+
+    /// Where the view is, unless it is hidden or behind another tab. The panels are not
+    /// laid out again at every frame, so the last place that the view had counts.
+    pub fn view_place(&self, cx: &App) -> Option<[f32; 4]> {
+        self.panels.iter().find_map(|entity| {
+            let panel = entity.read(cx);
+            let Content::View { view, .. } = &panel.content else {
+                return None;
+            };
+            let group = panel.group.as_ref()?.upgrade()?;
+            let shown = group.read(cx).active_panel(cx)?.panel_id(cx);
+            let place = view.read(cx).place();
+            place.filter(|_| panel.visible && shown == entity.entity_id().into())
+        })
+    }
+
+    /// Draws again the panels that do not show `now` yet. GPUI keeps the others as they
+    /// are.
+    pub fn follow(&self, before: &Published, now: &Published, cx: &mut App) {
+        for panel in &self.panels {
+            let (panel, form) = match &panel.read(cx).content {
+                Content::Form(form) => (form.read(cx).panel(), form.clone()),
+                Content::View { bar, .. } => (Panel::ViewBar, bar.clone()),
+            };
+            let same = before.forms.panels.get(&panel) == now.forms.panels.get(&panel);
+            // A control may wait for the engine, even if nothing else changes.
+            if !same || before.seen != now.seen {
+                form.update(cx, |_, cx| cx.notify());
+            }
+        }
     }
 
     /// Gives the keys to the view, if it shows.

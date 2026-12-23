@@ -109,6 +109,10 @@ impl FormView {
         }
     }
 
+    pub fn panel(&self) -> Panel {
+        self.panel
+    }
+
     fn form(&self) -> Option<Arc<Form>> {
         let published = self.shared.published();
         published.forms.panels.get(&self.panel).cloned()

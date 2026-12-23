@@ -8,6 +8,7 @@ use crate::{
 };
 use gpui_kit::*;
 use std::{
+    cell::Cell,
     rc::Rc,
     sync::{atomic::Ordering::Relaxed, Arc},
 };
@@ -21,6 +22,8 @@ const RIGHT: u8 = 2;
 pub struct Viewport {
     shared: Rc<Shared>,
     focus: FocusHandle,
+    /// Where it was last laid out, in physical pixels.
+    place: Rc<Cell<Option<[f32; 4]>>>,
 }
 
 /// The bit of a button in `Link::buttons`, and its messages.
@@ -45,7 +48,12 @@ impl Viewport {
         Self {
             shared,
             focus: cx.focus_handle(),
+            place: Rc::default(),
         }
+    }
+
+    pub fn place(&self) -> Option<[f32; 4]> {
+        self.place.get()
     }
 
     /// Tells the engine about a model that is dragged over the view.
@@ -142,7 +150,7 @@ impl Focusable for Viewport {
 
 impl Render for Viewport {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let shared = self.shared.clone();
+        let place = self.place.clone();
         let (link, focus) = (self.shared.link.clone(), self.focus.clone());
         div()
             .id("view")
@@ -161,7 +169,7 @@ impl Render for Viewport {
             .child(
                 canvas(
                     move |bounds, window, _| {
-                        shared.places.borrow_mut().view = Some(pixel_rect(bounds, window));
+                        place.set(Some(pixel_rect(bounds, window)));
                         window.insert_hitbox(bounds, HitboxBehavior::Normal)
                     },
                     move |_, hitbox, window, _| forward_mouse(&link, &focus, &hitbox, window),

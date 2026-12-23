@@ -134,7 +134,10 @@ impl Editor {
         let version = link.version();
         if version != self.version {
             self.version = version;
-            *self.shared.published.borrow_mut() = link.published();
+            let published = link.published();
+            let before = self.shared.published.replace(published.clone());
+            self.docks_of(published.workspace)
+                .follow(&before, &published, cx);
             self.follow(window, cx);
             cx.notify();
         }
@@ -178,6 +181,15 @@ impl Editor {
 
     fn docks_of(&self, workspace: Workspace) -> &Docks {
         &self.docks[workspace as usize]
+    }
+
+    fn view_place(&self, cx: &App) -> Option<[f32; 4]> {
+        if self.playing {
+            self.game.read(cx).place()
+        } else {
+            let workspace = self.shared.published.borrow().workspace;
+            self.docks_of(workspace).view_place(cx)
+        }
     }
 
     /// Hands the layouts to the engine, which keeps the settings file.
@@ -425,7 +437,7 @@ fn fill_menu(popup: PopupMenu, menu: &Menu, link: &Arc<Link>) -> PopupMenu {
 
 impl Render for Editor {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        // This frame says again where the views are.
+        // This frame says again where the patches are.
         *self.shared.places.borrow_mut() = Places::default();
         let published = self.shared.published();
         let content = if self.playing {
@@ -457,15 +469,19 @@ impl Render for Editor {
                     div.child(self.dialog(title, cx))
                 })
         };
-        let shared = self.shared.clone();
+        let (shared, editor) = (self.shared.clone(), cx.weak_entity());
         content
             .relative()
             .on_mouse_move(cx.listener(Self::move_calibration))
             // Goes last, once the views have their places.
             .child(
                 canvas(
-                    move |_, _, _| {
-                        let places = shared.places.borrow().clone();
+                    move |_, _, cx| {
+                        let mut places = shared.places.borrow().clone();
+                        places.view = editor
+                            .read_with(cx, |editor, cx| editor.view_place(cx))
+                            .ok()
+                            .flatten();
                         shared.link.set_places(places);
                     },
                     |_, _, _, _| {},
