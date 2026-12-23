@@ -92,7 +92,7 @@ impl Workspace {
 /// is what the Properties panel shows.
 #[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
 pub enum SceneItem {
-    /// The time of day, the Sun, the air, the clouds and the lens.
+    /// The Sun, the air, the clouds and the lens.
     Atmosphere = 0,
     /// The ground: the sculpting tools, the generation and the facts of the map.
     #[default]

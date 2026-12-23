@@ -58,7 +58,7 @@ impl Options {
                     }
                 }
                 Some("--help" | "-h") => {
-                    println!("rustgine [--runtime] [--warp] [--sdr] [--capture FILE.ppm] [--time SECONDS]\n         [--grass-path auto|mesh|instanced|off] [--grass-full-density]\nThe terrain editor opens by default. --runtime starts the fly-through, and the rest of this text is about it.\nIt starts over the flat default map, 1 km across, in the sea.\nWASD flies at 50 km/h. Hold Shift for 100 km/h. Click the scene for mouse look.\nF1 cycles Normal, Wireframe Overlay, and Wireframe Only.\nF3 toggles time-of-day animation at two minutes per second. F4 steps forward 15 minutes.\nInsert increases grass distance. Delete decreases it.\nEsc releases the mouse, then closes the window. Space pauses the animation. + and - adjust exposure.");
+                    println!("rustgine [--runtime] [--warp] [--sdr] [--capture FILE.ppm] [--time SECONDS]\n         [--grass-path auto|mesh|instanced|off] [--grass-full-density]\nThe terrain editor opens by default. --runtime starts the fly-through, and the rest of this text is about it.\nIt starts over the flat default map, 1 km across, in the sea.\nWASD flies at 50 km/h. Hold Shift for 100 km/h. Click the scene for mouse look.\nF1 cycles Normal, Wireframe Overlay, and Wireframe Only.\nInsert increases grass distance. Delete decreases it.\nEsc releases the mouse, then closes the window. Space pauses the animation. + and - adjust exposure.");
                     std::process::exit(0);
                 }
                 _ => return Err(format!("Unknown argument {}", arg.to_string_lossy()).into()),

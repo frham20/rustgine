@@ -49,7 +49,7 @@ pub struct TerrainMap {
     /// hand, and the look of the grass. The forest scales a tree to the height of
     /// each one that it grows.
     pub biome: Biome,
-    /// The time of day, the sky and the lens of the scene. The renderer does not
+    /// The Sun, the sky and the lens of the scene. The renderer does not
     /// read it from the map: the editor gives it to the renderer.
     pub atmosphere: Atmosphere,
 }

@@ -202,9 +202,6 @@ fn visit(v: &mut dyn Visitor, shell: &mut Shell, state: &mut EditorState, render
         _ => RenderMode::Normal,
     };
 
-    // The clock that runs: the time itself is in the map.
-    v.flag("animate_time_of_day", shell.animation.time_of_day_running());
-
     // Rendering.
     v.uint(
         "max_fps",

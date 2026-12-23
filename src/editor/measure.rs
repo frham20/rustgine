@@ -297,8 +297,15 @@ impl Measure {
             low_pose(shell, state);
         }
         env_camera(shell);
-        if let Some(t) = env_f32("RG_TIME") {
-            shell.animation.set_day_minutes(t as f64);
+        // The elevation and the azimuth of the Sun, in degrees.
+        if let Ok(sun) = std::env::var("RG_SUN") {
+            let look = renderer.look();
+            for (value, set) in [&mut look.sun_elevation, &mut look.sun_azimuth]
+                .into_iter()
+                .zip(sun.split(',').filter_map(|x| x.trim().parse().ok()))
+            {
+                *value = set;
+            }
         }
         // A preset of the sky, by its name with dashes for spaces.
         if let Ok(name) = std::env::var("RG_CLOUDS") {

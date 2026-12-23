@@ -19,7 +19,7 @@ Dependencies (`Cargo.toml`): `windows`, `glam`, `rayon`, `gpui-kit` (the interfa
 | `src/gpu.rs` | Small D3D12 helpers: resources, barriers, uploads, descriptors, `Timeline`, formats |
 | `src/display.rs` | Adapter choice, HDR/SDR detection and levels |
 | `src/capture.rs` | GPU timestamps and read-back of pictures |
-| `src/scene.rs` | `Frame` constants, `Animation` (time, Sun), the settings structs of the effects |
+| `src/scene.rs` | `Frame` constants, `Animation` (the clocks of the wind), the settings structs of the effects |
 | `src/camera.rs`, `src/player.rs`, `src/fps.rs` | Fly camera, walking body, frame pacing |
 | `src/clouds.rs` | Cloud layers, presets, drift |
 | `src/atmosphere.rs` | The atmosphere of a map (time, Sun, air, lens, clouds, god rays) as data, and its words in `.rgterrain` (no Direct3D) |
@@ -50,7 +50,7 @@ Dependencies (`Cargo.toml`): `windows`, `glam`, `rayon`, `gpui-kit` (the interfa
 
 1. Commands of the interface (`receive`); a close request goes through `file_menu::may_discard`.
 2. `renderer.refresh`; advance `shell.animation`.
-   After the panels (3), a changed `map.atmosphere` goes to the renderer and the clock, and the clock goes back into the map.
+   After the panels (3), a changed `map.atmosphere` goes to the renderer.
 3. `ui::panels` (menus, toolbar, panels, dialogs as forms, published), 30 times a second or after an event; then `ui::views`, every frame: the view, its tools and the keys, then `sculpt::update` (tools edit `EditorState.map`).
 4. `camera.keep_above` (after the edits of this frame).
 5. `Renderer::draw_editor`: records the scene at the size of the viewport into the view texture, then the picture of the sketch on the back buffer, presents. Returns whether the terrain mesh is still refining.

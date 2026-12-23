@@ -38,6 +38,10 @@
 //!   at the end of the biome's section (`biomes::binary`), so that it needs bit 7.
 //!   Files without it give the trees the default distances, which is what a map
 //!   whose distances are all the default's is written as;
+//! - bit 12 says that the atmosphere begins with the elevation and the azimuth of
+//!   the Sun, so that it needs bit 9. Files without it have one word there, the
+//!   time of day in minutes, which gives the place of the Sun. New files that have
+//!   an atmosphere always have it;
 //! - a `u64` checksum (FNV-1a over the 32-bit words) of everything before it.
 
 use crate::atmosphere::{self, Atmosphere};
@@ -83,6 +87,7 @@ const KINDS: u32 = 256;
 const ATMOSPHERE: u32 = 512;
 const ENTITIES: u32 = 1024;
 const LODS: u32 = 2048;
+const SUN: u32 = 4096;
 /// The parameters of `ConiferParams`, a word each. A test keeps it true.
 const SPECIES_FIELDS: usize = 20;
 const SPECIES_BYTES: usize = 4 * SPECIES_FIELDS;
@@ -141,7 +146,7 @@ fn write(map: &TerrainMap, entity_bytes: &[u8], path: &Path) -> Result<()> {
         | if map.atmosphere == Atmosphere::default() {
             0
         } else {
-            ATMOSPHERE
+            ATMOSPHERE | SUN
         }
         | if entity_bytes.is_empty() { 0 } else { ENTITIES }
         | if map
@@ -282,7 +287,8 @@ pub fn load(path: &Path) -> Result<(TerrainMap, World)> {
             | KINDS
             | ATMOSPHERE
             | ENTITIES
-            | LODS)
+            | LODS
+            | SUN)
         != 0
     {
         return Err(invalid("the file has unknown layers"));
@@ -291,6 +297,16 @@ pub fn load(path: &Path) -> Result<(TerrainMap, World)> {
         entities_length(&mut file, length)?
     } else {
         0
+    };
+    let atmosphere_bytes = match (flags & ATMOSPHERE != 0, flags & SUN != 0) {
+        (true, true) => atmosphere::binary::BYTES,
+        (true, false) => atmosphere::binary::TIMED_BYTES,
+        (false, false) => 0,
+        (false, true) => {
+            return Err(invalid(
+                "the file places the Sun of an atmosphere that it does not have",
+            ))
+        }
     };
     let arrays = 1 + u64::from((flags & (FLOW | SEDIMENT)).count_ones());
     let settings = if flags & RIVERS != 0 { RIVERS_BYTES } else { 0 }
@@ -301,11 +317,7 @@ pub fn load(path: &Path) -> Result<(TerrainMap, World)> {
             0
         }
         // At the end of the file, before the checksum, but of a fixed length.
-        + if flags & ATMOSPHERE != 0 {
-            atmosphere::binary::BYTES
-        } else {
-            0
-        }
+        + atmosphere_bytes
         + entity_bytes;
     let expected = (HEADER_BYTES + settings + CHECKSUM_BYTES) as u64 + arrays * samples as u64 * 4;
     // The trees and the biome follow the arrays. The counts of the trees and the
@@ -425,10 +437,15 @@ pub fn load(path: &Path) -> Result<(TerrainMap, World)> {
     }
     let mut atmosphere = Atmosphere::default();
     if flags & ATMOSPHERE != 0 {
-        let mut bytes = [0; atmosphere::binary::BYTES];
+        let mut bytes = vec![0; atmosphere_bytes];
         file.read_exact(&mut bytes)?;
         checksum.add(&bytes);
-        atmosphere = atmosphere::binary::decode(&bytes).map_err(invalid)?;
+        atmosphere = if flags & SUN != 0 {
+            atmosphere::binary::decode(&bytes)
+        } else {
+            atmosphere::binary::decode_timed(&bytes)
+        }
+        .map_err(invalid)?;
     }
     let mut entities = World::default();
     if flags & ENTITIES != 0 {
@@ -724,7 +741,7 @@ mod tests {
             species: ANY_SPECIES,
         });
         map.biome.name = "Test".into();
-        map.atmosphere.day_minutes = 1230.0;
+        map.atmosphere.look.sun_elevation = 12.5;
         map.atmosphere.look.haze = 2.5;
         map.atmosphere.god_rays_enabled = false;
         let path = temporary("atmosphere");
@@ -826,7 +843,7 @@ mod tests {
             species: ANY_SPECIES,
         });
         map.biome.name = "Test".into();
-        map.atmosphere.day_minutes = 1230.0;
+        map.atmosphere.look.sun_elevation = 12.5;
         let mut world = World::default();
         let rig = world
             .spawn("Rig", Transform::at(Vec3::new(1.0, 2.0, 3.0)), None)

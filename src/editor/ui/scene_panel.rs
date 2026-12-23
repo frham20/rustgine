@@ -87,7 +87,7 @@ pub fn draw(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
             SceneItem::Atmosphere,
             0,
             "Atmosphere",
-            "The time of day, the Sun, the air, the clouds and the lens.",
+            "The Sun, the air, the clouds and the lens.",
             None,
         );
         let open = ui.is_line_open("Terrain");

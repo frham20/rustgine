@@ -32,7 +32,7 @@
 | Anywhere (not typing, not flying) | Q, W, E, R | Select, Move, Rotate, Scale tool |
 | Viewport seen through a camera | Escape, right button | Leave the camera view |
 | Anywhere | Escape | Put the tool down (ignored in a dialog, a text field or a stroke); leaves Play |
-| Runtime | WASD, Shift (50/100 km/h), click for mouse look, F1, F3 animate time, F4 +15 min, Insert/Delete grass distance, Space pause, +/− exposure, Escape | |
+| Runtime | WASD, Shift (50/100 km/h), click for mouse look, F1, Insert/Delete grass distance, Space pause, +/− exposure, Escape | |
 
 ## Window (`ui/mod.rs`, `shell/`)
 
@@ -42,7 +42,7 @@ The **Scene** workspace is the scene of the map as a tree (`ui/scene_panel.rs`):
 
 | Element | Properties |
 |---|---|
-| Atmosphere | The groups Atmosphere (time of day, Sun, air, lens), Clouds (the kind of sky, two layers, wind and light) and God rays (`ui/atmosphere_group.rs`). They are saved in the map: see [FEATURES](FEATURES.md) |
+| Atmosphere | The groups Atmosphere (elevation and azimuth of the Sun, its look, air, lens), Clouds (the kind of sky, two layers, wind and light) and God rays (`ui/atmosphere_group.rs`). They are saved in the map: see [FEATURES](FEATURES.md) |
 | Terrain | Tools (the sculpting tools and the brush), Generate, Infos |
 | Biomes | Tools (Plant and Erase with their settings), Biome (name, forest, grass, trees, **Open biome...**, and a button to the Biomes workspace), Grass (density, height, colour) |
 | An entity | Name, ID, parent, Transform with **Place on ground**, its components with **Add component** (`ui/entity_panel.rs`): see [ENTITIES](ENTITIES.md#in-the-editor) |
@@ -94,4 +94,4 @@ The play button hides the interface and fills the window; Escape returns, leavin
 
 `%APPDATA%\Rustgine\settings.ini`: a `[Rustgine][Settings]` section of `key=value` lines: Settings panel, the layout of the panels of each workspace (`layout_scene` and the like, as JSON, with the ones that are hidden), render mode, brush, whether the clock runs, the choices of the tree export (`tree_export_*`), window placement. Read at start; written at exit and 2 s after a change (atomically). Bad values keep the default or are clamped; a file that is not text is kept as `settings.ini.bak`.
 
-`visit` is the only list of settings: it reads, writes, provides the defaults and "Reset all settings". `RG_SETTINGS=none` or `=path` overrides. `--capture`, `RG_MEASURE` and `--runtime` neither read nor write. The atmosphere (time of day, Sun, air, lens, clouds, god rays) is in the map, not here: the old `atmosphere_*`, `cloud_layer*`, `cloud_wind_*`, `god_rays_*`, `clouds_enabled` and `time_of_day_minutes` keys are no longer read, and "Reset all settings" leaves the sky of the map alone.
+`visit` is the only list of settings: it reads, writes, provides the defaults and "Reset all settings". `RG_SETTINGS=none` or `=path` overrides. `--capture`, `RG_MEASURE` and `--runtime` neither read nor write. The atmosphere (Sun, air, lens, clouds, god rays) is in the map, not here: the old `atmosphere_*`, `cloud_layer*`, `cloud_wind_*`, `god_rays_*`, `clouds_enabled` `time_of_day_minutes` and `animate_time_of_day` keys are no longer read, and "Reset all settings" leaves the sky of the map alone.

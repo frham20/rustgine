@@ -12,7 +12,7 @@ use crate::editor::EditorState;
 
 pub fn draw(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
     ui.panel(Panel::Properties, || match shell.selection {
-        SceneItem::Atmosphere => atmosphere(ui, state, shell),
+        SceneItem::Atmosphere => atmosphere(ui, state),
         SceneItem::Terrain => terrain(ui, state),
         SceneItem::Biomes => biomes(ui, state, shell),
         SceneItem::Entity => entity_panel::draw(ui, state, shell),
@@ -26,9 +26,9 @@ fn nothing_selected(ui: &Ui) {
     ui.text_wrapped("Click an entity in the Scene panel or in the viewport.");
 }
 
-fn atmosphere(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
+fn atmosphere(ui: &Ui, state: &mut EditorState) {
     let before = state.map.atmosphere;
-    atmosphere_group::draw(ui, &mut shell.animation, &mut state.map.atmosphere);
+    atmosphere_group::draw(ui, &mut state.map.atmosphere);
     if state.map.atmosphere != before {
         state.unsaved = true;
     }

@@ -18,7 +18,7 @@ use crate::{
 };
 
 /// What the panel keeps between frames. The values themselves live in the
-/// renderer, the camera and the animation.
+/// renderer and the camera.
 pub struct SettingsState {
     shadow_resize_failed: bool,
     cloud_resize_failed: bool,

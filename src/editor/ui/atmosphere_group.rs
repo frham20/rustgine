@@ -1,5 +1,5 @@
-//! The atmosphere of the scene as the Properties panel shows it: the time of day
-//! and the look of the sky and the lens, the clouds and the god rays. They are
+//! The atmosphere of the scene as the Properties panel shows it: the place
+//! of the Sun and the look of the sky and the lens, the clouds and the god rays. They are
 //! saved in the map; how well the clouds are drawn is not, and stays in Settings.
 
 use super::form::Ui;
@@ -7,13 +7,13 @@ use super::panels::{count, label, logarithmic, section, slider, toggle, tooltip,
 use crate::{
     atmosphere::Atmosphere,
     clouds::{CloudLayer, CloudSettings, Shape, CUSTOM, PRESETS},
-    scene::{Animation, GodRaySettings, LookSettings},
+    scene::{GodRaySettings, LookSettings},
 };
 
-/// The three groups of the atmosphere. `animation` holds whether the clock runs.
-pub fn draw(ui: &Ui, animation: &mut Animation, atmosphere: &mut Atmosphere) {
+/// The three groups of the atmosphere.
+pub fn draw(ui: &Ui, atmosphere: &mut Atmosphere) {
     if section(ui, "Atmosphere", true) {
-        atmosphere_settings(ui, animation, atmosphere);
+        atmosphere_settings(ui, &mut atmosphere.look);
     }
     if section(ui, "Clouds", false) {
         clouds(ui, &mut atmosphere.clouds_enabled, &mut atmosphere.clouds);
@@ -27,28 +27,32 @@ pub fn draw(ui: &Ui, animation: &mut Animation, atmosphere: &mut Atmosphere) {
     }
 }
 
-fn atmosphere_settings(ui: &Ui, animation: &mut Animation, atmosphere: &mut Atmosphere) {
-    let column = value_column(ui, &["Animate time of day", "Sky depth"]);
-    let look = &mut atmosphere.look;
-    let mut minutes = atmosphere.day_minutes as u32;
-    let time = format!("{:02}:{:02}", minutes / 60, minutes % 60);
-    label(ui, column, "Time of day");
-    if ui.count("##time", [0, 1439], &time, &mut minutes) {
-        atmosphere.day_minutes = minutes as f32;
-    }
-    toggle(
-        ui,
-        column,
-        "Animate time of day",
-        "##animate",
-        animation.time_of_day_running(),
-    );
+fn atmosphere_settings(ui: &Ui, look: &mut LookSettings) {
+    let column = value_column(ui, &["Sun elevation"]);
     let row =
         |name: &str, id: &str, min: f32, max: f32, unit: &str, value: &mut f32, help: &str| {
             label(ui, column, name);
             slider(ui, id, min, max, unit, value);
             tooltip(ui, help);
         };
+    row(
+        "Sun elevation",
+        "##sun_elevation",
+        -LookSettings::MAX_SUN_ELEVATION,
+        LookSettings::MAX_SUN_ELEVATION,
+        "%.1f deg",
+        &mut look.sun_elevation,
+        "Angle of the Sun above the horizon: 0 is on the horizon, 90 straight overhead, and below 0 it is night.",
+    );
+    row(
+        "Sun azimuth",
+        "##sun_azimuth",
+        0.0,
+        LookSettings::MAX_SUN_AZIMUTH,
+        "%.1f deg",
+        &mut look.sun_azimuth,
+        "Angle of the Sun around the horizon, from +x toward +z: 0 is +x, 90 is +z.",
+    );
     row(
         "Sun size",
         "##sun_size",
@@ -140,8 +144,13 @@ fn atmosphere_settings(ui: &Ui, animation: &mut Animation, atmosphere: &mut Atmo
         "A fine grain over the picture.",
     );
     if ui.wide_button("Reset atmosphere") {
-        *look = LookSettings::default();
+        *look = LookSettings {
+            sun_elevation: look.sun_elevation,
+            sun_azimuth: look.sun_azimuth,
+            ..LookSettings::default()
+        };
     }
+    tooltip(ui, "Everything in this group but the place of the Sun.");
 }
 
 fn clouds(ui: &Ui, enabled: &mut bool, sky: &mut CloudSettings) {

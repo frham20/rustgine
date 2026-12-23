@@ -13,7 +13,7 @@ The code is `editor/measure.rs`. `RG_MEASURE=1` with a release build: the editor
 | `RG_SCENARIOS` | `all` or `stroke`: still high, still low, fly, small stroke, large stroke, settle (`all`); `plant`; `play`; `none` (only show the map); anything else, e.g. `still`: the first three |
 | `RG_POSE=low` | Low camera when nothing is measured |
 | `RG_CAM` | `x,z,height,yaw,pitch` for still phases and captures |
-| `RG_TIME` | Minutes of the day |
+| `RG_SUN` | `elevation,azimuth` of the Sun in degrees |
 | `RG_CLOUDS` | A preset name, with dashes for spaces |
 | `RG_LOOK` | `sun_size,sun_glow,haze,sky_depth,cloud_cover,bloom,sun_rays,vignette,grain,ray_softness,curvature` (leading values suffice) |
 | `RG_WATER` | `absorption,visibility,refraction,reflect` (all four) |

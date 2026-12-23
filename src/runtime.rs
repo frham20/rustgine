@@ -14,7 +14,7 @@ use std::time::Instant;
 use windows::Win32::UI::{
     HiDpi::GetDpiForWindow,
     Input::KeyboardAndMouse::{
-        VK_DELETE, VK_ESCAPE, VK_F1, VK_F3, VK_F4, VK_INSERT, VK_OEM_MINUS, VK_OEM_PLUS, VK_SPACE,
+        VK_DELETE, VK_ESCAPE, VK_F1, VK_INSERT, VK_OEM_MINUS, VK_OEM_PLUS, VK_SPACE,
     },
     WindowsAndMessaging::*,
 };
@@ -37,7 +37,6 @@ pub unsafe fn run(
         Camera::start(map.side_m(), map.height_at(glam::Vec2::ZERO))
     };
     let mut animation = Animation::new(f64::from(options.time));
-    animation.set_day_minutes(9.75 * 60.0);
     let mut exposure = 0.0f32;
     let mut mode = RenderMode::default();
     let mut frame = 0;
@@ -63,16 +62,6 @@ pub unsafe fn run(
                 if key == VK_F1.0 {
                     if first_press {
                         mode = mode.next();
-                    }
-                    continue;
-                }
-                if key == VK_F3.0 || key == VK_F4.0 {
-                    if first_press {
-                        if key == VK_F3.0 {
-                            animation.toggle_time_of_day();
-                        } else {
-                            animation.step_time_of_day();
-                        }
                     }
                     continue;
                 }
@@ -103,11 +92,8 @@ pub unsafe fn run(
         let (movement, mouse, boost) = window.input.sample(hwnd);
         camera.update(movement, mouse, seconds.min(0.1) as f32, boost);
         camera.keep_above(&Floor::new(renderer.terrain_map()));
-        if options.capture.is_none() {
-            if playing {
-                animation.advance(seconds);
-            }
-            animation.update_time_of_day(seconds);
+        if options.capture.is_none() && playing {
+            animation.advance(seconds);
         }
         previous = now;
         let capture = options

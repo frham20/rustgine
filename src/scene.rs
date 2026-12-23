@@ -9,7 +9,6 @@ use std::f64::consts::TAU;
 
 // Both wind oscillations in grass.hlsl repeat at this period.
 const WIND_PERIOD: f64 = TAU / 0.65;
-const MINUTES_PER_DAY: f64 = 24.0 * 60.0;
 /// Outer radius of the farthest shadow cascade.
 const SHADOW_RANGE_M: f32 = 18_000.0;
 pub const SHADOW_CASCADES: usize = 4;
@@ -127,6 +126,12 @@ impl Default for WaterSettings {
 /// The look of the air, the sky and the lens.
 #[derive(Clone, Copy, PartialEq)]
 pub struct LookSettings {
+    /// Angle of the Sun above the horizon in degrees: 90 is straight overhead, and
+    /// below 0 it is under the horizon.
+    pub sun_elevation: f32,
+    /// Angle of the Sun around the horizon in degrees, from +x toward +z, like the
+    /// direction of the wind.
+    pub sun_azimuth: f32,
     /// Apparent diameter of the Sun's disk in degrees. The real one is 0.53.
     pub sun_size: f32,
     /// Strength of the bright aureole that the aerosol scatters around the Sun.
@@ -151,10 +156,19 @@ pub struct LookSettings {
 }
 
 impl LookSettings {
+    pub const MAX_SUN_ELEVATION: f32 = 90.0;
+    pub const MAX_SUN_AZIMUTH: f32 = 360.0;
     pub const MIN_SUN_SIZE: f32 = 0.5;
     pub const MAX_SUN_SIZE: f32 = 3.0;
     pub const MAX_SUN_RAYS: f32 = 6.0;
     pub const MAX_CURVATURE: f32 = 10.0;
+
+    /// The unit vector from the ground to the Sun.
+    pub fn sun_direction(&self) -> Vec3 {
+        let (up, along) = self.sun_elevation.to_radians().sin_cos();
+        let (z, x) = self.sun_azimuth.to_radians().sin_cos();
+        Vec3::new(along * x, up, along * z)
+    }
 
     /// Metres that a point drops per square metre of its distance to the camera.
     pub fn drop_per_square_metre(&self) -> f32 {
@@ -166,6 +180,8 @@ impl LookSettings {
 impl Default for LookSettings {
     fn default() -> Self {
         Self {
+            sun_elevation: 53.4,
+            sun_azimuth: 212.1,
             sun_size: 1.0,
             sun_glow: 1.0,
             haze: 1.0,
@@ -186,12 +202,11 @@ pub struct SceneOptions {
     pub grass_full_density: bool,
 }
 
+/// The clocks of the wind: what sways in it, and the clouds that it carries.
 #[derive(Clone, Copy)]
 pub struct Animation {
     wind_time: f64,
     cloud_wind: f64,
-    day_minutes: f64,
-    time_of_day_running: bool,
 }
 
 impl Animation {
@@ -199,8 +214,6 @@ impl Animation {
         Self {
             wind_time: time.rem_euclid(WIND_PERIOD),
             cloud_wind: (time * 0.001).rem_euclid(2.0),
-            day_minutes: MINUTES_PER_DAY / 2.0,
-            time_of_day_running: false,
         }
     }
 
@@ -212,46 +225,6 @@ impl Animation {
     /// The clock of the clouds' drift, which wraps at 2.
     pub fn cloud_wind(&self) -> f64 {
         self.cloud_wind
-    }
-
-    pub fn toggle_time_of_day(&mut self) {
-        self.time_of_day_running = !self.time_of_day_running;
-    }
-
-    pub fn time_of_day_running(&mut self) -> &mut bool {
-        &mut self.time_of_day_running
-    }
-
-    pub fn day_minutes(&self) -> f64 {
-        self.day_minutes
-    }
-
-    pub fn set_day_minutes(&mut self, minutes: f64) {
-        self.day_minutes = minutes.rem_euclid(MINUTES_PER_DAY);
-    }
-
-    pub fn update_time_of_day(&mut self, elapsed_seconds: f64) {
-        if self.time_of_day_running {
-            self.advance_day_minutes(2.0 * elapsed_seconds);
-        }
-    }
-
-    pub fn step_time_of_day(&mut self) {
-        self.advance_day_minutes(15.0);
-    }
-
-    fn advance_day_minutes(&mut self, minutes: f64) {
-        self.set_day_minutes(self.day_minutes + minutes);
-    }
-
-    fn sun_direction(self) -> Vec3 {
-        let (vertical, horizontal) = 75.0_f32.to_radians().sin_cos();
-        let azimuth = Vec3::new(-0.67, 0.0, 0.50).normalize();
-        let noon = azimuth * horizontal + Vec3::Y * vertical;
-        let evening = Vec3::Y.cross(azimuth);
-        let angle = ((self.day_minutes / MINUTES_PER_DAY - 0.5) * TAU) as f32;
-        let (sin, cos) = angle.sin_cos();
-        noon * cos + evening * sin
     }
 }
 
@@ -389,12 +362,12 @@ impl Frame {
         // is cut at a distance. Light projections stay conventional.
         let projection = camera.lens.projection(aspect);
         let view_projection = projection * camera.view();
-        let sun = animation.sun_direction();
         Self {
             view_projection: view_projection.to_cols_array(),
             light_projection: [[0.0; 16]; SHADOW_CASCADES],
             camera: camera.eye.extend(1.0).to_array(),
-            sun: sun.extend(5.0).to_array(),
+            // `set_look` turns it to where the Sun stands.
+            sun: Vec3::Y.extend(5.0).to_array(),
             grass: [animation.wind_time as f32, 1.0, 1.0, 1.0],
             output: [exposure_ev.exp2(), hdr as u8 as f32, white_nits, peak_nits],
             // The zeros of the terrain's fields are filled by `set_terrain`.
@@ -471,6 +444,7 @@ impl Frame {
     }
 
     pub fn set_look(&mut self, look: LookSettings) {
+        self.sun[..3].copy_from_slice(&look.sun_direction().to_array());
         self.look_sky = [
             (0.5 * look.sun_size).to_radians(),
             look.sun_glow,

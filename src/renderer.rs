@@ -529,8 +529,8 @@ impl Renderer {
         &mut self.look
     }
 
-    /// Takes the sky of a scene: its look, clouds and god rays. The time of day is
-    /// the animation's.
+    /// Takes the sky of a scene: the place of the Sun, its look, clouds and
+    /// god rays.
     pub fn set_atmosphere(&mut self, atmosphere: &Atmosphere) {
         self.look = atmosphere.look;
         self.clouds = atmosphere.clouds;

@@ -1,5 +1,5 @@
-//! The air and the sky of a map: the time of day, the look of the sun, the haze and
-//! the lens, the clouds and the god rays. A map holds one, `TerrainMap::atmosphere`,
+//! The air and the sky of a map: where the Sun stands and how it looks, the haze
+//! and the lens, the clouds and the god rays. A map holds one, `TerrainMap::atmosphere`,
 //! and the editor gives it to the renderer. CPU only, no Direct3D.
 
 use crate::{
@@ -8,15 +8,9 @@ use crate::{
     trees::params::Field,
 };
 
-/// The time of day that a new map starts at.
-pub const DEFAULT_DAY_MINUTES: f32 = 9.75 * 60.0;
-const MINUTES_PER_DAY: f32 = 24.0 * 60.0;
-
 /// What the sky of a scene is made of.
 #[derive(Clone, Copy, PartialEq)]
 pub struct Atmosphere {
-    /// Minutes since midnight, 0 to 1 440.
-    pub day_minutes: f32,
     pub look: LookSettings,
     pub clouds_enabled: bool,
     pub clouds: CloudSettings,
@@ -27,7 +21,6 @@ pub struct Atmosphere {
 impl Default for Atmosphere {
     fn default() -> Self {
         Self {
-            day_minutes: DEFAULT_DAY_MINUTES,
             look: LookSettings::default(),
             clouds_enabled: true,
             clouds: CloudSettings::default(),
@@ -49,11 +42,19 @@ impl Atmosphere {
     /// keeps to. It is the only list of them: the file and the clamping read it.
     pub fn visit(&mut self, v: &mut dyn FnMut(&str, Field)) {
         use Field::{Count, Number};
-        v(
-            "day_minutes",
-            Number(&mut self.day_minutes, 0.0, MINUTES_PER_DAY),
-        );
         let look = &mut self.look;
+        v(
+            "sun_elevation",
+            Number(
+                &mut look.sun_elevation,
+                -LookSettings::MAX_SUN_ELEVATION,
+                LookSettings::MAX_SUN_ELEVATION,
+            ),
+        );
+        v(
+            "sun_azimuth",
+            Number(&mut look.sun_azimuth, 0.0, LookSettings::MAX_SUN_AZIMUTH),
+        );
         v(
             "sun_size",
             Number(
@@ -193,11 +194,16 @@ impl Atmosphere {
 pub mod binary {
     use super::Atmosphere;
     use crate::trees::params::Field;
+    use glam::Vec3;
+    use std::f32::consts::TAU;
 
     /// The numbers of the atmosphere. A test keeps it true.
-    pub const FIELDS: usize = 38;
+    pub const FIELDS: usize = 39;
     /// The length of the section in the file.
     pub const BYTES: usize = 4 * FIELDS;
+    /// Its length in the files that kept a time of day, in minutes, where the
+    /// elevation and the azimuth of the Sun are now.
+    pub const TIMED_BYTES: usize = BYTES - 4;
 
     pub fn encode(atmosphere: &Atmosphere) -> Vec<u8> {
         let mut copy = *atmosphere;
@@ -207,6 +213,35 @@ pub mod binary {
             Field::Count(value, ..) => bytes.extend(value.to_le_bytes()),
         });
         bytes
+    }
+
+    /// Reads the section of a file that kept a time of day. The Sun stays where
+    /// that time put it.
+    pub fn decode_timed(bytes: &[u8]) -> Result<Atmosphere, String> {
+        let Some((minutes, rest)) = bytes.split_first_chunk::<4>() else {
+            return Err("the atmosphere of the file has the wrong length".into());
+        };
+        let [elevation, azimuth] = sun_at(f32::from_le_bytes(*minutes));
+        let mut words = Vec::with_capacity(BYTES);
+        words.extend(elevation.to_le_bytes());
+        words.extend(azimuth.to_le_bytes());
+        words.extend(rest);
+        decode(&words)
+    }
+
+    /// The elevation and the azimuth in degrees that the Sun had at a time of day:
+    /// 75 degrees high at noon, and on the horizon at 6:00 and 18:00.
+    fn sun_at(day_minutes: f32) -> [f32; 2] {
+        let (vertical, horizontal) = 75.0_f32.to_radians().sin_cos();
+        let toward = Vec3::new(-0.67, 0.0, 0.50).normalize();
+        let noon = toward * horizontal + Vec3::Y * vertical;
+        let evening = Vec3::Y.cross(toward);
+        let (sin, cos) = ((day_minutes / 1440.0 - 0.5) * TAU).sin_cos();
+        let sun = noon * cos + evening * sin;
+        [
+            sun.y.clamp(-1.0, 1.0).asin().to_degrees(),
+            sun.z.atan2(sun.x).to_degrees().rem_euclid(360.0),
+        ]
     }
 
     pub fn decode(bytes: &[u8]) -> Result<Atmosphere, String> {
@@ -249,10 +284,9 @@ mod tests {
     /// is brought back into it.
     #[test]
     fn an_atmosphere_comes_back_from_its_words() {
-        let mut atmosphere = Atmosphere {
-            day_minutes: 1200.0,
-            ..Atmosphere::default()
-        };
+        let mut atmosphere = Atmosphere::default();
+        atmosphere.look.sun_elevation = -12.5;
+        atmosphere.look.sun_azimuth = 300.0;
         atmosphere.look.haze = 2.0;
         atmosphere.clouds.layers[1].shape = Shape::Streaks;
         atmosphere.clouds.seed = 77;
@@ -263,5 +297,28 @@ mod tests {
         atmosphere.look.haze = 50.0;
         let back = binary::decode(&binary::encode(&atmosphere)).unwrap();
         assert_eq!(back.look.haze, 3.0);
+    }
+
+    /// A file that kept a time of day has its Sun where that time put it, and the
+    /// rest of its sky.
+    #[test]
+    fn a_time_of_day_reads_as_the_place_of_the_sun() {
+        let mut atmosphere = Atmosphere::default();
+        atmosphere.look.haze = 2.0;
+        atmosphere.god_rays.samples = 10;
+        let words = binary::encode(&atmosphere);
+        // 09:45, where maps started, is the default place of the Sun; 18:00 is
+        // sunset.
+        for (minutes, elevation, azimuth) in [(585.0f32, 53.4, 212.1), (1080.0, 0.0, 53.27)] {
+            let mut timed = minutes.to_le_bytes().to_vec();
+            timed.extend(&words[8..]);
+            assert_eq!(timed.len(), binary::TIMED_BYTES);
+            let mut back = binary::decode_timed(&timed).unwrap();
+            assert!((back.look.sun_elevation - elevation).abs() < 0.05);
+            assert!((back.look.sun_azimuth - azimuth).abs() < 0.05);
+            back.look.sun_elevation = atmosphere.look.sun_elevation;
+            back.look.sun_azimuth = atmosphere.look.sun_azimuth;
+            assert!(back == atmosphere);
+        }
     }
 }
