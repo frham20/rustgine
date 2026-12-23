@@ -604,9 +604,9 @@ impl Renderer {
         )
     }
 
-    /// Asks for rectangles of pixels at given nits, drawn over the interface of
-    /// the next frame, which the interface cannot show, since its colours stop at
-    /// the white of the paper.
+    /// Asks for rectangles of pixels at given nits, drawn until this is called again,
+    /// which the interface cannot show, since its colours stop at the white of the
+    /// paper.
     pub fn show_calibration(&mut self, patches: Vec<CalibrationPatch>) {
         self.calibration = patches;
     }

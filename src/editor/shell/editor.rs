@@ -28,7 +28,7 @@ const POLL_PERIOD: Duration = Duration::from_millis(15);
 /// The layouts are looked at once in this many of them.
 const LAYOUT_POLLS: u32 = 64;
 const DIALOG_WIDTH: f32 = 420.0;
-const CALIBRATION_WIDTH: f32 = 380.0;
+const CALIBRATION_WIDTH: f32 = 440.0;
 /// What takes the keys from the engine while it has the focus.
 const TYPING: [&str; 4] = ["Input", "PopupMenu", "PopoverContent", DIALOG];
 const DIALOG: &str = "EditorDialog";
@@ -307,6 +307,8 @@ impl Editor {
             .top(self.calibration_at.y)
             .w(px(CALIBRATION_WIDTH))
             .occlude()
+            // The box hides the mouse from what is under it, the window included.
+            .on_mouse_move(cx.listener(Self::move_calibration))
             .child(
                 canvas(
                     |_, _, _| {},

@@ -84,6 +84,8 @@ pub struct FormView {
     /// The lists that are long enough to show only a part, by their row: where the top
     /// of each is under the top of the form.
     lists: Rc<std::cell::RefCell<HashMap<usize, f32>>>,
+    /// The control whose menu is open. Its help would cover the menu.
+    unfolded: Option<Id>,
 }
 
 impl FormView {
@@ -99,6 +101,7 @@ impl FormView {
             numbers: HashMap::new(),
             drag: None,
             lists: Rc::default(),
+            unfolded: None,
         }
     }
 
@@ -273,7 +276,7 @@ impl FormView {
             Control::Tools { tools, side } => self.tools(id, tools, *side, cx),
             Control::Menu { name, choices } => {
                 wide = false;
-                self.menu(id, name, choices, enabled)
+                self.menu(id, name, choices, enabled, cx)
             }
             Control::Progress(fraction) => div()
                 .h_1p5()
@@ -299,7 +302,7 @@ impl FormView {
             .when(wide, |div| div.flex_1().min_w_0())
             .when(!wide, |div| div.flex_none())
             .when(!enabled, |div| div.opacity(0.5))
-            .when(!item.help.is_empty(), |div| {
+            .when(!item.help.is_empty() && self.unfolded != Some(id), |div| {
                 div.tooltip(help(item.help.clone()))
             })
             .child(element)
@@ -329,7 +332,7 @@ impl FormView {
         names: &[String],
         current: usize,
         enabled: bool,
-        cx: &App,
+        cx: &mut Context<Self>,
     ) -> AnyElement {
         let shown = names.get(current).cloned().unwrap_or_default();
         let names: Rc<[SharedString]> = names.iter().cloned().map(SharedString::from).collect();
@@ -373,10 +376,18 @@ impl FormView {
                         )
                     })
             })
+            .on_open_change(self.unfold(id, cx))
             .into_any_element()
     }
 
-    fn menu(&self, id: Id, name: &str, choices: &[Choice], enabled: bool) -> AnyElement {
+    fn menu(
+        &self,
+        id: Id,
+        name: &str,
+        choices: &[Choice],
+        enabled: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let link = self.shared.link.clone();
         let choices: Rc<[Choice]> = choices.into();
         Button::new(("menu", id))
@@ -406,10 +417,30 @@ impl FormView {
                         }))
                     })
             })
+            .on_open_change(self.unfold(id, cx))
             .into_any_element()
     }
 
-    /// Buttons of the same width, on as many rows as they need.
+    /// Notes whether the menu of `id` is open.
+    fn unfold(
+        &self,
+        id: Id,
+        cx: &mut Context<Self>,
+    ) -> impl Fn(&bool, &mut Window, &mut App) + 'static {
+        let form = cx.weak_entity();
+        move |open, _, cx| {
+            let _ = form.update(cx, |form, cx| {
+                if *open {
+                    form.unfolded = Some(id);
+                } else if form.unfolded == Some(id) {
+                    form.unfolded = None;
+                }
+                cx.notify();
+            });
+        }
+    }
+
+    /// Buttons that share the width, on as many rows as they need.
     fn tools(&self, id: Id, tools: &[Tool], side: f32, cx: &App) -> AnyElement {
         // A low button has its name beside its icon.
         let tall = side >= 2.0 * ROW;
@@ -451,7 +482,13 @@ impl FormView {
             if self.bar {
                 button.flex_none()
             } else {
-                button.flex_1().px_1().min_w(px(side.min(54.0)))
+                // Never narrower than its name.
+                let button = if tall {
+                    button.flex_1()
+                } else {
+                    button.flex_auto()
+                };
+                button.px_1().min_w(px(side.min(54.0)))
             }
         });
         div()

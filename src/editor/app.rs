@@ -219,7 +219,12 @@ pub unsafe fn run(host: Host, renderer: &mut Renderer) -> AppResult<()> {
             shell.view_rect = places.view;
             let ui_started = Instant::now();
             let playing = shell.playing.is_some();
-            let due = panels_built.is_none_or(|built| built.elapsed() >= PANELS_PERIOD);
+            let due = panels_built.is_none_or(|built| built.elapsed() >= PANELS_PERIOD)
+                || *ui.patches.borrow() != places.patches;
+            if playing || due {
+                // The panels ask for them again if they still show.
+                renderer.show_calibration(Vec::new());
+            }
             if !playing && (due || !inbox.events.is_empty()) {
                 panels_built = Some(now);
                 seen_events += inbox.events.len() as u64;

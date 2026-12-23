@@ -156,7 +156,7 @@ impl Renderer {
             gain,
         )?;
         // The calibration patches go over the interface, at their own nits.
-        for patch in std::mem::take(&mut self.calibration) {
+        for patch in &self.calibration {
             if self.output.hdr {
                 let level = patch.nits / 80.0;
                 let [left, top, right, bottom] = patch.rect;
