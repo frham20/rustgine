@@ -404,11 +404,16 @@ fn buttons(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
             shell.library.deleting = Some(asset);
         }
     }
-    if let Some(Asset::Model(id)) = opened {
-        if ui.wide_button("Add to the scene") {
-            scene_panel::add_model(state, shell, id, None);
-        }
-        ui.tooltip("Puts an entity with this model where the middle of the view meets the ground.");
+    let model = match opened {
+        Some(Asset::Model(id)) => Some(id),
+        _ => None,
+    };
+    // Always there: the tree under it does not move between the two clicks that rename a model.
+    let _none = ui.disabled(model.is_none());
+    let added = ui.wide_button("Add to the scene");
+    ui.tooltip("Puts an entity with the open model where the middle of the view meets the ground");
+    if let Some(id) = model.filter(|_| added) {
+        scene_panel::add_model(state, shell, id, None);
     }
 }
 
