@@ -171,11 +171,8 @@ impl FormView {
                 .child(label.clone())
         });
         let mut line = div().h_flex().gap_1p5().min_h(px(ROW)).children(label);
-        line = if self.bar {
-            line.flex_none()
-        } else {
-            line.w_full()
-        };
+        // A form that is too long scrolls: its rows keep their height.
+        line = line.flex_none().when(!self.bar, |line| line.w_full());
         for (at, item) in row.items.iter().enumerate() {
             let control = self.control((index, at), item, window, cx);
             line = line.child(control);
