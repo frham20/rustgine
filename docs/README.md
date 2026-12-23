@@ -8,10 +8,10 @@ Written for whoever changes the engine next. The rules of work (language, tests,
 | [RENDERING.md](RENDERING.md) | Passes of a frame, targets, root signatures and registers, shaders, values shared between Rust and HLSL |
 | [TERRAIN.md](TERRAIN.md) | The map, level of detail, surroundings, water, forest, grass, generator, `.rgterrain` |
 | [BIOMES.md](BIOMES.md) | The biome of a map: its trees and the look of its grass, `.rgbiome` |
-| [TREES.md](TREES.md) | The tree editor: the generator, levels of detail, `.usdz` export, saved trees, the preview, the Trees workspace |
+| [TREES.md](TREES.md) | The tree editor: the generator, levels of detail, `.usdz` export, saved trees, the preview |
 | [ENTITIES.md](ENTITIES.md) | Entities of a scene: identity, names, hierarchy, transform, camera, light and model components |
-| [MODELS.md](MODELS.md) | Models: the USD import, levels of detail and materials, `.rgmodel`, the library and the Models workspace |
-| [EDITOR.md](EDITOR.md) | Controls, panels, tools, undo, Play mode, settings file, command line |
+| [MODELS.md](MODELS.md) | Models: the USD import, levels of detail and materials, `.rgmodel`, the library |
+| [EDITOR.md](EDITOR.md) | Controls, panels, the Asset Library, tools, undo, Play mode, settings file, command line |
 | [FEATURES.md](FEATURES.md) | Every feature, where its code is and what its settings are |
 | [EXTENDING.md](EXTENDING.md) | Recipes to add a setting, an effect, a pass, a shader, a tool, and how to check it |
 | [PERFORMANCE.md](PERFORMANCE.md) | How to measure, the reference numbers, what was tried |
@@ -23,6 +23,7 @@ Where to start for a change:
 |---|---|---|
 | A look or an effect | RENDERING, then EXTENDING | `src/scene.rs`, `src/renderer/passes.rs`, the shader |
 | The shape of the land | TERRAIN | `src/terrain/` |
+| The Asset Library | EDITOR | `src/editor/ui/library.rs`, `src/editor/assets.rs` |
 | An editing tool or a panel | EDITOR, then EXTENDING | `src/editor/` |
 | A tree or the tree editor | TREES | `src/trees/`, `src/editor/tree_editor.rs` |
 | A model or its import | MODELS | `src/models/`, `src/editor/model_library.rs` |

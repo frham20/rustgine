@@ -21,6 +21,7 @@ A 16 km map takes about 4.5 to 6.5 ms of GPU time per frame on an RTX 3080.
 - **Generate** a landscape (high mountains, hills or plateau) from a seed, with erosion, rivers and lakes, and choose what lies beyond its edges.
 - **Sculpt** with Raise, Lower, Smooth, Flatten and Noise brushes, with radius, strength and falloff.
 - **Plant and erase trees** with a brush.
+- **Asset Library:** a second window where you make trees and biomes and import models, and from which you drag them into the scene.
 - **Undo and redo**, and save and open maps (`.rgterrain`).
 - **Look around** with a fly camera, in lit, wireframe overlay or wireframe only mode.
 - **Play:** walk, run and jump on the map, with gravity.

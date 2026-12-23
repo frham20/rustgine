@@ -42,6 +42,8 @@ enum Kind {
 
 struct Sample {
     gpu: [f64; 10],
+    /// The test patch of the biome editor.
+    patch: f64,
     record: f64,
     update: f64,
     settle: f64,
@@ -578,6 +580,7 @@ impl Measure {
         }
         self.samples.push(Sample {
             gpu: renderer.last_gpu_ms,
+            patch: renderer.last_patch_ms,
             record: renderer.last_record_ms,
             update: update_ms,
             settle: settle_ms,
@@ -615,11 +618,12 @@ impl Measure {
         };
         let total = |s: &Sample| s.gpu.iter().sum::<f64>();
         let mut line = format!(
-            "RESULT {kind:?} n={n} wall_mean={:.2} wall_p95={:.2} gpu_mean={:.2} gpu_p95={:.2} record_mean={:.2} update_mean={:.2} update_max={:.2} settle_mean={:.2} ui_mean={:.2}",
+            "RESULT {kind:?} n={n} wall_mean={:.2} wall_p95={:.2} gpu_mean={:.2} gpu_p95={:.2} patch_mean={:.2} record_mean={:.2} update_mean={:.2} update_max={:.2} settle_mean={:.2} ui_mean={:.2}",
             mean(&|s| s.wall),
             p95(&|s| s.wall),
             mean(&total),
             p95(&total),
+            mean(&|s| s.patch),
             mean(&|s| s.record),
             mean(&|s| s.update),
             self.samples.iter().map(|s| s.update).fold(0.0, f64::max),

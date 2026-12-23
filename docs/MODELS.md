@@ -61,15 +61,14 @@ Magic `RGMODEL\0`, `u32` version, `u64` identity, `u64` length and FNV-1a checks
 
 One file per model, in `RG_MODELS` or `%APPDATA%\Rustgine\models`. The name of a model is the name of its file, and may change; its identity does not, and is what the scenes keep. A file that is damaged, or that has the identity of another (a copy made in Explorer), is not listed, and the library says so.
 
-An import runs on a thread of its own (`ModelLibrary::import`), and `model_panel::perform` takes in the result between frames. A name that is taken gets a number: `Rock`, `Rock 2`. **Import again** reads the USD file at the path that the model remembers, and keeps the identity, the name and the distances.
+An import runs on a thread of its own (`ModelLibrary::import`), and `model_panel::perform` takes in the result between frames. A name that is taken gets a number: `Rock`, `Rock 2`. A copy gets an identity of its own (`ModelLibrary::duplicate`). **Import again** reads the USD file at the path that the model remembers, and keeps the identity, the name and the distances.
 
-## The Models workspace (`editor/ui/model_panel.rs`, `editor/ui/model_preview.rs`)
+## In the Asset Library (`editor/ui/model_panel.rs`, `editor/ui/model_preview.rs`)
 
-`RG_WORKSPACE=models` opens it, with the model of `RG_MODEL` chosen if there is one.
+The window and its tree of assets are described in [EDITOR](EDITOR.md#asset-library-uilibraryrs). The **+** of Models imports one USD file. **Add to the scene** puts the open model in the middle of the view of the main window. Delete says how many entities of the open scene show the model, and removes the file for good; those entities then have a **Missing model**. `RG_WORKSPACE=models` opens the window on a model, that of `RG_MODEL` if there is one.
 
 | Panel | What it does |
 |---|---|
-| Model library (left) | **Import a model...** (one USD file), a search field (the names that hold the text), the models by name; **Add to the scene**, **Rename** (or a double click), **Delete...** and a button that reads the folder again. Delete asks first, says how many entities of the open scene show the model, and removes the file for good; those entities then have a **Missing model** |
 | Model preview (centre) | The chosen model, one level at a time: **Lit** or **Wireframe**, **LOD 0** to **LOD 3**, **Ground**, **Turntable**, **Frame the model**. Drag to turn, wheel to zoom, F to frame |
 | Model (right) | The triangles of each level; **Distances**: where each level but the last ends, whether the model is hidden when far and past which distance (1 m to 100 km), **Defaults**; source, size, materials, pictures, the remarks of the import, and **Import again** |
 
@@ -79,6 +78,6 @@ A distance is measured from the camera to the middle of the model, whatever the 
 
 ## In the scene
 
-**Models** panel (`model_panel::beside_scene`), under the Scene panel: the same list with its search, without the import, which belongs to the Models workspace. Dragging a model over the Viewport shows it on the ground under the mouse (`Shell::dropping`, one more copy for the renderer, with its shadow), and letting go adds an entity there, under the name of the model. A double click adds it in the middle of the view, as **Add to the scene** does. Its origin goes on the ground, or on the water.
+Dragging a model from the Asset Library over the Viewport shows it on the ground under the mouse (`Shell::dropping`, one more copy for the renderer, with its shadow), and letting go adds an entity there, under the name of the model. Its origin goes on the ground, or on the water.
 
 **Clicks** (`tools/model_pick.rs`, `models/hit.rs`). A click that takes no symbol goes to the nearest model that its ray meets, unless the ground is nearer. The triangles are those of the coarsest level that has at least 200 of them, kept in main memory (12 bytes a vertex and 12 a triangle), so the holes of a cut-out picture count as full. An entity whose model is drawn has no symbol and no name in the view, unless it is selected or has a camera or a light; the one that is selected shows its box.

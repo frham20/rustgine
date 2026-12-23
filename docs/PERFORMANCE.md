@@ -21,13 +21,14 @@ The code is `editor/measure.rs`. `RG_MEASURE=1` with a release build: the editor
 | `RG_LIGHTS` | `count,range_m,intensity`: point lights in a spiral over the map, 3 m over the ground (0, 250, 50) |
 | `RG_MODEL` | `name,count,spacing_m`: copies of a model of the library on a square grid around the middle of the map (1, 10) |
 | `RG_MEASURE_MAX` | Maximise the window |
+| `RG_WORKSPACE=biomes` | Open the Asset Library on a biome, whose test patch is drawn beside the scene (`patch` in `RESULT`, which `gpu` does not count) |
 | `RG_FLY_SHOT=frame:path` | Picture of one frame of the fly-through |
 | `RG_FILE=path`, `RG_KEEP` | Time save and load; keep the file |
 | `RG_SHADOWS_EVERY_FRAME` | No alternate far cascades (works without `RG_MEASURE`) |
 
 A generated map has no tree, as every new map: its biome is empty. The measurement gives it the Pine preset of the tree editor (`BiomeTree::new`, the heights 11 to 26 m that forests have always had), so that there is a forest to cull and draw; `RG_LOAD` keeps the biome of the file.
 
-Output lines: `CONFIG`, `MEMPOINT`, `GENERATE`, `GEN_STAGE`, `MAP_HASH` (same hash = same generated map), `LOAD_MAP`, `FOREST`, `WATER_JOB`, `VIEW`, `PHASE`, `RESULT` (wall, GPU total and per pass, record, update, settle, interface), `BRUSH_APPLY`, `PLANT_APPLY`, `SETTLE_LAG`. Build with `--features alloc-stats` for allocations per frame.
+Output lines: `CONFIG`, `MEMPOINT`, `GENERATE`, `GEN_STAGE`, `MAP_HASH` (same hash = same generated map), `LOAD_MAP`, `FOREST`, `WATER_JOB`, `VIEW`, `PHASE`, `RESULT` (wall, GPU total and per pass, `patch`, record, update, settle, interface), `BRUSH_APPLY`, `PLANT_APPLY`, `SETTLE_LAG`. Build with `--features alloc-stats` for allocations per frame.
 
 To compare two builds: same machine, one window at a time, same variables, mean and p95. Means vary by about ±0.1 ms.
 

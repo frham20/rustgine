@@ -13,8 +13,8 @@ Dependencies (`Cargo.toml`): `windows`, `glam`, `rayon`, `gpui-kit` (the interfa
 | `src/interface.rs`, `src/interface/` | What the engine draws over the views of the editor, and the mouse and keys that go to them |
 | `src/runtime.rs` | The fly-through loop |
 | `src/editor/` | Editor state, loop (`app.rs`), panels (`ui/`), tools (`tools/`), settings (`persist.rs`), files (`map_file.rs`), measurement (`measure.rs`) |
-| `src/editor/shell.rs`, `src/editor/shell/` | The window of the editor, drawn by GPUI: see [below](#the-interface-of-the-editor) |
-| `src/renderer.rs`, `src/renderer/` | `Renderer`: device, frame recording (`passes.rs`, `scene_view.rs`), targets, descriptor slots (`layout.rs`), map updates (`map_sync.rs`), scenery, interface drawing, previews of a tree and of a model (`preview.rs`, `preview/`) |
+| `src/editor/shell.rs`, `src/editor/shell/` | The windows of the editor, drawn by GPUI: see [below](#the-interface-of-the-editor) |
+| `src/renderer.rs`, `src/renderer/` | `Renderer`: device and what every map shares (`shared.rs`), a map on the GPU (`world.rs`), a window to draw in (`presenter.rs`), frame recording (`passes.rs`, `scene_view.rs`), targets, descriptor slots (`layout.rs`), map updates (`map_sync.rs`), scenery, interface drawing, previews of a tree and of a model (`preview.rs`, `preview/`) |
 | `src/pipeline.rs` | Main root signature and the graphics pipelines |
 | `src/gpu.rs` | Small D3D12 helpers: resources, barriers, uploads, descriptors, `Timeline`, formats |
 | `src/display.rs` | Adapter choice, HDR/SDR detection and levels |
@@ -46,23 +46,23 @@ Dependencies (`Cargo.toml`): `windows`, `glam`, `rayon`, `gpui-kit` (the interfa
 
 **Runtime** (`runtime.rs`): pump messages and keys → `renderer.refresh` (size, HDR) → camera from `window.input.sample`, kept above `Floor` → `Animation` → `Renderer::draw` (records scene and output, presents) → `pace_frame` at 300 FPS.
 
-**Editor** (`editor/app.rs`), each frame in this order:
+**Editor** (`editor/app.rs`), each frame in this order, for the main window and, while it is open, for the Asset Library (a `Screen` each; the loop only sleeps when neither is visible):
 
-1. Commands of the interface (`receive`); a close request goes through `file_menu::may_discard`.
-2. `renderer.refresh`; advance `shell.animation`.
+1. Commands of the interface (`Screen::receive`); a request to close the main window goes through `file_menu::may_discard` and `library::may_discard`.
+2. `renderer.refresh` and `refresh_library`; advance `shell.animation`.
    After the panels (3), a changed `map.atmosphere` goes to the renderer.
-3. `ui::panels` (menus, toolbar, panels, dialogs as forms, published), 30 times a second or after an event; then `ui::views`, every frame: the view, its tools and the keys, then `sculpt::update` (tools edit `EditorState.map`).
+3. `ui::panels` (menus, toolbar, panels, dialogs as forms, published), 30 times a second or after an event; then `ui::views`, every frame: the view, its tools and the keys, then `sculpt::update` (tools edit `EditorState.map`). `library::panels` and `library::views` do the same for the library.
 4. `camera.keep_above` (after the edits of this frame).
-5. `Renderer::draw_editor`: records the scene at the size of the viewport into the view texture, then the picture of the sketch on the back buffer, presents. Returns whether the terrain mesh is still refining.
+5. `Renderer::draw_editor`: records the scene at the size of the viewport into the view texture, and the test patch or the preview that the library shows, then the picture of each sketch on the back buffer of its window, presents. Returns whether the terrain mesh is still refining.
 6. `file_menu::perform` (dialogs hold this thread; the interface goes on behind them).
-7. Map changes go to the GPU (below), then `renderer.settle_map`.
+7. Changes of the map and of the test patch go to the GPU (below), then `settle_map`.
 8. `persist.save` (debounced), `pace_frame` at the "Max FPS" setting.
 
 In Play mode no panel is built: only `play::frame` runs.
 
 ## From an edit to the screen
 
-The editor owns the truth, `EditorState.map`. The renderer keeps its own copy, `Terrain::map()`, without `flow` and `sediment`.
+The editor owns the truth, `EditorState.map`. The renderer keeps its own copy, `Terrain::map()`, without `flow` and `sediment`. It changes through a `Stage`: `renderer.map()`, or `renderer.patch()` for the test patch of the biome editor.
 
 | The editor sets | The loop calls | Effect |
 |---|---|---|
@@ -86,8 +86,9 @@ After `PAUSE` (250 ms) without edits, `settle_map` updates what derives from the
 ## GPU ownership and synchronisation
 
 * One queue, one `Timeline` (one fence with increasing values).
-* **Frame slot** (`FrameSlot`, one per back buffer): command allocator, `Frame` constant buffer, LOD feedback, overlay mesh. `draw`/`draw_editor` wait for the slot's fence before reusing any of it.
-* **Edits between frames** (`Renderer::submit`): two upload slots with their own allocator and staging list, so that an update does not wait for the previous one. `Terrain::upload_slot` picks the kept upload buffer.
+* **Shared** (`shared.rs`): the device, the queue, the command list, the frame slots, the pipelines and the settings of the picture. **World** (`world.rs`): a map with its descriptor heaps, terrain, scenery, grass, shadows and targets. There is one for the scene, and a second one for the test patch while the library shows a biome. **Presenter** (`presenter.rs`): the swap chain of a window. A frame records every world that shows in one command list, then presents each window.
+* **Frame slot** (`FrameSlot`, one per back buffer): command allocator, overlay meshes, and for each world a `Frame` constant buffer and the LOD feedback (`WorldSlot`). `draw`/`draw_editor` wait for the slot's fence before reusing any of it.
+* **Edits between frames** (`Stage::submit`): two upload slots with their own allocator and staging list, so that an update does not wait for the previous one. `Terrain::upload_slot` picks the kept upload buffer.
 * **Replaced resources** are pushed to a `staging` vector that lives until its commands have run. Never drop a resource that a frame in flight may read.
 * **Rebuilds** (`record_now`, resize, shadow size, cloud resolution, view size, tree preview size or tree mesh) call `idle()` first.
 * Resting states: textures in `SAMPLE_STATE` (pixel shader resource), depth in `DEPTH_WRITE`, back buffers in `PRESENT`. A pass that changes a state puts it back.
@@ -97,8 +98,9 @@ After `PAUSE` (250 ms) without edits, `settle_map` updates what derives from the
 
 [GPUI](https://crates.io/crates/gpui) with GPUI Kit draws the menus, the panels and the dialogs; the engine draws what is in the views, with the marks of the tools.
 
-- **Layers:** the window has two DirectComposition targets. GPUI draws on the topmost one, transparent where a view is, and the engine presents on the other (`Surface::UnderInterface`, `renderer/layer.rs`), so the scene keeps its HDR output. The published `gpui_renderer_d3d11` takes the lower target: `vendor/` holds a copy with that one word changed.
-- **Threads:** GPUI runs on the main thread, and the loop of the editor on its own (`app.rs`). They share a `Link` (`shell/link.rs`): commands in order one way (events of the controls, messages for the view, layouts, close), the published forms the other way, which the interface looks at every 15 ms.
+- **Windows:** the main one and the Asset Library, each a GPUI window (`shell/editor.rs`, `Role`) with a `Link` of its own. The main window opens the library when `Published::library_requests` changes and hands it to the engine (`Command::OpenLibrary`).
+- **Layers:** each window has two DirectComposition targets. GPUI draws on the topmost one, transparent where a view is, and the engine presents on the other (`Surface::UnderInterface`, `renderer/layer.rs`), so the scene keeps its HDR output. The published `gpui_renderer_d3d11` takes the lower target: `vendor/` holds a copy with that one word changed.
+- **Threads:** GPUI runs on the main thread, and the loop of the editor on its own (`app.rs`). They share a `Link` for each window (`shell/link.rs`): commands in order one way (events of the controls, messages for the view, layouts, close), the published forms the other way, which the interface looks at every 15 ms.
 - **Forms** (`ui/form.rs`): a panel is a function on the thread of the engine that names its controls one after the other, each with its value; a control answers at once with what the user did to it since the last time. The panels are built 30 times a second, and at once after an event; the result is data, published if it changed. `shell/form_view.rs` turns any form into GPUI elements: a new control of a panel needs nothing there.
 - **Late answers:** a value that the user sets shows at once and holds until `Published::seen` says that the forms answer to its event.
 - **Views** (`shell/view.rs`): a transparent element that reports its place in pixels and takes the mouse, so that a menu or a dialog over it keeps its clicks. The keys and the mouse look come from a subclass of the window (`shell/window.rs`): every key goes to the engine, except while a text field, a menu or a dialog has the focus.
