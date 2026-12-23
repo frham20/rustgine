@@ -4,14 +4,17 @@
 //! interface is being built: the menu and the shortcuts record a request, and
 //! `perform` carries it out after the frame.
 
-use super::panels::{label, value_column};
+use super::{
+    form::{Scale, Ui},
+    panels::{label, value_column},
+};
 use crate::biomes;
 use crate::editor::{map_file as file, tools::history::History, EditorState};
+use crate::interface::{Sketch, VK_N, VK_O, VK_S};
 use crate::terrain::map::{
     grid_for, TerrainMap, DEFAULT_SIDE_M, DEFAULT_STEP_M, MAX_SIDE_M, MAX_STEP_M, MIN_SIDE_M,
     MIN_STEP_M,
 };
-use dear_imgui_rs::{Key, KeyChord, KeyMods, NumericFormat, SliderFlags, Ui, WindowFlags};
 use std::{
     ffi::OsString,
     os::windows::ffi::{OsStrExt, OsStringExt},
@@ -24,9 +27,6 @@ use windows::{
         UI::{Controls::Dialogs::*, WindowsAndMessaging::*},
     },
 };
-
-const NEW_POPUP: &str = "New map";
-const ERROR_POPUP: &str = "File error";
 
 #[derive(Clone, Copy)]
 enum Request {
@@ -44,11 +44,11 @@ enum Request {
 /// What the File menu keeps between frames.
 pub struct FileMenu {
     request: Option<Request>,
-    /// Opens the "New map" popup on this frame.
+    /// The size of a new map is being chosen.
     choose_new: bool,
     side_km: f32,
     step_m: f32,
-    /// Shown in a popup until it is dismissed.
+    /// Shown in a dialog until it is dismissed.
     error: Option<String>,
 }
 
@@ -70,12 +70,12 @@ impl FileMenu {
         self.request = Some(Request::OpenBiome);
     }
 
-    /// Shows `message` in the popup of the file errors.
+    /// Shows `message` in the dialog of the file errors.
     pub fn report(&mut self, message: String) {
         self.error = Some(message);
     }
 
-    /// What the popup of the file errors shows, to be set by a panel.
+    /// What the dialog of the file errors shows, to be set by a panel.
     pub fn error_mut(&mut self) -> &mut Option<String> {
         &mut self.error
     }
@@ -84,114 +84,88 @@ impl FileMenu {
 /// Draws the items of the File menu, while it is open.
 pub fn items(ui: &Ui, state: &mut EditorState) {
     let files = &mut state.files;
-    if ui.menu_item_with_shortcut("New...", "Ctrl+N") {
+    if ui.menu_item("New...", "Ctrl+N", true) {
         files.choose_new = true;
     }
-    if ui.menu_item_with_shortcut("Open...", "Ctrl+O") {
+    if ui.menu_item("Open...", "Ctrl+O", true) {
         files.request = Some(Request::Open);
     }
-    if ui.menu_item_with_shortcut("Save", "Ctrl+S") {
+    if ui.menu_item("Save", "Ctrl+S", true) {
         files.request = Some(Request::Save);
     }
-    if ui.menu_item("Save As...") {
+    if ui.menu_item("Save As...", "", true) {
         files.request = Some(Request::SaveAs);
     }
 }
 
-/// Reads the keyboard shortcuts and draws the popups, once per frame.
-pub fn draw(ui: &Ui, state: &mut EditorState) {
-    let generating = state.generation.is_running();
-    let files = &mut state.files;
-    if !generating && files.error.is_none() && !ui.is_popup_open(NEW_POPUP) {
-        let pressed = |key| ui.is_key_chord_pressed(KeyChord::new(key).with_mods(KeyMods::CTRL));
-        if pressed(Key::N) {
-            files.choose_new = true;
-        } else if pressed(Key::O) {
-            files.request = Some(Request::Open);
-        } else if pressed(Key::S) {
-            files.request = Some(Request::Save);
-        }
+/// Reads the keyboard shortcuts, once per frame.
+pub fn shortcuts(sketch: &Sketch, state: &mut EditorState) {
+    if sketch.typing || !sketch.input.ctrl() || state.generation.is_running() {
+        return;
     }
-    new_popup(ui, files);
-    error_popup(ui, files);
+    let files = &mut state.files;
+    if sketch.is_key_pressed(VK_N) {
+        files.choose_new = true;
+    } else if sketch.is_key_pressed(VK_O) {
+        files.request = Some(Request::Open);
+    } else if sketch.is_key_pressed(VK_S) {
+        files.request = Some(Request::Save);
+    }
 }
 
-fn new_popup(ui: &Ui, files: &mut FileMenu) {
-    if std::mem::take(&mut files.choose_new) {
-        ui.open_popup(NEW_POPUP);
+/// The dialogs of the files. An error goes before the size of a new map.
+pub fn dialogs(ui: &Ui, state: &mut EditorState) {
+    let files = &mut state.files;
+    if let Some(message) = &files.error {
+        let closed = ui.dialog("File error", || {
+            ui.text_wrapped(message);
+            ui.button("OK") || ui.dismissed()
+        });
+        if closed {
+            files.error = None;
+        }
+    } else if files.choose_new {
+        ui.dialog("New map", || new_map(ui, files));
     }
-    let Some(_popup) = ui
-        .begin_modal_popup_config(NEW_POPUP)
-        .flags(WindowFlags::ALWAYS_AUTO_RESIZE)
-        .begin()
-    else {
-        return;
-    };
-    let mut chosen = None;
-    ui.separator_with_text("Flat map");
-    {
-        let column = value_column(ui, &["Spacing"]);
-        label(ui, column, "Size");
-        ui.set_next_item_width(220.0);
-        ui.slider_config("##new_size", MIN_SIDE_M / 1000.0, MAX_SIDE_M / 1000.0)
-            .flags(SliderFlags::ALWAYS_CLAMP)
-            .display_format(format("%.1f km"))
-            .build(&mut files.side_km);
-        label(ui, column, "Spacing");
-        ui.set_next_item_width(220.0);
-        ui.slider_config("##new_spacing", MIN_STEP_M, MAX_STEP_M)
-            .flags(SliderFlags::ALWAYS_CLAMP)
-            .display_format(format("%.2f m"))
-            .build(&mut files.step_m);
-    }
+}
+
+fn new_map(ui: &Ui, files: &mut FileMenu) {
+    ui.separator("Flat map");
+    let column = value_column(ui, &["Spacing"]);
+    label(ui, column, "Size");
+    let sides = [MIN_SIDE_M / 1000.0, MAX_SIDE_M / 1000.0];
+    ui.slider(
+        "##new_size",
+        sides,
+        Scale::Linear,
+        "%.1f km",
+        &mut files.side_km,
+    );
+    label(ui, column, "Spacing");
+    let steps = [MIN_STEP_M, MAX_STEP_M];
+    ui.slider(
+        "##new_spacing",
+        steps,
+        Scale::Linear,
+        "%.2f m",
+        &mut files.step_m,
+    );
     let side_m = files.side_km * 1000.0;
     let (cells, step_m) = grid_for(side_m, files.step_m);
-    ui.text_disabled(format!(
+    ui.text_dim(format!(
         "{samples} x {samples} samples, {step_m:.2} m spacing",
         samples = cells + 1
     ));
-    if ui.button("Create flat map") {
-        chosen = Some(Request::Flat {
+    let create = ui.button("Create flat map");
+    ui.same_line();
+    let cancel = ui.button("Cancel") || ui.dismissed();
+    if create {
+        files.request = Some(Request::Flat {
             side_m,
             step_m: files.step_m,
         });
     }
-    ui.separator();
-    let cancel = ui.button("Cancel") || ui.is_key_pressed_with_repeat(Key::Escape, false);
-    if chosen.is_some() {
-        files.request = chosen;
-    }
-    if chosen.is_some() || cancel {
-        ui.close_current_popup();
-    }
-}
-
-fn error_popup(ui: &Ui, files: &mut FileMenu) {
-    let Some(message) = &files.error else {
-        return;
-    };
-    if !ui.is_popup_open(ERROR_POPUP) {
-        ui.open_popup(ERROR_POPUP);
-    }
-    let Some(_popup) = ui
-        .begin_modal_popup_config(ERROR_POPUP)
-        .flags(WindowFlags::ALWAYS_AUTO_RESIZE)
-        .begin()
-    else {
-        return;
-    };
-    {
-        let _wrap = ui.push_text_wrap_pos(460.0);
-        ui.text(message);
-    }
-    if ui.button("OK") || ui.is_key_pressed_with_repeat(Key::Escape, false) {
-        files.error = None;
-        ui.close_current_popup();
-    }
-}
-
-fn format(text: &'static str) -> NumericFormat<'static, f32> {
-    NumericFormat::new(text).expect("valid slider format")
+    files.choose_new = !create && !cancel;
 }
 
 /// Carries out what the menu or a shortcut asked for. Call it between frames.

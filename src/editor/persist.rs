@@ -1,18 +1,19 @@
 //! Keeps the editor's settings between runs.
 //!
 //! One file in the user's configuration folder, `%APPDATA%\Rustgine\settings.ini`,
-//! holds the layout of the panels as Dear ImGui writes it and, in a section of
-//! its own that Dear ImGui skips, one `key=value` line for each setting.
+//! holds one `key=value` line for each setting, and one for the layout of the panels
+//! of each workspace, as the interface writes it.
 //!
 //! `visit` lists the settings. It is the only place that names them: it reads
 //! the file, writes it, and takes the defaults from the same lines. A new setting
 //! is one more line in it.
 
 use super::{
+    shell::Layouts,
     ui::{
         panels::{MAX_RADIUS_M, MAX_STRENGTH, MIN_RADIUS_M, MIN_STRENGTH},
         view_panel::{MAX_CAMERA_SPEED_KMH, MIN_CAMERA_SPEED_KMH},
-        SceneItem, Shell, Workspace,
+        SceneItem, Shell, Workspace, WORKSPACES,
     },
     EditorState,
 };
@@ -20,7 +21,6 @@ use crate::{
     display::{MAX_PEAK_NITS, MAX_WHITE_NITS, MIN_PEAK_NITS, MIN_WHITE_NITS},
     fps::{MAX_FPS_LIMIT, MIN_FPS_LIMIT},
     grass::{MAX_DRAW_DISTANCE, MIN_DRAW_DISTANCE},
-    interface::Interface,
     renderer::{RenderMode, Renderer, SHADOW_MAP_SIZES},
     scene::WaterSettings,
     trees::usd::MAX_VARIATIONS,
@@ -157,22 +157,7 @@ impl Visitor for Writer {
 
 /// Every setting that the editor keeps, in one line each.
 fn visit(v: &mut dyn Visitor, shell: &mut Shell, state: &mut EditorState, renderer: &mut Renderer) {
-    let panels = &mut shell.panels;
-    v.flag("panel_viewport", &mut panels.view);
-    v.flag("panel_scene", &mut panels.scene);
-    v.flag("panel_scene_models", &mut panels.models);
-    v.flag("panel_properties", &mut panels.properties);
-    v.flag("panel_settings", &mut panels.settings);
-    v.flag("panel_status_bar", &mut panels.status);
-    v.flag("panel_tree", &mut panels.tree);
-    v.flag("panel_tree_preview", &mut panels.tree_preview);
-    v.flag("panel_tree_library", &mut panels.tree_library);
-    v.flag("panel_biome", &mut panels.biome);
-    v.flag("panel_biome_preview", &mut panels.biome_preview);
-    v.flag("panel_biome_library", &mut panels.biome_library);
-    v.flag("panel_model", &mut panels.model);
-    v.flag("panel_model_preview", &mut panels.model_preview);
-    v.flag("panel_model_library", &mut panels.model_library);
+    v.flag("panel_status_bar", &mut shell.status_bar);
     let export = &mut state.tree_editor.export;
     v.flag("tree_export_z_up", &mut export.z_up);
     v.flag("tree_export_centimetres", &mut export.centimetres);
@@ -351,14 +336,19 @@ pub struct Persist {
     written: String,
     /// The defaults, as lines.
     defaults: HashMap<String, String>,
+    /// What the file held when it was opened.
+    saved: HashMap<String, String>,
+    /// The layout of the panels, of each workspace that has one.
+    pub layouts: Layouts,
     pending_since: Option<Instant>,
     checked: Instant,
     /// The last placement of the window that could be read, for the last save,
     /// after the window is gone.
     window: Option<String>,
-    /// The layout of the panels to save in place of the one on screen, while the
-    /// game hides them all.
-    held_layout: Option<String>,
+}
+
+fn layout_key(workspace: Workspace) -> String {
+    format!("layout_{}", workspace.name().to_lowercase())
 }
 
 impl Persist {
@@ -376,14 +366,16 @@ impl Persist {
                 .join("Rustgine")
                 .join("settings.ini"),
         };
+        let saved = read(&path).map(|text| section(&text)).unwrap_or_default();
         Some(Self {
             path,
+            layouts: WORKSPACES.map(|workspace| saved.get(&layout_key(workspace)).cloned()),
+            saved,
             written: String::new(),
             defaults: HashMap::new(),
             pending_since: None,
             checked: Instant::now(),
             window: None,
-            held_layout: None,
         })
     }
 
@@ -391,7 +383,6 @@ impl Persist {
     pub fn load(
         &mut self,
         hwnd: HWND,
-        interface: &mut Interface,
         shell: &mut Shell,
         state: &mut EditorState,
         renderer: &mut Renderer,
@@ -399,33 +390,22 @@ impl Persist {
         let mut writer = Writer::default();
         visit(&mut writer, shell, state, renderer);
         self.defaults = parse(&writer.0);
-        let Some(text) = read(&self.path) else {
+        if self.saved.is_empty() {
             return;
-        };
-        let values = section(&text);
-        visit(&mut Reader(&values), shell, state, renderer);
-        interface.context.load_ini_settings(&text);
-        restore_window(hwnd, &values);
-        self.written = self.text(hwnd, interface, shell, state, renderer);
+        }
+        visit(&mut Reader(&self.saved), shell, state, renderer);
+        restore_window(hwnd, &self.saved);
+        self.written = self.text(hwnd, shell, state, renderer);
     }
 
-    /// The settings and the layout that the file would hold.
+    /// What the file would hold.
     fn text(
         &mut self,
         hwnd: HWND,
-        interface: &mut Interface,
         shell: &mut Shell,
         state: &mut EditorState,
         renderer: &mut Renderer,
     ) -> String {
-        let layout = match &self.held_layout {
-            Some(layout) => layout.clone(),
-            None => {
-                let mut layout = String::new();
-                interface.context.save_ini_settings(&mut layout);
-                layout
-            }
-        };
         let mut writer = Writer::default();
         writer.line("version", VERSION);
         visit(&mut writer, shell, state, renderer);
@@ -433,7 +413,12 @@ impl Persist {
         if let Some(window) = &self.window {
             writer.line("window", window);
         }
-        format!("{}\n{SECTION}\n{}", layout.trim_end(), writer.0)
+        for (workspace, layout) in WORKSPACES.into_iter().zip(&self.layouts) {
+            if let Some(layout) = layout {
+                writer.line(&layout_key(workspace), layout);
+            }
+        }
+        format!("{SECTION}\n{}", writer.0)
     }
 
     /// Writes the file if something changed and stood still for a moment, and
@@ -442,7 +427,6 @@ impl Persist {
         &mut self,
         force: bool,
         hwnd: HWND,
-        interface: &mut Interface,
         shell: &mut Shell,
         state: &mut EditorState,
         renderer: &mut Renderer,
@@ -452,7 +436,7 @@ impl Persist {
             return;
         }
         self.checked = now;
-        let text = self.text(hwnd, interface, shell, state, renderer);
+        let text = self.text(hwnd, shell, state, renderer);
         let same = text == self.written;
         if same && !force {
             self.pending_since = None;
@@ -471,14 +455,7 @@ impl Persist {
         }
     }
 
-    /// Saves `layout` as the layout of the panels, until `None` lifts it. The
-    /// game hides the panels, and the file keeps them as they were.
-    pub fn hold_layout(&mut self, layout: Option<String>) {
-        self.held_layout = layout;
-    }
-
-    /// Puts every setting back to its default, and the panels back to their
-    /// default layout.
+    /// Puts every setting back to its default.
     pub fn reset(&mut self, shell: &mut Shell, state: &mut EditorState, renderer: &mut Renderer) {
         visit(&mut Reader(&self.defaults), shell, state, renderer);
     }

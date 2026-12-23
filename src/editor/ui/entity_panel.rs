@@ -1,8 +1,9 @@
 //! The Properties of an entity: its name and identity, its transform, and its
 //! components.
 
+use super::form::{Scale, Ui};
 use super::{
-    panels::{format, label, logarithmic, section, slider, toggle, tooltip, value_column},
+    panels::{label, logarithmic, section, slider, toggle, tooltip, value_column},
     scene_panel::{self, selected_entity},
     Shell, Workspace,
 };
@@ -18,12 +19,11 @@ use crate::{
     editor::EditorState,
     terrain::floor::Floor,
 };
-use dear_imgui_rs::Ui;
 use glam::{Vec2, Vec3};
 
 pub fn draw(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
     let Some(id) = selected_entity(state, shell) else {
-        ui.text_disabled("No entity selected.");
+        ui.text_dim("No entity selected.");
         return;
     };
     identity(ui, state, shell, id);
@@ -33,7 +33,7 @@ pub fn draw(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
     camera(ui, state, shell, id);
     light(ui, state, id);
     model(ui, state, shell, id);
-    ui.spacing();
+    ui.space();
     add_component(ui, state, id);
 }
 
@@ -41,26 +41,22 @@ pub fn draw(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
 fn identity(ui: &Ui, state: &mut EditorState, shell: &mut Shell, id: EntityId) {
     let column = value_column(ui, &["Name", "ID", "Parent"]);
     label(ui, column, "Name");
-    let pending = shell.entity_ui.name_edit.take();
-    let mut text = match &pending {
-        Some((who, text)) if *who == id => text.clone(),
-        _ => state.entities.name(id).unwrap_or_default().to_owned(),
-    };
-    ui.set_next_item_width(-1.0);
-    ui.input_text("##entity_name", &mut text).build();
-    if ui.is_item_deactivated_after_edit() {
-        // The field may have been left by a click on another entity.
-        let (who, text) = pending.unwrap_or((id, text));
-        scene_panel::rename(state, shell, who, &text);
-    } else if ui.is_item_active() {
-        shell.entity_ui.name_edit = Some((id, text));
+    let name = state.entities.name(id).unwrap_or_default().to_owned();
+    // The field is the entity's own: it may be left by a click on another one, whose
+    // name it must not change.
+    let mut text = shell.entity_ui.name_edit.take().unwrap_or(name.clone());
+    match ui.field(&format!("##entity_name{id}"), "", &mut text) {
+        Some(true) if text != name => scene_panel::rename(state, shell, id, &text),
+        Some(_) => {}
+        None if text != name => shell.entity_ui.name_edit = Some(text),
+        None => {}
     }
     tooltip(
         ui,
         "Unique in the scene, whatever the case. The identity below does not change with it.",
     );
     if let Some(notice) = &shell.entity_ui.notice {
-        ui.text_colored([1.0, 0.62, 0.3, 1.0], notice);
+        ui.text_warning(notice);
     }
     label(ui, column, "ID");
     ui.text(id.to_string());
@@ -69,7 +65,7 @@ fn identity(ui: &Ui, state: &mut EditorState, shell: &mut Shell, id: EntityId) {
         "64 bits drawn when the entity was made. A rename does not change it.",
     );
     ui.same_line();
-    if ui.small_button("Copy") {
+    if ui.button("Copy") {
         shell.copy = Some(format!("{:016X}", id.bits()));
     }
     tooltip(ui, "Copy the 16 digits to the clipboard.");
@@ -80,7 +76,7 @@ fn identity(ui: &Ui, state: &mut EditorState, shell: &mut Shell, id: EntityId) {
         .and_then(|parent| state.entities.name(parent))
     {
         Some(name) => ui.text(name),
-        None => ui.text_disabled("None"),
+        None => ui.text_dim("None"),
     }
     tooltip(
         ui,
@@ -94,24 +90,23 @@ fn row3(
     ui: &Ui,
     id: &str,
     formats: [&str; 3],
-    speed: f32,
+    speed: f64,
     range: [(f32, f32); 3],
     values: &mut [f32; 3],
 ) -> bool {
-    let spacing = ui.clone_style().item_spacing()[0];
-    let width = (ui.content_region_avail()[0] - 2.0 * spacing) / 3.0;
     let mut changed = false;
     for axis in 0..3 {
         if axis > 0 {
             ui.same_line();
         }
-        ui.set_next_item_width(width);
-        changed |= ui
-            .drag_float_config(format!("##{id}{axis}"))
-            .speed(speed)
-            .range(range[axis].0, range[axis].1)
-            .display_format(format(formats[axis]))
-            .build(&mut values[axis]);
+        let (min, max) = range[axis];
+        changed |= ui.slider(
+            &format!("##{id}{axis}"),
+            [min, max],
+            Scale::Drag(speed),
+            formats[axis],
+            &mut values[axis],
+        );
     }
     changed
 }
@@ -173,7 +168,7 @@ fn transform(ui: &Ui, state: &mut EditorState, id: EntityId) {
         }
         state.edit_entities().set_transform(id, new);
     }
-    if ui.button_with_size("Place on ground", [-1.0, 0.0]) {
+    if ui.wide_button("Place on ground") {
         place_on_ground(state, id);
     }
     tooltip(
@@ -250,14 +245,11 @@ fn camera(ui: &Ui, state: &mut EditorState, shell: &mut Shell, id: EntityId) {
         state.edit_entities().insert(id, camera);
     }
     let through = shell.through == Some(id);
-    if ui.button_with_size(
-        if through {
-            "Leave the camera view"
-        } else {
-            "View through camera"
-        },
-        [-1.0, 0.0],
-    ) {
+    if ui.wide_button(if through {
+        "Leave the camera view"
+    } else {
+        "View through camera"
+    }) {
         shell.through = (!through).then_some(id);
     }
     tooltip(
@@ -266,7 +258,7 @@ fn camera(ui: &Ui, state: &mut EditorState, shell: &mut Shell, id: EntityId) {
          plane. The editor's camera stays where it is. Escape or the right button \
          leaves; the tools are off meanwhile.",
     );
-    if ui.button_with_size("Remove Camera", [-1.0, 0.0]) {
+    if ui.wide_button("Remove Camera") {
         state.edit_entities().remove_component::<Camera>(id);
     }
 }
@@ -282,8 +274,7 @@ fn light(ui: &Ui, state: &mut EditorState, id: EntityId) {
     let column = value_column(ui, &["Intensity", "Spot angle"]);
     label(ui, column, "Type");
     let mut kind = light.kind as usize;
-    ui.set_next_item_width(-1.0);
-    if ui.combo_simple_string("##light_kind", &mut kind, &["Point", "Spot"]) {
+    if ui.combo("##light_kind", &mut kind, &["Point", "Spot"]) {
         light.kind = if kind == 1 {
             LightKind::Spot
         } else {
@@ -295,8 +286,7 @@ fn light(ui: &Ui, state: &mut EditorState, id: EntityId) {
         "A point shines all around; a spot, in a cone along -Z. The Sun is in the Atmosphere.",
     );
     label(ui, column, "Colour");
-    ui.set_next_item_width(-1.0);
-    ui.color_edit3("##light_color", &mut light.color);
+    ui.color("##light_color", &mut light.color);
     label(ui, column, "Intensity");
     slider(
         ui,
@@ -318,7 +308,7 @@ fn light(ui: &Ui, state: &mut EditorState, id: EntityId) {
     );
     tooltip(ui, "Beyond this distance the light has no effect.");
     {
-        let _disabled = ui.begin_disabled_with_cond(light.kind != LightKind::Spot);
+        let _disabled = ui.disabled(light.kind != LightKind::Spot);
         label(ui, column, "Spot angle");
         slider(
             ui,
@@ -333,7 +323,7 @@ fn light(ui: &Ui, state: &mut EditorState, id: EntityId) {
     if light != old {
         state.edit_entities().insert(id, light);
     }
-    if ui.button_with_size("Remove Light", [-1.0, 0.0]) {
+    if ui.wide_button("Remove Light") {
         state.edit_entities().remove_component::<Light>(id);
     }
 }
@@ -349,28 +339,21 @@ fn model(ui: &Ui, state: &mut EditorState, shell: &mut Shell, id: EntityId) {
     let column = value_column(ui, &["Cast shadows"]);
     label(ui, column, "Model");
     let known = model.model.map(|id| state.models.name(id));
-    let shown = match known {
-        None => "None",
-        Some(Some(name)) => name,
-        Some(None) => "Missing model",
-    };
-    ui.set_next_item_width(-1.0);
-    if let Some(_combo) = ui.begin_combo("##model", shown) {
-        let none = model.model.is_none();
-        if ui.selectable_config("None").selected(none).build() {
-            model.model = None;
-        }
-        for entry in state.models.entries() {
-            let current = model.model == Some(entry.id);
-            // The name of a model may be the one of the line above.
-            let row = format!("{}##{:x}", entry.name, entry.id.bits());
-            if ui.selectable_config(row).selected(current).build() {
-                model.model = Some(entry.id);
-            }
-        }
+    let missing = known == Some(None);
+    let entries = state.models.entries();
+    let mut names = vec!["None"];
+    names.extend(entries.iter().map(|entry| entry.name.as_str()));
+    let listed = |id| entries.iter().position(|entry| entry.id == id);
+    let mut choice = model.model.and_then(listed).map_or(0, |index| index + 1);
+    if missing {
+        choice = names.len();
+        names.push("Missing model");
+    }
+    if ui.combo("##model", &mut choice, &names) && choice <= entries.len() {
+        model.model = choice.checked_sub(1).map(|index| entries[index].id);
     }
     tooltip(ui, "One of the models of the library.");
-    if known == Some(None) {
+    if missing {
         ui.text_wrapped("The library has no model with the identity that the scene keeps.");
     }
     if let Some(why) = model.model.and_then(|id| state.models.failure(id)) {
@@ -386,14 +369,14 @@ fn model(ui: &Ui, state: &mut EditorState, shell: &mut Shell, id: EntityId) {
     if model != old {
         state.edit_entities().insert(id, model);
     }
-    if ui.button_with_size("Open the library", [-1.0, 0.0]) {
+    if ui.wide_button("Open the library") {
         if let Some(id) = model.model {
             state.models.select(id);
         }
         shell.workspace = Workspace::Models;
     }
     tooltip(ui, "The Models workspace, where models are imported.");
-    if ui.button_with_size("Remove Model", [-1.0, 0.0]) {
+    if ui.wide_button("Remove Model") {
         state.edit_entities().remove_component::<Model>(id);
     }
 }
@@ -403,19 +386,22 @@ fn add_component(ui: &Ui, state: &mut EditorState, id: EntityId) {
     let has_camera = state.entities.get::<Camera>(id).is_some();
     let has_light = state.entities.get::<Light>(id).is_some();
     let has_model = state.entities.get::<Model>(id).is_some();
-    let _disabled = ui.begin_disabled_with_cond(has_camera && has_light && has_model);
-    if ui.button_with_size("Add component", [-1.0, 0.0]) {
-        ui.open_popup("##add_component");
+    let _disabled = ui.disabled(has_camera && has_light && has_model);
+    let mut kinds = Vec::new();
+    if !has_camera {
+        kinds.push(("Camera", ""));
     }
-    if let Some(_popup) = ui.begin_popup("##add_component") {
-        if !has_camera && ui.menu_item("Camera") {
-            state.edit_entities().insert(id, Camera::default());
-        }
-        if !has_light && ui.menu_item("Light") {
-            state.edit_entities().insert(id, Light::default());
-        }
-        if !has_model && ui.menu_item("Model") {
-            state.edit_entities().insert(id, Model::default());
-        }
+    if !has_light {
+        kinds.push(("Light", ""));
+    }
+    if !has_model {
+        kinds.push(("Model", ""));
+    }
+    let picked = ui.menu_button("Add component", &kinds);
+    match picked.map(|index| kinds[index].0) {
+        Some("Camera") => drop(state.edit_entities().insert(id, Camera::default())),
+        Some("Light") => drop(state.edit_entities().insert(id, Light::default())),
+        Some(_) => drop(state.edit_entities().insert(id, Model::default())),
+        None => {}
     }
 }

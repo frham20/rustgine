@@ -2,15 +2,17 @@
 //! turns the camera and the camera is a person walking on the terrain.
 //! Escape goes back to the editor.
 
-use super::{view_panel::ViewInput, Shell};
+use super::{
+    view_panel::{Area, ViewInput},
+    Shell,
+};
 use crate::{
     camera::Lens,
     editor::EditorState,
+    interface::{Sketch, Texture, VK_A, VK_D, VK_ESCAPE, VK_S, VK_SPACE, VK_W},
     player::{Player, Walk},
-    renderer::view_texture,
     terrain::floor::Floor,
 };
-use dear_imgui_rs::{Condition, Key, StyleVar, Ui, WindowFlags};
 use glam::Vec2;
 
 /// The player starts at most this high above the ground, whatever height the
@@ -46,30 +48,33 @@ pub fn stop(shell: &mut Shell) {
 
 /// One frame of play mode: the keys and the mouse move the player, and the
 /// scene is shown over the whole window.
-pub fn frame(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
+pub fn frame(sketch: &Sketch, state: &mut EditorState, shell: &mut Shell) {
     // No edit happens in the game, and no tool shows its brush.
     state.view = None;
-    shell.cursor = None;
+    shell.scene_size = None;
     // Escape is only taken once the frame is over, so that the editor's own
     // frame, which comes next, does not also see it.
-    if ui.is_key_pressed_with_repeat(Key::Escape, false) {
+    if sketch.input.is_key_pressed(VK_ESCAPE) {
         shell.stop_play = true;
     }
-    walk(ui, state, shell);
-    show_scene(ui, shell);
+    walk(sketch, state, shell);
+    if let Some(area) = Area::of(shell) {
+        shell.scene_size = Some(area.pixels);
+        area.show(sketch, Texture::View);
+    }
 }
 
-fn walk(ui: &Ui, state: &EditorState, shell: &mut Shell) {
-    let io = ui.io();
-    let seconds = io.delta_time().min(0.1);
+fn walk(sketch: &Sketch, state: &EditorState, shell: &mut Shell) {
+    let input = sketch.input;
+    let seconds = sketch.seconds.min(0.1);
     // The mouse turns the head, in pixels as in the editor's mouse look.
     let look = shell.look.unwrap_or(Vec2::ZERO);
     shell.camera.update(Vec2::ZERO, look, 0.0, false);
-    let key = |key| f32::from(u8::from(ui.is_key_down(key)));
+    let key = |key| f32::from(u8::from(input.is_key_down(key)));
     let walk = Walk {
-        movement: Vec2::new(key(Key::D) - key(Key::A), key(Key::W) - key(Key::S)),
-        run: io.key_shift(),
-        jump: ui.is_key_pressed_with_repeat(Key::Space, false),
+        movement: Vec2::new(key(VK_D) - key(VK_A), key(VK_W) - key(VK_S)),
+        run: input.shift(),
+        jump: input.is_key_pressed(VK_SPACE),
     };
     let floor = Floor::new(&state.map);
     let yaw = shell.camera.yaw;
@@ -77,37 +82,4 @@ fn walk(ui: &Ui, state: &EditorState, shell: &mut Shell) {
         player.update(seconds, yaw, walk, &state.map, &floor);
         shell.camera.eye = player.eye();
     }
-}
-
-/// Shows the image of the scene over the whole window, and nothing else.
-fn show_scene(ui: &Ui, shell: &mut Shell) {
-    let size = ui.io().display_size();
-    shell.scene_size = Some(shell.window_pixels);
-    let _padding = ui.push_style_var(StyleVar::WindowPadding([0.0, 0.0]));
-    let _border = ui.push_style_var(StyleVar::WindowBorderSize(0.0));
-    ui.window("##Play")
-        .position([0.0, 0.0], Condition::Always)
-        .size(size, Condition::Always)
-        .flags(
-            WindowFlags::NO_DECORATION
-                | WindowFlags::NO_MOVE
-                | WindowFlags::NO_DOCKING
-                | WindowFlags::NO_SAVED_SETTINGS
-                | WindowFlags::NO_BACKGROUND
-                | WindowFlags::NO_INPUTS
-                | WindowFlags::NO_NAV
-                | WindowFlags::NO_SCROLLBAR,
-        )
-        .build(|| {
-            ui.with_window_draw_list(|list| {
-                list.add_image(
-                    view_texture(),
-                    [0.0, 0.0],
-                    size,
-                    [0.0, 0.0],
-                    [1.0, 1.0],
-                    [1.0, 1.0, 1.0, 1.0],
-                );
-            });
-        });
 }

@@ -1,6 +1,7 @@
 //! The panel of the biome editor: the biome, its trees and their shares, the
 //! grass, and the button that puts the biome on the map.
 
+use super::form::{Panel, Scale, Ui};
 use super::panels::{label, section, slider, tooltip, value_column};
 use crate::{
     biomes::biome::{
@@ -10,37 +11,29 @@ use crate::{
     editor::EditorState,
     trees::params::{MAX_HEIGHT_M, MIN_HEIGHT_M},
 };
-use dear_imgui_rs::{SliderFlags, Ui, WindowFlags, WindowKey};
 
-pub fn draw(ui: &Ui, key: &WindowKey, open: &mut bool, state: &mut EditorState) {
-    if !*open {
-        return;
-    }
-    ui.window(key)
-        .opened(open)
-        .flags(WindowFlags::NO_COLLAPSE)
-        .build(|| {
-            let column = value_column(ui, &["Forest density", "Grass height"]);
-            if section(ui, "Biome", true) {
-                general(ui, column, state);
-            }
-            if section(ui, "Trees", true) {
-                trees(ui, column, state);
-            }
-            if section(ui, "Grass", true) {
-                grass(ui, column, &mut state.biomes.edited.grass);
-            }
-            if section(ui, "On the map", true) {
-                on_the_map(ui, state);
-            }
-        });
+pub fn draw(ui: &Ui, state: &mut EditorState) {
+    ui.panel(Panel::Biome, || {
+        let column = value_column(ui, &["Forest density", "Grass height"]);
+        if section(ui, "Biome", true) {
+            general(ui, column, state);
+        }
+        if section(ui, "Trees", true) {
+            trees(ui, column, state);
+        }
+        if section(ui, "Grass", true) {
+            grass(ui, column, &mut state.biomes.edited.grass);
+        }
+        if section(ui, "On the map", true) {
+            on_the_map(ui, state);
+        }
+    });
 }
 
 fn general(ui: &Ui, column: f32, state: &mut EditorState) {
     let biome = &mut state.biomes.edited;
     label(ui, column, "Name");
-    ui.set_next_item_width(-1.0);
-    ui.input_text("##biome_name", &mut biome.name).build();
+    ui.field("##biome_name", "", &mut biome.name);
     // A name that fits in a file.
     while biome.name.len() > MAX_NAME_BYTES {
         biome.name.pop();
@@ -78,11 +71,7 @@ fn trees(ui: &Ui, column: f32, state: &mut EditorState) {
             0.0
         };
         let text = format!("{}   {percent:.0} %##tree_{i}", tree.name);
-        if ui
-            .selectable_config(text)
-            .selected(i == editor.selected)
-            .build()
-        {
+        if ui.selectable(&text, i == editor.selected) {
             picked = Some(i);
         }
     }
@@ -92,10 +81,9 @@ fn trees(ui: &Ui, column: f32, state: &mut EditorState) {
     let selected = editor.selected;
     let library = &state.tree_editor.library;
     let tree = &mut editor.edited.trees[selected];
-    ui.spacing();
+    ui.space();
     label(ui, column, "Name");
-    ui.set_next_item_width(-1.0);
-    ui.input_text("##tree_name", &mut tree.name).build();
+    ui.field("##tree_name", "", &mut tree.name);
     label(ui, column, "Share");
     slider(ui, "##tree_share", 0.0, MAX_SHARE, "%.0f", &mut tree.share);
     tooltip(
@@ -112,8 +100,8 @@ fn trees(ui: &Ui, column: f32, state: &mut EditorState) {
     // The tree of the library that has the name of this one.
     let again = library.holds(&tree.name);
     let reread = {
-        let _none = ui.begin_disabled_with_cond(!again);
-        ui.button_with_size("Read it from the library again", [-1.0, 0.0])
+        let _none = ui.disabled(!again);
+        ui.wide_button("Read it from the library again")
     };
     tooltip(
         ui,
@@ -128,36 +116,39 @@ fn trees(ui: &Ui, column: f32, state: &mut EditorState) {
             Err(message) => *state.files.error_mut() = Some(message),
         }
     }
-    if ui.button_with_size("Remove the tree", [-1.0, 0.0]) {
+    if ui.wide_button("Remove the tree") {
         editor.edited.trees.remove(selected);
         editor.clamp_selection();
     }
 }
 
 fn height_slider(ui: &Ui, id: &str, value: &mut f32) {
-    ui.set_next_item_width(-1.0);
-    ui.slider_config(id, MIN_HEIGHT_M, MAX_HEIGHT_M)
-        .flags(SliderFlags::ALWAYS_CLAMP)
-        .display_format(super::panels::format("%.0f m"))
-        .build(value);
+    ui.slider(
+        id,
+        [MIN_HEIGHT_M, MAX_HEIGHT_M],
+        Scale::Linear,
+        "%.0f m",
+        value,
+    );
 }
 
 pub(super) fn grass(ui: &Ui, column: f32, look: &mut GrassLook) {
     label(ui, column, "Grass density");
-    ui.set_next_item_width(-1.0);
-    ui.slider_config("##grass_density", 0, MAX_DENSITY_PERCENT)
-        .flags(SliderFlags::ALWAYS_CLAMP)
-        .display_format(super::panels::format("%u%%"))
-        .build(&mut look.density_percent);
+    ui.count(
+        "##grass_density",
+        [0, MAX_DENSITY_PERCENT],
+        "%u%%",
+        &mut look.density_percent,
+    );
     label(ui, column, "Grass height");
-    ui.set_next_item_width(-1.0);
-    ui.slider_config("##grass_height", MIN_HEIGHT_PERCENT, MAX_HEIGHT_PERCENT)
-        .flags(SliderFlags::ALWAYS_CLAMP)
-        .display_format(super::panels::format("%u%%"))
-        .build(&mut look.height_percent);
+    ui.count(
+        "##grass_height",
+        [MIN_HEIGHT_PERCENT, MAX_HEIGHT_PERCENT],
+        "%u%%",
+        &mut look.height_percent,
+    );
     label(ui, column, "Grass color");
-    ui.set_next_item_width(-1.0);
-    ui.color_edit3("##grass_color", &mut look.color);
+    ui.color("##grass_color", &mut look.color);
     tooltip(
         ui,
         "How far the grass is drawn is a quality setting of the renderer, in Settings.",
@@ -169,8 +160,8 @@ fn on_the_map(ui: &Ui, state: &mut EditorState) {
     ui.text_wrapped(format!("The map has the biome {}.", state.map.biome.name));
     let same = state.map.biome == state.biomes.edited;
     let pressed = {
-        let _same = ui.begin_disabled_with_cond(same);
-        ui.button_with_size("Use on the map##biome", [-1.0, 0.0])
+        let _same = ui.disabled(same);
+        ui.wide_button("Use on the map##biome")
     };
     tooltip(
         ui,
@@ -183,8 +174,8 @@ fn on_the_map(ui: &Ui, state: &mut EditorState) {
         state.unsaved = true;
     }
     let taken = {
-        let _same = ui.begin_disabled_with_cond(same);
-        ui.button_with_size("Edit the biome of the map", [-1.0, 0.0])
+        let _same = ui.disabled(same);
+        ui.wide_button("Edit the biome of the map")
     };
     tooltip(
         ui,

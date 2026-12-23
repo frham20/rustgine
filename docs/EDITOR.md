@@ -8,7 +8,7 @@
 | `--runtime` | Fly-through of the default map |
 | `--sdr` | No HDR |
 | `--warp` | Software rendering |
-| `--capture FILE.ppm` | Hidden window, SDR, saves one frame and exits. In the editor the picture includes the interface |
+| `--capture FILE.ppm` | Hidden window, SDR, saves one frame and exits. In the editor it is a picture of the view alone, without the interface |
 | `--time SECONDS` | Sets the animation time (wind, clouds) |
 | `--grass-path auto\|mesh\|instanced\|off`, `--grass-full-density` | Grass variants |
 | `--help` | Usage |
@@ -34,9 +34,9 @@
 | Anywhere | Escape | Put the tool down (ignored in a dialog, a text field or a stroke); leaves Play |
 | Runtime | WASD, Shift (50/100 km/h), click for mouse look, F1, F3 animate time, F4 +15 min, Insert/Delete grass distance, Space pause, +/− exposure, Escape | |
 
-## Window (`ui/mod.rs`)
+## Window (`ui/mod.rs`, `shell/`)
 
-Menu bar (File, Edit, View), toolbar with the Play button, the **Scene | Trees | Biomes | Models** workspace switch and, in the Scene workspace, the Move, Rotate and Scale tools with the **World/Local** and **Snap** buttons (`ui/toolbar.rs`), dock space (`SceneDockSpace2`): the **Scene** panel on the left with the **Models** panel under it (the library, to drag into the view: [MODELS](MODELS.md#in-the-scene)), **Properties** and **Settings** as tabs on the right, **Viewport** in the middle with three rendering-mode buttons, status bar. View shows or hides panels, "Reset layout", "Reset all settings". `Shell` holds the window state, `EditorState` the map and tools.
+Menu bar (File, Edit, View), toolbar with the Play button, the **Scene | Trees | Biomes | Models** workspace switch and, in the Scene workspace, the Move, Rotate and Scale tools with the **World/Local** and **Snap** buttons (`ui/toolbar.rs`), docked panels (`shell/docks.rs`; they move by their tabs, their × hides them): the **Scene** panel on the left with the **Models** panel under it (the library, to drag into the view: [MODELS](MODELS.md#in-the-scene)), **Properties** and **Settings** as tabs on the right, **Viewport** in the middle with three rendering-mode buttons, status bar. View shows or hides the panels of the workspace, "Reset layout", "Reset all settings". `Shell` holds the window state, `EditorState` the map and tools.
 
 The **Scene** workspace is the scene of the map as a tree (`ui/scene_panel.rs`): **Atmosphere**, **Terrain** with its child **Biomes**, and the **Entities** group (below). The element that is selected (`Shell::selection`, saved as `scene_selection`; Terrain at first) is what **Properties** shows (`ui/properties_panel.rs`):
 
@@ -57,7 +57,9 @@ The **Biomes** workspace (Biome panel, Preview, Library; `ui/biome_panel.rs`, `b
 
 The **Models** workspace (Model library, Model preview, Model; `ui/model_panel.rs`, `ui/model_preview.rs`, state in `editor/model_library.rs` and `editor/model_view.rs`) imports models from USD files, shows their levels of detail and sets their distances: see [MODELS](MODELS.md). `RG_WORKSPACE=models` opens it.
 
-Interface rules: label on the left, control on the right, one column per group (`value_column`, `label`, `slider`, `logarithmic`, `count`, `toggle`, `tooltip`, `section` in `ui/panels.rs`); ids unique (`##name`); every non-obvious control has a tooltip; an effect that is off greys its settings. Style in `ui/theme.rs`, icons in `ui/icons.rs` and [the atlas](../assets/editor/icons_atlas.md) (decoded by `renderer/icon_atlas.rs`, 640×256); the symbols of the entity tools and markers are not in the atlas: `Glyph` in `ui/icons.rs` draws them with the draw list, in any colour and size).
+The panels are forms that GPUI draws: see [ARCHITECTURE](ARCHITECTURE.md#the-interface-of-the-editor). A number is a bar: drag it, or type a value after Ctrl and a click or a double click (Enter keeps it, Escape does not); a number without a bar changes as the mouse is dragged, Shift faster, Alt slower.
+
+Interface rules: label on the left, control on the right, one column per group (`value_column`, `label`, `slider`, `logarithmic`, `count`, `toggle`, `tooltip`, `section` in `ui/panels.rs`); ids unique (`##name`); every non-obvious control has a tooltip; an effect that is off greys its settings. Icons in `ui/icons.rs` and [the atlas](../assets/editor/icons_atlas.md) (decoded by `renderer/icon_atlas.rs`, 640×256); the symbols of the entity tools and markers are not in the atlas: `Glyph` in `ui/icons.rs` draws them over the view, in any colour and size).
 
 ## Tools
 
@@ -65,7 +67,7 @@ The editor starts with no tool; clicking the active tool again puts it down. Too
 
 * **Sculpt** (`tools/brush.rs`, `tools/sculpt.rs`): Raise, Lower, Noise move ground (m/s); Smooth and Flatten blend (per second). Flatten aims at the height where the stroke starts. Radius 5 to 2 000 m (default 100), strength 0.1 to 200 (20), falloff 0 to 1 (0.5). Results depend only on map, brush, centre and time step.
 * **Plant / Erase** (`tools/tree_tool.rs`): Plant fills the disc up to a density (per 100 m²) with a minimum spacing, size and random turn; Erase deletes placed trees and clears the automatic forest under the disc. Radius 5 to 500 m. With no tree in the biome of the map Plant plants nothing and the Tree row says "Add a tree to the biome first"; Erase works. Limits in `terrain/trees.rs` (200 000 trees, 4 096 discs). The line Tree of the tool settings is the tree that Plant sows: a tree of the biome of the map, or the mix of the biome (by the shares of its trees), which is what the trees of old maps are. The Biomes element of the Properties panel has the Plant and Erase tools, a Biome group (name, forest, grass, trees and their shares) and **Open biome...**, which takes the biome of a `.rgbiome` file for the map and marks it unsaved; the Trees workspace can make a one-tree biome. Open biome and **Use on the map** (of the Trees and of the Biomes workspaces) are one undo step each.
-* **Gizmo** (`tools/gizmo.rs`): drawn by ImGui over the viewport on the terrain surface; the disc opacity is the brush's own `falloff_weight`.
+* **Gizmo** (`tools/gizmo.rs`): drawn over the viewport (`interface/sketch.rs`) on the terrain surface; the disc opacity is the brush's own `falloff_weight`.
 * **Picking** (`tools/pick.rs`): walks the grid cell by cell against the bilinear surface.
 
 A stroke is: `footprint` → `History::touch` → `apply` → `state.mark_region`, every frame the button is down; `History::commit` on release (`sculpt::update`). Trees use `History::touch_trees` and `state.mark_trees`.
@@ -90,6 +92,6 @@ The play button hides the interface and fills the window; Escape returns, leavin
 
 ## Saved settings (`persist.rs`)
 
-`%APPDATA%\Rustgine\settings.ini`: ImGui's dock layout, then a `[Rustgine][Settings]` section of `key=value` lines: Settings panel, shown panels, render mode, brush, whether the clock runs, the choices of the tree export (`tree_export_*`), window placement. Read at start; written at exit and 2 s after a change (atomically). Bad values keep the default or are clamped; a file that is not text is kept as `settings.ini.bak`.
+`%APPDATA%\Rustgine\settings.ini`: a `[Rustgine][Settings]` section of `key=value` lines: Settings panel, the layout of the panels of each workspace (`layout_scene` and the like, as JSON, with the ones that are hidden), render mode, brush, whether the clock runs, the choices of the tree export (`tree_export_*`), window placement. Read at start; written at exit and 2 s after a change (atomically). Bad values keep the default or are clamped; a file that is not text is kept as `settings.ini.bak`.
 
 `visit` is the only list of settings: it reads, writes, provides the defaults and "Reset all settings". `RG_SETTINGS=none` or `=path` overrides. `--capture`, `RG_MEASURE` and `--runtime` neither read nor write. The atmosphere (time of day, Sun, air, lens, clouds, god rays) is in the map, not here: the old `atmosphere_*`, `cloud_layer*`, `cloud_wind_*`, `god_rays_*`, `clouds_enabled` and `time_of_day_minutes` keys are no longer read, and "Reset all settings" leaves the sky of the map alone.

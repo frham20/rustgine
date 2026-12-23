@@ -75,7 +75,7 @@ unsafe extern "system" fn hooked(
                 link.add_look(movement(&mouse));
             }
         }
-        WM_RBUTTONUP => end_look(link),
+        WM_RBUTTONUP if !link.playing.load(Relaxed) => end_look(link),
         // The window loses the mouse or the keys: nothing stays held.
         WM_KILLFOCUS | WM_CANCELMODE => {
             end_look(link);
@@ -85,10 +85,10 @@ unsafe extern "system" fn hooked(
             link.input(WM_KILLFOCUS, 0, 0);
         }
         WM_SETFOCUS => link.input(message, 0, 0),
-        WM_KEYDOWN | WM_SYSKEYDOWN if link.view_focused.load(Relaxed) => {
+        WM_KEYDOWN | WM_SYSKEYDOWN if !link.typing.load(Relaxed) => {
             link.input(message, w.0, l.0);
         }
-        // A key that went down in the view may come up elsewhere.
+        // A key that went down for the engine may come up in a field.
         WM_KEYUP | WM_SYSKEYUP => link.input(message, w.0, l.0),
         WM_NCDESTROY => {
             end_look(link);
@@ -101,7 +101,7 @@ unsafe extern "system" fn hooked(
 }
 
 /// Hides the cursor and holds it where it is, until the right button is released or
-/// the window loses the focus.
+/// the window loses the focus. While the game plays, it stays held.
 pub fn begin_look(link: &Link) {
     if link.looking.load(Relaxed) {
         return;
@@ -126,7 +126,7 @@ pub fn begin_look(link: &Link) {
     link.looking.store(true, Relaxed);
 }
 
-fn end_look(link: &Link) {
+pub fn end_look(link: &Link) {
     if link.looking.swap(false, Relaxed) {
         unsafe {
             let _ = ClipCursor(None);
@@ -184,11 +184,4 @@ fn movement(mouse: &RAWMOUSE) -> IVec2 {
     ABSOLUTE
         .replace(Some(pixels))
         .map_or(IVec2::ZERO, |last| pixels - last)
-}
-
-/// Asks the window to close, as its button does.
-pub fn close(window: &gpui_kit::Window) {
-    if let Some(hwnd) = handle(window) {
-        let _ = unsafe { PostMessageW(hwnd, WM_CLOSE, WPARAM(0), LPARAM(0)) };
-    }
 }

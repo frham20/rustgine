@@ -35,7 +35,7 @@
 
 **Guides** (`renderer/guides.rs`, `guides.hlsl`; editor view only). `SceneView::guides` is a list of world-space lines (`Guide`: two points, a colour, a width in pixels), made each frame by `editor/tools/visuals.rs` from the selected entity. After the output has written the picture of the view, one draw puts them over it: each line is a quad of two triangles built in `guide_vs` (a core of the line's width and a dark halo of one pixel on each side, in `guide_ps`), the points are placed with `projectView`, so the Earth's curve is the scene's, and the part of a line nearer than 2 cm to the eye is cut. The test is `GREATER_EQUAL` against the scene's `depth` (still the one of the frame: the lighting pass gives it back in the depth-write state), so terrain, trees, grass and water hide them and the sky does not; the depth is written, so the nearer of two lines hides the other. Alpha blended, and the colours are display-referred sRGB, put at the interface white on an HDR display (`PASS_CONSTANT_ROOT` carries the gain, zero for SDR). One vertex buffer per frame in flight, at most 1 024 lines (`MAX_GUIDES`); nothing is recorded without lines. `draw` (the runtime, Play) records none. The markers and the handles of the tools are not guides: the interface draws them over everything.
 
-The editor then draws the interface over the back buffer (`draw_editor`, `renderer/imgui.rs`, `imgui.hlsl`), and the HDR calibration patches. **`draw` and `draw_editor` each record the output and the capture: change both.** They end with the same `present_frame`. In the Trees workspace there is no scene: `draw_editor` draws the tree preview instead, before the interface ([TREES](TREES.md#preview)).
+The editor then lays the view and the marks of its tools on the back buffer (`draw_editor`, `renderer/overlay.rs`, `overlay.hlsl`), under the interface of GPUI ([ARCHITECTURE](ARCHITECTURE.md#the-interface-of-the-editor)), and the HDR calibration patches. **`draw` and `draw_editor` each record the output and the capture: change both.** They end with the same `present_frame`. In the Trees workspace there is no scene: `draw_editor` draws the tree preview instead, before the interface ([TREES](TREES.md#preview)).
 
 What each shader does, briefly:
 
@@ -68,7 +68,7 @@ Material classes (`gbuffer.hlsli`): 1 standard (the models), 2 matte ground (the
 
 ## Descriptors and root signatures
 
-`renderer/layout.rs` gives every slot of the three heaps (RTV, DSV, shader resources); the last ones belong to ImGui (`IMGUI_SRV`, 8 managed + 4 user textures: 0 the editor view, 1 the icons, 2 the tree preview).
+`renderer/layout.rs` gives every slot of the three heaps (RTV, DSV, shader resources); the last ones belong to the overlay of the editor (`OVERLAY_SRV`: one for each `Texture` of `interface/sketch.rs`).
 
 Main graphics root signature (`pipeline.rs`, `signature`):
 
@@ -93,7 +93,7 @@ Main graphics root signature (`pipeline.rs`, `signature`):
 
 Static samplers: `s0` shadow comparison, `s1` anisotropic wrap, `s2` linear wrap (clouds), `s3` anisotropic clamp (landforms, bloom).
 
-Other root signatures: terrain LOD (`LodPipeline` in `terrain.rs`), forest compute (`Pipelines::new`: `forest_root` for the anchoring, `cull_root` for the culling, which reads the stands and the trees and writes the counts, the lists and the commands), grass compute (`grass/compute.rs`), ImGui (`renderer/imgui.rs`), previews (`renderer/preview.rs`: constants `b0`, constants `b1` with whether needles are drawn or the material of a model, table `t0`–`t2` with the cards, the bark colour and the bark normal, or the pictures of that material; static samplers `s0` linear clamp, `s1` anisotropic wrap).
+Other root signatures: terrain LOD (`LodPipeline` in `terrain.rs`), forest compute (`Pipelines::new`: `forest_root` for the anchoring, `cull_root` for the culling, which reads the stands and the trees and writes the counts, the lists and the commands), grass compute (`grass/compute.rs`), overlay (`renderer/overlay.rs`), previews (`renderer/preview.rs`: constants `b0`, constants `b1` with whether needles are drawn or the material of a model, table `t0`–`t2` with the cards, the bark colour and the bark normal, or the pictures of that material; static samplers `s0` linear clamp, `s1` anisotropic wrap).
 
 Surface pipelines come in three variants (`SurfacePipelines`: geometry, depth, wireframe). Grass uses mesh shaders when supported, else instancing (`--grass-path`).
 
@@ -105,7 +105,7 @@ HLSL trap: `condition ? f() : g()` evaluates both sides. Put costly work under `
 
 ## Frame constants
 
-`Frame` in `src/scene.rs` and `cbuffer Frame` in `shaders/lighting.hlsli` are the same block written twice, **in the same order**, under HLSL packing rules (a `float4` starts a new 16-byte row). Add fields at the end, or use a free component. The ImGui and compute passes have their own constants.
+`Frame` in `src/scene.rs` and `cbuffer Frame` in `shaders/lighting.hlsli` are the same block written twice, **in the same order**, under HLSL packing rules (a `float4` starts a new 16-byte row). Add fields at the end, or use a free component. The overlay and compute passes have their own constants.
 
 ## Values kept equal by hand
 

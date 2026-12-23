@@ -31,7 +31,6 @@ mod window_input;
 static ALLOCATOR: alloc_stats::Counting = alloc_stats::Counting;
 
 use cli::Options;
-use interface::Interface;
 use renderer::{Renderer, Surface};
 use std::env;
 use window::OwnedWindow;
@@ -40,25 +39,19 @@ use windows::{
     Win32::UI::WindowsAndMessaging::{MessageBoxW, ShowWindow, MB_ICONERROR, MB_OK, SW_SHOW},
 };
 
-/// The area to draw in when the window opens, in pixels.
-const RUNTIME_CLIENT_SIZE: [i32; 2] = [1280, 720];
-const EDITOR_CLIENT_SIZE: [i32; 2] = [1920, 1200];
+/// The area that the fly-through draws in when its window opens, in pixels.
+const CLIENT_SIZE: [i32; 2] = [1280, 720];
 
 type AppResult<T> = Result<T, Box<dyn std::error::Error>>;
 
-unsafe fn run(options: &Options) -> AppResult<()> {
-    if options.gpui {
-        return editor::run_gpui(options);
+unsafe fn run(options: Options) -> AppResult<()> {
+    if !options.runtime {
+        return match &options.capture {
+            Some(path) => editor::capture(&options, path),
+            None => editor::run(options),
+        };
     }
-    let window = OwnedWindow::create(
-        options.capture.is_none(),
-        if options.runtime {
-            RUNTIME_CLIENT_SIZE
-        } else {
-            EDITOR_CLIENT_SIZE
-        },
-    )?;
-    let mut interface = Interface::new();
+    let window = OwnedWindow::create(options.capture.is_none(), CLIENT_SIZE)?;
     let mut renderer = Renderer::new(
         window.handle,
         window.client_size()?,
@@ -66,26 +59,15 @@ unsafe fn run(options: &Options) -> AppResult<()> {
         options.sdr || options.capture.is_some(),
         options.scene,
         Surface::Window,
-        &mut interface.context,
     )?;
     if options.capture.is_none() {
         let _ = ShowWindow(window.handle, SW_SHOW);
     }
-    if options.runtime {
-        runtime::run(options, &window, &mut renderer)
-    } else {
-        editor::run(
-            window.handle,
-            &window.input,
-            &mut interface,
-            &mut renderer,
-            options.capture.as_deref(),
-        )
-    }
+    runtime::run(&options, &window, &mut renderer)
 }
 
 fn main() {
-    let result = Options::parse().and_then(|options| unsafe { run(&options) });
+    let result = Options::parse().and_then(|options| unsafe { run(options) });
     if let Err(error) = result {
         eprintln!("Rustgine: {error}");
         // Explorer-launched release builds may have no console.

@@ -1,58 +1,124 @@
-//! The editor's message and frame loop.
+//! The editor's frame loop, on the thread of the engine.
 
 use super::{
+    measure::Measure,
     persist::Persist,
-    ui::{self, file_menu, model_panel, theme, tree_library, view_panel, Shell, Workspace},
+    shell::{Command, Link, Published},
+    ui::{
+        self, file_menu,
+        form::{Event, Ui},
+        model_panel, tree_library, view_panel, Shell, Workspace,
+    },
     EditorState, MapChange,
 };
 use crate::{
     biomes::preview,
     camera::Camera,
     fps::pace_frame,
-    interface::Interface,
+    interface::{Glyphs, Input, Picture, Sketch},
     renderer::{Preview, Renderer},
     scene::Animation,
     terrain::{floor::Floor, trees::Area},
-    window::{visible_size, DisplayCheck},
-    window_input::WindowInput,
+    window::DisplayCheck,
     AppResult,
 };
-use dear_imgui_rs::ConfigFlags;
 use glam::Vec2;
-use std::{path::Path, time::Instant};
-use windows::{
-    core::w,
-    Win32::{
-        Foundation::HWND,
-        UI::{HiDpi::GetDpiForWindow, WindowsAndMessaging::*},
+use std::{
+    cell::RefCell,
+    path::Path,
+    sync::{atomic::Ordering::Relaxed, mpsc::Receiver},
+    time::{Duration, Instant},
+};
+use windows::Win32::{
+    Foundation::{HWND, LPARAM, RECT, WPARAM},
+    UI::{
+        HiDpi::GetDpiForWindow,
+        WindowsAndMessaging::{GetClientRect, IsIconic},
     },
 };
 
-// Lets the dock layout and the menu bar's work area settle before a capture.
+// The first frames still load what the scene needs.
 const MIN_CAPTURE_FRAME: u64 = 3;
 // A capture is taken by then even if the terrain mesh keeps changing.
 const MAX_CAPTURE_FRAME: u64 = 600;
 // The vista is drawn again once its settings have stood this long.
-const VISTA_PAUSE: std::time::Duration = std::time::Duration::from_millis(250);
+const VISTA_PAUSE: Duration = Duration::from_millis(250);
+/// The panels are built again this often, and as soon as the user does something in
+/// them. The views are drawn at every frame.
+const PANELS_PERIOD: Duration = Duration::from_millis(33);
+const FPS_PERIOD: Duration = Duration::from_millis(500);
+/// Between two looks at the window while it is minimised.
+const HIDDEN_PAUSE: Duration = Duration::from_millis(20);
 
-/// Runs the editor until the window closes, or until it has saved `capture`.
-pub unsafe fn run(
-    hwnd: HWND,
-    window: &WindowInput,
-    interface: &mut Interface,
-    renderer: &mut Renderer,
-    capture: Option<&Path>,
-) -> AppResult<()> {
-    // Docking has to be enabled before the first frame.
-    let flags = interface.context.io().config_flags() | ConfigFlags::DOCKING_ENABLE;
-    interface.context.io_mut().set_config_flags(flags);
-    theme::apply(&mut interface.context);
-    SetWindowTextW(hwnd, w!("Rustgine  |  Terrain editor"))?;
-    // In the editor the interface receives every input message.
-    window.set_interface_open(hwnd, true);
-    window.hold_close();
-    // On an HDR screen the interface takes the white that Windows gives to SDR
-    // content, like the desktop.
+/// What the loop runs for, and who it speaks to.
+pub struct Host<'a> {
+    pub hwnd: HWND,
+    pub link: &'a Link,
+    pub commands: &'a Receiver<Command>,
+    pub persist: Option<Persist>,
+    /// The picture of the view that this run is for, after which it ends.
+    pub capture: Option<&'a Path>,
+    /// Runs before each frame.
+    pub before_frame: &'a mut dyn FnMut(),
+}
+
+/// What came from the interface since the last frame.
+#[derive(Default)]
+struct Inbox {
+    events: Vec<Event>,
+    close: bool,
+}
+
+/// The size of the client area in pixels, unless nothing of it is visible.
+unsafe fn visible_size(hwnd: HWND) -> AppResult<Option<[u32; 2]>> {
+    let mut rect = RECT::default();
+    GetClientRect(hwnd, &mut rect)?;
+    let visible = !IsIconic(hwnd).as_bool() && rect.right > 0 && rect.bottom > 0;
+    Ok(visible.then_some([rect.right as u32, rect.bottom as u32]))
+}
+
+fn receive(
+    commands: &Receiver<Command>,
+    inbox: &mut Inbox,
+    input: &mut Input,
+    ui: &Ui,
+    shell: &mut Shell,
+    persist: &mut Option<Persist>,
+) {
+    for command in commands.try_iter() {
+        match command {
+            Command::Input(message, w, l) => input.push(message, WPARAM(w), LPARAM(l)),
+            Command::Event(event) => inbox.events.push(event),
+            Command::Hold(id) => ui.held.set(id),
+            // A drop has to be seen, even if the mouse moves on at once.
+            Command::HoldModel(held) => {
+                if shell.held_model.is_none_or(|held| !held.dropped) {
+                    shell.held_model = held;
+                }
+            }
+            Command::Layouts(layouts) => {
+                if let Some(persist) = persist {
+                    persist.layouts = layouts;
+                }
+            }
+            Command::Close => inbox.close = true,
+        }
+    }
+}
+
+/// Runs the editor until the interface asks it to close, or until it has saved the
+/// capture.
+pub unsafe fn run(host: Host, renderer: &mut Renderer) -> AppResult<()> {
+    let Host {
+        hwnd,
+        link,
+        commands,
+        mut persist,
+        capture,
+        before_frame,
+    } = host;
+    // On an HDR screen the marks over the view take the white that Windows gives to
+    // SDR content, like the interface around it.
     renderer.follow_windows_white(hwnd);
     let mut state = EditorState::new();
     // `RG_BIOME=file.rgbiome` gives the first map that biome.
@@ -71,11 +137,9 @@ pub unsafe fn run(
     let mut camera = Camera::start(state.map.side_m(), state.map.height_at(glam::Vec2::ZERO));
     camera.speed_kmh = Camera::speed_for(state.map.side_m());
     let mut shell = Shell::new(camera, animation);
-    let mut measure = super::measure::Measure::from_env();
-    // A capture or a measurement does not depend on what the user chose.
-    let mut persist = Persist::open(capture.is_none() && measure.is_none());
+    let mut measure = Measure::from_env();
     if let Some(persist) = persist.as_mut() {
-        persist.load(hwnd, interface, &mut shell, &mut state, renderer);
+        persist.load(hwnd, &mut shell, &mut state, renderer);
     }
     // `RG_WORKSPACE=trees`, `biomes` or `models` opens that workspace, which a
     // capture cannot choose from the saved settings.
@@ -91,7 +155,7 @@ pub unsafe fn run(
     if let Some(measure) = measure.as_mut() {
         measure.prepare(hwnd, &mut state, renderer, &mut shell)?;
     }
-    if measure.as_ref().is_some_and(super::measure::Measure::idle) {
+    if measure.as_ref().is_some_and(Measure::idle) {
         measure = None;
     }
     // Whether the renderer shows the test patch of the biome editor, which takes
@@ -100,26 +164,34 @@ pub unsafe fn run(
     let mut side_m = state.map.side_m();
     let mut vista_seen = (state.map.vista, Instant::now());
 
+    let picture = RefCell::new(Picture::default());
+    let glyphs = RefCell::new(Glyphs::new());
+    let (mut input, ui) = (Input::default(), Ui::default());
+    let mut inbox = Inbox::default();
+    // How many events the panels were given, and when they were last built.
+    let (mut seen_events, mut panels_built) = (0, None::<Instant>);
+    let (mut frames, mut counted) = (0u32, Instant::now());
     let mut previous = Instant::now();
-    let mut was_playing = false;
     let mut display_check = DisplayCheck::new();
     let mut frame = 0u64;
     // Whether the last frame still changed the terrain mesh, or waited for a model.
     let mut refining = true;
     let result = (|| -> AppResult<()> {
         loop {
-            let mut msg = MSG::default();
-            while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
-                if msg.message == WM_QUIT {
-                    return Ok(());
-                }
-                let _ = TranslateMessage(&msg);
-                DispatchMessageW(&msg);
-            }
-            if window.take_close_request() && file_menu::may_discard(hwnd, &mut state) {
+            before_frame();
+            receive(
+                commands,
+                &mut inbox,
+                &mut input,
+                &ui,
+                &mut shell,
+                &mut persist,
+            );
+            if std::mem::take(&mut inbox.close) && file_menu::may_discard(hwnd, &mut state) {
                 return Ok(());
             }
             let Some(size) = visible_size(hwnd)? else {
+                std::thread::sleep(HIDDEN_PAUSE);
                 previous = Instant::now();
                 continue;
             };
@@ -142,16 +214,38 @@ pub unsafe fn run(
                 shell.reset_layout();
             }
             shell.scale = GetDpiForWindow(hwnd).max(96) as f32 / 96.0;
-            shell.window_pixels = size;
-            shell.look = window.look_delta();
+            shell.look = link.take_look();
+            let places = link.places();
+            shell.view_rect = places.view;
             let ui_started = Instant::now();
-            let overlay = interface.frame(
-                &window.interface,
-                [size[0] as f32, size[1] as f32, shell.scale],
-                seconds,
-                renderer,
-                |ui, renderer| ui::draw(ui, &mut state, &mut shell, renderer),
-            );
+            let playing = shell.playing.is_some();
+            let due = panels_built.is_none_or(|built| built.elapsed() >= PANELS_PERIOD);
+            if !playing && (due || !inbox.events.is_empty()) {
+                panels_built = Some(now);
+                seen_events += inbox.events.len() as u64;
+                ui.patches.replace(places.patches);
+                ui.begin(std::mem::take(&mut inbox.events));
+                ui::panels(&ui, &mut state, &mut shell, renderer);
+                link.publish(Published {
+                    forms: ui.finish(),
+                    workspace: shell.workspace,
+                    playing: shell.playing.is_some(),
+                    seen: seen_events,
+                    layout_resets: shell.layout_resets,
+                });
+            }
+            let mut sketch = Sketch::new(&input, shell.scale, seconds, &picture, &glyphs);
+            sketch.typing = link.typing.load(Relaxed);
+            sketch.busy = ui.held.get().is_some();
+            ui::views(&sketch, &mut state, &mut shell, renderer);
+            input.next_frame();
+            shell.held_model = shell.held_model.filter(|held| !held.dropped);
+            if playing && shell.playing.is_none() {
+                link.publish(Published {
+                    playing: false,
+                    ..(*link.published()).clone()
+                });
+            }
             // The sky of the map goes to the renderer and the clock when it changes
             // (an edit, New, Open), and the clock that runs goes back into the map
             // so that a save keeps it.
@@ -177,16 +271,6 @@ pub unsafe fn run(
             } else {
                 shell.camera.keep_above(&Floor::new(&state.map));
             }
-            let playing = shell.playing.is_some();
-            if playing {
-                // The mouse is the camera's, from the first frame of the game.
-                window.begin_play_look(hwnd);
-            } else if shell.view_input.flying {
-                window.begin_look(hwnd);
-            } else {
-                window.end_look();
-            }
-            window.set_ui_cursor(shell.cursor);
             let capture_now = capture.filter(|_| {
                 measure.is_none()
                     && frame >= MIN_CAPTURE_FRAME
@@ -210,7 +294,8 @@ pub unsafe fn run(
             };
             let mut models = view_panel::scene_models(&state.entities);
             models.extend(shell.dropping);
-            let previewed = (shell.workspace == Workspace::Models && shell.panels.model_preview)
+            let shows_preview = shell.view_rect.is_some();
+            let previewed = (shell.workspace == Workspace::Models && shows_preview)
                 .then(|| state.models.selected())
                 .flatten();
             state.models.serve(renderer.models(), &models, previewed);
@@ -218,42 +303,28 @@ pub unsafe fn run(
                 models.clear();
             }
             let preview = match shell.workspace {
-                Workspace::Trees if shell.panels.tree_preview => {
-                    state.tree_editor.preview().map(Preview::Tree)
-                }
+                Workspace::Trees if shows_preview => state.tree_editor.preview().map(Preview::Tree),
                 Workspace::Models => previewed
                     .and_then(|id| state.model_view.preview(id))
                     .map(Preview::Model),
                 _ => None,
             };
             refining = renderer.draw_editor(
-                overlay,
+                &picture.borrow(),
+                &mut glyphs.borrow_mut(),
                 view_panel::scene_view(&shell, camera, &lights, &models)
                     .filter(|_| patch_wanted == on_patch),
                 preview,
                 capture_now.or(shot),
             )?;
             shell.lights_skipped = renderer.lights_skipped();
-            // Outside the frame, because a file dialog runs its own message loop.
             if let Some(text) = shell.copy.take() {
-                interface.context.set_clipboard_text(text);
+                link.copy(text);
             }
+            // After the frame, because a file dialog holds this thread.
             file_menu::perform(hwnd, &mut state);
             tree_library::perform(hwnd, &mut state);
             model_panel::perform(hwnd, &mut state);
-            if playing != was_playing {
-                was_playing = playing;
-                if let Some(persist) = persist.as_mut() {
-                    // The layout of the panels as the frame that started the game
-                    // drew them; the game itself shows none.
-                    let layout = playing.then(|| {
-                        let mut layout = String::new();
-                        interface.context.save_ini_settings(&mut layout);
-                        layout
-                    });
-                    persist.hold_layout(layout);
-                }
-            }
             let update_started = Instant::now();
             if patch_wanted != on_patch {
                 on_patch = patch_wanted;
@@ -324,7 +395,13 @@ pub unsafe fn run(
                 return Ok(());
             }
             if let Some(persist) = persist.as_mut() {
-                persist.save(false, hwnd, interface, &mut shell, &mut state, renderer);
+                persist.save(false, hwnd, &mut shell, &mut state, renderer);
+            }
+            frames += 1;
+            let elapsed = counted.elapsed();
+            if elapsed >= FPS_PERIOD {
+                shell.fps = (f64::from(frames) / elapsed.as_secs_f64()).round() as u32;
+                (frames, counted) = (0, Instant::now());
             }
             if capture.is_none() {
                 pace_frame(now, shell.settings.max_fps());
@@ -334,7 +411,7 @@ pub unsafe fn run(
     })();
     // However the loop ended, the settings of this run are kept.
     if let Some(persist) = persist.as_mut() {
-        persist.save(true, hwnd, interface, &mut shell, &mut state, renderer);
+        persist.save(true, hwnd, &mut shell, &mut state, renderer);
     }
     result
 }

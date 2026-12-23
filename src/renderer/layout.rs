@@ -59,6 +59,6 @@ pub(super) const MODEL_PICTURES_SRV: usize = FOREST_PICTURES_SRV + 2 * MAX_TREES
 pub(super) const PICTURES_PER_MATERIAL: usize = 3;
 /// How many materials with pictures there can be at once, all models together.
 pub(super) const MODEL_MATERIALS: usize = 4096;
-pub(super) const IMGUI_SRV: usize = MODEL_PICTURES_SRV + PICTURES_PER_MATERIAL * MODEL_MATERIALS;
+pub(super) const OVERLAY_SRV: usize = MODEL_PICTURES_SRV + PICTURES_PER_MATERIAL * MODEL_MATERIALS;
 
 pub(super) const SAMPLE_STATE: D3D12_RESOURCE_STATES = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;

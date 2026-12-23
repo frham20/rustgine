@@ -12,16 +12,15 @@ pub use self::{model::ModelPreview, tree::TreePreview};
 pub(super) use self::tree::TEXTURE_COUNT;
 use self::{model::ModelPipes, tree::TreePreviewer};
 use super::{
-    imgui::{user_texture_id, PREVIEW_SLOT},
     layout::{PREVIEW_DSV, PREVIEW_RTV, SAMPLE_STATE},
     Renderer,
 };
 use crate::{
     gpu::*,
+    interface::Texture,
     pipeline::{serialize_signature, shader, MODEL_CONSTANTS},
     trees::view::{OrbitCamera, ViewMode, ViewSettings, FOV_Y},
 };
-use dear_imgui_rs::TextureId;
 use glam::Vec3;
 use std::mem::{size_of, size_of_val, ManuallyDrop};
 use windows::{
@@ -43,11 +42,6 @@ const TEXTURES_ROOT: u32 = 2;
 pub enum Preview<'a> {
     Tree(TreePreview<'a>),
     Model(ModelPreview),
-}
-
-/// The texture that the interface draws to show the preview.
-pub fn preview_texture() -> TextureId {
-    user_texture_id(PREVIEW_SLOT)
 }
 
 /// The `Preview` block of `shaders/preview.hlsli`.
@@ -374,7 +368,7 @@ impl Renderer {
         self.device
             .CreateDepthStencilView(&depth, None, self.dsv.cpu(PREVIEW_DSV));
         self.overlay
-            .set_user_texture(&self.device, &self.srv, PREVIEW_SLOT, &picture);
+            .set_texture(&self.device, &self.srv, Texture::Preview, &picture);
         self.preview.targets = Some(PreviewTargets {
             size,
             color,

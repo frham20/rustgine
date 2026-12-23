@@ -37,7 +37,7 @@ How far the grass is drawn (enabled, draw distance, the end of each level of det
 
 ## The Biomes workspace
 
-Three windows, like the Trees workspace (`ui/mod.rs`, `biomes_workspace`; dock space `BiomeDockSpace`):
+Three panels, like the Trees workspace (`ui/mod.rs`, `shell/docks.rs`):
 
 * **Biome** (`ui/biome_panel.rs`): name, forest density; the list of trees with the chance of each (its share over the total) and, for the selected one, name, share, the two heights, a button that reads the saved tree of the same name again and one that removes it; the grass (density, height, colour); and the group **On the map**.
 * **Biome library** (`ui/biome_library.rs`): add a tree (a copy of the tree being edited in the Trees workspace, or a saved tree), and the saved biomes: Save or Overwrite under the name of the biome, click to open, read the folder again. A new tree gets heights of 0.7 to 1.3 times its own height and the average share of the others. The biomes are `.rgbiome` files (`editor/biome_library.rs`), in `RG_BIOMES` or `%APPDATA%\Rustgine\biomes`.

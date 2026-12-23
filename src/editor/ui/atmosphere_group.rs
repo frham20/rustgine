@@ -2,15 +2,13 @@
 //! and the look of the sky and the lens, the clouds and the god rays. They are
 //! saved in the map; how well the clouds are drawn is not, and stays in Settings.
 
-use super::panels::{
-    count, format, label, logarithmic, section, slider, toggle, tooltip, value_column,
-};
+use super::form::Ui;
+use super::panels::{count, label, logarithmic, section, slider, toggle, tooltip, value_column};
 use crate::{
     atmosphere::Atmosphere,
     clouds::{CloudLayer, CloudSettings, Shape, CUSTOM, PRESETS},
     scene::{Animation, GodRaySettings, LookSettings},
 };
-use dear_imgui_rs::{SliderFlags, StyleVar, Ui};
 
 /// The three groups of the atmosphere. `animation` holds whether the clock runs.
 pub fn draw(ui: &Ui, animation: &mut Animation, atmosphere: &mut Atmosphere) {
@@ -32,16 +30,10 @@ pub fn draw(ui: &Ui, animation: &mut Animation, atmosphere: &mut Atmosphere) {
 fn atmosphere_settings(ui: &Ui, animation: &mut Animation, atmosphere: &mut Atmosphere) {
     let column = value_column(ui, &["Animate time of day", "Sky depth"]);
     let look = &mut atmosphere.look;
-    let mut minutes = atmosphere.day_minutes as i32;
+    let mut minutes = atmosphere.day_minutes as u32;
     let time = format!("{:02}:{:02}", minutes / 60, minutes % 60);
     label(ui, column, "Time of day");
-    ui.set_next_item_width(-1.0);
-    if ui
-        .slider_config("##time", 0, 1439)
-        .flags(SliderFlags::NO_INPUT)
-        .display_format(format(time))
-        .build(&mut minutes)
-    {
+    if ui.count("##time", [0, 1439], &time, &mut minutes) {
         atmosphere.day_minutes = minutes as f32;
     }
     toggle(
@@ -147,7 +139,7 @@ fn atmosphere_settings(ui: &Ui, animation: &mut Animation, atmosphere: &mut Atmo
         &mut look.grain,
         "A fine grain over the picture.",
     );
-    if ui.button_with_size("Reset atmosphere", [-1.0, 0.0]) {
+    if ui.wide_button("Reset atmosphere") {
         *look = LookSettings::default();
     }
 }
@@ -157,14 +149,14 @@ fn clouds(ui: &Ui, enabled: &mut bool, sky: &mut CloudSettings) {
     let column = value_column(ui, &["Base darkening"]);
     toggle(ui, column, "Enabled", "##clouds_enabled", enabled);
     tooltip(ui, "Clouds and their shadows. Off, they cost nothing.");
-    let disabled = ui.begin_disabled_with_cond(!*enabled);
+    let disabled = ui.disabled(!*enabled);
     cloud_preset(ui, column, sky);
     for (number, layer) in (1..).zip(&mut sky.layers) {
         cloud_layer(ui, column, number, layer);
     }
     cloud_wind_and_light(ui, column, sky);
     drop(disabled);
-    if ui.button_with_size("Reset clouds", [-1.0, 0.0]) {
+    if ui.wide_button("Reset clouds") {
         *enabled = true;
         *sky = CloudSettings::default();
     }
@@ -177,12 +169,7 @@ fn cloud_preset(ui: &Ui, column: f32, sky: &mut CloudSettings) {
     let current = sky.preset_name();
     let mut choice = names.iter().position(|&name| name == current).unwrap_or(0);
     label(ui, column, "Cloud type");
-    ui.set_next_item_width(-1.0);
-    // Less padding leaves the longest name room to show whole.
-    let y = ui.clone_style().frame_padding()[1];
-    let padding = ui.push_style_var(StyleVar::FramePadding([2.0, y]));
-    let picked = ui.combo_simple_string("##cloud_preset", &mut choice, &names);
-    drop(padding);
+    let picked = ui.combo("##cloud_preset", &mut choice, &names);
     if picked {
         if let Some(preset) = PRESETS.get(choice) {
             sky.layers = preset.layers;
@@ -196,13 +183,12 @@ fn cloud_preset(ui: &Ui, column: f32, sky: &mut CloudSettings) {
 
 fn cloud_layer(ui: &Ui, column: f32, number: u32, layer: &mut CloudLayer) {
     let id = |name: &str| format!("##cloud_{name}_{number}");
-    ui.separator_with_text(format!("Layer {number}"));
+    ui.separator(&format!("Layer {number}"));
     toggle(ui, column, "Show layer", &id("shown"), &mut layer.enabled);
-    let disabled = ui.begin_disabled_with_cond(!layer.enabled);
+    let disabled = ui.disabled(!layer.enabled);
     label(ui, column, "Shape");
     let mut shape = layer.shape as usize;
-    ui.set_next_item_width(-1.0);
-    if ui.combo_simple_string(id("shape"), &mut shape, &Shape::NAMES) {
+    if ui.combo(&id("shape"), &mut shape, &Shape::NAMES) {
         layer.shape = Shape::ALL[shape];
     }
     tooltip(
@@ -276,7 +262,7 @@ fn cloud_layer(ui: &Ui, column: f32, number: u32, layer: &mut CloudLayer) {
 }
 
 fn cloud_wind_and_light(ui: &Ui, column: f32, sky: &mut CloudSettings) {
-    ui.separator_with_text("Wind and seed");
+    ui.separator("Wind and seed");
     label(ui, column, "Wind speed");
     slider(
         ui,
@@ -308,13 +294,13 @@ fn cloud_wind_and_light(ui: &Ui, column: f32, sky: &mut CloudSettings) {
         &mut sky.seed,
     );
     tooltip(ui, "Another seed gives another sky of the same kind.");
-    if ui.button_with_size("Random seed", [-1.0, 0.0]) {
+    if ui.wide_button("Random seed") {
         let nanos = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |time| time.subsec_nanos());
         sky.seed = nanos % (CloudSettings::MAX_SEED + 1);
     }
-    ui.separator_with_text("Lighting");
+    ui.separator("Lighting");
     label(ui, column, "Silver lining");
     slider(
         ui,
@@ -367,7 +353,7 @@ fn god_rays(ui: &Ui, enabled: &mut bool, rays: &mut GodRaySettings) {
         ui,
         "Beams of sunlight in the haze, shaded by the clouds and the land. Off, they cost nothing.",
     );
-    let disabled = ui.begin_disabled_with_cond(!*enabled);
+    let disabled = ui.disabled(!*enabled);
     label(ui, column, "Intensity");
     slider(
         ui,
@@ -391,7 +377,7 @@ fn god_rays(ui: &Ui, enabled: &mut bool, rays: &mut GodRaySettings) {
         "Steps through the air along each view. More give finer beams at a higher GPU cost.",
     );
     drop(disabled);
-    if ui.button_with_size("Reset god rays settings", [-1.0, 0.0]) {
+    if ui.wide_button("Reset god rays settings") {
         *enabled = true;
         *rays = GodRaySettings::default();
     }

@@ -21,7 +21,7 @@ For a new pass:
 
 1. **Shader:** entry in `build.rs` (`entries`, and check the file that its name selects); `shader!("entry")` in `pipeline.rs`.
 2. **Pipeline:** a field in `Pipelines`, built in `Pipelines::new` (copy `clouds` or `bloom_down` for a full-screen pass with `output_vs`).
-3. **Target:** resource and views in `renderer/targets.rs`, slots in `renderer/layout.rs` (RTV and SRV chains; `IMGUI_SRV` must stay last). The heap sizes in `Renderer::new` follow from the last constants.
+3. **Target:** resource and views in `renderer/targets.rs`, slots in `renderer/layout.rs` (RTV and SRV chains; `OVERLAY_SRV` must stay last). The heap sizes in `Renderer::new` follow from the last constants.
 4. **New register:** range and table in `signature` (`pipeline.rs`), a root index constant, update the `debug_assert`s, bind it in `passes.rs`.
 5. **Record it** in `passes.rs` at the right place in the frame, with its barriers; leave every resource in its resting state. Resize is covered if the target is in `Targets`.
 6. **Timing:** a `GpuMark` in `capture.rs` changes the `[f64; 10]` of `detail_milliseconds`, `Renderer::last_gpu_ms` and the names in `measure.rs`. Otherwise the pass counts in the next mark.
@@ -42,7 +42,7 @@ Add its draws to `RenderScene::draw_surfaces` (G-buffer and wireframe) and, if i
 
 ## A panel
 
-A `WindowKey` in `Shell.windows`, a flag in `Panels` (and in `visit`), a place in `default_layout`, a View menu item, a draw call in `ui::draw` before `sculpt::update`.
+A `form::Panel`, its place in `columns` (`shell/docks.rs`; the name goes to the settings file), and a function that builds its form, called from `ui::panels`. The View menu lists it by itself. A new kind of control is a `form::Control`, its method on `form::Ui` and its element in `shell/form_view.rs`.
 
 ## A cloud preset or shape, a vista kind, a generator preset
 

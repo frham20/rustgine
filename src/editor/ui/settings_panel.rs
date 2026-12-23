@@ -3,8 +3,9 @@
 //! sky, is in the Properties panel.
 
 use super::{
+    form::{Panel, Scale, Ui},
     hdr_panel,
-    panels::{count, format, label, logarithmic, section, slider, toggle, tooltip, value_column},
+    panels::{count, label, logarithmic, section, slider, toggle, tooltip, value_column},
     view_panel::{MAX_CAMERA_SPEED_KMH, MIN_CAMERA_SPEED_KMH},
     Shell,
 };
@@ -15,7 +16,6 @@ use crate::{
     renderer::{Renderer, SHADOW_MAP_SIZES},
     scene::{CloudQuality, WaterSettings},
 };
-use dear_imgui_rs::{SliderFlags, Ui, WindowFlags, WindowKey};
 
 /// What the panel keeps between frames. The values themselves live in the
 /// renderer, the camera and the animation.
@@ -47,50 +47,44 @@ impl SettingsState {
 
 /// Draws the panel window, once per frame, and applies what it changed. The sky
 /// of the map and the grass of its biome are in the Properties panel.
-pub fn draw(ui: &Ui, key: &WindowKey, open: &mut bool, shell: &mut Shell, renderer: &mut Renderer) {
-    if !*open {
-        return;
-    }
+pub fn draw(ui: &Ui, shell: &mut Shell, renderer: &mut Renderer) {
     let mut shadow_size = renderer.shadow_size();
     let mut clouds = renderer.cloud_quality();
     let state = &mut shell.settings;
     let camera = &mut shell.camera;
-    ui.window(key)
-        .opened(open)
-        .flags(WindowFlags::NO_COLLAPSE)
-        .build(|| {
-            if section(ui, "Rendering", true) {
-                rendering_settings(ui, &mut shadow_size, &mut state.max_fps);
-                if state.shadow_resize_failed {
-                    ui.text_wrapped("Could not allocate the selected shadow map.");
-                }
+    ui.panel(Panel::Settings, || {
+        if section(ui, "Rendering", true) {
+            rendering_settings(ui, &mut shadow_size, &mut state.max_fps);
+            if state.shadow_resize_failed {
+                ui.text_wrapped("Could not allocate the selected shadow map.");
             }
-            if section(ui, "HDR", false) {
-                hdr_panel::settings(ui, renderer, &mut state.calibrating);
+        }
+        if section(ui, "HDR", false) {
+            hdr_panel::settings(ui, renderer, &mut state.calibrating);
+        }
+        if section(ui, "Camera", false) {
+            camera_settings(ui, camera);
+        }
+        if section(ui, "Cloud quality", false) {
+            cloud_quality_settings(ui, &mut clouds);
+            if state.cloud_resize_failed {
+                ui.text_wrapped("Could not allocate the selected cloud resolution.");
             }
-            if section(ui, "Camera", false) {
-                camera_settings(ui, camera);
+        }
+        if section(ui, "Grass", false) {
+            if let Some(grass) = renderer.grass_settings() {
+                grass_settings(ui, grass);
+            } else {
+                ui.text_dim("Grass rendering is disabled");
             }
-            if section(ui, "Cloud quality", false) {
-                cloud_quality_settings(ui, &mut clouds);
-                if state.cloud_resize_failed {
-                    ui.text_wrapped("Could not allocate the selected cloud resolution.");
-                }
-            }
-            if section(ui, "Grass", false) {
-                if let Some(grass) = renderer.grass_settings() {
-                    grass_settings(ui, grass);
-                } else {
-                    ui.text_disabled("Grass rendering is disabled");
-                }
-            }
-            if section(ui, "Lights", false) {
-                lights_settings(ui, &mut renderer.effects().lights);
-            }
-            if section(ui, "Water", false) {
-                water_settings(ui, renderer.water());
-            }
-        });
+        }
+        if section(ui, "Lights", false) {
+            lights_settings(ui, &mut renderer.effects().lights);
+        }
+        if section(ui, "Water", false) {
+            water_settings(ui, renderer.water());
+        }
+    });
     hdr_panel::calibration(ui, renderer, &mut state.calibrating);
     if shadow_size != renderer.shadow_size() {
         let result = unsafe { renderer.set_shadow_size(shadow_size) };
@@ -135,7 +129,7 @@ fn cloud_quality_settings(ui: &Ui, clouds: &mut CloudQuality) {
             ui.same_line();
         }
         if ui.radio_button(
-            format!("{label}##cloud_resolution"),
+            &format!("{label}##cloud_resolution"),
             clouds.resolution_divisor == divisor,
         ) {
             clouds.resolution_divisor = divisor;
@@ -156,7 +150,7 @@ fn cloud_quality_settings(ui: &Ui, clouds: &mut CloudQuality) {
         ui,
         "Samples for cloud shadows on land and water. Set to 0 to disable them.",
     );
-    if ui.button_with_size("Reset cloud quality", [-1.0, 0.0]) {
+    if ui.wide_button("Reset cloud quality") {
         *clouds = CloudQuality::default();
     }
 }
@@ -193,8 +187,7 @@ fn water_settings(ui: &Ui, water: &mut WaterSettings) {
         "Depth at which the bed fades into the colour of deep water. Small values give a murky water, large ones a clear one.",
     );
     label(ui, column, "Deep water color");
-    ui.set_next_item_width(-1.0);
-    ui.color_edit3("##water_tint", &mut water.tint);
+    ui.color("##water_tint", &mut water.tint);
     tooltip(ui, "The light that deep water scatters back.");
     label(ui, column, "Refraction");
     slider(
@@ -221,7 +214,7 @@ fn water_settings(ui: &Ui, water: &mut WaterSettings) {
         "Lakes and rivers mirror the terrain, the trees and the sky that are on screen. Off, they only mirror the sky.",
     );
     {
-        let _disabled = ui.begin_disabled_with_cond(!water.reflect);
+        let _disabled = ui.disabled(!water.reflect);
         label(ui, column, "Reflection steps");
         count(
             ui,
@@ -271,7 +264,7 @@ fn water_settings(ui: &Ui, water: &mut WaterSettings) {
         ui,
         "Scales the mirror image. The Fresnel effect still shows more of it at grazing angles.",
     );
-    if ui.button_with_size("Reset water", [-1.0, 0.0]) {
+    if ui.wide_button("Reset water") {
         *water = WaterSettings::default();
     }
 }
@@ -279,19 +272,19 @@ fn water_settings(ui: &Ui, water: &mut WaterSettings) {
 fn rendering_settings(ui: &Ui, shadow_size: &mut u32, max_fps: &mut u32) {
     let column = value_column(ui, &["Shadow map size"]);
     label(ui, column, "Max FPS");
-    ui.set_next_item_width(-1.0);
-    ui.slider_config("##max_fps", MIN_FPS_LIMIT, MAX_FPS_LIMIT)
-        .flags(SliderFlags::ALWAYS_CLAMP)
-        .display_format(format("%u FPS"))
-        .build(max_fps);
+    ui.count(
+        "##max_fps",
+        [MIN_FPS_LIMIT, MAX_FPS_LIMIT],
+        "%u FPS",
+        max_fps,
+    );
     label(ui, column, "Shadow map size");
     let mut choice = SHADOW_MAP_SIZES
         .iter()
         .position(|&(size, _)| size == *shadow_size)
         .unwrap();
     let resolutions = SHADOW_MAP_SIZES.map(|(_, label)| label);
-    ui.set_next_item_width(-1.0);
-    if ui.combo_simple_string("##shadow_size", &mut choice, &resolutions) {
+    if ui.combo("##shadow_size", &mut choice, &resolutions) {
         *shadow_size = SHADOW_MAP_SIZES[choice].0;
     }
 }
@@ -313,31 +306,33 @@ fn grass_settings(ui: &Ui, grass: &mut GrassSettings) {
     let column = value_column(ui, &["Grass draw distance"]);
     toggle(ui, column, "Enabled", "##grass_enabled", &mut grass.enabled);
     tooltip(ui, "The blades of grass. Off, they cost nothing.");
-    let disabled = ui.begin_disabled_with_cond(!grass.enabled);
+    let disabled = ui.disabled(!grass.enabled);
     label(ui, column, "Grass draw distance");
-    ui.set_next_item_width(-1.0);
-    ui.slider_config("##grass_distance", MIN_DRAW_DISTANCE, MAX_DRAW_DISTANCE)
-        .flags(SliderFlags::ALWAYS_CLAMP)
-        .display_format(format("%.0f m"))
-        .build(&mut grass.draw_distance);
+    ui.slider(
+        "##grass_distance",
+        [MIN_DRAW_DISTANCE, MAX_DRAW_DISTANCE],
+        Scale::Linear,
+        "%.0f m",
+        &mut grass.draw_distance,
+    );
     tooltip(ui, "Caps all grass geometry distances.");
-    ui.spacing();
-    ui.separator_with_text("LOD end distances");
+    ui.space();
+    ui.separator("LOD end distances");
     for (level, mut end) in grass.lod_ends().into_iter().enumerate() {
         let [min, max] = grass.lod_end_bounds(level);
         label(ui, column, &format!("LOD {level}"));
-        ui.set_next_item_width(-1.0);
-        if ui
-            .slider_config(format!("##lod{level}"), min, max)
-            .flags(SliderFlags::ALWAYS_CLAMP)
-            .display_format(format("%.0f m"))
-            .build(&mut end)
-        {
+        if ui.slider(
+            &format!("##lod{level}"),
+            [min, max],
+            Scale::Linear,
+            "%.0f m",
+            &mut end,
+        ) {
             grass.set_lod_end(level, end);
         }
     }
     drop(disabled);
-    if ui.button_with_size("Reset grass settings", [-1.0, 0.0]) {
+    if ui.wide_button("Reset grass settings") {
         *grass = GrassSettings::default();
     }
 }

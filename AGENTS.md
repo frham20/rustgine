@@ -14,7 +14,7 @@ Rustgine is a terrain editor and renderer written in Rust on Direct3D 12, for x6
 
 ## Build, run and check
 
-Needs the MSVC Rust toolchain, Visual Studio's C++ build tools, a Windows SDK with `dxc.exe` (or `DXC_PATH`), and a Direct3D 12 GPU with Shader Model 6.0 (`--warp` renders in software). If `.tooling` exists at the root and Cargo is not on `PATH`:
+Needs the MSVC Rust toolchain (1.100 or later, for GPUI), Visual Studio's C++ build tools, a Windows SDK with `dxc.exe` (or `DXC_PATH`) and `fxc.exe`, and a Direct3D 12 GPU with Shader Model 6.0 (`--warp` renders in software). If `.tooling` exists at the root and Cargo is not on `PATH`:
 
 ```powershell
 $env:CARGO_HOME = (Resolve-Path .tooling/cargo).Path
@@ -41,7 +41,7 @@ cargo build --release --locked
 
 The map of the source is in [Source layout](docs/ARCHITECTURE.md#source-layout). In short:
 
-- `src/editor/`: state, panels and menus (`ui/`), brushes, picking and undo (`tools/`), `.rgterrain` files, saved settings (`persist.rs`), measurement runs (`measure.rs`). The editor depends on the engine, never the reverse.
+- `src/editor/`: the window drawn by GPUI (`shell/`), the frame loop on its own thread (`app.rs`), state, panels and menus (`ui/`), brushes, picking and undo (`tools/`), `.rgterrain` files, saved settings (`persist.rs`), measurement runs (`measure.rs`). The editor depends on the engine, never the reverse.
 - `src/renderer.rs`, `src/renderer/`, `pipeline.rs`, `gpu.rs`, `scene.rs`: the engine that both modes draw with.
 - `src/terrain/`: the map, the generator, water, trees, vista, and the terrain on the GPU.
 - `src/biomes/`: the biome of a map (its trees and the look of its grass) and its files (no Direct3D).

@@ -83,8 +83,8 @@ fn main() {
         ("forest_shadow_ps", "ps_6_0"),
         ("lake_vs", "vs_6_0"),
         ("lake_ps", "ps_6_0"),
-        ("imgui_vs", "vs_6_0"),
-        ("imgui_ps", "ps_6_0"),
+        ("overlay_vs", "vs_6_0"),
+        ("overlay_ps", "ps_6_0"),
         ("preview_sky_vs", "vs_6_0"),
         ("preview_sky_ps", "ps_6_0"),
         ("model_preview_vs", "vs_6_0"),
@@ -126,8 +126,8 @@ fn main() {
             "shaders/bloom.hlsl"
         } else if entry.starts_with("guide_") {
             "shaders/guides.hlsl"
-        } else if entry.starts_with("imgui_") {
-            "shaders/imgui.hlsl"
+        } else if entry.starts_with("overlay_") {
+            "shaders/overlay.hlsl"
         } else if entry.starts_with("tree_") {
             "shaders/tree_preview.hlsl"
         } else if entry.starts_with("grass_") && profile == "cs_6_0" {

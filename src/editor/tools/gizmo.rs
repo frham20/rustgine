@@ -19,8 +19,8 @@ use crate::editor::{
     },
     ViewState,
 };
+use crate::interface::{Sketch, LINE_HEIGHT};
 use crate::terrain::map::TerrainMap;
-use dear_imgui_rs::{DrawFlags, DrawListMut, Ui};
 use glam::{Vec2, Vec3};
 use std::f32::consts::TAU;
 
@@ -57,14 +57,14 @@ fn rgba([r, g, b]: [f32; 3], alpha: f32) -> [f32; 4] {
 /// The brush over the terrain, with `center` the point under the mouse and
 /// `target` the height that Flatten works toward.
 pub(super) fn brush(
-    ui: &Ui,
+    sketch: &Sketch,
     view: &ViewState,
     map: &TerrainMap,
     brush: &Brush,
     center: Vec2,
     target: f32,
 ) {
-    let Some(canvas) = Canvas::new(ui, view, map) else {
+    let Some(canvas) = Canvas::new(sketch, view, map) else {
         return;
     };
     let tint = color(brush.tool);
@@ -100,14 +100,14 @@ pub(super) fn brush(
 /// The tree tools over the terrain. `erase` is whether Shift turns the planting
 /// brush into the eraser.
 pub(super) fn trees(
-    ui: &Ui,
+    sketch: &Sketch,
     view: &ViewState,
     map: &TerrainMap,
     settings: &Settings,
     erase: bool,
     center: Vec2,
 ) {
-    let Some(canvas) = Canvas::new(ui, view, map) else {
+    let Some(canvas) = Canvas::new(sketch, view, map) else {
         return;
     };
     let erase = erase || settings.mode == Mode::Erase;
@@ -138,31 +138,29 @@ pub(super) fn trees(
 
 /// The view that things are drawn over, and the terrain that they lie on.
 struct Canvas<'a> {
-    ui: &'a Ui,
+    sketch: &'a Sketch<'a>,
     view: &'a ViewState,
     map: &'a TerrainMap,
     eye: Vec3,
-    draw: DrawListMut<'a>,
 }
 
 impl<'a> Canvas<'a> {
     /// `None` unless the mouse is over the view and the camera not flying.
-    fn new(ui: &'a Ui, view: &'a ViewState, map: &'a TerrainMap) -> Option<Self> {
+    fn new(sketch: &'a Sketch<'a>, view: &'a ViewState, map: &'a TerrainMap) -> Option<Self> {
         let (eye, _) = view.ray?;
         Some(Self {
-            ui,
+            sketch,
             view,
             map,
             eye,
-            draw: ui.get_foreground_draw_list(),
         })
     }
 
     fn clipped(&self, items: impl FnOnce()) {
         let [left, top] = self.view.position;
         let [width, height] = self.view.size;
-        self.draw
-            .with_clip_rect(self.view.position, [left + width, top + height], items);
+        self.sketch
+            .clipped(self.view.position, [left + width, top + height], items);
     }
 
     /// Where a point of the world is in the interface, if it is in front of the
@@ -225,23 +223,20 @@ impl<'a> Canvas<'a> {
             .map(|i| self.circle(center, radius * i as f32 / BANDS as f32, None))
             .collect();
         self.clipped(|| {
-            // Neighbouring pieces meet exactly, so that no fringe shows between them.
-            self.draw.with_draw_flags(DrawFlags::AA_FILL, false, || {
-                for (band, pair) in rings.windows(2).enumerate() {
-                    let alpha = opacity((band as f32 + 0.5) / BANDS as f32);
-                    if alpha <= 0.002 {
-                        continue;
-                    }
-                    let shade = rgba(tint, alpha);
-                    for j in 0..pair[0].len() - 1 {
-                        if let (Some(a), Some(b), Some(c), Some(d)) =
-                            (pair[0][j], pair[0][j + 1], pair[1][j + 1], pair[1][j])
-                        {
-                            self.draw.add_quad_filled(a, b, c, d, shade);
-                        }
+            for (band, pair) in rings.windows(2).enumerate() {
+                let alpha = opacity((band as f32 + 0.5) / BANDS as f32);
+                if alpha <= 0.002 {
+                    continue;
+                }
+                let shade = rgba(tint, alpha);
+                for j in 0..pair[0].len() - 1 {
+                    if let (Some(a), Some(b), Some(c), Some(d)) =
+                        (pair[0][j], pair[0][j + 1], pair[1][j + 1], pair[1][j])
+                    {
+                        self.sketch.quad_filled([a, b, c, d], shade);
                     }
                 }
-            });
+            }
         });
     }
 
@@ -260,7 +255,7 @@ impl<'a> Canvas<'a> {
             for (color, thickness) in [(DARK, thickness + 2.0), (color, thickness)] {
                 for pair in points.windows(2) {
                     if let (Some(a), Some(b)) = (pair[0], pair[1]) {
-                        self.draw.add_line(a, b, color).thickness(thickness).build();
+                        self.sketch.line(a, b, color, thickness);
                     }
                 }
             }
@@ -276,22 +271,16 @@ impl<'a> Canvas<'a> {
             // Dashes, to tell it from the circle on the ground.
             for (i, pair) in points.windows(2).enumerate() {
                 if let (true, Some(a), Some(b)) = (i / 3 % 2 == 0, pair[0], pair[1]) {
-                    self.draw.add_line(a, b, DARK).thickness(4.0).build();
-                    self.draw
-                        .add_line(a, b, rgba(tint, 1.0))
-                        .thickness(2.0)
-                        .build();
+                    self.sketch.line(a, b, DARK, 4.0);
+                    self.sketch.line(a, b, rgba(tint, 1.0), 2.0);
                 }
             }
             for quarter in 0..4 {
                 let i = quarter * segments / 4;
                 let xz = center + radius * Vec2::from_angle(TAU * i as f32 / segments as f32);
                 if let (Some(low), Some(high)) = (self.ground(xz), points[i]) {
-                    self.draw.add_line(low, high, DARK).thickness(3.0).build();
-                    self.draw
-                        .add_line(low, high, rgba(tint, 0.9))
-                        .thickness(1.0)
-                        .build();
+                    self.sketch.line(low, high, DARK, 3.0);
+                    self.sketch.line(low, high, rgba(tint, 0.9), 1.0);
                 }
             }
         });
@@ -336,11 +325,8 @@ impl<'a> Canvas<'a> {
         }
         self.clipped(|| {
             for &dot in &dots {
-                self.draw.add_circle(dot, 3.5, DARK).filled(true).build();
-                self.draw
-                    .add_circle(dot, 2.5, rgba(tint, 1.0))
-                    .filled(true)
-                    .build();
+                self.sketch.circle_filled(dot, 3.5, DARK);
+                self.sketch.circle_filled(dot, 2.5, rgba(tint, 1.0));
             }
         });
     }
@@ -351,15 +337,10 @@ impl<'a> Canvas<'a> {
             return;
         };
         self.clipped(|| {
-            self.draw
-                .add_circle([x, y], 15.0, [0.05, 0.05, 0.06, 0.8])
-                .filled(true)
-                .build();
-            self.draw
-                .add_circle([x, y], 15.0, rgba(tint, 1.0))
-                .thickness(2.0)
-                .build();
-            icon.draw_on(&self.draw, [x - 11.0, y - 11.0], [x + 11.0, y + 11.0]);
+            self.sketch
+                .circle_filled([x, y], 15.0, [0.05, 0.05, 0.06, 0.8]);
+            self.sketch.circle([x, y], 15.0, rgba(tint, 1.0), 2.0);
+            icon.draw(self.sketch, [x - 11.0, y - 11.0], [x + 11.0, y + 11.0]);
         });
     }
 
@@ -367,17 +348,17 @@ impl<'a> Canvas<'a> {
     fn readout(&self, lines: &[(&str, String)], profile: Option<(f32, [f32; 3])>) {
         const PADDING: f32 = 8.0;
         const CURVE: [f32; 2] = [120.0, 40.0];
-        let ui = self.ui;
-        let lines_height = lines.len() as f32 * ui.text_line_height_with_spacing();
+        let sketch = self.sketch;
+        let lines_height = lines.len() as f32 * LINE_HEIGHT;
         // Names on the left, then the values in a column.
         let names = lines
             .iter()
-            .map(|(name, _)| ui.calc_text_size(name)[0])
+            .map(|(name, _)| sketch.text_size(name).x)
             .fold(0.0, f32::max)
             + 14.0;
         let values = lines
             .iter()
-            .map(|(_, value)| ui.calc_text_size(value)[0])
+            .map(|(_, value)| sketch.text_size(value).x)
             .fold(0.0, f32::max);
         let width =
             (names + values).max(if profile.is_some() { CURVE[0] } else { 0.0 }) + 2.0 * PADDING;
@@ -388,7 +369,7 @@ impl<'a> Canvas<'a> {
                 0.0
             }
             + 2.0 * PADDING;
-        let mouse = Vec2::from(ui.mouse_pos());
+        let mouse = sketch.mouse();
         let [left, top] = self.view.position;
         let [view_width, view_height] = self.view.size;
         // Beside the cursor, on the side that has room.
@@ -403,21 +384,22 @@ impl<'a> Canvas<'a> {
             mouse.y + READOUT_OFFSET
         };
         self.clipped(|| {
-            self.draw
-                .add_rect([x, y], [x + width, y + height], [0.06, 0.06, 0.07, 0.82])
-                .filled(true)
-                .rounding(4.0)
-                .build();
+            self.sketch.rect_filled(
+                [x, y],
+                [x + width, y + height],
+                [0.06, 0.06, 0.07, 0.82],
+                4.0,
+            );
             let mut line_y = y + PADDING;
             for (name, value) in lines {
-                self.draw
-                    .add_text([x + PADDING, line_y], [0.62, 0.62, 0.66, 1.0], name);
-                self.draw.add_text(
+                self.sketch
+                    .text([x + PADDING, line_y], [0.62, 0.62, 0.66, 1.0], name);
+                self.sketch.text(
                     [x + PADDING + names, line_y],
                     [0.95, 0.95, 0.95, 1.0],
                     value,
                 );
-                line_y += ui.text_line_height_with_spacing();
+                line_y += LINE_HEIGHT;
             }
             if let Some((falloff, tint)) = profile {
                 let origin = [x + PADDING, line_y + 2.0];
@@ -431,22 +413,21 @@ impl<'a> Canvas<'a> {
                 };
                 // The ground line, and the radius at which the falloff starts.
                 let floor = origin[1] + CURVE[1] - 2.0;
-                self.draw
-                    .add_line(
-                        [origin[0], floor],
-                        [origin[0] + CURVE[0], floor],
-                        [1.0, 1.0, 1.0, 0.25],
-                    )
-                    .build();
+                self.sketch.line(
+                    [origin[0], floor],
+                    [origin[0] + CURVE[0], floor],
+                    [1.0, 1.0, 1.0, 0.25],
+                    1.0,
+                );
                 let inner = origin[0] + (1.0 - falloff) * CURVE[0];
-                self.draw
-                    .add_line([inner, origin[1]], [inner, floor], [1.0, 1.0, 1.0, 0.25])
-                    .build();
+                self.sketch.line(
+                    [inner, origin[1]],
+                    [inner, floor],
+                    [1.0, 1.0, 1.0, 0.25],
+                    1.0,
+                );
                 let curve: Vec<[f32; 2]> = (0..=32).map(|i| at(i as f32 / 32.0)).collect();
-                self.draw
-                    .add_polyline(curve, rgba(tint, 1.0))
-                    .thickness(2.0)
-                    .build();
+                self.sketch.polyline(&curve, rgba(tint, 1.0), 2.0, false);
             }
         });
     }

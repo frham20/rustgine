@@ -4,19 +4,18 @@ mod app;
 mod biome_editor;
 mod biome_library;
 mod file_name;
-mod gpui_prototype;
 mod map_file;
 mod measure;
 mod model_library;
 mod model_view;
 mod persist;
+mod shell;
 mod tools;
 mod tree_editor;
 mod tree_library;
 mod ui;
 
-pub use app::run;
-pub use gpui_prototype::run as run_gpui;
+pub use shell::{capture, run};
 
 use crate::camera::view_ray;
 use crate::ecs::world::World;

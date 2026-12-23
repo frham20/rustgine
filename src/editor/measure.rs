@@ -125,8 +125,15 @@ fn mem(renderer: &Renderer, label: &str) {
 }
 
 impl Measure {
+    /// Whether this run is a measurement.
+    pub fn is_asked() -> bool {
+        std::env::var_os("RG_MEASURE").is_some()
+    }
+
     pub fn from_env() -> Option<Self> {
-        std::env::var_os("RG_MEASURE")?;
+        if !Self::is_asked() {
+            return None;
+        }
         let which = std::env::var("RG_SCENARIOS").unwrap_or_else(|_| "all".into());
         let mut kinds = vec![Kind::StillHigh, Kind::StillLow, Kind::Fly];
         if which == "none" {

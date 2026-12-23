@@ -1,7 +1,8 @@
 //! The panel of the tree editor: the parameters of the tree.
 
+use super::form::{Panel, Scale, Ui};
 use super::panels::{
-    button_grid, count, format, label, section, slider, tooltip, value_column, ToolButton,
+    button_grid, count, label, section, slider, tooltip, value_column, ToolButton, MAX_SEED,
 };
 use crate::{
     biomes::biome::{Biome, BiomeTree},
@@ -14,51 +15,38 @@ use crate::{
         },
     },
 };
-use dear_imgui_rs::{SliderFlags, Ui, WindowFlags, WindowKey};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const BUTTON_HEIGHT: f32 = 26.0;
 
 /// The window of the parameters. `on_map` is the biome of the map, whose tree
 /// the panel can replace; the result says whether it did.
-pub fn parameters(
-    ui: &Ui,
-    key: &WindowKey,
-    open: &mut bool,
-    editor: &mut TreeEditor,
-    on_map: &mut Biome,
-) -> bool {
+pub fn parameters(ui: &Ui, editor: &mut TreeEditor, on_map: &mut Biome) -> bool {
     let mut replaced = false;
-    if !*open {
-        return replaced;
-    }
-    ui.window(key)
-        .opened(open)
-        .flags(WindowFlags::NO_COLLAPSE)
-        .build(|| {
-            let column = value_column(ui, &["Branches per whorl", "Sprays per side"]);
-            if section(ui, "Species", true) {
-                species(ui, column, editor);
-            }
-            if section(ui, "On the map", true) {
-                replaced = use_on_map(ui, editor, on_map);
-            }
-            if section(ui, "Trunk", true) {
-                trunk(ui, column, &mut editor.params);
-            }
-            if section(ui, "Branches", true) {
-                branches(ui, column, &mut editor.params);
-            }
-            if section(ui, "Foliage", true) {
-                foliage(ui, column, &mut editor.params);
-            }
-            if section(ui, "Bark", true) {
-                bark(ui, column, &mut editor.params);
-            }
-            if section(ui, "Level of detail", true) {
-                distances(ui, column, &mut editor.lod);
-            }
-        });
+    ui.panel(Panel::Tree, || {
+        let column = value_column(ui, &["Branches per whorl", "Sprays per side"]);
+        if section(ui, "Species", true) {
+            species(ui, column, editor);
+        }
+        if section(ui, "On the map", true) {
+            replaced = use_on_map(ui, editor, on_map);
+        }
+        if section(ui, "Trunk", true) {
+            trunk(ui, column, &mut editor.params);
+        }
+        if section(ui, "Branches", true) {
+            branches(ui, column, &mut editor.params);
+        }
+        if section(ui, "Foliage", true) {
+            foliage(ui, column, &mut editor.params);
+        }
+        if section(ui, "Bark", true) {
+            bark(ui, column, &mut editor.params);
+        }
+        if section(ui, "Level of detail", true) {
+            distances(ui, column, &mut editor.lod);
+        }
+    });
     replaced
 }
 
@@ -71,10 +59,10 @@ fn use_on_map(ui: &Ui, editor: &TreeEditor, on_map: &mut Biome) -> bool {
         Some(tree) => ui.text_wrapped(format!("The forest of the map grows: {}.", tree.name)),
         None => ui.text_wrapped("The map has no tree, so no forest."),
     }
-    let _same = ui.begin_disabled_with_cond(
+    let _same = ui.disabled(
         current.is_some_and(|tree| (tree.params, tree.lod) == (edited.params, edited.lod)),
     );
-    let pressed = ui.button_with_size("Use on the map##tree", [-1.0, 0.0]);
+    let pressed = ui.wide_button("Use on the map##tree");
     tooltip(
         ui,
         "Every tree of the map, grown by the forest or planted, takes the shape of this tree. \
@@ -103,23 +91,19 @@ fn species(ui: &Ui, column: f32, editor: &mut TreeEditor) {
         active: editor.params == params,
         icon: None,
     });
-    if let Some(picked) = button_grid(ui, &buttons, ui.content_region_avail()[0], BUTTON_HEIGHT) {
+    if let Some(picked) = button_grid(ui, "##species", buttons, BUTTON_HEIGHT) {
         editor.params = PRESETS[picked].1;
         editor.frame();
     }
     let params = &mut editor.params;
     label(ui, column, "Seed");
-    ui.set_next_item_width(-1.0);
-    let mut seed = params.seed as i32;
-    if ui.input_int("##tree_seed", &mut seed) {
-        params.seed = seed.max(0) as u32;
-    }
+    ui.whole_number("##tree_seed", MAX_SEED, &mut params.seed);
     tooltip(
         ui,
         "Every random choice follows from it: the same seed grows the same tree.",
     );
     label(ui, column, "");
-    if ui.button_with_size("Random seed##tree", [-1.0, 0.0]) {
+    if ui.wide_button("Random seed##tree") {
         // Any number that changes from one click to the next.
         let time = SystemTime::now().duration_since(UNIX_EPOCH);
         params.seed = time.map_or(0, |time| time.subsec_nanos() % 1_000_000);
@@ -265,13 +249,13 @@ fn distances(ui: &Ui, column: f32, lod: &mut LodDistances) {
         let [min, max] = lod.bounds(level);
         let mut end = lod.ends_m[level];
         label(ui, column, &format!("{name} ends"));
-        ui.set_next_item_width(-1.0);
-        if ui
-            .slider_config(format!("##tree_lod_end{level}"), min, max)
-            .flags(SliderFlags::ALWAYS_CLAMP)
-            .display_format(format("%.0f m"))
-            .build(&mut end)
-        {
+        if ui.slider(
+            &format!("##tree_lod_end{level}"),
+            [min, max],
+            Scale::Linear,
+            "%.0f m",
+            &mut end,
+        ) {
             lod.set(level, end);
         }
         tooltip(
@@ -286,7 +270,7 @@ fn distances(ui: &Ui, column: f32, lod: &mut LodDistances) {
         );
     }
     label(ui, column, "");
-    if ui.button_with_size("Default distances##tree_lod", [-1.0, 0.0]) {
+    if ui.wide_button("Default distances##tree_lod") {
         *lod = LodDistances::DEFAULT;
     }
     tooltip(

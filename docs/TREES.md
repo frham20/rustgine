@@ -59,7 +59,7 @@ The Library window saves the parameters under a name, one `.rgtree` file each, i
 
 Drawn by the GPU: `renderer/preview/tree.rs` and `shaders/tree_preview.hlsl`, with the camera, the sky and the ground that the preview of the models shares (`renderer/preview.rs`, `shaders/preview.hlsli`, `shaders/preview_sky.hlsl`). `editor/tree_editor.rs` holds what it shows and gives the renderer a `TreePreview` (size in pixels, mesh and its `serial`, pictures of the cards and of the bark, camera, view settings), which `Renderer::draw_editor` takes as its third argument.
 
-* **Targets:** colour and depth of the size of the panel at 4 samples a pixel, resolved into an RGBA8 picture that the interface draws from user slot `PREVIEW_SLOT`. That slot is drawn like the icons (in the colours of the style), so HDR needs no special case. They are remade, after an `idle`, when the panel changes size. The picture is drawn again every frame.
+* **Targets:** colour and depth of the size of the panel at 4 samples a pixel, resolved into an RGBA8 picture that the overlay draws as `Texture::Preview`, like the icons (in the colours of the style), so HDR needs no special case. They are remade, after an `idle`, when the panel changes size. The picture is drawn again every frame.
 * **Mesh and textures:** vertices, indices, the segments of the skeleton and the three pictures (cards, bark colour, bark normal; the bark ones with smaller levels) go to buffers and textures of their own when `serial` changes, after an `idle`.
 * **Lit:** the cards are alpha-tested against their picture; the bark takes its colour and its relief from the two bark textures. The tree is shaded once a sample (`sample` inputs), which smooths the edges that the test cuts. Light is one Sun (a fixed direction, 140° of azimuth and 42° of elevation, that the preview does not let move) and a sky ambient, scaled by `occlusion`; foliage is lit with a wrap so that light passes through needles. The colours are tone mapped in the shader, and gamma 2 stands for sRGB.
 * **Background:** one triangle over the picture. The ground is not geometry: each pixel above the horizon line meets the plane `y = 0`, with a soft shadow of the crown and haze with distance.
@@ -68,7 +68,7 @@ Drawn by the GPU: `renderer/preview/tree.rs` and `shaders/tree_preview.hlsl`, wi
 
 ## Workspaces and panels (`editor/ui/`)
 
-`Shell::workspace` (`Workspace::Scene`, `Trees`, `Biomes` or `Models`, saved as `workspace`) is chosen by the buttons of the toolbar, next to Play (the others open the Biomes workspace, [BIOMES](BIOMES.md#the-biomes-workspace), and the Models workspace, [MODELS](MODELS.md)). Each workspace has its own dock space (`SceneDockSpace`, `TreeDockSpace2`) and default layout, so each keeps its arrangement; "Reset layout" resets the one that is shown. In Trees the scene is not drawn (`shell.scene_size` is `None`, so the renderer skips it), no tool works, and the File menu still acts on the map.
+`Shell::workspace` (`Workspace::Scene`, `Trees`, `Biomes` or `Models`, saved as `workspace`) is chosen by the buttons of the toolbar, next to Play (the others open the Biomes workspace, [BIOMES](BIOMES.md#the-biomes-workspace), and the Models workspace, [MODELS](MODELS.md)). Each workspace has its own panels and default layout (`columns` in `shell/docks.rs`), so each keeps its arrangement; "Reset layout" resets the one that is shown. In Trees the scene is not drawn (`shell.scene_size` is `None`, so the renderer skips it), no tool works, and the File menu still acts on the map.
 
 | Window | File | Holds |
 |---|---|---|
@@ -76,7 +76,7 @@ Drawn by the GPU: `renderer/preview/tree.rs` and `shaders/tree_preview.hlsl`, wi
 | Preview (centre) | `tree_preview.rs` | The picture, the two labels over it, the toolbar above it |
 | Library (right) | `tree_library.rs` | Saved trees, Export USDZ |
 
-The status bar shows the tree (height, width, triangles, seed) instead of the map. The View menu shows the panels of the workspace that is on. Their visibility is saved (`panel_tree`, `panel_tree_preview`, `panel_tree_library`).
+The status bar shows the tree (height, width, triangles, seed) instead of the map. The View menu shows the panels of the workspace that is on. Which ones show is saved with their layout.
 
 ## Limits
 

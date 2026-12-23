@@ -1,0 +1,887 @@
+//! What the panels are made of. A panel is a function that runs on the thread of the
+//! engine and names its controls one after the other, each with the value that it
+//! shows; a control answers at once with what the user did to it since the last time.
+//! The interface draws the list (`editor/shell`), on its own thread, and sends back the
+//! events. Nothing here knows how a control looks.
+//!
+//! The part of a label after `##` is not shown: it tells apart two controls of a panel
+//! that have the same name.
+
+use super::icons::Icon;
+use crate::ecs::id::{EntityId, ModelId};
+use std::{
+    cell::{Cell, RefCell},
+    collections::HashMap,
+    hash::{DefaultHasher, Hash, Hasher},
+    sync::Arc,
+};
+
+/// Which part of the window a form is for.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum Panel {
+    Toolbar,
+    /// The buttons above the picture of a workspace.
+    ViewBar,
+    Scene,
+    SceneModels,
+    Properties,
+    Settings,
+    Tree,
+    TreeLibrary,
+    Biome,
+    BiomeLibrary,
+    Model,
+    ModelLibrary,
+    /// The HDR calibration, over the view.
+    Calibration,
+    /// The dialog that blocks the rest.
+    Dialog,
+}
+
+/// The identity of a control.
+pub type Id = u64;
+
+/// What is dragged from a list.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Drag {
+    Entity(EntityId),
+    Model(ModelId),
+}
+
+/// What the user did to a control.
+#[derive(Clone, PartialEq, Debug)]
+pub enum Action {
+    Press,
+    DoubleClick,
+    /// The arrow of a row, which opens and closes what is under it.
+    Toggle,
+    Number(f64),
+    Index(usize),
+    Text(String),
+    Color([f32; 3]),
+    Drop(Drag),
+    /// A field was left with its text, or a slider let go.
+    Leave,
+    /// A field was left with Escape.
+    Cancel,
+}
+
+pub struct Event {
+    pub id: Id,
+    pub action: Action,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
+pub enum Tone {
+    #[default]
+    Plain,
+    Dim,
+    Warning,
+}
+
+/// How a number answers to the mouse.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Scale {
+    /// The bar from the least to the greatest value.
+    Linear,
+    Logarithmic,
+    /// A field without ends to show, which changes by this much for each unit that the
+    /// mouse is dragged.
+    Drag(f64),
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub struct Number {
+    pub value: f64,
+    pub min: f64,
+    pub max: f64,
+    pub scale: Scale,
+    pub whole: bool,
+    /// The value in the format of `printf`: `%.2f m`.
+    pub format: String,
+}
+
+impl Number {
+    pub fn text(&self, value: f64) -> String {
+        print(&self.format, value)
+    }
+
+    /// The number alone, for a field in which it is typed.
+    pub fn digits(&self, value: f64) -> String {
+        format!("{value:.*}", self.precision())
+    }
+
+    fn precision(&self) -> usize {
+        let digits = self.format.split_once("%.").map(|(_, rest)| rest);
+        match digits.and_then(|rest| rest.split_once('f')) {
+            Some((digits, _)) if !self.whole => digits.parse().unwrap_or(0),
+            _ => 0,
+        }
+    }
+
+    /// The value that a number shown in this format can have, nearest to `value`.
+    pub fn nearest(&self, value: f64) -> f64 {
+        let steps = 10f64.powi(self.precision() as i32);
+        ((value * steps).round() / steps).clamp(self.min, self.max)
+    }
+
+    /// Where the value is on its bar, from 0 to 1.
+    pub fn fraction(&self, value: f64) -> f64 {
+        let linear = (value - self.min) / (self.max - self.min);
+        let fraction = match self.scale {
+            Scale::Logarithmic if self.min > 0.0 => {
+                (value / self.min).ln() / (self.max / self.min).ln()
+            }
+            // From zero: the small values still take more of the bar.
+            Scale::Logarithmic => linear.max(0.0).cbrt(),
+            _ => linear,
+        };
+        fraction.clamp(0.0, 1.0)
+    }
+
+    /// The value at a place of its bar.
+    pub fn at(&self, fraction: f64) -> f64 {
+        let fraction = fraction.clamp(0.0, 1.0);
+        let value = match self.scale {
+            Scale::Logarithmic if self.min > 0.0 => self.min * (self.max / self.min).powf(fraction),
+            Scale::Logarithmic => self.min + (self.max - self.min) * fraction.powi(3),
+            _ => self.min + (self.max - self.min) * fraction,
+        };
+        self.nearest(value)
+    }
+}
+
+/// A button of a row of tools.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Tool {
+    pub name: String,
+    pub help: String,
+    pub active: bool,
+    pub icon: Option<Icon>,
+}
+
+/// A line of a list or of a tree.
+#[derive(Clone, PartialEq, Default, Debug)]
+pub struct Line {
+    pub id: Id,
+    pub depth: u16,
+    pub name: String,
+    /// At the right end, dimmed.
+    pub detail: String,
+    pub help: String,
+    pub selected: bool,
+    /// Whether what is under the row shows, if it can have something under it.
+    pub open: Option<bool>,
+    /// The name is being typed in its place.
+    pub renaming: bool,
+    pub drag: Option<Drag>,
+    /// Entities can be dropped on it.
+    pub takes_entities: bool,
+}
+
+/// What happened to a line.
+#[derive(Default)]
+pub struct LineActions {
+    pub clicked: bool,
+    pub double_clicked: bool,
+    pub toggled: bool,
+    pub renamed: Option<String>,
+    pub cancelled: bool,
+    pub dropped: Option<EntityId>,
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub struct Choice {
+    pub name: String,
+    pub help: String,
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub enum Control {
+    Text {
+        text: String,
+        tone: Tone,
+        /// The text takes the whole width, on as many lines as it needs.
+        wrapped: bool,
+    },
+    Separator(String),
+    Space,
+    /// The title of a group that opens and closes.
+    Section {
+        title: String,
+        open: bool,
+    },
+    Button {
+        name: String,
+        /// It takes the width that is left.
+        wide: bool,
+        active: bool,
+        picture: Option<Picture>,
+    },
+    Check(bool),
+    Radio {
+        name: String,
+        on: bool,
+    },
+    Number(Number),
+    Field {
+        text: String,
+        hint: String,
+    },
+    Choice {
+        names: Vec<String>,
+        current: usize,
+    },
+    Color([f32; 3]),
+    Tools {
+        tools: Vec<Tool>,
+        /// The height of a button, in interface units.
+        side: f32,
+    },
+    /// A button that opens a menu.
+    Menu {
+        name: String,
+        choices: Vec<Choice>,
+    },
+    Progress(f32),
+    Lines(Vec<Line>),
+    /// Room that the engine fills, under the interface.
+    Patch([f32; 2]),
+}
+
+/// A symbol of the font of the interface on a button.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Picture {
+    Play,
+    Select,
+    Move,
+    Rotate,
+    Scale,
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub struct Item {
+    pub id: Id,
+    pub control: Control,
+    pub enabled: bool,
+    pub help: String,
+}
+
+/// Controls side by side, after their name if they have one.
+#[derive(Clone, PartialEq, Default, Debug)]
+pub struct Row {
+    pub label: Option<String>,
+    /// Where what follows the label starts, in interface units.
+    pub column: f32,
+    pub items: Vec<Item>,
+}
+
+pub type Form = Vec<Row>;
+
+#[derive(Clone, PartialEq, Debug)]
+pub enum MenuEntry {
+    Item {
+        id: Id,
+        name: String,
+        shortcut: &'static str,
+        enabled: bool,
+        checked: bool,
+    },
+    Separator,
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub struct Menu {
+    pub name: &'static str,
+    pub entries: Vec<MenuEntry>,
+}
+
+/// Everything that the engine asks the interface to show.
+#[derive(Clone, PartialEq, Default)]
+pub struct Forms {
+    pub panels: HashMap<Panel, Arc<Form>>,
+    pub menus: Vec<Menu>,
+    /// The title of `Panel::Dialog`, while there is one.
+    pub dialog: Option<&'static str>,
+    /// The two ends of the status bar.
+    pub status: Option<[String; 2]>,
+}
+
+/// The value in a format of `printf` with at most one number: `%.2f`, `%u`, `%d`, `%%`.
+fn print(format: &str, value: f64) -> String {
+    let mut text = String::new();
+    let mut rest = format;
+    while let Some(at) = rest.find('%') {
+        text += &rest[..at];
+        rest = &rest[at + 1..];
+        let kind = rest.find(['%', 'f', 'u', 'd']).unwrap_or(0);
+        match rest.as_bytes().get(kind) {
+            Some(b'f') => {
+                let digits = rest[..kind].trim_start_matches('.').parse().unwrap_or(6);
+                text += &format!("{value:.digits$}");
+            }
+            Some(b'%') => text.push('%'),
+            _ => text += &format!("{value:.0}"),
+        }
+        rest = rest.get(kind + 1..).unwrap_or_default();
+    }
+    text + rest
+}
+
+/// The part of a label that is shown.
+fn shown(label: &str) -> String {
+    label.split("##").next().unwrap_or_default().to_owned()
+}
+
+/// The identity of the button that the interface presses when Escape is typed in a
+/// dialog.
+pub const DISMISS: Id = 0;
+
+/// Builds the forms of a frame.
+#[derive(Default)]
+pub struct Ui {
+    /// The sections and the rows that were opened or closed.
+    open: RefCell<HashMap<Id, bool>>,
+    events: RefCell<Vec<Event>>,
+    /// The control that is being dragged or typed in.
+    pub held: Cell<Option<Id>>,
+    /// Where the interface left room for the patches, in physical pixels.
+    pub patches: RefCell<HashMap<Id, [f32; 4]>>,
+    forms: RefCell<Forms>,
+    panel: Cell<Option<Panel>>,
+    rows: RefCell<Form>,
+    /// The next control goes on the row of the last one.
+    same_row: Cell<bool>,
+    disabled: Cell<u32>,
+}
+
+/// What is named while this lives cannot be used.
+pub struct Disabled<'a> {
+    ui: &'a Ui,
+    counted: bool,
+}
+
+impl Drop for Disabled<'_> {
+    fn drop(&mut self) {
+        if self.counted {
+            self.ui.disabled.set(self.ui.disabled.get() - 1);
+        }
+    }
+}
+
+impl Ui {
+    /// Starts a frame that answers to `events`.
+    pub fn begin(&self, events: Vec<Event>) {
+        *self.events.borrow_mut() = events;
+        *self.forms.borrow_mut() = Forms::default();
+    }
+
+    /// Ends the frame. An event that no control took is forgotten: its control is gone.
+    pub fn finish(&self) -> Forms {
+        self.events.borrow_mut().clear();
+        self.forms.take()
+    }
+
+    pub fn panel<T>(&self, panel: Panel, contents: impl FnOnce() -> T) -> T {
+        let before = (self.panel.replace(Some(panel)), self.rows.take());
+        self.same_row.set(false);
+        let result = contents();
+        let form = Arc::new(self.rows.replace(before.1));
+        self.panel.set(before.0);
+        self.forms.borrow_mut().panels.insert(panel, form);
+        result
+    }
+
+    /// The dialog that blocks the rest. Escape sends a press of `DISMISS`.
+    pub fn dialog<T>(&self, title: &'static str, contents: impl FnOnce() -> T) -> T {
+        self.forms.borrow_mut().dialog = Some(title);
+        self.panel(Panel::Dialog, contents)
+    }
+
+    /// Whether Escape was typed in the dialog.
+    pub fn dismissed(&self) -> bool {
+        self.pressed(DISMISS)
+    }
+
+    pub fn status(&self, left: String, right: String) {
+        self.forms.borrow_mut().status = Some([left, right]);
+    }
+
+    fn id(&self, label: &str) -> Id {
+        let mut hasher = DefaultHasher::new();
+        (self.panel.get(), label).hash(&mut hasher);
+        // Not `DISMISS`.
+        hasher.finish() | 1
+    }
+
+    /// Takes the events of a control that `answer` knows.
+    fn take(&self, id: Id, mut answer: impl FnMut(&Action) -> bool) {
+        let mut events = self.events.borrow_mut();
+        if !events.is_empty() {
+            events.retain(|event| event.id != id || !answer(&event.action));
+        }
+    }
+
+    fn pressed(&self, id: Id) -> bool {
+        let mut pressed = false;
+        self.take(id, |action| {
+            let press = *action == Action::Press;
+            pressed |= press;
+            press
+        });
+        pressed
+    }
+
+    fn put(&self, id: Id, control: Control) {
+        let item = Item {
+            id,
+            control,
+            enabled: self.disabled.get() == 0,
+            help: String::new(),
+        };
+        let mut rows = self.rows.borrow_mut();
+        let joins = self.same_row.take();
+        match rows.last_mut() {
+            Some(row) if joins => row.items.push(item),
+            _ => rows.push(Row {
+                items: vec![item],
+                ..Default::default()
+            }),
+        }
+    }
+
+    /// The next control goes beside the last one.
+    pub fn same_line(&self) {
+        self.same_row.set(true);
+    }
+
+    /// Starts a row with the name of what follows. `column` is where that starts.
+    pub fn label(&self, column: f32, name: &str) {
+        self.rows.borrow_mut().push(Row {
+            label: Some(name.to_owned()),
+            column,
+            items: Vec::new(),
+        });
+        self.same_row.set(true);
+    }
+
+    /// The help of the last control.
+    pub fn tooltip(&self, text: impl Into<String>) {
+        let mut rows = self.rows.borrow_mut();
+        if let Some(item) = rows.last_mut().and_then(|row| row.items.last_mut()) {
+            match &mut item.control {
+                Control::Lines(lines) => {
+                    if let Some(line) = lines.last_mut() {
+                        line.help = text.into();
+                    }
+                }
+                _ => item.help = text.into(),
+            }
+        }
+    }
+
+    pub fn disabled(&self, disabled: bool) -> Disabled<'_> {
+        if disabled {
+            self.disabled.set(self.disabled.get() + 1);
+        }
+        Disabled {
+            ui: self,
+            counted: disabled,
+        }
+    }
+
+    fn write(&self, text: impl Into<String>, tone: Tone, wrapped: bool) {
+        let control = Control::Text {
+            text: text.into(),
+            tone,
+            wrapped,
+        };
+        self.put(DISMISS, control);
+    }
+
+    pub fn text(&self, text: impl Into<String>) {
+        self.write(text, Tone::Plain, false);
+    }
+
+    pub fn text_dim(&self, text: impl Into<String>) {
+        self.write(text, Tone::Dim, false);
+    }
+
+    pub fn text_wrapped(&self, text: impl Into<String>) {
+        self.write(text, Tone::Plain, true);
+    }
+
+    pub fn text_warning(&self, text: impl Into<String>) {
+        self.write(text, Tone::Warning, true);
+    }
+
+    pub fn separator(&self, title: &str) {
+        self.put(DISMISS, Control::Separator(title.to_owned()));
+    }
+
+    pub fn space(&self) {
+        self.put(DISMISS, Control::Space);
+    }
+
+    pub fn progress(&self, fraction: f32) {
+        self.put(DISMISS, Control::Progress(fraction));
+    }
+
+    /// Whether what goes by this identity is open. The first time, it is as `at_first`.
+    fn opened(&self, id: Id, at_first: bool) -> bool {
+        let mut toggled = false;
+        self.take(id, |action| {
+            let toggle = *action == Action::Toggle;
+            toggled ^= toggle;
+            toggle
+        });
+        let mut open = self.open.borrow_mut();
+        let open = open.entry(id).or_insert(at_first);
+        *open ^= toggled;
+        *open
+    }
+
+    /// The title of a group of controls. Returns whether the group is open.
+    pub fn section(&self, label: &str, open_first: bool) -> bool {
+        let id = self.id(label);
+        let open = self.opened(id, open_first);
+        self.same_row.set(false);
+        self.put(
+            id,
+            Control::Section {
+                title: shown(label),
+                open,
+            },
+        );
+        open
+    }
+
+    fn push_button(&self, label: &str, wide: bool, active: bool, picture: Option<Picture>) -> bool {
+        let id = self.id(label);
+        self.put(
+            id,
+            Control::Button {
+                name: shown(label),
+                wide,
+                active,
+                picture,
+            },
+        );
+        self.pressed(id)
+    }
+
+    pub fn button(&self, label: &str) -> bool {
+        self.push_button(label, false, false, None)
+    }
+
+    /// A button over the width that is left.
+    pub fn wide_button(&self, label: &str) -> bool {
+        self.push_button(label, true, false, None)
+    }
+
+    /// A button that stands out while `on`.
+    pub fn toggle_button(&self, label: &str, on: bool) -> bool {
+        self.push_button(label, false, on, None)
+    }
+
+    /// The same with a symbol in place of its name.
+    pub fn picture_button(&self, label: &str, picture: Picture, on: bool) -> bool {
+        self.push_button(label, false, on, Some(picture))
+    }
+
+    pub fn checkbox(&self, label: &str, value: &mut bool) -> bool {
+        let id = self.id(label);
+        let changed = self.pressed(id);
+        *value ^= changed;
+        self.put(id, Control::Check(*value));
+        changed
+    }
+
+    pub fn radio_button(&self, label: &str, on: bool) -> bool {
+        let id = self.id(label);
+        let name = shown(label);
+        self.put(id, Control::Radio { name, on });
+        self.pressed(id)
+    }
+
+    /// Returns whether the user changed the number.
+    fn number(&self, label: &str, mut number: Number) -> Option<f64> {
+        let id = self.id(label);
+        let mut set = None;
+        self.take(id, |action| match action {
+            Action::Number(value) => {
+                set = Some(*value);
+                true
+            }
+            _ => false,
+        });
+        if let Some(value) = &mut set {
+            *value = value.clamp(number.min, number.max);
+            number.value = *value;
+        }
+        self.put(id, Control::Number(number));
+        set
+    }
+
+    pub fn slider(
+        &self,
+        label: &str,
+        [min, max]: [f32; 2],
+        scale: Scale,
+        format: &str,
+        value: &mut f32,
+    ) -> bool {
+        let set = self.number(
+            label,
+            Number {
+                value: f64::from(*value),
+                min: f64::from(min),
+                max: f64::from(max),
+                scale,
+                whole: false,
+                format: format.to_owned(),
+            },
+        );
+        if let Some(set) = set {
+            *value = set as f32;
+        }
+        set.is_some()
+    }
+
+    /// A slider over whole numbers.
+    pub fn count(&self, label: &str, [min, max]: [u32; 2], format: &str, value: &mut u32) -> bool {
+        self.whole(label, [min, max], Scale::Linear, format, value)
+    }
+
+    /// A whole number that is typed, or dragged from where it is.
+    pub fn whole_number(&self, label: &str, max: u32, value: &mut u32) -> bool {
+        self.whole(label, [0, max], Scale::Drag(0.2), "%u", value)
+    }
+
+    fn whole(
+        &self,
+        label: &str,
+        [min, max]: [u32; 2],
+        scale: Scale,
+        format: &str,
+        value: &mut u32,
+    ) -> bool {
+        let set = self.number(
+            label,
+            Number {
+                value: f64::from(*value),
+                min: f64::from(min),
+                max: f64::from(max),
+                scale,
+                whole: true,
+                format: format.to_owned(),
+            },
+        );
+        if let Some(set) = set {
+            *value = set.round() as u32;
+        }
+        set.is_some()
+    }
+
+    /// A field of text. Returns whether the user has left it, with the text or, if
+    /// Escape was typed, without it: `Some(false)`.
+    pub fn field(&self, label: &str, hint: &str, text: &mut String) -> Option<bool> {
+        let id = self.id(label);
+        let mut left = None;
+        self.take(id, |action| {
+            match action {
+                Action::Text(typed) => text.clone_from(typed),
+                Action::Leave => left = Some(true),
+                Action::Cancel => left = Some(false),
+                _ => return false,
+            }
+            true
+        });
+        self.put(
+            id,
+            Control::Field {
+                text: text.clone(),
+                hint: hint.to_owned(),
+            },
+        );
+        left
+    }
+
+    fn picked(&self, id: Id, count: usize) -> Option<usize> {
+        let mut picked = None;
+        self.take(id, |action| match action {
+            Action::Index(index) => {
+                picked = Some(*index);
+                true
+            }
+            _ => false,
+        });
+        picked.filter(|&index| index < count)
+    }
+
+    /// One of `names`. Returns whether the user chose one.
+    pub fn combo<T: AsRef<str>>(&self, label: &str, current: &mut usize, names: &[T]) -> bool {
+        let id = self.id(label);
+        let picked = self.picked(id, names.len());
+        *current = picked.unwrap_or(*current);
+        self.put(
+            id,
+            Control::Choice {
+                names: names.iter().map(|name| name.as_ref().to_owned()).collect(),
+                current: *current,
+            },
+        );
+        picked.is_some()
+    }
+
+    /// A button that opens a menu. Returns the choice that was made.
+    pub fn menu_button(&self, label: &str, choices: &[(&str, &str)]) -> Option<usize> {
+        let id = self.id(label);
+        let choices: Vec<Choice> = choices
+            .iter()
+            .map(|(name, help)| Choice {
+                name: (*name).to_owned(),
+                help: (*help).to_owned(),
+            })
+            .collect();
+        let count = choices.len();
+        let name = shown(label);
+        self.put(id, Control::Menu { name, choices });
+        self.picked(id, count)
+    }
+
+    pub fn color(&self, label: &str, value: &mut [f32; 3]) -> bool {
+        let id = self.id(label);
+        let mut changed = false;
+        self.take(id, |action| match action {
+            Action::Color(color) => {
+                *value = *color;
+                changed = true;
+                true
+            }
+            _ => false,
+        });
+        self.put(id, Control::Color(*value));
+        changed
+    }
+
+    /// Buttons side by side, `side` units high, on as many rows as they need. Returns
+    /// the one that was pressed.
+    pub fn tools(&self, label: &str, tools: Vec<Tool>, side: f32) -> Option<usize> {
+        let id = self.id(label);
+        let count = tools.len();
+        self.put(id, Control::Tools { tools, side });
+        self.picked(id, count)
+    }
+
+    /// A line of a list, after the last one. `key` tells it from the others.
+    pub fn line(&self, key: impl Hash, mut line: Line) -> LineActions {
+        let mut hasher = DefaultHasher::new();
+        (self.panel.get(), "line", key).hash(&mut hasher);
+        line.id = hasher.finish() | 1;
+        let mut actions = LineActions::default();
+        self.take(line.id, |action| {
+            match action {
+                Action::Press => actions.clicked = true,
+                Action::DoubleClick => actions.double_clicked = true,
+                Action::Toggle => actions.toggled = true,
+                Action::Text(name) => actions.renamed = Some(name.clone()),
+                Action::Cancel => actions.cancelled = true,
+                Action::Drop(Drag::Entity(id)) => actions.dropped = Some(*id),
+                _ => return false,
+            }
+            true
+        });
+        if actions.toggled {
+            // The line shows it from the next frame on.
+            self.open
+                .borrow_mut()
+                .insert(line.id, !line.open.unwrap_or(true));
+        }
+        let mut rows = self.rows.borrow_mut();
+        if let Some(Control::Lines(lines)) = rows
+            .last_mut()
+            .and_then(|row| row.items.last_mut())
+            .map(|item| &mut item.control)
+        {
+            lines.push(line);
+        } else {
+            drop(rows);
+            self.put(DISMISS, Control::Lines(vec![line]));
+        }
+        actions
+    }
+
+    /// Whether what is under a line shows. It does until the line is closed.
+    pub fn is_line_open(&self, key: impl Hash) -> bool {
+        let mut hasher = DefaultHasher::new();
+        (self.panel.get(), "line", key).hash(&mut hasher);
+        let id = hasher.finish() | 1;
+        self.open.borrow().get(&id).copied().unwrap_or(true)
+    }
+
+    /// A line of a list that only answers to a click.
+    pub fn selectable(&self, label: &str, selected: bool) -> bool {
+        self.line(
+            label,
+            Line {
+                name: shown(label),
+                selected,
+                ..Default::default()
+            },
+        )
+        .clicked
+    }
+
+    /// Room for the engine to draw in, in interface units. Returns where the interface
+    /// put it, in pixels.
+    pub fn patch(&self, label: &str, size: [f32; 2]) -> Option<[f32; 4]> {
+        let id = self.id(label);
+        self.put(id, Control::Patch(size));
+        self.patches.borrow().get(&id).copied()
+    }
+
+    pub fn menu(&self, name: &'static str, contents: impl FnOnce()) {
+        self.forms.borrow_mut().menus.push(Menu {
+            name,
+            entries: Vec::new(),
+        });
+        contents();
+    }
+
+    fn menu_entry(&self, entry: MenuEntry) {
+        if let Some(menu) = self.forms.borrow_mut().menus.last_mut() {
+            menu.entries.push(entry);
+        }
+    }
+
+    pub fn menu_item(&self, name: &str, shortcut: &'static str, enabled: bool) -> bool {
+        self.push_menu_item(name, shortcut, enabled, false)
+    }
+
+    pub fn menu_toggle(&self, name: &str, value: &mut bool) {
+        *value ^= self.push_menu_item(name, "", true, *value);
+    }
+
+    fn push_menu_item(
+        &self,
+        name: &str,
+        shortcut: &'static str,
+        enabled: bool,
+        checked: bool,
+    ) -> bool {
+        let id = self.id(name);
+        self.menu_entry(MenuEntry::Item {
+            id,
+            name: name.to_owned(),
+            shortcut,
+            enabled,
+            checked,
+        });
+        self.pressed(id)
+    }
+
+    pub fn menu_separator(&self) {
+        self.menu_entry(MenuEntry::Separator);
+    }
+}

@@ -1,6 +1,7 @@
 //! The Library window of the tree editor: the saved trees, and the export of the
 //! tree to `.usdz`.
 
+use super::form::{Panel, Ui};
 use super::{
     file_menu::{choose_path, Dialog},
     panels::{button_grid, count, label, section, toggle, tooltip, value_column, ToolButton},
@@ -9,42 +10,27 @@ use crate::{
     editor::{tree_editor::TreeEditor, EditorState},
     trees::usd::MAX_VARIATIONS,
 };
-use dear_imgui_rs::{Ui, WindowFlags, WindowKey};
 use std::path::PathBuf;
 use windows::Win32::Foundation::HWND;
 
 const BUTTON_HEIGHT: f32 = 26.0;
 
 /// The window. `error` receives what went wrong with a file.
-pub fn draw(
-    ui: &Ui,
-    key: &WindowKey,
-    open: &mut bool,
-    editor: &mut TreeEditor,
-    error: &mut Option<String>,
-) {
-    if !*open {
-        return;
-    }
-    ui.window(key)
-        .opened(open)
-        .flags(WindowFlags::NO_COLLAPSE)
-        .build(|| {
-            let column = value_column(ui, &["Variations", "Up axis"]);
-            if section(ui, "Saved trees", true) {
-                saved_trees(ui, column, editor, error);
-            }
-            if section(ui, "Export USDZ", true) {
-                export(ui, column, editor);
-            }
-        });
+pub fn draw(ui: &Ui, editor: &mut TreeEditor, error: &mut Option<String>) {
+    ui.panel(Panel::TreeLibrary, || {
+        let column = value_column(ui, &["Variations", "Up axis"]);
+        if section(ui, "Saved trees", true) {
+            saved_trees(ui, column, editor, error);
+        }
+        if section(ui, "Export USDZ", true) {
+            export(ui, column, editor);
+        }
+    });
 }
 
 fn saved_trees(ui: &Ui, column: f32, editor: &mut TreeEditor, error: &mut Option<String>) {
     label(ui, column, "Name");
-    ui.set_next_item_width(-1.0);
-    ui.input_text("##tree_name", &mut editor.library.name)
-        .build();
+    ui.field("##tree_name", "", &mut editor.library.name);
     tooltip(ui, "The name under which the tree is saved.");
     let name = &editor.library.name;
     let text = if editor.library.holds(name) {
@@ -54,20 +40,20 @@ fn saved_trees(ui: &Ui, column: f32, editor: &mut TreeEditor, error: &mut Option
     };
     label(ui, column, "");
     let saved = {
-        let _unnamed = ui.begin_disabled_with_cond(!editor.library.accepts(name));
-        ui.button_with_size(text, [-1.0, 0.0])
+        let _unnamed = ui.disabled(!editor.library.accepts(name));
+        ui.wide_button(text)
     };
     if saved {
         *error = editor.library.save(&editor.tree()).err();
     }
-    ui.spacing();
+    ui.space();
     if editor.library.names().is_empty() {
-        ui.text_disabled("No saved tree yet.");
+        ui.text_dim("No saved tree yet.");
     }
     let mut picked = None;
     for name in editor.library.names() {
         let current = *name == editor.library.name;
-        if ui.selectable_config(name).selected(current).build() {
+        if ui.selectable(name, current) {
             picked = Some(name.clone());
         }
     }
@@ -81,7 +67,7 @@ fn saved_trees(ui: &Ui, column: f32, editor: &mut TreeEditor, error: &mut Option
             Err(message) => *error = Some(message),
         }
     }
-    if ui.button_with_size("Read the folder again##tree_scan", [-1.0, 0.0]) {
+    if ui.wide_button("Read the folder again##tree_scan") {
         editor.library.scan();
     }
     if let Some(folder) = editor.library.folder() {
@@ -90,7 +76,7 @@ fn saved_trees(ui: &Ui, column: f32, editor: &mut TreeEditor, error: &mut Option
 }
 
 /// Two buttons side by side of which one is on.
-fn choice(ui: &Ui, names: [(&str, &str); 2], second: &mut bool) {
+fn choice(ui: &Ui, id: &str, names: [(&str, &str); 2], second: &mut bool) {
     let buttons = [false, true].map(|value| {
         let (name, help) = names[usize::from(value)];
         ToolButton {
@@ -100,7 +86,7 @@ fn choice(ui: &Ui, names: [(&str, &str); 2], second: &mut bool) {
             icon: None,
         }
     });
-    if let Some(picked) = button_grid(ui, &buttons, ui.content_region_avail()[0], BUTTON_HEIGHT) {
+    if let Some(picked) = button_grid(ui, id, buttons, BUTTON_HEIGHT) {
         *second = picked == 1;
     }
 }
@@ -110,15 +96,17 @@ fn export(ui: &Ui, column: f32, editor: &mut TreeEditor) {
     label(ui, column, "Up axis");
     choice(
         ui,
+        "##up",
         [
-            ("Y##up", "y up, as USD and Rustgine have it."),
-            ("Z##up", "z up, for tools that work that way."),
+            ("Y", "y up, as USD and Rustgine have it."),
+            ("Z", "z up, for tools that work that way."),
         ],
         &mut settings.z_up,
     );
     label(ui, column, "Units");
     choice(
         ui,
+        "##units",
         [
             ("m", "Lengths in metres."),
             ("cm", "Lengths in centimetres."),
@@ -149,7 +137,7 @@ fn export(ui: &Ui, column: f32, editor: &mut TreeEditor) {
         &mut settings.variations,
     );
     tooltip(ui, "Trees in the file, each grown from the next seed.");
-    if ui.button_with_size("Export .usdz...", [-1.0, BUTTON_HEIGHT]) {
+    if ui.wide_button("Export .usdz...") {
         editor.export_asked = true;
     }
     tooltip(

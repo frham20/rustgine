@@ -2,11 +2,11 @@ mod cloud_noise;
 mod far_shadows;
 mod guides;
 mod icon_atlas;
-mod imgui;
 mod layer;
 mod layout;
 mod map_sync;
 mod models;
+mod overlay;
 mod passes;
 mod preview;
 mod sampled_texture;
@@ -17,19 +17,19 @@ mod targets;
 mod terrain_textures;
 
 pub use self::guides::{layout as guide_layout, Guide};
-pub use self::icon_atlas::{icon_texture, SIZE as ICON_ATLAS_SIZE};
+pub use self::icon_atlas::{decode as icon_pixels, SIZE as ICON_ATLAS_SIZE};
 pub use self::models::Models;
-pub use self::preview::{preview_texture, ModelPreview, Preview, TreePreview};
-pub use self::scene_view::{view_texture, SceneView};
+pub use self::preview::{ModelPreview, Preview, TreePreview};
+pub use self::scene_view::SceneView;
 use self::{
-    imgui::Overlay,
     layer::Layer,
     layout::{
         BUFFER_COUNT, CLOUD_NOISE_SRV, CLOUD_SHADOW_RTV, CLOUD_SHADOW_SIZE, CLOUD_SHADOW_SRV,
-        DETAIL_SLOPES_SRV, IMGUI_SRV, PREVIEW_DSV, PREVIEW_RTV, SAMPLE_STATE, TERRAIN_TEXTURES_SRV,
-        UNUSED_SRV,
+        DETAIL_SLOPES_SRV, OVERLAY_SRV, PREVIEW_DSV, PREVIEW_RTV, SAMPLE_STATE,
+        TERRAIN_TEXTURES_SRV, UNUSED_SRV,
     },
     map_sync::MapSync,
+    overlay::Overlay,
     preview::Previewer,
     scene::RenderScene,
     scene_view::ViewTarget,
@@ -46,6 +46,7 @@ use crate::{
     },
     gpu::*,
     grass::{Grass, GrassSettings},
+    interface::Texture,
     pipeline::Pipelines,
     scene::{
         Animation, CloudQuality, Effects, Frame, GodRaySettings, LookSettings, SceneOptions,
@@ -54,7 +55,6 @@ use crate::{
     terrain::LodFeedback,
     AppResult,
 };
-use dear_imgui_rs::{render::SynchronousRendererConsumer, Context};
 use std::{mem::size_of, path::Path, slice};
 use windows::{
     core::{Error, Interface, Result},
@@ -191,7 +191,6 @@ impl Renderer {
         force_sdr: bool,
         options: SceneOptions,
         surface: Surface,
-        imgui: &mut Context,
     ) -> Result<Self> {
         let mut debug: Option<ID3D12Debug> = None;
         if cfg!(debug_assertions) {
@@ -253,7 +252,7 @@ impl Renderer {
         let srv = Descriptors::new(
             &device,
             D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV,
-            (IMGUI_SRV + imgui::TEXTURE_SLOTS) as u32,
+            (OVERLAY_SRV + overlay::TEXTURE_SLOTS) as u32,
         )?;
         let mut slots = Vec::new();
         let bytes = size_of::<Frame>()
@@ -338,11 +337,11 @@ impl Renderer {
             }),
             srv.cpu(UNUSED_SRV),
         );
-        let overlay = Overlay::new(&device, imgui, IMGUI_SRV)?;
+        let overlay = Overlay::new(&device, &srv, OVERLAY_SRV)?;
         let icons = icon_atlas::load(
             &device,
             &list,
-            overlay.user_descriptor(&srv, imgui::ICON_SLOT),
+            overlay.descriptor(&srv, Texture::Icons),
             &mut staging,
         )?;
         let preview = Previewer::new(&device)?;
@@ -610,10 +609,6 @@ impl Renderer {
     /// the white of the paper.
     pub fn show_calibration(&mut self, patches: Vec<CalibrationPatch>) {
         self.calibration = patches;
-    }
-
-    pub fn overlay_consumer(&self) -> &SynchronousRendererConsumer {
-        self.overlay.consumer()
     }
 
     pub unsafe fn draw(

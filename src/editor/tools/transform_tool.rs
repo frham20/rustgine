@@ -13,7 +13,7 @@
 use super::transform_gizmo::{unit_at, Gizmo, Handle, AXIS_NAMES};
 use crate::ecs::{id::EntityId, transform::Transform, world::World};
 use crate::editor::{EditorState, ViewState};
-use dear_imgui_rs::{Key, MouseButton, Ui};
+use crate::interface::{MouseButton, Sketch, VIRTUAL_KEY, VK_E, VK_ESCAPE, VK_Q, VK_R, VK_W};
 use glam::{Mat4, Quat, Vec2, Vec3};
 use std::f32::consts::{PI, TAU};
 
@@ -47,12 +47,17 @@ impl Tool {
         }
     }
 
-    pub fn key(self) -> Key {
+    /// The letter of its key.
+    pub fn letter(self) -> char {
+        char::from(self.key().0 as u8)
+    }
+
+    fn key(self) -> VIRTUAL_KEY {
         match self {
-            Self::Select => Key::Q,
-            Self::Move => Key::W,
-            Self::Rotate => Key::E,
-            Self::Scale => Key::R,
+            Self::Select => VK_Q,
+            Self::Move => VK_W,
+            Self::Rotate => VK_E,
+            Self::Scale => VK_R,
         }
     }
 }
@@ -123,8 +128,13 @@ fn axes_of(tool: Tool, local: bool, rotation: Quat) -> [Vec3; 3] {
 /// Runs once per frame while the Scene workspace shows the view, before the
 /// brushes. Returns whether a handle has the mouse, so that a click is not also a
 /// click on a marker.
-pub fn update(ui: &Ui, state: &mut EditorState, selected: Option<EntityId>, flying: bool) -> bool {
-    keys(ui, state, flying);
+pub fn update(
+    sketch: &Sketch,
+    state: &mut EditorState,
+    selected: Option<EntityId>,
+    flying: bool,
+) -> bool {
+    keys(sketch, state, flying);
     let (Some(view), Some(tool), Some(id)) = (state.view, state.transform.tool, selected) else {
         state.transform.drag = None;
         return false;
@@ -142,15 +152,15 @@ pub fn update(ui: &Ui, state: &mut EditorState, selected: Option<EntityId>, flyi
     let origin = matrix.w_axis.truncate();
     let axes = axes_of(tool, state.transform.local, rotation);
     let gizmo = unit_at(&view, origin).and_then(|unit| Gizmo::new(&view, tool, origin, axes, unit));
-    let mouse = Vec2::from(ui.mouse_pos());
-    let ctrl = ui.io().key_ctrl();
+    let mouse = sketch.mouse();
+    let ctrl = sketch.input.ctrl();
     let snap = state.transform.snap || ctrl;
 
     let mut readout = None;
     if let Some(drag) = state.transform.drag.as_mut() {
-        if !ui.is_mouse_down(MouseButton::Left) || drag.id != id || drag.tool != tool {
+        if !sketch.is_mouse_down(MouseButton::Left) || drag.id != id || drag.tool != tool {
             state.transform.drag = None;
-        } else if ui.is_key_pressed_with_repeat(Key::Escape, false) {
+        } else if sketch.is_key_pressed(VK_ESCAPE) {
             // Puts the entity back where it was: the edit then changes nothing.
             let (id, start) = (drag.id, drag.start);
             state.transform.drag = None;
@@ -169,31 +179,25 @@ pub fn update(ui: &Ui, state: &mut EditorState, selected: Option<EntityId>, flyi
         _ => None,
     };
     if let (Some(gizmo), Some(handle), None) = (&gizmo, hovered, held) {
-        if ui.is_mouse_clicked(MouseButton::Left) {
+        if sketch.is_mouse_clicked(MouseButton::Left) {
             let drag = Drag::begin(&state.entities, &view, tool, id, handle, mouse, gizmo);
             state.transform.drag = drag;
         }
     }
     if let Some(gizmo) = &gizmo {
-        gizmo.draw(ui, hovered, readout.as_deref());
+        gizmo.draw(sketch, hovered, readout.as_deref());
     }
     hovered.is_some()
 }
 
-fn keys(ui: &Ui, state: &mut EditorState, flying: bool) {
-    let io = ui.io();
+fn keys(sketch: &Sketch, state: &mut EditorState, flying: bool) {
+    let input = sketch.input;
     // W, E and Q move the camera while flying, and typing is typing.
-    if flying
-        || io.want_text_input()
-        || ui.is_any_item_active()
-        || io.key_ctrl()
-        || io.key_alt()
-        || state.transform.drag.is_some()
-    {
+    if flying || sketch.busy || input.ctrl() || input.alt() || state.transform.drag.is_some() {
         return;
     }
     for tool in Tool::ALL {
-        if ui.is_key_pressed_with_repeat(tool.key(), false) {
+        if sketch.is_key_pressed(tool.key()) {
             state.use_transform_tool(Some(tool));
         }
     }

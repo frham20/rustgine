@@ -7,7 +7,7 @@
 
 use super::transform_tool::Tool;
 use crate::editor::ViewState;
-use dear_imgui_rs::{DrawListMut, Ui};
+use crate::interface::Sketch;
 use glam::{Vec2, Vec3};
 use std::f32::consts::TAU;
 
@@ -192,27 +192,26 @@ impl<'a> Gizmo<'a> {
 
     /// Draws the handles, the one under the mouse in yellow, and `readout` beside
     /// the mouse.
-    pub fn draw(&self, ui: &Ui, hovered: Option<Handle>, readout: Option<&str>) {
-        let list = ui.get_foreground_draw_list();
+    pub fn draw(&self, sketch: &Sketch, hovered: Option<Handle>, readout: Option<&str>) {
         let [left, top] = self.view.position;
         let [width, height] = self.view.size;
-        list.with_clip_rect([left, top], [left + width, top + height], || {
+        sketch.clipped([left, top], [left + width, top + height], || {
             let Some(origin) = self.screen(self.origin) else {
                 return;
             };
             match self.tool {
                 Tool::Select => {}
-                Tool::Move => self.draw_move(&list, origin, hovered),
-                Tool::Rotate => self.draw_rotate(&list, hovered),
-                Tool::Scale => self.draw_scale(&list, origin, hovered),
+                Tool::Move => self.draw_move(sketch, origin, hovered),
+                Tool::Rotate => self.draw_rotate(sketch, hovered),
+                Tool::Scale => self.draw_scale(sketch, origin, hovered),
             }
         });
         if let Some(text) = readout {
-            self.readout(ui, &list, text);
+            self.readout(sketch, text);
         }
     }
 
-    fn draw_move(&self, list: &DrawListMut<'_>, origin: Vec2, hovered: Option<Handle>) {
+    fn draw_move(&self, sketch: &Sketch, origin: Vec2, hovered: Option<Handle>) {
         for k in 0..3 {
             let quad = self.plane_quad(k);
             if quad.iter().all(Option::is_some) {
@@ -220,10 +219,8 @@ impl<'a> Gizmo<'a> {
                 let handle = Handle::Plane(k);
                 let [r, g, bl] = Self::color(handle, hovered);
                 let alpha = if hovered == Some(handle) { 0.55 } else { 0.28 };
-                list.add_quad_filled(a, b, c, d, [r, g, bl, alpha]);
-                list.add_polyline(vec![a, b, c, d], [r, g, bl, 0.9])
-                    .flags(dear_imgui_rs::DrawFlags::CLOSED)
-                    .build();
+                sketch.quad_filled([a, b, c, d], [r, g, bl, alpha]);
+                sketch.polyline(&[a, b, c, d], [r, g, bl, 0.9], 1.0, true);
             }
         }
         for i in 0..3 {
@@ -234,12 +231,12 @@ impl<'a> Gizmo<'a> {
             ) else {
                 continue;
             };
-            outlined(list, origin, base, color, 2.5);
-            arrow_head(list, base, tip, color);
+            outlined(sketch, origin, base, color, 2.5);
+            arrow_head(sketch, base, tip, color);
         }
     }
 
-    fn draw_rotate(&self, list: &DrawListMut<'_>, hovered: Option<Handle>) {
+    fn draw_rotate(&self, sketch: &Sketch, hovered: Option<Handle>) {
         for k in 0..3 {
             let color = Self::color(Handle::Ring(k), hovered);
             let width = if hovered == Some(Handle::Ring(k)) {
@@ -251,33 +248,36 @@ impl<'a> Gizmo<'a> {
             for pair in points.windows(2) {
                 if let [Some((a, near_a)), Some((b, near_b))] = pair {
                     if *near_a && *near_b {
-                        outlined(list, *a, *b, color, width);
+                        outlined(sketch, *a, *b, color, width);
                     } else {
-                        list.add_line(a.to_array(), b.to_array(), alpha(color, 0.25))
-                            .thickness(1.2)
-                            .build();
+                        sketch.line(a.to_array(), b.to_array(), alpha(color, 0.25), 1.2);
                     }
                 }
             }
         }
     }
 
-    fn draw_scale(&self, list: &DrawListMut<'_>, origin: Vec2, hovered: Option<Handle>) {
+    fn draw_scale(&self, sketch: &Sketch, origin: Vec2, hovered: Option<Handle>) {
         for i in 0..3 {
             let color = Self::color(Handle::Axis(i), hovered);
             let Some(tip) = self.screen(self.at(self.axes[i])) else {
                 continue;
             };
-            outlined(list, origin, tip, color, 2.5);
-            cube(list, tip, CUBE, color);
+            outlined(sketch, origin, tip, color, 2.5);
+            cube(sketch, tip, CUBE, color);
         }
-        cube(list, origin, CENTER, Self::color(Handle::Uniform, hovered));
+        cube(
+            sketch,
+            origin,
+            CENTER,
+            Self::color(Handle::Uniform, hovered),
+        );
     }
 
     /// The numbers of the drag, in a box beside the mouse.
-    fn readout(&self, ui: &Ui, list: &DrawListMut<'_>, text: &str) {
-        let mouse = Vec2::from(ui.mouse_pos());
-        let size = Vec2::from(ui.calc_text_size(text)) + Vec2::splat(16.0);
+    fn readout(&self, sketch: &Sketch, text: &str) {
+        let mouse = sketch.mouse();
+        let size = sketch.text_size(text) + Vec2::splat(16.0);
         let [left, top] = self.view.position;
         let [width, height] = self.view.size;
         let mut at = mouse + Vec2::new(24.0, 24.0);
@@ -287,15 +287,13 @@ impl<'a> Gizmo<'a> {
         if at.y + size.y > top + height {
             at.y = mouse.y - 24.0 - size.y;
         }
-        list.add_rect(
+        sketch.rect_filled(
             at.to_array(),
             (at + size).to_array(),
             [0.06, 0.06, 0.07, 0.85],
-        )
-        .filled(true)
-        .rounding(4.0)
-        .build();
-        list.add_text(
+            4.0,
+        );
+        sketch.text(
             (at + Vec2::splat(8.0)).to_array(),
             [0.95, 0.95, 0.95, 1.0],
             text,
@@ -308,41 +306,27 @@ fn alpha([r, g, b]: [f32; 3], a: f32) -> [f32; 4] {
 }
 
 /// A dark line under a bright one, so that it shows on snow as well as on grass.
-fn outlined(list: &DrawListMut<'_>, a: Vec2, b: Vec2, color: [f32; 3], width: f32) {
-    list.add_line(a.to_array(), b.to_array(), DARK)
-        .thickness(width + 2.0)
-        .build();
-    list.add_line(a.to_array(), b.to_array(), alpha(color, 1.0))
-        .thickness(width)
-        .build();
+fn outlined(sketch: &Sketch, a: Vec2, b: Vec2, color: [f32; 3], width: f32) {
+    sketch.line(a.to_array(), b.to_array(), DARK, width + 2.0);
+    sketch.line(a.to_array(), b.to_array(), alpha(color, 1.0), width);
 }
 
 /// A triangle at `tip`, pointing away from `base`.
-fn arrow_head(list: &DrawListMut<'_>, base: Vec2, tip: Vec2, color: [f32; 3]) {
+fn arrow_head(sketch: &Sketch, base: Vec2, tip: Vec2, color: [f32; 3]) {
     let along = (tip - base).normalize_or_zero();
     let side = Vec2::new(-along.y, along.x) * 5.5;
     let (a, b) = ((base + side).to_array(), (base - side).to_array());
-    list.add_triangle(a, b, tip.to_array(), DARK)
-        .filled(true)
-        .thickness(2.0)
-        .build();
-    list.add_triangle(a, b, tip.to_array(), alpha(color, 1.0))
-        .filled(true)
-        .build();
+    sketch.triangle_filled([a, b, tip.to_array()], DARK);
+    sketch.triangle_filled([a, b, tip.to_array()], alpha(color, 1.0));
 }
 
-fn cube(list: &DrawListMut<'_>, center: Vec2, half: f32, color: [f32; 3]) {
+fn cube(sketch: &Sketch, center: Vec2, half: f32, color: [f32; 3]) {
     let (min, max) = (
         (center - Vec2::splat(half)).to_array(),
         (center + Vec2::splat(half)).to_array(),
     );
-    list.add_rect(min, max, DARK)
-        .filled(true)
-        .thickness(2.0)
-        .build();
-    list.add_rect(min, max, alpha(color, 1.0))
-        .filled(true)
-        .build();
+    sketch.rect_filled(min, max, DARK, 0.0);
+    sketch.rect_filled(min, max, alpha(color, 1.0), 0.0);
 }
 
 /// How far `p` is from the segment `a` to `b`.

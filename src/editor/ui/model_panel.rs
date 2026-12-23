@@ -3,6 +3,7 @@
 
 use super::{
     file_menu::{choose_path, Dialog},
+    form::{Drag, Line, Panel, Ui},
     panels::{label, logarithmic, section, toggle, tooltip, value_column},
 };
 use crate::{
@@ -16,13 +17,8 @@ use crate::{
         usd,
     },
 };
-use dear_imgui_rs::{Key, MouseButton, Ui, WindowFlags, WindowKey};
 use windows::Win32::Foundation::HWND;
 
-const BUTTON_HEIGHT: f32 = 26.0;
-/// What a model that is dragged out of the library carries.
-pub const DRAG_NAME: &str = "MODEL";
-const DELETE_POPUP: &str = "Delete the model";
 /// The least distance that can be set, in metres.
 const MIN_DISTANCE_M: f32 = 1.0;
 
@@ -31,10 +27,10 @@ const MIN_DISTANCE_M: f32 = 1.0;
 pub struct ModelUi {
     /// Only the names that hold this are listed.
     search: String,
-    /// The model whose name is being typed, and the name.
-    rename: Option<(ModelId, String)>,
-    /// The rename has just begun, so that its field takes the keys.
-    rename_focus: bool,
+    /// The model whose name is being typed.
+    rename: Option<ModelId>,
+    /// Whether to delete the chosen model is being asked.
+    deleting: bool,
 }
 
 /// What was asked of a list of models.
@@ -47,29 +43,17 @@ enum Asked {
 
 /// The library beside the scene: a model is dragged into the view, or put in the middle
 /// of it. Returns the one to add there.
-pub fn beside_scene(
-    ui: &Ui,
-    key: &WindowKey,
-    open: &mut bool,
-    library: &mut ModelLibrary,
-    memory: &mut ModelUi,
-) -> Option<ModelId> {
-    if !*open {
-        return None;
-    }
+pub fn beside_scene(ui: &Ui, library: &mut ModelLibrary, memory: &mut ModelUi) -> Option<ModelId> {
     let mut added = None;
-    ui.window(key)
-        .opened(open)
-        .flags(WindowFlags::NO_COLLAPSE)
-        .build(|| {
-            let help = "Drag it into the view, or double-click it to put it in the middle.";
-            memory.rename = None;
-            match list(ui, library, memory, Some(help)) {
-                Some(Asked::Select(id)) => library.select(id),
-                Some(Asked::Open(id)) => added = Some(id),
-                Some(Asked::Rename(..)) | None => {}
-            }
-        });
+    ui.panel(Panel::SceneModels, || {
+        let help = "Drag it into the view, or double-click it to put it in the middle.";
+        memory.rename = None;
+        match list(ui, library, memory, Some(help)) {
+            Some(Asked::Select(id)) => library.select(id),
+            Some(Asked::Open(id)) => added = Some(id),
+            Some(Asked::Rename(..)) | None => {}
+        }
+    });
     added
 }
 
@@ -77,53 +61,45 @@ pub fn beside_scene(
 /// receives what went wrong with a file.
 pub fn library(
     ui: &Ui,
-    key: &WindowKey,
-    open: &mut bool,
     library: &mut ModelLibrary,
     memory: &mut ModelUi,
     world: &World,
     error: &mut Option<String>,
 ) -> Option<ModelId> {
-    if !*open {
-        return None;
-    }
     let mut added = None;
-    ui.window(key)
-        .opened(open)
-        .flags(WindowFlags::NO_COLLAPSE)
-        .build(|| {
-            import_button(ui, library);
-            ui.spacing();
-            match list(ui, library, memory, None) {
-                Some(Asked::Select(id)) => library.select(id),
-                Some(Asked::Open(id)) => begin_rename(library, memory, id),
-                Some(Asked::Rename(id, name)) => *error = library.rename(id, &name).err(),
-                None => {}
+    ui.panel(Panel::ModelLibrary, || {
+        import_button(ui, library);
+        ui.space();
+        match list(ui, library, memory, None) {
+            Some(Asked::Select(id)) => library.select(id),
+            Some(Asked::Open(id)) => begin_rename(library, memory, id),
+            Some(Asked::Rename(id, name)) => *error = library.rename(id, &name).err(),
+            None => {}
+        }
+        if !library.ignored().is_empty() {
+            ui.space();
+            ui.text_dim("Not listed");
+            for file in library.ignored() {
+                ui.text_wrapped(file);
             }
-            if !library.ignored().is_empty() {
-                ui.spacing();
-                ui.text_disabled("Not listed");
-                for file in library.ignored() {
-                    ui.text_wrapped(file);
-                }
-            }
-            ui.spacing();
-            added = actions(ui, library, memory);
-            delete_popup(ui, library, world, error);
-            if ui.button_with_size("Read the folder again##model_scan", [-1.0, 0.0]) {
-                library.scan();
-            }
-            if let Some(folder) = library.folder() {
-                tooltip(ui, &folder.display().to_string());
-            }
-        });
+        }
+        ui.space();
+        added = actions(ui, library, memory);
+        if ui.wide_button("Read the folder again##model_scan") {
+            library.scan();
+        }
+        if let Some(folder) = library.folder() {
+            tooltip(ui, &folder.display().to_string());
+        }
+    });
+    delete_dialog(ui, library, memory, world, error);
     added
 }
 
 fn import_button(ui: &Ui, library: &mut ModelLibrary) {
     {
-        let _busy = ui.begin_disabled_with_cond(library.importing().is_some());
-        if ui.button_with_size("Import a model...", [-1.0, BUTTON_HEIGHT]) {
+        let _busy = ui.disabled(library.importing().is_some());
+        if ui.wide_button("Import a model...") {
             library.import_asked = true;
         }
     }
@@ -144,10 +120,7 @@ fn list(
     memory: &mut ModelUi,
     drag: Option<&str>,
 ) -> Option<Asked> {
-    ui.set_next_item_width(-1.0);
-    ui.input_text("##model_search", &mut memory.search)
-        .hint("Search")
-        .build();
+    ui.field("##model_search", "Search", &mut memory.search);
     let search = memory.search.trim().to_lowercase();
     let mut asked = None;
     let mut listed = 0;
@@ -157,65 +130,45 @@ fn list(
         }
         listed += 1;
         let id = entry.id;
-        if memory.rename.as_ref().is_some_and(|(who, _)| *who == id) {
-            asked = rename_field(ui, memory).or(asked);
-            continue;
-        }
-        let row = format!("{}##{:x}", entry.name, id.bits());
-        let current = library.selected() == Some(id);
-        if ui.selectable_config(row).selected(current).build() {
+        let actions = ui.line(
+            id.bits(),
+            Line {
+                name: entry.name.clone(),
+                help: drag.unwrap_or_default().to_owned(),
+                selected: library.selected() == Some(id),
+                renaming: memory.rename == Some(id),
+                drag: drag.map(|_| Drag::Model(id)),
+                ..Default::default()
+            },
+        );
+        if actions.clicked {
             asked = Some(Asked::Select(id));
         }
-        if ui.is_item_hovered() && ui.is_mouse_double_clicked(MouseButton::Left) {
+        if actions.double_clicked {
             asked = Some(Asked::Open(id));
         }
-        if let Some(help) = drag {
-            tooltip(ui, help);
-            if let Some(source) = ui.drag_drop_source_config(DRAG_NAME).begin_payload(id) {
-                ui.text(&entry.name);
-                source.end();
-            }
+        if let Some(name) = actions.renamed {
+            asked = Some(Asked::Rename(id, name));
+            memory.rename = None;
+        } else if actions.cancelled {
+            memory.rename = None;
         }
     }
     if library.entries().is_empty() {
-        ui.text_disabled("No model yet.");
+        ui.text_dim("No model yet.");
         if drag.is_some() {
             ui.text_wrapped("Import one in the Models workspace.");
         }
     } else if listed == 0 {
-        ui.text_disabled("No model of that name.");
+        ui.text_dim("No model of that name.");
     }
     asked
 }
 
-/// The field of the row that is being renamed. Enter or leaving the field keeps the
-/// name, Escape drops it.
-fn rename_field(ui: &Ui, memory: &mut ModelUi) -> Option<Asked> {
-    let focus = std::mem::take(&mut memory.rename_focus);
-    let (_, name) = memory.rename.as_mut()?;
-    if focus {
-        ui.set_keyboard_focus_here();
-    }
-    ui.set_next_item_width(-1.0);
-    let entered = ui
-        .input_text("##model_rename", name)
-        .auto_select_all(true)
-        .enter_returns_true(true)
-        .build();
-    if ui.is_key_pressed_with_repeat(Key::Escape, false) {
-        memory.rename = None;
-    } else if entered || ui.is_item_deactivated() {
-        let (id, name) = memory.rename.take()?;
-        return Some(Asked::Rename(id, name));
-    }
-    None
-}
-
 fn begin_rename(library: &ModelLibrary, memory: &mut ModelUi, id: ModelId) {
     // The import would write the file under its old name.
-    if let Some(name) = library.name(id).filter(|_| !library.is_busy(id)) {
-        memory.rename = Some((id, name.to_owned()));
-        memory.rename_focus = true;
+    if !library.is_busy(id) {
+        memory.rename = Some(id);
     }
 }
 
@@ -224,8 +177,8 @@ fn actions(ui: &Ui, library: &ModelLibrary, memory: &mut ModelUi) -> Option<Mode
     let chosen = library.selected();
     let mut added = None;
     {
-        let _none = ui.begin_disabled_with_cond(chosen.is_none());
-        if ui.button_with_size("Add to the scene", [-1.0, BUTTON_HEIGHT]) {
+        let _none = ui.disabled(chosen.is_none());
+        if ui.wide_button("Add to the scene") {
             added = chosen;
         }
     }
@@ -235,9 +188,8 @@ fn actions(ui: &Ui, library: &ModelLibrary, memory: &mut ModelUi) -> Option<Mode
          and shows the scene.",
     );
     let free = chosen.filter(|&id| !library.is_busy(id));
-    let _busy = ui.begin_disabled_with_cond(free.is_none());
-    let half = 0.5 * (ui.content_region_avail()[0] - ui.clone_style().item_spacing()[0]);
-    if ui.button_with_size("Rename##model", [half, 0.0]) {
+    let _busy = ui.disabled(free.is_none());
+    if ui.wide_button("Rename##model") {
         if let Some(id) = free {
             // The row has to be there for its name to be typed.
             memory.search.clear();
@@ -249,90 +201,87 @@ fn actions(ui: &Ui, library: &ModelLibrary, memory: &mut ModelUi) -> Option<Mode
         "The entities that show the model keep it. A double click on its name does the same.",
     );
     ui.same_line();
-    if ui.button_with_size("Delete...##model", [-1.0, 0.0]) {
-        ui.open_popup(DELETE_POPUP);
+    if ui.wide_button("Delete...##model") {
+        memory.deleting = true;
     }
     tooltip(ui, "Deletes the file of the model from the library.");
     added
 }
 
 /// Asks before the chosen model is deleted, as its file is not kept.
-fn delete_popup(ui: &Ui, library: &mut ModelLibrary, world: &World, error: &mut Option<String>) {
-    let Some(_popup) = ui
-        .begin_modal_popup_config(DELETE_POPUP)
-        .flags(WindowFlags::ALWAYS_AUTO_RESIZE)
-        .begin()
-    else {
+fn delete_dialog(
+    ui: &Ui,
+    library: &mut ModelLibrary,
+    memory: &mut ModelUi,
+    world: &World,
+    error: &mut Option<String>,
+) {
+    let Some(chosen) = library.selected().filter(|_| memory.deleting) else {
+        memory.deleting = false;
         return;
     };
-    let chosen = library.selected();
-    let name = chosen.and_then(|id| library.name(id)).unwrap_or_default();
-    ui.text(format!("Delete {name} from the library?"));
+    let name = library.name(chosen).unwrap_or_default().to_owned();
     let users = world
         .components::<Model>()
-        .filter(|(_, model)| model.model == chosen)
+        .filter(|(_, model)| model.model == Some(chosen))
         .count();
-    if users > 0 {
-        ui.text(format!(
-            "The open scene shows it {users} times, and would no longer."
-        ));
-    }
-    ui.text_disabled("The file is deleted for good. The USD file that it came from is not.");
-    if ui.button("Delete") {
-        *error = chosen.and_then(|id| library.delete(id).err());
-        ui.close_current_popup();
-    }
-    ui.same_line();
-    if ui.button("Cancel") || ui.is_key_pressed_with_repeat(Key::Escape, false) {
-        ui.close_current_popup();
-    }
+    ui.dialog("Delete the model", || {
+        ui.text(format!("Delete {name} from the library?"));
+        if users > 0 {
+            ui.text(format!(
+                "The open scene shows it {users} times, and would no longer."
+            ));
+        }
+        ui.text_dim("The file is deleted for good. The USD file that it came from is not.");
+        let delete = ui.button("Delete");
+        ui.same_line();
+        let cancel = ui.button("Cancel") || ui.dismissed();
+        if delete {
+            *error = library.delete(chosen).err();
+        }
+        memory.deleting = !delete && !cancel;
+    });
 }
 
 /// What the chosen model is made of, and how far it is drawn.
-pub fn facts(ui: &Ui, key: &WindowKey, open: &mut bool, library: &mut ModelLibrary) {
-    if !*open {
-        return;
-    }
-    ui.window(key)
-        .opened(open)
-        .flags(WindowFlags::NO_COLLAPSE)
-        .build(|| {
-            let chosen = library.selected();
-            let Some(name) = chosen.and_then(|id| library.name(id)) else {
-                ui.text_disabled("No model selected.");
+pub fn facts(ui: &Ui, library: &mut ModelLibrary) {
+    ui.panel(Panel::Model, || {
+        let chosen = library.selected();
+        let Some(name) = chosen.and_then(|id| library.name(id)) else {
+            ui.text_dim("No model selected.");
+            return;
+        };
+        ui.text(name);
+        ui.space();
+        let busy = chosen.is_some_and(|id| library.is_busy(id));
+        let facts = match library.facts() {
+            Some(Ok(facts)) => facts,
+            Some(Err(error)) => {
+                ui.text_wrapped(error);
                 return;
-            };
-            ui.text(name);
-            ui.spacing();
-            let busy = chosen.is_some_and(|id| library.is_busy(id));
-            let facts = match library.facts() {
-                Some(Ok(facts)) => facts,
-                Some(Err(error)) => {
-                    ui.text_wrapped(error);
-                    return;
-                }
-                None => return,
-            };
-            let changed = sections(ui, facts, busy);
-            if let Some(changed) = changed {
-                library.set_distances(changed);
             }
-            // Once the slider is let go.
-            library.save_asked |= library.distances_changed && !ui.is_any_item_active();
-            ui.spacing();
-            let again = {
-                let _busy = ui.begin_disabled_with_cond(library.importing().is_some());
-                ui.button_with_size("Import again", [-1.0, BUTTON_HEIGHT])
-            };
-            tooltip(
-                ui,
-                "Reads the USD file again. The entities that show the model keep it, and its \
+            None => return,
+        };
+        let changed = sections(ui, facts, busy);
+        if let Some(changed) = changed {
+            library.set_distances(changed);
+        }
+        // Once the slider is let go.
+        library.save_asked |= library.distances_changed && ui.held.get().is_none();
+        ui.space();
+        let again = {
+            let _busy = ui.disabled(library.importing().is_some());
+            ui.wide_button("Import again")
+        };
+        tooltip(
+            ui,
+            "Reads the USD file again. The entities that show the model keep it, and its \
                  distances stay.",
-            );
-            if again {
-                library.again_asked = true;
-            }
-        });
+        );
+        if again {
+            library.again_asked = true;
+        }
+    });
 }
 
 /// The groups of the Model window. Returns the distances if they were changed; they
@@ -353,7 +302,7 @@ fn sections(ui: &Ui, facts: &Facts, busy: bool) -> Option<Distances> {
         }
     }
     if section(ui, "Distances##model_distances", true) {
-        let _busy = ui.begin_disabled_with_cond(busy);
+        let _busy = ui.disabled(busy);
         changed = distances(ui, column, facts);
     }
     if section(ui, "Facts##model_facts", true) {
@@ -420,7 +369,7 @@ fn distances(ui: &Ui, column: f32, facts: &Facts) -> Option<Distances> {
             "The distance from the camera past which nothing is drawn.",
         );
     }
-    if ui.button_with_size("Defaults##model_distances", [-1.0, 0.0]) {
+    if ui.wide_button("Defaults##model_distances") {
         distances = defaults;
     }
     tooltip(ui, "The distances that suit a model of this size.");

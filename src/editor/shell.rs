@@ -1,0 +1,247 @@
+//! The window of the editor. GPUI draws the panels, on the main thread, from the forms
+//! that the engine publishes (`ui::form`), and sends back what the user does to them.
+//! The engine draws the views on a thread of its own (`app`), in a layer of the window
+//! under the interface, which leaves them transparent.
+
+mod docks;
+mod editor;
+mod form_view;
+mod help;
+mod link;
+mod view;
+mod window;
+
+pub use link::{Command, Layouts, Link, Places, Published};
+
+use super::{app, measure::Measure, persist::Persist};
+use crate::{
+    cli::Options,
+    renderer::{Renderer, Surface},
+    window::OwnedWindow,
+    AppResult,
+};
+use gpui_kit::*;
+use std::{
+    cell::RefCell,
+    path::Path,
+    rc::Rc,
+    sync::{Arc, Mutex, PoisonError},
+    thread::JoinHandle,
+};
+use windows::Win32::{
+    Foundation::{HWND, RECT},
+    UI::WindowsAndMessaging::{
+        DispatchMessageW, GetClientRect, PeekMessageW, TranslateMessage, MSG, PM_REMOVE,
+    },
+};
+
+/// The interface units of the window when it opens.
+const WINDOW_SIZE: [f32; 2] = [1600.0, 1000.0];
+/// The pixels of a capture.
+const CAPTURE_SIZE: [i32; 2] = [1920, 1200];
+
+/// Why the engine stopped, if it did not finish as it was asked to.
+type Failure = Arc<Mutex<Option<String>>>;
+
+fn fail(failure: &Failure, error: String) {
+    *failure.lock().unwrap_or_else(PoisonError::into_inner) = Some(error);
+}
+
+/// Runs the editor until its window closes.
+pub fn run(options: Options) -> AppResult<()> {
+    let failure = Failure::default();
+    let seen = failure.clone();
+    gpui_kit::application()
+        .with_assets(gpui_kit::assets::AllAssets)
+        .run(move |cx| {
+            gpui_kit::init(cx);
+            component::Theme::change(component::ThemeMode::Dark, None, cx);
+            cx.on_window_closed(|cx, _| cx.quit()).detach();
+            let area = size(px(WINDOW_SIZE[0]), px(WINDOW_SIZE[1]));
+            let window = WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, area, cx))),
+                titlebar: Some(TitlebarOptions {
+                    title: Some("Rustgine  |  Terrain editor".into()),
+                    ..Default::default()
+                }),
+                // The views are under the interface.
+                window_background: WindowBackgroundAppearance::Transparent,
+                ..Default::default()
+            };
+            let opened = cx.open_window(window, {
+                let failure = failure.clone();
+                move |window, cx| open(options, failure, window, cx)
+            });
+            cx.spawn(async move |cx| {
+                if let Err(error) = opened.await {
+                    fail(&failure, error.to_string());
+                    cx.update(|cx| cx.quit());
+                }
+            })
+            .detach();
+        });
+    let failed = seen.lock().unwrap_or_else(PoisonError::into_inner).take();
+    failed.map_or(Ok(()), |error| Err(error.into()))
+}
+
+/// Starts the engine in the new window, and builds its interface.
+fn open(
+    options: Options,
+    failure: Failure,
+    window: &mut Window,
+    cx: &mut App,
+) -> Entity<base::Root> {
+    let (link, commands) = Link::new();
+    let link = Arc::new(link);
+    // A measurement does not depend on what the user chose.
+    let persist = Persist::open(!Measure::is_asked());
+    let layouts = persist
+        .as_ref()
+        .map(|persist| persist.layouts.clone())
+        .unwrap_or_default();
+    let engine = window::handle(window)
+        .ok_or_else(|| "The window has no handle.".to_owned())
+        .and_then(|hwnd| {
+            // The hook goes first, so that the engine misses no message.
+            unsafe { window::hook(hwnd, link.clone()) }.map_err(|error| error.to_string())?;
+            Ok(start(
+                hwnd,
+                options,
+                persist,
+                commands,
+                link.clone(),
+                failure.clone(),
+            ))
+        })
+        .map_err(|error| {
+            fail(&failure, error);
+            link.finish();
+        })
+        .ok();
+    let closing = link.clone();
+    // The engine asks about the changes that are not saved, and lets go of the window
+    // before it is destroyed.
+    window.on_window_should_close(cx, move |_, _| {
+        closing.send(Command::Close);
+        false
+    });
+    let view = cx.new(|cx| editor::Editor::new(link, engine, layouts, window, cx));
+    // The root would otherwise paint the background of the theme over the views.
+    cx.new(|cx| base::Root::new(view, window, cx).bg(transparent_black()))
+}
+
+/// Runs the engine in `hwnd`, which has to outlive the thread.
+fn start(
+    hwnd: HWND,
+    options: Options,
+    persist: Option<Persist>,
+    commands: std::sync::mpsc::Receiver<Command>,
+    link: Arc<Link>,
+    failure: Failure,
+) -> JoinHandle<()> {
+    // A window handle is only a number, and Windows lets every thread of the process
+    // draw in the window.
+    let window = hwnd.0 as usize;
+    std::thread::spawn(move || {
+        let hwnd = HWND(window as *mut _);
+        let run = || -> AppResult<()> {
+            unsafe {
+                let mut renderer = Renderer::new(
+                    hwnd,
+                    client_size(hwnd)?.map(|side| side.max(1)),
+                    options.warp,
+                    options.sdr,
+                    options.scene,
+                    Surface::UnderInterface,
+                )?;
+                let host = app::Host {
+                    hwnd,
+                    link: &link,
+                    commands: &commands,
+                    persist,
+                    capture: None,
+                    before_frame: &mut || {},
+                };
+                app::run(host, &mut renderer)
+            }
+        };
+        // The interface would otherwise wait for ever.
+        let ended = std::panic::catch_unwind(std::panic::AssertUnwindSafe(run));
+        match ended {
+            Ok(Ok(())) => {}
+            Ok(Err(error)) => fail(&failure, error.to_string()),
+            Err(_) => fail(&failure, "The engine stopped on an internal error.".into()),
+        }
+        link.finish();
+    })
+}
+
+unsafe fn client_size(hwnd: HWND) -> windows::core::Result<[u32; 2]> {
+    let mut rect = RECT::default();
+    GetClientRect(hwnd, &mut rect)?;
+    Ok([rect.right as u32, rect.bottom as u32])
+}
+
+/// Saves a picture of the view as the editor opens, without its interface.
+pub unsafe fn capture(options: &Options, path: &Path) -> AppResult<()> {
+    let window = OwnedWindow::create(false, CAPTURE_SIZE)?;
+    let hwnd = window.handle;
+    let size = client_size(hwnd)?;
+    let mut renderer = Renderer::new(
+        hwnd,
+        size,
+        options.warp,
+        true,
+        options.scene,
+        Surface::Window,
+    )?;
+    let (link, commands) = Link::new();
+    link.set_places(Places {
+        view: Some([0.0, 0.0, size[0] as f32, size[1] as f32]),
+        ..Default::default()
+    });
+    let host = app::Host {
+        hwnd,
+        link: &link,
+        commands: &commands,
+        persist: None,
+        capture: Some(path),
+        before_frame: &mut || {
+            let mut message = MSG::default();
+            while PeekMessageW(&mut message, None, 0, 0, PM_REMOVE).as_bool() {
+                let _ = TranslateMessage(&message);
+                DispatchMessageW(&message);
+            }
+        },
+    };
+    app::run(host, &mut renderer)
+}
+
+/// What the parts of the interface share.
+pub struct Shared {
+    link: Arc<Link>,
+    published: RefCell<Arc<Published>>,
+    /// Where the views and the patches are, as this frame lays them out.
+    places: RefCell<Places>,
+}
+
+impl Shared {
+    fn new(link: Arc<Link>) -> Rc<Self> {
+        Rc::new(Self {
+            published: RefCell::new(link.published()),
+            places: RefCell::default(),
+            link,
+        })
+    }
+
+    fn published(&self) -> Arc<Published> {
+        self.published.borrow().clone()
+    }
+}
+
+/// `bounds` in physical pixels.
+fn pixel_rect(bounds: Bounds<Pixels>, window: &Window) -> [f32; 4] {
+    let scale = window.scale_factor();
+    [bounds.left(), bounds.top(), bounds.right(), bounds.bottom()]
+        .map(|edge| f32::from(edge) * scale)
+}

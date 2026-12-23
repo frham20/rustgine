@@ -1,0 +1,178 @@
+//! What the thread of the interface and the thread of the engine tell each other.
+
+use crate::editor::ui::{
+    form::{Event, Forms, Id},
+    HeldModel, Workspace, WORKSPACES,
+};
+use glam::{IVec2, Vec2};
+use std::{
+    collections::HashMap,
+    sync::{
+        atomic::{
+            AtomicBool, AtomicI32, AtomicU64, AtomicU8,
+            Ordering::{Acquire, Relaxed, Release},
+        },
+        mpsc::{self, Receiver, Sender},
+        Arc, Mutex, MutexGuard, PoisonError,
+    },
+};
+
+/// The layout of the panels of each workspace, as the interface writes it.
+pub type Layouts = [Option<String>; WORKSPACES.len()];
+
+/// What the interface asks of the engine, in order.
+pub enum Command {
+    /// A message of the window that is for the view.
+    Input(u32, usize, isize),
+    /// The user did something to a control.
+    Event(Event),
+    /// The control that is being dragged or typed in, if there is one.
+    Hold(Option<Id>),
+    /// The model that is dragged over the view, if there is one.
+    HoldModel(Option<HeldModel>),
+    /// The panels were moved.
+    Layouts(Layouts),
+    /// The user wants to leave.
+    Close,
+}
+
+/// What the interface shows of the engine's state.
+#[derive(Clone, Default, PartialEq)]
+pub struct Published {
+    pub forms: Forms,
+    pub workspace: Workspace,
+    pub playing: bool,
+    /// How many events were counted in the forms.
+    pub seen: u64,
+    /// How many times the layout of the panels was reset.
+    pub layout_resets: u32,
+}
+
+/// Places in the window, in physical pixels: left, top, right, bottom.
+#[derive(Clone, Default, PartialEq)]
+pub struct Places {
+    /// `None` while the workspace shows no view.
+    pub view: Option<[f32; 4]>,
+    /// The room left for the patches of the panels.
+    pub patches: HashMap<Id, [f32; 4]>,
+}
+
+pub struct Link {
+    commands: Sender<Command>,
+    events: AtomicU64,
+    published: Mutex<Arc<Published>>,
+    version: AtomicU64,
+    places: Mutex<Places>,
+    clipboard: Mutex<Option<String>>,
+    /// The keys go to a text field, a menu or a dialog.
+    pub typing: AtomicBool,
+    /// The mouse buttons that went down over the view and are still held, one bit
+    /// each.
+    pub buttons: AtomicU8,
+    /// The view was last told that the mouse is over it.
+    pub mouse_over: AtomicBool,
+    /// The cursor is held for mouse look.
+    pub looking: AtomicBool,
+    /// The game holds the mouse, whatever its buttons do.
+    pub playing: AtomicBool,
+    /// The mouse movement that the camera has not taken yet, in pixels.
+    look: [AtomicI32; 2],
+    finished: AtomicBool,
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+impl Link {
+    pub fn new() -> (Self, Receiver<Command>) {
+        let (commands, receiver) = mpsc::channel();
+        let link = Self {
+            commands,
+            events: AtomicU64::new(0),
+            published: Mutex::default(),
+            version: AtomicU64::new(0),
+            places: Mutex::default(),
+            clipboard: Mutex::default(),
+            typing: AtomicBool::new(false),
+            buttons: AtomicU8::new(0),
+            mouse_over: AtomicBool::new(false),
+            looking: AtomicBool::new(false),
+            playing: AtomicBool::new(false),
+            look: Default::default(),
+            finished: AtomicBool::new(false),
+        };
+        (link, receiver)
+    }
+
+    /// Does nothing once the engine has stopped.
+    pub fn send(&self, command: Command) {
+        let _ = self.commands.send(command);
+    }
+
+    pub fn input(&self, message: u32, w: usize, l: isize) {
+        self.send(Command::Input(message, w, l));
+    }
+
+    /// Sends an event. `Published::seen` reaches the number that this returns once the
+    /// forms answer to it.
+    pub fn event(&self, event: Event) -> u64 {
+        // One thread sends them all, in the order in which it counts them.
+        let count = self.events.fetch_add(1, Relaxed) + 1;
+        self.send(Command::Event(event));
+        count
+    }
+
+    /// Changes whenever something else is published.
+    pub fn version(&self) -> u64 {
+        self.version.load(Acquire)
+    }
+
+    pub fn published(&self) -> Arc<Published> {
+        lock(&self.published).clone()
+    }
+
+    pub fn publish(&self, published: Published) {
+        let mut last = lock(&self.published);
+        if **last != published {
+            *last = Arc::new(published);
+            self.version.fetch_add(1, Release);
+        }
+    }
+
+    pub fn places(&self) -> Places {
+        lock(&self.places).clone()
+    }
+
+    pub fn set_places(&self, places: Places) {
+        *lock(&self.places) = places;
+    }
+
+    pub fn copy(&self, text: String) {
+        *lock(&self.clipboard) = Some(text);
+    }
+
+    pub fn take_copied(&self) -> Option<String> {
+        lock(&self.clipboard).take()
+    }
+
+    /// The engine has let go of the window.
+    pub fn finish(&self) {
+        self.finished.store(true, Release);
+    }
+
+    pub fn is_finished(&self) -> bool {
+        self.finished.load(Acquire)
+    }
+
+    pub fn add_look(&self, moved: IVec2) {
+        self.look[0].fetch_add(moved.x, Relaxed);
+        self.look[1].fetch_add(moved.y, Relaxed);
+    }
+
+    /// The movement since the last call, while the cursor is held.
+    pub fn take_look(&self) -> Option<Vec2> {
+        let moved = IVec2::new(self.look[0].swap(0, Relaxed), self.look[1].swap(0, Relaxed));
+        self.looking.load(Relaxed).then(|| moved.as_vec2())
+    }
+}

@@ -1,9 +1,8 @@
-//! Frames with the scene rendered off screen, at the size of a panel of the
-//! interface, and the interface drawn around it. The editor draws its frames
-//! this way.
+//! Frames with the scene rendered off screen, at the size of its panel in the
+//! interface, and shown in the place of that panel. The editor draws its frames this
+//! way.
 
 use super::{
-    imgui::user_texture_id,
     layout::{SAMPLE_STATE, VIEW_RTV},
     preview::Preview,
     Guide, RenderMode, Renderer,
@@ -12,10 +11,10 @@ use crate::{
     camera::Camera,
     capture::Readback,
     gpu::{readback_u32, resource, texture, transition},
+    interface::{Glyphs, Picture, Texture},
     scene::{Animation, ModelInstance, SceneLight},
     AppResult,
 };
-use dear_imgui_rs::{render::PendingFrame, TextureId};
 use std::path::Path;
 use windows::{
     core::Result,
@@ -24,8 +23,6 @@ use windows::{
 
 // Display-referred sRGB.
 const BACKGROUND: f32 = 0.08;
-// The user texture of the interface that holds the view.
-const VIEW_SLOT: usize = 0;
 
 /// What the view panel shows in one frame.
 pub struct SceneView<'a> {
@@ -49,28 +46,21 @@ pub(super) struct ViewTarget {
     hdr: bool,
 }
 
-/// The texture that the interface draws to show the view.
-pub fn view_texture() -> TextureId {
-    user_texture_id(VIEW_SLOT)
-}
-
 impl Renderer {
-    /// Draws the interface, with the scene in its view panel if it shows one, and
-    /// the preview of a workspace drawn into its picture if the interface shows one.
+    /// Draws `picture`, with the scene in its view if it shows one, and the preview of
+    /// a workspace in its own if it shows one.
     /// Returns whether the terrain mesh of that view is still changing, or a model of the
     /// view or of the preview is still being loaded.
     pub unsafe fn draw_editor(
         &mut self,
-        interface: PendingFrame<'_>,
+        picture: &Picture,
+        glyphs: &mut Glyphs,
         view: Option<SceneView<'_>>,
         preview: Option<Preview<'_>>,
         capture: Option<&Path>,
     ) -> AppResult<bool> {
         let started = std::time::Instant::now();
         let measure = self.measuring;
-        if self.overlay.retires_textures(&interface) {
-            self.idle()?;
-        }
         if let Some(view) = &view {
             self.fit_view(view.size)?;
         }
@@ -160,7 +150,9 @@ impl Renderer {
             &self.srv,
             &mut slot.overlay_mesh,
             &mut slot.overlay_staging,
-            interface,
+            picture,
+            glyphs,
+            [self.width, self.height],
             gain,
         )?;
         // The calibration patches go over the interface, at their own nits.
@@ -249,7 +241,7 @@ impl Renderer {
         self.device
             .CreateRenderTargetView(&color, None, self.rtv.cpu(VIEW_RTV));
         self.overlay
-            .set_user_texture(&self.device, &self.srv, VIEW_SLOT, &color);
+            .set_texture(&self.device, &self.srv, Texture::View, &color);
         self.view = Some(ViewTarget { color, size, hdr });
         self.create_targets([self.width, self.height])
     }

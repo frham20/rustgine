@@ -1,30 +1,26 @@
-//! The panel of the 3D view: a hole in the interface, through which the scene shows,
-//! that hands the mouse and the keys to the engine.
+//! A 3D view: a hole in the interface, through which the picture of the engine shows,
+//! that hands it the mouse.
 
-use super::{
-    link::{Link, ViewRect},
-    window,
+use super::{pixel_rect, window, Command, Link, Shared};
+use crate::{
+    editor::ui::{form::Drag, HeldModel},
+    interface::{WHEEL_NOTCH, WM_MOUSELEAVE},
 };
-use component::dock;
 use gpui_kit::*;
-use std::sync::{atomic::Ordering::Relaxed, Arc};
+use std::{
+    rc::Rc,
+    sync::{atomic::Ordering::Relaxed, Arc},
+};
 use windows::Win32::UI::WindowsAndMessaging::{
-    WM_KILLFOCUS, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEMOVE,
-    WM_MOUSEWHEEL, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETFOCUS,
+    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL,
+    WM_RBUTTONDOWN, WM_RBUTTONUP,
 };
 
-pub const NAME: &str = "Viewport";
-/// The message that the mouse has left, which the `windows` crate keeps with the
-/// common controls.
-const WM_MOUSELEAVE: u32 = 0x02A3;
-/// One notch of the wheel, in a message.
-const WHEEL_NOTCH: f32 = 120.0;
 const RIGHT: u8 = 2;
 
 pub struct Viewport {
-    link: Arc<Link>,
+    shared: Rc<Shared>,
     focus: FocusHandle,
-    _focus_changes: [Subscription; 2],
 }
 
 /// The bit of a button in `Link::buttons`, and its messages.
@@ -45,21 +41,25 @@ fn packed(at: Point<Pixels>, window: &Window) -> isize {
 }
 
 impl Viewport {
-    pub fn new(link: Arc<Link>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let focus = cx.focus_handle();
-        let gained = cx.on_focus(&focus, window, |this, _, _| {
-            this.link.view_focused.store(true, Relaxed);
-            this.link.input(WM_SETFOCUS, 0, 0);
-        });
-        let lost = cx.on_blur(&focus, window, |this, _, _| {
-            this.link.view_focused.store(false, Relaxed);
-            this.link.input(WM_KILLFOCUS, 0, 0);
-        });
+    pub fn new(shared: Rc<Shared>, cx: &mut Context<Self>) -> Self {
         Self {
-            link,
-            focus,
-            _focus_changes: [gained, lost],
+            shared,
+            focus: cx.focus_handle(),
         }
+    }
+
+    /// Tells the engine about a model that is dragged over the view.
+    fn hold_model(&self, drag: Drag, at: Option<Point<Pixels>>, dropped: bool, window: &Window) {
+        let Drag::Model(model) = drag else { return };
+        let held = at.map(|at| {
+            let scale = window.scale_factor();
+            HeldModel {
+                model,
+                at: glam::Vec2::new(f32::from(at.x), f32::from(at.y)) * scale,
+                dropped,
+            }
+        });
+        self.shared.link.send(Command::HoldModel(held));
     }
 }
 
@@ -77,9 +77,8 @@ fn forward_mouse(link: &Arc<Link>, focus: &FocusHandle, hitbox: &Hitbox, window:
                 return;
             };
             window.focus(&focus, cx);
-            link.view_focused.store(true, Relaxed);
             link.buttons.fetch_or(bit, Relaxed);
-            if bit == RIGHT {
+            if bit == RIGHT && link.published().workspace.flies() {
                 window::begin_look(&link);
             }
             link.input(down, 0, packed(event.position, window));
@@ -135,58 +134,39 @@ fn forward_mouse(link: &Arc<Link>, focus: &FocusHandle, hitbox: &Hitbox, window:
     });
 }
 
-impl Render for Viewport {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        let (placed, link, focus) = (self.link.clone(), self.link.clone(), self.focus.clone());
-        div().size_full().track_focus(&self.focus).child(
-            canvas(
-                move |bounds, window, _| {
-                    let scale = window.scale_factor();
-                    let rect: ViewRect =
-                        [bounds.left(), bounds.top(), bounds.right(), bounds.bottom()]
-                            .map(|edge| f32::from(edge) * scale);
-                    placed.set_view(rect);
-                    window.insert_hitbox(bounds, HitboxBehavior::Normal)
-                },
-                move |_, hitbox, window, _| forward_mouse(&link, &focus, &hitbox, window),
-            )
-            .size_full(),
-        )
-    }
-}
-
 impl Focusable for Viewport {
     fn focus_handle(&self, _: &App) -> FocusHandle {
         self.focus.clone()
     }
 }
 
-impl EventEmitter<dock::PanelEvent> for Viewport {}
-
-impl dock::BasePanel for Viewport {
-    fn panel_name(&self) -> &'static str {
-        NAME
-    }
-
-    fn closable(&self, _: &App) -> bool {
-        false
-    }
-
-    /// Another tab covers the view, or uncovers it.
-    fn set_active(&mut self, active: bool, _: &mut Window, cx: &mut Context<Self>) {
-        if !active {
-            self.link.set_view(ViewRect::default());
-        }
-        cx.notify();
-    }
-}
-
-impl dock::Panel for Viewport {
-    fn title(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        NAME
-    }
-
-    fn inner_padding(&self, _: &App) -> bool {
-        false
+impl Render for Viewport {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let shared = self.shared.clone();
+        let (link, focus) = (self.shared.link.clone(), self.focus.clone());
+        div()
+            .id("view")
+            .size_full()
+            .track_focus(&self.focus)
+            .on_drag_move(
+                cx.listener(|this, event: &DragMoveEvent<Drag>, window, cx| {
+                    let at = event.event.position;
+                    let inside = event.bounds.contains(&at).then_some(at);
+                    this.hold_model(*event.drag(cx), inside, false, window);
+                }),
+            )
+            .on_drop(cx.listener(|this, drag: &Drag, window, _| {
+                this.hold_model(*drag, Some(window.mouse_position()), true, window);
+            }))
+            .child(
+                canvas(
+                    move |bounds, window, _| {
+                        shared.places.borrow_mut().view = Some(pixel_rect(bounds, window));
+                        window.insert_hitbox(bounds, HitboxBehavior::Normal)
+                    },
+                    move |_, hitbox, window, _| forward_mouse(&link, &focus, &hitbox, window),
+                )
+                .size_full(),
+            )
     }
 }

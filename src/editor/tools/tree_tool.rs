@@ -7,15 +7,16 @@ use super::gizmo;
 use crate::biomes::biome::Biome;
 use crate::editor::{
     ui::{
+        form::{Scale, Ui},
         icons::Icon,
-        panels::{format, label, logarithmic, toggle, value_column},
+        panels::{label, logarithmic, toggle, value_column},
     },
     EditorState, ViewState,
 };
+use crate::interface::Sketch;
 use crate::terrain::trees::{
     Area, PlacedTree, TreeLayer, ANY_SPECIES, MAX_HEIGHT_M, MAX_PLACED, MIN_HEIGHT_M,
 };
-use dear_imgui_rs::{SliderFlags, Ui};
 use glam::Vec2;
 use std::{collections::HashMap, f32::consts::TAU};
 
@@ -177,17 +178,24 @@ impl Index {
 
 /// Runs once per frame while a tree tool is active, with the point of the
 /// terrain under the mouse.
-pub fn update(ui: &Ui, state: &mut EditorState, view: &ViewState, center: Vec2) {
+pub fn update(sketch: &Sketch, state: &mut EditorState, view: &ViewState, center: Vec2) {
     let settings = state.trees.settings;
     if view.pressed {
-        let erase = settings.mode == Mode::Erase || ui.io().key_shift();
+        let erase = settings.mode == Mode::Erase || sketch.input.shift();
         if erase {
             erase_at(state, center);
         } else {
             plant_at(state, center);
         }
     }
-    gizmo::trees(ui, view, &state.map, &settings, ui.io().key_shift(), center);
+    gizmo::trees(
+        sketch,
+        view,
+        &state.map,
+        &settings,
+        sketch.input.shift(),
+        center,
+    );
 }
 
 /// Ends the stroke: the eraser hides the forest under its last position too.
@@ -314,9 +322,7 @@ pub fn settings(ui: &Ui, state: &mut EditorState) {
         "%.1f",
         &mut settings.density,
     );
-    if ui.is_item_hovered() {
-        ui.tooltip_text("Trees per 100 square metres. Holding the brush still adds no more.");
-    }
+    ui.tooltip("Trees per 100 square metres. Holding the brush still adds no more.");
     label(ui, column, "Spacing");
     logarithmic(
         ui,
@@ -326,16 +332,12 @@ pub fn settings(ui: &Ui, state: &mut EditorState) {
         "%.1f m",
         &mut settings.spacing_m,
     );
-    if ui.is_item_hovered() {
-        ui.tooltip_text("The closest that two placed trees can stand.");
-    }
+    ui.tooltip("The closest that two placed trees can stand.");
     label(ui, column, "Min size");
     height_slider(ui, "##tree_min", &mut settings.min_height_m);
     label(ui, column, "Max size");
     height_slider(ui, "##tree_max", &mut settings.max_height_m);
-    if ui.is_item_hovered() {
-        ui.tooltip_text("Tree heights in metres, drawn at random between min and max.");
-    }
+    ui.tooltip("Tree heights in metres, drawn at random between min and max.");
     settings.max_height_m = settings.max_height_m.max(settings.min_height_m);
     toggle(
         ui,
@@ -344,29 +346,27 @@ pub fn settings(ui: &Ui, state: &mut EditorState) {
         "##random_turn",
         &mut settings.random_rotation,
     );
-    if ui.is_item_hovered() {
-        ui.tooltip_text("Off gives every tree the same turn and shade.");
-    }
+    ui.tooltip("Off gives every tree the same turn and shade.");
 }
 
 fn height_slider(ui: &Ui, id: &str, value: &mut f32) {
-    ui.set_next_item_width(-1.0);
-    ui.slider_config(id, MIN_HEIGHT_M.max(4.0), MAX_HEIGHT_M.min(40.0))
-        .flags(SliderFlags::ALWAYS_CLAMP)
-        .display_format(format("%.0f m"))
-        .build(value);
+    ui.slider(
+        id,
+        [MIN_HEIGHT_M.max(4.0), MAX_HEIGHT_M.min(40.0)],
+        Scale::Linear,
+        "%.0f m",
+        value,
+    );
 }
 
 /// The trees of the biome of the map, and the mix of them all, to plant from.
 fn species_menu(ui: &Ui, biome: &Biome, species: &mut u8) {
     if biome.trees.is_empty() {
-        ui.text_disabled("Add a tree to the biome first");
-        if ui.is_item_hovered() {
-            ui.tooltip_text(
-                "The biome of the map has no tree. Use a tree of the Trees workspace on the map, \
+        ui.text_dim("Add a tree to the biome first");
+        ui.tooltip(
+            "The biome of the map has no tree. Use a tree of the Trees workspace on the map, \
                  or add one in the Biomes workspace.",
-            );
-        }
+        );
         return;
     }
     let mut names = vec!["Mix of the biome"];
@@ -376,11 +376,8 @@ fn species_menu(ui: &Ui, biome: &Biome, species: &mut u8) {
         i if i < biome.trees.len() => i + 1,
         _ => 0,
     };
-    ui.set_next_item_width(-1.0);
-    if ui.combo_simple_string("##tree_species", &mut choice, &names) {
+    if ui.combo("##tree_species", &mut choice, &names) {
         *species = choice.checked_sub(1).map_or(ANY_SPECIES, |tree| tree as u8);
     }
-    if ui.is_item_hovered() {
-        ui.tooltip_text("The tree to plant: one of the biome of the map, or all of them.");
-    }
+    ui.tooltip("The tree to plant: one of the biome of the map, or all of them.");
 }

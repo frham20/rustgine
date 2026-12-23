@@ -8,8 +8,11 @@ use super::{
     tree_tool,
 };
 use crate::terrain::map::{DirtyRect, TerrainMap};
-use crate::{ecs::world::World, editor::EditorState};
-use dear_imgui_rs::{Key, PopupQueryFlags, Ui};
+use crate::{
+    ecs::world::World,
+    editor::{ui::form::Ui, EditorState},
+    interface::{Sketch, VK_ESCAPE, VK_Y, VK_Z},
+};
 use glam::Vec2;
 
 /// The longest time that one frame applies, so that a stall does not leave a
@@ -17,7 +20,7 @@ use glam::Vec2;
 const MAX_FRAME_SECONDS: f32 = 0.1;
 
 /// Runs once per frame, after the panels.
-pub fn update(ui: &Ui, state: &mut EditorState) {
+pub fn update(sketch: &Sketch, state: &mut EditorState) {
     // A stroke lasts from the first edit until the button is released. The
     // history has an open edit for exactly that long.
     let held = state.view.is_some_and(|view| view.pressed);
@@ -27,10 +30,10 @@ pub fn update(ui: &Ui, state: &mut EditorState) {
     }
     // An edit of the entities lasts as long as a field is being dragged or
     // typed in, or a handle of the view is held: while an item is active.
-    if !ui.is_any_item_active() {
+    if !sketch.busy {
         state.history.commit_entities(&state.entities);
     }
-    shortcuts(ui, state);
+    shortcuts(sketch, state);
 
     let Some(view) = state.view else {
         return;
@@ -46,20 +49,20 @@ pub fn update(ui: &Ui, state: &mut EditorState) {
     };
     let center = Vec2::new(hit.x, hit.z);
     if state.trees.is_active() {
-        tree_tool::update(ui, state, &view, center);
+        tree_tool::update(sketch, state, &view, center);
         return;
     }
     if view.pressed && !state.history.is_editing() {
         state.brush.target_height = hit.y;
     }
     let mut brush = state.brush;
-    if ui.io().key_shift() {
+    if sketch.input.shift() {
         brush.tool = BrushTool::Smooth;
     }
     if view.pressed {
         let area = brush::footprint(&state.map, &brush, center);
         state.history.touch(&state.map, area);
-        let seconds = ui.io().delta_time().min(MAX_FRAME_SECONDS);
+        let seconds = sketch.seconds.min(MAX_FRAME_SECONDS);
         let changed = brush::apply(&mut state.map, &brush, center, seconds);
         state.mark_region(changed);
     }
@@ -70,45 +73,40 @@ pub fn update(ui: &Ui, state: &mut EditorState) {
     } else {
         hit.y
     };
-    gizmo::brush(ui, &view, &state.map, &brush, center, target);
+    gizmo::brush(sketch, &view, &state.map, &brush, center, target);
 }
 
 /// Draws the items of the Edit menu, while it is open.
 pub fn edit_menu(ui: &Ui, state: &mut EditorState) {
     let idle = !state.history.is_busy();
     let undo = idle && state.history.can_undo();
-    if ui.menu_item_enabled_selected_with_shortcut("Undo", "Ctrl+Z", false, undo) {
+    if ui.menu_item("Undo", "Ctrl+Z", undo) {
         travel(state, History::undo);
     }
     let redo = idle && state.history.can_redo();
-    if ui.menu_item_enabled_selected_with_shortcut("Redo", "Ctrl+Y", false, redo) {
+    if ui.menu_item("Redo", "Ctrl+Y", redo) {
         travel(state, History::redo);
     }
 }
 
-fn shortcuts(ui: &Ui, state: &mut EditorState) {
-    let io = ui.io();
+fn shortcuts(sketch: &Sketch, state: &mut EditorState) {
+    let input = sketch.input;
     // Escape puts the tool down, unless it already means something else: closing
     // a dialog, ending the edit of a field, or a stroke that is still going.
-    if ui.is_key_pressed_with_repeat(Key::Escape, false)
+    if sketch.is_key_pressed(VK_ESCAPE)
         && state.any_tool_active()
-        && !io.want_text_input()
         && !state.history.is_busy()
         && !state.view.is_some_and(|view| view.pressed)
-        && !ui.is_popup_open_with_flags(
-            "",
-            PopupQueryFlags::ANY_POPUP_ID | PopupQueryFlags::ANY_POPUP_LEVEL,
-        )
     {
         state.deselect_tool();
     }
-    if io.want_text_input() || !io.key_ctrl() || state.history.is_busy() {
+    if sketch.typing || !input.ctrl() || state.history.is_busy() {
         return;
     }
-    let shift = io.key_shift();
-    if ui.is_key_pressed(Key::Z) {
+    let shift = input.shift();
+    if input.is_key_typed(VK_Z) {
         travel(state, if shift { History::redo } else { History::undo });
-    } else if ui.is_key_pressed(Key::Y) {
+    } else if input.is_key_typed(VK_Y) {
         travel(state, History::redo);
     }
 }

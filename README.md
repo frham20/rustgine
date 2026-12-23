@@ -28,7 +28,7 @@ A 16 km map takes about 4.5 to 6.5 ms of GPU time per frame on an RTX 3080.
 
 ## Quick start
 
-You need Windows, a Direct3D 12 GPU, a [Rust](https://rustup.rs) toolchain and the Windows SDK (the build uses its `dxc.exe`; `DXC_PATH` can point to another one).
+You need Windows, a Direct3D 12 GPU, a [Rust](https://rustup.rs) toolchain (1.100 or later) and the Windows SDK (the build uses its `dxc.exe` and `fxc.exe`; `DXC_PATH` can point to another `dxc.exe`).
 
 ```powershell
 cargo run --release --locked

@@ -1,6 +1,7 @@
 //! The Library window of the biome editor: the saved biomes, and the trees that
 //! can be added to the biome.
 
+use super::form::{Panel, Ui};
 use super::panels::{label, section, tooltip, value_column};
 use crate::{
     biomes::biome::{BiomeTree, MAX_TREES},
@@ -10,23 +11,16 @@ use crate::{
         params::{MAX_HEIGHT_M, MIN_HEIGHT_M},
     },
 };
-use dear_imgui_rs::{Ui, WindowFlags, WindowKey};
 
-pub fn draw(ui: &Ui, key: &WindowKey, open: &mut bool, state: &mut EditorState) {
-    if !*open {
-        return;
-    }
-    ui.window(key)
-        .opened(open)
-        .flags(WindowFlags::NO_COLLAPSE)
-        .build(|| {
-            if section(ui, "Add a tree", true) {
-                add_tree(ui, state);
-            }
-            if section(ui, "Saved biomes", true) {
-                saved_biomes(ui, state);
-            }
-        });
+pub fn draw(ui: &Ui, state: &mut EditorState) {
+    ui.panel(Panel::BiomeLibrary, || {
+        if section(ui, "Add a tree", true) {
+            add_tree(ui, state);
+        }
+        if section(ui, "Saved biomes", true) {
+            saved_biomes(ui, state);
+        }
+    });
 }
 
 /// A tree of the biome with the heights that a tree of these parameters grows
@@ -63,7 +57,7 @@ fn add_tree(ui: &Ui, state: &mut EditorState) {
     if full {
         ui.text_wrapped(format!("A biome has at most {MAX_TREES} trees."));
     }
-    let _full = ui.begin_disabled_with_cond(full);
+    let _full = ui.disabled(full);
     let current = state.tree_editor.tree();
     let library = &state.tree_editor.library;
     let name = match library.name.trim() {
@@ -71,7 +65,7 @@ fn add_tree(ui: &Ui, state: &mut EditorState) {
         saved => saved,
     }
     .to_string();
-    if ui.button_with_size(format!("The tree being edited ({name})"), [-1.0, 0.0]) {
+    if ui.wide_button(&format!("The tree being edited ({name})")) {
         let tree = new_tree(&name, current, &editor.edited.trees);
         editor.edited.trees.push(tree);
         editor.selected = editor.edited.trees.len() - 1;
@@ -81,11 +75,11 @@ fn add_tree(ui: &Ui, state: &mut EditorState) {
         "A copy of the tree of the Trees workspace as it is now, saved or not.",
     );
     if library.names().is_empty() {
-        ui.text_disabled("No saved tree yet.");
+        ui.text_dim("No saved tree yet.");
     }
     let mut added = None;
     for saved in library.names() {
-        if ui.selectable_config(saved).build() {
+        if ui.selectable(saved, false) {
             added = Some(saved.clone());
         }
     }
@@ -113,8 +107,8 @@ fn saved_biomes(ui: &Ui, state: &mut EditorState) {
         "Save##biome_save"
     };
     let saved = {
-        let _unnamed = ui.begin_disabled_with_cond(!editor.library.accepts(name));
-        ui.button_with_size(text, [-1.0, 0.0])
+        let _unnamed = ui.disabled(!editor.library.accepts(name));
+        ui.wide_button(text)
     };
     tooltip(
         ui,
@@ -123,14 +117,14 @@ fn saved_biomes(ui: &Ui, state: &mut EditorState) {
     if saved {
         *state.files.error_mut() = editor.library.save(&editor.edited).err();
     }
-    ui.spacing();
+    ui.space();
     if editor.library.names().is_empty() {
-        ui.text_disabled("No saved biome yet.");
+        ui.text_dim("No saved biome yet.");
     }
     let mut picked = None;
     for name in editor.library.names() {
         let current = *name == editor.edited.name;
-        if ui.selectable_config(name).selected(current).build() {
+        if ui.selectable(name, current) {
             picked = Some(name.clone());
         }
     }
@@ -143,7 +137,7 @@ fn saved_biomes(ui: &Ui, state: &mut EditorState) {
             Err(message) => *state.files.error_mut() = Some(message),
         }
     }
-    if ui.button_with_size("Read the folder again##biome_scan", [-1.0, 0.0]) {
+    if ui.wide_button("Read the folder again##biome_scan") {
         editor.library.scan();
     }
     if let Some(folder) = editor.library.folder() {

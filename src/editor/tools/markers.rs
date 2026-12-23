@@ -8,8 +8,8 @@ use crate::ecs::{
     world::World,
 };
 use crate::editor::{ui::icons::Glyph, EditorState, ViewState};
+use crate::interface::{MouseButton, Sketch};
 use crate::renderer::Models;
-use dear_imgui_rs::{MouseButton, Ui};
 use glam::{Vec2, Vec3};
 
 /// How many entities get a marker. A scene with more still works; the rest only
@@ -54,7 +54,7 @@ fn shown_by_model(world: &World, models: &Models, id: EntityId) -> bool {
 /// Draws the markers, and returns what a left click on the view took. A brush owns
 /// the click, and so does a handle of a tool: `taken` is whether one has the mouse.
 pub fn update(
-    ui: &Ui,
+    sketch: &Sketch,
     state: &EditorState,
     models: &Models,
     selected: Option<EntityId>,
@@ -62,7 +62,7 @@ pub fn update(
 ) -> Option<Click> {
     let view = state.view?;
     let world = &state.entities;
-    let mouse = Vec2::from(ui.mouse_pos());
+    let mouse = sketch.mouse();
     let mut markers = Vec::new();
     let marked = |&id: &EntityId| Some(id) == selected || !shown_by_model(world, models, id);
     for id in world.ids().into_iter().filter(marked).take(MAX_MARKERS) {
@@ -83,10 +83,9 @@ pub fn update(
             .map(|(id, _)| id)
     });
 
-    let list = ui.get_foreground_draw_list();
     let [left, top] = view.position;
     let [width, height] = view.size;
-    list.with_clip_rect([left, top], [left + width, top + height], || {
+    sketch.clipped([left, top], [left + width, top + height], || {
         for &(id, at) in &markers {
             let color = if Some(id) == selected {
                 SELECTED
@@ -99,17 +98,17 @@ pub fn update(
             if !(Some(id) == selected && state.transform.tool.is_some()) {
                 let center = at.to_array();
                 // A dark symbol under the bright one, so that it shows on any ground.
-                glyph(world, id).draw_on(&list, [center[0] + 1.0, center[1] + 1.0], HALF, SHADOW);
-                glyph(world, id).draw_on(&list, center, HALF, color);
+                glyph(world, id).draw(sketch, [center[0] + 1.0, center[1] + 1.0], HALF, SHADOW);
+                glyph(world, id).draw(sketch, center, HALF, color);
             }
             if let Some(name) = world.name(id) {
-                let size = Vec2::from(ui.calc_text_size(name));
+                let size = sketch.text_size(name);
                 let at = at + Vec2::new(-size.x * 0.5, HALF + 3.0);
-                list.add_text((at + Vec2::ONE).to_array(), SHADOW, name);
-                list.add_text(at.to_array(), color, name);
+                sketch.text((at + Vec2::ONE).to_array(), SHADOW, name);
+                sketch.text(at.to_array(), color, name);
             }
         }
     });
-    let ray = free.filter(|_| ui.is_mouse_clicked(MouseButton::Left))?;
+    let ray = free.filter(|_| sketch.is_mouse_clicked(MouseButton::Left))?;
     Some(hovered.map_or(Click::Scene(view, ray), Click::Marker))
 }

@@ -2,12 +2,8 @@
 //! interface like any other image. See `assets/editor/icons_atlas.md` for what
 //! is where in it.
 
-use super::{
-    imgui::{user_texture_id, ICON_SLOT},
-    sampled_texture::upload_mips,
-};
+use super::sampled_texture::upload_mips;
 use crate::gpu::texture;
-use dear_imgui_rs::TextureId;
 use windows::{
     core::{Error, Result},
     Win32::{
@@ -23,17 +19,12 @@ const PNG: &[u8] = include_bytes!("../../assets/editor/icons_atlas.png");
 pub const SIZE: [u32; 2] = [640, 256];
 const MIPS: usize = 6;
 
-/// The texture that the interface draws to show the icons.
-pub fn icon_texture() -> TextureId {
-    user_texture_id(ICON_SLOT)
-}
-
 fn invalid(message: &str) -> Error {
     Error::new(E_INVALIDARG, message)
 }
 
 /// The pixels of the picture, as straight RGBA bytes.
-fn decode() -> Result<Vec<u8>> {
+pub fn decode() -> Result<Vec<u8>> {
     let mut decoder = png::Decoder::new(PNG);
     decoder.set_transformations(png::Transformations::EXPAND);
     let mut reader = decoder

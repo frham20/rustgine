@@ -1,6 +1,6 @@
 # Rustgine — Terrain editor
 
-Lire le bloc JSON ci-dessous. Chaque clé de icons est un identifiant stable. rect_px = [x, y, largeur, hauteur]. Origine en haut à gauche, x vers la droite, y vers le bas. Les bornes finales sont exclusives. Pour Dear ImGui, passer uv0 et uv1 tels quels à ImageButton pour une texture chargée sans inversion verticale. La taille affichée peut varier indépendamment du rectangle source.
+Lire le bloc JSON ci-dessous. Chaque clé de icons est un identifiant stable. rect_px = [x, y, largeur, hauteur]. Origine en haut à gauche, x vers la droite, y vers le bas. Les bornes finales sont exclusives. La taille affichée peut varier indépendamment du rectangle source.
 
 ```json
 {
