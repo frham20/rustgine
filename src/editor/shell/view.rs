@@ -121,7 +121,10 @@ fn forward_mouse(link: &Arc<Link>, focus: &FocusHandle, hitbox: &Hitbox, window:
     window.on_mouse_event({
         let (link, hitbox) = (link.clone(), hitbox.clone());
         move |event: &ScrollEvent, phase, window, _| {
-            if phase != DispatchPhase::Bubble || !hitbox.is_hovered(window) {
+            // Not `is_hovered`, which says no from a key press to the next mouse move: the
+            // wheel sets the speed of the camera while the keys fly it.
+            let over = hitbox.should_handle_scroll(window) || link.buttons.load(Relaxed) != 0;
+            if phase != DispatchPhase::Bubble || !over {
                 return;
             }
             let lines = match event.delta {
