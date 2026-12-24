@@ -7,7 +7,7 @@ use component::{
     menu::{PopupMenu, PopupMenuItem},
     ActiveTheme as _, StyledExt as _,
 };
-use gpui_kit::*;
+use gpui_kit::{prelude::FluentBuilder as _, *};
 use std::sync::Arc;
 
 /// Adds the entries of a menu of the menu bar.
@@ -21,9 +21,7 @@ pub fn fill_menu(popup: PopupMenu, menu: &Menu, link: &Arc<Link>) -> PopupMenu {
             enabled,
             checked,
         } => popup.item(
-            item(name.clone(), shortcut, *id, Action::Press, link)
-                .checked(*checked)
-                .disabled(!*enabled),
+            item(name.clone(), shortcut, *enabled, *id, Action::Press, link).checked(*checked),
         ),
     })
 }
@@ -44,9 +42,14 @@ pub fn fill_context_menu(
             shortcut,
             enabled,
             choice,
-        } => {
-            popup.item(item(*name, shortcut, id, Action::Index(*choice), link).disabled(!*enabled))
-        }
+        } => popup.item(item(
+            *name,
+            shortcut,
+            *enabled,
+            id,
+            Action::Index(*choice),
+            link,
+        )),
         ContextEntry::Submenu { name, entries } => {
             let (entries, link) = (entries.clone(), link.clone());
             popup.submenu(*name, window, cx, move |popup, window, cx| {
@@ -60,6 +63,7 @@ pub fn fill_context_menu(
 fn item(
     name: impl Into<SharedString>,
     shortcut: &'static str,
+    enabled: bool,
     id: Id,
     action: Action,
     link: &Arc<Link>,
@@ -71,6 +75,8 @@ fn item(
             .w_full()
             .gap_6()
             .justify_between()
+            // As the controls of the panels: the grey of the theme alone is too light.
+            .when(!enabled, |div| div.opacity(0.5))
             .child(name.clone())
             .child(
                 div()
@@ -79,6 +85,7 @@ fn item(
                     .child(shortcut),
             )
     })
+    .disabled(!enabled)
     .on_click(move |_, _, _| {
         link.event(Event {
             id,

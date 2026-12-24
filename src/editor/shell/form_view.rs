@@ -86,6 +86,9 @@ pub struct FormView {
     lists: Rc<std::cell::RefCell<HashMap<usize, f32>>>,
     /// The control whose menu is open. Its help would cover the menu.
     unfolded: Option<Id>,
+    /// The menu of the right button that is open. No help shows meanwhile: it would cover
+    /// the menu.
+    context_menu: Option<EntityId>,
 }
 
 impl FormView {
@@ -102,6 +105,7 @@ impl FormView {
             drag: None,
             lists: Rc::default(),
             unfolded: None,
+            context_menu: None,
         }
     }
 
@@ -308,9 +312,10 @@ impl FormView {
             .when(wide, |div| div.flex_1().min_w_0())
             .when(!wide, |div| div.flex_none())
             .when(!enabled, |div| div.opacity(0.5))
-            .when(!item.help.is_empty() && self.unfolded != Some(id), |div| {
-                div.tooltip(help(item.help.clone()))
-            })
+            .when(
+                !item.help.is_empty() && self.unfolded != Some(id) && self.context_menu.is_none(),
+                |div| div.tooltip(help(item.help.clone())),
+            )
             .child(element)
             .into_any_element()
     }

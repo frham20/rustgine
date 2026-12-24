@@ -144,9 +144,10 @@ impl FormView {
                 };
                 link.event(Event { id, action });
             })
-            .when(!line.help.is_empty(), |div| {
-                div.tooltip(help(line.help.clone()))
-            })
+            .when(
+                !line.help.is_empty() && self.context_menu.is_none(),
+                |div| div.tooltip(help(line.help.clone())),
+            )
             .when_some(line.add.clone(), |row, text| {
                 row.child(
                     div()
@@ -183,17 +184,40 @@ impl FormView {
                 // The line that the menu is about stands out.
                 let press = self.sender(id, |_: &MouseDownEvent| Action::Press);
                 let row = row.on_mouse_down(MouseButton::Right, press);
-                self.with_menu(id, menu, row)
+                self.with_menu(id, menu, row, cx)
             }
             None => row.into_any_element(),
         }
     }
 
     /// Lets the right button open `menu` on `element`, for the control `id`.
-    fn with_menu(&self, id: Id, menu: &ContextMenu, element: Stateful<Div>) -> AnyElement {
+    fn with_menu(
+        &self,
+        id: Id,
+        menu: &ContextMenu,
+        element: Stateful<Div>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let (link, menu) = (self.shared.link.clone(), menu.clone());
+        let form = cx.weak_entity();
         element
             .context_menu(move |popup, window, cx| {
+                let opened = cx.entity_id();
+                let _ = form.update(cx, |form, cx| {
+                    form.context_menu = Some(opened);
+                    cx.notify();
+                });
+                let form = form.clone();
+                cx.subscribe_self(move |_, _: &DismissEvent, cx| {
+                    let _ = form.update(cx, |form, cx| {
+                        // Another one may have opened in its place.
+                        if form.context_menu == Some(opened) {
+                            form.context_menu = None;
+                            cx.notify();
+                        }
+                    });
+                })
+                .detach();
                 fill_context_menu(popup, id, &menu, &link, window, cx)
             })
             .into_any_element()
@@ -205,7 +229,7 @@ impl FormView {
         id: Id,
         takes: Takes,
         menu: Option<&ContextMenu>,
-        cx: &App,
+        cx: &mut Context<Self>,
     ) -> AnyElement {
         let room = div()
             .id(("room", id))
@@ -215,7 +239,7 @@ impl FormView {
             .rounded(cx.theme().radius);
         let room = self.takes(id, takes, room, cx);
         match menu {
-            Some(menu) => self.with_menu(id, menu, room),
+            Some(menu) => self.with_menu(id, menu, room, cx),
             None => room.into_any_element(),
         }
     }
