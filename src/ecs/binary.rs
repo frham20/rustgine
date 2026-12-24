@@ -7,18 +7,21 @@
 //!   bytes as `u32` then the UTF-8 name padded with zeros to whole words, the
 //!   transform relative to the parent as ten `f32` (position, quaternion x y z w,
 //!   scale), a `u32` mask of the components (bit 0 camera, bit 1 light,
-//!   bit 2 model, or bit 3 alone for a folder, which has none), then the
+//!   bit 2 model, bit 4 logic, or bit 3 alone for a folder, which has none), then the
 //!   fields of each component present, in that order: camera, field of view, near
 //!   plane and a `u32` flag for "play from here"; light, a `u32` kind (0 point,
 //!   1 spot), red, green, blue, intensity, range and spot angle as `f32`;
 //!   model, the identity of the model as `u64` (0 for none) and a `u32` flag for
-//!   its shadows;
+//!   its shadows; logic, the name it is registered under (length and bytes, padded as
+//!   the entity's, possibly empty), a `u32` count of parameters, then for each its name
+//!   the same way, a `u32` kind (0 flag, 1 number, 2 vector) and its value: a `u32`, an
+//!   `f32` or three `f32`;
 //! - the length in bytes of the whole section, itself included, as a `u32`. The
 //!   biome before the section takes whatever the file has left, so this last
 //!   word is what says where the section begins.
 
 use super::{
-    component::{Camera, Light, LightKind, Model},
+    component::{Camera, Light, LightKind, Logic, Model, Value, MAX_LOGIC_NAME_BYTES, MAX_PARAMS},
     id::{EntityId, ModelId},
     transform::Transform,
     world::{World, MAX_ENTITIES, MAX_NAME_BYTES},
@@ -29,15 +32,29 @@ const CAMERA: u32 = 1;
 const LIGHT: u32 = 2;
 const MODEL: u32 = 4;
 const FOLDER: u32 = 8;
+const LOGIC: u32 = 16;
+const FLAG: u32 = 0;
+const NUMBER: u32 = 1;
+const VECTOR: u32 = 2;
 /// The count and the length: a scene without entities.
 pub const MIN_BYTES: usize = 8;
 /// The longest an entity can be: the name at its longest, the transform, the
 /// mask and every component.
-const MAX_ENTITY_BYTES: usize = 8 + 8 + 4 + MAX_NAME_BYTES + 40 + 4 + 12 + 28 + 12;
+const MAX_ENTITY_BYTES: usize =
+    8 + 8 + 4 + MAX_NAME_BYTES + 40 + 4 + 12 + 28 + 12 + MAX_LOGIC_BYTES;
+const MAX_LOGIC_BYTES: usize =
+    4 + MAX_LOGIC_NAME_BYTES + 4 + MAX_PARAMS * (4 + MAX_LOGIC_NAME_BYTES + 4 + 12);
 pub const MAX_BYTES: usize = MIN_BYTES + MAX_ENTITIES * MAX_ENTITY_BYTES;
 
 fn floats(bytes: &mut Vec<u8>, values: &[f32]) {
     bytes.extend(values.iter().flat_map(|value| value.to_le_bytes()));
+}
+
+/// A length and UTF-8, padded with zeros to whole words.
+fn text(bytes: &mut Vec<u8>, text: &str) {
+    bytes.extend((text.len() as u32).to_le_bytes());
+    bytes.extend(text.as_bytes());
+    bytes.resize(bytes.len().next_multiple_of(4), 0);
 }
 
 pub fn encode(world: &World) -> Vec<u8> {
@@ -50,9 +67,7 @@ pub fn encode(world: &World) -> Vec<u8> {
         };
         bytes.extend(id.bits().to_le_bytes());
         bytes.extend(world.parent(id).map_or(0, EntityId::bits).to_le_bytes());
-        bytes.extend((name.len() as u32).to_le_bytes());
-        bytes.extend(name.as_bytes());
-        bytes.resize(bytes.len().next_multiple_of(4), 0);
+        text(&mut bytes, name);
         let [px, py, pz] = transform.position.to_array();
         let [rx, ry, rz, rw] = transform.rotation.to_array();
         let [sx, sy, sz] = transform.scale.to_array();
@@ -60,9 +75,11 @@ pub fn encode(world: &World) -> Vec<u8> {
         let camera = world.get::<Camera>(id);
         let light = world.get::<Light>(id);
         let model = world.get::<Model>(id);
+        let logic = world.get::<Logic>(id);
         let mask = if camera.is_some() { CAMERA } else { 0 }
             | if light.is_some() { LIGHT } else { 0 }
             | if model.is_some() { MODEL } else { 0 }
+            | if logic.is_some() { LOGIC } else { 0 }
             | if world.is_folder(id) { FOLDER } else { 0 };
         bytes.extend(mask.to_le_bytes());
         if let Some(camera) = camera {
@@ -87,6 +104,27 @@ pub fn encode(world: &World) -> Vec<u8> {
         if let Some(model) = model {
             bytes.extend(model.model.map_or(0, ModelId::bits).to_le_bytes());
             bytes.extend(u32::from(model.cast_shadows).to_le_bytes());
+        }
+        if let Some(logic) = logic {
+            text(&mut bytes, &logic.name);
+            bytes.extend((logic.params.len() as u32).to_le_bytes());
+            for (name, value) in &logic.params {
+                text(&mut bytes, name);
+                match *value {
+                    Value::Flag(flag) => {
+                        bytes.extend(FLAG.to_le_bytes());
+                        bytes.extend(u32::from(flag).to_le_bytes());
+                    }
+                    Value::Number(number) => {
+                        bytes.extend(NUMBER.to_le_bytes());
+                        floats(&mut bytes, &[number]);
+                    }
+                    Value::Vector(vector) => {
+                        bytes.extend(VECTOR.to_le_bytes());
+                        floats(&mut bytes, &vector);
+                    }
+                }
+            }
         }
     }
     let length = (bytes.len() + 4) as u32;
@@ -149,7 +187,7 @@ pub fn decode(bytes: &[u8]) -> Result<World, String> {
             scale: Vec3::new(sx, sy, sz),
         };
         let mask = reader.word().ok_or_else(truncated)?;
-        if mask != FOLDER && mask & !(CAMERA | LIGHT | MODEL) != 0 {
+        if mask != FOLDER && mask & !(CAMERA | LIGHT | MODEL | LOGIC) != 0 {
             return Err(bad("an entity has a component that is not known"));
         }
         world
@@ -219,6 +257,12 @@ pub fn decode(bytes: &[u8]) -> Result<World, String> {
                 },
             );
         }
+        if mask & LOGIC != 0 {
+            let logic = reader
+                .logic()
+                .ok_or_else(|| bad("a logic has a value that is not valid"))?;
+            world.insert(id, logic);
+        }
     }
     if playing > 1 {
         return Err(bad("more than one camera plays"));
@@ -253,6 +297,52 @@ impl Reader<'_> {
 
     fn long(&mut self) -> Option<u64> {
         Some(u64::from_le_bytes(self.take(8)?.try_into().ok()?))
+    }
+
+    /// What `text` wrote, at most `MAX_LOGIC_NAME_BYTES` long.
+    fn text(&mut self) -> Option<String> {
+        let length = self.word()? as usize;
+        if length > MAX_LOGIC_NAME_BYTES {
+            return None;
+        }
+        let text = std::str::from_utf8(self.take(length)?).ok()?.to_owned();
+        self.take(length.next_multiple_of(4) - length)?;
+        Some(text)
+    }
+
+    fn logic(&mut self) -> Option<Logic> {
+        let name = self.text()?;
+        let count = self.word()? as usize;
+        if count > MAX_PARAMS {
+            return None;
+        }
+        let mut logic = Logic {
+            name,
+            params: Vec::with_capacity(count),
+        };
+        let finite = |value: f32| value.is_finite().then_some(value);
+        for _ in 0..count {
+            let name = self.text()?;
+            let value = match self.word()? {
+                FLAG => Value::Flag(match self.word()? {
+                    0 => false,
+                    1 => true,
+                    _ => return None,
+                }),
+                NUMBER => Value::Number(finite(self.float()?)?),
+                VECTOR => Value::Vector([
+                    finite(self.float()?)?,
+                    finite(self.float()?)?,
+                    finite(self.float()?)?,
+                ]),
+                _ => return None,
+            };
+            if name.is_empty() || logic.get(&name).is_some() {
+                return None;
+            }
+            logic.params.push((name, value));
+        }
+        Some(logic)
     }
 }
 

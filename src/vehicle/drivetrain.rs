@@ -1,6 +1,6 @@
 //! The engine, the gearbox and the brakes: what the keys do to the wheels.
 
-use super::{spec, stability::Help, Controls};
+use super::{spec, stability::Help, Controls, Tuning};
 use std::f32::consts::PI;
 
 /// The time that a pedal takes to go all the way down.
@@ -131,6 +131,7 @@ impl Drivetrain {
         &mut self,
         controls: Controls,
         help: &Help,
+        tuning: &Tuning,
         speed: f32,
         spins: [f32; 4],
         seconds: f32,
@@ -156,7 +157,7 @@ impl Drivetrain {
         let (ratio, top) = if self.reverse {
             (spec::REVERSE_GEAR, spec::TOP_REVERSE_SPEED)
         } else {
-            (spec::GEARS[self.gear], spec::TOP_SPEED)
+            (spec::GEARS[self.gear], tuning.top_speed)
         };
         // Below the speed at which the converter stalls, the engine slips ahead.
         let driven_rpm = shaft_rpm * ratio;
@@ -165,7 +166,8 @@ impl Drivetrain {
         let total = ratio * spec::AXLE_RATIO;
         let pushes = self.since_shift >= SHIFT_SECONDS && speed * way < top;
         let engine = if pushes {
-            full_torque(rpm) * self.throttle * help.engine * gain * total * spec::EFFICIENCY * way
+            let torque = full_torque(rpm) * tuning.engine * self.throttle * help.engine;
+            torque * gain * total * spec::EFFICIENCY * way
         } else {
             0.0
         };
@@ -201,7 +203,7 @@ impl Drivetrain {
             let pressed = if locking {
                 0.0
             } else {
-                help.brake[i].max(self.brake * brake)
+                help.brake[i].max(self.brake * brake * tuning.brakes)
             };
             let hand = if controls.handbrake && !is_front {
                 spec::HANDBRAKE

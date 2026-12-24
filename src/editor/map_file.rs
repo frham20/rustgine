@@ -864,7 +864,7 @@ mod tests {
     #[test]
     fn entities_survive_a_save() {
         use crate::ecs::{
-            component::{Camera, Light, LightKind, Model},
+            component::{Camera, Light, LightKind, Logic, Model, Value},
             id::ModelId,
             transform::Transform,
         };
@@ -915,6 +915,17 @@ mod tests {
             },
         );
         world.insert(rig, Model::default());
+        world.insert(
+            rig,
+            Logic {
+                name: "Jeep".into(),
+                params: vec![
+                    ("Driven".into(), Value::Flag(false)),
+                    ("Tire grip".into(), Value::Number(1.5)),
+                    ("Turn speed".into(), Value::Vector([1.0, -2.0, 3.0])),
+                ],
+            },
+        );
         let path = temporary("entities");
         save(&map, &world, &path).unwrap();
         let (back, entities) = load(&path).unwrap();

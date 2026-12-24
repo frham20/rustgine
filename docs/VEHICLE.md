@@ -1,6 +1,6 @@
 # The Jeep of Play
 
-Play drives a Jeep Wrangler Rubicon with four doors. The simulation is in `src/vehicle.rs` and `src/vehicle/` (no Direct3D): a rigid body on four wheels, each with its own suspension. No force pushes the body along. The engine and the brakes turn the wheels, and only the grip of the tires on the ground moves the vehicle, holds it on a slope or lets it slide.
+Play drives a Jeep Wrangler Rubicon with four doors. It is the **Jeep** [logic](LOGIC.md), whose parameters change the engine, the grip, the brakes, the springs, the steering, the top speed and the camera for one entity; the numbers below are those of the defaults. The simulation is in `src/vehicle.rs` and `src/vehicle/` (no Direct3D): a rigid body on four wheels, each with its own suspension. No force pushes the body along. The engine and the brakes turn the wheels, and only the grip of the tires on the ground moves the vehicle, holds it on a slope or lets it slide.
 
 | File | Holds |
 |---|---|
@@ -10,10 +10,10 @@ Play drives a Jeep Wrangler Rubicon with four doors. The simulation is in `src/v
 | `vehicle/drivetrain.rs` | pedals, engine, gearbox, four-wheel drive, brakes |
 | `vehicle/stability.rs` | the stability control: which wheel it brakes, and when |
 | `vehicle/chase.rs` | the camera that follows |
-| `vehicle/rig.rs` | the model of the player: its bones, found and moved |
+| `vehicle/rig.rs` | the model of the Jeep: its bones, found and moved |
 | `vehicle/looks.rs` | the placeholder: boxes and cylinders |
 
-`editor/ui/play.rs` joins them to the editor: the keys, the start and the end.
+`logic/jeep.rs` joins them to the game: the keys, the start, the camera and the entity.
 
 ## Conventions
 
@@ -53,9 +53,9 @@ The mouse turns it around the vehicle, 7 m away. After 1.5 s without the mouse i
 
 ## Looks
 
-If the scene has an entity called `player`, in any case, with a model, the vehicle is that model (`Game::show` in `editor/ui/play.rs`). Without such an entity, if it has no model or until the model is loaded, it is the placeholder.
+The vehicle is the model of the entity that has the Jeep logic (`show` in `logic/jeep.rs`). In a scene where no logic takes the keys, Play adds a Jeep that takes the entity called `player`, in any case. Without an entity, if it has no model or until the model is loaded, it is the placeholder.
 
-**The entity goes with the vehicle.** At each frame its transform becomes the place of the root of the model, at the scale that it had, and all that is under it in the hierarchy (models, lights) follows, as with any parent. The vehicle still starts in front of the camera, so the entity goes there first. When the game ends, or the window closes, the entity is back where it was (`play::stop`): nothing of this is saved or in the undo history.
+**The entity goes with the vehicle.** At each frame its transform becomes the place of the root of the model, at the scale that it had, and all that is under it in the hierarchy (models, lights) follows, as with any parent. A driven Jeep starts in front of the camera, so the entity goes there first, unless **Start at the camera** is off: it then starts where the entity is, headed as its model faces, as does a Jeep that is not driven. When the game ends, or the window closes, the scene is put back as it was.
 
 **The rig** (`Rig`) finds the bones by their names, whose words may be joined by anything or by capitals (`wheel_FL`, `Wheel.FL`, `FrontLeftWheel`):
 
@@ -74,7 +74,8 @@ The others follow their parent. The model is turned so that its front wheels are
 ## Limits
 
 - The real Rubicon has solid axles; the wheels here are independent on purpose. A model with solid axles leans them to follow the wheels.
-- What is under the player follows its body, not its wheels, and the ground does not stop it.
+- What is under the entity follows its body, not its wheels, and the ground does not stop it.
+- Vehicles do not collide with each other.
 - One kind of ground: mud, snow and asphalt grip the same. Trees and entities are not solid.
 - No low range, no lockers, no sound. Water only slows the vehicle.
 - A vehicle on its roof stays there: Escape, then Play, starts again.

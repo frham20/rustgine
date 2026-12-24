@@ -15,6 +15,7 @@ mod fps;
 mod gpu;
 mod grass;
 mod interface;
+mod logic;
 mod models;
 mod pipeline;
 mod renderer;

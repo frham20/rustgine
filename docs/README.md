@@ -12,6 +12,7 @@ Written for whoever changes the engine next. The rules of work (language, tests,
 | [TREES.md](TREES.md) | The tree editor: the generator, levels of detail, `.usdz` export, saved trees, the preview |
 | [ENTITIES.md](ENTITIES.md) | Entities of a scene: identity, names, hierarchy, transform, camera, light and model components |
 | [MODELS.md](MODELS.md) | Models: the USD import, levels of detail and materials, `.rgmodel`, the library |
+| [LOGIC.md](LOGIC.md) | Game logic: the logics of the entities, their parameters, how to write one |
 | [VEHICLE.md](VEHICLE.md) | The Jeep of Play: suspension, tires, drivetrain, camera, the bones of the model of the player, placeholder |
 | [EDITOR.md](EDITOR.md) | Controls, panels, the Asset Library, tools, undo, Play mode, settings file, command line |
 | [FEATURES.md](FEATURES.md) | Every feature, where its code is and what its settings are |
@@ -30,6 +31,7 @@ Where to start for a change:
 | An editing tool or a panel | EDITOR, then EXTENDING | `src/editor/` |
 | A tree or the tree editor | TREES | `src/trees/`, `src/editor/tree_editor.rs` |
 | A model or its import | MODELS | `src/models/`, `src/editor/model_library.rs` |
+| A logic of the game | LOGIC | `src/logic.rs`, `src/logic/` |
 | The Jeep or its driving | VEHICLE | `src/vehicle.rs`, `src/vehicle/` |
 | The flora of a map | BIOMES | `src/biomes/`, `src/renderer/scenery/forest.rs` |
 | A file or a saved setting | EDITOR, TERRAIN | `src/editor/persist.rs`, `src/editor/map_file.rs` |

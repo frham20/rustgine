@@ -37,6 +37,38 @@ pub struct Controls {
     pub handbrake: bool,
 }
 
+/// What may be changed of the Jeep for one vehicle: the factors are 1 for the real one.
+#[derive(Clone, Copy)]
+pub struct Tuning {
+    /// Of the torque of the engine.
+    pub engine: f32,
+    /// Of what the tires hold.
+    pub grip: f32,
+    /// Of the torque of the brakes.
+    pub brakes: f32,
+    /// Of the rate of the springs.
+    pub springs: f32,
+    /// The farthest that the front wheels turn, in radians.
+    pub max_steer: f32,
+    /// The engine pushes no more past this speed, in m/s.
+    pub top_speed: f32,
+    pub stability_control: bool,
+}
+
+impl Default for Tuning {
+    fn default() -> Self {
+        Self {
+            engine: 1.0,
+            grip: 1.0,
+            brakes: 1.0,
+            springs: 1.0,
+            max_steer: spec::MAX_STEER,
+            top_speed: spec::TOP_SPEED,
+            stability_control: true,
+        }
+    }
+}
+
 /// Where the body is.
 #[derive(Clone, Copy)]
 struct Pose {
@@ -61,6 +93,7 @@ struct Wheel {
 }
 
 pub struct Vehicle {
+    pub tuning: Tuning,
     pose: Pose,
     /// The pose a step ago, to draw between the two.
     previous: Pose,
@@ -113,6 +146,7 @@ impl Vehicle {
             .fold(f32::MIN, f32::max);
         let pose = Pose { position, rotation };
         Self {
+            tuning: Tuning::default(),
             pose,
             previous: pose,
             velocity: Vec3::ZERO,
@@ -182,8 +216,9 @@ impl Vehicle {
         // A key is all or nothing: at speed it turns the wheels no farther than what the
         // tires can use.
         let speed = self.speed();
-        let useful = (spec::WHEELBASE_M * spec::STEER_ACCEL / (speed * speed).max(0.1)).atan();
-        let limit = (useful + spec::STEER_SLIP).min(spec::MAX_STEER);
+        let most = spec::STEER_ACCEL * self.tuning.grip;
+        let useful = (spec::WHEELBASE_M * most / (speed * speed).max(0.1)).atan();
+        let limit = (useful + spec::STEER_SLIP).min(self.tuning.max_steer);
         let target = -wanted.clamp(-1.0, 1.0) * limit;
         let back = target.abs() < self.steer.abs() || target * self.steer < 0.0;
         let seconds = if back {
@@ -209,7 +244,7 @@ impl Vehicle {
         let [right, up, forward] = [Vec3::X, Vec3::Y, Vec3::NEG_Z].map(|axis| rotation * axis);
         let travels = [0, 1, 2, 3].map(|i| self.wheels[i].travel);
         // The driver who pulls the handbrake wants to slide.
-        let help = if controls.handbrake {
+        let help = if controls.handbrake || !self.tuning.stability_control {
             Help::NONE
         } else {
             let sunk = travels[0] + travels[2] - travels[1] - travels[3];
@@ -219,9 +254,13 @@ impl Vehicle {
                 turning: self.angular_velocity.dot(up),
                 lean: sunk / (4.0 * spec::hub_rest(true, 1.0).x),
                 leaning: -self.angular_velocity.dot(forward),
+                grip: self.tuning.grip,
             })
         };
-        let power = self.drivetrain.step(controls, &help, speed, spins, STEP);
+        let tuning = self.tuning;
+        let power = self
+            .drivetrain
+            .step(controls, &help, &tuning, speed, spins, STEP);
         let mut force = Vec3::ZERO;
         let mut torque = Vec3::ZERO;
         for (i, wheel) in self.wheels.iter_mut().enumerate() {
@@ -232,7 +271,8 @@ impl Vehicle {
 
             // The sway bars resist the difference between the two wheels of an axle.
             let sway = spec::sway_bar(wheel.front) * (travels[i] - travels[i ^ 1]);
-            let spring = spec::suspension(wheel.front, wheel.travel, closing) + sway;
+            let spring =
+                spec::suspension(wheel.front, wheel.travel, closing, tuning.springs) + sway;
             force += up * spring;
             torque += arm.cross(up * spring);
 
@@ -240,9 +280,16 @@ impl Vehicle {
             let heading = forward * cos - right * sin;
             let axle = right * cos + forward * sin;
             let moving = carried + up * closing;
-            let push = wheel
-                .tire
-                .step(hub, heading, axle, moving, wheel.spin, ground, STEP);
+            let push = wheel.tire.step(
+                hub,
+                heading,
+                axle,
+                moving,
+                wheel.spin,
+                tuning.grip,
+                ground,
+                STEP,
+            );
 
             // The suspension takes what is along its axis, and the body the rest, at the
             // place where the tire touches the ground.

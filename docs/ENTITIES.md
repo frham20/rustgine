@@ -37,6 +37,7 @@ A folder is an entity that only groups others in the tree (`World::spawn_folder`
 |---|---|
 | `Camera` | vertical field of view 10 to 120° (60), near plane 0.05 to 10 m (0.12, the editor camera's), no far plane, `play_from_here` (only one camera of a world has it: giving it to one clears the others) |
 | `Light` | kind Point or Spot (the Sun is in the atmosphere), colour, intensity 0 to 1 000, range 0.5 to 500 m, spot angle 5 to 170° (spot only) |
+| `Logic` | the name of a [game logic](LOGIC.md) and the parameters that differ from its defaults (32 at most, names of 64 bytes at most) |
 | `Model` | the identity of a model of the library ([MODELS](MODELS.md)) or none, and whether it casts shadows (yes). The scene keeps the identity of a model that the library lacks |
 
 A camera and a light look along the -Z axis of their entity. Point and Spot lights light the scene in the editor view and in Play ([RENDERING](RENDERING.md#lights-of-the-entities): 32 at most, no shadows, not the water surface), and the editor draws their reach. `World::insert` brings a component's numbers into range.
@@ -68,7 +69,7 @@ A drag starts from the numbers of the frame it began on and is solved from the m
 
 **Play from a camera.** The play button (`ui/play.rs`, using `Camera::through` too) starts from the camera entity that has **Play from here**, if there is one: the Jeep is put on the ground 7 m in front of its world position, headed along its yaw, and the camera behind it takes the lens (`Camera::lens`) of the entity, its field of view and near plane, which Escape sets back to the editor's. Without one it starts from the view as before.
 
-**The player.** An entity called `player` that has a model gives it to the Jeep of Play, which moves its bones. The entity goes along with all that is under it, and is back in its place when Play ends ([VEHICLE](VEHICLE.md#looks)).
+**Logic.** While Play runs, the logic of an entity moves it ([LOGIC](LOGIC.md)), and the scene is back as it was when Play ends. In a scene where no logic takes the keys, Play adds a Jeep, and an entity called `player` that has a model gives it its looks ([VEHICLE](VEHICLE.md#looks)).
 
 ## Files
 

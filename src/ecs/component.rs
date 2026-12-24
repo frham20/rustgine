@@ -17,6 +17,10 @@ pub const MIN_RANGE_M: f32 = 0.5;
 pub const MAX_RANGE_M: f32 = 500.0;
 pub const MIN_SPOT_ANGLE_DEG: f32 = 5.0;
 pub const MAX_SPOT_ANGLE_DEG: f32 = 170.0;
+/// The longest name of a logic or of one of its parameters, in bytes of UTF-8.
+pub const MAX_LOGIC_NAME_BYTES: usize = 64;
+/// The most parameters that an entity keeps for its logic.
+pub const MAX_PARAMS: usize = 32;
 
 /// A point of view. It looks along the -Z axis of its entity.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -91,6 +95,54 @@ impl Default for Model {
     }
 }
 
+/// The value of a parameter of a logic.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Value {
+    Flag(bool),
+    Number(f32),
+    Vector([f32; 3]),
+}
+
+impl Value {
+    fn is_finite(self) -> bool {
+        match self {
+            Self::Flag(_) => true,
+            Self::Number(number) => number.is_finite(),
+            Self::Vector(vector) => vector.iter().all(|value| value.is_finite()),
+        }
+    }
+}
+
+/// Code of the game that runs the entity while Play does (`crate::logic`).
+#[derive(Clone, PartialEq, Debug, Default)]
+pub struct Logic {
+    /// The name that the logic is registered under, empty until one is chosen. The
+    /// scene keeps a name that the program does not know.
+    pub name: String,
+    /// The parameters that are not at the defaults of the code, by name.
+    pub params: Vec<(String, Value)>,
+}
+
+impl Logic {
+    pub fn get(&self, name: &str) -> Option<Value> {
+        self.params
+            .iter()
+            .find(|(param, _)| param == name)
+            .map(|&(_, value)| value)
+    }
+
+    /// Keeps a value for the parameter `name`, or with `None` leaves it to the code.
+    pub fn set(&mut self, name: &str, value: Option<Value>) {
+        let at = self.params.iter().position(|(param, _)| param == name);
+        match (at, value) {
+            (Some(at), Some(value)) => self.params[at].1 = value,
+            (Some(at), None) => drop(self.params.remove(at)),
+            (None, Some(value)) => self.params.push((name.to_owned(), value)),
+            (None, None) => {}
+        }
+    }
+}
+
 /// The values that a component keeps to, as a number that is not finite takes
 /// the default and the others come back into their range.
 fn within(value: f32, fallback: f32, min: f32, max: f32) -> f32 {
@@ -107,6 +159,7 @@ pub struct Columns {
     pub cameras: Column<Camera>,
     pub lights: Column<Light>,
     pub models: Column<Model>,
+    pub logics: Column<Logic>,
 }
 
 /// The components of one kind, by slot.
@@ -144,7 +197,7 @@ impl<T> Column<T> {
 }
 
 /// A kind of component: where its column is, and what keeps its values valid.
-pub trait Component: Copy + PartialEq + Debug {
+pub trait Component: Clone + PartialEq + Debug {
     fn column(columns: &Columns) -> &Column<Self>;
     fn column_mut(columns: &mut Columns) -> &mut Column<Self>;
     /// The same component with its numbers in range.
@@ -231,6 +284,27 @@ impl Component for Model {
     }
 
     fn clamped(self) -> Self {
+        self
+    }
+}
+
+impl Component for Logic {
+    fn column(columns: &Columns) -> &Column<Self> {
+        &columns.logics
+    }
+
+    fn column_mut(columns: &mut Columns) -> &mut Column<Self> {
+        &mut columns.logics
+    }
+
+    fn clamped(mut self) -> Self {
+        let short = |name: &str| name.len() <= MAX_LOGIC_NAME_BYTES;
+        if !short(&self.name) {
+            self.name.clear();
+        }
+        self.params
+            .retain(|(name, value)| !name.is_empty() && short(name) && value.is_finite());
+        self.params.truncate(MAX_PARAMS);
         self
     }
 }

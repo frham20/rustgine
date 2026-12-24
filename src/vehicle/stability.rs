@@ -30,6 +30,8 @@ pub struct Motion {
     /// How far the body leans on its springs, and how fast.
     pub lean: f32,
     pub leaning: f32,
+    /// The factor of the grip of the tires.
+    pub grip: f32,
 }
 
 pub struct Help {
@@ -53,7 +55,7 @@ pub fn help(motion: &Motion) -> Help {
         return help;
     }
     // The turning that the driver asks for, as far as the tires can give it.
-    let most = spec::STEER_ACCEL / speed;
+    let most = spec::STEER_ACCEL * motion.grip / speed;
     let curve = motion.steer.tan() / (spec::WHEELBASE_M + UNDERSTEER * speed * speed);
     let wanted = (speed * curve).clamp(-most, most);
     let missing = wanted - motion.turning;
