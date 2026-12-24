@@ -11,6 +11,7 @@
 use super::{
     shell::Layouts,
     ui::{
+        camera_mode::CameraMode,
         panels::{MAX_RADIUS_M, MAX_STRENGTH, MIN_RADIUS_M, MIN_STRENGTH},
         view_panel::{MAX_CAMERA_SPEED_KMH, MIN_CAMERA_SPEED_KMH},
         SceneItem, Shell, Workspace, WORKSPACES,
@@ -216,6 +217,12 @@ fn visit(v: &mut dyn Visitor, shell: &mut Shell, state: &mut EditorState, render
     );
 
     // Camera.
+    let mut mode = shell.camera_mode as u32;
+    v.choice("camera_mode", &mut mode, &[0, 1]);
+    shell.camera_mode = match mode {
+        1 => CameraMode::Orbit,
+        _ => CameraMode::Fly,
+    };
     v.float(
         "camera_speed_kmh",
         &mut shell.camera.speed_kmh,

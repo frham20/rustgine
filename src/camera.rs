@@ -2,11 +2,17 @@ use crate::{
     ecs::{component::Camera as EntityCamera, id::EntityId, world::World},
     terrain::floor::Floor,
 };
-use glam::{Mat4, Vec2, Vec3, Vec4};
+use glam::{Mat3, Mat4, Vec2, Vec3, Vec4};
 use std::f32::consts::TAU;
 
 const LOOK_SENSITIVITY: f32 = 0.0025;
 const PITCH_LIMIT: f32 = 89.0_f32.to_radians();
+/// What one notch of the wheel leaves of the distance to a pivot, and the metres that it
+/// takes besides, without which the camera would never arrive.
+const APPROACH_FACTOR: f32 = 0.85;
+const APPROACH_STEP_M: f32 = 0.05;
+/// The farthest that the wheel goes from a pivot.
+const MAX_ORBIT_M: f32 = 50_000.0;
 
 pub fn frustum_planes(view_projection: Mat4) -> [Vec4; 6] {
     let rows = view_projection.transpose();
@@ -151,10 +157,7 @@ impl Camera {
     }
 
     pub fn update(&mut self, movement: Vec2, mouse: Vec2, seconds: f32, boost: bool) {
-        if mouse != Vec2::ZERO {
-            self.yaw = (self.yaw + mouse.x * LOOK_SENSITIVITY).rem_euclid(TAU);
-            self.pitch = (self.pitch - mouse.y * LOOK_SENSITIVITY).clamp(-PITCH_LIMIT, PITCH_LIMIT);
-        }
+        self.turn(mouse);
         let movement = movement.clamp_length_max(1.0);
         let (sin_yaw, cos_yaw) = self.yaw.sin_cos();
         let right = Vec3::new(cos_yaw, 0.0, sin_yaw);
@@ -167,8 +170,98 @@ impl Camera {
         self.eye.y += amount * self.speed(boost) * seconds;
     }
 
+    /// Turns the camera about itself, by a movement of the mouse in pixels.
+    pub fn turn(&mut self, mouse: Vec2) {
+        if mouse != Vec2::ZERO {
+            self.yaw = (self.yaw + mouse.x * LOOK_SENSITIVITY).rem_euclid(TAU);
+            self.pitch = (self.pitch - mouse.y * LOOK_SENSITIVITY).clamp(-PITCH_LIMIT, PITCH_LIMIT);
+        }
+    }
+
+    /// Turns around `pivot`, by a movement of the mouse in pixels. The pivot keeps its
+    /// distance and its place in the view. The ground holds the camera up.
+    pub fn orbit(&mut self, pivot: Vec3, mouse: Vec2, floor: &Floor) {
+        let before = *self;
+        let distance = self.eye.distance(pivot);
+        let seen = self.axes().transpose() * (pivot - self.eye);
+        self.turn(mouse);
+        self.eye = pivot - self.axes() * seen;
+        if !self.climb(pivot, distance, floor) {
+            *self = before;
+        }
+    }
+
+    /// Goes toward `pivot` by notches of the wheel, or away from it if they are negative,
+    /// and stops on it. The ground holds the camera up.
+    pub fn approach(&mut self, pivot: Vec3, notches: f32, floor: &Floor) {
+        let before = *self;
+        let away = self.eye - pivot;
+        let distance = away.length();
+        let wanted = distance * APPROACH_FACTOR.powf(notches) - APPROACH_STEP_M * notches;
+        let wanted = wanted.clamp(0.0, MAX_ORBIT_M.max(distance));
+        self.eye = pivot + away.normalize_or(-self.forward()) * wanted;
+        if !self.climb(pivot, wanted, floor) {
+            *self = before;
+        }
+    }
+
+    /// Brings an eye that is too low up to the lowest place for it, on the sphere of radius
+    /// `distance` around `pivot`, and turns the view down as much, so that the pivot stays
+    /// in sight. Returns whether the sphere goes that high.
+    fn climb(&mut self, pivot: Vec3, distance: f32, floor: &Floor) -> bool {
+        // On a slope the ground changes with each climb. What is left is for `keep_above`.
+        for _ in 0..8 {
+            let lowest = floor.eye_level(Vec2::new(self.eye.x, self.eye.z));
+            if self.eye.y >= lowest {
+                break;
+            }
+            let rise = (lowest - pivot.y) / distance;
+            // Also when the distance is zero.
+            if rise.is_nan() || rise > PITCH_LIMIT.sin() {
+                return false;
+            }
+            let away = self.eye - pivot;
+            let flat = Vec2::new(away.x, away.z).normalize_or_zero();
+            let climbed = rise.asin();
+            self.pitch -= climbed - (away.y / distance).clamp(-1.0, 1.0).asin();
+            self.pitch = self.pitch.clamp(-PITCH_LIMIT, PITCH_LIMIT);
+            let flat = flat * (climbed.cos() * distance);
+            self.eye = Vec3::new(pivot.x + flat.x, lowest, pivot.z + flat.y);
+        }
+        true
+    }
+
+    /// Slides in the plane of the view so that what is in it follows the mouse, which moved
+    /// by so many metres, right and down.
+    pub fn slide(&mut self, moved: Vec2) {
+        let axes = self.axes();
+        self.eye += axes.y_axis * moved.y - axes.x_axis * moved.x;
+    }
+
+    /// Whether `point` is in a view `aspect` times as wide as it is high. The place of the
+    /// camera is.
+    pub fn sees(&self, point: Vec3, aspect: f32) -> bool {
+        let seen = self.axes().transpose() * (point - self.eye);
+        let depth = -seen.z;
+        let half_height = 0.5 * self.view_height(depth);
+        seen.length() < 1e-3
+            || depth > 0.0 && seen.y.abs() < half_height && seen.x.abs() < half_height * aspect
+    }
+
+    /// The height of what the view shows at `depth` metres in front of the camera.
+    pub fn view_height(&self, depth: f32) -> f32 {
+        2.0 * depth * (0.5 * self.lens.fov_deg.to_radians()).tan()
+    }
+
+    /// The directions to the right of the view, to its top and toward the eye.
+    fn axes(&self) -> Mat3 {
+        let forward = self.forward();
+        let right = Vec3::new(self.yaw.cos(), 0.0, self.yaw.sin());
+        Mat3::from_cols(right, right.cross(forward), -forward)
+    }
+
     /// In metres per second.
-    fn speed(&self, boost: bool) -> f32 {
+    pub fn speed(&self, boost: bool) -> f32 {
         self.speed_kmh / 3.6 * if boost { 2.0 } else { 1.0 }
     }
 }
@@ -187,7 +280,7 @@ pub fn view_ray(view_projection: Mat4, ndc: Vec2) -> Vec3 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ecs::transform::Transform;
+    use crate::{ecs::transform::Transform, terrain::map::TerrainMap};
 
     /// An entity turned by yaw, pitch and roll looks where the camera with the same
     /// yaw and pitch looks, whatever the roll.
@@ -201,5 +294,61 @@ mod tests {
             assert!((camera.yaw.to_degrees() - yaw).abs() < 1e-2, "{yaw}");
             assert!((camera.pitch.to_degrees() - pitch).abs() < 1e-2, "{pitch}");
         }
+    }
+    /// Where the camera sees a point: to the right, up, and behind.
+    fn seen(camera: &Camera, point: Vec3) -> Vec3 {
+        camera.axes().transpose() * (point - camera.eye)
+    }
+
+    #[test]
+    fn an_orbit_keeps_the_pivot_where_it_is_in_the_view() {
+        let map = TerrainMap::default();
+        let floor = Floor::new(&map);
+        let mut camera = Camera::start(1000.0, 5_000.0);
+        let pivot = camera.eye + camera.forward() * 50.0 + Vec3::new(8.0, 3.0, 0.0);
+        let before = seen(&camera, pivot);
+        for mouse in [Vec2::new(300.0, -120.0), Vec2::new(-900.0, 250.0)] {
+            camera.orbit(pivot, mouse, &floor);
+            assert!(seen(&camera, pivot).distance(before) < 1e-2);
+        }
+    }
+
+    #[test]
+    fn the_wheel_stops_on_the_pivot_and_comes_back() {
+        let map = TerrainMap::default();
+        let floor = Floor::new(&map);
+        let mut camera = Camera::start(1000.0, 5_000.0);
+        let pivot = camera.eye + camera.forward() * 50.0;
+        for _ in 0..60 {
+            camera.approach(pivot, 1.0, &floor);
+        }
+        assert_eq!(camera.eye, pivot);
+        camera.approach(pivot, -1.0, &floor);
+        assert!(seen(&camera, pivot).z < 0.0);
+    }
+
+    /// Near the ground the camera slides over it, still looking at the pivot.
+    #[test]
+    fn the_ground_holds_an_orbit_up_without_losing_the_pivot() {
+        let map = TerrainMap::default();
+        let floor = Floor::new(&map);
+        let pivot = Vec3::new(0.0, floor.ground(Vec2::ZERO) + 0.5, 0.0);
+        let mut camera = Camera::start(1000.0, 0.0);
+        camera.eye = pivot + Vec3::new(0.0, 6.0, 8.0);
+        camera.look_along(pivot - camera.eye);
+        let looks_at_pivot = |camera: &Camera| {
+            let toward = (pivot - camera.eye).normalize();
+            assert!(toward.dot(camera.forward()) > 0.999, "{toward}");
+            let lowest = floor.eye_level(Vec2::new(camera.eye.x, camera.eye.z));
+            assert!(camera.eye.y > lowest - 0.1);
+        };
+        camera.orbit(pivot, Vec2::new(200.0, -2_000.0), &floor);
+        assert!((camera.eye.distance(pivot) - 10.0).abs() < 1e-2);
+        looks_at_pivot(&camera);
+        for _ in 0..40 {
+            camera.approach(pivot, 1.0, &floor);
+            looks_at_pivot(&camera);
+        }
+        assert!(camera.eye.distance(pivot) < 3.0);
     }
 }

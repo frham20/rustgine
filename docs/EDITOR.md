@@ -17,8 +17,10 @@
 
 | Where | Input | Effect |
 |---|---|---|
-| Viewport | Right button held | Look; WASD move, Q/E down/up, Shift faster, wheel changes speed |
-| Viewport | Wheel (not flying, tool active) | Brush radius |
+| Viewport, Fly camera | Right button held | Look; WASD move, Q/E down/up, Shift faster, wheel changes speed |
+| Viewport, Orbit camera, an entity selected | Right button held; wheel; middle button held | Turn around the entity; go toward it, as far as its middle, or away; slide the view, and the point that it turns around |
+| Viewport, Orbit camera, no entity selected | Right button held; wheel; middle button held | Look around; move forward or back, by the camera speed (Shift doubles it); slide the view |
+| Viewport | Wheel (brush active, no camera button held) | Brush radius |
 | Viewport | Left button | Apply the tool; Shift smooths (or erases with a tree tool) |
 | Anywhere | Home | Frame the map |
 | Anywhere (not typing, not flying), or its button in the toolbar of the Viewport | X | Frame the selection: move the camera to see the whole selected entity |
@@ -40,7 +42,7 @@
 
 The editor has two windows: the main one, for the scene, and the [Asset Library](#asset-library-uilibraryrs), which is opened when it is needed.
 
-The main window has a menu bar (File, Edit, View), a toolbar with the Play button, the **Asset Library** button and the Move, Rotate and Scale tools with the **World/Local** and **Snap** buttons (`ui/toolbar.rs`), docked panels (`shell/docks.rs`; they move by their tabs, their × hides them): the **Scene** panel on the left, **Properties** and **Settings** as tabs on the right, **Viewport** in the middle with a toolbar of icons (three rendering-mode buttons and **Frame the selection** (X), greyed when no entity is selected), and a status bar. View shows or hides the panels, "Reset layout", "Reset all settings". `Shell` holds the state of the windows, `EditorState` the map, the tools and the assets.
+The main window has a menu bar (File, Edit, View), a toolbar with the Play button, the **Asset Library** button and the Move, Rotate and Scale tools with the **World/Local** and **Snap** buttons (`ui/toolbar.rs`), docked panels (`shell/docks.rs`; they move by their tabs, their × hides them): the **Scene** panel on the left, **Properties** and **Settings** as tabs on the right, **Viewport** in the middle with a toolbar of icons (three rendering-mode buttons, **Fly camera** and **Orbit camera**, and **Frame the selection** (X), greyed when no entity is selected), and a status bar. View shows or hides the panels, "Reset layout", "Reset all settings". `Shell` holds the state of the windows, `EditorState` the map, the tools and the assets.
 
 The scene of the map is a tree (`ui/scene_panel.rs`): **Atmosphere**, **Terrain** with its child **Biomes**, then the entities and their folders ([ENTITIES](ENTITIES.md#in-the-editor)). The element that is selected (`Shell::selection`, saved as `scene_selection`; Terrain at first) is what **Properties** shows (`ui/properties_panel.rs`):
 
@@ -102,6 +104,13 @@ The play button hides the interface and fills the window; Escape returns, leavin
 ## Camera and viewport
 
 `Camera` (`camera.rs`): eye, yaw, pitch, `lens` (`Lens`: field of view and near plane, 56° and 0.12 m for the editor), `speed_kmh` (10 to 5 000 in the editor), look sensitivity 0.0025 rad per pixel, pitch ±89°. `keep_above` holds the eyes at least 1.83 m over the ground. The viewport (`ui/view_panel.rs`) shows the scene one image pixel per screen pixel and builds the pick ray from the same matrix as the renderer (`Frame::new`).
+
+**Fly and Orbit** (`Shell::camera_mode`, saved as `camera_mode`; Fly at first). The two buttons in the toolbar of the Viewport choose how the scene's camera moves; the preview of a biome always flies. Orbit (`ui/camera_mode.rs`) takes the mouse only, no keys. Its pivot is the middle of the box that **Frame the selection** uses, plus the offset that the middle button gave it (`Shell::orbit`), which another selection, X or a change of mode clears.
+
+- `Camera::orbit` turns the camera and its place together, so the pivot keeps its distance and its place in the view: selecting an entity does not move the camera. A pivot that is out of sight is looked at when the camera next turns or goes toward it.
+- `Camera::approach` leaves 85 % of the distance per notch, less 5 cm, and stops on the pivot.
+- Where the ground is in the way, both climb over it at the same distance and look down as much (`Camera::climb`). The middle of an entity that is lower than the eyes may go (1.83 m) is therefore not reached: the camera stops above it.
+- The middle button moves the camera so that the pivot follows the mouse. With no entity selected there is no distance to go by: a drag over the height of the view is worth 1 s of flight, and a notch of the wheel 0.1 s.
 
 ## Saved settings (`persist.rs`)
 

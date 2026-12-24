@@ -20,6 +20,8 @@ pub enum Icon {
     Wireframe,
     WireframeOnly,
     FrameSelection,
+    FlyCamera,
+    OrbitCamera,
 }
 
 impl Icon {
@@ -40,6 +42,8 @@ impl Icon {
             Self::Wireframe => [3, 1],
             Self::WireframeOnly => [4, 1],
             Self::FrameSelection => [0, 2],
+            Self::FlyCamera => [1, 2],
+            Self::OrbitCamera => [2, 2],
         };
         cell.map(|index| index * Self::CELL)
     }

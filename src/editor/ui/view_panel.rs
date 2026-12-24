@@ -1,8 +1,9 @@
 //! The 3D view: the image of the scene, and the camera controls, which work as
 //! in Unreal Editor. The right button flies the camera; the left one belongs to
-//! the tools.
+//! the tools. The other way to move the camera is in `camera_mode`.
 
 use super::{
+    camera_mode::{self, CameraMode, Orbit},
     drop_asset,
     form::{Panel, Ui},
     icons::Icon,
@@ -35,8 +36,17 @@ const WHEEL_BRUSH_STEP: f32 = 1.1;
 pub struct ViewInput {
     /// The right button went down over the view and is still held.
     pub flying: bool,
+    /// The same for the middle button, in the Orbit mode.
+    pub sliding: bool,
     /// The same for the left button.
     stroke: bool,
+}
+
+impl ViewInput {
+    /// Whether a button is held that moves the camera.
+    pub fn moves_camera(&self) -> bool {
+        self.flying || self.sliding
+    }
 }
 
 /// The part of the window that a view covers.
@@ -128,6 +138,24 @@ const MODES: [(RenderMode, Icon, &str, &str); 3] = [
         "Wireframe only: the wireframe alone on an empty background.",
     ),
 ];
+/// The ways to move the camera, in the order of their buttons.
+const CAMERAS: [(CameraMode, Icon, &str, &str); 2] = [
+    (
+        CameraMode::Fly,
+        Icon::FlyCamera,
+        "Fly camera",
+        "Fly camera: hold the right button to look around, with WASD and Q/E to move and the \
+         wheel to set the speed.",
+    ),
+    (
+        CameraMode::Orbit,
+        Icon::OrbitCamera,
+        "Orbit camera",
+        "Orbit camera: the right button turns around the selected entity, the wheel goes toward \
+         it and the middle button slides the view. With no entity selected, the right button \
+         looks around and the wheel moves forward and back.",
+    ),
+];
 const TOOLBAR_HEIGHT: f32 = 32.0;
 
 /// A row of buttons above the image that sets the rendering mode. F1 cycles
@@ -136,10 +164,15 @@ pub(super) fn toolbar(ui: &Ui, mode: &mut RenderMode) {
     ui.panel(Panel::ViewBar, || mode_buttons(ui, mode));
 }
 
-/// The same row over the scene, with the button that frames the selected entity.
+/// The same row over the scene, with the kind of camera and the button that frames the
+/// selected entity.
 pub(super) fn scene_toolbar(ui: &Ui, state: &EditorState, shell: &mut Shell, models: &Models) {
     ui.panel(Panel::ViewBar, || {
         mode_buttons(ui, &mut shell.render_mode);
+        ui.same_line();
+        ui.space();
+        ui.same_line();
+        camera_buttons(ui, shell);
         ui.same_line();
         ui.space();
         ui.same_line();
@@ -171,11 +204,24 @@ fn mode_buttons(ui: &Ui, current: &mut RenderMode) {
     }
 }
 
+fn camera_buttons(ui: &Ui, shell: &mut Shell) {
+    let buttons = CAMERAS.map(|(mode, icon, name, help)| ToolButton {
+        name,
+        help,
+        active: shell.camera_mode == mode,
+        icon: Some(icon),
+    });
+    if let Some(picked) = button_grid(ui, "##camera_mode", buttons, TOOLBAR_HEIGHT) {
+        shell.camera_mode = CAMERAS[picked].0;
+        shell.orbit = Orbit::default();
+    }
+}
+
 /// X does what the button does. Not while flying, while text is being typed, or while a
 /// field or a handle is held.
 pub(super) fn frame_key(sketch: &Sketch, state: &EditorState, shell: &mut Shell, models: &Models) {
     let input = sketch.input;
-    if shell.pane.input.flying || sketch.busy || input.ctrl() || input.alt() {
+    if shell.pane.input.moves_camera() || sketch.busy || input.ctrl() || input.alt() {
         return;
     }
     if sketch.is_key_pressed(VK_X) {
@@ -190,21 +236,32 @@ fn frame_entity(state: &EditorState, shell: &mut Shell, models: &Models, id: Ent
     /// The least that is framed: an entity without a model has no size, and the eyes
     /// stay too high above the ground to come close to a small one.
     const MIN_RADIUS_M: f32 = 1.5;
-    let (mut min, mut max) = (Vec3::INFINITY, Vec3::NEG_INFINITY);
-    extend_box(&state.entities, models, id, &mut min, &mut max);
-    if !(min.is_finite() && max.is_finite()) {
+    let Some((min, max)) = entity_box(state, models, id) else {
         return;
-    }
+    };
     let radius = (0.5 * min.distance(max)).max(MIN_RADIUS_M);
     let [width, height] = shell.pane.size.unwrap_or([1, 1]);
     // The editor's camera moves, so the view comes back to it.
     shell.through = None;
+    shell.orbit = Orbit::default();
     shell.camera.frame_sphere(
         0.5 * (min + max),
         radius,
         width as f32 / height as f32,
         &Floor::new(&state.map),
     );
+}
+
+/// The box of the world that holds an entity and its descendants, if any of them has a
+/// place.
+pub(super) fn entity_box(
+    state: &EditorState,
+    models: &Models,
+    id: EntityId,
+) -> Option<(Vec3, Vec3)> {
+    let (mut min, mut max) = (Vec3::INFINITY, Vec3::NEG_INFINITY);
+    extend_box(&state.entities, models, id, &mut min, &mut max);
+    (min.is_finite() && max.is_finite()).then_some((min, max))
 }
 
 /// Grows a box of the world to hold an entity and its descendants: their models, or
@@ -243,7 +300,13 @@ pub(super) fn cycle_mode(sketch: &Sketch, mode: &mut RenderMode) {
 }
 
 /// The image of the scene, with the camera controls.
-pub fn draw(sketch: &Sketch, state: &mut EditorState, shell: &mut Shell, curve: f32) {
+pub fn draw(
+    sketch: &Sketch,
+    state: &mut EditorState,
+    shell: &mut Shell,
+    models: &Models,
+    curve: f32,
+) {
     cycle_mode(sketch, &mut shell.render_mode);
     let Some(area) = shell.pane.area() else {
         return;
@@ -261,19 +324,36 @@ pub fn draw(sketch: &Sketch, state: &mut EditorState, shell: &mut Shell, curve: 
 
     // Only once the button is down: the click frame still holds the mouse
     // movement that led to it.
-    if shell.pane.input.flying {
+    let moving = shell.pane.input.moves_camera();
+    let brushing = hovered && !moving && state.tool_active();
+    let orbiting = shell.camera_mode == CameraMode::Orbit;
+    if orbiting {
+        // The wheel is the brush's, and a view through a camera entity stays as it is,
+        // until a button moves the camera.
+        let free = hovered && !brushing && !shell.pane.input.stroke && shell.through.is_none();
+        let wheel = if moving || free {
+            sketch.input.wheel()
+        } else {
+            0.0
+        };
+        camera_mode::update(sketch, state, shell, models, &area, wheel);
+    } else if moving {
         fly(sketch, shell.pane.look, &mut shell.camera);
     }
-    if hovered && !shell.pane.input.flying && state.tool_active() {
+    if brushing {
         resize_brush(sketch, state);
     }
     let input = &mut shell.pane.input;
     input.flying &= sketch.is_mouse_down(MouseButton::Right);
+    input.sliding &= sketch.is_mouse_down(MouseButton::Middle);
     input.stroke &= sketch.is_mouse_down(MouseButton::Left);
-    if !input.flying && !input.stroke && hovered {
+    if !input.moves_camera() && !input.stroke && hovered {
         if sketch.is_mouse_clicked(MouseButton::Right) {
             input.flying = true;
             // The editor's camera flies, so the view comes back to it.
+            shell.through = None;
+        } else if orbiting && sketch.is_mouse_clicked(MouseButton::Middle) {
+            input.sliding = true;
             shell.through = None;
         } else if sketch.is_mouse_clicked(MouseButton::Left) {
             input.stroke = true;
@@ -281,7 +361,7 @@ pub fn draw(sketch: &Sketch, state: &mut EditorState, shell: &mut Shell, curve: 
     }
 
     // The same matrix as the one the renderer draws this frame with.
-    let (pressed, flying) = (input.stroke, input.flying);
+    let (pressed, moving) = (input.stroke, input.moves_camera());
     let seen = shell.view_camera(&state.entities);
     let frame = Frame::new(scene_size, &seen, shell.animation, 0.0, false, 80.0, 80.0);
     let mut view = ViewState {
@@ -293,7 +373,7 @@ pub fn draw(sketch: &Sketch, state: &mut EditorState, shell: &mut Shell, curve: 
         ray: None,
         pressed,
     };
-    view.ray = (hovered && !flying).then(|| view.ray_through(mouse));
+    view.ray = (hovered && !moving).then(|| view.ray_through(mouse));
     match shell.through.and_then(|id| state.entities.name(id)) {
         // Seen through a camera the view is a picture: no tool works on it.
         Some(name) => frame_of_camera(sketch, &area, name),

@@ -74,6 +74,18 @@ Lire le bloc JSON ci-dessous. Chaque clé de icons est un identifiant stable. re
       "rect_px": [0,256,128,128],
       "uv0": [0,0.666667],
       "uv1": [0.2,1]
+    },
+    "fly_camera": {
+      "label": "Fly camera",
+      "rect_px": [128,256,128,128],
+      "uv0": [0.2,0.666667],
+      "uv1": [0.4,1]
+    },
+    "orbit_camera": {
+      "label": "Orbit camera",
+      "rect_px": [256,256,128,128],
+      "uv0": [0.4,0.666667],
+      "uv1": [0.6,1]
     }
   }
 }

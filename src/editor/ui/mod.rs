@@ -6,6 +6,7 @@ pub mod atmosphere_group;
 pub mod biome_group;
 pub mod biome_panel;
 pub mod biome_preview;
+pub mod camera_mode;
 pub mod drop_asset;
 pub mod entity_panel;
 pub mod file_menu;
@@ -43,6 +44,7 @@ use crate::{
     renderer::{Guide, RenderMode, Renderer},
     scene::{Animation, ModelInstance},
 };
+use camera_mode::{CameraMode, Orbit};
 use drop_asset::HeldAsset;
 use form::Ui;
 use library::Library;
@@ -108,6 +110,9 @@ pub enum SceneItem {
 pub struct Shell {
     pub camera: Camera,
     pub animation: Animation,
+    /// How the mouse and the keys move the camera.
+    pub camera_mode: CameraMode,
+    pub orbit: Orbit,
     /// How the view draws the scene.
     pub render_mode: RenderMode,
     /// Whether the status bar is shown.
@@ -151,6 +156,8 @@ impl Shell {
         Self {
             camera,
             animation,
+            camera_mode: CameraMode::default(),
+            orbit: Orbit::default(),
             render_mode: RenderMode::default(),
             status_bar: true,
             library: Library::default(),
@@ -264,7 +271,7 @@ fn scene_view(
     // Before the view, so that all of this frame sees the camera where it goes.
     view_panel::frame_key(sketch, state, shell, renderer.models());
     let curve = renderer.look().drop_per_square_metre();
-    view_panel::draw(sketch, state, shell, curve);
+    view_panel::draw(sketch, state, shell, renderer.models(), curve);
     if shell.through.is_some() {
         if sketch.is_key_pressed(VK_ESCAPE) {
             shell.through = None;
@@ -287,10 +294,10 @@ fn entity_tools(
     // A folder has no place in the view: no handles and no marker.
     let selected =
         scene_panel::selected_entity(state, shell).filter(|&id| !state.entities.is_folder(id));
-    let flying = shell.pane.input.flying;
+    let moving = shell.pane.input.moves_camera();
     // Hidden by what is in front of them, unlike the handles drawn next.
     shell.guides = visuals::guides(state, renderer.models(), selected);
-    let taken = transform_tool::update(sketch, state, selected, flying);
+    let taken = transform_tool::update(sketch, state, selected, moving);
     match markers::update(sketch, state, renderer.models(), selected, taken) {
         Some(Click::Marker(id)) => scene_panel::select(state, shell, id),
         Some(Click::Scene(view, ray)) => {
@@ -343,16 +350,25 @@ fn scene_status(ui: &Ui, state: &EditorState, shell: &Shell) {
             crate::scene::MAX_LIGHTS
         );
     }
-    let controls = if shell.pane.input.flying {
-        format!(
-            "WASD, Q/E fly  Shift faster  Wheel {:.0} km/h",
-            shell.camera.speed_kmh
-        )
-    } else {
-        format!(
+    let speed = shell.camera.speed_kmh;
+    let controls = match shell.camera_mode {
+        CameraMode::Fly if shell.pane.input.flying => {
+            format!("WASD, Q/E fly  Shift faster  Wheel {speed:.0} km/h")
+        }
+        CameraMode::Fly => format!(
             "Wheel brush size   Hold the right button to fly   |   {} FPS",
             shell.fps
-        )
+        ),
+        CameraMode::Orbit => {
+            let mouse = if scene_panel::selected_entity(state, shell).is_some() {
+                "Right button orbit   Middle button slide   Wheel closer"
+            } else if state.tool_active() {
+                "Right button look   Middle button slide   Wheel brush size"
+            } else {
+                "Right button look   Middle button slide   Wheel move"
+            };
+            format!("{mouse}   |   {} FPS", shell.fps)
+        }
     };
     ui.status(description, controls);
 }

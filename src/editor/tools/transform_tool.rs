@@ -126,15 +126,15 @@ fn axes_of(tool: Tool, local: bool, rotation: Quat) -> [Vec3; 3] {
 }
 
 /// Runs once per frame while the Scene workspace shows the view, before the
-/// brushes. Returns whether a handle has the mouse, so that a click is not also a
+/// brushes. `moving` says that a button moves the camera. Returns whether a handle has the mouse, so that a click is not also a
 /// click on a marker.
 pub fn update(
     sketch: &Sketch,
     state: &mut EditorState,
     selected: Option<EntityId>,
-    flying: bool,
+    moving: bool,
 ) -> bool {
-    keys(sketch, state, flying);
+    keys(sketch, state, moving);
     let (Some(view), Some(tool), Some(id)) = (state.view, state.transform.tool, selected) else {
         state.transform.drag = None;
         return false;
@@ -190,10 +190,10 @@ pub fn update(
     hovered.is_some()
 }
 
-fn keys(sketch: &Sketch, state: &mut EditorState, flying: bool) {
+fn keys(sketch: &Sketch, state: &mut EditorState, moving: bool) {
     let input = sketch.input;
     // W, E and Q move the camera while flying, and typing is typing.
-    if flying || sketch.busy || input.ctrl() || input.alt() || state.transform.drag.is_some() {
+    if moving || sketch.busy || input.ctrl() || input.alt() || state.transform.drag.is_some() {
         return;
     }
     for tool in Tool::ALL {
