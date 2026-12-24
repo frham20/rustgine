@@ -136,7 +136,7 @@ fn new_map(ui: &Ui, files: &mut FileMenu) {
     label(ui, column, "Spacing");
     spacing(ui, "##new_spacing", &mut files.step_m);
     let side_m = files.side_km * 1000.0;
-    grid(ui, side_m, files.step_m);
+    grid(ui, side_m, files.step_m, false);
     let create = ui.button("Create flat map");
     ui.same_line();
     let cancel = ui.button("Cancel") || ui.dismissed();

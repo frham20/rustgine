@@ -277,10 +277,15 @@ impl Stage<'_> {
             let sync = &mut self.world.map_sync;
             let map = terrain.map();
             let boxes = shown.cover.changes(&shape.cover);
+            // Most blocks of a map are far from all of them.
+            let around = (boxes.iter().copied())
+                .reduce(|(min, max), (low, high)| (min.min(low), max.max(high)));
             sync.changes.mark_blocks(map, |rect| {
                 let low = map.position(rect.min.x, rect.min.y);
                 let high = low + (rect.max - rect.min).as_vec2() * map.step_m;
-                (boxes.iter()).any(|(min, max)| low.cmple(*max).all() && high.cmpge(*min).all())
+                let meets =
+                    |(min, max): &(Vec2, Vec2)| low.cmple(*max).all() && high.cmpge(*min).all();
+                around.as_ref().is_some_and(meets) && boxes.iter().any(meets)
             });
             sync.edited = Instant::now();
         }

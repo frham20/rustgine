@@ -163,10 +163,13 @@ pub(in crate::editor) fn spacing(ui: &Ui, id: &str, step_m: &mut f32) {
     );
 }
 
-/// The grid that a map of this size and spacing gets, and the memory that it takes.
-pub(in crate::editor) fn grid(ui: &Ui, side_m: f32, step_m: f32) {
+/// The grid that a map of this size and spacing gets, and the memory that it takes, with or
+/// without `roads`.
+pub(in crate::editor) fn grid(ui: &Ui, side_m: f32, step_m: f32, roads: bool) {
     /// The map and the copy that the renderer compares with, in bytes per sample.
     const MEMORY: f32 = 8.0;
+    /// The relief without the roads.
+    const NATURAL: f32 = 4.0;
     /// The heights, and the normals with their mips.
     const VIDEO_MEMORY: f32 = 4.0 + 4.0 * 4.0 / 3.0;
     let (cells, step_m) = grid_for(side_m, step_m);
@@ -177,7 +180,7 @@ pub(in crate::editor) fn grid(ui: &Ui, side_m: f32, step_m: f32) {
     ));
     ui.text_dim(format!(
         "About {:.0} MB of memory, {:.0} MB of video memory",
-        megabytes(MEMORY),
+        megabytes(MEMORY + if roads { NATURAL } else { 0.0 }),
         megabytes(VIDEO_MEMORY)
     ));
 }
@@ -189,7 +192,7 @@ pub fn resolution(ui: &Ui, state: &mut EditorState) {
     label(ui, column, "Spacing");
     spacing(ui, "##map_spacing", &mut step_m);
     let side_m = state.map.side_m();
-    grid(ui, side_m, step_m);
+    grid(ui, side_m, step_m, state.map.roads.bytes() > 0);
     state.spacing_m = Some(step_m);
     let same = grid_for(side_m, step_m).0 == state.map.cells;
     let disabled = ui.disabled(same);

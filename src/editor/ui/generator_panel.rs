@@ -78,7 +78,7 @@ pub fn settings(ui: &Ui, state: &mut EditorState) {
     params.side_m = side_km * 1000.0;
     label(ui, column, "Spacing");
     spacing(ui, "##spacing", &mut params.step_m);
-    grid(ui, params.side_m, params.step_m);
+    grid(ui, params.side_m, params.step_m, false);
     label(ui, column, "Relief");
     slider(
         ui,

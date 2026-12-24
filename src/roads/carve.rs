@@ -157,32 +157,38 @@ impl<'a> Chunk<'a> {
             }
             Part::Road(line, range) => {
                 let stations = &line.stations;
-                // Where `p` falls along the segment that starts at a station.
+                // Where `p` falls along the segment that starts at a station, and where that
+                // segment ends: the division waits until `p` is beside it.
                 let along = |i: usize| {
                     let way = stations[i + 1].at - stations[i].at;
-                    (p - stations[i].at).dot(way) / way.length_squared().max(1e-12)
+                    let along = (p - stations[i].at).dot(way);
+                    (along, way.length_squared().max(1e-12))
                 };
                 let last = stations.len() - 2;
                 // Beyond the end of the segment before the first one of the chunk.
                 let mut past = match range.start {
                     0 => !line.shared[0],
-                    start => along(start - 1) > 1.0,
+                    start => {
+                        let (t, end) = along(start - 1);
+                        t > end
+                    }
                 };
                 for i in range.clone() {
-                    let t = along(i);
+                    let (t, end) = along(i);
                     let (a, b) = (&stations[i], &stations[i + 1]);
                     if t < 0.0 {
                         if past {
                             visit(p.distance(a.at), a.y - UNDER_M, &a.section);
                         }
-                    } else if t <= 1.0 {
+                    } else if t <= end {
+                        let t = t / end;
                         let section = a.section.lerp(b.section, t);
                         let y = a.y + (b.y - a.y) * t;
                         visit(p.distance(a.at.lerp(b.at, t)), y - UNDER_M, &section);
                     } else if i == last && !line.shared[1] {
                         visit(p.distance(b.at), b.y - UNDER_M, &b.section);
                     }
-                    past = t > 1.0;
+                    past = t > end;
                 }
             }
         }
