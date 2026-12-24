@@ -7,7 +7,7 @@ use super::{
     EditorState,
 };
 use crate::{
-    biomes::biome::{Biome, BiomeTree, MAX_TREES},
+    biomes::biome::{Biome, BiomeTree, TreeKind, MAX_TREES},
     ecs::id::{MaterialId, ModelId},
     trees::{
         file::Tree,
@@ -274,27 +274,42 @@ impl EditorState {
 /// and at about the height that it has in the library. Without a share, the forest never
 /// grows it.
 pub fn tree_for(biome: &Biome, name: &str, tree: Tree, share: f32) -> Result<BiomeTree, String> {
+    let height = tree.params.clamped().height_m;
+    Ok(BiomeTree {
+        name: name_in(biome, name)?,
+        kind: TreeKind::Conifer {
+            params: tree.params,
+            lod: tree.lod,
+            height_min_m: (height * 0.7).clamp(MIN_HEIGHT_M, MAX_HEIGHT_M),
+            height_max_m: (height * 1.3).clamp(MIN_HEIGHT_M, MAX_HEIGHT_M),
+        },
+        share,
+    })
+}
+
+/// The same for a model of the library, at about the size that it has.
+pub fn model_for(biome: &Biome, name: &str, id: ModelId, share: f32) -> Result<BiomeTree, String> {
+    Ok(BiomeTree {
+        share,
+        ..BiomeTree::model(&name_in(biome, name)?, id)
+    })
+}
+
+/// The name under which `biome` can take in one more tree or model called `name`:
+/// "Pine", then "Pine 2".
+fn name_in(biome: &Biome, name: &str) -> Result<String, String> {
     if biome.trees.len() >= MAX_TREES {
         return Err(format!(
-            "The biome {} already has {MAX_TREES} trees, which is the most that a biome can have.",
+            "The biome {} already has {MAX_TREES} trees and models, which is the most that a \
+             biome can have.",
             biome.name
         ));
     }
-    // "Pine", then "Pine 2".
-    let name = (1..)
+    let free = (1..)
         .map(|number| match number {
             1 => name.to_owned(),
             _ => format!("{name} {number}"),
         })
-        .find(|name| biome.trees.iter().all(|tree| tree.name != *name))
-        .unwrap_or_default();
-    let height = tree.params.clamped().height_m;
-    Ok(BiomeTree {
-        name,
-        params: tree.params,
-        lod: tree.lod,
-        share,
-        height_min_m: (height * 0.7).clamp(MIN_HEIGHT_M, MAX_HEIGHT_M),
-        height_max_m: (height * 1.3).clamp(MIN_HEIGHT_M, MAX_HEIGHT_M),
-    })
+        .find(|name| biome.trees.iter().all(|tree| tree.name != *name));
+    Ok(free.unwrap_or_default())
 }

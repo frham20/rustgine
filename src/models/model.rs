@@ -182,6 +182,16 @@ impl Distances {
         self
     }
 
+    /// The distances as the culling of the forest takes them, for a model of `levels`
+    /// levels: the level of a copy is the first whose end it is nearer than, and past the
+    /// fourth it is not drawn.
+    pub fn level_ends(&self, levels: usize) -> [f32; MAX_LEVELS] {
+        // Far enough for any map, and its square is still a number.
+        let mut ends = [self.hide_m.unwrap_or(1.0e9); MAX_LEVELS];
+        ends[..levels - 1].copy_from_slice(&self.ends_m[..levels - 1]);
+        ends
+    }
+
     /// The level that a model of `levels` levels shows at this distance; `None` past
     /// the one where it is no longer drawn.
     pub fn level_at(&self, distance_m: f32, levels: usize) -> Option<usize> {
@@ -255,4 +265,27 @@ pub fn bounds(level: &Level) -> (Vec3, Vec3) {
         (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN)),
         |(min, max), p| (min.min(p), max.max(p)),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The ends that the forest's culling takes give the level that `level_at` gives.
+    #[test]
+    fn the_ends_of_the_culling_give_the_same_levels() {
+        for hide_m in [Some(300.0), None] {
+            let distances = Distances {
+                ends_m: [50.0, 100.0, 200.0],
+                hide_m,
+            };
+            for levels in 1..=MAX_LEVELS {
+                let ends = distances.level_ends(levels);
+                for distance in [0.0, 49.0, 50.0, 150.0, 200.0, 299.0, 300.0, 5000.0] {
+                    let culled = ends.iter().position(|&end| distance < end);
+                    assert_eq!(culled, distances.level_at(distance, levels));
+                }
+            }
+        }
+    }
 }

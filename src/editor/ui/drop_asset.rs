@@ -3,6 +3,7 @@
 
 use super::{scene_panel, view_panel::Area, Shell};
 use crate::{
+    biomes::biome::TreeKind,
     editor::{
         assets::{tree_for, Asset},
         tools::{gizmo, pick::pick},
@@ -102,10 +103,9 @@ fn plant(state: &mut EditorState, name: &str, at: Vec2) -> Result<(), String> {
     let tree = state.current_tree(name)?;
     let height = tree.params.clamped().height_m;
     let mut biome = state.map.biome.clone();
-    let known = biome
-        .trees
-        .iter()
-        .position(|kept| kept.params == tree.params);
+    let known = biome.trees.iter().position(
+        |kept| matches!(kept.kind, TreeKind::Conifer { params, .. } if params == tree.params),
+    );
     let species = match known {
         Some(species) => species,
         None => {

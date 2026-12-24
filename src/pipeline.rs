@@ -53,9 +53,9 @@ pub const MODEL_CONSTANTS: u32 = 10;
 /// bloom level, or the number of levels that the output adds.
 pub const PASS_CONSTANT_ROOT: u32 = 1;
 /// The root constants of the forest's culling: the number of stands and of trees, the distances
-/// at which the levels of a tree end and the indices of the five levels, as `ForestCull` in
-/// `forest_cull.hlsl`.
-pub const FOREST_CONSTANTS: u32 = 11;
+/// at which the levels of a tree end, the indices of the five levels and the space that a tree
+/// takes, as `ForestCull` in `forest_cull.hlsl`.
+pub const FOREST_CONSTANTS: u32 = 16;
 
 pub const INDEXED_INSTANCE_STRIDE: u32 =
     (size_of::<u32>() + size_of::<D3D12_DRAW_INDEXED_ARGUMENTS>()) as u32;
@@ -430,29 +430,40 @@ impl ModelFaces {
     const ALL: [Self; 3] = [Self::Front, Self::TwoSided, Self::Cutout];
 }
 
+/// What moves the copies of a model, which is what their vertex shader reads.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ModelMotion {
+    /// Each copy has its matrix.
+    Rest,
+    /// Each copy has a matrix for itself and one for each bone.
+    Posed,
+    /// The forest of a biome scatters the copies.
+    Scattered,
+}
+
 #[derive(Clone)]
 struct ModelPipeline {
     surface: SurfacePipelines,
     shadow: ID3D12PipelineState,
 }
 
-/// The pipelines of the models, in the order of `ModelFaces::ALL`: for the models at
-/// rest, then for those that their bones move.
+/// The pipelines of the models, in the order of `ModelFaces::ALL`, for each
+/// `ModelMotion`.
 #[derive(Clone)]
-pub struct ModelPipelines([Vec<ModelPipeline>; 2]);
+pub struct ModelPipelines([Vec<ModelPipeline>; 3]);
 
 impl ModelPipelines {
     pub fn surface(
         &self,
         faces: ModelFaces,
-        posed: bool,
+        motion: ModelMotion,
         pass: SurfacePass,
     ) -> &ID3D12PipelineState {
-        self.0[usize::from(posed)][faces as usize].surface.get(pass)
+        self.0[motion as usize][faces as usize].surface.get(pass)
     }
 
-    pub fn shadow(&self, faces: ModelFaces, posed: bool) -> &ID3D12PipelineState {
-        &self.0[usize::from(posed)][faces as usize].shadow
+    pub fn shadow(&self, faces: ModelFaces, motion: ModelMotion) -> &ID3D12PipelineState {
+        &self.0[motion as usize][faces as usize].shadow
     }
 }
 
@@ -467,6 +478,8 @@ pub struct SceneryPipelines {
     pub count_forest: ID3D12PipelineState,
     pub scan_forest: ID3D12PipelineState,
     pub scatter_forest: ID3D12PipelineState,
+    /// Fills the draw commands of the materials of a grove of a model.
+    pub parts_forest: ID3D12PipelineState,
     pub forest_draw: ID3D12CommandSignature,
     pub land: SurfacePipelines,
     pub lake: SurfacePipelines,
@@ -743,16 +756,16 @@ impl Pipelines {
                     },
                 )
             };
-            // The anchoring reads the ground and moves the trees; its only constant is the
-            // number of trees.
+            // The anchoring reads the ground and moves the trees; its constants are the number
+            // of trees and how deep they go into the ground.
             let forest_root = signature(&[
                 root_descriptor(D3D12_ROOT_PARAMETER_TYPE_CBV, 0),
                 terrain_surface_table(),
                 root_descriptor(D3D12_ROOT_PARAMETER_TYPE_UAV, 0),
-                constants(1),
+                constants(2),
             ])?;
-            // The culling reads the stands and the trees, and writes the counts, the lists and the
-            // draw commands.
+            // The culling reads the stands, the trees and the materials of a model, and writes the
+            // counts, the lists and the draw commands.
             let cull_root = signature(&[
                 root_descriptor(D3D12_ROOT_PARAMETER_TYPE_CBV, 0),
                 root_descriptor(D3D12_ROOT_PARAMETER_TYPE_SRV, 7),
@@ -761,6 +774,7 @@ impl Pipelines {
                 root_descriptor(D3D12_ROOT_PARAMETER_TYPE_UAV, 1),
                 root_descriptor(D3D12_ROOT_PARAMETER_TYPE_UAV, 2),
                 constants(FOREST_CONSTANTS),
+                root_descriptor(D3D12_ROOT_PARAMETER_TYPE_SRV, 9),
             ])?;
             let compute = |root: &ID3D12RootSignature, entry| {
                 let mut desc = D3D12_COMPUTE_PIPELINE_STATE_DESC {
@@ -776,6 +790,7 @@ impl Pipelines {
             let count_forest = compute(&cull_root, shader!("count_forest"));
             let scan_forest = compute(&cull_root, shader!("scan_forest"));
             let scatter_forest = compute(&cull_root, shader!("scatter_forest"));
+            let parts_forest = compute(&cull_root, shader!("parts_forest"));
             let surface = |vs, ps, faces, target| {
                 SurfacePipelines::new(
                     states(true, false, SCENE_FORMAT, faces),
@@ -791,6 +806,7 @@ impl Pipelines {
                 count_forest: count_forest?,
                 scan_forest: scan_forest?,
                 scatter_forest: scatter_forest?,
+                parts_forest: parts_forest?,
                 forest_draw: instance_commands(device, &root, false)?,
                 land: surface(
                     shader!("land_vs"),
@@ -883,11 +899,11 @@ impl Pipelines {
                 }
                 desc
             };
-            let pipeline = |faces, posed| {
-                let (vertex, layout) = if posed {
-                    (shader!("model_posed_vs"), &layout[..])
-                } else {
-                    (shader!("model_vs"), &layout[..3])
+            let pipeline = |faces, motion| {
+                let (vertex, layout) = match motion {
+                    ModelMotion::Rest => (shader!("model_vs"), &layout[..3]),
+                    ModelMotion::Posed => (shader!("model_posed_vs"), &layout[..]),
+                    ModelMotion::Scattered => (shader!("model_scattered_vs"), &layout[..3]),
                 };
                 let (pixel, shadow_pixel) = if faces == ModelFaces::Cutout {
                     (shader!("model_cutout_ps"), shader!("model_shadow_ps"))
@@ -904,12 +920,16 @@ impl Pipelines {
                     shadow: with_layout(states(true, faces), vertex, shadow_pixel, layout)?,
                 })
             };
-            let all = |posed| -> Result<Vec<_>> {
+            let all = |motion| -> Result<Vec<_>> {
                 (ModelFaces::ALL.into_iter())
-                    .map(|faces| pipeline(faces, posed))
+                    .map(|faces| pipeline(faces, motion))
                     .collect()
             };
-            ModelPipelines([all(false)?, all(true)?])
+            ModelPipelines([
+                all(ModelMotion::Rest)?,
+                all(ModelMotion::Posed)?,
+                all(ModelMotion::Scattered)?,
+            ])
         };
         let scene_pipelines = ScenePipelines {
             models,

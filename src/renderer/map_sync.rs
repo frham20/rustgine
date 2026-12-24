@@ -4,11 +4,11 @@
 
 use super::{
     scene::{LandformMaps, RenderScene},
-    scenery::Follow,
+    scenery::{Follow, Grown},
     world::Stage,
 };
 use crate::{
-    biomes::biome::{Biome, MAX_TREES},
+    biomes::biome::{Biome, BiomeTree, TreeKind, MAX_TREES},
     gpu::{buffer, transition, upload},
     roads::shape::Shape,
     terrain::{
@@ -73,6 +73,14 @@ fn tree_key(params: &ConiferParams) -> TreeKey {
     key
 }
 
+/// The parameters of the conifers of a biome.
+fn conifers(biome: &Biome) -> impl Iterator<Item = ConiferParams> + '_ {
+    biome.trees.iter().filter_map(|tree| match tree.kind {
+        TreeKind::Conifer { params, .. } => Some(params),
+        TreeKind::Model { .. } => None,
+    })
+}
+
 /// The trees of the biomes that were on screen, grown from their parameters.
 /// Growing a tree takes about as long as a second, so a job does it on other
 /// threads while the frames go on.
@@ -105,10 +113,10 @@ impl Growth {
         self.collect();
         let missing = |growth: &Self| -> Vec<(TreeKey, ConiferParams)> {
             let mut missing: Vec<(TreeKey, ConiferParams)> = Vec::new();
-            for tree in &biome.trees {
-                let key = tree_key(&tree.params);
+            for params in conifers(biome) {
+                let key = tree_key(&params);
                 if !growth.grown.contains_key(&key) && !missing.iter().any(|(k, _)| *k == key) {
-                    missing.push((key, tree.params));
+                    missing.push((key, params));
                 }
             }
             missing
@@ -141,13 +149,16 @@ impl Growth {
     }
 
     /// The trees of `biome`, once `ready` said that they are grown.
-    fn trees_of(&self, biome: &Biome) -> Vec<(ConiferParams, Arc<MapTrees>)> {
+    fn trees_of(&self, biome: &Biome) -> Vec<Grown> {
         biome
             .trees
             .iter()
-            .filter_map(|tree| {
-                let grown = self.grown.get(&tree_key(&tree.params))?;
-                Some((tree.params, Arc::clone(grown)))
+            .filter_map(|tree| match tree.kind {
+                TreeKind::Conifer { params, .. } => {
+                    let grown = self.grown.get(&tree_key(&params))?;
+                    Some(Grown::Conifer(params, Arc::clone(grown)))
+                }
+                TreeKind::Model { id, .. } => Some(Grown::Model(id)),
             })
             .collect()
     }
@@ -159,7 +170,7 @@ impl Growth {
         if self.grown.len() <= MAX_KEPT {
             return;
         }
-        let keys: Vec<TreeKey> = biome.trees.iter().map(|t| tree_key(&t.params)).collect();
+        let keys: Vec<TreeKey> = conifers(biome).map(|params| tree_key(&params)).collect();
         self.grown.retain(|key, _| keys.contains(key));
     }
 }
@@ -327,11 +338,7 @@ impl Stage<'_> {
 
     /// Whether the meshes on screen are those of the trees of `biome`.
     fn shows_species(&self, biome: &Biome) -> bool {
-        self.world
-            .scene
-            .scenery
-            .species()
-            .eq(biome.trees.iter().map(|tree| &tree.params))
+        self.world.scene.scenery.shows(biome)
     }
 
     /// Shows the trees of `biome` as they grow, but does not sow the forest
@@ -348,7 +355,7 @@ impl Stage<'_> {
         self.world
             .scene
             .scenery
-            .set_distances(biome.trees.iter().map(|tree| tree.lod));
+            .set_distances(biome.trees.iter().map(BiomeTree::lod));
         self.gpu.growth.keep_only(biome);
         Ok(())
     }
@@ -362,7 +369,7 @@ impl Stage<'_> {
             self.world
                 .scene
                 .scenery
-                .set_distances(biome.trees.iter().map(|tree| tree.lod));
+                .set_distances(biome.trees.iter().map(BiomeTree::lod));
             // The forest is sown again when the biome changes how it is sown.
             let resown = self.world.scene.terrain.set_biome(biome);
             if resown {
@@ -383,10 +390,9 @@ impl Stage<'_> {
             scene.scenery.set_trees(device, list, staging, &grown)?;
             scene
                 .scenery
-                .set_distances(biome.trees.iter().map(|tree| tree.lod));
-            // The canopy of the ground goes with the first tree and the last.
-            let canopy_changes =
-                scene.terrain.map().biome.trees.is_empty() != biome.trees.is_empty();
+                .set_distances(biome.trees.iter().map(BiomeTree::lod));
+            // The canopy of the ground goes with the first conifer and the last.
+            let canopy_changes = scene.terrain.map().biome.has_conifer() != biome.has_conifer();
             scene.terrain.set_biome(biome);
             if canopy_changes && scene.terrain.map().forest {
                 scene.refresh_landforms(device, list, staging)?;

@@ -60,7 +60,8 @@ pub enum Takes {
     #[default]
     Nothing,
     Entities,
-    Trees,
+    /// What a biome takes in: the trees and the models of the library.
+    Flora,
     /// The assets and the folders of the library.
     Assets,
 }
@@ -70,7 +71,7 @@ impl Takes {
         match self {
             Self::Nothing => false,
             Self::Entities => matches!(drag, Drag::Entity(_)),
-            Self::Trees => matches!(drag, Drag::Asset(Asset::Tree(_))),
+            Self::Flora => matches!(drag, Drag::Asset(Asset::Tree(_) | Asset::Model(_))),
             Self::Assets => matches!(drag, Drag::Asset(_) | Drag::Folder(_)),
         }
     }

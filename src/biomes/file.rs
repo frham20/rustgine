@@ -1,6 +1,7 @@
 //! `.rgbiome`: a biome as `key=value` lines of text, like `.rgtree`. It holds the
-//! whole parameters of each tree, not a name to look up, so it does not depend on
-//! the library of the machine that reads it.
+//! whole parameters of each conifer, not a name to look up, so they do not depend on
+//! the library of the machine that reads it. A model is named by its identity, and
+//! is that of the library of that machine.
 //!
 //! ```text
 //! rgbiome=1
@@ -11,9 +12,13 @@
 //! tree.0.share=60
 //! tree.0.height_min=11
 //! tree.0.lod0_end_m=45
+//! tree.1.name=Rock
+//! tree.1.model=9f3a61c2d07b4e18
+//! tree.1.scale_min=0.8
 //! ```
 //!
-//! The trees are `tree.0.` upwards, as many as have a name. A key that the file
+//! The trees are `tree.0.` upwards, as many as have a name. One with a `model` is
+//! that model; the others are conifers. A key that the file
 //! lacks, or gives as something other than a number, keeps the value of the
 //! default biome (for a tree, the default parameters of the tree editor); a
 //! number out of its range comes back into it. The distances at which a tree's levels of detail end
@@ -21,7 +26,10 @@
 //! before they could be set.
 
 use super::biome::{clean_name, Biome, BiomeTree, MAX_TREES};
-use crate::trees::params::{ConiferParams, Field};
+use crate::{
+    ecs::id::ModelId,
+    trees::params::{ConiferParams, Field},
+};
 use std::{collections::HashMap, fs, io, path::Path};
 
 pub const EXTENSION: &str = "rgbiome";
@@ -33,6 +41,9 @@ fn text(biome: &Biome) -> String {
     let mut out = format!("{EXTENSION}={VERSION}\nname={}\n", biome.name);
     for (i, tree) in biome.trees.iter().enumerate() {
         out += &format!("tree.{i}.name={}\n", tree.name);
+        if let Some(id) = tree.model_id() {
+            out += &format!("tree.{i}.model={:016x}\n", id.bits());
+        }
     }
     let mut copy = biome.clone();
     let mut write = |key: &str, field: Field| {
@@ -66,8 +77,18 @@ pub fn parse(text: &str) -> Result<Biome, String> {
         biome.name = clean_name(name);
     }
     biome.trees = (0..MAX_TREES)
-        .map_while(|i| lines.get(format!("tree.{i}.name").as_str()))
-        .map(|name| BiomeTree::new(&clean_name(name), ConiferParams::default()))
+        .map_while(|i| Some((i, lines.get(format!("tree.{i}.name").as_str())?)))
+        .map(|(i, name)| {
+            let name = clean_name(name);
+            let model = lines
+                .get(format!("tree.{i}.model").as_str())
+                .and_then(|bits| u64::from_str_radix(bits, 16).ok())
+                .and_then(ModelId::from_bits);
+            match model {
+                Some(id) => BiomeTree::model(&name, id),
+                None => BiomeTree::new(&name, ConiferParams::default()),
+            }
+        })
         .collect();
     let mut read = |key: &str, field: Field| {
         let Some(text) = lines.get(key) else { return };
@@ -100,6 +121,7 @@ pub fn save(biome: &Biome, path: &Path) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::biomes::biome::TreeKind;
     use crate::trees::lod::LodDistances;
 
     /// What a biome writes reads back as the same biome.
@@ -118,13 +140,24 @@ mod tests {
         biome.grass.density_percent = 240;
         biome.trees.push(BiomeTree {
             name: "Spruce".into(),
-            params: crate::trees::params::ConiferParams::SPRUCE,
-            lod: crate::trees::lod::LodDistances {
-                ends_m: [30.0, 80.0, 200.0, 1800.0],
+            kind: TreeKind::Conifer {
+                params: crate::trees::params::ConiferParams::SPRUCE,
+                lod: crate::trees::lod::LodDistances {
+                    ends_m: [30.0, 80.0, 200.0, 1800.0],
+                },
+                height_min_m: 9.0,
+                height_max_m: 33.3,
             },
             share: 12.5,
-            height_min_m: 9.0,
-            height_max_m: 33.3,
+        });
+        biome.trees.push(BiomeTree {
+            name: "Rock".into(),
+            kind: TreeKind::Model {
+                id: ModelId::from_bits(0x00C0_FFEE).unwrap(),
+                scale_min: 0.5,
+                scale_max: 3.0,
+            },
+            share: 40.0,
         });
         assert_eq!(parse(&text(&biome)).unwrap(), biome);
     }
@@ -140,13 +173,12 @@ mod tests {
         assert_eq!(biome.trees.len(), 2);
         assert_eq!(biome.trees[0].share, 30.0);
         assert_eq!(biome.trees[1].share, 100.0);
-        assert_eq!(biome.trees[1].height_min_m, 60.0);
-        assert_eq!(biome.trees[1].height_max_m, 60.0);
+        assert_eq!(biome.trees[1].size_range(), [60.0, 60.0]);
         // A file from before the distances could be set has the default ones.
         assert!(biome
             .trees
             .iter()
-            .all(|tree| tree.lod == LodDistances::DEFAULT));
+            .all(|tree| tree.lod() == LodDistances::DEFAULT));
         assert_eq!(biome.grass.density_percent, 50);
         assert!(parse("name=Test").is_err());
     }

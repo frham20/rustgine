@@ -5,6 +5,7 @@ mod batches;
 mod loading;
 mod materials;
 
+pub(super) use self::loading::MAX_PARTS;
 use self::{
     batches::{Batch, Batches, Placement, Shape},
     loading::{Answer, GpuModel, Loaded, Loader, Source, Upload},
@@ -15,10 +16,11 @@ use crate::{
     ecs::id::{MaterialId, ModelId},
     gpu::{buffer, transition, upload, Descriptors, SRV},
     materials::Params,
-    models::model::{Bone, Distances, Material, Model, Skin, Vertex},
+    models::model::{Bone, Distances, Material, Model, Part, Skin, Vertex},
     pipeline::{
-        ModelFaces, ModelPipelines, SurfacePass, INSTANCE_BASE_ROOT, MODEL_CONSTANTS,
-        MODEL_MATERIAL_ROOT, MODEL_PICTURES_ROOT, PASS_CONSTANT_ROOT, TREE_LIST_ROOT,
+        ModelFaces, ModelMotion, ModelPipelines, SurfacePass, INDEXED_INSTANCE_STRIDE,
+        INSTANCE_BASE_ROOT, MODEL_CONSTANTS, MODEL_MATERIAL_ROOT, MODEL_PICTURES_ROOT,
+        PASS_CONSTANT_ROOT, TREE_LIST_ROOT,
     },
     scene::{Frame, ModelInstance, SHADOW_CASCADES},
     terrain::Projection,
@@ -66,6 +68,26 @@ struct Look {
 struct Ready {
     gpu: GpuModel,
     looks: Vec<Look>,
+    /// The request that it answers: another one says that the model was loaded again.
+    ticket: u64,
+}
+
+/// What the forest of a biome needs to know of a model, to cull and draw the copies
+/// that it scatters.
+pub(super) struct Scattered {
+    /// Changes when the model is loaded again.
+    pub stamp: u64,
+    pub distances: Distances,
+    pub levels: usize,
+    /// The space that it takes, at scale 1: how far it reaches around its origin seen
+    /// from above, its middle above it, half its height, and how far it reaches in all.
+    pub half_width: f32,
+    pub center_height: f32,
+    pub half_height: f32,
+    pub reach: f32,
+    /// The level and the run of indices of each of its parts.
+    pub part_table: u64,
+    pub part_count: u32,
 }
 
 #[derive(Default)]
@@ -270,7 +292,10 @@ impl Models {
             }
             // The model that the file had is gone from it: it goes from the screen too.
             let (ready, failure) = match upload {
-                Ok(upload) => (Some(self.take_in(device, queue, heap, i, upload)?), None),
+                Ok(upload) => (
+                    Some(self.take_in(device, queue, heap, i, ticket, upload)?),
+                    None,
+                ),
                 Err(error) => {
                     eprintln!("A model could not be loaded: {error}");
                     (None, Some(error))
@@ -300,6 +325,74 @@ impl Models {
     /// Whether a model is there to be drawn.
     pub fn drawable(&self, id: ModelId) -> bool {
         self.ready(id).is_some()
+    }
+
+    /// What the forest needs of a model, once it is there.
+    pub(super) fn scattered(&self, id: ModelId) -> Option<Scattered> {
+        let ready = self.ready(id)?;
+        let model = &ready.gpu;
+        // The copies turn around the origin, which need not be in the middle.
+        let aside = model.min.abs().max(model.max.abs());
+        let half_width = aside.x.hypot(aside.z);
+        Some(Scattered {
+            stamp: ready.ticket,
+            distances: model.distances,
+            levels: model.levels.len(),
+            half_width,
+            center_height: model.center.y,
+            half_height: 0.5 * (model.max.y - model.min.y),
+            reach: half_width.hypot(aside.y),
+            part_table: unsafe { model.part_table.GetGPUVirtualAddress() },
+            part_count: model.part_count,
+        })
+    }
+
+    /// Draws the copies of a model that the forest scatters and culled for `view`: a draw
+    /// for each part of each level, from `commands`. `pass` is `None` for the shadows. The
+    /// copies and their list are bound.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) unsafe fn draw_scattered(
+        &self,
+        list: &ID3D12GraphicsCommandList,
+        heap: &Descriptors,
+        id: ModelId,
+        signature: &ID3D12CommandSignature,
+        commands: &ID3D12Resource,
+        (view, views): (usize, usize),
+        pass: Option<SurfacePass>,
+    ) {
+        let Some(ready) = self.ready(id) else {
+            return;
+        };
+        let projection = match pass {
+            Some(_) => Projection::Camera,
+            None => Projection::Shadow,
+        };
+        list.SetGraphicsRoot32BitConstant(PASS_CONSTANT_ROOT, projection as u32, 0);
+        let mut set = None;
+        let mut part = 0;
+        for level in 0..ready.gpu.levels.len() {
+            ready.draw(
+                list,
+                heap,
+                |material| self.worn(ready, material, None),
+                (level, ModelMotion::Scattered),
+                [MODEL_PICTURES_ROOT, MODEL_MATERIAL_ROOT],
+                |faces| pass.is_some() || faces == ModelFaces::Cutout,
+                &mut set,
+                &|faces, motion| match pass {
+                    Some(pass) => self.pipes.surface(faces, motion, pass),
+                    None => self.pipes.shadow(faces, motion),
+                },
+                |_| {
+                    if part < ready.gpu.part_count as usize {
+                        let at = (part * views + view) as u64 * u64::from(INDEXED_INSTANCE_STRIDE);
+                        list.ExecuteIndirect(signature, 1, commands, at, None, 0);
+                    }
+                    part += 1;
+                },
+            );
+        }
     }
 
     /// The box of a model, if it is there.
@@ -343,6 +436,7 @@ impl Models {
         queue: &ID3D12CommandQueue,
         heap: &Descriptors,
         i: usize,
+        ticket: u64,
         upload: Upload,
     ) -> Result<Ready> {
         let Upload {
@@ -387,7 +481,11 @@ impl Models {
             };
             looks.push(Look::new(material, slot));
         }
-        Ok(Ready { gpu: model, looks })
+        Ok(Ready {
+            gpu: model,
+            looks,
+            ticket,
+        })
     }
 
     /// Chooses what the frame draws of each model, and records the upload of the
@@ -461,7 +559,7 @@ impl Models {
         heap: &Descriptors,
         batches: &[Batch],
         projection: Projection,
-        pipeline: impl Fn(ModelFaces, bool) -> &'a ID3D12PipelineState,
+        pipeline: impl Fn(ModelFaces, ModelMotion) -> &'a ID3D12PipelineState,
     ) {
         let (Some(places), false) = (&self.read, batches.is_empty()) else {
             return;
@@ -478,16 +576,23 @@ impl Models {
                 continue;
             };
             list.SetGraphicsRoot32BitConstant(INSTANCE_BASE_ROOT, batch.run.start, 0);
+            let motion = if batch.posed {
+                ModelMotion::Posed
+            } else {
+                ModelMotion::Rest
+            };
+            let copies = batch.run.len() as u32;
             ready.draw(
                 list,
                 heap,
                 |material| self.worn(ready, material, None),
-                (batch.level, batch.posed, batch.run.len() as u32),
+                (batch.level, motion),
                 [MODEL_PICTURES_ROOT, MODEL_MATERIAL_ROOT],
                 // The shadow of what is not cut out has no pixel shader.
                 |faces| !shadow || faces == ModelFaces::Cutout,
                 &mut set,
                 &pipeline,
+                |part| list.DrawIndexedInstanced(part.count, copies, part.first, 0, 0),
             );
         }
     }
@@ -518,11 +623,12 @@ impl Models {
                 list,
                 heap,
                 |material| self.worn(ready, material, instead),
-                (level, false, 1),
+                (level, ModelMotion::Rest),
                 roots,
                 |_| true,
                 &mut None,
                 &|faces, _| pipeline(faces),
+                |part| list.DrawIndexedInstanced(part.count, 1, part.first, 0, 0),
             );
         }
     }
@@ -534,8 +640,8 @@ impl Models {
         pass: SurfacePass,
     ) {
         let batches = self.batches.camera();
-        self.draw_batches(list, heap, batches, Projection::Camera, |faces, posed| {
-            self.pipes.surface(faces, posed, pass)
+        self.draw_batches(list, heap, batches, Projection::Camera, |faces, motion| {
+            self.pipes.surface(faces, motion, pass)
         });
     }
 
@@ -546,27 +652,28 @@ impl Models {
         cascade: usize,
     ) {
         let batches = self.batches.shadow(cascade);
-        self.draw_batches(list, heap, batches, Projection::Shadow, |faces, posed| {
-            self.pipes.shadow(faces, posed)
+        self.draw_batches(list, heap, batches, Projection::Shadow, |faces, motion| {
+            self.pipes.shadow(faces, motion)
         });
     }
 }
 
 impl Ready {
-    /// Draws copies of a level, posed by their bones or not, a draw for each of its
-    /// materials. `looks` says which faces need their material, and `set` holds those whose
-    /// pipeline is set.
+    /// Draws copies of a level, a draw for each of its materials, which `issue` records.
+    /// `looks` says which faces need their material, and `set` holds those whose pipeline
+    /// is set.
     #[allow(clippy::too_many_arguments)]
     unsafe fn draw<'a, 'b>(
         &'b self,
         list: &ID3D12GraphicsCommandList,
         heap: &Descriptors,
         worn: impl Fn(usize) -> &'b Look,
-        (level, posed, copies): (usize, bool, u32),
+        (level, motion): (usize, ModelMotion),
         [pictures_root, material_root]: [u32; 2],
         looks: impl Fn(ModelFaces) -> bool,
-        set: &mut Option<(ModelFaces, bool)>,
-        pipeline: &impl Fn(ModelFaces, bool) -> &'a ID3D12PipelineState,
+        set: &mut Option<(ModelFaces, ModelMotion)>,
+        pipeline: &impl Fn(ModelFaces, ModelMotion) -> &'a ID3D12PipelineState,
+        mut issue: impl FnMut(&Part),
     ) {
         let level = &self.gpu.levels[level];
         list.IASetVertexBuffers(
@@ -577,7 +684,11 @@ impl Ready {
                 StrideInBytes: size_of::<Vertex>() as u32,
             }]),
         );
-        if let Some(skins) = level.skins.as_ref().filter(|_| posed) {
+        if let Some(skins) = level
+            .skins
+            .as_ref()
+            .filter(|_| motion == ModelMotion::Posed)
+        {
             list.IASetVertexBuffers(
                 1,
                 Some(&[D3D12_VERTEX_BUFFER_VIEW {
@@ -594,9 +705,9 @@ impl Ready {
         }));
         for part in &level.parts {
             let look = worn(part.material as usize);
-            if *set != Some((look.faces, posed)) {
-                list.SetPipelineState(pipeline(look.faces, posed));
-                *set = Some((look.faces, posed));
+            if *set != Some((look.faces, motion)) {
+                list.SetPipelineState(pipeline(look.faces, motion));
+                *set = Some((look.faces, motion));
             }
             if looks(look.faces) {
                 list.SetGraphicsRootDescriptorTable(
@@ -610,7 +721,7 @@ impl Ready {
                     0,
                 );
             }
-            list.DrawIndexedInstanced(part.count, copies, part.first, 0, 0);
+            issue(part);
         }
     }
 }

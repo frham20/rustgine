@@ -3,12 +3,15 @@
 
 use crate::{
     ecs::id::{MaterialId, ModelId},
-    gpu::{texture, upload_to_gpu, Descriptors},
+    gpu::{self, buffer, texture, upload_to_gpu, Descriptors},
     materials::{self, Params},
     models::{
         file,
         hit::Solid,
-        model::{Bone, Distances, Level, Material, Model, Part, Picture, Skin, Vertex},
+        model::{
+            Bone, Distances, Level, Material, Model, Part, Picture, Skin, Vertex, MAX_LEVELS,
+            MAX_MATERIALS,
+        },
         picture::{level_count, with_levels, Content},
     },
     renderer::sampled_texture::upload_mips,
@@ -25,6 +28,9 @@ use windows::{
     Win32::Graphics::{Direct3D12::*, Dxgi::Common::*},
 };
 
+/// The most parts of a model, in all its levels: each level has at most one for each
+/// material.
+pub(in crate::renderer) const MAX_PARTS: usize = MAX_LEVELS * MAX_MATERIALS;
 /// The pictures of a model that are made at once: they wait in memory for the upload.
 const PICTURES_AT_ONCE: usize = 8;
 
@@ -50,6 +56,10 @@ pub(super) struct GpuModel {
     /// For the clicks in the editor's view.
     pub solid: Solid,
     pub levels: Vec<GpuLevel>,
+    /// For each part of each level, in order, its level and its run of indices, as the
+    /// culling of the forest reads them.
+    pub part_table: ID3D12Resource,
+    pub part_count: u32,
     pub materials: Vec<Material>,
     /// Kept for their views.
     pub _pictures: Vec<ID3D12Resource>,
@@ -208,6 +218,26 @@ unsafe fn upload(device: &ID3D12Device, model: Model) -> Result<Upload> {
         device.CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, &allocator, None)?;
     let mut staging = Vec::new();
     let solid = Solid::new(&model.levels);
+    let mut parts: Vec<[u32; 3]> = (0..)
+        .zip(&model.levels)
+        .flat_map(|(at, level)| {
+            level
+                .parts
+                .iter()
+                .map(move |part| [at, part.first, part.count])
+        })
+        .take(MAX_PARTS)
+        .collect();
+    let part_count = parts.len() as u32;
+    // A buffer cannot be empty.
+    parts.resize(parts.len().max(1), [0; 3]);
+    let part_table = buffer(
+        device,
+        size_of_val(parts.as_slice()) as u64,
+        D3D12_HEAP_TYPE_UPLOAD,
+        D3D12_RESOURCE_STATE_GENERIC_READ,
+    )?;
+    gpu::upload(&part_table, &parts)?;
     let levels = model
         .levels
         .into_iter()
@@ -248,6 +278,8 @@ unsafe fn upload(device: &ID3D12Device, model: Model) -> Result<Upload> {
             bones: model.bones,
             solid,
             levels,
+            part_table,
+            part_count,
             materials: model.materials,
             _pictures: pictures,
             views,

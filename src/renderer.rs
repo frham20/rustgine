@@ -323,6 +323,13 @@ impl Renderer {
         &mut self.map.scene.models
     }
 
+    /// The models of the map and, while there is one, those of the test patch: each has
+    /// its own.
+    pub fn models_of_worlds(&mut self) -> (&mut Models, Option<&mut Models>) {
+        let patch = self.patch.as_mut().map(|world| &mut world.scene.models);
+        (&mut self.map.scene.models, patch)
+    }
+
     pub fn lights_skipped(&self) -> usize {
         self.map.lights_skipped
     }

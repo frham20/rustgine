@@ -11,6 +11,9 @@
 //                  the draw command of each level.
 // The list of a view is one run of `treeCount` indices, the levels one after the other, so that a
 // tree is in at most one level and the list always has the room.
+//
+// A grove of a model of the library is culled the same way: its levels are the four first ones, and
+// a fourth pass, parts_forest, fills a draw command for each material of each level.
 struct Stand {
     float3 center;
     uint first;
@@ -18,8 +21,10 @@ struct Stand {
     uint count;
 };
 StructuredBuffer<Stand> stands : register(t7);
-// The trees: position and height.
+// The trees: position and height, or the scale of a model.
 StructuredBuffer<float4> trees : register(t8);
+// The triangles of a model that wear one material: its level, then its run of indices.
+StructuredBuffer<uint3> parts : register(t9);
 // For each view and level, the trees that each stand has there, then the sum of each. After the scan,
 // the place of the stand in the list of the level, and the sum is the size of the list.
 RWStructuredBuffer<uint> counts : register(u0);
@@ -35,6 +40,15 @@ cbuffer ForestCull : register(b1) {
     float2 farEnds;
     uint2 farIndices;
     uint3 meshIndices;
+    // What a tree takes of space, for each unit of the last number of its instance: half its width
+    // and half its height, and how far above its foot its middle is.
+    float halfWidth;
+    float centerHeight;
+    float halfHeight;
+    // The farthest that the cards, or the last level of a model, cast a shadow.
+    float cardsShadowEnd;
+    // How far the trees of the grove can reach past the boxes of their stands.
+    float standReach;
 }
 
 // One command for each view and level: a vertex root constant, the place of the list of the level
@@ -49,15 +63,11 @@ static const uint CULLED = 0;
 static const uint LODS = 5;
 static const uint CARDS_LOD = 3;
 static const uint FAR_LOD = 4;
-// Past its distance a tree is drawn as a single triangle. Its crown is then a few
-// pixels wide on screen, or a few texels wide in a shadow map: in shadows the cards
-// end at this distance if the tree's own are farther.
-static const float FAR_SHADOW_DISTANCE_METERS = 700.0;
 // The farthest shadow cascade reaches over the whole map, and its texels are
 // wider than a crown. Trees beyond this distance cast no shadow.
 static const uint LAST_CASCADE = 3;
 static const float LAST_CASCADE_REACH_METERS = 6000.0;
-// A tree is as wide as it is tall, at most. Its height above the ground is the one of the last
+// The height of a tree above the ground is the one of the last
 // settling, which may be out by this much when the ground is refined: the trees are not culled
 // again for that.
 static const float GROUNDING_SLACK_METERS = 28.0;
@@ -92,22 +102,23 @@ bool beyondShadowReach(uint view, float distanceSquared) {
 
 // Whether a stand may have a tree to draw, which is tested for all of its trees at once.
 bool standSeen(Stand stand, uint view, float4x4 projection) {
-    if (!inView(stand.center, stand.extent, view, projection)) return false;
-    float3 closest = max(abs(stand.center - camera.xyz) - stand.extent, 0);
+    float3 extent = stand.extent + standReach;
+    if (!inView(stand.center, extent, view, projection)) return false;
+    float3 closest = max(abs(stand.center - camera.xyz) - extent, 0);
     return !(view >= FIRST_SHADOW_VIEW && beyondShadowReach(view, dot(closest, closest)));
 }
 
 // The level of a tree, or CULLED: where each level of the tree gives way to the next, then where
 // the cards give way to the triangle, by its own distance to the camera.
 uint classify(float4 tree, uint view, float4x4 projection) {
-    float3 center = tree.xyz + float3(0, 0.5 * tree.w, 0);
-    float3 extent = float3(0.5 * tree.w, 0.5 * tree.w + GROUNDING_SLACK_METERS, 0.5 * tree.w);
+    float3 center = tree.xyz + float3(0, centerHeight * tree.w, 0);
+    float3 extent = tree.w * float3(halfWidth, halfHeight, halfWidth) + float3(0, GROUNDING_SLACK_METERS, 0);
     if (!inView(center, extent, view, projection)) return CULLED;
     float3 offset = center - camera.xyz;
     float distanceSquared = dot(offset, offset);
     bool shadow = view >= FIRST_SHADOW_VIEW;
     if (shadow && beyondShadowReach(view, distanceSquared)) return CULLED;
-    float ends[4] = { nearEnds.x, nearEnds.y, farEnds.x, shadow ? min(farEnds.y, FAR_SHADOW_DISTANCE_METERS) : farEnds.y };
+    float ends[4] = { nearEnds.x, nearEnds.y, farEnds.x, shadow ? min(farEnds.y, cardsShadowEnd) : farEnds.y };
     [unroll] for (uint level = 0; level < 3; ++level) {
         if (distanceSquared < ends[level] * ends[level]) return level + 1;
     }
@@ -212,4 +223,18 @@ void scatter_forest(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
         }
         GroupMemoryBarrierWithGroupSync();
     }
+}
+
+// The draw of each material of each level of a model: the copies that the view has at the level,
+// which scan_forest counted.
+[numthreads(1, 1, 1)]
+void parts_forest(uint3 group : SV_GroupID) {
+    uint part = group.x;
+    uint view = group.y;
+    uint3 run = parts[part];
+    uint start = view * treeCount;
+    for (uint before = 0; before < run.x; ++before) start += counts[sumIndex(view, before)];
+    uint command = (part * VIEWS + view) * COMMAND_BYTES;
+    draws.Store4(command, uint4(start, run.z, counts[sumIndex(view, run.x)], run.y));
+    draws.Store2(command + 16, uint2(0, 0));
 }

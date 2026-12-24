@@ -76,7 +76,9 @@ pub fn forest(biome: &Biome) -> TreeLayer {
                 return layer;
             };
             let kind = &biome.trees[species];
-            let height = kind.height_min_m + (kind.height_max_m - kind.height_min_m) * rand(11);
+            // A model takes its scale from where it stands, whatever this height.
+            let [low, high] = kind.size_range();
+            let height = low + (high - low) * rand(11);
             layer
                 .placed
                 .push(PlacedTree::with_seed(at, height, rand(17), species as u8));
@@ -132,7 +134,7 @@ mod tests {
             ..Biome::default()
         };
         let one = forest(&biome);
-        biome.trees[0].params = crate::trees::params::ConiferParams::SPRUCE;
+        biome.trees[0] = BiomeTree::new("Tree", crate::trees::params::ConiferParams::SPRUCE);
         biome.grass.density_percent = 300;
         assert_eq!(forest(&biome), one);
         biome.forest_density = 2.0;

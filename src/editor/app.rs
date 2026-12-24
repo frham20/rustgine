@@ -501,12 +501,21 @@ pub unsafe fn run(host: Host, renderer: &mut Renderer) -> AppResult<()> {
             let previewed = (kind == Workspace::Models && shows_preview)
                 .then(|| state.models.selected())
                 .flatten();
-            state.models.serve(renderer.models(), &models, previewed);
+            let (of_map, mut of_patch) = renderer.models_of_worlds();
+            state.models.serve(
+                of_map,
+                of_patch
+                    .as_deref_mut()
+                    .map(|of_patch| (of_patch, &state.biomes.edited)),
+                &models,
+                &state.map.biome,
+                previewed,
+            );
             // The material that the preview shows on its sphere.
             let worn = (kind == Workspace::Materials && shows_preview)
                 .then(|| state.materials.selected())
                 .flatten();
-            state.materials.serve(renderer.models(), worn);
+            state.materials.serve(of_map, of_patch, worn);
             let preview = match kind {
                 Workspace::Trees if shows_preview => state.tree_editor.preview().map(Preview::Tree),
                 Workspace::Models => previewed

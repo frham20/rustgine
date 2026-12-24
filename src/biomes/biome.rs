@@ -1,11 +1,14 @@
 //! The biome of a map and the numbers that describe it.
 
-use crate::trees::{
-    lod::LodDistances,
-    params::{ConiferParams, Field, MAX_HEIGHT_M, MIN_HEIGHT_M},
+use crate::{
+    ecs::id::ModelId,
+    trees::{
+        lod::LodDistances,
+        params::{ConiferParams, Field, MAX_HEIGHT_M, MIN_HEIGHT_M},
+    },
 };
 
-/// The most trees that a biome holds.
+/// The most trees and models that a biome holds.
 pub const MAX_TREES: usize = 8;
 /// The longest name, in bytes, of a biome or of a tree in it.
 pub const MAX_NAME_BYTES: usize = 64;
@@ -16,6 +19,9 @@ pub const MAX_FOREST_DENSITY: f32 = 2.0;
 pub const MAX_DENSITY_PERCENT: u32 = 500;
 pub const MIN_HEIGHT_PERCENT: u32 = 10;
 pub const MAX_HEIGHT_PERCENT: u32 = 300;
+/// The range of the scale of a model of a biome, next to the size that it has.
+pub const MIN_SCALE: f32 = 0.05;
+pub const MAX_SCALE: f32 = 20.0;
 /// The colour that the grass shader is written for.
 pub const DEFAULT_GRASS_COLOR: [f32; 3] = [0.28, 0.38, 0.18];
 
@@ -38,20 +44,37 @@ impl Default for GrassLook {
     }
 }
 
-/// A tree of a biome. The parameters are a copy of the saved tree, so that a
-/// biome does not depend on the library that it was made from.
+/// A tree of a biome: what the forest sows and the Plant tool plants. It is a conifer
+/// of the tree editor or any model of the library; the forest treats them alike.
 #[derive(Clone, PartialEq, Debug)]
 pub struct BiomeTree {
-    /// The name that the tree had in the library.
+    /// The name that the tree or the model had in the library.
     pub name: String,
-    pub params: ConiferParams,
-    /// How far each level of the tree is drawn. It does not change the tree.
-    pub lod: LodDistances,
+    pub kind: TreeKind,
     /// The share of the forest, relative to the other trees.
     pub share: f32,
-    /// The range of heights of the trees that the forest sows, in metres.
-    pub height_min_m: f32,
-    pub height_max_m: f32,
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub enum TreeKind {
+    /// The parameters are a copy of the saved tree, so that a biome does not depend
+    /// on the library that it was made from.
+    Conifer {
+        params: ConiferParams,
+        /// How far each level of the tree is drawn. It does not change the tree.
+        lod: LodDistances,
+        /// The range of heights of the trees that the forest sows, in metres.
+        height_min_m: f32,
+        height_max_m: f32,
+    },
+    /// A model of the library, which the biome only names: it looks and is drawn as
+    /// the library has it, and grows nothing where the library lacks it.
+    Model {
+        id: ModelId,
+        /// The range of scales of the copies, next to the size of the model.
+        scale_min: f32,
+        scale_max: f32,
+    },
 }
 
 impl BiomeTree {
@@ -60,11 +83,59 @@ impl BiomeTree {
     pub fn new(name: &str, params: ConiferParams) -> Self {
         Self {
             name: name.into(),
-            params,
-            lod: LodDistances::DEFAULT,
+            kind: TreeKind::Conifer {
+                params,
+                lod: LodDistances::DEFAULT,
+                height_min_m: 11.0,
+                height_max_m: 26.0,
+            },
             share: 100.0,
-            height_min_m: 11.0,
-            height_max_m: 26.0,
+        }
+    }
+
+    /// A model of the library, sown at about the size that it has.
+    pub fn model(name: &str, id: ModelId) -> Self {
+        Self {
+            name: name.into(),
+            kind: TreeKind::Model {
+                id,
+                scale_min: 0.8,
+                scale_max: 1.2,
+            },
+            share: 100.0,
+        }
+    }
+
+    /// The model that it is, if it is one.
+    pub fn model_id(&self) -> Option<ModelId> {
+        match self.kind {
+            TreeKind::Model { id, .. } => Some(id),
+            TreeKind::Conifer { .. } => None,
+        }
+    }
+
+    /// The range that the forest sows: heights in metres for a conifer, scales for a
+    /// model.
+    pub fn size_range(&self) -> [f32; 2] {
+        match self.kind {
+            TreeKind::Conifer {
+                height_min_m,
+                height_max_m,
+                ..
+            } => [height_min_m, height_max_m],
+            TreeKind::Model {
+                scale_min,
+                scale_max,
+                ..
+            } => [scale_min, scale_max],
+        }
+    }
+
+    /// The distances of a conifer. A model has its own, in the library.
+    pub fn lod(&self) -> LodDistances {
+        match self.kind {
+            TreeKind::Conifer { lod, .. } => lod,
+            TreeKind::Model { .. } => LodDistances::DEFAULT,
         }
     }
 }
@@ -95,10 +166,15 @@ impl Default for Biome {
 }
 
 impl Biome {
-    /// The first tree, which the Tree panel takes the place of when it puts a
-    /// tree on the map.
-    pub fn first_tree(&self) -> Option<&BiomeTree> {
-        self.trees.first()
+    /// Whether the forest has trees of the tree editor, which the ground under it
+    /// takes the colour of from afar.
+    pub fn has_conifer(&self) -> bool {
+        self.trees.iter().any(|tree| tree.model_id().is_none())
+    }
+
+    /// The models that the biome sows.
+    pub fn models(&self) -> impl Iterator<Item = ModelId> + '_ {
+        self.trees.iter().filter_map(BiomeTree::model_id)
     }
 
     /// The index of the tree that a roll of `chance`, in `0..1`, picks: the
@@ -122,10 +198,10 @@ impl Biome {
     }
 
     /// Whether the forest of `other` is sown as the forest of this biome: the
-    /// same density, and the same shares and heights for the same trees. What the
+    /// same density, and the same shares and sizes for the same trees. What the
     /// trees look like and the names do not change where they stand.
     pub fn sows_like(&self, other: &Self) -> bool {
-        let sowing = |tree: &BiomeTree| (tree.share, tree.height_min_m, tree.height_max_m);
+        let sowing = |tree: &BiomeTree| (tree.share, tree.model_id().is_some(), tree.size_range());
         self.forest_density == other.forest_density
             && self.trees.len() == other.trees.len()
             && self
@@ -167,26 +243,49 @@ impl Biome {
                 &format!("tree.{i}.share"),
                 Number(&mut tree.share, 0.0, MAX_SHARE),
             );
-            v(
-                &format!("tree.{i}.height_min"),
-                Number(&mut tree.height_min_m, MIN_HEIGHT_M, MAX_HEIGHT_M),
-            );
-            v(
-                &format!("tree.{i}.height_max"),
-                Number(&mut tree.height_max_m, MIN_HEIGHT_M, MAX_HEIGHT_M),
-            );
-            tree.params
-                .visit(&mut |key, field| v(&format!("tree.{i}.{key}"), field));
+            match &mut tree.kind {
+                TreeKind::Conifer {
+                    params,
+                    height_min_m,
+                    height_max_m,
+                    ..
+                } => {
+                    v(
+                        &format!("tree.{i}.height_min"),
+                        Number(height_min_m, MIN_HEIGHT_M, MAX_HEIGHT_M),
+                    );
+                    v(
+                        &format!("tree.{i}.height_max"),
+                        Number(height_max_m, MIN_HEIGHT_M, MAX_HEIGHT_M),
+                    );
+                    params.visit(&mut |key, field| v(&format!("tree.{i}.{key}"), field));
+                }
+                TreeKind::Model {
+                    scale_min,
+                    scale_max,
+                    ..
+                } => {
+                    v(
+                        &format!("tree.{i}.scale_min"),
+                        Number(scale_min, MIN_SCALE, MAX_SCALE),
+                    );
+                    v(
+                        &format!("tree.{i}.scale_max"),
+                        Number(scale_max, MIN_SCALE, MAX_SCALE),
+                    );
+                }
+            }
         }
     }
 
-    /// The distances of each tree, by the key that a file gives them (`tree.N.`
+    /// The distances of each conifer, by the key that a file gives them (`tree.N.`
     /// and the key of the distance). They are kept apart from `visit`, whose
     /// numbers the binary file holds as they are: see `biomes::binary`.
     pub fn visit_lod(&mut self, v: &mut dyn FnMut(&str, Field)) {
         for (i, tree) in self.trees.iter_mut().enumerate() {
-            tree.lod
-                .visit(&mut |key, field| v(&format!("tree.{i}.{key}"), field));
+            if let TreeKind::Conifer { lod, .. } = &mut tree.kind {
+                lod.visit(&mut |key, field| v(&format!("tree.{i}.{key}"), field));
+            }
         }
     }
 
@@ -201,8 +300,22 @@ impl Biome {
         self.name = clean_name(&self.name);
         for tree in &mut self.trees {
             tree.name = clean_name(&tree.name);
-            tree.height_max_m = tree.height_max_m.max(tree.height_min_m);
-            tree.lod = tree.lod.clamped();
+            match &mut tree.kind {
+                TreeKind::Conifer {
+                    lod,
+                    height_min_m,
+                    height_max_m,
+                    ..
+                } => {
+                    *height_max_m = height_max_m.max(*height_min_m);
+                    *lod = lod.clamped();
+                }
+                TreeKind::Model {
+                    scale_min,
+                    scale_max,
+                    ..
+                } => *scale_max = scale_max.max(*scale_min),
+            }
         }
         self
     }
@@ -255,8 +368,7 @@ mod tests {
     fn the_look_and_the_names_do_not_change_the_sowing() {
         let a = with_shares(&[100.0]);
         let mut b = a.clone();
-        b.trees[0].params = ConiferParams::SPRUCE;
-        b.trees[0].name = "Other".into();
+        b.trees[0] = BiomeTree::new("Other", ConiferParams::SPRUCE);
         assert!(a.sows_like(&b));
         b.trees[0].share = 50.0;
         assert!(!a.sows_like(&b));

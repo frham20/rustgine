@@ -16,6 +16,9 @@ struct ModelSurface {
 // bones move has several in a row: its own, then one for each bone.
 struct Placement { float4 x, y, z; };
 StructuredBuffer<Placement> placements : register(t2);
+// The copies that the forest of a biome scatters, in the register of the placements: where the foot
+// of each stands and its scale. `modelList` is then a list that the culling of the forest fills.
+StructuredBuffer<float4> scattered : register(t2);
 // The placements to draw, by the first of each copy: each draw reads its run of the list, from `firstModel`.
 StructuredBuffer<uint> modelList : register(t14);
 cbuffer ModelPass : register(b1) { uint modelPass; } // 1 for the shadows.
@@ -60,6 +63,20 @@ ModelSurface placed(ModelVertex v, Placement at) {
 
 ModelSurface model_vs(ModelVertex v, uint instance : SV_InstanceID) {
     return placed(v, placements[modelList[firstModel + instance]]);
+}
+
+ModelSurface model_scattered_vs(ModelVertex v, uint instance : SV_InstanceID) {
+    float4 copy = scattered[modelList[firstModel + instance]];
+    // Its turn follows from where it stands on the map plane, which does not change.
+    uint2 bits = asuint(copy.xz);
+    uint hash = bits.x * 0x9e3779b1u ^ bits.y * 0x85ebca6bu;
+    hash = (hash ^ (hash >> 16)) * 0x7feb352du;
+    float s, c;
+    sincos((hash >> 8) / 16777216.0 * 6.283185, s, c);
+    s *= copy.w;
+    c *= copy.w;
+    Placement at = { float4(c, 0, s, copy.x), float4(0, copy.w, 0, copy.y), float4(-s, 0, c, copy.z) };
+    return placed(v, at);
 }
 
 // `bones` and `weights` are as `Skin` in src/models/model.rs.

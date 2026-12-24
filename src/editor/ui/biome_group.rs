@@ -19,21 +19,24 @@ pub fn draw(ui: &Ui, state: &mut EditorState) {
         biome.grass.density_percent, biome.grass.height_percent
     ));
     if biome.trees.is_empty() {
-        ui.text_dim("No trees: the forest grows nothing.");
+        ui.text_dim("No trees or models: the forest grows nothing.");
     }
     let total: f32 = biome.trees.iter().map(|tree| tree.share).sum();
     for tree in &biome.trees {
-        label(ui, column, "Tree");
+        let [low, high] = tree.size_range();
+        let (kind, sizes) = if tree.model_id().is_some() {
+            ("Model", format!("Scale {low:.2} to {high:.2}."))
+        } else {
+            ("Tree", format!("{low:.0} to {high:.0} m tall."))
+        };
+        label(ui, column, kind);
         let share = if total > 0.0 {
             100.0 * tree.share / total
         } else {
             0.0
         };
         ui.text(format!("{}  {share:.0} %", tree.name));
-        ui.tooltip(format!(
-            "{:.0} to {:.0} m tall.",
-            tree.height_min_m, tree.height_max_m
-        ));
+        ui.tooltip(sizes);
     }
     if ui.wide_button("Open biome...") {
         state.files.ask_open_biome();

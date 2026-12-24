@@ -809,7 +809,7 @@ fn status(state: &EditorState, shell: &Shell) -> (String, String) {
             let biome = &state.biomes.edited;
             (
                 format!(
-                    "Biome {name}   |   {} trees   |   Forest density {:.2}   |   Grass {} %",
+                    "Biome {name}   |   {} trees and models   |   Forest density {:.2}   |   Grass {} %",
                     biome.trees.len(),
                     biome.forest_density,
                     biome.grass.density_percent,
@@ -927,6 +927,9 @@ fn delete_dialog(
                     ui.text_wrapped(format!(
                         "The open scene shows it {users} times, and would no longer."
                     ));
+                }
+                if state.map.biome.models().any(|model| model == *id) {
+                    ui.text_wrapped("The biome of the map grows it, and would no longer.");
                 }
                 ui.text_dim("The USD file that it came from is not deleted.");
             }

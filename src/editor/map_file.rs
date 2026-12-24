@@ -49,6 +49,8 @@
 //!   `roads::binary`. Like that of the entities the section ends with its own length. The
 //!   heights are then those of the relief without the roads, which are laid over it again
 //!   when the file is read. Files without it have no roads;
+//! - with bit 14, the models of the trees of the biome, in its section
+//!   (`biomes::binary`), so that it needs bit 7;
 //! - a `u64` checksum (FNV-1a over the 32-bit words) of everything before it.
 
 use crate::atmosphere::{self, Atmosphere};
@@ -98,6 +100,7 @@ const ENTITIES: u32 = 1024;
 const LODS: u32 = 2048;
 const SUN: u32 = 4096;
 const ROADS: u32 = 8192;
+const MODELS: u32 = 16384;
 /// The parameters of `ConiferParams`, a word each. A test keeps it true.
 const SPECIES_FIELDS: usize = 20;
 const SPECIES_BYTES: usize = 4 * SPECIES_FIELDS;
@@ -145,6 +148,11 @@ fn write(map: &TerrainMap, road_bytes: &[u8], entity_bytes: &[u8], path: &Path) 
             BIOME
         }
         | if binary::has_lods(&map.biome) { LODS } else { 0 }
+        | if binary::has_models(&map.biome) {
+            MODELS
+        } else {
+            0
+        }
         | if map.atmosphere == Atmosphere::default() {
             0
         } else {
@@ -232,7 +240,7 @@ fn write(map: &TerrainMap, road_bytes: &[u8], entity_bytes: &[u8], path: &Path) 
         file.write_all(&bytes)?;
     }
     if flags & BIOME != 0 {
-        let bytes = binary::encode(&map.biome, flags & LODS != 0);
+        let bytes = binary::encode(&map.biome, flags & LODS != 0, flags & MODELS != 0);
         checksum.add(&bytes);
         file.write_all(&bytes)?;
     }
@@ -294,7 +302,8 @@ pub fn load(path: &Path) -> Result<(TerrainMap, World)> {
             | ENTITIES
             | LODS
             | SUN
-            | ROADS)
+            | ROADS
+            | MODELS)
         != 0
     {
         return Err(invalid("the file has unknown layers"));
@@ -346,9 +355,9 @@ pub fn load(path: &Path) -> Result<(TerrainMap, World)> {
             "the file gives species to trees that it does not have",
         ));
     }
-    if flags & LODS != 0 && !with_biome {
+    if flags & (LODS | MODELS) != 0 && !with_biome {
         return Err(invalid(
-            "the file gives distances to trees of a biome that it does not have",
+            "the file describes trees of a biome that it does not have",
         ));
     }
     let shortest = expected
@@ -448,7 +457,8 @@ pub fn load(path: &Path) -> Result<(TerrainMap, World)> {
     };
     let biome_bytes = length - expected - trees_bytes;
     if with_biome {
-        biome = read_biome(&mut file, &mut checksum, biome_bytes, flags & LODS != 0)?;
+        let (lods, models) = (flags & LODS != 0, flags & MODELS != 0);
+        biome = read_biome(&mut file, &mut checksum, biome_bytes, lods, models)?;
     } else if biome_bytes != 0 {
         return Err(invalid("the file is truncated or damaged"));
     }
@@ -598,24 +608,32 @@ fn kinds_bytes(count: usize) -> usize {
 }
 
 /// Reads the biome section, which is `section` bytes long.
-fn read_biome(file: &mut File, checksum: &mut Checksum, section: u64, lods: bool) -> Result<Biome> {
+fn read_biome(
+    file: &mut File,
+    checksum: &mut Checksum,
+    section: u64,
+    lods: bool,
+    models: bool,
+) -> Result<Biome> {
     if !(binary::MIN_BYTES as u64..=binary::MAX_BYTES as u64).contains(&section) {
         return Err(invalid("the biome of the file is damaged"));
     }
     let mut bytes = vec![0; section as usize];
     file.read_exact(&mut bytes)?;
     checksum.add(&bytes);
-    binary::decode(&bytes, lods).map_err(invalid)
+    binary::decode(&bytes, lods, models).map_err(invalid)
 }
 
 /// Checks that the biome is one that `load` reads back.
 fn check_biome(biome: &Biome) -> Result<()> {
-    let lods = binary::has_lods(biome);
-    let bytes = binary::encode(biome, lods);
+    let (lods, models) = (binary::has_lods(biome), binary::has_models(biome));
+    let bytes = binary::encode(biome, lods, models);
     if bytes.len() > binary::MAX_BYTES {
         return Err(invalid("the biome of the map is too long to save"));
     }
-    binary::decode(&bytes, lods).map(drop).map_err(invalid)
+    binary::decode(&bytes, lods, models)
+        .map(drop)
+        .map_err(invalid)
 }
 
 /// The entities as the file keeps them: empty for none, and checked to be ones
@@ -711,6 +729,7 @@ fn invalid(message: impl Into<String>) -> Error {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::biomes::biome::TreeKind;
     use crate::trees::lod::LodDistances;
 
     /// The section of the tree has a fixed length in the file.
@@ -747,14 +766,18 @@ mod tests {
             .push(BiomeTree::new("Pine", ConiferParams::PINE));
         map.biome.trees.push(BiomeTree {
             name: "Spruce".into(),
-            params: ConiferParams::SPRUCE,
-            lod: LodDistances {
-                ends_m: [20.0, 60.0, 120.0, 900.0],
+            kind: TreeKind::Conifer {
+                params: ConiferParams::SPRUCE,
+                lod: LodDistances {
+                    ends_m: [20.0, 60.0, 120.0, 900.0],
+                },
+                height_min_m: 14.0,
+                height_max_m: 30.0,
             },
             share: 30.0,
-            height_min_m: 14.0,
-            height_max_m: 30.0,
         });
+        let rock = crate::ecs::id::ModelId::from_bits(7).unwrap();
+        map.biome.trees.push(BiomeTree::model("Rock", rock));
         let path = temporary("biome");
         save(&map, &World::default(), &path).unwrap();
         let back = load(&path).unwrap().0;
@@ -827,7 +850,10 @@ mod tests {
         let _ = fs::remove_file(&path);
         let biome = map.unwrap().0.biome;
         assert_eq!(biome.trees.len(), 1);
-        assert_eq!(biome.trees[0].params, ConiferParams::SPRUCE);
+        assert!(matches!(
+            biome.trees[0].kind,
+            TreeKind::Conifer { params, .. } if params == ConiferParams::SPRUCE
+        ));
         assert_eq!(biome.trees[0].name, "Spruce");
     }
 

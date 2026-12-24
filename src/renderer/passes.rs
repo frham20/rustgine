@@ -464,8 +464,12 @@ impl World {
                 .terrain
                 .prepare(&gpu.device, i, &frame, &lod, shadow_plan.draw)?;
         let scenery = &mut self.scene.scenery;
-        let forest_draws_changed =
-            scenery.prepare_forest_draws(list, slot.constants.GetGPUVirtualAddress(), &frame);
+        let forest_draws_changed = scenery.prepare_forest_draws(
+            list,
+            slot.constants.GetGPUVirtualAddress(),
+            &frame,
+            &self.scene.models,
+        );
         if let Some(timer) = timer {
             timer.mark(list, GpuMark::ForestReady);
         }

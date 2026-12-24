@@ -123,7 +123,7 @@ impl RenderScene {
         let landforms =
             upload_landforms(device, list, staging, &terrain, &around, None, landform_srv)?;
         let (trees, stands) = scenery.forest_size();
-        println!("Forest: {trees} conifers in {stands} stands.");
+        println!("Forest: {trees} trees in {stands} stands.");
         let side = terrain.map().side_m();
         let samples = terrain.map().samples();
         println!("Terrain: {side} m x {side} m, {samples} x {samples} height samples.");
@@ -209,7 +209,7 @@ impl RenderScene {
     ) {
         self.terrain
             .draw(list, &self.terrain_graphics.shadow, Some(cascade));
-        self.scenery.shadows(list, cascade);
+        self.scenery.shadows(list, cascade, &self.models, heap);
         self.models.shadows(list, heap, cascade);
     }
 
@@ -227,7 +227,7 @@ impl RenderScene {
         heap: &Descriptors,
         pass: SurfacePass,
     ) {
-        self.scenery.surfaces(list, pass);
+        self.scenery.surfaces(list, pass, &self.models, heap);
         self.models.surfaces(list, heap, pass);
     }
 

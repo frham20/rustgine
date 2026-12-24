@@ -5,7 +5,7 @@ use super::panels::{
     button_grid, count, label, section, slider, tooltip, value_column, ToolButton, MAX_SEED,
 };
 use crate::{
-    biomes::biome::{Biome, BiomeTree},
+    biomes::biome::{Biome, BiomeTree, TreeKind, MAX_TREES},
     editor::tree_editor::TreeEditor,
     trees::{
         lod::{LodDistances, LEVEL_NAMES},
@@ -55,22 +55,29 @@ pub fn parameters(ui: &Ui, editor: &mut TreeEditor, on_map: &mut Biome) -> bool 
 }
 
 /// The tree of the forest, and the button that makes it the one being edited.
-/// The biome keeps the rest of what it has: the grass, the heights and the share.
+/// The biome keeps the rest of what it has: the grass, the models, the heights and the
+/// share.
 fn use_on_map(ui: &Ui, editor: &TreeEditor, on_map: &mut Biome) -> bool {
     let edited = editor.tree();
-    let current = on_map.first_tree();
+    let is_conifer = |tree: &&BiomeTree| tree.model_id().is_none();
+    let current = on_map.trees.iter().find(is_conifer);
     match current {
         Some(tree) => ui.text_wrapped(format!("The forest of the map grows: {}.", tree.name)),
-        None => ui.text_wrapped("The map has no tree, so no forest."),
+        None => ui.text_wrapped("The map has no tree of the tree editor."),
     }
-    let _same = ui.disabled(
-        current.is_some_and(|tree| (tree.params, tree.lod) == (edited.params, edited.lod)),
-    );
+    let same = |tree: &BiomeTree| {
+        matches!(
+            tree.kind,
+            TreeKind::Conifer { params, lod, .. } if (params, lod) == (edited.params, edited.lod)
+        )
+    };
+    let full = current.is_none() && on_map.trees.len() >= MAX_TREES;
+    let _same = ui.disabled(current.is_some_and(same) || full);
     let pressed = ui.wide_button("Use on the map##tree");
     tooltip(
         ui,
         "Every tree of the map, grown by the forest or planted, takes the shape of this tree. \
-         Each keeps its own height. Save the map to keep it.",
+         Each keeps its own height, and the models stay. Save the map to keep it.",
     );
     if pressed {
         let name = editor.library.opened().unwrap_or("Tree");
@@ -78,9 +85,24 @@ fn use_on_map(ui: &Ui, editor: &TreeEditor, on_map: &mut Biome) -> bool {
             .cloned()
             .unwrap_or_else(|| BiomeTree::new(name, edited.params));
         tree.name = name.to_string();
-        tree.params = edited.params;
-        tree.lod = edited.lod;
-        on_map.trees = vec![tree];
+        if let TreeKind::Conifer { params, lod, .. } = &mut tree.kind {
+            *params = edited.params;
+            *lod = edited.lod;
+        }
+        if on_map.models().next().is_none() {
+            on_map.trees = vec![tree];
+        } else if current.is_none() {
+            on_map.trees.push(tree);
+        } else {
+            // In their places, which the planted trees and models are known by.
+            for other in &mut on_map.trees {
+                if let TreeKind::Conifer { params, lod, .. } = &mut other.kind {
+                    *params = edited.params;
+                    *lod = edited.lod;
+                    other.name.clone_from(&tree.name);
+                }
+            }
+        }
     }
     pressed
 }

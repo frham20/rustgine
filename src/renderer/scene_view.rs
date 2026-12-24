@@ -159,6 +159,10 @@ impl Renderer {
         let i = self.begin_frame()?;
         let models = &mut self.map.scene.models;
         models.receive(&self.gpu.device, &self.gpu.queue, &self.map.srv, i)?;
+        if let Some(world) = &mut self.patch {
+            let models = &mut world.scene.models;
+            models.receive(&self.gpu.device, &self.gpu.queue, &world.srv, i)?;
+        }
         let mut refining = matches!(preview, Some(Preview::Model(_))) && models.loading();
         if let Some(preview) = &preview {
             self.record_preview(i, preview)?;

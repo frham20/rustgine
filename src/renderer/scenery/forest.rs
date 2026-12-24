@@ -92,6 +92,11 @@ impl TileTrees {
     }
 }
 
+/// A number of where a placed tree stands, for what is drawn by lot for it.
+fn seed_of(tree: &PlacedTree) -> u32 {
+    mix(tree.position.x.to_bits() ^ mix(tree.position.y.to_bits()))
+}
+
 /// The tree of the biome that a tree placed by hand is, picked from where it
 /// stands when its species is not one of the biome.
 fn species_of(map: &TerrainMap, tree: &PlacedTree) -> Option<usize> {
@@ -99,11 +104,13 @@ fn species_of(map: &TerrainMap, tree: &PlacedTree) -> Option<usize> {
     if species < map.biome.trees.len() {
         return Some(species);
     }
-    let seed = mix(tree.position.x.to_bits() ^ mix(tree.position.y.to_bits()));
-    map.biome.pick((mix(seed ^ 17) >> 8) as f32 / 16_777_216.0)
+    map.biome
+        .pick((mix(seed_of(tree) ^ 17) >> 8) as f32 / 16_777_216.0)
 }
 
-/// The trees of a tile, one `Tile` for each tree of the biome of the map.
+/// The trees of a tile, one `Tile` for each tree of the biome of the map. The last
+/// number of each is its height in metres, or its scale if the tree is a model,
+/// whose height the scattering does not know.
 pub(super) fn scatter_tile(
     map: &TerrainMap,
     water_level: f32,
@@ -160,8 +167,13 @@ pub(super) fn scatter_tile(
                 continue;
             };
             let kind = &kinds[species];
-            let h = (kind.height_min_m + (kind.height_max_m - kind.height_min_m) * rand(11))
-                * (0.58 + 0.42 * density.min(1.0));
+            let [low, high] = kind.size_range();
+            let mut h = low + (high - low) * rand(11);
+            // Conifers are smaller where the forest thins out. A model keeps the scales
+            // that were asked for.
+            if kind.model_id().is_none() {
+                h *= 0.58 + 0.42 * density.min(1.0);
+            }
             let grove = &mut groves[species];
             grove.trees.push([p.x, y - 0.8, p.y, h]);
             grove.lo = grove.lo.min(y - 1.0);
@@ -181,12 +193,21 @@ pub(super) fn scatter_tile(
         let Some(species) = species_of(map, tree) else {
             continue;
         };
+        // The height of a planted tree is that of a conifer. A model takes a scale of
+        // its range instead.
+        let kind = &kinds[species];
+        let size = if kind.model_id().is_some() {
+            let [low, high] = kind.size_range();
+            low + (high - low) * ((mix(seed_of(tree) ^ 29) >> 8) as f32 / 16_777_216.0)
+        } else {
+            tree.height
+        };
         let grove = &mut groves[species];
         grove
             .trees
-            .push([tree.position.x, y - 0.8, tree.position.y, tree.height]);
+            .push([tree.position.x, y - 0.8, tree.position.y, size]);
         grove.lo = grove.lo.min(y - 1.0);
-        grove.hi = grove.hi.max(y + tree.height);
+        grove.hi = grove.hi.max(y + size);
     }
     groves
 }
@@ -299,7 +320,8 @@ pub(super) struct CullBuffers {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::biomes::biome::{Biome, BiomeTree};
+    use crate::biomes::biome::{Biome, BiomeTree, TreeKind};
+    use crate::ecs::id::ModelId;
     use crate::trees::params::ConiferParams;
 
     /// The trees that the forest sows for each tree of `biome`, on a plain.
@@ -326,6 +348,35 @@ mod tests {
             share,
             ..BiomeTree::new("Tree", ConiferParams::default())
         }
+    }
+
+    /// A model is sown where a tree would be, at a scale of its range.
+    #[test]
+    fn a_model_is_sown_at_its_scales() {
+        let rock = BiomeTree {
+            kind: TreeKind::Model {
+                id: ModelId::from_bits(1).unwrap(),
+                scale_min: 0.5,
+                scale_max: 2.0,
+            },
+            ..tree(100.0)
+        };
+        let mut map = TerrainMap::flat(2048.0, 16.0);
+        map.forest = true;
+        map.water_level = map.heights[0] - 50.0;
+        map.biome.trees = vec![rock];
+        map.trees
+            .placed
+            .push(PlacedTree::with_seed(Vec2::ZERO, 20.0, 0.5, 0));
+        let by_hand = TileTrees::new(&map);
+        let (tiles, _) = forest_grid(&map);
+        let sizes: Vec<f32> = (0..tiles * tiles)
+            .flat_map(|tile| scatter_tile(&map, map.water_level, None, &by_hand, tile))
+            .flat_map(|grove| grove.trees)
+            .map(|tree| tree[3])
+            .collect();
+        assert!(sizes.len() > 100);
+        assert!(sizes.iter().all(|size| (0.5..=2.0).contains(size)));
     }
 
     /// Trees share the forest that the ground allows by their shares, and the

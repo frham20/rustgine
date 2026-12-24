@@ -1,6 +1,6 @@
 # Biomes
 
-A biome is the flora of a map: a list of trees, each with its share of the forest and its range of heights, and the look of the grass. A map holds one, `TerrainMap::biome`. The forest and the grass are drawn from it. It is edited in the [Asset Library](EDITOR.md#asset-library-uilibraryrs), which shows it on a test patch, and dragged from there into the scene; it can also come from a file (Properties panel, Biomes element, **Open biome...**), the Tree panel can make its one tree, and the Biomes element also edits its grass on the map.
+A biome is what a map grows: a list of trees, each with its share of the forest and its range of sizes, and the look of the grass. A "tree" of a biome is either a conifer of the tree editor or **any model of the library** (a rock, a bush, a house): the forest sows, plants and culls both alike. A map holds one, `TerrainMap::biome`. The forest and the grass are drawn from it. It is edited in the [Asset Library](EDITOR.md#asset-library-uilibraryrs), which shows it on a test patch, and dragged from there into the scene; it can also come from a file (Properties panel, Biomes element, **Open biome...**), the Tree panel can make its one tree, and the Biomes element also edits its grass on the map.
 
 ## Data (`src/biomes/`)
 
@@ -8,7 +8,7 @@ CPU only, no Direct3D.
 
 | File | Holds |
 |---|---|
-| `biome.rs` | `Biome`, `BiomeTree`, `GrassLook`, their ranges, `Biome::visit` (the only list of the numbers: key and range) and `clamped` |
+| `biome.rs` | `Biome`, `BiomeTree`, `TreeKind`, `GrassLook`, their ranges, `Biome::visit` (the only list of the numbers: key and range) and `clamped` |
 | `binary.rs` | The biome as words inside `.rgterrain` ([TERRAIN](TERRAIN.md), file format) |
 | `file.rs` | The `.rgbiome` text file: `load`, `parse` and `save` |
 | `preview.rs` | The test patch of the biome editor: its ground and its forest, with a clearing of 16 m where the camera starts |
@@ -17,21 +17,36 @@ CPU only, no Direct3D.
 |---|---|---|
 | `name` | Name of the biome | at most 64 bytes ("Default") |
 | `forest_density` | The forest that the ground allows, times this | 0 to 2 (1) |
-| `trees` | At most 8 `BiomeTree`; with none, the forest sows nothing | |
-| `BiomeTree::name`, `params` | The name that the tree had in the library, and a copy of its `ConiferParams` | |
+| `trees` | At most 8 `BiomeTree`, conifers and models together; with none, the forest sows nothing | |
+| `BiomeTree::name` | The name that the tree or the model had in the library | |
 | `BiomeTree::share` | Chance of the tree relative to the others | 0 to 100 (100) |
-| `BiomeTree::height_min_m`, `height_max_m` | Heights that the forest sows, in metres | 3 to 60 (11, 26) |
+| `TreeKind::Conifer` | A copy of its `ConiferParams`, the distances of its levels of detail, and `height_min_m`, `height_max_m`, the heights that the forest sows, in metres | 3 to 60 (11, 26) |
+| `TreeKind::Model` | The `ModelId` of a model of the library, and `scale_min`, `scale_max`, the scales that the forest sows, next to the size of the model | 0.05 to 20 (0.8, 1.2) |
 | `GrassLook` | Density 0 to 500 % (100), height 10 to 300 % (100), colour | |
 
-`Biome::default()` has no tree, so no forest, and the default grass. It is what the editor starts with and what a new or generated map has, and a map that holds it writes nothing for it. The only trees that exist are those that the tree editor makes: `BiomeTree::new(name, params)` gives one the heights 11 to 26 m, a share of 100 and the default distances of its levels of detail, and a tree gets into a biome from the Tree panel (**Use on the map**), from the Biome panel (a tree of the library), by being dragged into the scene, or from a `.rgbiome` file.
+`Biome::default()` has no tree, so no forest, and the default grass. It is what the editor starts with and what a new or generated map has, and a map that holds it writes nothing for it. The only conifers that exist are those that the tree editor makes: `BiomeTree::new(name, params)` gives one the heights 11 to 26 m, a share of 100 and the default distances of its levels of detail, and a tree gets into a biome from the Tree panel (**Use on the map**), from the Biome panel (a tree of the library), by being dragged into the scene, or from a `.rgbiome` file.
 
-A biome holds a copy of its trees, not a name to look up, so a file does not depend on the library of the machine that reads it.
+A model comes from the Biome panel (**Add a model**, or dragged onto it); `BiomeTree::model(name, id)` gives it a share and the scales 0.8 to 1.2.
+
+A biome holds a copy of its conifers, not a name to look up, so they do not depend on the library of the machine that reads the file. A model is only named, by its identity: renaming it or importing it again keeps it, and a machine whose library lacks it grows nothing in its place (the panel says **Missing model**).
 
 How far the grass is drawn (enabled, draw distance, the end of each level of detail) is not part of a biome: it is a quality setting of the renderer ([FEATURES](FEATURES.md)).
 
 ## The forest
 
-`scatter_tile` (`renderer/scenery/forest.rs`) reads the biome from the terrain's own copy of the map: no automatic forest with no tree, `forest_density` multiplies the density that `forest_density()` (the function) gives. A cell that grows a tree gets its species from `Biome::pick`, a roll of the hash of the cell against the shares (a tree with no share never grows; the roll does not touch the other numbers of the cell, so the same cells grow trees whatever the shares), and the height of the tree is the range of its species (`height_min_m` to `height_max_m`, as `11 + 15 r` was) scaled by the density as before. The result is one list of trees per species, which the scenery keeps as groves. A placed tree has the species that it was planted with; if the biome has no such tree (or the tree was planted from the mix, species 255) the biome picks one from where it stands. With no tree in the biome the placed trees stay in the map and are not drawn.
+`scatter_tile` (`renderer/scenery/forest.rs`) reads the biome from the terrain's own copy of the map: no automatic forest with no tree, `forest_density` multiplies the density that `forest_density()` (the function) gives. A cell that grows a tree gets its species from `Biome::pick`, a roll of the hash of the cell against the shares (a tree with no share never grows; the roll does not touch the other numbers of the cell, so the same cells grow trees whatever the shares), and the height of the tree is the range of its species (`height_min_m` to `height_max_m`, as `11 + 15 r` was) scaled by the density as before. A model takes a scale of its range instead, which the density does not change. The result is one list of trees per species, which the scenery keeps as groves. A placed tree has the species that it was planted with; if the biome has no such tree (or the tree was planted from the mix, species 255) the biome picks one from where it stands. With no tree in the biome the placed trees stay in the map and are not drawn. A planted tree whose species is a model keeps its height in the map but shows a scale of the model's range, drawn by lot from where it stands.
+
+Models share the grid of the forest (one candidate every 7.8 m) and its rules: they grow where the ground allows trees, with the density of the biome. There is no separate, denser layer for small things.
+
+## Models in the forest
+
+A grove of a model is culled by the same compute passes as a grove of conifers (`forest_cull.hlsl`), from instances that hold a scale where those of a conifer hold a height. What differs:
+
+* Its levels, up to four, and their distances are those of the model in the library ([MODELS](MODELS.md)); past the distance where it is hidden it is not drawn. A distance is measured to the middle of the copy, whatever its scale.
+* The culling takes the space of a copy from the box of the model (`Models::scattered`), and `parts_forest` fills one draw command for each material of each level (`Grove::part_commands`), drawn by `model_scattered_vs` with the pipelines and the materials of the models (`Models::draw_scattered`).
+* A copy stands on its origin, as an entity does, and is turned around the vertical by a hash of where it stands. Conifers go 35 cm into the ground; models do not, and they are not tilted with the slope.
+* The models of the biome are loaded like those of the entities (`ModelLibrary::serve`), by the world of the map and by that of the test patch, which each have their own. A grove shows once its model is loaded.
+* The ground takes the colour of the canopy from afar only when the biome has a conifer.
 
 `Terrain::set_biome` keeps the copy of the biome and says, with `Biome::sows_like`, when the forest has to be sown again (the density, or a share or a height range). `Stage::update_biome` (every frame, and from `load_map`) sets the look of the grass, grows trees that are new to the forest on other threads, and then replaces the meshes, pictures and groves in one step ([TREES](TREES.md#on-the-map)). A change that only touches names does nothing.
 
@@ -39,7 +54,7 @@ How far the grass is drawn (enabled, draw distance, the end of each level of det
 
 The panels of the Asset Library while a biome is open (`ui/library.rs`, `shell/docks.rs`; the state is in `editor/biome_editor.rs`):
 
-* **Biome** (`ui/biome_panel.rs`): forest density; **Add a tree** (a copy of a tree of the library, which can also be dragged onto the panel; it gets heights of 0.7 to 1.3 times its own height and the average share of the others), the list of trees with the chance of each (its share over the total) and, for the selected one, name, share, the two heights, a button that reads the saved tree of the same name again and one that removes it; the grass (density, height, colour); and the group **On the map**.
+* **Biome** (`ui/biome_panel.rs`): forest density; **Add a tree** (a copy of a tree of the library, with heights of 0.7 to 1.3 times its own) and **Add a model** (a model of the library, with scales of 0.8 to 1.2), either of which can also be dragged onto the panel and gets the average share of the others; the list of trees and models with the chance of each (its share over the total) and, for the selected one, name, share, the two heights (with a button that reads the saved tree of the same name again) or the two scales, and a button that removes it; the grass (density, height, colour); and the group **On the map**.
 * **Biome preview** (`ui/biome_preview.rs`): the scene drawn by the renderer, with its sky, its light and its grass, seen from a camera of its own that flies like the one over the map (right button, WASD, Q/E, wheel for the speed) or, with the middle button, Shift + middle button and the wheel, moves around the middle of the patch as the [Orbit camera](EDITOR.md#camera-and-viewport) of the scene does (Home puts it back, the three rendering modes of the Viewport).
 
 The biomes are `.rgbiome` files (`editor/asset_folder.rs`), in `RG_BIOMES` or `%APPDATA%\Rustgine\biomes`. The name of a biome is that of its file.
@@ -54,9 +69,9 @@ The preview needs a map to draw: the renderer has a second world for it, the pat
 
 ## Files
 
-`.rgbiome` is text, one `key=value` per line, versioned (`rgbiome=1`): the keys of `Biome::visit`, `name`, and `tree.N.name` for each tree. The trees are `tree.0.` upwards, as many as have a name; their keys are the ones of the `.rgtree` file after `tree.N.` (the distances of the levels of detail, `lod0_end_m` to `billboard_end_m`, included: a file without them gives the tree the default ones). A missing or bad value keeps the default (for the parameters of a tree, the default of the tree editor), and a number out of its range is clamped. `RG_BIOME=file.rgbiome` gives the first map of the editor that biome.
+`.rgbiome` is text, one `key=value` per line, versioned (`rgbiome=1`): the keys of `Biome::visit`, `name`, `tree.N.name` for each tree, and `tree.N.model` (the identity, 16 hexadecimal digits) for those that are models, whose other keys are `share`, `scale_min` and `scale_max`. The trees are `tree.0.` upwards, as many as have a name; their keys are the ones of the `.rgtree` file after `tree.N.` (the distances of the levels of detail, `lod0_end_m` to `billboard_end_m`, included: a file without them gives the tree the default ones). A missing or bad value keeps the default (for the parameters of a tree, the default of the tree editor), and a number out of its range is clamped. `RG_BIOME=file.rgbiome` gives the first map of the editor that biome.
 
-Inside `.rgterrain` the biome is flag 128 ([TERRAIN](TERRAIN.md), file format); the distances of the levels of detail of its trees are flag 2048, at the end of the same section, written only if one tree has other than the default distances (`biomes::binary`).
+Inside `.rgterrain` the biome is flag 128 ([TERRAIN](TERRAIN.md), file format); the distances of the levels of detail of its trees are flag 2048, at the end of the same section, written only if one tree has other than the default distances; its models are flag 16384, in the same section (`biomes::binary`).
 
 ## Planned
 

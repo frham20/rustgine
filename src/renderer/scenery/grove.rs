@@ -1,15 +1,27 @@
 //! The trees of one species of the biome: their tiles, the instance buffer that
 //! holds them in order, and the stands, lists and draw commands that culling fills.
 
-use super::forest::{stand_buffers, stands_of, Tile};
+use super::{
+    forest::{stand_buffers, stands_of, Tile},
+    FOREST_VIEW_COUNT,
+};
 use crate::{
     gpu::{buffer, buffer_with_flags, transition, upload, upload_to_gpu_with_flags},
+    pipeline::INDEXED_INSTANCE_STRIDE,
+    renderer::models::MAX_PARTS,
     terrain::map::TerrainMap,
 };
 use windows::{core::Result, Win32::Graphics::Direct3D12::*};
 
 /// Bytes of a tree in the instance buffer: its position and its height.
 const TREE_BYTES: u64 = 16;
+
+fn largest_of(forest: &[Tile]) -> f32 {
+    forest
+        .iter()
+        .flat_map(|tile| &tile.trees)
+        .fold(0.0, |largest, tree| largest.max(tree[3]))
+}
 
 pub(super) struct Grove {
     /// Every tile of the map, whose trees the instance buffer holds in order.
@@ -24,6 +36,11 @@ pub(super) struct Grove {
     pub(super) lists: ID3D12Resource,
     /// The draw of each level of each view.
     pub(super) commands: ID3D12Resource,
+    /// For a model, the draw of each of its parts in each view, which `commands` cannot
+    /// hold, with room for as many parts as a model can have.
+    pub(super) part_commands: Option<ID3D12Resource>,
+    /// The largest of the heights of the trees, or of the scales of the copies of a model.
+    pub(super) largest: f32,
     /// Whether culling has filled the lists and the commands, which then wait to be read by the
     /// draws. New ones have not been culled.
     pub(super) culled: bool,
@@ -36,6 +53,7 @@ impl Grove {
         staging: &mut Vec<ID3D12Resource>,
         map: &TerrainMap,
         forest: Vec<Tile>,
+        model: bool,
     ) -> Result<Self> {
         let mut trees: Vec<[f32; 4]> = forest
             .iter()
@@ -57,7 +75,20 @@ impl Grove {
             staging,
         )?;
         let buffers = stand_buffers(device, list, staging, stands, tree_count)?;
+        let part_commands = model
+            .then(|| {
+                buffer_with_flags(
+                    device,
+                    (MAX_PARTS * FOREST_VIEW_COUNT) as u64 * u64::from(INDEXED_INSTANCE_STRIDE),
+                    D3D12_HEAP_TYPE_DEFAULT,
+                    D3D12_RESOURCE_STATE_COMMON,
+                    D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
+                )
+            })
+            .transpose()?;
         Ok(Self {
+            largest: largest_of(&forest),
+            part_commands,
             forest,
             instances,
             tree_count,
@@ -148,6 +179,7 @@ impl Grove {
         staging.push(source);
         staging.push(std::mem::replace(&mut self.instances, instances));
         let stands = stands_of(map, &self.forest);
+        self.largest = largest_of(&self.forest);
         self.tree_count = tree_count as u32;
         self.stand_count = stands.len() as u32;
         let buffers = stand_buffers(device, list, staging, stands, self.tree_count)?;

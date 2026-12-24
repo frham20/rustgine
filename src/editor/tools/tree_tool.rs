@@ -379,5 +379,8 @@ fn species_menu(ui: &Ui, biome: &Biome, species: &mut u8) {
     if ui.combo("##tree_species", &mut choice, &names) {
         *species = choice.checked_sub(1).map_or(ANY_SPECIES, |tree| tree as u8);
     }
-    ui.tooltip("The tree to plant: one of the biome of the map, or all of them.");
+    ui.tooltip(
+        "The tree or the model to plant: one of the biome of the map, or all of them. A model \
+         takes its scale from the biome, whatever the heights set here.",
+    );
 }

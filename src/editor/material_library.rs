@@ -378,15 +378,28 @@ impl MaterialLibrary {
     }
 
     /// Has the renderer load the materials that its models refer to and the one that the
-    /// preview shows, and let go of the others. Call it every frame, after the models.
-    pub fn serve(&mut self, models: &mut Models, previewed: Option<MaterialId>) {
+    /// preview shows, and let go of the others; the same for the models of the test patch
+    /// of the biome editor, while there is one. Call it every frame, after the models.
+    pub fn serve(
+        &mut self,
+        models: &mut Models,
+        patch: Option<&mut Models>,
+        previewed: Option<MaterialId>,
+    ) {
         if previewed.is_some() && !models.knows(*PREVIEW_SPHERE) {
             models.add(materials::preview_sphere(*PREVIEW_SPHERE));
         }
+        let renewed = std::mem::take(&mut self.renewed);
+        self.load(models, previewed, &renewed);
+        if let Some(patch) = patch {
+            self.load(patch, None, &renewed);
+        }
+    }
+
+    fn load(&self, models: &mut Models, previewed: Option<MaterialId>, renewed: &[MaterialId]) {
         let mut wanted: HashSet<MaterialId> = models.linked_materials().collect();
         wanted.extend(previewed);
         models.keep_materials(|id| wanted.contains(&id));
-        let renewed = std::mem::take(&mut self.renewed);
         for &id in &wanted {
             let path = self.path(id);
             let stale = !models.knows_material(id)

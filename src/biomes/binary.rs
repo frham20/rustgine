@@ -4,26 +4,31 @@
 //! - a `u32` count of trees;
 //! - the name of the biome, then the name of each tree, each as a `u32` length
 //!   in bytes followed by the UTF-8 bytes, padded with zeros to a whole word;
+//! - with the file's `MODELS` flag, the identity of the model of each tree as a
+//!   `u64`, or 0 for a conifer. Without the flag all are conifers;
 //! - the numbers of `Biome::visit`, in its order, one word each (`f32`, or
 //!   `u32` for a count);
 //! - with the file's `LODS` flag, after them, the four distances at which the
-//!   levels of each tree end (`trees::lod`), as `f32`, tree after tree. Without
-//!   the flag the trees have the default distances.
+//!   levels of each conifer end (`trees::lod`), as `f32`, tree after tree.
+//!   Without the flag they have the default distances.
 //!
 //! The length depends on the count of trees, and the section ends where the
 //! file's checksum begins.
 
 use super::biome::{clean_name, Biome, BiomeTree, MAX_NAME_BYTES, MAX_TREES};
-use crate::trees::{
-    lod::LodDistances,
-    params::{ConiferParams, Field},
+use crate::{
+    ecs::id::ModelId,
+    trees::{
+        lod::LodDistances,
+        params::{ConiferParams, Field},
+    },
 };
 
 /// The shortest section: the count, the empty name and the numbers of a biome
 /// without trees.
 pub const MIN_BYTES: usize = 4 + 4 + 4 * 6;
 /// The longest section, which bounds what a file can make the loader allocate.
-pub const MAX_BYTES: usize = 4096 + 4 * 4 * MAX_TREES;
+pub const MAX_BYTES: usize = 4096 + (4 * 4 + 8) * MAX_TREES;
 
 fn push_name(bytes: &mut Vec<u8>, name: &str) {
     bytes.extend((name.len() as u32).to_le_bytes());
@@ -37,17 +42,29 @@ pub fn has_lods(biome: &Biome) -> bool {
     biome
         .trees
         .iter()
-        .any(|tree| tree.lod != LodDistances::DEFAULT)
+        .any(|tree| tree.lod() != LodDistances::DEFAULT)
 }
 
-/// The section of `biome`, with the distances of its trees if `lods`.
-pub fn encode(biome: &Biome, lods: bool) -> Vec<u8> {
+/// Whether a biome has models, which the file has to name.
+pub fn has_models(biome: &Biome) -> bool {
+    biome.models().next().is_some()
+}
+
+/// The section of `biome`, with the distances of its conifers if `lods` and the models
+/// of its trees if `models`.
+pub fn encode(biome: &Biome, lods: bool, models: bool) -> Vec<u8> {
     let mut copy = biome.clone();
     let mut bytes = Vec::new();
     bytes.extend((copy.trees.len() as u32).to_le_bytes());
     push_name(&mut bytes, &copy.name);
     for tree in &copy.trees {
         push_name(&mut bytes, &tree.name);
+    }
+    if models {
+        for tree in &copy.trees {
+            let bits = tree.model_id().map_or(0, ModelId::bits);
+            bytes.extend(bits.to_le_bytes());
+        }
     }
     copy.visit(&mut |_, field| match field {
         Field::Number(value, ..) => bytes.extend(value.to_le_bytes()),
@@ -96,7 +113,7 @@ impl Reader<'_> {
     }
 }
 
-pub fn decode(bytes: &[u8], lods: bool) -> Result<Biome, String> {
+pub fn decode(bytes: &[u8], lods: bool, models: bool) -> Result<Biome, String> {
     let mut reader = Reader { bytes, at: 0 };
     let count = u32::from_le_bytes(reader.word()?) as usize;
     if count > MAX_TREES {
@@ -110,6 +127,16 @@ pub fn decode(bytes: &[u8], lods: bool) -> Result<Biome, String> {
         biome
             .trees
             .push(BiomeTree::new(&reader.name()?, ConiferParams::default()));
+    }
+    if models {
+        for tree in &mut biome.trees {
+            let mut bits = [0; 8];
+            bits[..4].copy_from_slice(&reader.word()?);
+            bits[4..].copy_from_slice(&reader.word()?);
+            if let Some(id) = ModelId::from_bits(u64::from_le_bytes(bits)) {
+                *tree = BiomeTree::model(&tree.name, id);
+            }
+        }
     }
     let mut short = false;
     let mut finite = true;
@@ -150,6 +177,7 @@ pub fn decode(bytes: &[u8], lods: bool) -> Result<Biome, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::biomes::biome::TreeKind;
 
     /// A biome comes back from its words, and a section of the wrong length is
     /// refused.
@@ -166,29 +194,37 @@ mod tests {
             .push(BiomeTree::new("Pine", ConiferParams::PINE));
         biome.trees.push(BiomeTree {
             name: "Spruce".into(),
-            params: ConiferParams::SPRUCE,
-            lod: LodDistances {
-                ends_m: [20.0, 60.0, 120.0, 900.0],
+            kind: TreeKind::Conifer {
+                params: ConiferParams::SPRUCE,
+                lod: LodDistances {
+                    ends_m: [20.0, 60.0, 120.0, 900.0],
+                },
+                height_min_m: 14.0,
+                height_max_m: 30.0,
             },
             share: 30.0,
-            height_min_m: 14.0,
-            height_max_m: 30.0,
         });
-        assert!(has_lods(&biome));
-        let bytes = encode(&biome, true);
-        assert_eq!(decode(&bytes, true), Ok(biome.clone()));
-        assert!(decode(&bytes[..bytes.len() - 4], true).is_err());
-        assert!(decode(&[bytes.as_slice(), &[0; 4]].concat(), true).is_err());
+        assert!(has_lods(&biome) && !has_models(&biome));
+        let bytes = encode(&biome, true, false);
+        assert_eq!(decode(&bytes, true, false), Ok(biome.clone()));
+        assert!(decode(&bytes[..bytes.len() - 4], true, false).is_err());
+        assert!(decode(&[bytes.as_slice(), &[0; 4]].concat(), true, false).is_err());
         // Without the distances in the section, the trees have the default ones.
-        let plain = encode(&biome, false);
+        let plain = encode(&biome, false, false);
         assert_eq!(plain.len() + 4 * 4 * 2, bytes.len());
-        let read = decode(&plain, false).unwrap();
+        let read = decode(&plain, false, false).unwrap();
         assert!(read
             .trees
             .iter()
-            .all(|tree| tree.lod == LodDistances::DEFAULT));
+            .all(|tree| tree.lod() == LodDistances::DEFAULT));
         assert!(!has_lods(&read));
-        assert!(decode(&plain, true).is_err());
-        assert!(encode(&Biome::default(), false).len() > MIN_BYTES);
+        assert!(decode(&plain, true, false).is_err());
+        assert!(encode(&Biome::default(), false, false).len() > MIN_BYTES);
+        // A model is kept by its identity, between conifers.
+        let rock = ModelId::from_bits(0x9F3A_61C2_D07B_4E18).unwrap();
+        biome.trees.insert(1, BiomeTree::model("Rock", rock));
+        assert!(has_models(&biome));
+        let bytes = encode(&biome, true, true);
+        assert_eq!(decode(&bytes, true, true), Ok(biome));
     }
 }

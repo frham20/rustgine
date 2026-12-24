@@ -3,6 +3,7 @@
 
 use super::{file_name::file_name, material_library::Deposit};
 use crate::{
+    biomes::biome::Biome,
     ecs::id::{MaterialId, ModelId},
     materials::Pbr,
     models::{
@@ -406,19 +407,43 @@ impl ModelLibrary {
         Some(result)
     }
 
-    /// Has the renderer load the models of the library that the entities or the preview
-    /// show, and let go of the others. Call it every frame.
+    /// Has the renderer load the models of the library that the entities, the biome of
+    /// the map or the preview show, and let go of the others; the same for the biome of
+    /// the test patch, which has models of its own, while there is one. Call it every
+    /// frame.
     pub fn serve(
         &mut self,
         models: &mut Models,
+        patch: Option<(&mut Models, &Biome)>,
         shown: &[ModelInstance],
+        biome: &Biome,
         previewed: Option<ModelId>,
     ) {
-        let mut wanted: HashSet<ModelId> = shown.iter().map(|instance| instance.model).collect();
-        wanted.extend(previewed);
-        wanted.retain(|&id| self.name(id).is_some());
-        models.keep(|id| wanted.contains(&id));
         let renewed = std::mem::take(&mut self.renewed);
+        let shown = shown.iter().map(|instance| instance.model);
+        let wanted = self.load(
+            models,
+            shown.chain(biome.models()).chain(previewed),
+            &renewed,
+        );
+        self.failures = wanted
+            .into_iter()
+            .filter_map(|id| Some((id, models.failure(id)?.to_owned())))
+            .collect();
+        if let Some((models, biome)) = patch {
+            self.load(models, biome.models(), &renewed);
+        }
+    }
+
+    /// Returns the models of `asked` that the library has.
+    fn load(
+        &self,
+        models: &mut Models,
+        asked: impl Iterator<Item = ModelId>,
+        renewed: &[ModelId],
+    ) -> HashSet<ModelId> {
+        let wanted: HashSet<ModelId> = asked.filter(|&id| self.name(id).is_some()).collect();
+        models.keep(|id| wanted.contains(&id));
         for &id in &wanted {
             if !models.knows(id) || renewed.contains(&id) {
                 if let Some(path) = self.path(id) {
@@ -434,10 +459,7 @@ impl ModelLibrary {
         {
             models.set_distances(*id, facts.distances);
         }
-        self.failures = wanted
-            .into_iter()
-            .filter_map(|id| Some((id, models.failure(id)?.to_owned())))
-            .collect();
+        wanted
     }
 
     /// Why a model of the scene is not drawn, if its file could not be read.
