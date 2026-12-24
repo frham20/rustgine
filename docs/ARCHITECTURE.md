@@ -57,7 +57,7 @@ Dependencies (`Cargo.toml`): `windows`, `glam`, `rayon`, `gpui-kit` (the interfa
 4. `camera.keep_above` (after the edits of this frame).
 5. `Renderer::draw_editor`: records the scene at the size of the viewport into the view texture, and the test patch or the preview that the library shows, then the picture of each sketch on the back buffer of its window, presents. Returns whether the next frame of the same view may differ: the ground has just changed, a far shadow cascade waited, or a model is being loaded.
 6. `file_menu::perform` (dialogs hold this thread; the interface goes on behind them).
-7. Changes of the map and of the test patch go to the GPU (below), then `settle_map`.
+7. Changes of the map (`Follow::edits`) and of the test patch go to the GPU (below), then `settle_map`.
 8. `persist.save` (debounced), `pace_frame` at the "Max FPS" setting.
 
 In Play mode the panels are still built and published, without the dialogs, which wait for its end; of the views of the main window only `play::frame` runs.

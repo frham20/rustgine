@@ -13,13 +13,14 @@ use super::{
     EditorState, MapChange,
 };
 use crate::{
+    atmosphere::Atmosphere,
     biomes::preview,
     camera::Camera,
     fps::pace_frame,
     interface::{Glyphs, Input, Picture, Sketch},
     renderer::{EditorFrame, Preview, Renderer},
     scene::Animation,
-    terrain::{floor::Floor, trees::Area},
+    terrain::{floor::Floor, trees::Area, vista::VistaParams},
     window::DisplayCheck,
     AppResult,
 };
@@ -170,6 +171,81 @@ unsafe fn visible_size(hwnd: HWND) -> AppResult<Option<[u32; 2]>> {
     Ok(visible.then_some([rect.right as u32, rect.bottom as u32]))
 }
 
+/// Has the renderer draw in the window of the Asset Library too.
+unsafe fn open_library(opened: OpenedLibrary, renderer: &mut Renderer) -> AppResult<Screen> {
+    let OpenedLibrary {
+        hwnd,
+        link,
+        commands,
+    } = opened;
+    let size = visible_size(hwnd)?.unwrap_or([1, 1]);
+    if let Err(error) = renderer.open_library(hwnd, size) {
+        link.finish();
+        return Err(error.into());
+    }
+    Ok(Screen::new(hwnd, link, commands))
+}
+
+/// What the renderer was last given of the map of the scene, for it to follow the edits.
+struct Follow {
+    atmosphere: Atmosphere,
+    side_m: f32,
+    /// The settings of the vista, and since when they have stood.
+    vista: (VistaParams, Instant),
+}
+
+impl Follow {
+    /// `atmosphere` is the sky that the renderer has.
+    fn new(state: &EditorState, atmosphere: Atmosphere) -> Self {
+        Self {
+            atmosphere,
+            side_m: state.map.side_m(),
+            vista: (state.map.vista, Instant::now()),
+        }
+    }
+
+    /// Gives the sky of the map to the renderer when it changes (an edit, New, Open).
+    fn sky(&mut self, state: &EditorState, renderer: &mut Renderer) {
+        if state.map.atmosphere != self.atmosphere {
+            renderer.set_atmosphere(&state.map.atmosphere);
+            self.atmosphere = state.map.atmosphere;
+        }
+    }
+
+    /// Gives it what else changed in the map. Returns whether the trees of the biome are
+    /// still growing, or have just come.
+    unsafe fn edits(
+        &mut self,
+        state: &mut EditorState,
+        shell: &mut Shell,
+        renderer: &mut Renderer,
+    ) -> AppResult<bool> {
+        match std::mem::take(&mut state.change) {
+            MapChange::None => {}
+            MapChange::Region(rect) => renderer.map().update_map_region(&state.map, rect)?,
+            MapChange::Replaced => {
+                renderer.map().load_map(&state.map)?;
+                // The camera only moves for a map of another size.
+                if state.map.side_m() != self.side_m {
+                    self.side_m = state.map.side_m();
+                    shell.frame_map(state);
+                }
+            }
+        }
+        renderer.map().update_roads(state.map.roads.shape())?;
+        // What lies beyond the edge follows its settings once they stop moving.
+        if state.map.vista != self.vista.0 {
+            self.vista = (state.map.vista, Instant::now());
+        } else if self.vista.1.elapsed() >= VISTA_PAUSE {
+            renderer.map().update_vista(state.map.vista)?;
+        }
+        if let Some(area) = state.tree_change.take() {
+            renderer.map().update_trees(&state.map.trees, area)?;
+        }
+        Ok(renderer.map().update_biome(&state.map.biome)?)
+    }
+}
+
 /// What `RG_WORKSPACE` asks to see: `trees`, `biomes` or `models`, with the name of an asset
 /// after a slash, or else the first one of the kind.
 fn asked_workspace() -> Option<(Workspace, Option<String>)> {
@@ -208,9 +284,9 @@ pub unsafe fn run(host: Host, renderer: &mut Renderer) -> AppResult<()> {
         }
     }
     renderer.map().load_map(&state.map)?;
-    renderer.set_atmosphere(&state.map.atmosphere);
-    // The sky that the renderer was last given.
-    let mut atmosphere_seen = state.map.atmosphere;
+    // The settings and the measurements that are read below can change it.
+    let first_sky = state.map.atmosphere;
+    renderer.set_atmosphere(&first_sky);
     let mut camera = Camera::start(state.map.side_m(), state.map.height_at(glam::Vec2::ZERO));
     camera.speed_kmh = Camera::speed_for(state.map.side_m());
     let mut shell = Shell::new(camera, Animation::new(0.0));
@@ -241,8 +317,7 @@ pub unsafe fn run(host: Host, renderer: &mut Renderer) -> AppResult<()> {
     }
     // Whether the renderer has the test patch of the biome editor.
     let mut on_patch = false;
-    let mut side_m = state.map.side_m();
-    let mut vista_seen = (state.map.vista, Instant::now());
+    let mut follow = Follow::new(&state, first_sky);
 
     let mut screen = Screen::new(hwnd, link.clone(), commands);
     let mut library: Option<Screen> = None;
@@ -273,18 +348,9 @@ pub unsafe fn run(host: Host, renderer: &mut Renderer) -> AppResult<()> {
                 if let Some(persist) = &persist {
                     persist.restore_library(opened.hwnd);
                 }
-                let size = visible_size(opened.hwnd)?.unwrap_or([1, 1]);
-                match renderer.open_library(opened.hwnd, size) {
-                    Ok(()) => {
-                        let OpenedLibrary {
-                            hwnd,
-                            link,
-                            commands,
-                        } = opened;
-                        library = Some(Screen::new(hwnd, link, commands));
-                    }
+                match open_library(opened, renderer) {
+                    Ok(screen) => library = Some(screen),
                     Err(error) => {
-                        opened.link.finish();
                         let message = format!("The Asset Library could not open.\n\n{error}");
                         state.files.report(message);
                     }
@@ -401,12 +467,7 @@ pub unsafe fn run(host: Host, renderer: &mut Renderer) -> AppResult<()> {
                     ..(*link.published()).clone()
                 });
             }
-            // The sky of the map goes to the renderer when it changes (an edit, New,
-            // Open).
-            if state.map.atmosphere != atmosphere_seen {
-                renderer.set_atmosphere(&state.map.atmosphere);
-                atmosphere_seen = state.map.atmosphere;
-            }
+            follow.sky(&state, renderer);
             if let Some(measure) = measure.as_mut() {
                 measure.ui_ms = ui_started.elapsed().as_secs_f64() * 1000.0;
             }
@@ -509,29 +570,7 @@ pub unsafe fn run(host: Host, renderer: &mut Renderer) -> AppResult<()> {
                 }
                 refining |= patch.update_biome(&state.biomes.edited)?;
             }
-            match std::mem::take(&mut state.change) {
-                MapChange::None => {}
-                MapChange::Region(rect) => renderer.map().update_map_region(&state.map, rect)?,
-                MapChange::Replaced => {
-                    renderer.map().load_map(&state.map)?;
-                    // The camera only moves for a map of another size.
-                    if state.map.side_m() != side_m {
-                        side_m = state.map.side_m();
-                        shell.frame_map(&state);
-                    }
-                }
-            }
-            renderer.map().update_roads(state.map.roads.shape())?;
-            // What lies beyond the edge follows its settings once they stop moving.
-            if state.map.vista != vista_seen.0 {
-                vista_seen = (state.map.vista, Instant::now());
-            } else if vista_seen.1.elapsed() >= VISTA_PAUSE {
-                renderer.map().update_vista(state.map.vista)?;
-            }
-            if let Some(area) = state.tree_change.take() {
-                renderer.map().update_trees(&state.map.trees, area)?;
-            }
-            refining |= renderer.map().update_biome(&state.map.biome)?;
+            refining |= follow.edits(&mut state, &mut shell, renderer)?;
             // The scenery follows an edit after a pause, and a capture waits for it.
             let update_ms = update_started.elapsed().as_secs_f64() * 1000.0;
             let settle_started = Instant::now();
