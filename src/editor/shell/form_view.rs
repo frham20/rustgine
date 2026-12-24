@@ -21,7 +21,6 @@ use component::{
     color_picker::{ColorPicker, ColorPickerEvent, ColorPickerState},
     input::Input,
     menu::{DropdownMenu as _, PopupMenuItem},
-    radio::Radio,
     ActiveTheme as _, Disableable as _, Icon as Symbol, Selectable as _, Sizable as _,
     StyledExt as _,
 };
@@ -263,15 +262,6 @@ impl FormView {
                 .disabled(!enabled)
                 .on_click(self.sender(id, |_: &bool| Action::Press))
                 .into_any_element(),
-            Control::Radio { name, on } => {
-                wide = false;
-                Radio::new(("radio", id))
-                    .label(name.clone())
-                    .checked(*on)
-                    .disabled(!enabled)
-                    .on_click(self.sender(id, |_: &bool| Action::Press))
-                    .into_any_element()
-            }
             Control::Number(number) => self.number(id, number, enabled, window, cx),
             Control::Field { text, hint } => {
                 let input = self.field(id, Kind::Live, text, hint, window, cx);

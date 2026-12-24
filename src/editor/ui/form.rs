@@ -277,10 +277,6 @@ pub enum Control {
         picture: Option<Picture>,
     },
     Check(bool),
-    Radio {
-        name: String,
-        on: bool,
-    },
     Number(Number),
     Field {
         text: String,
@@ -661,13 +657,6 @@ impl Ui {
         *value ^= changed;
         self.put(id, Control::Check(*value));
         changed
-    }
-
-    pub fn radio_button(&self, label: &str, on: bool) -> bool {
-        let id = self.id(label);
-        let name = shown(label);
-        self.put(id, Control::Radio { name, on });
-        self.pressed(id)
     }
 
     /// Returns whether the user changed the number.
