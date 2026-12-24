@@ -8,7 +8,7 @@ use crate::{
     },
 };
 use glam::{Mat4, Vec3};
-use std::f64::consts::TAU;
+use std::{f64::consts::TAU, sync::Arc};
 
 // Both wind oscillations in grass.hlsl repeat at this period.
 const WIND_PERIOD: f64 = TAU / 0.65;
@@ -262,12 +262,16 @@ pub struct SceneLight {
 }
 
 /// A model of the scene, at a place. Copies of the same model are drawn together.
-#[derive(Clone, Copy, PartialEq, Debug)]
+#[derive(Clone, PartialEq, Debug)]
 pub struct ModelInstance {
     pub model: ModelId,
     /// From the space of the model to the world.
     pub world: Mat4,
     pub cast_shadows: bool,
+    /// What takes the model itself, then each of its bones, from rest to where it is now,
+    /// in the space of the model; `None` at rest. The model does not leave the ball around
+    /// its box by much.
+    pub pose: Option<Arc<[Mat4]>>,
 }
 
 /// What a frame sees, in the form that tests a box quickly and never misses

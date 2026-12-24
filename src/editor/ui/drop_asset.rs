@@ -53,6 +53,7 @@ pub fn over(
                     model: *model,
                     world: Mat4::from_translation(at),
                     cast_shadows: true,
+                    pose: None,
                 });
             }
             Ok(())

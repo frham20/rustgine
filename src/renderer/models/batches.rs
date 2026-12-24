@@ -22,10 +22,11 @@ pub(super) struct Shape {
     pub radius: f32,
     pub distances: Distances,
     pub levels: usize,
+    pub bones: usize,
 }
 
-/// The rows of the matrix that takes a model to its place, as `Placement` in
-/// `model.hlsl`.
+/// The rows of the matrix that takes a model, or what a bone of it moves, to its place, as
+/// `Placement` in `model.hlsl`.
 pub(super) type Placement = [[f32; 4]; 3];
 
 /// Copies of a model at a level of detail that a view draws at once.
@@ -33,24 +34,28 @@ pub(super) type Placement = [[f32; 4]; 3];
 pub(super) struct Batch {
     pub model: ModelId,
     pub level: usize,
+    /// Their bones move them.
+    pub posed: bool,
     /// Their run of the list.
     pub run: Range<u32>,
 }
 
 /// A copy that is near enough to be drawn.
-struct Placed {
+struct Placed<'a> {
     model: ModelId,
     level: usize,
     center: Vec3,
     radius: f32,
     cast_shadows: bool,
-    placement: Placement,
+    world: Mat4,
+    /// What the bones do to it, if they do anything.
+    pose: Option<&'a [Mat4]>,
 }
 
 #[derive(Default)]
 pub(super) struct Batches {
     pub placements: Vec<Placement>,
-    /// Indices of `placements`, in runs: one for each batch.
+    /// The index in `placements` of the first of each copy, in runs: one for each batch.
     pub list: Vec<u32>,
     views: [Vec<Batch>; VIEWS],
 }
@@ -81,6 +86,20 @@ impl Batches {
         copies.sort_by_key(Placed::batch);
 
         let mut batches = Self::default();
+        // Before the copies are listed, as the list says where the first of each is.
+        let mut firsts = Vec::with_capacity(copies.len());
+        for copy in &copies {
+            firsts.push(batches.placements.len() as u32);
+            let rows = |place: Mat4| [0, 1, 2].map(|row| place.row(row).to_array());
+            match copy.pose {
+                Some(pose) => {
+                    let places = pose.iter().map(|&moved| rows(copy.world * moved));
+                    batches.placements.extend(places);
+                }
+                None => batches.placements.push(rows(copy.world)),
+            }
+        }
+        let copies: Vec<(u32, Placed)> = firsts.into_iter().zip(copies).collect();
         batches.gather(0, &copies, |copy| frame.sees_ball(copy.center, copy.radius));
         for cascade in (0..SHADOW_CASCADES).filter(|&cascade| drawn[cascade]) {
             let light = Mat4::from_cols_array(&frame.light_projection[cascade]);
@@ -95,23 +114,23 @@ impl Batches {
                         .all(|plane| plane.dot(copy.center.extend(1.0)) >= -copy.radius)
             });
         }
-        batches.placements = copies.into_iter().map(|copy| copy.placement).collect();
         batches
     }
 
     /// Lists the copies that a view sees. They are in the order of the batches.
-    fn gather(&mut self, view: usize, copies: &[Placed], sees: impl Fn(&Placed) -> bool) {
+    fn gather(&mut self, view: usize, copies: &[(u32, Placed)], sees: impl Fn(&Placed) -> bool) {
         let batches = &mut self.views[view];
-        for (index, copy) in copies.iter().enumerate().filter(|(_, copy)| sees(copy)) {
+        for (first, copy) in copies.iter().filter(|(_, copy)| sees(copy)) {
             let at = self.list.len() as u32;
-            self.list.push(index as u32);
+            self.list.push(*first);
             match batches.last_mut() {
-                Some(last) if (last.model, last.level) == copy.batch() => {
+                Some(last) if (last.model, last.level, last.posed) == copy.batch() => {
                     last.run.end = at + 1;
                 }
                 _ => batches.push(Batch {
                     model: copy.model,
                     level: copy.level,
+                    posed: copy.pose.is_some(),
                     run: at..at + 1,
                 }),
             }
@@ -127,14 +146,14 @@ impl Batches {
     }
 }
 
-impl Placed {
-    fn batch(&self) -> (ModelId, usize) {
-        (self.model, self.level)
+impl Placed<'_> {
+    fn batch(&self) -> (ModelId, usize, bool) {
+        (self.model, self.level, self.pose.is_some())
     }
 }
 
 /// The copy of an instance, at the level of its distance; `None` past the last one.
-fn place(instance: &ModelInstance, shape: &Shape, eye: Vec3) -> Option<Placed> {
+fn place<'a>(instance: &'a ModelInstance, shape: &Shape, eye: Vec3) -> Option<Placed<'a>> {
     let world = instance.world;
     let center = world.transform_point3(shape.center);
     let level = shape
@@ -154,7 +173,10 @@ fn place(instance: &ModelInstance, shape: &Shape, eye: Vec3) -> Option<Placed> {
         center,
         radius: shape.radius * stretch,
         cast_shadows: instance.cast_shadows,
-        placement: [0, 1, 2].map(|row| world.row(row).to_array()),
+        world,
+        // A pose made for the bones that the file had before cannot be used.
+        pose: (instance.pose.as_deref())
+            .filter(|pose| shape.bones > 0 && pose.len() == shape.bones + 1),
     })
 }
 
@@ -177,6 +199,7 @@ mod tests {
                     hide_m: Some(1000.0),
                 },
                 levels: 3,
+                bones: 0,
             })
         };
         let camera = Camera::start(1000.0, 0.0);
@@ -195,6 +218,7 @@ mod tests {
             model: id(bits),
             world: Mat4::from_translation(ahead(distance)),
             cast_shadows: bits != 2,
+            pose: None,
         };
         let instances = [
             at(1, 50.0),

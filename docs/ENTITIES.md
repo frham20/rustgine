@@ -68,6 +68,8 @@ A drag starts from the numbers of the frame it began on and is solved from the m
 
 **Play from a camera.** The play button (`ui/play.rs`, using `Camera::through` too) starts from the camera entity that has **Play from here**, if there is one: the Jeep is put on the ground 7 m in front of its world position, headed along its yaw, and the camera behind it takes the lens (`Camera::lens`) of the entity, its field of view and near plane, which Escape sets back to the editor's. Without one it starts from the view as before.
 
+**The player.** An entity called `player` that has a model gives it to the Jeep of Play, which moves its bones ([VEHICLE](VEHICLE.md#looks)).
+
 ## Files
 
 The entities are in the `.rgterrain` file (flag 1024, written only if there are any; format in [TERRAIN](TERRAIN.md#file-format-rgterrain-editormap_filers-version-1-little-endian), words in `ecs/binary.rs`). `map_file::save` takes the map and the world; `load` returns both. Identities, names, parents (always stored before their children) and local transforms are kept exactly; a file with a zero or repeated identity, a name used twice in any case, a parent that is not yet read, a rotation that is not a unit quaternion, a value that is not a number, more than 10 000 entities or two cameras that play is refused. Numbers out of their range are brought into it. New and Open replace the entities with those of the file, or with none.

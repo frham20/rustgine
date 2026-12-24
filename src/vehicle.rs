@@ -8,6 +8,7 @@
 pub mod chase;
 mod drivetrain;
 pub mod looks;
+pub mod rig;
 mod spec;
 mod tire;
 

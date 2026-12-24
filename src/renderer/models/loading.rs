@@ -7,7 +7,7 @@ use crate::{
     models::{
         file,
         hit::Solid,
-        model::{Distances, Level, Material, Model, Part, Picture, Vertex},
+        model::{Bone, Distances, Level, Material, Model, Part, Picture, Skin, Vertex},
         picture::{level_count, with_levels, Content},
     },
     renderer::sampled_texture::upload_mips,
@@ -30,6 +30,9 @@ const PICTURES_AT_ONCE: usize = 8;
 pub(super) struct GpuLevel {
     pub vertices: ID3D12Resource,
     pub vertex_bytes: u32,
+    /// What moves the vertices, if the model has bones.
+    pub skins: Option<ID3D12Resource>,
+    pub skin_bytes: u32,
     pub indices: ID3D12Resource,
     pub index_count: u32,
     pub parts: Vec<Part>,
@@ -42,6 +45,7 @@ pub(super) struct GpuModel {
     pub center: Vec3,
     pub radius: f32,
     pub distances: Distances,
+    pub bones: Vec<Bone>,
     /// For the clicks in the editor's view.
     pub solid: Solid,
     pub levels: Vec<GpuLevel>,
@@ -163,6 +167,7 @@ unsafe fn upload(device: &ID3D12Device, model: Model) -> Result<Upload> {
             center: (model.min + model.max) * 0.5,
             radius: (model.max - model.min).length() * 0.5,
             distances: model.distances,
+            bones: model.bones,
             solid,
             levels,
             materials: model.materials,
@@ -199,6 +204,18 @@ unsafe fn upload_level(
             staging,
         )?,
         vertex_bytes: (level.vertices.len() * size_of::<Vertex>()) as u32,
+        skin_bytes: (level.skins.len() * size_of::<Skin>()) as u32,
+        skins: if level.skins.is_empty() {
+            None
+        } else {
+            Some(upload_to_gpu(
+                device,
+                list,
+                &level.skins,
+                D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER,
+                staging,
+            )?)
+        },
         indices: upload_to_gpu(
             device,
             list,

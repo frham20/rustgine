@@ -1,19 +1,21 @@
 //! Reads a model from a USD file: `.usda`, `.usdc`, `.usd` or `.usdz`.
 //!
 //! The meshes of the scene become one model, in metres and `y` up, in the pose of
-//! the first frame. The levels of detail are the ones that the file gives, in
+//! the first frame, but for those that a skeleton moves: they are in the pose that they
+//! were bound to it in, and keep its bones. The levels of detail are the ones that the file gives, in
 //! any of these ways: a variant set named `lod`; prims with the `LODRootAPI`,
 //! whose children are the levels; names that end in `LOD0`, `LOD1`... A mesh that
 //! belongs to no level is in them all.
 //!
-//! This file and `materials` are the only ones that know the `openusd` crate.
+//! This file, `materials` and `skeleton` are the only ones that know the `openusd` crate.
 
 mod materials;
+mod skeleton;
 
 use super::{
     model::{
-        bounds, Distances, Level, Model, Part, Vertex, MAX_LEVELS, MAX_MATERIALS, MAX_TRIANGLES,
-        MAX_WARNINGS,
+        bounds, Distances, Level, Model, Part, Skin, Vertex, MAX_LEVELS, MAX_MATERIALS,
+        MAX_TRIANGLES, MAX_WARNINGS,
     },
     simplify,
     triangulate::{area_normal, triangles},
@@ -33,6 +35,7 @@ use openusd_schemas::{
     },
     shade::MaterialBindingAPI,
 };
+use skeleton::Skeletons;
 use std::{
     collections::{BTreeMap, HashMap},
     error::Error,
@@ -80,6 +83,7 @@ fn read(path: &Path, id: ModelId) -> Outcome<Model> {
         time,
         to_model: DMat4::from_mat3(turn * unit_m),
         materials: Materials::new(stage.clone(), time),
+        skeletons: Skeletons::default(),
         warnings: Warnings::default(),
         stage,
     };
@@ -125,6 +129,12 @@ fn read(path: &Path, id: ModelId) -> Outcome<Model> {
             broken.len()
         ));
     }
+    let bones = reader.skeletons.finish();
+    if bones.is_empty() {
+        for level in &mut levels {
+            level.skins = Vec::new();
+        }
+    }
     let finest = levels.first().ok_or("The file has no mesh to draw.")?;
     let (min, max) = bounds(finest);
     let mut distances = Distances::for_radius((max - min).length() * 0.5);
@@ -152,6 +162,7 @@ fn read(path: &Path, id: ModelId) -> Outcome<Model> {
         distances: distances.ordered(),
         min,
         max,
+        bones,
         levels,
         materials,
         pictures,
@@ -284,26 +295,31 @@ impl Topology {
     }
 }
 
-/// A level under construction, in which equal vertices are one.
+/// A corner of a triangle, and what moves it.
+type Corner = (Vertex, Skin);
+
+/// A level under construction, in which equal corners are one.
 #[derive(Default)]
 struct Builder {
     vertices: Vec<Vertex>,
-    known: HashMap<[u32; 8], u32>,
+    skins: Vec<Skin>,
+    known: HashMap<([u32; 8], Skin), u32>,
     by_material: BTreeMap<u32, Vec<u32>>,
     triangles: usize,
 }
 
 impl Builder {
-    fn vertex(&mut self, vertex: Vertex) -> u32 {
+    fn vertex(&mut self, (vertex, skin): Corner) -> u32 {
         let [[px, py, pz], [nx, ny, nz]] = [vertex.position, vertex.normal];
         let key = [px, py, pz, nx, ny, nz, vertex.uv[0], vertex.uv[1]].map(f32::to_bits);
-        *self.known.entry(key).or_insert_with(|| {
+        *self.known.entry((key, skin)).or_insert_with(|| {
             self.vertices.push(vertex);
+            self.skins.push(skin);
             self.vertices.len() as u32 - 1
         })
     }
 
-    fn triangle(&mut self, material: u32, corners: [Vertex; 3]) -> Outcome<()> {
+    fn triangle(&mut self, material: u32, corners: [Corner; 3]) -> Outcome<()> {
         let [a, b, c] = corners.map(|corner| self.vertex(corner));
         if a == b || b == c || c == a {
             return Ok(());
@@ -322,6 +338,7 @@ impl Builder {
     fn finish(self) -> Level {
         let mut level = Level {
             vertices: self.vertices,
+            skins: self.skins,
             ..Level::default()
         };
         for (material, indices) in self.by_material {
@@ -342,6 +359,7 @@ struct Reader {
     /// From the axes and the unit of the file to the model's.
     to_model: DMat4,
     materials: Materials,
+    skeletons: Skeletons,
     warnings: Warnings,
 }
 
@@ -386,6 +404,10 @@ impl Reader {
         while let Some((prim, level)) = stack.pop() {
             let kind = prim.type_name()?;
             match kind.as_ref().map_or("", |kind| kind.as_str()) {
+                "SkelRoot" => {
+                    self.skeletons
+                        .bind(&prim, self.to_model, self.time, &mut self.warnings)?
+                }
                 "Mesh" => scene.meshes.push(Found {
                     prim: prim.clone(),
                     level,
@@ -518,16 +540,20 @@ impl Reader {
                 .add(format!("The mesh {} is not valid.", prim.path().as_str()));
             return Ok(());
         };
-        if prim
-            .api_schemas()?
-            .iter()
-            .any(|name| name.as_str() == "SkelBindingAPI")
-        {
-            self.warnings
-                .add("A mesh that a skeleton moves is kept in its pose at rest.");
-        }
-        let world = DMat4::from_cols_array(&transforms.local_to_world_transform(prim)?.0);
-        let transform = self.to_model * world;
+        // A skeleton holds its meshes where they were bound to it, wherever they are.
+        let bound = self
+            .skeletons
+            .hold(prim, points.len(), self.time, &mut self.warnings)?;
+        let (transform, skins) = match bound {
+            Some((transform, skins)) => (transform, skins),
+            None => {
+                let world = transforms.local_to_world_transform(prim)?.0;
+                (
+                    self.to_model * DMat4::from_cols_array(&world),
+                    vec![Skin::NONE; points.len()],
+                )
+            }
+        };
         let points: Vec<Vec3> = points
             .iter()
             .map(|p| {
@@ -601,12 +627,13 @@ impl Reader {
                     .and_then(|uvs| uvs.at(face, point, corners[i]))
                     .filter(|uv| uv.iter().all(|value| value.is_finite()))
                     .unwrap_or_default();
-                Vertex {
+                let vertex = Vertex {
                     position: outline[i].to_array(),
                     normal: normal.to_array(),
                     // `t` goes up the picture.
                     uv: [s, 1.0 - t],
-                }
+                };
+                (vertex, skins[point])
             };
             for triangle in triangles(&outline) {
                 out.triangle(material, triangle.map(vertex))?;

@@ -12,7 +12,7 @@ Written for whoever changes the engine next. The rules of work (language, tests,
 | [TREES.md](TREES.md) | The tree editor: the generator, levels of detail, `.usdz` export, saved trees, the preview |
 | [ENTITIES.md](ENTITIES.md) | Entities of a scene: identity, names, hierarchy, transform, camera, light and model components |
 | [MODELS.md](MODELS.md) | Models: the USD import, levels of detail and materials, `.rgmodel`, the library |
-| [VEHICLE.md](VEHICLE.md) | The Jeep of Play: suspension, tires, drivetrain, camera, placeholder |
+| [VEHICLE.md](VEHICLE.md) | The Jeep of Play: suspension, tires, drivetrain, camera, the bones of the model of the player, placeholder |
 | [EDITOR.md](EDITOR.md) | Controls, panels, the Asset Library, tools, undo, Play mode, settings file, command line |
 | [FEATURES.md](FEATURES.md) | Every feature, where its code is and what its settings are |
 | [EXTENDING.md](EXTENDING.md) | Recipes to add a setting, an effect, a pass, a shader, a tool, and how to check it |

@@ -80,7 +80,7 @@ mod tests {
                 .flat_map(|&z| [at(0.0, 0.0, z), at(1.0, 0.0, z), at(0.0, 1.0, z)])
                 .collect(),
             indices: (0..6).collect(),
-            parts: Vec::new(),
+            ..Level::default()
         };
         let solid = Solid::new(&[level]);
         let ahead = |x, y| solid.hit(Vec3::new(x, y, 0.0), Vec3::NEG_Z * 2.0);

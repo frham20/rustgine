@@ -9,21 +9,25 @@
 //! - a `u32` count of materials, and each: its name, the colour, metal, roughness
 //!   and cutoff as `f32`, a `u32` for double-sided, and its three pictures as
 //!   `u32` (all ones for none);
+//! - a `u32` count of bones, and each: its name, its parent as a `u32` (all ones for
+//!   none) and its place at rest, a matrix of sixteen `f32`, a column after the other;
 //! - a `u32` count of levels, and each: its counts of vertices, indices and parts,
-//!   the vertices (eight `f32`), the indices and the parts (three `u32`);
+//!   the vertices (eight `f32`), the indices, the parts (three `u32`) and, if there
+//!   are bones, what moves each vertex (four bones, then four weights, as bytes);
 //! - a `u32` count of pictures, and each: its length in bytes, then a PNG.
 //!
-//! A text is its length in bytes as a `u32`, then UTF-8.
+//! A text is its length in bytes as a `u32`, then UTF-8. Version 1 has no bones, not even
+//! their count; it is still read.
 
 use super::{
     model::{
-        Distances, Level, Material, Model, Part, Picture, Vertex, MAX_LEVELS, MAX_MATERIALS,
-        MAX_PICTURES, MAX_PICTURE_SIDE, MAX_TRIANGLES, MAX_WARNINGS,
+        Bone, Distances, Level, Material, Model, Part, Picture, Skin, Vertex, MAX_BONES,
+        MAX_LEVELS, MAX_MATERIALS, MAX_PICTURES, MAX_PICTURE_SIDE, MAX_TRIANGLES, MAX_WARNINGS,
     },
     picture,
 };
 use crate::ecs::id::ModelId;
-use glam::Vec3;
+use glam::{Mat4, Vec3};
 use rayon::prelude::*;
 use std::{
     fs::{self, File},
@@ -33,9 +37,12 @@ use std::{
 
 pub const EXTENSION: &str = "rgmodel";
 const MAGIC: [u8; 8] = *b"RGMODEL\0";
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
+/// The first version with bones.
+const BONES_VERSION: u32 = 2;
 const HEADER_BYTES: usize = 36;
 const NO_PICTURE: u32 = u32::MAX;
+const NO_PARENT: u32 = u32::MAX;
 const VERTEX_FLOATS: usize = 8;
 
 fn checksum(bytes: &[u8]) -> u64 {
@@ -95,6 +102,12 @@ fn encode(model: &Model) -> Result<Vec<u8>, String> {
             out.word(map.unwrap_or(NO_PICTURE));
         }
     }
+    out.count(model.bones.len());
+    for bone in &model.bones {
+        out.text(&bone.name);
+        out.word(bone.parent.unwrap_or(NO_PARENT));
+        out.floats(&bone.rest.to_cols_array());
+    }
     out.count(model.levels.len());
     for level in &model.levels {
         out.count(level.vertices.len());
@@ -113,6 +126,10 @@ fn encode(model: &Model) -> Result<Vec<u8>, String> {
                 out.word(word);
             }
         }
+        for skin in &level.skins {
+            out.0.extend(skin.bones);
+            out.0.extend(skin.weights);
+        }
     }
     let packed: Vec<Vec<u8>> = model
         .pictures
@@ -126,15 +143,15 @@ fn encode(model: &Model) -> Result<Vec<u8>, String> {
     }
     let body = out.0;
     let mut bytes = Vec::with_capacity(HEADER_BYTES + body.len());
-    bytes.extend(header(model.id, &body));
+    bytes.extend(header(VERSION, model.id, &body));
     bytes.extend(body);
     Ok(bytes)
 }
 
-fn header(id: ModelId, body: &[u8]) -> Vec<u8> {
+fn header(version: u32, id: ModelId, body: &[u8]) -> Vec<u8> {
     let mut bytes = Vec::with_capacity(HEADER_BYTES);
     bytes.extend(MAGIC);
-    bytes.extend(VERSION.to_le_bytes());
+    bytes.extend(version.to_le_bytes());
     bytes.extend(id.bits().to_le_bytes());
     bytes.extend((body.len() as u64).to_le_bytes());
     bytes.extend(checksum(body).to_le_bytes());
@@ -200,7 +217,7 @@ impl<'a> Reader<'a> {
     }
 }
 
-fn read_level(reader: &mut Reader, materials: usize) -> Result<Level, String> {
+fn read_level(reader: &mut Reader, materials: usize, bones: usize) -> Result<Level, String> {
     let vertex_count = reader.count(3 * MAX_TRIANGLES)?;
     let index_count = reader.count(3 * MAX_TRIANGLES)?;
     let part_count = reader.count(MAX_MATERIALS)?;
@@ -227,48 +244,62 @@ fn read_level(reader: &mut Reader, materials: usize) -> Result<Level, String> {
             count: reader.word()?,
         });
     }
+    let skins: Vec<Skin> = if bones > 0 {
+        let bytes = reader.take(vertex_count * size_of::<Skin>())?;
+        let of_vertex = |&[a, b, c, d, w, x, y, z]: &[u8; 8]| Skin {
+            bones: [a, b, c, d],
+            weights: [w, x, y, z],
+        };
+        bytes.as_chunks::<8>().0.iter().map(of_vertex).collect()
+    } else {
+        Vec::new()
+    };
     let sound = numbers.iter().all(|value| value.is_finite())
         && indices.iter().all(|&index| (index as usize) < vertex_count)
         && parts.iter().all(|part| {
             (part.material as usize) < materials
                 && part.count % 3 == 0
                 && u64::from(part.first) + u64::from(part.count) <= index_count as u64
-        });
+        })
+        && skins
+            .iter()
+            .all(|skin| skin.bones.iter().all(|&bone| usize::from(bone) <= bones));
     if !sound {
         return Err("A level of detail is not valid.".into());
     }
     Ok(Level {
         vertices,
+        skins,
         indices,
         parts,
     })
 }
 
-/// The identity in the header, and how long the body is and its checksum.
-fn read_header(bytes: &[u8]) -> Result<(ModelId, u64, u64), String> {
+/// The version and the identity in the header, how long the body is and its checksum.
+fn read_header(bytes: &[u8]) -> Result<(u32, ModelId, u64, u64), String> {
     let mut reader = Reader(bytes);
     if reader.take(MAGIC.len())? != MAGIC {
         return Err("It is not a Rustgine model.".into());
     }
     let version = reader.word()?;
-    if version != VERSION {
+    if !(1..=VERSION).contains(&version) {
         return Err(format!(
-            "Its version is {version}, this program reads {VERSION}."
+            "Its version is {version}, this program reads up to {VERSION}."
         ));
     }
     let mut long = || Ok::<_, String>(u64::from(reader.word()?) | u64::from(reader.word()?) << 32);
     let id = ModelId::from_bits(long()?).ok_or("It has no identity.")?;
-    Ok((id, long()?, long()?))
+    Ok((version, id, long()?, long()?))
 }
 
-/// The identity in a file, and the body once its checksum has been checked.
-fn open(bytes: &[u8]) -> Result<(ModelId, Reader<'_>), String> {
-    let (id, length, sum) = read_header(bytes)?;
+/// The version and the identity in a file, and the body once its checksum has been checked.
+fn open(bytes: &[u8]) -> Result<(u32, ModelId, Reader<'_>), String> {
+    let (version, id, length, sum) = read_header(bytes)?;
     let body = &bytes[HEADER_BYTES..];
     if body.len() as u64 != length || checksum(body) != sum {
         return Err("It is cut short or damaged.".into());
     }
-    Ok((id, Reader(body)))
+    Ok((version, id, Reader(body)))
 }
 
 /// The source and the warnings, which the distances follow.
@@ -282,7 +313,7 @@ fn read_origin(reader: &mut Reader) -> Result<(String, Vec<String>), String> {
 }
 
 fn decode(bytes: &[u8]) -> Result<Model, String> {
-    let (id, mut reader) = open(bytes)?;
+    let (version, id, mut reader) = open(bytes)?;
     let (source, warnings) = read_origin(&mut reader)?;
     let ends_m = reader.floats()?;
     let [hide] = reader.floats()?;
@@ -311,9 +342,21 @@ fn decode(bytes: &[u8]) -> Result<Model, String> {
             surface_map: map()?,
         });
     }
+    let mut bones: Vec<Bone> = Vec::new();
+    if version >= BONES_VERSION {
+        for index in 0..reader.count(MAX_BONES)? {
+            let name = reader.text()?;
+            let parent = Some(reader.word()?).filter(|&parent| parent != NO_PARENT);
+            if parent.is_some_and(|parent| parent as usize >= index) {
+                return Err("Its skeleton is not valid.".into());
+            }
+            let rest = Mat4::from_cols_array(&reader.floats()?);
+            bones.push(Bone { name, parent, rest });
+        }
+    }
     let mut levels = Vec::new();
     for _ in 0..reader.count(MAX_LEVELS)? {
-        levels.push(read_level(&mut reader, materials.len())?);
+        levels.push(read_level(&mut reader, materials.len(), bones.len())?);
     }
     let mut packed = Vec::new();
     for _ in 0..reader.count(MAX_PICTURES)? {
@@ -343,6 +386,7 @@ fn decode(bytes: &[u8]) -> Result<Model, String> {
         distances,
         min,
         max,
+        bones,
         levels,
         materials,
         pictures,
@@ -359,7 +403,7 @@ pub fn load_id(path: &Path) -> Result<ModelId, String> {
     File::open(path)
         .and_then(|mut file| file.read_exact(&mut bytes))
         .map_err(|error| error.to_string())?;
-    read_header(&bytes).map(|(id, ..)| id)
+    read_header(&bytes).map(|(_, id, ..)| id)
 }
 
 pub fn save(model: &Model, path: &Path) -> io::Result<()> {
@@ -369,13 +413,13 @@ pub fn save(model: &Model, path: &Path) -> io::Result<()> {
 /// Puts other distances in a file, and leaves the rest of it as it is.
 pub fn save_distances(distances: &Distances, path: &Path) -> Result<(), String> {
     let mut bytes = fs::read(path).map_err(|error| error.to_string())?;
-    let (id, mut reader) = open(&bytes)?;
+    let (version, id, mut reader) = open(&bytes)?;
     read_origin(&mut reader)?;
     let at = bytes.len() - reader.0.len();
     let mut out = Writer::default();
     write_distances(&mut out, distances);
     bytes[at..at + out.0.len()].copy_from_slice(&out.0);
-    let header = header(id, &bytes[HEADER_BYTES..]);
+    let header = header(version, id, &bytes[HEADER_BYTES..]);
     bytes[..HEADER_BYTES].copy_from_slice(&header);
     write(&bytes, path).map_err(|error| error.to_string())
 }
@@ -400,6 +444,7 @@ mod tests {
             distances: Distances::for_radius(1.0),
             min: Vec3::ZERO,
             max: Vec3::ONE,
+            bones: Vec::new(),
             levels: vec![Level::default()],
             materials: vec![Material::default()],
             pictures: Vec::new(),

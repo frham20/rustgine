@@ -9,6 +9,7 @@ Play drives a Jeep Wrangler Rubicon with four doors. The simulation is in `src/v
 | `vehicle/tire.rs` | where a tire touches the ground, its load and its grip |
 | `vehicle/drivetrain.rs` | pedals, engine, gearbox, four-wheel drive, brakes |
 | `vehicle/chase.rs` | the camera that follows |
+| `vehicle/rig.rs` | the model of the player: its bones, found and moved |
 | `vehicle/looks.rs` | the placeholder: boxes and cylinders |
 
 `editor/ui/play.rs` joins them to the editor: the keys, the start and the end.
@@ -37,11 +38,26 @@ The mouse turns it around the vehicle, 7 m away. After 1.5 s without the mouse i
 
 ## Looks
 
-`looks::models` makes three models (the body, a wheel, a link of the suspension) that the renderer keeps (`Models::add`), and `looks::instances` places them each frame: the body, four wheels that steer, roll and go up and down, and for each a spring and an arm stretched from the body to the hub. A real model with a skeleton only has to replace this file: `Wheel` has what its bones need (`travel`, `steer`, `angle`).
+If the scene has an entity called `player`, in any case, with a model, the vehicle is that model (`Game::models` in `editor/ui/play.rs`): the entity is not drawn where it stands while the game plays, and only its scale and its **Cast shadows** count. The vehicle still starts in front of the camera. Without such an entity, or until its model is loaded, it is the placeholder.
+
+**The rig** (`Rig`) finds the bones by their names, whose words may be joined by anything or by capitals (`wheel_FL`, `Wheel.FL`, `FrontLeftWheel`):
+
+| Bone | Found by | What moves it |
+|---|---|---|
+| Wheels | `wheel`, `tire`; the two in front also `front`, `F`, `FL`, `FR`, `LF` or `RF`. Left and right come from where they are | roll, and what a missing bone above them would do |
+| Steering | `steer`, `knuckle` or `upright`, above one wheel | the steering of that wheel |
+| Solid axle | `axle`, above the two wheels in front or in the rear | goes up and down and leans so that its two hubs are where the simulation has them. Without it each wheel moves by itself |
+| Shocks | `shock`, `spring`, `damper` or `strut`, two named alike but for `upper`/`lower` or `top`/`bottom` | each points at the other; a mesh that both hold stretches between them |
+| Steering wheel | `steering wheel` | turns about its Y axis, 14 times as much as the wheels |
+
+The others follow their parent. The model is turned so that its front wheels are in front, centered on its wheels and put on the ground by the lowest point of its box: it may face any way in its file. Its size stays its own, and the physics keeps that of `spec.rs`: a wheel of another radius slides a little as it rolls. A model without the bones of four wheels moves in one piece, facing -Z, and the status bar says so.
+
+**The placeholder.** `looks::models` makes three models (the body, a wheel, a link of the suspension) that the renderer keeps (`Models::add`), and `looks::instances` places them each frame: the body, four wheels that steer, roll and go up and down, and for each a spring and an arm stretched from the body to the hub.
 
 ## Limits
 
-- The real Rubicon has solid axles; the wheels here are independent on purpose.
+- The real Rubicon has solid axles; the wheels here are independent on purpose. A model with solid axles leans them to follow the wheels.
+- The entities under the player in the hierarchy stay where they are.
 - One kind of ground: mud, snow and asphalt grip the same. Trees and entities are not solid.
 - No low range, no lockers, no sound. Water only slows the vehicle.
 - A vehicle on its roof stays there: Escape, then Play, starts again.

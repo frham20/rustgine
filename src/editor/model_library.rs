@@ -41,6 +41,7 @@ pub struct Facts {
     pub levels: Vec<[usize; 2]>,
     pub distances: Distances,
     pub materials: Vec<String>,
+    pub bones: Vec<String>,
     /// The size of each picture, in pixels.
     pub pictures: Vec<[u32; 2]>,
 }
@@ -56,6 +57,7 @@ impl From<Model> for Facts {
                 .map(|level| [level.vertices.len(), level.triangles()])
                 .collect(),
             materials: model.materials.into_iter().map(|m| m.name).collect(),
+            bones: model.bones.into_iter().map(|b| b.name).collect(),
             pictures: model.pictures.iter().map(|p| p.size).collect(),
             source: model.source,
             warnings: model.warnings,

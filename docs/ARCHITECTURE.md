@@ -21,7 +21,7 @@ Dependencies (`Cargo.toml`): `windows`, `glam`, `rayon`, `gpui-kit` (the interfa
 | `src/capture.rs` | GPU timestamps and read-back of pictures |
 | `src/scene.rs` | `Frame` constants, `Animation` (the clocks of the wind), the settings structs of the effects |
 | `src/camera.rs`, `src/fps.rs` | Fly camera, frame pacing |
-| `src/vehicle.rs`, `src/vehicle/` | The Jeep of Play: its physics, its camera and its placeholder ([VEHICLE](VEHICLE.md)) (no Direct3D) |
+| `src/vehicle.rs`, `src/vehicle/` | The Jeep of Play: its physics, its camera, the bones of its model and its placeholder ([VEHICLE](VEHICLE.md)) (no Direct3D) |
 | `src/clouds.rs` | Cloud layers, presets, drift |
 | `src/atmosphere.rs` | The atmosphere of a map (time, Sun, air, lens, clouds, god rays) as data, and its words in `.rgterrain` (no Direct3D) |
 | `src/ecs.rs`, `src/ecs/` | The entities of a scene as data: identity, names, hierarchy, transform, camera, light and model components ([ENTITIES](ENTITIES.md)) (no Direct3D) |

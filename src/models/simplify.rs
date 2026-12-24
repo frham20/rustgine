@@ -82,6 +82,7 @@ fn simplified(finest: &Level, materials: &[Material], error_m: f32, one_in: usiz
         });
         level.indices.extend(mesh.indices.iter().map(|i| base + i));
         level.vertices.extend(mesh.vertices);
+        level.skins.extend(mesh.skins);
     }
     level
 }
@@ -93,6 +94,7 @@ fn alone(level: &Level, indices: &[u32]) -> Level {
     for &index in indices {
         let place = *places.entry(index).or_insert_with(|| {
             alone.vertices.push(level.vertices[index as usize]);
+            alone.skins.extend(level.skins.get(index as usize));
             alone.vertices.len() as u32 - 1
         });
         alone.indices.push(place);
@@ -219,6 +221,7 @@ fn thinned(mesh: &Level, pieces: &[Vec<[u32; 3]>], one_in: usize) -> Level {
                 position: (fixed + scale * (at(v) - fixed)).to_array(),
                 ..*v
             }));
+        thinned.skins.extend(piece.skins);
     }
     thinned
 }

@@ -67,6 +67,7 @@ fn main() {
         ("land_ps", "ps_6_0"),
         ("forest_vs", "vs_6_0"),
         ("model_vs", "vs_6_0"),
+        ("model_posed_vs", "vs_6_0"),
         ("model_ps", "ps_6_0"),
         ("model_cutout_ps", "ps_6_0"),
         ("model_shadow_ps", "ps_6_0"),

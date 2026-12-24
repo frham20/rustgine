@@ -104,6 +104,11 @@ fn sections(ui: &Ui, facts: &Facts, busy: bool) -> Option<Distances> {
             },
         );
     }
+    if !facts.bones.is_empty() && section(ui, "Bones##model_bones", false) {
+        for bone in &facts.bones {
+            ui.text_wrapped(bone);
+        }
+    }
     if !facts.warnings.is_empty() && section(ui, "Remarks of the import##model_remarks", true) {
         for warning in &facts.warnings {
             ui.text_wrapped(warning);

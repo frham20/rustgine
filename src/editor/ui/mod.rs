@@ -342,12 +342,13 @@ fn menus(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
 
 /// The speed and the gear of the vehicle, and the keys that drive it.
 fn play_status(shell: &Shell) -> String {
-    let driven = shell.playing.as_ref().map(|game| &game.vehicle);
-    let (speed, gear) = driven.map_or_else(Default::default, |vehicle| {
-        (vehicle.speed().abs() * 3.6, vehicle.gear())
-    });
+    let Some(game) = &shell.playing else {
+        return String::new();
+    };
+    let (speed, gear) = (game.vehicle.speed().abs() * 3.6, game.vehicle.gear());
+    let remark = (game.remark).map_or_else(String::new, |remark| format!("{remark}   |   "));
     format!(
-        "{speed:.0} km/h   Gear {gear}   |   W accelerate   S brake, reverse   A/D steer   \
+        "{remark}{speed:.0} km/h   Gear {gear}   |   W accelerate   S brake, reverse   A/D steer   \
          Space handbrake   Esc leaves Play   |   {} FPS",
         shell.fps
     )

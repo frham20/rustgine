@@ -92,7 +92,7 @@ Main graphics root signature (`pipeline.rs`, `signature`):
 | 11 | `CASCADE_ROOT` | constant `b3` |
 | 12 to 16 | `CLOUD_SHADOW_ROOT`, `LANDFORMS_ROOT`, `DETAIL_SLOPES_ROOT`, `WATER_SURFACE_ROOT`, `WATER_CLOUDS_ROOT` | tables `t15`, `t16`, `t17`, `t18`, `t19` |
 | 17 | `TREE_PICTURES_ROOT` | table `t20`, `t21`: the picture of a spray of needles and the picture of the crossed cards of the forest |
-| 18 | `TREE_LIST_ROOT` | root SRV `t14`: the indices of the trees that the culling kept at the level and view being drawn, or of the places of the models |
+| 18 | `TREE_LIST_ROOT` | root SRV `t14`: the indices of the trees that the culling kept at the level and view being drawn, or of the first place of each copy of the models |
 | 19 | `MODEL_PICTURES_ROOT` | table `t22` to `t24`: the colour, the normals and the surface of a model's material |
 | 20 | `MODEL_MATERIAL_ROOT` | seven constants `b4`: the rest of that material |
 
@@ -125,7 +125,7 @@ HLSL trap: `condition ? f() : g()` evaluates both sides. Put costly work under `
 | Grass blades and groups | `grass.rs` `MAX_BLADES`, `grass/compute.rs` `GROUP_WIDTH` | `grass_common.hlsli`, `grass_generate.hlsl` |
 | Grass wind period | `scene.rs` `WIND_PERIOD` | `grass.hlsl` (0.65 rad/s) |
 | Levels of the forest 5 and their order | `trees/map_mesh.rs` `LEVELS`, `renderer/scenery/mod.rs` `LODS_PER_VIEW` and the eleven root constants of `prepare_forest_draws` (`FOREST_CONSTANTS`: the stand count and the tree count, the four distances at which the tree's levels end, five indices) | `forest_cull.hlsl` `LODS`, `ForestCull`; `scenery.hlsl` `CARDS_LOD`, `FACING_LOD` |
-| Material, places and vertices of the models | `renderer/models/mod.rs` `MaterialConstants` and the bits above it, `batches.rs` `Placement`, `models/model.rs` `Vertex` | `model.hlsl`; the material in `model_preview.hlsl` too |
+| Material, places and vertices of the models | `renderer/models/mod.rs` `MaterialConstants` and the bits above it, `batches.rs` `Placement`, `models/model.rs` `Vertex` and `Skin` | `model.hlsl`; the material in `model_preview.hlsl` too |
 | Vertices of the roads | `roads/mesh.rs` `RoadVertex`, `pipeline.rs` `road_layout` | `road.hlsl` `Vertex` |
 | What the roads cover | `roads/cover.rs` `Piece`, `Cover::table`, `OVERLAP_M` | `road_cover.hlsli` |
 | Tree seed scale 13.198 | `terrain/trees.rs` `SEED_SCALE` | `scenery.hlsl` |

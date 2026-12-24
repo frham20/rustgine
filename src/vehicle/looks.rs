@@ -1,5 +1,5 @@
-//! What the Jeep looks like until it has a model of its own: boxes and cylinders, for the
-//! body, the wheels and the parts of the suspension.
+//! What the Jeep looks like in a scene without a player: boxes and cylinders, for the body,
+//! the wheels and the parts of the suspension.
 
 use super::{spec, Vehicle};
 use crate::{
@@ -151,6 +151,7 @@ impl Builder {
             },
             min,
             max,
+            bones: Vec::new(),
             levels: vec![self.level],
             materials: self.materials,
             pictures: Vec::new(),
@@ -275,6 +276,7 @@ pub fn instances(vehicle: &Vehicle) -> Vec<ModelInstance> {
         model,
         world,
         cast_shadows: true,
+        pose: None,
     };
     let body = vehicle.matrix();
     let mut parts = vec![shown(PARTS.body, body)];

@@ -18,7 +18,7 @@ png = { version = "0.17", default-features = false }
 # Read the models to import. The interface of openusd still changes between minor
 # versions, so both are pinned.
 openusd = "=0.9.0"
-openusd-schemas = { version = "=0.9.0", features = ["geom", "shade"] }
+openusd-schemas = { version = "=0.9.0", features = ["geom", "shade", "skel"] }
 zune-jpeg = "0.5"
 # Makes the levels of detail that a model lacks. It compiles meshoptimizer, in C++.
 meshopt = "0.7"

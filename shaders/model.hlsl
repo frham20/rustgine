@@ -12,10 +12,11 @@ struct ModelSurface {
     float2 uv : TEXCOORD;
 };
 
-// The rows of the matrix that takes a model to its place in the world.
+// The rows of the matrix that takes a model to its place in the world. A model that its
+// bones move has several in a row: its own, then one for each bone.
 struct Placement { float4 x, y, z; };
 StructuredBuffer<Placement> placements : register(t2);
-// The placements to draw: each draw reads its run of the list, from `firstModel`.
+// The placements to draw, by the first of each copy: each draw reads its run of the list, from `firstModel`.
 StructuredBuffer<uint> modelList : register(t14);
 cbuffer ModelPass : register(b1) { uint modelPass; } // 1 for the shadows.
 cbuffer ModelDraw : register(b2) { uint firstModel; }
@@ -38,8 +39,7 @@ static const uint HAS_COLOR = 1;
 static const uint HAS_NORMAL = 2;
 static const uint HAS_SURFACE = 4;
 
-ModelSurface model_vs(ModelVertex v, uint instance : SV_InstanceID) {
-    Placement at = placements[modelList[firstModel + instance]];
+ModelSurface placed(ModelVertex v, Placement at) {
     float4 place = float4(v.p, 1);
     float3 world = float3(dot(at.x, place), dot(at.y, place), dot(at.z, place));
     // Normals follow the inverse transpose, which these cross products are but for a
@@ -53,6 +53,23 @@ ModelSurface model_vs(ModelVertex v, uint instance : SV_InstanceID) {
     o.uv = v.uv;
     o.position = modelPass == 1 ? mul(lightProjection[shadowSlice], float4(world, 1)) : projectView(world);
     return o;
+}
+
+ModelSurface model_vs(ModelVertex v, uint instance : SV_InstanceID) {
+    return placed(v, placements[modelList[firstModel + instance]]);
+}
+
+// `bones` and `weights` are as `Skin` in src/models/model.rs.
+ModelSurface model_posed_vs(ModelVertex v, uint4 bones : BONES, float4 weights : WEIGHTS, uint instance : SV_InstanceID) {
+    uint first = modelList[firstModel + instance];
+    Placement at = (Placement)0;
+    for (uint i = 0; i < 4; i++) {
+        Placement bone = placements[first + bones[i]];
+        at.x += bone.x * weights[i];
+        at.y += bone.y * weights[i];
+        at.z += bone.z * weights[i];
+    }
+    return placed(v, at);
 }
 
 GBuffer modelMaterial(ModelSurface input, bool front, float4 texel) {

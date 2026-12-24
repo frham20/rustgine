@@ -12,7 +12,7 @@ use super::layout::{BUFFER_COUNT, MODEL_MATERIALS, MODEL_PICTURES_SRV, PICTURES_
 use crate::{
     ecs::id::ModelId,
     gpu::{buffer, transition, upload, Descriptors, SRV},
-    models::model::{Distances, Material, Model, Vertex},
+    models::model::{Bone, Distances, Material, Model, Skin, Vertex},
     pipeline::{
         ModelFaces, ModelPipelines, SurfacePass, INSTANCE_BASE_ROOT, MODEL_CONSTANTS,
         MODEL_MATERIAL_ROOT, MODEL_PICTURES_ROOT, PASS_CONSTANT_ROOT, TREE_LIST_ROOT,
@@ -274,6 +274,11 @@ impl Models {
         Some((model.min, model.max))
     }
 
+    /// The bones of a model, once it is there.
+    pub fn bones(&self, id: ModelId) -> Option<&[Bone]> {
+        Some(&self.ready(id)?.gpu.bones)
+    }
+
     /// Sets how far a model is drawn, in place of what its file said.
     pub fn set_distances(&mut self, id: ModelId, distances: Distances) {
         let ready = self.entries.get_mut(&id).and_then(|e| e.ready.as_mut());
@@ -369,6 +374,7 @@ impl Models {
                 radius: model.radius,
                 distances: model.distances,
                 levels: model.levels.len(),
+                bones: model.bones.len(),
             })
         };
         self.batches = Batches::new(&self.instances, shape, frame, shadow_size, shadow_cascades);
@@ -421,7 +427,7 @@ impl Models {
         heap: &Descriptors,
         batches: &[Batch],
         projection: Projection,
-        pipeline: impl Fn(ModelFaces) -> &'a ID3D12PipelineState,
+        pipeline: impl Fn(ModelFaces, bool) -> &'a ID3D12PipelineState,
     ) {
         let (Some(places), false) = (&self.read, batches.is_empty()) else {
             return;
@@ -432,7 +438,7 @@ impl Models {
         list.SetGraphicsRootShaderResourceView(TREE_LIST_ROOT, address + list_at);
         list.SetGraphicsRoot32BitConstant(PASS_CONSTANT_ROOT, projection as u32, 0);
         let shadow = matches!(projection, Projection::Shadow);
-        let mut faces_set = None;
+        let mut set = None;
         for batch in batches {
             let Some(ready) = self.ready(batch.model) else {
                 continue;
@@ -441,11 +447,11 @@ impl Models {
             ready.draw(
                 list,
                 heap,
-                (batch.level, batch.run.len() as u32),
+                (batch.level, batch.posed, batch.run.len() as u32),
                 [MODEL_PICTURES_ROOT, MODEL_MATERIAL_ROOT],
                 // The shadow of what is not cut out has no pixel shader.
                 |faces| !shadow || faces == ModelFaces::Cutout,
-                &mut faces_set,
+                &mut set,
                 &pipeline,
             );
         }
@@ -467,11 +473,11 @@ impl Models {
             ready.draw(
                 list,
                 heap,
-                (level, 1),
+                (level, false, 1),
                 roots,
                 |_| true,
                 &mut None,
-                &pipeline,
+                &|faces, _| pipeline(faces),
             );
         }
     }
@@ -483,8 +489,8 @@ impl Models {
         pass: SurfacePass,
     ) {
         let batches = self.batches.camera();
-        self.draw_batches(list, heap, batches, Projection::Camera, |faces| {
-            self.pipes.surface(faces, pass)
+        self.draw_batches(list, heap, batches, Projection::Camera, |faces, posed| {
+            self.pipes.surface(faces, posed, pass)
         });
     }
 
@@ -495,25 +501,26 @@ impl Models {
         cascade: usize,
     ) {
         let batches = self.batches.shadow(cascade);
-        self.draw_batches(list, heap, batches, Projection::Shadow, |faces| {
-            self.pipes.shadow(faces)
+        self.draw_batches(list, heap, batches, Projection::Shadow, |faces, posed| {
+            self.pipes.shadow(faces, posed)
         });
     }
 }
 
 impl Ready {
-    /// Draws copies of a level, a draw for each of its materials. `looks` says which
-    /// faces need their material, and `faces_set` holds those whose pipeline is set.
+    /// Draws copies of a level, posed by their bones or not, a draw for each of its
+    /// materials. `looks` says which faces need their material, and `set` holds those whose
+    /// pipeline is set.
     #[allow(clippy::too_many_arguments)]
     unsafe fn draw<'a>(
         &self,
         list: &ID3D12GraphicsCommandList,
         heap: &Descriptors,
-        (level, copies): (usize, u32),
+        (level, posed, copies): (usize, bool, u32),
         [pictures_root, material_root]: [u32; 2],
         looks: impl Fn(ModelFaces) -> bool,
-        faces_set: &mut Option<ModelFaces>,
-        pipeline: &impl Fn(ModelFaces) -> &'a ID3D12PipelineState,
+        set: &mut Option<(ModelFaces, bool)>,
+        pipeline: &impl Fn(ModelFaces, bool) -> &'a ID3D12PipelineState,
     ) {
         let level = &self.gpu.levels[level];
         list.IASetVertexBuffers(
@@ -524,6 +531,16 @@ impl Ready {
                 StrideInBytes: size_of::<Vertex>() as u32,
             }]),
         );
+        if let Some(skins) = level.skins.as_ref().filter(|_| posed) {
+            list.IASetVertexBuffers(
+                1,
+                Some(&[D3D12_VERTEX_BUFFER_VIEW {
+                    BufferLocation: skins.GetGPUVirtualAddress(),
+                    SizeInBytes: level.skin_bytes,
+                    StrideInBytes: size_of::<Skin>() as u32,
+                }]),
+            );
+        }
         list.IASetIndexBuffer(Some(&D3D12_INDEX_BUFFER_VIEW {
             BufferLocation: level.indices.GetGPUVirtualAddress(),
             SizeInBytes: level.index_count * 4,
@@ -531,9 +548,9 @@ impl Ready {
         }));
         for part in &level.parts {
             let look = &self.looks[part.material as usize];
-            if *faces_set != Some(look.faces) {
-                list.SetPipelineState(pipeline(look.faces));
-                *faces_set = Some(look.faces);
+            if *set != Some((look.faces, posed)) {
+                list.SetPipelineState(pipeline(look.faces, posed));
+                *set = Some((look.faces, posed));
             }
             if looks(look.faces) {
                 list.SetGraphicsRootDescriptorTable(

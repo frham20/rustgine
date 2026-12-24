@@ -20,7 +20,6 @@ use crate::{
     renderer::{EditorFrame, Preview, Renderer},
     scene::Animation,
     terrain::{floor::Floor, trees::Area},
-    vehicle::looks,
     window::DisplayCheck,
     AppResult,
 };
@@ -419,15 +418,13 @@ pub unsafe fn run(host: Host, renderer: &mut Renderer) -> AppResult<()> {
             let shot = measure.as_ref().and_then(|measure| measure.fly_shot());
             let camera = shell.view_camera(&state.entities);
             let lights = view_panel::scene_lights(&state.entities);
-            let mut models = view_panel::scene_models(&state.entities);
-            models.extend(shell.dropping);
-            if let Some(game) = &shell.playing {
-                for (id, make) in looks::models() {
-                    if !renderer.models().knows(id) {
-                        renderer.models().add(make(id));
-                    }
-                }
-                models.extend(looks::instances(&game.vehicle));
+            let mut models = view_panel::scene_models(
+                &state.entities,
+                shell.playing.as_ref().and_then(|game| game.player()),
+            );
+            models.extend(shell.dropping.clone());
+            if let Some(game) = &mut shell.playing {
+                models.extend(game.models(&state.entities, renderer.models()));
             }
             let kind = shell.library.workspace;
             let shows_preview = shows_library && shell.library.pane.rect.is_some();

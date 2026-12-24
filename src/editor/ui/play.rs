@@ -5,11 +5,16 @@
 use super::{view_panel::ViewInput, Shell};
 use crate::{
     camera::Lens,
+    ecs::{component::Model, id::EntityId, world::World},
     editor::EditorState,
     interface::{Input, Sketch, Texture, VK_A, VK_D, VK_ESCAPE, VK_S, VK_SPACE, VK_W},
+    renderer::Models,
+    scene::ModelInstance,
     terrain::floor::Floor,
     vehicle::{
         chase::{Chase, DISTANCE_M},
+        looks,
+        rig::Rig,
         Controls, Vehicle,
     },
 };
@@ -18,10 +23,66 @@ use glam::Vec2;
 /// The Jeep falls from this high above the ground.
 const DROP_M: f32 = 0.7;
 
+/// The entity of this name, in any case, gives its model to the vehicle.
+const PLAYER: &str = "player";
+
 /// What plays: the vehicle, and the camera behind it.
 pub struct Game {
     pub vehicle: Vehicle,
     chase: Chase,
+    /// The entity called `player`, if it has a model.
+    player: Option<EntityId>,
+    /// What the status bar says of its model.
+    pub remark: Option<&'static str>,
+}
+
+impl Game {
+    /// The entity whose model is the vehicle: it is not drawn where it is.
+    pub fn player(&self) -> Option<EntityId> {
+        self.player
+    }
+
+    /// What the vehicle looks like in this frame: the model of the player, or the boxes
+    /// and cylinders if there is none.
+    pub fn models(&mut self, world: &World, models: &mut Models) -> Vec<ModelInstance> {
+        self.remark = None;
+        let mut shown = Vec::new();
+        let worn = self.player.and_then(|id| {
+            let worn = world.get::<Model>(id)?;
+            Some((worn.model?, worn.cast_shadows, world.world_matrix(id)?))
+        });
+        if let Some((id, cast_shadows, placed)) = worn {
+            let (scale, ..) = placed.to_scale_rotation_translation();
+            let rig = (models.bones(id).zip(models.bounds(id)))
+                .map(|(bones, (min, max))| Rig::new(bones, [min, max], scale));
+            if let Some(rig) = rig {
+                if !rig.has_wheels() {
+                    self.remark = Some(
+                        "The model of the player has no bones for four wheels: it moves in one \
+                         piece. If its file has some, import it again",
+                    );
+                }
+                return vec![rig.instance(id, cast_shadows, &self.vehicle)];
+            }
+            if models.failure(id).is_some() {
+                self.remark = Some("The model of the player could not be loaded");
+            }
+            // Named here so that it is loaded.
+            shown.push(ModelInstance {
+                model: id,
+                world: placed,
+                cast_shadows,
+                pose: None,
+            });
+        }
+        for (id, make) in looks::models() {
+            if !models.knows(id) {
+                models.add(make(id));
+            }
+        }
+        shown.extend(looks::instances(&self.vehicle));
+        shown
+    }
 }
 
 /// Enters play mode, with the Jeep in front of the place where the camera is, or where
@@ -42,7 +103,14 @@ pub fn start(state: &EditorState, shell: &mut Shell) {
     let floor = Floor::new(&state.map);
     let vehicle = Vehicle::new(at, yaw, DROP_M, &|xz| floor.drawn(xz));
     let chase = Chase::new(&vehicle, yaw);
-    shell.playing = Some(Game { vehicle, chase });
+    let player = (world.find(PLAYER))
+        .filter(|&id| world.get::<Model>(id).is_some_and(|m| m.model.is_some()));
+    shell.playing = Some(Game {
+        vehicle,
+        chase,
+        player,
+        remark: None,
+    });
     shell.stop_play = false;
     shell.pane.input = ViewInput::default();
 }
@@ -83,7 +151,7 @@ fn controls(input: &Input) -> Controls {
 }
 
 fn drive(sketch: &Sketch, state: &EditorState, shell: &mut Shell) {
-    let Some(Game { vehicle, chase }) = shell.playing.as_mut() else {
+    let Some(Game { vehicle, chase, .. }) = shell.playing.as_mut() else {
         return;
     };
     let seconds = sketch.seconds.min(0.1);

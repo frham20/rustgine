@@ -24,7 +24,7 @@ A 16 km map takes about 4.5 to 6.5 ms of GPU time per frame on an RTX 3080.
 - **Asset Library:** a second window where you make trees and biomes and import models, and from which you drag them into the scene.
 - **Undo and redo**, and save and open maps (`.rgterrain`).
 - **Look around** with a fly camera, or an orbit camera around the selected entity, in lit, wireframe overlay or wireframe only mode.
-- **Play:** drive a Jeep on the map (W, S, A, D, Space for the handbrake), with a suspension for each wheel and the mouse to look around it.
+- **Play:** drive a Jeep on the map (W, S, A, D, Space for the handbrake), with a suspension for each wheel and the mouse to look around it. An entity called `player` gives it its model, whose bones move.
 - **Tune** the atmosphere, clouds, water, grass and display while the scene runs (clouds, grass and god rays can be turned off); the settings are kept between runs.
 
 ## Quick start

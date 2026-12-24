@@ -436,17 +436,23 @@ struct ModelPipeline {
     shadow: ID3D12PipelineState,
 }
 
-/// The pipelines of the models, in the order of `ModelFaces::ALL`.
+/// The pipelines of the models, in the order of `ModelFaces::ALL`: for the models at
+/// rest, then for those that their bones move.
 #[derive(Clone)]
-pub struct ModelPipelines(Vec<ModelPipeline>);
+pub struct ModelPipelines([Vec<ModelPipeline>; 2]);
 
 impl ModelPipelines {
-    pub fn surface(&self, faces: ModelFaces, pass: SurfacePass) -> &ID3D12PipelineState {
-        self.0[faces as usize].surface.get(pass)
+    pub fn surface(
+        &self,
+        faces: ModelFaces,
+        posed: bool,
+        pass: SurfacePass,
+    ) -> &ID3D12PipelineState {
+        self.0[usize::from(posed)][faces as usize].surface.get(pass)
     }
 
-    pub fn shadow(&self, faces: ModelFaces) -> &ID3D12PipelineState {
-        &self.0[faces as usize].shadow
+    pub fn shadow(&self, faces: ModelFaces, posed: bool) -> &ID3D12PipelineState {
+        &self.0[usize::from(posed)][faces as usize].shadow
     }
 }
 
@@ -849,7 +855,21 @@ impl Pipelines {
             |desc, pixel| with_layout(desc, shader!("road_vs"), pixel, &road_layout),
         )?;
         let models = {
-            let model_layout = &tree_layout[..3];
+            // What moves the vertices comes from a buffer of its own.
+            let skin = |semantic, offset, format| D3D12_INPUT_ELEMENT_DESC {
+                SemanticName: semantic,
+                Format: format,
+                InputSlot: 1,
+                AlignedByteOffset: offset,
+                ..tree_layout[0]
+            };
+            let layout = [
+                tree_layout[0],
+                tree_layout[1],
+                tree_layout[2],
+                skin(s!("BONES"), 0, DXGI_FORMAT_R8G8B8A8_UINT),
+                skin(s!("WEIGHTS"), 4, DXGI_FORMAT_R8G8B8A8_UNORM),
+            ];
             let states = |shadow: bool, faces: ModelFaces| {
                 let format = if shadow {
                     DXGI_FORMAT_UNKNOWN
@@ -863,7 +883,12 @@ impl Pipelines {
                 }
                 desc
             };
-            let pipeline = |faces| {
+            let pipeline = |faces, posed| {
+                let (vertex, layout) = if posed {
+                    (shader!("model_posed_vs"), &layout[..])
+                } else {
+                    (shader!("model_vs"), &layout[..3])
+                };
                 let (pixel, shadow_pixel) = if faces == ModelFaces::Cutout {
                     (shader!("model_cutout_ps"), shader!("model_shadow_ps"))
                 } else {
@@ -874,18 +899,17 @@ impl Pipelines {
                         states(false, faces),
                         SurfaceTarget::GBuffer,
                         pixel,
-                        |desc, pixel| with_layout(desc, shader!("model_vs"), pixel, model_layout),
+                        |desc, pixel| with_layout(desc, vertex, pixel, layout),
                     )?,
-                    shadow: with_layout(
-                        states(true, faces),
-                        shader!("model_vs"),
-                        shadow_pixel,
-                        model_layout,
-                    )?,
+                    shadow: with_layout(states(true, faces), vertex, shadow_pixel, layout)?,
                 })
             };
-            let all: Result<Vec<_>> = ModelFaces::ALL.into_iter().map(pipeline).collect();
-            ModelPipelines(all?)
+            let all = |posed| -> Result<Vec<_>> {
+                (ModelFaces::ALL.into_iter())
+                    .map(|faces| pipeline(faces, posed))
+                    .collect()
+            };
+            ModelPipelines([all(false)?, all(true)?])
         };
         let scene_pipelines = ScenePipelines {
             models,

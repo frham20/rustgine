@@ -1,7 +1,7 @@
 //! What a model is made of.
 
 use crate::ecs::id::ModelId;
-use glam::Vec3;
+use glam::{Mat4, Vec3};
 
 /// The most levels of detail of a model.
 pub const MAX_LEVELS: usize = 4;
@@ -10,6 +10,8 @@ pub const MAX_LEVELS: usize = 4;
 pub const MAX_TRIANGLES: usize = 5_000_000;
 pub const MAX_MATERIALS: usize = 256;
 pub const MAX_PICTURES: usize = 3 * MAX_MATERIALS;
+/// The most bones of a model: a `Skin` names them with a byte, and 0 is the model itself.
+pub const MAX_BONES: usize = 255;
 /// The most remarks of an import that are kept.
 pub const MAX_WARNINGS: usize = 100;
 /// The longest side of a picture, in pixels. Larger ones are halved at the import.
@@ -27,6 +29,34 @@ pub struct Vertex {
     pub uv: [f32; 2],
 }
 
+/// What moves a vertex, laid out as the vertex shader reads it. Bone 0 is the model
+/// itself, and `i + 1` the one at `i` in its list.
+#[repr(C)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct Skin {
+    pub bones: [u8; 4],
+    /// How much each counts, of 255 in all.
+    pub weights: [u8; 4],
+}
+
+impl Skin {
+    /// Of a vertex that no bone moves.
+    pub const NONE: Self = Self {
+        bones: [0; 4],
+        weights: [255, 0, 0, 0],
+    };
+}
+
+/// A joint of the skeleton of a model.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Bone {
+    pub name: String,
+    /// Always before the bone in the list.
+    pub parent: Option<u32>,
+    /// From the space of the bone to the one of the model, with the model at rest.
+    pub rest: Mat4,
+}
+
 /// The triangles of a level that wear one material: a run of its indices.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Part {
@@ -40,6 +70,8 @@ pub struct Part {
 #[derive(Clone, PartialEq, Default, Debug)]
 pub struct Level {
     pub vertices: Vec<Vertex>,
+    /// One for each vertex, or none at all if the model has no bones.
+    pub skins: Vec<Skin>,
     pub indices: Vec<u32>,
     pub parts: Vec<Part>,
 }
@@ -166,6 +198,8 @@ pub struct Model {
     /// The box around the finest level.
     pub min: Vec3,
     pub max: Vec3,
+    /// None if nothing in the model moves. The parents come first.
+    pub bones: Vec<Bone>,
     /// The finest first; there is always one.
     pub levels: Vec<Level>,
     pub materials: Vec<Material>,
