@@ -69,9 +69,17 @@ Dense maps and the quadtree (seed 1, High mountains, terrain detail 256). "Befor
 | Video memory once loaded, MB | 234 | 203 | 272 | 1 241 | 440 | 909 | 790 |
 | Generation, s | 1.0 | 0.9 | 2.0 | 14.4 | 6.9 | 9.7 | 4.6 |
 
-Dragging a road point where three roads meet, at 0.5 m on 4 km: 21 ms to carve and 14 ms to refresh for each move, or 24 frames per second; 10 and 8 ms at 1 m.
+Dragging a road point where three roads meet (4 km, `RG_SCENARIOS=roads RG_ROADS=1 RG_FLATMAP=60`, window not maximised, means of three runs, ms). "Before" looked at every segment in reach for every sample, and made new buffers for each frame:
 
-Roads (5 km, 4 m spacing, `RG_FLATMAP=60`, a low view of an intersection in the grass, three runs each): the generation of the grass goes from 0.05 to 0.11 ms, since it looks the roads up; everything else, the roads themselves included, is within the noise (GPU mean 1.66 to 1.69 ms without, 1.67 to 1.85 with six roads). Dragging the point where three of them meet (`RG_SCENARIOS=roads`, hills with a forest): 4.4 ms to lay the roads and dig the ground again, 8 ms to send it all to the GPU, every frame; the water and the trees follow 0.4 s after the last move. On finer grids, laying the roads and digging takes about 4 ms at 1 m and 9 ms at 0.5 m, on 4 097² samples as on 8 193². Bringing the roads over the simplified ground costs 0.02 to 0.03 ms (GPU mean 1.13 to 1.15 ms before, 1.16 to 1.17 with it, from 1 200 m with `RG_DETAIL=256`), and nothing where the ground is exact.
+| Spacing | Lay the roads and dig, before | after | Refresh, before | after | Whole frame, before | after |
+|---|---|---|---|---|---|---|
+| 0.5 m | 9.5 | 4.0 | 14.4 | 2.3 | 30.6 | 9.8 |
+| 1 m | 3.8 | 2.2 | 13.0 | 1.4 | 21.7 | 6.2 |
+| 4 m | 2.2 | 1.7 | 11.9 | 1.1 | 17.9 | 5.2 |
+
+Generation with the rivers carved from records that hold what a sample needs (`erosion/rivers.rs`), same maps: 2.0 s to 1.8 s at 5 km and 2 m, 7.2 s to 5.6 s at 16 km and 4 m.
+
+Roads (5 km, 4 m spacing, `RG_FLATMAP=60`, a low view of an intersection in the grass, three runs each): the generation of the grass goes from 0.05 to 0.11 ms, since it looks the roads up; everything else, the roads themselves included, is within the noise (GPU mean 1.66 to 1.69 ms without, 1.67 to 1.85 with six roads). While a point is dragged the ground follows at every frame (table above); the water and the trees follow 0.4 s after the last move. Bringing the roads over the simplified ground costs 0.02 to 0.03 ms (GPU mean 1.13 to 1.15 ms before, 1.16 to 1.17 with it, from 1 200 m with `RG_DETAIL=256`), and nothing where the ground is exact.
 
 Selecting a road (4 km, `RG_ROADS=4`: 24 roads, 11 km; maximised window; `ui_mean`, ms of CPU for each frame, high view / low view / flight). Before, the CPU cast a ray through the grid for every 8 pixels of every line; now the GPU compares the lines with the depth of the ground (`road_marks.rs`):
 
