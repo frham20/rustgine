@@ -3,10 +3,14 @@
 //! water of a map is derived from the same drainage and hollows.
 
 pub mod base;
+mod detail;
 pub mod erosion;
 pub mod hydrology;
 
-use super::{map::TerrainMap, vista::VistaParams};
+use super::{
+    map::{flow_factor, grid_for, TerrainMap},
+    vista::VistaParams,
+};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 #[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
@@ -33,10 +37,9 @@ pub struct GeneratorParams {
     pub vista: VistaParams,
 }
 
-/// The size of a generated map that the panel starts with: about 9.77 m between
-/// samples.
+/// The size of a generated map that the panel starts with.
 const DEFAULT_SIDE_M: f32 = 5_000.0;
-const DEFAULT_STEP_M: f32 = DEFAULT_SIDE_M / 512.0;
+const DEFAULT_STEP_M: f32 = 2.0;
 
 impl Default for GeneratorParams {
     fn default() -> Self {
@@ -83,18 +86,32 @@ impl Progress {
 
 /// Returns `None` if the generation was cancelled.
 pub fn generate(params: &GeneratorParams, progress: &Progress) -> Option<TerrainMap> {
-    let mut map = TerrainMap::from_fn(params.side_m, params.step_m, params.water_level, |_| 0.0);
+    // Dense maps are shaped on a coarser grid, then refined.
+    let (cells, step_m) = grid_for(params.side_m, params.step_m);
+    let factor = flow_factor(cells, step_m);
+    let coarse_m = step_m * factor as f32;
+    let mut map = TerrainMap::on_grid(cells / factor, coarse_m, params.water_level, |_| 0.0);
     map.vista = params.vista.clamped();
     let mut clock = StageClock::new();
     base::shape(&mut map, params, progress);
     clock.stage("shape");
-    erosion::erode(&mut map, &params.erosion, params.seed, progress);
+    let mut sediment = erosion::erode(&mut map, &params.erosion, params.seed, progress);
     clock.stage("erosion");
     let lake_depth = params.erosion.lake_depth_m;
-    hydrology::route(&mut map, &params.rivers, lake_depth, progress);
+    hydrology::route(
+        &mut map,
+        &mut sediment,
+        &params.rivers,
+        lake_depth,
+        progress,
+    );
     clock.stage("hydrology");
     if progress.is_cancelled() {
         return None;
+    }
+    if factor > 1 {
+        detail::refine(&mut map, &sediment, factor, params.seed);
+        clock.stage("detail");
     }
     progress.set(1.0);
     Some(map)

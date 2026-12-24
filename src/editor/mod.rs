@@ -150,6 +150,8 @@ pub struct EditorState {
     files: ui::file_menu::FileMenu,
     /// The state of the generation panel.
     generation: ui::generator_panel::Generation,
+    /// The spacing that is being chosen for the open map, if it is not the one it has.
+    spacing_m: Option<f32>,
 }
 
 impl EditorState {
@@ -179,6 +181,7 @@ impl EditorState {
             unsaved: false,
             files: Default::default(),
             generation: Default::default(),
+            spacing_m: None,
         }
     }
 
@@ -254,6 +257,7 @@ impl EditorState {
     pub fn mark_replaced(&mut self) {
         // The panel shows the vista of the map that is open.
         self.generator.vista = self.map.vista;
+        self.spacing_m = None;
         self.unsaved = true;
         self.change = MapChange::Replaced;
     }

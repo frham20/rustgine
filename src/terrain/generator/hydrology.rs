@@ -220,11 +220,17 @@ impl RiverParams {
     }
 }
 
-/// Carves the river beds and valley floors into the eroded map, and fills
-/// `map.flow` with the catchment of every sample in square metres. The hollows of
+/// Carves the river beds and valley floors into the eroded map, and lays their alluvium
+/// on its `sediment`. The hollows of
 /// at least `lake_depth_m` and two hectares are the lakes; water stops in no
 /// other place above the water level.
-pub fn route(map: &mut TerrainMap, rivers: &RiverParams, lake_depth_m: f32, progress: &Progress) {
+pub fn route(
+    map: &mut TerrainMap,
+    sediment: &mut [f32],
+    rivers: &RiverParams,
+    lake_depth_m: f32,
+    progress: &Progress,
+) {
     if progress.is_cancelled() {
         return;
     }
@@ -234,11 +240,6 @@ pub fn route(map: &mut TerrainMap, rivers: &RiverParams, lake_depth_m: f32, prog
         !progress.is_cancelled()
     };
     let (n, cell, water) = (map.samples() as usize, map.step_m, map.water_level);
-    let mut sediment = map
-        .sediment
-        .take()
-        .unwrap_or_else(|| vec![0.0; map.heights.len()]);
-
     let flow = drainage(&map.heights, map.samples());
     let lakes = lake_levels(&flow, &map.heights, n, cell, lake_depth_m);
     if !advance(0.35) {
@@ -247,7 +248,7 @@ pub fn route(map: &mut TerrainMap, rivers: &RiverParams, lake_depth_m: f32, prog
     if rivers.size > 0.0 {
         let reaches = trace(&flow, &map.heights, &lakes, rivers, n, cell, water);
         let guard = guard_lakes(&lakes, n);
-        carve(&mut map.heights, &mut sediment, &reaches, &guard, n, cell);
+        carve(&mut map.heights, sediment, &reaches, &guard, n, cell);
     }
     if !advance(0.55) {
         return;
@@ -271,14 +272,7 @@ pub fn route(map: &mut TerrainMap, rivers: &RiverParams, lake_depth_m: f32, prog
             z[c] = floor;
         }
     }
-    if !advance(0.9) {
-        return;
-    }
-    let mut area = flow.accumulate();
-    area.par_iter_mut().for_each(|a| *a *= cell * cell);
-    map.flow = Some(area);
-    map.rivers = *rivers;
-    map.sediment = Some(sediment);
+    map.rivers = Some(*rivers);
 }
 
 /// The surface of the lake over every sample, or `DRY`.

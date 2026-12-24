@@ -57,7 +57,7 @@ The map of the source is in [Source layout](docs/ARCHITECTURE.md#source-layout).
 - A frame: the patches of the ground (a quadtree, on the CPU), forest culling, grass, shadow cascades, G-buffer, water surface, clouds, lighting, water, output, then the interface. One direct queue; each frame slot waits for its fence before it is reused.
 - The G-buffer holds sRGB albedo with metallic, and a packed normal with roughness and a material class.
 - The frame constants are laid out twice: `Frame` in `src/scene.rs` and the constant buffer in `shaders/lighting.hlsli`. Change both together. Other values shared between Rust and HLSL are marked by comments; a mismatch is a silent GPU bug.
-- `TerrainMap` is the only source of relief. Its cell count is a multiple of `CELL_BLOCK` (64); `grid_for` turns a size (1 to 16 km) and a spacing (4 to 16 m) into a grid. CPU code that works on the map does not use Direct3D.
+- `TerrainMap` is the only source of relief. Its cell count is a multiple of `CELL_BLOCK` (64); `grid_for` turns a size (1 to 16 km) and a spacing (0.5 to 16 m) into a grid of at most 8192 cells per side. CPU code that works on the map does not use Direct3D.
 - Every write to the map returns a `DirtyRect`. A brush goes `footprint`, `History::touch`, `apply`, then `History::commit` at the end of the stroke. Edits call `mark_region` or `mark_replaced`, and the frame loop refreshes the renderer.
 - Generation runs on a worker thread, reports through `Progress` and can be cancelled.
 - The eyes are 1.83 m above the ground at the least.

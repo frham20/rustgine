@@ -70,6 +70,7 @@ Max FPS 30 to 2 000 (60), shadow map 512 to 4096 (2048), terrain detail 256 to 7
 | Plant and erase trees | `editor/tools/tree_tool.rs`, `terrain/trees.rs` | [EDITOR](EDITOR.md) |
 | Roads: draw, connect, level ground under them | `roads/`, `editor/tools/road_tool.rs` | [ROADS](ROADS.md) |
 | Generate: presets, erosion, rivers, lakes | `terrain/generator/` | [TERRAIN](TERRAIN.md) |
+| Ground up to 0.5 m between samples, and another spacing for the open map | `terrain/resample.rs`, `terrain/generator/detail.rs`, `editor/ui/panels.rs` `resolution` | [TERRAIN](TERRAIN.md) |
 | Vista beyond the edge | `terrain/vista.rs`, `surroundings.rs` | [TERRAIN](TERRAIN.md) |
 | Automatic conifer forest | `renderer/scenery/`, `terrain/landforms.rs` | [TERRAIN](TERRAIN.md) |
 | New, Open, Save | `editor/map_file.rs` | [TERRAIN](TERRAIN.md) |

@@ -118,23 +118,14 @@ mod tests {
             network::{Place, Style},
             shape::nearest,
         },
-        terrain::{floor::Floor, map::MIN_STEP_M},
+        terrain::floor::Floor,
     };
 
     /// Hills with slopes of up to about 40 %.
     fn hills(step_m: f32) -> TerrainMap {
         let height =
             |p: Vec2| 200.0 + 25.0 * (p.x * 0.015).sin() + 20.0 * (p.y * 0.017 + p.x * 0.004).cos();
-        let mut map = TerrainMap::from_fn(1_000.0, step_m, 0.0, height);
-        // A finer grid than a new map can have yet.
-        if step_m < MIN_STEP_M {
-            (map.cells, map.step_m) = ((1_000.0 / step_m) as u32, step_m);
-            let samples = map.samples();
-            map.heights = (0..samples * samples)
-                .map(|i| height(map.position(i % samples, i / samples)))
-                .collect();
-        }
-        map
+        TerrainMap::from_fn(1_000.0, step_m, 0.0, height)
     }
 
     fn roads() -> RoadNetwork {

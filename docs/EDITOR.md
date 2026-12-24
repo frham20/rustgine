@@ -52,7 +52,7 @@ The scene of the map is a tree (`ui/scene_panel.rs`): **Atmosphere**, **Terrain*
 | Element | Properties |
 |---|---|
 | Atmosphere | The groups Atmosphere (elevation and azimuth of the Sun, its look, air, lens), Clouds (the kind of sky, two layers, wind and light) and God rays (`ui/atmosphere_group.rs`). They are saved in the map: see [FEATURES](FEATURES.md) |
-| Terrain | Tools (the sculpting tools and the brush), Generate, Infos |
+| Terrain | Tools (the sculpting tools and the brush), Generate, Resolution (another spacing for the open map, as one undo step: trees, roads and entities keep their places), Infos |
 | Biomes | Tools (Plant and Erase with their settings), Biome (name, forest, grass, trees, **Open biome...**, and **Edit in the Asset Library**, which opens the biome of that name or adds this one to the library), Grass (density, height, colour) |
 | A folder | Name, ID, parent |
 | An entity | Name, ID, parent, Transform with **Place on ground**, its components with **Add component** (`ui/entity_panel.rs`): see [ENTITIES](ENTITIES.md#in-the-editor) |
@@ -99,7 +99,7 @@ Type of landscape (a drop-down), seed (with a **Random** button beside it), size
 
 ## Files (`ui/file_menu.rs`)
 
-New (flat map of a chosen size and spacing, in the sea; at first 1 km at 4 m, the map that the editor starts with, with no entities), Open, Save, Save As (the file keeps the entities: see [ENTITIES](ENTITIES.md#files)), with a question before unsaved changes are lost. The menu records a request; `file_menu::perform` shows the dialog between frames.
+New (flat map of a chosen size and spacing, in the sea; at first 1 km at 1 m, the map that the editor starts with, with no entities), Open, Save, Save As (the file keeps the entities: see [ENTITIES](ENTITIES.md#files)), with a question before unsaved changes are lost. The menu records a request; `file_menu::perform` shows the dialog between frames.
 
 ## Play mode (`ui/play.rs`, `player.rs`)
 

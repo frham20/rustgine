@@ -105,10 +105,16 @@ impl Tracker<'_> {
     }
 }
 
-/// Modifies `map.heights` and fills `map.sediment`.
-pub fn erode(map: &mut TerrainMap, params: &ErosionParams, seed: u32, progress: &Progress) {
+/// Modifies `map.heights` and returns the depth of the sediment on each sample, or nothing
+/// once cancelled.
+pub fn erode(
+    map: &mut TerrainMap,
+    params: &ErosionParams,
+    seed: u32,
+    progress: &Progress,
+) -> Vec<f32> {
     if progress.is_cancelled() {
-        return;
+        return Vec::new();
     }
     let mut levels = 0;
     while map.cells >> levels > COARSE_CELLS {
@@ -154,7 +160,7 @@ pub fn erode(map: &mut TerrainMap, params: &ErosionParams, seed: u32, progress: 
         }
         thermal(&mut field, &rock.talus, 1);
         if !tracker.advance(samples(levels)) {
-            return;
+            return Vec::new();
         }
     }
 
@@ -167,27 +173,27 @@ pub fn erode(map: &mut TerrainMap, params: &ErosionParams, seed: u32, progress: 
         let rock = Rock::new(&field, &base[level as usize], params, seed);
         thermal(&mut field, &rock.talus, 4);
         if progress.is_cancelled() {
-            return;
+            return Vec::new();
         }
     }
     clock.stage("erosion refine");
     let rock = Rock::new(&field, &base[0], params, seed);
     drop(base);
     if !rain(&mut field, &rock, params.rain, seed, water, &mut tracker) {
-        return;
+        return Vec::new();
     }
     clock.stage("erosion rain");
     thermal(&mut field, &rock.talus, params.talus_passes);
     clock.stage("erosion talus");
     if !tracker.advance(samples(0) * params.talus_passes as f32 * 0.05) {
-        return;
+        return Vec::new();
     }
     // Rivers clear the channels again where the rain and the talus blocked them.
     if levels == 0 && river.erodibility > 0.0 {
         carve(&mut field, &rock, &river);
     }
     if !tracker.advance(samples(0)) {
-        return;
+        return Vec::new();
     }
     clock.stage("erosion carve");
     fill_pits(&mut field, &rock, &river, params.lake_depth_m);
@@ -195,7 +201,7 @@ pub fn erode(map: &mut TerrainMap, params: &ErosionParams, seed: u32, progress: 
     tracker.advance(samples(0) * 2.0);
 
     map.heights = field.z;
-    map.sediment = Some(field.sediment);
+    field.sediment
 }
 
 /// What the rivers do in one step.

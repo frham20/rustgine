@@ -12,6 +12,7 @@ use crate::editor::{
     },
     EditorState,
 };
+use crate::terrain::map::{grid_for, MAX_STEP_M, MIN_STEP_M};
 
 const TOOLS: [(BrushTool, &str, &str); 5] = [
     (
@@ -150,6 +151,60 @@ pub(in crate::editor) fn button_grid<const N: usize>(
         icon: button.icon,
     });
     ui.tools(id, tools.into(), height)
+}
+
+/// The slider of the distance between the samples of a map.
+pub(in crate::editor) fn spacing(ui: &Ui, id: &str, step_m: &mut f32) {
+    logarithmic(ui, id, MIN_STEP_M, MAX_STEP_M, "%.2f m", step_m);
+    tooltip(
+        ui,
+        "The distance between two height samples. Smaller gives finer ground, which takes more \
+         memory. A map has at most 8192 cells per side.",
+    );
+}
+
+/// The grid that a map of this size and spacing gets, and the memory that it takes.
+pub(in crate::editor) fn grid(ui: &Ui, side_m: f32, step_m: f32) {
+    /// The map and the copy that the renderer compares with, in bytes per sample.
+    const MEMORY: f32 = 8.0;
+    /// The heights, and the normals with their mips.
+    const VIDEO_MEMORY: f32 = 4.0 + 4.0 * 4.0 / 3.0;
+    let (cells, step_m) = grid_for(side_m, step_m);
+    let samples = cells + 1;
+    let megabytes = |bytes: f32| (samples as f32).powi(2) * bytes / 1e6;
+    ui.text_dim(format!(
+        "{samples} x {samples} samples, {step_m:.2} m spacing"
+    ));
+    ui.text_dim(format!(
+        "About {:.0} MB of memory, {:.0} MB of video memory",
+        megabytes(MEMORY),
+        megabytes(VIDEO_MEMORY)
+    ));
+}
+
+/// Gives the open map another spacing.
+pub fn resolution(ui: &Ui, state: &mut EditorState) {
+    let column = value_column(ui, &["Spacing"]);
+    let mut step_m = state.spacing_m.unwrap_or(state.map.step_m);
+    label(ui, column, "Spacing");
+    spacing(ui, "##map_spacing", &mut step_m);
+    let side_m = state.map.side_m();
+    grid(ui, side_m, step_m);
+    state.spacing_m = Some(step_m);
+    let same = grid_for(side_m, step_m).0 == state.map.cells;
+    let disabled = ui.disabled(same);
+    if ui.wide_button("Change the spacing") {
+        let map = state.map.with_spacing(step_m);
+        state.history.replace(&mut state.map, map);
+        state.mark_replaced();
+    }
+    tooltip(
+        ui,
+        "Gives the whole map this spacing: the ground keeps its shape, and the trees, the roads \
+         and the entities their places. A wider spacing loses small relief. One undo step brings \
+         the map back.",
+    );
+    drop(disabled);
 }
 
 /// What the map is made of, as plain facts.

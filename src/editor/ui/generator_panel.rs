@@ -1,11 +1,11 @@
 //! The generation panel: parameters, progress and cancellation.
 
 use super::form::Ui;
-use super::panels::{count, label, slider, tooltip, value_column, MAX_SEED};
+use super::panels::{count, grid, label, slider, spacing, tooltip, value_column, MAX_SEED};
 use crate::editor::EditorState;
 use crate::terrain::{
     generator::{erosion::ErosionParams, generate, hydrology::RiverParams, Preset, Progress},
-    map::{grid_for, TerrainMap, MAX_SIDE_M, MAX_STEP_M, MIN_SIDE_M, MIN_STEP_M},
+    map::{TerrainMap, MAX_SIDE_M, MIN_SIDE_M},
     vista::{VistaKind, VistaParams},
 };
 use std::{
@@ -77,19 +77,8 @@ pub fn settings(ui: &Ui, state: &mut EditorState) {
     );
     params.side_m = side_km * 1000.0;
     label(ui, column, "Spacing");
-    slider(
-        ui,
-        "##spacing",
-        MIN_STEP_M,
-        MAX_STEP_M,
-        "%.2f m",
-        &mut params.step_m,
-    );
-    let (cells, step_m) = grid_for(params.side_m, params.step_m);
-    ui.text_dim(format!(
-        "{samples} x {samples} samples, {step_m:.2} m",
-        samples = cells + 1
-    ));
+    spacing(ui, "##spacing", &mut params.step_m);
+    grid(ui, params.side_m, params.step_m);
     label(ui, column, "Relief");
     slider(
         ui,

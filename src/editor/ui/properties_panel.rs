@@ -5,7 +5,7 @@ use super::{
     atmosphere_group, biome_group, biome_panel, entity_panel,
     form::{Panel, Ui},
     generator_panel,
-    panels::{infos, planting_tools, sculpt_tools, section, value_column},
+    panels::{infos, planting_tools, resolution, sculpt_tools, section, value_column},
     road_panel, SceneItem, Shell,
 };
 use crate::editor::EditorState;
@@ -41,6 +41,9 @@ fn terrain(ui: &Ui, state: &mut EditorState) {
     }
     if section(ui, "Generate##section", false) {
         generator_panel::settings(ui, state);
+    }
+    if section(ui, "Resolution", false) {
+        resolution(ui, state);
     }
     if section(ui, "Infos", true) {
         infos(ui, state);

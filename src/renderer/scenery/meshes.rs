@@ -212,13 +212,19 @@ pub(super) fn water_changed(
     let near = water_level + WATER_DRY_MARGIN;
     // Samples within two cells of the mesh of a changed one.
     let reach = (2.0 * WATER_CELL / map.step_m).ceil() as u32 + 1;
+    // The samples of a dense map tell the same a few metres apart.
+    let stride = (4.0 / map.step_m).max(1.0) as usize;
     changes.iter().any(|change| {
         let rect = change.rect;
         let min = rect.min.saturating_sub(UVec2::splat(reach));
         let max = (rect.max + reach).min(UVec2::splat(map.samples()));
         change.low <= near
             || (spills && on_edge(map, rect))
-            || (min.y..max.y).any(|z| (min.x..max.x).any(|x| map.height(x, z) <= near))
+            || (min.y..max.y).step_by(stride).any(|z| {
+                (min.x..max.x)
+                    .step_by(stride)
+                    .any(|x| map.height(x, z) <= near)
+            })
     })
 }
 
@@ -347,19 +353,26 @@ fn add_open_water(lake: &mut Mesh, around: &Surroundings, water_level: f32, side
     }
 }
 
-// The lakes above the water level and the rivers, over the samples that carry
-// water. Each vertex stores the depth of the bed, 1 for a lake or 2 to 3 for a
+// The lakes above the water level and the rivers, over the samples of the water that
+// carry some. Each vertex stores the depth of the bed, 1 for a lake or 2 to 3 for a
 // river and its foam.
 pub(super) fn inland_mesh(map: &TerrainMap, water: &Water) -> Mesh {
-    let n = map.samples() as usize;
-    let z = &map.heights;
+    let n = water.samples;
+    let sample = |i: usize| [i % n, i / n].map(|v| v as u32 * water.factor);
+    let ground = |i: usize| {
+        let [x, z] = sample(i);
+        map.height(x, z)
+    };
     // No cell that a road touches has a wet corner, or its water would lie on the deck.
     let roads = &map.roads.shape().cover;
     let on_road = |i: usize| {
-        let at = map.position((i % n) as u32, (i / n) as u32);
-        roads.is_near(at, SQRT_2 * map.step_m)
+        let [x, z] = sample(i);
+        roads.is_near(
+            map.position(x, z),
+            SQRT_2 * map.step_m * water.factor as f32,
+        )
     };
-    let wet = |i: usize| water.level[i] > z[i].max(map.water_level) + 0.02 && !on_road(i);
+    let wet = |i: usize| water.level[i] > ground(i).max(map.water_level) + 0.02 && !on_road(i);
     let cells: Vec<usize> = (0..n - 1)
         .into_par_iter()
         .flat_map_iter(|row| {
@@ -381,7 +394,7 @@ pub(super) fn inland_mesh(map: &TerrainMap, water: &Water) -> Mesh {
         };
         let (mut y, mut kind) = source.map_or((DRY, 0), |j| (water.level[j], water.kind[j]));
         if !wet(i) {
-            y = y.min(z[i] - 0.3);
+            y = y.min(ground(i) - 0.3);
         }
         kind = kind.max(LAKE);
         let body = if kind == LAKE {
@@ -389,14 +402,15 @@ pub(super) fn inland_mesh(map: &TerrainMap, water: &Water) -> Mesh {
         } else {
             2.0 + f32::from(kind - LAKE - 1) / 253.0
         };
-        let p = map.position(x as u32, row as u32);
+        let [x, z] = sample(i);
+        let p = map.position(x, z);
         Vertex {
             position: [p.x, y, p.y],
-            normal: [y - z[i], body, 0.0],
+            normal: [y - ground(i), body, 0.0],
         }
     };
     let mut mesh = Mesh::default();
-    let mut ids = vec![u32::MAX; z.len()];
+    let mut ids = vec![u32::MAX; n * n];
     let mut samples = Vec::new();
     for i in cells {
         let [a, b, c, d] = [i, i + n, i + n + 1, i + 1].map(|i| {

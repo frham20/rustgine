@@ -6,15 +6,12 @@
 
 use super::{
     form::{Scale, Ui},
-    panels::{label, value_column},
+    panels::{grid, label, spacing, value_column},
 };
 use crate::biomes;
 use crate::editor::{map_file as file, tools::history::History, EditorState};
 use crate::interface::{Sketch, VK_N, VK_O, VK_S};
-use crate::terrain::map::{
-    grid_for, TerrainMap, DEFAULT_SIDE_M, DEFAULT_STEP_M, MAX_SIDE_M, MAX_STEP_M, MIN_SIDE_M,
-    MIN_STEP_M,
-};
+use crate::terrain::map::{TerrainMap, DEFAULT_SIDE_M, DEFAULT_STEP_M, MAX_SIDE_M, MIN_SIDE_M};
 use std::{
     ffi::OsString,
     os::windows::ffi::{OsStrExt, OsStringExt},
@@ -137,20 +134,9 @@ fn new_map(ui: &Ui, files: &mut FileMenu) {
         &mut files.side_km,
     );
     label(ui, column, "Spacing");
-    let steps = [MIN_STEP_M, MAX_STEP_M];
-    ui.slider(
-        "##new_spacing",
-        steps,
-        Scale::Linear,
-        "%.2f m",
-        &mut files.step_m,
-    );
+    spacing(ui, "##new_spacing", &mut files.step_m);
     let side_m = files.side_km * 1000.0;
-    let (cells, step_m) = grid_for(side_m, files.step_m);
-    ui.text_dim(format!(
-        "{samples} x {samples} samples, {step_m:.2} m spacing",
-        samples = cells + 1
-    ));
+    grid(ui, side_m, files.step_m);
     let create = ui.button("Create flat map");
     ui.same_line();
     let cancel = ui.button("Cancel") || ui.dismissed();

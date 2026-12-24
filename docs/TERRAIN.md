@@ -2,10 +2,13 @@
 
 ## The map (`src/terrain/map.rs`)
 
-`TerrainMap` is the only source of relief: `cells` per side, `step_m`, `roads` (`RoadLayer`: a change of the relief goes through `edit_natural`, [ROADS](ROADS.md)), `heights` as `(cells + 1)²` `f32` rows along +Z (each row along +X), `water_level`, `forest` flag, optional `flow` (catchment in m²) and `sediment`, `rivers` (`RiverParams`), `trees` (`TreeLayer`), `vista` (`VistaParams`), `biome` (`Biome`), `atmosphere` (`Atmosphere`, `src/atmosphere.rs`: the place and the look of the Sun, the air and the lens, the clouds and the god rays; the editor gives it to the renderer, which does not read it from the map).
+`TerrainMap` is the only source of relief: `cells` per side, `step_m`, `roads` (`RoadLayer`: a change of the relief goes through `edit_natural`, [ROADS](ROADS.md)), `heights` as `(cells + 1)²` `f32` rows along +Z (each row along +X), `water_level`, `forest` flag, optional `rivers` (`RiverParams`: the map has rivers and lakes above its water level), `trees` (`TreeLayer`), `vista` (`VistaParams`), `biome` (`Biome`), `atmosphere` (`Atmosphere`, `src/atmosphere.rs`: the place and the look of the Sun, the air and the lens, the clouds and the god rays; the editor gives it to the renderer, which does not read it from the map).
 
-* Side 1 to 16 km, spacing 4 to 16 m. `grid_for(side, step)` keeps the side and adjusts the spacing so that `cells` is a multiple of `CELL_BLOCK` = 64.
-* Default map (`TerrainMap::default`): flat, dry, 1 km, 256 cells (3.90625 m), ground 200 m, water level 165 m, no automatic forest, with the default vista, the sea (the ground sinks into the water beyond its edge). New and the generator start from the same vista.
+* Side 1 to 16 km, spacing 0.5 to 16 m, at most `MAX_CELLS` = 8 192 cells per side: 0.5 m up to 4 km, 1 m up to 8 km, 2 m at 16 km. `grid_for(side, step)` keeps the side and adjusts the spacing so that `cells` is a multiple of `CELL_BLOCK` = 64 and within that limit.
+* A sample takes 4 bytes in the map, 4 in the copy of the renderer and about 9.3 of video memory (heights, normals and their mips), and 4 more while there are roads. There is no streaming: the largest maps take about 540 MB of memory and 630 MB of video memory.
+* `TerrainMap::with_spacing` (`resample.rs`) gives a map another spacing: cubic interpolation of the natural relief, or the mean around each sample for a coarser grid, then the roads are carved again.
+* `flow_factor`: water is followed on a grid of at most 2 048 cells, of 3 m or more, because that work is sequential. A dense map gives it one sample in 2, 4 or 8.
+* Default map (`TerrainMap::default`): flat, dry, 1 km, 1 024 cells (0.98 m), ground 200 m, water level 165 m, no automatic forest, with the default vista, the sea (the ground sinks into the water beyond its edge). New and the generator start from the same vista.
 * `height_at` is bilinear and clamped. `floor::Floor::ground` is the highest of the bilinear surface and both triangulations, and uses `Surroundings` outside the map. On a road it is the deck or the shoulder.
 * **Every write returns a `DirtyRect`** (`min` included, `max` excluded); readers refresh only that. A change of `cells` or `step_m` needs a full rebuild.
 
@@ -46,7 +49,7 @@ Changing the type on an existing map only changes what lies beyond it; `shore_m`
 ## Water (`water.rs`, meshes, shaders)
 
 * **Sea level water** is drawn wherever the ground is below `water_level` (`lake_mesh`).
-* **Lakes and rivers above it** exist on maps with `flow`. `Water::new(map, rivers)` derives them from the current heights, without the roads (`TerrainMap::natural`): hollows at least 1 m deep and large enough become lakes with a shore of shingle; river courses follow the drainage. An edit can therefore move or drain water. It runs on a worker thread.
+* **Lakes and rivers above it** exist on maps with `rivers`. `Water::new(relief, rivers)` derives them from the current heights, on the grid of `flow_factor` (`Relief`), without the roads (`TerrainMap::natural`): hollows at least 1 m deep and large enough become lakes with a shore of shingle; river courses follow the drainage. An edit can therefore move or drain water. It runs on a worker thread.
 * `Water::cover_at` keeps trees and grass off water and banks; `LandformMaps` carry it to the ground materials.
 * The water passes run only when a water box is in view (`Landscape::see_water`; the open sea always).
 
@@ -69,21 +72,25 @@ Two RGBA8 maps with mips (inner: the map; outer: `outer_span`), channels shelter
 
 `generate(&GeneratorParams, &Progress) -> Option<TerrainMap>` (None when cancelled). Same parameters, same map, whatever the thread count.
 
-1. `base::shape` — noise massifs, valleys, spurs; preset (`HighMountains`, `Hills`, `Plateau`); `relief_m` limited to 0.6 × side; with the Water vista the edges sink (`sink_into_water`). The large forms depend on seed, preset and side only, not on the spacing.
-2. `erosion::erode` — river carving and talus on a grid of at most 1 024 cells (40 steps), refinement level by level, rain droplets, talus, pit filling. Fills `sediment`. Parameters `ErosionParams`: carving, deposition, rain, talus_deg, talus_passes, cliffs, hardness, lake_depth_m.
-3. `hydrology::route` — priority flood from the edges (`drainage`), river beds and valley floors (`RiverParams`: size, source_km2), fills places where water would stop, stores `flow`.
+A dense map is first made on the grid of `flow_factor`, where the three first steps work; the last one refines it.
 
-`StageClock` prints `GEN_STAGE` lines when `RG_MEASURE` is set. The drainage flood is sequential and dominates large maps.
+1. `base::shape` — noise massifs, valleys, spurs; preset (`HighMountains`, `Hills`, `Plateau`); `relief_m` limited to 0.6 × side; with the Water vista the edges sink (`sink_into_water`). The large forms depend on seed, preset and side only, not on the spacing.
+2. `erosion::erode` — river carving and talus on a grid of at most 1 024 cells (40 steps), refinement level by level, rain droplets, talus, pit filling. Returns the depth of the sediment. Parameters `ErosionParams`: carving, deposition, rain, talus_deg, talus_passes, cliffs, hardness, lake_depth_m.
+3. `hydrology::route` — priority flood from the edges (`drainage`), river beds and valley floors (`RiverParams`: size, source_km2), fills places where water would stop.
+
+4. `detail::refine` — only for a dense map: cubic interpolation to its grid, then bumps from three cells of the first grid down to 2.5 of the last. They are strong on rock and steep slopes, faint on soil and sediment, and there is none in water and on its banks, so the rivers stay where they were carved.
+
+`StageClock` prints `GEN_STAGE` lines when `RG_MEASURE` is set. The drainage flood is sequential ; the river carving that repeats it is most of the time of a large map.
 
 ## File format `.rgterrain` (`editor/map_file.rs`, version 1, little-endian)
 
-Magic `RGTERRAN`, `u32` version, `u32` cells, `f32` spacing, `f32` water level, `u32` flags; optional river settings, vista and tree; heights, then optional flow and sediment; optional trees and their species, biome, atmosphere, roads and entities; `u64` FNV-1a checksum.
+Magic `RGTERRAN`, `u32` version, `u32` cells, `f32` spacing, `f32` water level, `u32` flags; optional river settings, vista and tree; heights, then in old files flow and sediment; optional trees and their species, biome, atmosphere, roads and entities; `u64` FNV-1a checksum.
 
 | Flag | Meaning | Absent means |
 |---|---|---|
-| 1 | flow | no hydrology |
-| 2 | sediment | none |
-| 4 | river size and source (2 × `f32`) | default river settings |
+| 1 | flow, a layer of old files. Read past, never written | see flag 4 |
+| 2 | sediment, the same | none |
+| 4 | river size and source (2 × `f32`): the map has rivers | no river, or the default ones with flag 1 |
 | 8 | placed trees and erased discs | none |
 | 16 | no automatic forest | forest |
 | 32 | vista (2 × `u32`, 7 × `f32`). Always written | mountains (`VistaParams::mountains()`): a file without it was made before the sea was the default |

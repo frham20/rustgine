@@ -75,5 +75,5 @@ Flag 8192 of `.rgterrain`, written only if there are roads: see [TERRAIN](TERRAI
 
 ## Limits
 
-* No bridge, no tunnel, no markings on the road, and the grid of the terrain is not finer under a road.
+* No bridge, no tunnel, no markings on the road, and the grid of the terrain is not finer under a road (a map can be given a finer one as a whole, in the Terrain properties).
 * The natural relief is a second copy of the heights while there are roads: 4 bytes for each sample, 4 MB at 1 025² and 256 MB at 8 193².

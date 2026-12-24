@@ -57,15 +57,7 @@ impl Step {
                 .iter()
                 .map(|tile| size_of_val(&tile.before[..]) + size_of_val(&tile.after[..]))
                 .sum(),
-            Self::Map(map) => {
-                [Some(&map.heights), map.flow.as_ref(), map.sediment.as_ref()]
-                    .into_iter()
-                    .flatten()
-                    .map(|layer| size_of_val(&layer[..]))
-                    .sum::<usize>()
-                    + map.trees.bytes()
-                    + map.roads.bytes()
-            }
+            Self::Map(map) => size_of_val(&map.heights[..]) + map.trees.bytes() + map.roads.bytes(),
             Self::Trees { other, biome, .. } => {
                 other.bytes() + biome.as_ref().map_or(0, |_| size_of::<Biome>())
             }

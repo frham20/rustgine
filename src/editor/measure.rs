@@ -359,6 +359,17 @@ impl Measure {
             map.cells,
             map.step_m
         );
+        // As the Terrain properties do.
+        let map = match env_f32("RG_SPACING") {
+            Some(step_m) => {
+                let t = Instant::now();
+                let map = map.with_spacing(step_m);
+                let ms = t.elapsed().as_secs_f64() * 1000.0;
+                println!("SPACING ms={ms:.0} cells={}", map.cells);
+                map
+            }
+            None => map,
+        };
         // Tells whether two builds generate the same map.
         let hash = |values: &[f32]| {
             values
@@ -367,12 +378,7 @@ impl Measure {
                     (hash ^ u64::from(value.to_bits())).wrapping_mul(0x0100_0000_01b3)
                 })
         };
-        println!(
-            "MAP_HASH heights={:016x} sediment={:016x} flow={:016x}",
-            hash(&map.heights),
-            map.sediment.as_deref().map_or(0, hash),
-            map.flow.as_deref().map_or(0, hash)
-        );
+        println!("MAP_HASH heights={:016x}", hash(&map.heights));
         if let Ok(path) = std::env::var("RG_FILE") {
             let path = PathBuf::from(path);
             let t = Instant::now();

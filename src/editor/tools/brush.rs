@@ -11,9 +11,9 @@ use rayon::prelude::*;
 /// Below this many samples, one thread is faster than several.
 const PARALLEL_SAMPLES: usize = 16 * 1024;
 /// Widest half window of Smooth, in samples.
-const MAX_SMOOTH_REACH: u32 = 64;
+const MAX_SMOOTH_REACH: u32 = 512;
 /// Rows that one thread averages in a row for Smooth. The first one of each band
-/// costs a whole window, so bands are much taller than the window.
+/// costs a whole window, so bands are about as tall as the widest.
 const BAND_ROWS: usize = 512;
 
 #[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]

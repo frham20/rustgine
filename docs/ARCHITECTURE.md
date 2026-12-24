@@ -63,7 +63,7 @@ In Play mode the panels are still built and published, without the dialogs, whic
 
 ## From an edit to the screen
 
-The editor owns the truth, `EditorState.map`. The renderer keeps its own copy, `Terrain::map()`, without `flow` and `sediment`. It changes through a `Stage`: `renderer.map()`, or `renderer.patch()` for the test patch of the biome editor.
+The editor owns the truth, `EditorState.map`. The renderer keeps its own copy, `Terrain::map()`. It changes through a `Stage`: `renderer.map()`, or `renderer.patch()` for the test patch of the biome editor.
 
 | The editor sets | The loop calls | Effect |
 |---|---|---|

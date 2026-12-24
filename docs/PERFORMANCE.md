@@ -24,6 +24,7 @@ The code is `editor/measure.rs`. `RG_MEASURE=1` with a release build: the editor
 | `RG_ROADS=n` | n groups of six roads that meet in every way, 1 km apart |
 | `RG_MEASURE_MAX` | Maximise the window |
 | `RG_WORKSPACE=biomes` | Open the Asset Library on a biome, whose test patch is drawn beside the scene (`patch` in `RESULT`, which `gpu` does not count) |
+| `RG_SPACING` | Gives the map another spacing after it is made, as the Terrain properties do; prints `SPACING` |
 | `RG_WIREFRAME` | `1` the wireframe over the scene, `2` the wireframe alone |
 | `RG_DETAIL` | Terrain detail, in cells (256 to 768) |
 | `RG_FLY_SHOT=frame:path` | Picture of one frame of the fly-through |
@@ -53,6 +54,21 @@ Other views at 5 km: sowing trees 5.0, Play 6.75 (when it filled the window); Wa
 Cloud pass by preset, worst view (16 km lake), ms: fair cumulus 1.10, tall 1.41, cumulonimbus 1.47, stratus 0.93, stratocumulus 0.85, altocumulus 1.22, cirrocumulus 0.64, cirrus 0.10, cirrostratus 0.08, mixed 1.14. **Budget: keep the cloud pass at or under 1.5 ms.**
 
 CPU and memory (5 km / 16 km): idle frame about 1 ms CPU and 58 allocations; terrain update in a stroke about 0.7 to 1.8 ms; generation 1.05 s (512 cells) / 5.1 s (1 024); load on the GPU 29 / 126 ms; save and load 5+6 / 14+11 ms; video memory 260 MB at startup, about 530 / 665 MB once drawn. Release rebuild after a shader change: 5.5 s.
+
+Dense maps and the quadtree (seed 1, High mountains, terrain detail 256). "Before" is the bintree on the GPU that the quadtree replaced:
+
+| | 5 km, 9.8 m, before | 5 km, 9.8 m | 5 km, 2 m | 16 km, 4 m, before | 16 km, 4 m | 16 km, 2 m | 4 km, 0.5 m |
+|---|---|---|---|---|---|---|---|
+| Still, high view, GPU ms | 2.38 | 2.08 | 2.22 | 2.59 | 2.58 | 2.55 | 2.28 |
+| Still, low view | 1.97 | 2.03 | 2.28 | 2.85 | 2.92 | 2.94 | 2.22 |
+| Fly-through | 2.92 | 2.92 | 3.59 | 8.97 | 4.53 | 4.61 | 3.66 |
+| Small stroke | 2.56 | 2.44 | 2.67 | 8.94 | 4.01 | 4.04 | 2.59 |
+| Update in a small stroke, CPU ms, mean and max | 0.5, 2.8 | 0.3, 1.8 | 0.7, 3.5 | 0.5, 2.1 | 0.6, 3.5 | 0.8, 2.5 | 0.7, 3.4 |
+| Update in a large stroke | 0.7, 2.8 | 0.4, 2.1 | 2.1, 6.6 | 1.2, 3.1 | 0.8, 3.1 | 2.1, 5.3 | 13.1, 22.3 |
+| Video memory once loaded, MB | 234 | 203 | 272 | 1 241 | 440 | 909 | 790 |
+| Generation, s | 1.0 | 0.9 | 2.0 | 14.4 | 6.9 | 9.7 | 4.6 |
+
+Dragging a road point where three roads meet, at 0.5 m on 4 km: 23 ms to carve and 13 ms to refresh for each move, or 25 frames per second; 10 and 8 ms at 1 m.
 
 Roads (5 km, 4 m spacing, `RG_FLATMAP=60`, a low view of an intersection in the grass, three runs each): the generation of the grass goes from 0.05 to 0.11 ms, since it looks the roads up; everything else, the roads themselves included, is within the noise (GPU mean 1.66 to 1.69 ms without, 1.67 to 1.85 with six roads). Dragging the point where three of them meet (`RG_SCENARIOS=roads`, hills with a forest): 4.4 ms to lay the roads and dig the ground again, 8 ms to send it all to the GPU, every frame; the water and the trees follow 0.4 s after the last move. On finer grids than the editor offers yet, laying the roads and digging takes about 4 ms at 1 m and 9 ms at 0.5 m, on 4 097² samples as on 8 193².
 

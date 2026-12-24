@@ -97,7 +97,7 @@ impl Terrain {
         bytes: u64,
     ) -> Result<ID3D12Resource> {
         /// The least size of a kept buffer, and the most.
-        const KEPT: std::ops::RangeInclusive<u64> = (1 << 20)..=(32 << 20);
+        const KEPT: std::ops::RangeInclusive<u64> = (1 << 20)..=(64 << 20);
         let kept = &mut self.uploads[self.upload_slot];
         if let Some(buffer) = kept.as_ref().filter(|b| b.GetDesc().Width >= bytes) {
             return Ok(buffer.clone());
@@ -128,14 +128,14 @@ impl Terrain {
         rect: DirtyRect,
         changes: &mut Changes,
     ) -> DirtyRect {
-        let mut dirty = DirtyRect::EMPTY;
-        for z in rect.min.y..rect.max.y {
-            for column in rect.min.x / BLOCK..=(rect.max.x - 1) / BLOCK {
+        let columns = rect.min.x / BLOCK..=(rect.max.x - 1) / BLOCK;
+        let row = |z: u32, row: &mut [f32]| {
+            let mut found = Vec::new();
+            for column in columns.clone() {
                 let x0 = rect.min.x.max(column * BLOCK);
                 let x1 = rect.max.x.min((column + 1) * BLOCK);
-                let range = map.index(x0, z)..map.index(x1, z);
-                let new = &map.heights[range.clone()];
-                let old = &mut self.map.heights[range];
+                let new = &map.heights[map.index(x0, z)..map.index(x1, z)];
+                let old = &mut row[x0 as usize..x1 as usize];
                 let differs = |i: &usize| old[*i] != new[*i];
                 let Some(first) = (0..new.len()).find(differs) else {
                     continue;
@@ -151,9 +151,20 @@ impl Terrain {
                     min: UVec2::new(first, z),
                     max: UVec2::new(end, z + 1),
                 };
-                changes.add((z / BLOCK, column), Change { rect, low });
-                dirty = dirty.union(rect);
+                found.push(((z / BLOCK, column), Change { rect, low }));
             }
+            found
+        };
+        let rows = map.index(0, rect.min.y)..map.index(0, rect.max.y);
+        let found: Vec<_> = self.map.heights[rows]
+            .par_chunks_mut(map.samples() as usize)
+            .enumerate()
+            .flat_map_iter(|(i, heights)| row(rect.min.y + i as u32, heights))
+            .collect();
+        let mut dirty = DirtyRect::EMPTY;
+        for (block, change) in found {
+            changes.add(block, change);
+            dirty = dirty.union(change.rect);
         }
         dirty
     }

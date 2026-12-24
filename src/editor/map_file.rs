@@ -1,10 +1,13 @@
 //! The versioned binary `.rgterrain` format. Version 1, all values little-endian:
 //!
 //! - magic `RGTERRAN`, then `u32` version, `u32` cells, `f32` spacing, `f32`
-//!   water level and `u32` optional layers (bit 0 flow, bit 1 sediment);
-//! - with bit 2, the river size and stream source in km² as two `f32`, which
-//!   go with flow. Files without it use the default settings;
-//! - `(cells + 1)²` heights as `f32`, without the roads, then each optional layer of the same size;
+//!   water level and `u32` optional sections;
+//! - with bit 2, the river size and stream source in km² as two `f32`: the map has rivers
+//!   and lakes above its water level;
+//! - `(cells + 1)²` heights as `f32`, without the roads;
+//! - with bit 0, the runoff, and with bit 1, the sediment, two layers of the same size that
+//!   nothing uses: they are read past and never written. A map with bit 0 and not bit 2 has
+//!   rivers of the default settings;
 //! - with bit 3, the trees placed by hand: a `u32` count of trees, a `u32` count
 //!   of erased discs, then each tree as world X, world Z and height and each disc
 //!   as world X, world Z and radius, all `f32`. Files without it have none;
@@ -107,12 +110,10 @@ const CHUNK_BYTES: usize = 1 << 16;
 pub fn save(map: &TerrainMap, entities: &World, path: &Path) -> Result<()> {
     // Never write a file that `load` would refuse.
     let samples = check_grid(map.cells, map.step_m, map.water_level)?;
-    for layer in layers(map) {
-        if layer.len() != samples {
-            return Err(invalid("a map layer has the wrong number of samples"));
-        }
-        check_finite(layer)?;
+    if map.natural().len() != samples {
+        return Err(invalid("the map has the wrong number of samples"));
     }
+    check_finite(map.natural())?;
     check_trees(&map.trees)?;
     check_biome(&map.biome)?;
     let entity_bytes = encode_entities(entities)?;
@@ -131,20 +132,8 @@ pub fn save(map: &TerrainMap, entities: &World, path: &Path) -> Result<()> {
     result
 }
 
-/// The arrays of a map, in file order.
-fn layers(map: &TerrainMap) -> impl Iterator<Item = &[f32]> {
-    [
-        Some(map.natural()),
-        map.flow.as_deref(),
-        map.sediment.as_deref(),
-    ]
-    .into_iter()
-    .flatten()
-}
-
 fn write(map: &TerrainMap, road_bytes: &[u8], entity_bytes: &[u8], path: &Path) -> Result<()> {
-    let flags = if map.flow.is_some() { FLOW | RIVERS } else { 0 }
-        | if map.sediment.is_some() { SEDIMENT } else { 0 }
+    let flags = if map.rivers.is_some() { RIVERS } else { 0 }
         | if map.trees.is_empty() { 0 } else { TREES }
         | if map.forest { 0 } else { NO_FOREST }
         // Always written: a file without a vista is one of the maps that were made
@@ -180,9 +169,9 @@ fn write(map: &TerrainMap, road_bytes: &[u8], entity_bytes: &[u8], path: &Path) 
     header.extend(map.step_m.to_le_bytes());
     header.extend(map.water_level.to_le_bytes());
     header.extend(flags.to_le_bytes());
-    if flags & RIVERS != 0 {
-        header.extend(map.rivers.size.to_le_bytes());
-        header.extend(map.rivers.source_km2.to_le_bytes());
+    if let Some(rivers) = &map.rivers {
+        header.extend(rivers.size.to_le_bytes());
+        header.extend(rivers.source_km2.to_le_bytes());
     }
     if flags & VISTA != 0 {
         let v = &map.vista;
@@ -206,13 +195,11 @@ fn write(map: &TerrainMap, road_bytes: &[u8], entity_bytes: &[u8], path: &Path) 
     checksum.add(&header);
     file.write_all(&header)?;
     let mut chunk = Vec::with_capacity(CHUNK_BYTES);
-    for layer in layers(map) {
-        for values in layer.chunks(CHUNK_BYTES / 4) {
-            chunk.clear();
-            chunk.extend(values.iter().flat_map(|value| value.to_le_bytes()));
-            checksum.add(&chunk);
-            file.write_all(&chunk)?;
-        }
+    for values in map.natural().chunks(CHUNK_BYTES / 4) {
+        chunk.clear();
+        chunk.extend(values.iter().flat_map(|value| value.to_le_bytes()));
+        checksum.add(&chunk);
+        file.write_all(&chunk)?;
     }
     if flags & TREES != 0 {
         let trees = &map.trees;
@@ -383,15 +370,16 @@ pub fn load(path: &Path) -> Result<(TerrainMap, World)> {
 
     let mut checksum = Checksum::new();
     checksum.add(&header);
-    let mut rivers = RiverParams::default();
+    let mut rivers = (flags & FLOW != 0).then(RiverParams::default);
     if flags & RIVERS != 0 {
         let mut bytes = [0; RIVERS_BYTES];
         file.read_exact(&mut bytes)?;
         checksum.add(&bytes);
         let [a, b, c, d, e, f, g, h] = bytes;
-        rivers.size = f32::from_le_bytes([a, b, c, d]);
-        rivers.source_km2 = f32::from_le_bytes([e, f, g, h]);
-        check_finite(&[rivers.size, rivers.source_km2])?;
+        let size = f32::from_le_bytes([a, b, c, d]);
+        let source_km2 = f32::from_le_bytes([e, f, g, h]);
+        check_finite(&[size, source_km2])?;
+        rivers = Some(RiverParams { size, source_km2 });
     }
     let mut vista = VistaParams::mountains();
     if flags & VISTA != 0 {
@@ -444,10 +432,10 @@ pub fn load(path: &Path) -> Result<(TerrainMap, World)> {
             species.clamped(),
         )];
     }
-    let mut layer = || read_layer(&mut file, &mut checksum, samples);
-    let heights = layer()?;
-    let flow = (flags & FLOW != 0).then(&mut layer).transpose()?;
-    let sediment = (flags & SEDIMENT != 0).then(&mut layer).transpose()?;
+    let heights = read_layer(&mut file, &mut checksum, samples)?;
+    for _ in 1..arrays {
+        read_layer(&mut file, &mut checksum, samples)?;
+    }
     let (trees, trees_bytes) = if with_trees {
         read_trees(
             &mut file,
@@ -501,18 +489,14 @@ pub fn load(path: &Path) -> Result<(TerrainMap, World)> {
         heights,
         water_level,
         forest: flags & NO_FOREST == 0,
-        flow,
         rivers,
-        sediment,
         trees,
         vista,
         biome,
         atmosphere,
         roads: RoadLayer::default(),
     };
-    for values in layers(&map) {
-        check_finite(values)?;
-    }
+    check_finite(&map.heights)?;
     map.set_roads(roads);
     Ok((map, entities))
 }

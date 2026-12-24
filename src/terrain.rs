@@ -5,6 +5,7 @@ pub mod map;
 pub mod math;
 mod noise;
 pub mod quadtree;
+mod resample;
 mod surface;
 pub mod surroundings;
 pub mod trees;
@@ -22,7 +23,6 @@ use crate::{
     roads::{layer::RoadLayer, shape::Shape},
     scene::{Frame, SHADOW_CASCADES},
 };
-use generator::hydrology::RiverParams;
 use glam::Vec3;
 use map::{DirtyRect, TerrainMap};
 use quadtree::{Lod, Pyramid, PATCH_TRIANGLES};
@@ -54,11 +54,6 @@ pub enum Projection {
     Shadow,
 }
 
-/// The river settings of `map`, if it has water of its own above the water level.
-pub fn hydrology(map: &TerrainMap) -> Option<RiverParams> {
-    map.flow.is_some().then_some(map.rivers)
-}
-
 fn constants(map: &TerrainMap) -> TerrainConstants {
     let half = map.side_m() * 0.5;
     TerrainConstants {
@@ -80,8 +75,6 @@ pub struct Terrain {
     map: TerrainMap,
     pyramid: Pyramid,
     constants: TerrainConstants,
-    /// The river settings of a map whose hydrology was generated.
-    hydrology: Option<RiverParams>,
     /// The levels of the last frame, until what stands on the ground has to follow it
     /// again.
     shown: Option<Lod>,
@@ -103,11 +96,8 @@ impl Terrain {
             surface: Surface::new(device, list, staging, map.cells, views)?,
             pyramid: Pyramid::new(map),
             constants: constants(map),
-            hydrology: None,
             map: TerrainMap {
                 heights: Vec::new(),
-                flow: None,
-                sediment: None,
                 trees: Default::default(),
                 biome: map.biome.clone(),
                 roads: RoadLayer::shown(map.roads.shape()),
@@ -150,7 +140,7 @@ impl Terrain {
         self.map.trees.clone_from(&map.trees);
         self.set_roads(map.roads.shape());
         self.map.biome.clone_from(&map.biome);
-        self.hydrology = hydrology(map);
+        self.map.rivers = map.rivers;
         self.constants = constants(map);
         self.restart();
         Ok(())
@@ -169,7 +159,7 @@ impl Terrain {
             && self.map.water_level == map.water_level
             && self.map.forest == map.forest
             && self.map.vista == map.vista
-            && self.hydrology == hydrology(map)
+            && self.map.rivers == map.rivers
             && self.map.heights == map.heights
             && self.map.trees == map.trees
     }
@@ -205,10 +195,6 @@ impl Terrain {
 
     pub fn constants(&self) -> TerrainConstants {
         self.constants
-    }
-
-    pub fn hydrology(&self) -> Option<RiverParams> {
-        self.hydrology
     }
 
     /// The levels of the ground seen from `eye`, for `Frame::set_terrain` and `prepare`.

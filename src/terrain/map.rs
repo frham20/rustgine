@@ -9,18 +9,23 @@ use rayon::prelude::*;
 
 pub const MIN_SIDE_M: f32 = 1_000.0;
 pub const MAX_SIDE_M: f32 = 16_000.0;
-pub const MIN_STEP_M: f32 = 4.0;
+pub const MIN_STEP_M: f32 = 0.5;
 pub const MAX_STEP_M: f32 = 16.0;
-/// The map that the editor and the runtime start with: flat, 256 cells of
-/// 3.90625 m, in the sea.
+/// The most cells per side: 4 km at 0.5 m, 8 km at 1 m or 16 km at 2 m.
+pub const MAX_CELLS: u32 = 8192;
+/// The map that the editor and the runtime start with: flat, 1 024 cells of
+/// 0.98 m, in the sea.
 pub const DEFAULT_SIDE_M: f32 = MIN_SIDE_M;
-pub const DEFAULT_STEP_M: f32 = MIN_STEP_M;
+pub const DEFAULT_STEP_M: f32 = 1.0;
 /// The elevation of a flat map, and the water level that leaves it dry.
 pub const FLAT_HEIGHT_M: f32 = 200.0;
 pub const FLAT_WATER_M: f32 = 165.0;
 /// The number of cells per side is a multiple of this, so that the renderer can
-/// cover any map with a whole number of level-of-detail roots.
+/// cover any map with whole patches.
 pub const CELL_BLOCK: u32 = 64;
+/// Water is followed over at most this many cells per side, of at least this size.
+const FLOW_CELLS: u32 = 2048;
+const FLOW_STEP_M: f32 = 3.0;
 
 #[derive(Clone)]
 pub struct TerrainMap {
@@ -35,13 +40,9 @@ pub struct TerrainMap {
     /// The automatic forest grows where the ground allows it. The trees placed by
     /// hand do not depend on it.
     pub forest: bool,
-    /// Catchment of each sample in square metres, filled by the generator's
-    /// hydrology.
-    pub flow: Option<Vec<f32>>,
-    /// The settings of the rivers of a map with `flow`, which its water follows.
-    pub rivers: RiverParams,
-    /// Deposited sediment depth per sample, filled by the generator's erosion.
-    pub sediment: Option<Vec<f32>>,
+    /// The settings of the rivers and lakes above the water level. None for a map without
+    /// any, as a flat one.
+    pub rivers: Option<RiverParams>,
     /// The trees placed by hand and the areas where the automatic forest is erased.
     pub trees: TreeLayer,
     /// What lies beyond the edge of the map.
@@ -59,12 +60,26 @@ pub struct TerrainMap {
 
 /// Returns the cell count and sample spacing for a requested size. The side is
 /// kept; the spacing moves slightly so that the cell count is a whole number of
-/// blocks.
+/// blocks, and further where there would be more than `MAX_CELLS`.
 pub fn grid_for(side_m: f32, step_m: f32) -> (u32, f32) {
     let side = side_m.clamp(MIN_SIDE_M, MAX_SIDE_M);
     let step = step_m.clamp(MIN_STEP_M, MAX_STEP_M);
-    let cells = ((side / step / CELL_BLOCK as f32).round() as u32).max(1) * CELL_BLOCK;
+    let blocks = (side / step / CELL_BLOCK as f32).round() as u32;
+    let cells = (blocks.max(1) * CELL_BLOCK).min(MAX_CELLS);
     (cells, side / cells as f32)
+}
+
+/// How many cells of a map make one cell of the grid on which its water is followed: that
+/// work is sequential, and rivers are wider than the cells of a dense map. Always divides
+/// the number of cells.
+pub(super) fn flow_factor(cells: u32, step_m: f32) -> u32 {
+    let mut factor = 1;
+    while factor < CELL_BLOCK
+        && (cells / factor > FLOW_CELLS || step_m * (factor as f32) < FLOW_STEP_M)
+    {
+        factor *= 2;
+    }
+    factor
 }
 
 impl TerrainMap {
@@ -77,15 +92,23 @@ impl TerrainMap {
         height: impl Fn(Vec2) -> f32 + Sync,
     ) -> Self {
         let (cells, step_m) = grid_for(side_m, step_m);
+        Self::on_grid(cells, step_m, water_level, height)
+    }
+
+    /// The same for a grid that is already chosen.
+    pub(super) fn on_grid(
+        cells: u32,
+        step_m: f32,
+        water_level: f32,
+        height: impl Fn(Vec2) -> f32 + Sync,
+    ) -> Self {
         let mut map = Self {
             cells,
             step_m,
             heights: Vec::new(),
             water_level,
             forest: true,
-            flow: None,
-            rivers: RiverParams::default(),
-            sediment: None,
+            rivers: None,
             trees: TreeLayer::default(),
             vista: VistaParams::default(),
             biome: Biome::default(),
@@ -116,7 +139,7 @@ impl TerrainMap {
         self.cells as f32 * self.step_m
     }
 
-    /// Index of a sample in `heights`, `flow` and `sediment`.
+    /// Index of a sample in `heights`.
     pub fn index(&self, x: u32, z: u32) -> usize {
         (z * self.samples() + x) as usize
     }

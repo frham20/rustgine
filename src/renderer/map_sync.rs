@@ -12,13 +12,12 @@ use crate::{
     gpu::{buffer, transition, upload},
     roads::shape::Shape,
     terrain::{
-        self,
         landforms::LandformPatch,
         map::{DirtyRect, TerrainMap},
         surroundings::Surroundings,
         trees::{Area, TreeLayer},
         vista::VistaParams,
-        water::Water,
+        water::{Relief, Water},
         Changes,
     },
     trees::{
@@ -216,16 +215,14 @@ impl Stage<'_> {
     /// `changes` once it is ready. A road neither dams a river nor drains a lake: the water
     /// follows `natural`, the relief without the roads, where there are any.
     fn start_water(&mut self, changes: Changes, natural: Option<&[f32]>) {
-        let Some(rivers) = self.world.scene.terrain.hydrology() else {
+        let map = self.world.scene.terrain.map();
+        let Some(rivers) = map.rivers else {
             return;
         };
-        let mut snapshot = self.world.scene.terrain.map().clone();
-        if let Some(natural) = natural {
-            snapshot.heights.copy_from_slice(natural);
-        }
+        let relief = Relief::new(map, natural.unwrap_or(&map.heights));
         let worker = thread::spawn(move || {
             let started = Instant::now();
-            let water = Water::new(&snapshot, &rivers);
+            let water = Water::new(relief, &rivers);
             println!(
                 "WATER_JOB ms={:.0}",
                 started.elapsed().as_secs_f64() * 1000.0
@@ -243,7 +240,7 @@ impl Stage<'_> {
         let shown = self.world.scene.terrain.map();
         if (shown.cells, shown.step_m, shown.water_level)
             != (map.cells, map.step_m, map.water_level)
-            || self.world.scene.terrain.hydrology() != terrain::hydrology(map)
+            || shown.rivers != map.rivers
         {
             return self.load_map(map);
         }
@@ -419,7 +416,7 @@ impl Stage<'_> {
         let sync = &self.world.map_sync;
         if sync.water.is_none() && !sync.changes.is_empty() && sync.edited.elapsed() >= PAUSE {
             let changes = std::mem::take(&mut self.world.map_sync.changes);
-            if self.world.scene.terrain.hydrology().is_some() {
+            if self.world.scene.terrain.map().rivers.is_some() {
                 self.start_water(changes, natural);
             } else {
                 self.submit(|device, list, staging, scene| {

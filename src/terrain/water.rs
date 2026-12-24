@@ -7,7 +7,7 @@ use super::{
         erosion::{Hollows, LAKE_AREA_M2},
         hydrology::{drainage, RiverParams},
     },
-    map::{DirtyRect, TerrainMap},
+    map::{flow_factor, DirtyRect, TerrainMap},
 };
 use glam::Vec2;
 use rayon::prelude::*;
@@ -22,9 +22,43 @@ const LAKE_DEPTH_M: f32 = 1.0;
 /// Rows that one task paints.
 const BAND: usize = 32;
 
-pub struct Water {
-    /// Samples per side.
+/// The relief that the water runs over: that of a map, or of one sample in a few of a
+/// dense one.
+pub struct Relief {
+    /// How many cells of the map one of its cells spans.
+    factor: u32,
+    /// Samples per side, and the distance between them.
     samples: usize,
+    step_m: f32,
+    heights: Vec<f32>,
+    water_level: f32,
+}
+
+impl Relief {
+    /// Takes `heights`, which are those of `map` or another relief on its grid.
+    pub fn new(map: &TerrainMap, heights: &[f32]) -> Self {
+        let factor = flow_factor(map.cells, map.step_m);
+        let samples = (map.cells / factor) as usize + 1;
+        let (row, step) = (map.samples() as usize, factor as usize);
+        Self {
+            factor,
+            samples,
+            step_m: map.step_m * factor as f32,
+            heights: (0..samples * samples)
+                .into_par_iter()
+                .map(|i| heights[i / samples * step * row + i % samples * step])
+                .collect(),
+            water_level: map.water_level,
+        }
+    }
+}
+
+/// The water over the samples of a `Relief`.
+pub struct Water {
+    /// See `Relief`.
+    pub factor: u32,
+    pub samples: usize,
+    step_m: f32,
     /// The elevation of the surface over each sample. Where it lies under the
     /// ground, or is `DRY`, there is no water.
     pub level: Vec<f32>,
@@ -52,12 +86,14 @@ struct Reach {
 }
 
 impl Water {
-    pub fn new(map: &TerrainMap, rivers: &RiverParams) -> Self {
-        let (n, cell) = (map.samples() as usize, map.step_m);
-        let z = &map.heights;
-        let flow = drainage(z, map.samples());
+    pub fn new(relief: Relief, rivers: &RiverParams) -> Self {
+        let (n, cell) = (relief.samples, relief.step_m);
+        let z = &relief.heights;
+        let flow = drainage(z, n as u32);
         let mut water = Self {
+            factor: relief.factor,
             samples: n,
+            step_m: cell,
             level: vec![DRY; z.len()],
             kind: vec![0; z.len()],
             cover: vec![0; z.len()],
@@ -69,7 +105,7 @@ impl Water {
             let members = hollows.members(hollow);
             let surface = flow.filled[members[0]];
             let area = members.len() as f32 * cell * cell;
-            if surface <= map.water_level + 0.05
+            if surface <= relief.water_level + 0.05
                 || area < 0.1 * LAKE_AREA_M2
                 || !members.iter().any(|&i| surface - z[i] >= LAKE_DEPTH_M)
             {
@@ -109,7 +145,7 @@ impl Water {
         }
 
         if rivers.size > 0.0 {
-            let reaches = trace(map, rivers, &flow, &water);
+            let reaches = trace(&relief, rivers, &flow, &water);
             water.paint(z, cell, &reaches);
         }
         water
@@ -180,11 +216,14 @@ impl Water {
     }
 
     /// Whether the water or its banks differ enough within `rect` from `before`,
-    /// or from none at all, for the scenery there to be rebuilt.
+    /// or from none at all, for the scenery there to be rebuilt. `rect` is in samples of
+    /// the map.
     pub fn differs(&self, before: Option<&Self>, rect: DirtyRect) -> bool {
         let n = self.samples;
-        (rect.min.y as usize..rect.max.y as usize).any(|z| {
-            let row = z * n + rect.min.x as usize..z * n + rect.max.x as usize;
+        let min = (rect.min / self.factor).as_usizevec2();
+        let max = (rect.max.as_usizevec2() + self.factor as usize - 1) / self.factor as usize;
+        (min.y..max.y.min(n)).any(|z| {
+            let row = z * n + min.x..z * n + max.x.min(n);
             let new = self.cover[row.clone()].iter();
             match before {
                 Some(before) => new
@@ -202,8 +241,8 @@ impl Water {
         if p.abs().max_element() > half {
             return 0.0;
         }
-        let at = (p + half) / map.step_m;
-        let reach = 0.5 * side / map.step_m;
+        let at = (p + half) / self.step_m;
+        let reach = 0.5 * side / self.step_m;
         let low = (at - reach).ceil().as_ivec2();
         let high = (at + reach).floor().as_ivec2().max(low);
         let (mut sum, mut count) = (0, 0);
@@ -220,14 +259,14 @@ impl Water {
 
 /// The river courses along the runoff, as the generator carves them.
 fn trace(
-    map: &TerrainMap,
+    relief: &Relief,
     rivers: &RiverParams,
     flow: &super::generator::hydrology::Drainage,
     water: &Water,
 ) -> Vec<Reach> {
     const NONE: u32 = u32::MAX;
-    let (n, cell, sea) = (map.samples() as usize, map.step_m, map.water_level);
-    let z = &map.heights;
+    let (n, cell, sea) = (relief.samples, relief.step_m, relief.water_level);
+    let z = &relief.heights;
     let area = flow.accumulate();
     let catchment = |i: usize| area[i] * cell * cell;
     let source = rivers.source_m2();
