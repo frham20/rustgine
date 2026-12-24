@@ -21,6 +21,19 @@ pub(super) const NEIGHBOURS: [(isize, isize); 8] = [
     (1, 1),
 ];
 
+/// The samples on the edge of a grid of `n` per side, without its corners, each with the one
+/// inside it.
+pub(super) fn edges(n: usize) -> impl Iterator<Item = (usize, usize)> {
+    (1..n - 1).flat_map(move |i| {
+        [
+            (i, n + i),
+            ((n - 1) * n + i, (n - 2) * n + i),
+            (i * n, i * n + 1),
+            (i * n + n - 1, i * n + n - 2),
+        ]
+    })
+}
+
 /// How water leaves every sample. The edges of the map are the outlets, and a
 /// hollow overflows at its lowest rim, so every path ends on an edge.
 pub(in crate::terrain) struct Drainage {
@@ -659,16 +672,9 @@ fn carve(
         });
 
     // The edges are the outlets, and must stay no higher than the ground inside.
-    for i in 1..n - 1 {
-        for (edge, inner) in [
-            (i, n + i),
-            ((n - 1) * n + i, (n - 2) * n + i),
-            (i * n, i * n + 1),
-            (i * n + n - 1, i * n + n - 2),
-        ] {
-            if guard[edge] == DRY {
-                z[edge] = z[edge].min(z[inner]);
-            }
+    for (edge, inner) in edges(n) {
+        if guard[edge] == DRY {
+            z[edge] = z[edge].min(z[inner]);
         }
     }
 }
