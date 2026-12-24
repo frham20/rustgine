@@ -182,8 +182,8 @@ fn env_camera(shell: &mut Shell, map: &TerrainMap) {
         let along = station.direction;
         shell.camera.yaw = along.x.atan2(-along.y) + yaw;
         shell.camera.pitch = pitch;
-        shell.camera.eye = Vec3::new(station.at.x, station.y, station.at.y)
-            - shell.camera.forward() * distance;
+        shell.camera.eye =
+            Vec3::new(station.at.x, station.y, station.at.y) - shell.camera.forward() * distance;
     }
 }
 
