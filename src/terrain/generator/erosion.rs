@@ -213,6 +213,31 @@ struct River {
     water: f32,
 }
 
+/// A sample as the rivers cut it.
+#[derive(Clone, Copy)]
+struct Bed {
+    receiver: u32,
+    /// How fast it goes down to the height below it. 0 where no river cuts.
+    factor: f32,
+    height: f32,
+}
+
+/// A sample as the rivers carry rock over it.
+#[derive(Clone, Copy)]
+struct Stream {
+    receiver: u32,
+    area: f32,
+    eroded: f32,
+    /// What comes from upstream.
+    load: f32,
+}
+
+impl Stream {
+    fn dropped(&self, river: &River) -> f32 {
+        (self.load * river.deposition / self.area).min(self.load)
+    }
+}
+
 /// One implicit step of the stream power law with deposition: each sample moves
 /// towards the one that it drains into, faster where more water passes, and the
 /// removed rock travels downstream until the river drops it.
@@ -225,41 +250,70 @@ fn carve(field: &mut Field, rock: &Rock, river: &River) {
     let before = field.z.clone();
     let z = &mut field.z;
 
-    // Downstream first, so that each sample sees the new height below it.
+    // Downstream first, so that each sample sees the new height below it. The passes jump all
+    // over the map, so what they need of a sample is kept together.
+    let mut beds: Vec<Bed> = (z.par_iter().zip(&flow.receiver).enumerate())
+        .map(|(c, (&height, &receiver))| {
+            let r = receiver as usize;
+            let factor = if r == c || flow.filled[c] > height {
+                0.0
+            } else {
+                let diagonal = r.abs_diff(c) != 1 && r.abs_diff(c) != n;
+                let distance = if diagonal { SQRT_2 } else { 1.0 };
+                river.erodibility * rock.erodibility[c] * area[c].sqrt() / distance
+            };
+            Bed {
+                receiver,
+                factor,
+                height,
+            }
+        })
+        .collect();
     for &c in &flow.order {
-        let c = c as usize;
-        let r = flow.receiver[c] as usize;
-        if r == c || flow.filled[c] > before[c] || z[c] <= z[r] {
+        let bed = beds[c as usize];
+        let below = beds[bed.receiver as usize].height;
+        if bed.factor == 0.0 || bed.height <= below {
             continue;
         }
-        let diagonal = r.abs_diff(c) != 1 && r.abs_diff(c) != n;
-        let distance = if diagonal { SQRT_2 } else { 1.0 };
-        let factor = river.erodibility * rock.erodibility[c] * area[c].sqrt() / distance;
-        let lowered = (z[c] + factor * z[r]) / (1.0 + factor);
+        let lowered = (bed.height + bed.factor * below) / (1.0 + bed.factor);
         // Rivers stop cutting under the water of a lake.
-        z[c] = lowered.max(z[c].min(river.water - 3.0));
+        beds[c as usize].height = lowered.max(bed.height.min(river.water - 3.0));
     }
 
     // Upstream first, to carry the sediment down. A river drops part of its
     // load on the way; a hollow keeps all that reaches it.
     let hollows = Hollows::find(&flow, &before, n);
     let mut trapped = vec![0.0f32; hollows.count()];
-    let mut load = vec![0.0f32; z.len()];
+    let mut streams: Vec<Stream> = (beds.par_iter().enumerate())
+        .map(|(c, bed)| Stream {
+            receiver: bed.receiver,
+            area: area[c],
+            eroded: before[c] - bed.height,
+            load: 0.0,
+        })
+        .collect();
     for &c in flow.order.iter().rev() {
-        let c = c as usize;
-        let r = flow.receiver[c] as usize;
-        if let Some(hollow) = hollows.of(c) {
-            trapped[hollow] += load[c];
+        let stream = streams[c as usize];
+        if let Some(hollow) = hollows.of(c as usize) {
+            trapped[hollow] += stream.load;
             continue;
         }
-        let eroded = before[c] - z[c];
-        let dropped = (load[c] * river.deposition / area[c]).min(load[c]);
-        z[c] += dropped;
-        Field::settle(&mut field.sediment[c], dropped - eroded);
-        if r != c {
-            load[r] += load[c] + eroded - dropped;
+        let dropped = stream.dropped(river);
+        if stream.receiver != c {
+            streams[stream.receiver as usize].load += stream.load + stream.eroded - dropped;
         }
     }
+    (z.par_iter_mut().zip(&mut field.sediment))
+        .zip(beds.par_iter().zip(&streams))
+        .enumerate()
+        .for_each(|(c, ((z, sediment), (bed, stream)))| {
+            *z = bed.height;
+            if hollows.of(c).is_none() {
+                let dropped = stream.dropped(river);
+                *z += dropped;
+                Field::settle(sediment, dropped - stream.eroded);
+            }
+        });
     // What a hollow traps settles flat in its deepest part.
     let mut beds = Vec::new();
     for (hollow, volume) in trapped.into_iter().enumerate() {

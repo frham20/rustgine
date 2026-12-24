@@ -95,6 +95,7 @@ pub(in crate::terrain) fn drainage(heights: &[f32], samples: u32) -> Drainage {
     let mut sunken = BinaryHeap::new();
     let mut order = Vec::with_capacity(count);
     let mut current = 0;
+    let around = NEIGHBOURS.map(|(dx, dz)| dz * n as isize + dx);
     while order.len() < count {
         let c = if let Some(Reverse((_, _, i))) = sunken.pop() {
             i as usize
@@ -107,15 +108,12 @@ pub(in crate::terrain) fn drainage(heights: &[f32], samples: u32) -> Drainage {
             c
         };
         order.push(c as u32);
-        let (x, z) = ((c % n) as isize, (c / n) as isize);
         let level = filled[c];
-        for (dx, dz) in NEIGHBOURS {
-            let (nx, nz) = (x + dx, z + dz);
-            if nx < 0 || nz < 0 || nx >= n as isize || nz >= n as isize {
-                continue;
-            }
-            let i = nz as usize * n + nx as usize;
-            if parent[i] != NONE {
+        // The flood starts from the whole edge: what is beyond it, or on the edge across the
+        // map where a row ends, has a parent already.
+        for offset in around {
+            let i = c.wrapping_add_signed(offset);
+            if parent.get(i).is_none_or(|&parent| parent != NONE) {
                 continue;
             }
             parent[i] = c as u32;
