@@ -31,6 +31,15 @@ At most 20 000 points and 2 000 roads.
 * The ground lies 0.15 m under the deck. The level strip is wide enough for the cells of the grid that the deck touches: half the width, the shoulder and a diagonal of a cell on each side. **At a spacing of 4 m a road of 6 m takes a strip of about 19 m**, and more on coarser maps.
 * Beyond it the ground may rise or fall by the slope of the road, a little steeper farther away, so that no bank reaches more than 120 m. Between two roads that disagree, the lower one wins: the ground never covers a deck.
 
+## The picture (`roads/mesh.rs`, `renderer/roads.rs`)
+
+`RoadMesh` turns a line into triangles, seven vertices across each station: the deck, the shoulders that go down to the ground, and an apron that goes on 1.6 m below it. What one sees as the edge of a road is therefore the line where it meets the ground, also where a wide grid leaves the ground lower than it should be.
+
+* `renderer.map().update_roads(shape)` runs every frame and does nothing while the `Arc<Shape>` is the one on screen. Otherwise only the roads that differ get new buffers.
+* The mesh is culled in parts of 64 stations. A road receives shadows and casts none: the ground under it does.
+* `road.hlsl` draws it into the G-buffer. A vertex says how far it is inside the edge of the deck, and how much of the surface is gravel and dirt. The shoulder takes the colour of the ground around it, which is `terrain_ps` itself.
+* At a distance the ground is simplified and can stand over the deck. The depth of the road is that of a place up to 0.4 % nearer (`projectRoad`), from 50 m on.
+
 ## In the editor
 
 **Roads** is under Terrain in the Scene panel, with a row for each road. The right button has New road, Duplicate and Delete; F2 or a double click renames. Selecting a road takes the Edit tool.

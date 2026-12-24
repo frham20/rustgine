@@ -508,6 +508,7 @@ pub unsafe fn run(host: Host, renderer: &mut Renderer) -> AppResult<()> {
                     }
                 }
             }
+            renderer.map().update_roads(state.map.roads.shape())?;
             // What lies beyond the edge follows its settings once they stop moving.
             if state.map.vista != vista_seen.0 {
                 vista_seen = (state.map.vista, Instant::now());

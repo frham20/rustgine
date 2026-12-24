@@ -10,6 +10,7 @@ mod overlay;
 mod passes;
 mod presenter;
 mod preview;
+mod roads;
 mod sampled_texture;
 mod scene;
 mod scene_view;

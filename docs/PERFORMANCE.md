@@ -9,10 +9,11 @@ The code is `editor/measure.rs`. `RG_MEASURE=1` with a release build: the editor
 | `RG_SIDE_KM`, `RG_STEP_M` | Map size (5) and spacing (side / 512) |
 | `RG_SEED`, `RG_PRESET=hills` | Seed (1), preset (High mountains) |
 | `RG_VISTA` | `kind,seed,height,scale,roughness,blend,foot,depth,shore`; kind `mountains\|hills\|flat\|water` |
-| `RG_FLATMAP`, `RG_LOAD=file` | Flat map or a saved one, with its entities, instead of generating |
+| `RG_FLATMAP`, `RG_LOAD=file` | Flat map or a saved one, with its entities, instead of generating. `RG_FLATMAP=60`: with hills of 60 m |
 | `RG_SCENARIOS` | `all` or `stroke`: still high, still low, fly, small stroke, large stroke, settle (`all`); `plant`; `play`; `none` (only show the map); anything else, e.g. `still`: the first three |
 | `RG_POSE=low` | Low camera when nothing is measured |
 | `RG_CAM` | `x,z,height,yaw,pitch` for still phases and captures |
+| `RG_ROAD_CAM` | `road,s,distance,yaw,pitch`: looks at a place `s` metres along a road of `RG_ROADS`, from that far; the yaw is from the direction of the road |
 | `RG_SUN` | `elevation,azimuth` of the Sun in degrees |
 | `RG_CLOUDS` | A preset name, with dashes for spaces |
 | `RG_LOOK` | `sun_size,sun_glow,haze,sky_depth,cloud_cover,bloom,sun_rays,vignette,grain,ray_softness,curvature` (leading values suffice) |

@@ -420,7 +420,9 @@ impl World {
             .advance(animation.cloud_wind(), &gpu.clouds);
         frame.set_clouds(&gpu.clouds, drift);
         let open = self.scene.terrain.map().vista.kind == VistaKind::Water;
-        self.scene.scenery.see_water(open, &frame.sight());
+        let sight = frame.sight();
+        self.scene.scenery.see_water(open, &sight);
+        self.scene.roads.see(&sight);
         frame.set_water(gpu.water, self.scene.scenery.has_water(), open);
         frame.configure_scenery(camera, gpu.shadow_size);
         let shadow_plan = self.far_shadows.plan(&mut frame);

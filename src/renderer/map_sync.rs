@@ -10,6 +10,7 @@ use super::{
 use crate::{
     biomes::biome::{Biome, MAX_TREES},
     gpu::{buffer, transition, upload},
+    roads::shape::Shape,
     terrain::{
         self,
         landforms::LandformPatch,
@@ -256,6 +257,15 @@ impl Stage<'_> {
             self.world.map_sync.edited = Instant::now();
         }
         Ok(())
+    }
+
+    /// Shows the roads of the map. This is cheap while they are those on screen: call it
+    /// every frame, after the ground that is dug under them.
+    pub unsafe fn update_roads(&mut self, shape: &Arc<Shape>) -> Result<()> {
+        if self.world.scene.roads.shows(shape) {
+            return Ok(());
+        }
+        self.submit(|device, list, staging, scene| scene.roads.follow(device, list, staging, shape))
     }
 
     /// Shows another vista around the map on screen, without touching its

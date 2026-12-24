@@ -1,6 +1,7 @@
 use super::{
     layout::{FOREST_PICTURES_SRV, LANDFORMS_SRV},
     models::Models,
+    roads::Roads,
     sampled_texture,
     scenery::{Landscape, PictureSlot},
 };
@@ -68,6 +69,7 @@ pub(super) struct RenderScene {
     pub(super) terrain: Terrain,
     pub(super) grass: Option<Grass>,
     pub(super) scenery: Landscape,
+    pub(super) roads: Roads,
     /// The models of the entities.
     pub(super) models: Models,
     /// The lakes and rivers of the terrain, if it has any.
@@ -129,6 +131,7 @@ impl RenderScene {
             .transpose()?;
         Ok(Self {
             scenery,
+            roads: Roads::new(pipelines.roads),
             models: Models::new(device, heap, pipelines.models),
             water: None,
             terrain,
@@ -214,6 +217,7 @@ impl RenderScene {
             self.terrain_graphics.surface.get(pass),
             terrain::Projection::Camera,
         );
+        self.roads.draw(list, pass);
         self.scenery.surfaces(list, pass);
         self.models.surfaces(list, heap, pass);
     }

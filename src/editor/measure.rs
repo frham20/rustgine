@@ -16,7 +16,10 @@ use crate::{
     biomes::biome::BiomeTree,
     renderer::Renderer,
     roads::network::{Place, RoadNetwork, Style, Surface},
-    terrain::generator::{generate, GeneratorParams, Progress},
+    terrain::{
+        generator::{generate, GeneratorParams, Progress},
+        map::TerrainMap,
+    },
     AppResult,
 };
 use glam::{Vec2, Vec3};
@@ -148,7 +151,7 @@ fn low_pose(shell: &mut Shell, state: &EditorState) {
 }
 
 /// `RG_CAM=x,z,height,yaw,pitch` places the camera, over the pose of the phase.
-fn env_camera(shell: &mut Shell) {
+fn env_camera(shell: &mut Shell, map: &TerrainMap) {
     if let Ok(cam) = std::env::var("RG_CAM") {
         let v: Vec<f32> = cam
             .split(',')
@@ -159,6 +162,28 @@ fn env_camera(shell: &mut Shell) {
             shell.camera.yaw = yaw;
             shell.camera.pitch = pitch;
         }
+    }
+    // Looks at a place `s` metres along a road, from `distance` metres away. The yaw is
+    // from the direction of the road.
+    if let Ok(cam) = std::env::var("RG_ROAD_CAM") {
+        let v: Vec<f32> = cam
+            .split(',')
+            .filter_map(|x| x.trim().parse().ok())
+            .collect();
+        let [road, s, distance, yaw, pitch] = v[..] else {
+            return;
+        };
+        let Some(line) = map.roads.shape().lines.get(road as usize) else {
+            return;
+        };
+        let Some(station) = line.stations.iter().find(|station| station.s >= s) else {
+            return;
+        };
+        let along = station.direction;
+        shell.camera.yaw = along.x.atan2(-along.y) + yaw;
+        shell.camera.pitch = pitch;
+        shell.camera.eye = Vec3::new(station.at.x, station.y, station.at.y)
+            - shell.camera.forward() * distance;
     }
 }
 
@@ -300,7 +325,16 @@ impl Measure {
             println!("LOADED vista={:?} cells={}", m.vista, m.cells);
             m
         } else if std::env::var_os("RG_FLATMAP").is_some() {
-            let mut m = crate::terrain::map::TerrainMap::flat(params.side_m, params.step_m);
+            let mut m = TerrainMap::flat(params.side_m, params.step_m);
+            // Hills of a kilometre, as many metres high as it says.
+            let high = 0.5 * env_f32("RG_FLATMAP").unwrap_or(0.0);
+            if high > 1.0 {
+                m = TerrainMap::from_fn(params.side_m, params.step_m, m.water_level, |p| {
+                    let waves = (p.x * 0.0061).sin() + (p.y * 0.0073 + p.x * 0.002).cos();
+                    200.0 + high * (1.0 + 0.5 * waves)
+                });
+                m.forest = false;
+            }
             m.vista = params.vista;
             m
         } else {
@@ -378,7 +412,7 @@ impl Measure {
         if std::env::var("RG_POSE").is_ok_and(|pose| pose == "low") {
             low_pose(shell, state);
         }
-        env_camera(shell);
+        env_camera(shell, &state.map);
         // The elevation and the azimuth of the Sun, in degrees.
         if let Ok(sun) = std::env::var("RG_SUN") {
             let look = renderer.look();
@@ -541,7 +575,7 @@ impl Measure {
             Kind::Fly => {}
         }
         if kind == Kind::StillHigh || kind == Kind::StillLow {
-            env_camera(shell);
+            env_camera(shell, &state.map);
         }
         if matches!(kind, Kind::StrokeSmall | Kind::StrokeLarge) {
             state.brush.enabled = true;

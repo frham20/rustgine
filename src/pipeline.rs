@@ -378,6 +378,7 @@ pub struct ScenePipelines {
     pub grass: Option<GrassPipeline>,
     pub terrain: TerrainGraphics,
     pub scenery: SceneryPipelines,
+    pub roads: SurfacePipelines,
     pub models: ModelPipelines,
 }
 
@@ -793,6 +794,21 @@ impl Pipelines {
                 )?,
             }
         };
+        // The roads carry what their surface is instead of the coordinates of a picture.
+        let road_layout = [
+            tree_layout[0],
+            tree_layout[1],
+            D3D12_INPUT_ELEMENT_DESC {
+                Format: DXGI_FORMAT_R32G32B32_FLOAT,
+                ..tree_layout[2]
+            },
+        ];
+        let roads = SurfacePipelines::new(
+            states(true, false, SCENE_FORMAT, RasterFaces::Front),
+            SurfaceTarget::GBuffer,
+            shader!("road_ps"),
+            |desc, pixel| with_layout(desc, shader!("road_vs"), pixel, &road_layout),
+        )?;
         let models = {
             let model_layout = &tree_layout[..3];
             let states = |shadow: bool, faces: ModelFaces| {
@@ -837,6 +853,7 @@ impl Pipelines {
             grass,
             terrain,
             scenery,
+            roads,
         };
         let lighting = graphics(
             states(false, false, SCENE_FORMAT, RasterFaces::TwoSided),

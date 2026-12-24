@@ -17,7 +17,7 @@ use rayon::prelude::*;
 use std::{f32::consts::SQRT_2, ops::Range};
 
 /// How far under the deck the ground lies.
-const UNDER_M: f32 = 0.15;
+pub(super) const UNDER_M: f32 = 0.15;
 /// The least that the ground stays under the deck, where the cells are too wide to follow
 /// the curve of the road.
 const CLEAR_M: f32 = 0.05;

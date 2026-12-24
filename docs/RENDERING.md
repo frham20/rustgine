@@ -21,7 +21,7 @@
 | 4 | Grass generation (compute) | `Grass::prepare` | `grass_generate.hlsl` | grass off | `grass_gen` |
 | 5 | Shadow cascades (4) | `shadow_pass` | `terrain_vs`, `land_vs`, `forest_vs`, `model_vs` | Sun below horizon, wireframe only, or nothing changed | `shadows` |
 | 6 | Cloud shadow map, 256² `R8` | `cloud_shadow_pass` | `cloud_shadow_ps` | Sun below horizon, shadow samples 0 | `shadows` |
-| 7 | G-buffer: terrain, ranges, trees, models | `scene_pass` → `RenderScene::draw_surfaces` | `terrain_ps`, `land_ps`, `forest_ps`, `model_ps`, `model_cutout_ps` | | `surfaces` |
+| 7 | G-buffer: terrain, roads, ranges, trees, models | `scene_pass` → `RenderScene::draw_surfaces` | `terrain_ps`, `road_ps`, `land_ps`, `forest_ps`, `model_ps`, `model_cutout_ps` | | `surfaces` |
 | 8 | G-buffer: grass | `Grass::draw` | `grass.hlsl` | grass off | `grass` |
 | 9 | Water surface target | `water_surface_pass` | `lake_vs`, `lake_ps` | no water in view (`see_water`) | `clouds` |
 | 10 | Clouds at reduced resolution | `cloud_pass` | `clouds_ps` | clouds off | `clouds` |
@@ -46,6 +46,7 @@ What each shader does, briefly:
 * `water_ps`: refraction of the bed, Fresnel, screen-space reflection with the sky as fallback for every ray that touches nothing, clouds, Sun glitter, shore fade, foam, horizon blend.
 * `output_ps`: the only place with tone mapping.
 * `terrain_ps`: materials from height, slope and the landform maps (`terrain_materials.hlsli`), rock detail (`geology.hlsli`), meadow tint shared with the blades.
+* `road_ps` (`road.hlsl`): asphalt, gravel or dirt on the deck, then the shoulder, which goes into the colour that `terrain_ps` gives the ground there ([ROADS](ROADS.md#the-picture-roadsmeshrs-rendererroadsrs)).
 
 ## Targets (`renderer/targets.rs`)
 
@@ -64,7 +65,7 @@ What each shader does, briefly:
 | view (editor) | swap chain format | viewport |
 | preview of a tree or a model: colour and depth at 4 samples, resolved picture (`renderer/preview.rs`) | `R8G8B8A8_UNORM`, `D32_FLOAT` | preview panel |
 
-Material classes (`gbuffer.hlsli`): 1 standard (the models), 2 matte ground (the land and the plants). Both take the same light from the Sun, the sky and the ground; the matte one has a weaker highlight and no reflection of the sky. Water kinds: 0 lake or sea, 1 river, 2 to 3 foam.
+Material classes (`gbuffer.hlsli`): 1 standard (the models and asphalt), 2 matte ground (the land and the plants). Both take the same light from the Sun, the sky and the ground; the matte one has a weaker highlight and no reflection of the sky. Water kinds: 0 lake or sea, 1 river, 2 to 3 foam.
 
 ## Descriptors and root signatures
 
@@ -120,6 +121,7 @@ HLSL trap: `condition ? f() : g()` evaluates both sides. Put costly work under `
 | Grass wind period | `scene.rs` `WIND_PERIOD` | `grass.hlsl` (0.65 rad/s) |
 | Levels of the forest 5 and their order | `trees/map_mesh.rs` `LEVELS`, `renderer/scenery/mod.rs` `LODS_PER_VIEW` and the eleven root constants of `prepare_forest_draws` (`FOREST_CONSTANTS`: the stand count and the tree count, the four distances at which the tree's levels end, five indices) | `forest_cull.hlsl` `LODS`, `ForestCull`; `scenery.hlsl` `CARDS_LOD`, `FACING_LOD` |
 | Material, places and vertices of the models | `renderer/models/mod.rs` `MaterialConstants` and the bits above it, `batches.rs` `Placement`, `models/model.rs` `Vertex` | `model.hlsl`; the material in `model_preview.hlsl` too |
+| Vertices of the roads | `roads/mesh.rs` `RoadVertex`, `pipeline.rs` `road_layout` | `road.hlsl` `Vertex` |
 | Tree seed scale 13.198 | `terrain/trees.rs` `SEED_SCALE` | `scenery.hlsl` |
 | Scale of the beams of sunlight 4 | `renderer/layout.rs` `GOD_RAYS_DIVISOR` | `god_rays.hlsl` `RAYS_DIVISOR` |
 | Cloud shapes and constants | `clouds.rs` `Shape`, `CloudSettings::constants` | `clouds.hlsli` |

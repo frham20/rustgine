@@ -68,6 +68,8 @@ fn main() {
         ("clouds_ps", "ps_6_0"),
         ("water_ps", "ps_6_0"),
         ("cloud_shadow_ps", "ps_6_0"),
+        ("road_vs", "vs_6_0"),
+        ("road_ps", "ps_6_0"),
         ("land_vs", "vs_6_0"),
         ("land_ps", "ps_6_0"),
         ("forest_vs", "vs_6_0"),
@@ -107,6 +109,8 @@ fn main() {
             "shaders/water.hlsl"
         } else if entry.ends_with("_forest") {
             "shaders/forest_cull.hlsl"
+        } else if entry.starts_with("road_") {
+            "shaders/road.hlsl"
         } else if entry == "anchor_trees" {
             "shaders/forest_anchor.hlsl"
         } else if entry.starts_with("land_")

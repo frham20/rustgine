@@ -1,0 +1,148 @@
+//! The roads on the GPU: a mesh for each, uploaded again only when it changes.
+
+use crate::{
+    gpu::upload_to_gpu,
+    pipeline::{SurfacePass, SurfacePipelines},
+    roads::{
+        mesh::{Part, RoadMesh, RoadVertex},
+        shape::Shape,
+    },
+    scene::Sight,
+};
+use rayon::prelude::*;
+use std::{ops::Range, sync::Arc};
+use windows::{
+    core::Result,
+    Win32::Graphics::{Direct3D12::*, Dxgi::Common::DXGI_FORMAT_R32_UINT},
+};
+
+/// The mesh of a road.
+struct Piece {
+    vertices: ID3D12Resource,
+    indices: ID3D12Resource,
+    vertex_bytes: u32,
+    index_bytes: u32,
+    parts: Vec<Part>,
+    /// The triangles that the frame being recorded can see.
+    seen: Vec<Range<u32>>,
+}
+
+impl Piece {
+    unsafe fn upload(
+        mesh: RoadMesh,
+        device: &ID3D12Device,
+        list: &ID3D12GraphicsCommandList,
+        staging: &mut Vec<ID3D12Resource>,
+    ) -> Result<Self> {
+        Ok(Self {
+            vertices: upload_to_gpu(
+                device,
+                list,
+                &mesh.vertices,
+                D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER,
+                staging,
+            )?,
+            indices: upload_to_gpu(
+                device,
+                list,
+                &mesh.indices,
+                D3D12_RESOURCE_STATE_INDEX_BUFFER,
+                staging,
+            )?,
+            vertex_bytes: size_of_val(&mesh.vertices[..]) as u32,
+            index_bytes: size_of_val(&mesh.indices[..]) as u32,
+            parts: mesh.parts,
+            seen: Vec::new(),
+        })
+    }
+}
+
+pub(super) struct Roads {
+    pipes: SurfacePipelines,
+    /// What the pieces were made from, one for each line.
+    shape: Arc<Shape>,
+    pieces: Vec<Piece>,
+}
+
+impl Roads {
+    pub(super) fn new(pipes: SurfacePipelines) -> Self {
+        Self {
+            pipes,
+            shape: Default::default(),
+            pieces: Vec::new(),
+        }
+    }
+
+    pub(super) fn shows(&self, shape: &Arc<Shape>) -> bool {
+        Arc::ptr_eq(&self.shape, shape)
+    }
+
+    /// Records the upload of the roads of `shape` that differ from those on screen. The
+    /// buffers that they replace go to `staging`, since frames in flight may read them.
+    pub(super) unsafe fn follow(
+        &mut self,
+        device: &ID3D12Device,
+        list: &ID3D12GraphicsCommandList,
+        staging: &mut Vec<ID3D12Resource>,
+        shape: &Arc<Shape>,
+    ) -> Result<()> {
+        let mut old: Vec<Option<Piece>> = self.pieces.drain(..).map(Some).collect();
+        let known = &self.shape.lines;
+        let kept: Vec<Option<usize>> = (shape.lines.par_iter())
+            .map(|line| {
+                let at = known.iter().position(|known| known.id == line.id)?;
+                (known[at] == *line).then_some(at)
+            })
+            .collect();
+        let fresh: Vec<Option<RoadMesh>> = (shape.lines.par_iter().zip(&kept))
+            .map(|(line, kept)| kept.is_none().then(|| RoadMesh::of_line(line)))
+            .collect();
+        for (mesh, kept) in fresh.into_iter().zip(kept) {
+            let piece = match (mesh, kept.and_then(|i| old[i].take())) {
+                (Some(mesh), _) => Piece::upload(mesh, device, list, staging)?,
+                (None, piece) => piece.expect("each road has a piece of its own"),
+            };
+            self.pieces.push(piece);
+        }
+        for piece in old.into_iter().flatten() {
+            staging.extend([piece.vertices, piece.indices]);
+        }
+        self.shape = Arc::clone(shape);
+        Ok(())
+    }
+
+    /// Decides what the frame that is recorded draws.
+    pub(super) fn see(&mut self, sight: &Sight) {
+        for piece in &mut self.pieces {
+            piece.seen.clear();
+            for part in piece.parts.iter().filter(|p| sight.sees_box(p.low, p.high)) {
+                match piece.seen.last_mut() {
+                    Some(last) if last.end == part.indices.start => last.end = part.indices.end,
+                    _ => piece.seen.push(part.indices.clone()),
+                }
+            }
+        }
+    }
+
+    pub(super) unsafe fn draw(&self, list: &ID3D12GraphicsCommandList, pass: SurfacePass) {
+        list.SetPipelineState(self.pipes.get(pass));
+        for piece in self.pieces.iter().filter(|piece| !piece.seen.is_empty()) {
+            list.IASetVertexBuffers(
+                0,
+                Some(&[D3D12_VERTEX_BUFFER_VIEW {
+                    BufferLocation: piece.vertices.GetGPUVirtualAddress(),
+                    SizeInBytes: piece.vertex_bytes,
+                    StrideInBytes: size_of::<RoadVertex>() as u32,
+                }]),
+            );
+            list.IASetIndexBuffer(Some(&D3D12_INDEX_BUFFER_VIEW {
+                BufferLocation: piece.indices.GetGPUVirtualAddress(),
+                SizeInBytes: piece.index_bytes,
+                Format: DXGI_FORMAT_R32_UINT,
+            }));
+            for seen in &piece.seen {
+                list.DrawIndexedInstanced(seen.end - seen.start, 1, seen.start, 0, 0);
+            }
+        }
+    }
+}
