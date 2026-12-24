@@ -107,7 +107,8 @@ float4 deferred_ps(float4 position : SV_Position) : SV_Target {
     float3 view = ray * viewDepth;
     float3 world = flattened(camera.xyz + view);
     float4 albedo = albedoMetal.Load(pixel);
-    bool matteGround = surface.w == MATERIAL_MATTE_GROUND;
+    bool matteGround = surface.w >= MATERIAL_MATTE_GROUND;
+    float blades = saturate(surface.w - MATERIAL_MATTE_GROUND);
     float3 n = unpackNormal(surface.xy);
     float3 color;
     if (wet) {
@@ -115,14 +116,14 @@ float4 deferred_ps(float4 position : SV_Position) : SV_Target {
         float3 bed = 0;
         float depth = 400;
         if (surface.w != 0) {
-            bed = shadeSurface(world, n, albedo.rgb, albedo.a, surface.z, matteGround);
+            bed = shadeSurface(world, n, albedo.rgb, albedo.a, surface.z, matteGround, blades);
             depth = max(surfaceWorld.y - world.y, 0);
         }
         float sunlit = sun.y > 0.025 ? visibility(surfaceWorld, float3(0, 1, 0)) * cloudVisibility(surfaceWorld) : 0;
         color = throughWater(bed, depth, direction, daylightFill() * (0.48 + 0.52 * sunlit), water.w);
         world = surfaceWorld;
     } else {
-        color = shadeSurface(world, n, albedo.rgb, albedo.a, surface.z, matteGround);
+        color = shadeSurface(world, n, albedo.rgb, albedo.a, surface.z, matteGround, blades);
     }
     float3 horizon = horizonRadiance(camera.xyz, direction);
     color = aerialColor(camera.xyz, world, color, horizon);

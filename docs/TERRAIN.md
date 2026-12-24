@@ -62,7 +62,7 @@ Changing the type on an existing map only changes what lies beyond it; `shore_m`
 
 ## Grass (`grass.rs`, `grass/compute.rs`, `grass_generate.hlsl`, `grass.hlsl`)
 
-Blades are generated on the GPU every frame around the camera: four LOD grids (cells of 0.56 m and multiples), classify → scan → commands → scatter → indirect draw with mesh shaders or instancing. Settings: draw distance and the end of each LOD; density, height and colour come from the biome of the map. Off, nothing is generated and the ground stops blending toward the blade colour (`grassOff`). `terrain_surface.hlsli` puts blades on the drawn triangles. The classification leaves out the patches that a road touches (`road_cover.hlsli`).
+Blades are generated on the GPU every frame around the camera: four LOD grids (cells of 0.56 m and multiples), classify → scan → commands → scatter → indirect draw with mesh shaders or instancing. Settings: draw distance and the end of each LOD; density, height and colour come from the biome of the map. The normal of a blade is mostly up, with a part of the side of the ribbon that the camera sees (the triangles turn counterclockwise seen from their normal, so `SV_IsFrontFace` is false on that side); how the lights of the entities fall on it is in [RENDERING](RENDERING.md#lights-of-the-entities). Off, nothing is generated and the ground stops blending toward the blade colour (`grassOff`). `terrain_surface.hlsli` puts blades on the drawn triangles. The classification leaves out the patches that a road touches (`road_cover.hlsli`).
 
 ## Ground materials (`landforms.rs`, `terrain_materials.hlsli`)
 

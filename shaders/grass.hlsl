@@ -175,7 +175,9 @@ void grass_ms(uint3 group : SV_GroupID, uint lane : SV_GroupIndex,
 }
 
 GBuffer grass_ps(GrassVertex input, bool front : SV_IsFrontFace) {
-    float3 ribbonNormal = normalize(input.normal) * (front ? 1.0 : -1.0);
+    // The normal of the ribbon is on the side from which its triangles turn counterclockwise, which
+    // is the back one for this pipeline. Turn it toward the camera.
+    float3 ribbonNormal = normalize(input.normal) * (front ? -1.0 : 1.0);
     float3 normal = normalize(lerp(float3(0, 1, 0), ribbonNormal, 0.40 * (1.0 - input.groundBlend)));
     float mottling = saturate(0.55 + 0.60 * fieldNoise(input.world.xz * 0.45));
     float variation = saturate(0.68 * mottling + 0.32 * input.tint);
@@ -184,5 +186,6 @@ GBuffer grass_ps(GrassVertex input, bool front : SV_IsFrontFace) {
     if (input.groundBlend > 0.0) {
         base = lerp(base, meadowCanopyColor(meadowVariation(input.world.xz, 0)), input.groundBlend);
     }
-    return materialSample(tintMeadow(base, grassParams.yzw), normal, 0, 0.96, MATERIAL_MATTE_GROUND);
+    float material = lerp(MATERIAL_GRASS, MATERIAL_MATTE_GROUND, input.groundBlend);
+    return materialSample(tintMeadow(base, grassParams.yzw), normal, 0, 0.96, material);
 }

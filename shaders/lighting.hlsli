@@ -189,8 +189,12 @@ float3 surfaceResponse(float3 l, float3 v, float3 n, float3 base, float metal, f
 // The light of the entities' point and spot lights on a surface. A light reaches
 // as far as its range and falls off with the square of the distance; a spot fades
 // between the whole of its cone and four fifths of it. Nothing casts a shadow
-// from them.
-float3 entityLights(float3 world, float3 n, float3 v, float3 base, float metal, float rough, bool matteGround) {
+// from them. `blades` is the share of the surface that is thin blades of grass: a
+// lamp near the ground shines along it, where the cosine of one normal would light
+// a few blades and leave their neighbours black. Light goes through a blade, and
+// there are blades of every heading, so the cosine is wrapped round the normal.
+float3 entityLights(float3 world, float3 n, float3 v, float3 base, float metal, float rough, bool matteGround,
+                    float blades) {
     float3 sum = 0;
     [loop] for (uint i = 0; i < lightCount; ++i) {
         float4 place = lights[3 * i];
@@ -203,15 +207,18 @@ float3 entityLights(float3 world, float3 n, float3 v, float3 base, float metal, 
         float3 l = toLight * rsqrt(max(d2, 1e-8));
         float spot = 1;
         if (cone.w > -1) spot = smoothstep(cone.w, color.w, dot(-l, cone.xyz));
-        if (spot <= 0 || dot(n, l) <= 0) continue;
+        float facing = dot(n, l);
+        if (spot <= 0 || (facing <= 0 && blades <= 0)) continue;
         float reach = saturate(1 - d2 * d2 / (range2 * range2));
         float irradiance = reach * reach * spot / (d2 + 1);
-        sum += surfaceResponse(l, v, n, base, metal, rough, matteGround) * color.rgb * irradiance;
+        float3 response = surfaceResponse(l, v, n, base, metal, rough, matteGround);
+        float3 wrapped = base * ((0.5 + 0.5 * facing) / 3.14159265);
+        sum += lerp(response, wrapped, blades) * color.rgb * irradiance;
     }
     return sum * 0.65;
 }
 
-float3 shadeSurface(float3 world, float3 n, float3 base, float metal, float rough, bool matteGround) {
+float3 shadeSurface(float3 world, float3 n, float3 base, float metal, float rough, bool matteGround, float blades) {
     float3 v = normalize(camera.xyz - world);
     float3 l = sun.xyz;
     float irradiance = sun.w * 0.65 * smoothstep(0.0, 0.11, l.y);
@@ -221,7 +228,7 @@ float3 shadeSurface(float3 world, float3 n, float3 base, float metal, float roug
               * float3(1.0, 0.926, 0.82) * visibility(world, n) * cloudVisibility(world);
     }
     [branch] if (lightCount > 0) {
-        color += entityLights(world, n, v, base, metal, rough, matteGround);
+        color += entityLights(world, n, v, base, metal, rough, matteGround, blades);
     }
 
     // The light of the sky and of the ground around, which every surface shares.
