@@ -312,6 +312,22 @@ impl Docks {
         }
     }
 
+    /// Shows the view, wherever it was hidden, and gives it the keys.
+    pub fn show_view(&self, window: &mut Window, cx: &mut App) {
+        for panel in &self.panels {
+            if !matches!(panel.read(cx).content, Content::View { .. }) {
+                continue;
+            }
+            if !panel.read(cx).visible {
+                panel.update(cx, |panel, cx| panel.set_visible(true, cx));
+            }
+            let id = panel.entity_id().into();
+            self.area
+                .update(cx, |area, cx| area.select_panel(id, window, cx));
+        }
+        self.focus_view(window, cx);
+    }
+
     /// Gives the keys to the view, if it shows.
     pub fn focus_view(&self, window: &mut Window, cx: &mut App) {
         for panel in &self.panels {

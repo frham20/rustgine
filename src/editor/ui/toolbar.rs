@@ -9,7 +9,9 @@ use crate::editor::{tools::transform_tool::Tool, EditorState};
 
 pub fn draw(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
     ui.panel(Panel::Toolbar, || {
-        if play_button(ui, state) {
+        let playing = shell.playing.is_some();
+        // The second press of a double click comes once the game plays.
+        if play_button(ui, state, playing) && !playing {
             play::start(state, shell);
         }
         ui.same_line();
@@ -73,13 +75,13 @@ fn entity_tools(ui: &Ui, state: &mut EditorState) {
     ui.tooltip("Move by 1 m, turn by 15 degrees and scale by 0.1. Hold Ctrl for the same.");
 }
 
-/// The button that starts the game. Returns whether it was pressed.
-fn play_button(ui: &Ui, state: &EditorState) -> bool {
+/// The button that starts the game, lit while it plays. Returns whether it was pressed.
+fn play_button(ui: &Ui, state: &EditorState, playing: bool) -> bool {
     // Not while the map is being generated, since the ground is not there yet.
     let blocked = state.generation_running();
     let pressed = {
         let _disabled = ui.disabled(blocked);
-        ui.picture_button("Play", Picture::Play, false)
+        ui.picture_button("Play", Picture::Play, playing)
     };
     ui.tooltip(if blocked {
         "Play is not available while the map is generating."

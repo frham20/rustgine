@@ -2,8 +2,8 @@
 //! toolbar, the panels, the status bar, and what goes over them.
 
 use super::{
-    docks::Docks, form_view::FormView, link::Layouts, menus::fill_menu, open_library,
-    view::Viewport, window, Command, Link, Places, Shared,
+    docks::Docks, form_view::FormView, link::Layouts, menus::fill_menu, open_library, window,
+    Command, Link, Places, Shared,
 };
 use crate::editor::{
     assets::Asset,
@@ -103,8 +103,6 @@ pub struct Editor {
     toolbar: Entity<FormView>,
     dialog: Entity<FormView>,
     calibration: Entity<FormView>,
-    /// The view of the game, over the whole window.
-    game: Entity<Viewport>,
     dialog_focus: FocusHandle,
     /// Where the corner of the calibration is, and where the mouse holds it.
     calibration_at: Point<Pixels>,
@@ -189,7 +187,6 @@ impl Editor {
             toolbar: cx.new(|cx| FormView::bar(Panel::Toolbar, shared.clone(), cx)),
             dialog: form(Panel::Dialog, cx),
             calibration: form(Panel::Calibration, cx),
-            game: cx.new(|cx| Viewport::new(shared.clone(), cx)),
             dialog_focus: cx.focus_handle(),
             calibration_at: point(px(420.0), px(140.0)),
             calibration_grip: None,
@@ -214,6 +211,11 @@ impl Editor {
             }
             window.remove_window();
             return;
+        }
+        if self.playing {
+            // The keys are the game's, but Tab still gives them to a control of the panels.
+            let workspace = self.shared.published.borrow().workspace;
+            self.docks_of(workspace).focus_view(window, cx);
         }
         let typing = window
             .context_stack()
@@ -259,7 +261,7 @@ impl Editor {
             self.playing = published.playing;
             link.playing.store(self.playing, Relaxed);
             if self.playing {
-                self.game.focus_handle(cx).focus(window, cx);
+                self.docks_of(published.workspace).show_view(window, cx);
             } else {
                 window::end_look(link);
                 self.docks_of(published.workspace).focus_view(window, cx);
@@ -374,12 +376,8 @@ impl Editor {
     }
 
     fn view_place(&self, cx: &App) -> Option<[f32; 4]> {
-        if self.playing {
-            self.game.read(cx).place()
-        } else {
-            let workspace = self.shared.published.borrow().workspace;
-            self.docks_of(workspace).view_place(cx)
-        }
+        let workspace = self.shared.published.borrow().workspace;
+        self.docks_of(workspace).view_place(cx)
     }
 
     /// Hands the layouts to the engine, which keeps the settings file.
@@ -611,68 +609,68 @@ impl Render for Editor {
         // This frame says again where the patches are.
         *self.shared.places.borrow_mut() = Places::default();
         let published = self.shared.published();
-        let content = if self.playing {
-            div().size_full().child(self.game.clone())
-        } else {
-            let docks = self.docks_of(published.workspace).area.clone();
-            let body = match &self.role {
-                Role::Main { .. } => docks.into_any_element(),
-                Role::Library(library) => {
-                    let [least, most] = ASSETS_WIDTHS.map(px);
-                    let assets = div()
-                        .v_flex()
-                        .size_full()
-                        .bg(cx.theme().background)
-                        .child(
-                            div()
-                                .flex_none()
-                                .px_2()
-                                .py_1p5()
-                                .text_sm()
-                                .font_semibold()
-                                .child("Assets"),
-                        )
-                        .child(div().flex_1().min_h_0().child(library.assets.clone()));
-                    h_resizable("library")
-                        .with_state(&library.columns)
-                        .child(
-                            resizable_panel()
-                                .size(px(assets_width(&self.main)))
-                                .size_range(least..most)
-                                .child(assets),
-                        )
-                        .child(resizable_panel().child(docks))
-                        .into_any_element()
-                }
-            };
-            let toolbar = published.forms.panels.contains_key(&Panel::Toolbar);
-            let border = cx.theme().border;
-            div()
-                .v_flex()
-                .size_full()
-                .child(self.menu_bar(cx))
-                .when(toolbar, |div| {
-                    div.child(
-                        gpui_kit::div()
+        let docks = self.docks_of(published.workspace).area.clone();
+        let body = match &self.role {
+            Role::Main { .. } => docks.into_any_element(),
+            Role::Library(library) => {
+                let [least, most] = ASSETS_WIDTHS.map(px);
+                let assets = div()
+                    .v_flex()
+                    .size_full()
+                    .bg(cx.theme().background)
+                    .child(
+                        div()
                             .flex_none()
-                            .w_full()
-                            .overflow_hidden()
-                            .bg(cx.theme().title_bar)
-                            .border_b_1()
-                            .border_color(border)
-                            .child(self.toolbar.clone()),
+                            .px_2()
+                            .py_1p5()
+                            .text_sm()
+                            .font_semibold()
+                            .child("Assets"),
                     )
-                })
-                .child(div().flex_1().min_h_0().w_full().child(body))
-                .children(self.status_bar())
-                .when(
-                    published.forms.panels.contains_key(&Panel::Calibration),
-                    |div| div.child(self.calibration(cx)),
-                )
-                .when_some(published.forms.dialog, |div, title| {
-                    div.child(self.dialog(title, cx))
-                })
+                    .child(div().flex_1().min_h_0().child(library.assets.clone()));
+                h_resizable("library")
+                    .with_state(&library.columns)
+                    .child(
+                        resizable_panel()
+                            .size(px(assets_width(&self.main)))
+                            .size_range(least..most)
+                            .child(assets),
+                    )
+                    .child(resizable_panel().child(docks))
+                    .into_any_element()
+            }
         };
+        let toolbar = published.forms.panels.contains_key(&Panel::Toolbar);
+        let border = cx.theme().border;
+        let content = div()
+            .v_flex()
+            .size_full()
+            .child(self.menu_bar(cx))
+            .when(toolbar, |div| {
+                div.child(
+                    gpui_kit::div()
+                        .flex_none()
+                        .w_full()
+                        .overflow_hidden()
+                        .bg(cx.theme().title_bar)
+                        .border_b_1()
+                        .border_color(border)
+                        .child(self.toolbar.clone()),
+                )
+            })
+            .child(div().flex_1().min_h_0().w_full().child(body))
+            .children(self.status_bar())
+            .when(
+                published.forms.panels.contains_key(&Panel::Calibration),
+                |div| div.child(self.calibration(cx)),
+            )
+            .when_some(published.forms.dialog, |div, title| {
+                div.child(self.dialog(title, cx))
+            })
+            // The game has the mouse: its clicks reach nothing of the interface.
+            .when(self.playing, |div| {
+                div.child(gpui_kit::div().id("game").absolute().inset_0().occlude())
+            });
         let (shared, editor) = (self.shared.clone(), cx.weak_entity());
         let dropping = editor.clone();
         content

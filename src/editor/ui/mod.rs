@@ -203,8 +203,11 @@ pub fn panels(ui: &Ui, state: &mut EditorState, shell: &mut Shell, renderer: &mu
     if shell.status_bar {
         scene_status(ui, state, shell);
     }
-    file_menu::dialogs(ui, state);
-    generator_panel::running_dialog(ui, state);
+    // The game holds the mouse, so a dialog waits for its end.
+    if shell.playing.is_none() {
+        file_menu::dialogs(ui, state);
+        generator_panel::running_dialog(ui, state);
+    }
 }
 
 /// The view of the scene, its tools and the keys, once per frame.
@@ -347,6 +350,10 @@ fn scene_status(ui: &Ui, state: &EditorState, shell: &Shell) {
     }
     let speed = shell.camera.speed_kmh;
     let controls = match shell.camera_mode {
+        _ if shell.playing.is_some() => format!(
+            "WASD walk   Shift run   Space jump   Esc leaves Play   |   {} FPS",
+            shell.fps
+        ),
         CameraMode::Fly if shell.pane.input.flying => {
             format!("WASD, Q/E fly  Shift faster  Wheel {speed:.0} km/h")
         }

@@ -1,6 +1,6 @@
-//! Play mode: the interface is gone, the scene fills the window, the mouse
-//! turns the camera and the camera is a person walking on the terrain.
-//! Escape goes back to the editor.
+//! Play mode: the interface stays around the view, but the game has the mouse
+//! and the keys. The mouse turns the camera and the camera is a person walking
+//! on the terrain. Escape goes back to the editor.
 
 use super::{view_panel::ViewInput, Shell};
 use crate::{
@@ -44,7 +44,7 @@ pub fn stop(shell: &mut Shell) {
 }
 
 /// One frame of play mode: the keys and the mouse move the player, and the
-/// scene is shown over the whole window.
+/// scene is shown in the view.
 pub fn frame(sketch: &Sketch, state: &mut EditorState, shell: &mut Shell) {
     // No edit happens in the game, and no tool shows its brush.
     state.view = None;

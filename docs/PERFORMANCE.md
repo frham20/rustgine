@@ -44,7 +44,7 @@ i9-12900K, RTX 3080, HDR, maximised window (3D view 2299 × 1837), seed 1, High 
 | Small stroke | 3.36 | 5.34 | 6.47 |
 | Large stroke | | 5.17 | 6.39 |
 
-Other views at 5 km: sowing trees 5.0, Play 6.75; Water vista 3.15/3.05/3.96 and Hills vista 3.13/3.02/4.11 (high/low/fly).
+Other views at 5 km: sowing trees 5.0, Play 6.75 (when it filled the window); Water vista 3.15/3.05/3.96 and Hills vista 3.13/3.02/4.11 (high/low/fly).
 
 Cloud pass by preset, worst view (16 km lake), ms: fair cumulus 1.10, tall 1.41, cumulonimbus 1.47, stratus 0.93, stratocumulus 0.85, altocumulus 1.22, cirrocumulus 0.64, cirrus 0.10, cirrostratus 0.08, mixed 1.14. **Budget: keep the cloud pass at or under 1.5 ms.**
 

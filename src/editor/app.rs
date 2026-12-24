@@ -338,11 +338,11 @@ pub unsafe fn run(host: Host, renderer: &mut Renderer) -> AppResult<()> {
             shell.pane.look = screen.link.take_look();
             shell.pane.rect = places.view.filter(|_| size.is_some());
             let due = screen.is_due(&places);
-            if playing || due {
+            if due {
                 // The panels ask for them again if they still show.
                 renderer.show_calibration(Vec::new());
             }
-            if !playing && (due || !screen.events.is_empty()) {
+            if due || !screen.events.is_empty() {
                 let published = screen.build(places, |ui| {
                     ui::panels(ui, &mut state, &mut shell, renderer);
                 });

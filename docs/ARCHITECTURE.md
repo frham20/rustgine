@@ -58,7 +58,7 @@ Dependencies (`Cargo.toml`): `windows`, `glam`, `rayon`, `gpui-kit` (the interfa
 7. Changes of the map and of the test patch go to the GPU (below), then `settle_map`.
 8. `persist.save` (debounced), `pace_frame` at the "Max FPS" setting.
 
-In Play mode no panel is built: only `play::frame` runs.
+In Play mode the panels are still built and published, without the dialogs, which wait for its end; of the views of the main window only `play::frame` runs.
 
 ## From an edit to the screen
 
