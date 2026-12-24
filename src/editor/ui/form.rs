@@ -8,7 +8,10 @@
 //! that have the same name.
 
 use super::icons::Icon;
-use crate::{ecs::id::EntityId, editor::assets::Asset};
+use crate::{
+    ecs::id::EntityId,
+    editor::{asset_tree::FolderId, assets::Asset},
+};
 use std::{
     cell::{Cell, RefCell},
     collections::HashMap,
@@ -47,6 +50,8 @@ pub enum Drag {
     Entity(EntityId),
     /// Of the library, over the scene too.
     Asset(Asset),
+    /// A folder of the library.
+    Folder(FolderId),
 }
 
 /// What can be dropped on a row or on the room under the rows.
@@ -56,6 +61,8 @@ pub enum Takes {
     Nothing,
     Entities,
     Trees,
+    /// The assets and the folders of the library.
+    Assets,
 }
 
 impl Takes {
@@ -64,6 +71,7 @@ impl Takes {
             Self::Nothing => false,
             Self::Entities => matches!(drag, Drag::Entity(_)),
             Self::Trees => matches!(drag, Drag::Asset(Asset::Tree(_))),
+            Self::Assets => matches!(drag, Drag::Asset(_) | Drag::Folder(_)),
         }
     }
 }
@@ -80,8 +88,6 @@ pub enum Action {
     Text(String),
     Color([f32; 3]),
     Drop(Drag),
-    /// The button at the end of a row, which adds something under it.
-    Add,
     /// A field was left with its text, or a slider let go.
     Leave,
     /// A field was left with Escape.
@@ -221,8 +227,6 @@ pub struct Line {
     pub renaming: bool,
     pub drag: Option<Drag>,
     pub takes: Takes,
-    /// The help of the button that adds something under the row, if it has one.
-    pub add: Option<String>,
     /// What the right button opens. It presses the line too.
     pub menu: Option<ContextMenu>,
 }
@@ -236,7 +240,6 @@ pub struct LineActions {
     pub renamed: Option<String>,
     pub cancelled: bool,
     pub dropped: Option<Drag>,
-    pub added: bool,
     /// The `choice` of an item of its menu.
     pub chosen: Option<usize>,
 }
@@ -320,6 +323,11 @@ pub enum Picture {
     Folder,
     FolderOpen,
     NewFolder,
+    /// The kinds of assets.
+    Tree,
+    Biome,
+    Model,
+    Material,
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -842,7 +850,6 @@ impl Ui {
                 Action::Text(name) => actions.renamed = Some(name.clone()),
                 Action::Cancel => actions.cancelled = true,
                 Action::Drop(drag) => actions.dropped = Some(drag.clone()),
-                Action::Add => actions.added = true,
                 Action::Index(choice) => actions.chosen = Some(*choice),
                 _ => return false,
             }

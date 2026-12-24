@@ -2,7 +2,10 @@
 //! materials, which the user makes here, and the models, which are imported with their
 //! materials.
 
-use super::{ui::Workspace, EditorState};
+use super::{
+    ui::{Workspace, WORKSPACES},
+    EditorState,
+};
 use crate::{
     biomes::biome::{Biome, BiomeTree, MAX_TREES},
     ecs::id::{MaterialId, ModelId},
@@ -72,6 +75,20 @@ impl EditorState {
                 entries.map(|entry| Asset::Material(entry.id)).collect()
             }
         }
+    }
+
+    /// The assets of every kind, with their names, in the order of those.
+    pub fn all_assets(&self) -> Vec<(Asset, String)> {
+        let mut assets: Vec<_> = WORKSPACES
+            .into_iter()
+            .flat_map(|workspace| self.assets(workspace))
+            .map(|asset| {
+                let name = self.asset_name(&asset);
+                (asset, name)
+            })
+            .collect();
+        assets.sort_by_cached_key(|(_, name)| name.to_lowercase());
+        assets
     }
 
     pub fn asset_name(&self, asset: &Asset) -> String {
@@ -151,9 +168,9 @@ impl EditorState {
         })
     }
 
-    /// Adds a copy of an asset, with the edits that it has.
+    /// Adds a copy of an asset, with the edits that it has, in the folder of the original.
     pub fn duplicate_asset(&mut self, asset: &Asset) -> Result<Asset, String> {
-        Ok(match asset {
+        let copy = match asset {
             Asset::Tree(name) => {
                 let tree = self.current_tree(name)?;
                 Asset::Tree(self.tree_editor.library.add(name, tree)?)
@@ -164,12 +181,14 @@ impl EditorState {
             }
             Asset::Model(id) => Asset::Model(self.models.duplicate(*id)?),
             Asset::Material(id) => Asset::Material(self.materials.duplicate(*id)?),
-        })
+        };
+        self.folders.place(&copy, self.folders.folder_of(asset))?;
+        Ok(copy)
     }
 
     /// Gives an asset another name. Returns it as it is known then.
     pub fn rename_asset(&mut self, asset: &Asset, name: &str) -> Result<Asset, String> {
-        Ok(match asset {
+        let renamed = match asset {
             Asset::Tree(old) => Asset::Tree(self.tree_editor.library.rename(old, name)?),
             Asset::Biome(old) => {
                 let name = self.biomes.library.rename(old, name)?;
@@ -186,16 +205,20 @@ impl EditorState {
                 self.materials.rename(*id, name)?;
                 asset.clone()
             }
-        })
+        };
+        self.folders.renamed(asset, &renamed)?;
+        Ok(renamed)
     }
 
     pub fn delete_asset(&mut self, asset: &Asset) -> Result<(), String> {
-        match asset {
+        let deleted = match asset {
             Asset::Tree(name) => self.tree_editor.library.delete(name),
             Asset::Biome(name) => self.biomes.library.delete(name),
             Asset::Model(id) => self.models.delete(*id),
             Asset::Material(id) => self.materials.delete(*id),
-        }
+        };
+        deleted?;
+        self.folders.place(asset, None)
     }
 
     /// Reads the folders of the library again.
@@ -204,6 +227,7 @@ impl EditorState {
         self.biomes.library.scan();
         self.models.scan();
         self.materials.read_again();
+        self.folders.read();
     }
 
     /// A tree of the library, with the edits that it has if it is open.
@@ -230,8 +254,10 @@ impl EditorState {
         if let Some(name) = self.biomes.library.find(&biome.name) {
             return Ok(Asset::Biome(name.to_owned()));
         }
-        let name = self.biomes.library.add(&biome.name, biome.clone())?;
-        Ok(Asset::Biome(name))
+        let asset = Asset::Biome(self.biomes.library.add(&biome.name, biome.clone())?);
+        // Not where a biome of that name was before.
+        self.folders.place(&asset, None)?;
+        Ok(asset)
     }
 
     /// The trees and the biomes that have edits which are not in their files.

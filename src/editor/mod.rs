@@ -2,6 +2,7 @@
 
 mod app;
 mod asset_folder;
+mod asset_tree;
 mod assets;
 mod biome_editor;
 mod file_name;
@@ -142,6 +143,10 @@ pub struct EditorState {
     pub model_view: model_view::ModelView,
     /// The materials that the models refer to.
     pub materials: material_library::MaterialLibrary,
+    /// The folders of the Asset Library.
+    pub folders: asset_tree::AssetTree,
+    /// Where the model that is being imported goes, if not at the top of the library.
+    pub import_into: Option<asset_tree::FolderId>,
     /// How the Asset Library looks at the chosen material, on its sphere.
     pub material_view: model_view::ModelView,
     /// Taken by the frame loop after each frame.
@@ -182,6 +187,8 @@ impl EditorState {
             models: model_library::ModelLibrary::open(),
             model_view: Default::default(),
             materials: material_library::MaterialLibrary::open(),
+            folders: asset_tree::AssetTree::open(),
+            import_into: None,
             material_view: Default::default(),
             change: MapChange::None,
             tree_change: None,

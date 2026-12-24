@@ -9,6 +9,7 @@ use super::{
 use crate::{
     ecs::id::MaterialId,
     editor::{
+        assets::Asset,
         material_library::MaterialLibrary,
         model_library::{Facts, ModelLibrary},
         EditorState,
@@ -238,6 +239,10 @@ pub fn perform(hwnd: HWND, state: &mut EditorState) -> Result<(), String> {
         result = imported;
         // The import may have added some, even if it failed.
         materials.scan();
+        let folder = state.import_into.take();
+        if let (true, Some(id), Some(_)) = (result.is_ok(), models.selected(), folder) {
+            result = state.folders.place(&Asset::Model(id), folder);
+        }
     }
     if std::mem::take(&mut models.save_asked) {
         result = result.and(models.save_distances());
@@ -252,10 +257,17 @@ pub fn perform(hwnd: HWND, state: &mut EditorState) -> Result<(), String> {
     if std::mem::take(&mut models.import_asked) {
         let kind = ("USD model", usd::EXTENSIONS.as_slice());
         let chosen = choose_path(hwnd, Dialog::Open, None, kind);
-        result = result.and(chosen.and_then(|path| match path {
+        let started = chosen.and_then(|path| match path {
             Some(path) => models.import(&path, materials.deposit()?),
-            None => Ok(()),
-        }));
+            None => {
+                state.import_into = None;
+                Ok(())
+            }
+        });
+        if started.is_err() {
+            state.import_into = None;
+        }
+        result = result.and(started);
     }
     result
 }

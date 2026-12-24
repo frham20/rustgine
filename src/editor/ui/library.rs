@@ -1,9 +1,10 @@
-//! The Asset Library, a window of its own: the tree of the assets of every kind, and
-//! around it the view and the panels that edit the one that is open.
+//! The Asset Library, a window of its own: the tree of the assets of every kind, in the
+//! folders that the user makes, and around it the view and the panels that edit the one
+//! that is open.
 
 use super::{
     biome_panel, biome_preview,
-    form::{Drag, Line, Panel, Ui},
+    form::{ContextEntry, ContextMenu, Drag, Line, Panel, Picture, Takes, Ui},
     material_panel, material_preview, model_panel, model_preview, orbit, scene_panel, tree_export,
     tree_panel, tree_preview,
     view_panel::{self, Pane, ViewInput},
@@ -12,27 +13,41 @@ use super::{
 use crate::{
     camera::Camera,
     ecs::{component::Model, id::MaterialId},
-    editor::{assets::Asset, EditorState},
+    editor::{asset_tree::FolderId, assets::Asset, EditorState},
     interface::{Sketch, VK_D, VK_DELETE, VK_F2, VK_HOME, VK_S},
     renderer::{RenderMode, Renderer, SceneView},
     scene::Animation,
 };
+use std::collections::HashMap;
 use windows::{
     core::{w, HSTRING},
     Win32::{Foundation::HWND, UI::WindowsAndMessaging::*},
 };
 
-/// The kinds of assets, in the order of the tree: the name of the kind and the help of the
-/// button that adds one.
-const KINDS: [(Workspace, &str); 4] = [
-    (Workspace::Trees, "Make a new tree."),
-    (Workspace::Biomes, "Make a new biome."),
+/// What can be added: its kind, its name and what that does.
+const NEW: [(Workspace, &str, &str); 4] = [
+    (Workspace::Trees, "Tree", "Make a new tree."),
+    (Workspace::Biomes, "Biome", "Make a new biome."),
     (
         Workspace::Models,
+        "Model...",
         "Import a model from a USD file (.usd, .usda, .usdc or .usdz).",
     ),
-    (Workspace::Materials, "Make a new PBR material."),
+    (Workspace::Materials, "Material", "Make a new PBR material."),
 ];
+
+/// The choices of the menus of the right button: first the places in `NEW`, then these.
+const NEW_FOLDER: usize = NEW.len();
+const RENAME: usize = NEW_FOLDER + 1;
+const DUPLICATE: usize = NEW_FOLDER + 2;
+const DELETE: usize = NEW_FOLDER + 3;
+
+/// What a row of the tree is about.
+#[derive(Clone, PartialEq, Eq)]
+enum Target {
+    Asset(Asset),
+    Folder(FolderId),
+}
 
 pub struct Library {
     /// How many times the window was asked for, for the interface to open it or to bring
@@ -49,8 +64,12 @@ pub struct Library {
     pub error: Option<String>,
     /// Only the names that hold this are listed.
     search: String,
-    /// The asset whose name is being typed.
-    rename: Option<Asset>,
+    /// The folder that is selected, in place of the open asset.
+    folder: Option<FolderId>,
+    /// The row whose name is being typed.
+    rename: Option<Target>,
+    /// The row whose folders are to be opened, for it to show.
+    reveal: Option<Target>,
     /// Whether to delete it is being asked.
     deleting: Option<Asset>,
     /// How many models refer to the material that the dialog asks about.
@@ -69,7 +88,9 @@ impl Default for Library {
             layout_resets: 0,
             error: None,
             search: String::new(),
+            folder: None,
             rename: None,
+            reveal: None,
             deleting: None,
             users: None,
             leaving: None,
@@ -91,6 +112,8 @@ impl Library {
 
     /// Opens an asset, after asking about the edits that this would lose.
     fn open(&mut self, state: &mut EditorState, asset: Asset) {
+        self.folder = None;
+        self.reveal = Some(Target::Asset(asset.clone()));
         self.workspace = asset.workspace();
         let opened = state.opened(self.workspace);
         if opened.as_ref() == Some(&asset) {
@@ -107,16 +130,38 @@ impl Library {
         self.error = state.save_asset(self.workspace).err();
     }
 
-    fn add(&mut self, state: &mut EditorState, workspace: Workspace) {
+    /// Makes a new asset in `folder`, or at the top of the tree, or asks for the file of
+    /// a model to import there.
+    fn add(&mut self, state: &mut EditorState, workspace: Workspace, folder: Option<FolderId>) {
+        if workspace == Workspace::Models && state.models.importing().is_some() {
+            self.error = Some("A model is being imported. Import the next one after it.".into());
+            return;
+        }
         match state.new_asset(workspace) {
             Ok(Some(asset)) => {
                 self.search.clear();
+                let placed = state.folders.place(&asset, folder);
                 self.open(state, asset.clone());
-                self.rename = Some(asset);
+                self.rename = Some(Target::Asset(asset));
+                self.error = self.error.take().or(placed.err());
             }
             Ok(None) => {
                 self.workspace = workspace;
+                state.import_into = folder;
                 state.models.import_asked = true;
+            }
+            Err(error) => self.error = Some(error),
+        }
+    }
+
+    /// Makes a folder in `parent`, or at the top of the tree. Its name is typed at once.
+    fn add_folder(&mut self, state: &mut EditorState, parent: Option<FolderId>) {
+        match state.folders.create(parent) {
+            Ok(id) => {
+                self.search.clear();
+                self.folder = Some(id);
+                self.rename = Some(Target::Folder(id));
+                self.reveal = Some(Target::Folder(id));
             }
             Err(error) => self.error = Some(error),
         }
@@ -129,11 +174,41 @@ impl Library {
         }
     }
 
-    fn begin_rename(&mut self, state: &EditorState, asset: Asset) {
-        if !is_busy(state, &asset) {
+    fn begin_rename(&mut self, state: &EditorState, target: Target) {
+        if !matches!(&target, Target::Asset(asset) if is_busy(state, asset)) {
             // The row has to be there for the name to be typed.
             self.search.clear();
-            self.rename = Some(asset);
+            self.reveal = Some(target.clone());
+            self.rename = Some(target);
+        }
+    }
+
+    /// Asks before an asset is deleted. A folder goes at once: what it holds goes up.
+    fn delete(&mut self, state: &mut EditorState, target: Target) {
+        match target {
+            Target::Asset(asset) => self.deleting = Some(asset),
+            Target::Folder(id) => {
+                let parent = state.folders.parent(id);
+                self.error = state.folders.remove(id).err();
+                self.folder = parent;
+                self.rename = None;
+            }
+        }
+    }
+
+    /// The folder that is selected, if it is still there.
+    fn selected_folder(&self, state: &EditorState) -> Option<FolderId> {
+        self.folder.filter(|&folder| state.folders.contains(folder))
+    }
+
+    /// What Rename, Duplicate and Delete act on: the selected folder, or the open asset.
+    fn selected(&self, state: &EditorState) -> Option<Target> {
+        match self.selected_folder(state) {
+            Some(folder) => Some(Target::Folder(folder)),
+            None => state
+                .opened(self.workspace)
+                .filter(|asset| !is_busy(state, asset))
+                .map(Target::Asset),
         }
     }
 }
@@ -245,28 +320,81 @@ fn shortcuts(sketch: &Sketch, state: &mut EditorState, library: &mut Library) {
     if sketch.is_key_pressed(VK_HOME) {
         state.biomes.reset_camera();
     }
-    let Some(asset) = state.opened(library.workspace) else {
+    let Some(target) = library.selected(state) else {
         return;
     };
     if sketch.is_key_pressed(VK_F2) {
-        library.begin_rename(state, asset);
-    } else if is_busy(state, &asset) {
+        library.begin_rename(state, target);
     } else if sketch.is_key_pressed(VK_DELETE) {
-        library.deleting = Some(asset);
-    } else if ctrl && sketch.is_key_pressed(VK_D) {
-        library.duplicate(state, &asset);
+        library.delete(state, target);
+    } else if let Target::Asset(asset) = target {
+        if ctrl && sketch.is_key_pressed(VK_D) {
+            library.duplicate(state, &asset);
+        }
     }
 }
 
-/// What the tree was asked for while it drew.
+/// What the tree was asked for while it drew; done once it has been drawn, because the
+/// tree reads the assets.
 enum Asked {
     Open(Asset),
-    Rename(Asset),
-    Renamed(Asset, String),
-    Add(Workspace),
+    Select(FolderId),
+    Rename(Target),
+    Renamed(Target, String),
+    /// Something was dropped on a folder, or on the top of the tree.
+    Move(Drag, Option<FolderId>),
+    /// What was chosen in the menu of a row, or in the one that is about none.
+    Chosen(Option<Target>, usize),
 }
 
-/// The tree of the assets, and the buttons that act on the open one.
+/// The menus of the right button.
+struct Menus {
+    asset: ContextMenu,
+    folder: ContextMenu,
+    /// Of the empty room under the tree.
+    room: ContextMenu,
+}
+
+impl Menus {
+    fn new(importing: bool) -> Self {
+        let item = |name, shortcut, choice| ContextEntry::Item {
+            name,
+            shortcut,
+            enabled: !(importing
+                && NEW
+                    .get(choice)
+                    .is_some_and(|new: &(Workspace, &str, &str)| new.0 == Workspace::Models)),
+            choice,
+        };
+        let new = || {
+            let kinds = NEW.iter().enumerate();
+            let entries = kinds
+                .map(|(index, &(_, name, _))| item(name, "", index))
+                .chain([ContextEntry::Separator, item("Folder", "", NEW_FOLDER)])
+                .collect();
+            ContextEntry::Submenu {
+                name: "New",
+                entries,
+            }
+        };
+        let row = |copied: bool| {
+            let mut entries = vec![new(), ContextEntry::Separator, item("Rename", "F2", RENAME)];
+            if copied {
+                entries.push(item("Duplicate", "Ctrl+D", DUPLICATE));
+            }
+            entries.push(item("Delete", "Del", DELETE));
+            entries.into()
+        };
+        Self {
+            asset: row(true),
+            folder: row(false),
+            room: [new()].into(),
+        }
+    }
+}
+
+/// The tree of the assets and their folders, and the buttons that add to it and that act
+/// on the selected row.
 fn assets(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
     ui.panel(Panel::Assets, || {
         buttons(ui, state, shell);
@@ -275,23 +403,15 @@ fn assets(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
         if let Some(file) = state.models.importing() {
             ui.text_dim(format!("Importing {file}..."));
         }
-        let mut asked = None;
-        let mut typing = false;
-        for (workspace, add) in KINDS {
-            kind(ui, state, library, workspace, add, &mut asked, &mut typing);
+        if let Some(why) = state.folders.unreadable() {
+            ui.text_warning(why);
         }
-        if !typing {
-            // Its row is gone.
-            library.rename = None;
+        if let Some(target) = library.reveal.take() {
+            reveal(ui, state, &target);
         }
-        match asked {
-            Some(Asked::Open(asset)) => library.open(state, asset),
-            Some(Asked::Rename(asset)) => library.begin_rename(state, asset),
-            Some(Asked::Renamed(asset, name)) => {
-                library.error = state.rename_asset(&asset, &name).err();
-            }
-            Some(Asked::Add(workspace)) => library.add(state, workspace),
-            None => {}
+        let asked = Tree::new(ui, state, library).draw(library);
+        if let Some(asked) = asked {
+            answer(ui, state, library, asked);
         }
         let ignored = [state.models.ignored(), state.materials.ignored()].concat();
         if !ignored.is_empty() {
@@ -302,7 +422,7 @@ fn assets(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
             }
         }
         ui.space();
-        if ui.wide_button("Read the folders again") {
+        if ui.wide_button("Read the files again") {
             state.scan_assets();
         }
         let folders = [
@@ -310,6 +430,7 @@ fn assets(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
             state.biomes.library.folder(),
             state.models.folder(),
             state.materials.folder(),
+            state.folders.file(),
         ];
         let folders: Vec<_> = folders
             .into_iter()
@@ -320,108 +441,324 @@ fn assets(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
     });
 }
 
-/// The row of a kind and those of its assets.
-fn kind(
-    ui: &Ui,
-    state: &EditorState,
-    library: &mut Library,
-    workspace: Workspace,
-    add: &str,
-    asked: &mut Option<Asked>,
-    typing: &mut bool,
-) {
-    let search = library.search.trim().to_lowercase();
-    let assets = state.assets(workspace);
-    // What is found shows, whatever was closed.
-    let open = !search.is_empty() || ui.is_line_open(workspace.name());
-    let free = workspace != Workspace::Models || state.models.importing().is_none();
-    let actions = ui.line(
-        workspace.name(),
-        Line {
-            name: workspace.name().to_owned(),
-            detail: assets.len().to_string(),
-            open: Some(open),
-            add: free.then(|| add.to_owned()),
-            ..Default::default()
-        },
-    );
-    if actions.added {
-        *asked = Some(Asked::Add(workspace));
+/// The key of the line of a folder.
+fn folder_key(id: FolderId) -> (&'static str, FolderId) {
+    ("folder", id)
+}
+
+/// Opens the folders that hold a row.
+fn reveal(ui: &Ui, state: &EditorState, target: &Target) {
+    let mut up = match target {
+        Target::Asset(asset) => state.folders.folder_of(asset),
+        Target::Folder(id) => state.folders.parent(*id),
+    };
+    while let Some(folder) = up {
+        ui.open_line(folder_key(folder));
+        up = state.folders.parent(folder);
     }
-    if !open {
-        return;
-    }
-    let opened = state.opened(workspace);
-    for asset in assets {
-        let name = state.asset_name(&asset);
-        if !name.to_lowercase().contains(&search) {
-            continue;
+}
+
+/// The rows of the tree.
+struct Tree<'a> {
+    ui: &'a Ui,
+    state: &'a EditorState,
+    /// What each folder holds, `None` being the top, by name.
+    assets: HashMap<Option<FolderId>, Vec<(Asset, String)>>,
+    /// Only the names that hold this are listed, if it is not empty.
+    search: String,
+    selected: Option<Target>,
+    menus: Menus,
+}
+
+impl<'a> Tree<'a> {
+    fn new(ui: &'a Ui, state: &'a EditorState, library: &Library) -> Self {
+        let mut assets: HashMap<_, Vec<_>> = HashMap::new();
+        for (asset, name) in state.all_assets() {
+            let folder = state.folders.folder_of(&asset);
+            assets.entry(folder).or_default().push((asset, name));
         }
-        let renaming = library.rename.as_ref() == Some(&asset);
-        let selected = library.workspace == workspace && opened.as_ref() == Some(&asset);
-        *typing |= renaming;
-        let help = match workspace {
-            Workspace::Trees => "Drag it into the scene to plant it there.",
-            Workspace::Biomes => "Drag it into the scene to make it the biome of the map.",
-            Workspace::Materials => "The models that refer to it wear it.",
-            _ => "Drag it into the scene to put it there.",
+        let selected = match library.selected_folder(state) {
+            Some(folder) => Some(Target::Folder(folder)),
+            None => state.opened(library.workspace).map(Target::Asset),
         };
-        let unsaved = state.is_asset_unsaved(&asset);
-        let actions = ui.line(
-            &asset,
-            Line {
-                depth: 1,
+        Self {
+            ui,
+            state,
+            assets,
+            search: library.search.trim().to_lowercase(),
+            selected,
+            menus: Menus::new(state.models.importing().is_some()),
+        }
+    }
+
+    /// Returns what the user asked for.
+    fn draw(&self, library: &mut Library) -> Option<Asked> {
+        let mut asked = None;
+        let mut typing = false;
+        self.rows(library, None, 0, &mut asked, &mut typing);
+        if !typing {
+            // Its row is gone.
+            library.rename = None;
+        }
+        let room = Some(self.menus.room.clone());
+        let actions = self.ui.drop_room("top of the library", Takes::Assets, room);
+        if let Some(drag) = actions.dropped {
+            asked = Some(Asked::Move(drag, None));
+        }
+        if let Some(choice) = actions.chosen {
+            asked = Some(Asked::Chosen(None, choice));
+        }
+        asked
+    }
+
+    fn found(&self, name: &str) -> bool {
+        name.to_lowercase().contains(&self.search)
+    }
+
+    /// Whether a folder is listed: its name is found, or that of something that it holds.
+    fn listed(&self, id: FolderId) -> bool {
+        let found = |assets: &Vec<(Asset, String)>| assets.iter().any(|(_, name)| self.found(name));
+        self.search.is_empty()
+            || self
+                .state
+                .folders
+                .name(id)
+                .is_some_and(|name| self.found(name))
+            || self.assets.get(&Some(id)).is_some_and(found)
+            || (self.state.folders.children(Some(id)).iter()).any(|child| self.listed(child.id))
+    }
+
+    /// What a folder holds: its folders first, then its assets.
+    fn rows(
+        &self,
+        library: &mut Library,
+        parent: Option<FolderId>,
+        depth: u16,
+        asked: &mut Option<Asked>,
+        typing: &mut bool,
+    ) {
+        for folder in self.state.folders.children(parent) {
+            if !self.listed(folder.id) {
+                continue;
+            }
+            let id = folder.id;
+            let count = self.state.folders.children(Some(id)).len()
+                + self.assets.get(&Some(id)).map_or(0, Vec::len);
+            // What is found shows, whatever was closed.
+            let open =
+                count > 0 && (!self.search.is_empty() || self.ui.is_line_open(folder_key(id)));
+            let name = folder.name.clone();
+            self.row(
+                library,
+                Target::Folder(id),
+                Line {
+                    depth,
+                    picture: Some(if open {
+                        Picture::FolderOpen
+                    } else {
+                        Picture::Folder
+                    }),
+                    help: format!("{name}\nDrag assets and folders onto it to put them in it."),
+                    name,
+                    detail: count.to_string(),
+                    open: (count > 0).then_some(open),
+                    drag: Some(Drag::Folder(id)),
+                    menu: Some(self.menus.folder.clone()),
+                    ..Default::default()
+                },
+                asked,
+                typing,
+            );
+            if open {
+                self.rows(library, Some(id), depth + 1, asked, typing);
+            }
+        }
+        for (asset, name) in self.assets.get(&parent).into_iter().flatten() {
+            if !self.found(name) {
+                continue;
+            }
+            let (picture, help) = match asset {
+                Asset::Tree(_) => (
+                    Picture::Tree,
+                    "Tree. Drag it into the scene to plant it there.",
+                ),
+                Asset::Biome(_) => (
+                    Picture::Biome,
+                    "Biome. Drag it into the scene to make it the biome of the map.",
+                ),
+                Asset::Model(_) => (
+                    Picture::Model,
+                    "Model. Drag it into the scene to put it there.",
+                ),
+                Asset::Material(_) => (
+                    Picture::Material,
+                    "Material. The models that refer to it wear it.",
+                ),
+            };
+            let unsaved = self.state.is_asset_unsaved(asset);
+            let line = Line {
+                depth,
+                picture: Some(picture),
                 help: if unsaved {
                     format!("{name}\nIt has changes that are not saved.\n{help}")
                 } else {
                     format!("{name}\n{help}")
                 },
-                name,
+                name: name.clone(),
                 detail: if unsaved { "●" } else { "" }.to_owned(),
-                selected,
-                renaming,
-                drag: (workspace != Workspace::Materials).then(|| Drag::Asset(asset.clone())),
+                drag: Some(Drag::Asset(asset.clone())),
+                menu: Some(self.menus.asset.clone()),
                 ..Default::default()
-            },
-        );
+            };
+            self.row(library, Target::Asset(asset.clone()), line, asked, typing);
+        }
+    }
+
+    /// One row, and what the user did to it.
+    fn row(
+        &self,
+        library: &mut Library,
+        target: Target,
+        mut line: Line,
+        asked: &mut Option<Asked>,
+        typing: &mut bool,
+    ) {
+        line.selected = self.selected.as_ref() == Some(&target);
+        line.renaming = library.rename.as_ref() == Some(&target);
+        line.takes = Takes::Assets;
+        *typing |= line.renaming;
+        let actions = match &target {
+            Target::Asset(asset) => self.ui.line(asset, line),
+            Target::Folder(id) => self.ui.line(folder_key(*id), line),
+        };
         if let Some(name) = actions.renamed {
             library.rename = None;
-            *asked = Some(Asked::Renamed(asset, name));
+            *asked = Some(Asked::Renamed(target, name));
         } else if actions.cancelled {
             library.rename = None;
+        } else if let Some(choice) = actions.chosen {
+            *asked = Some(Asked::Chosen(Some(target), choice));
+        } else if let Some(drag) = actions.dropped {
+            // On a folder, into it; on an asset, beside it.
+            let into = match &target {
+                Target::Folder(id) => Some(*id),
+                Target::Asset(asset) => self.state.folders.folder_of(asset),
+            };
+            if into.is_none_or(|into| drag != Drag::Folder(into)) {
+                *asked = Some(Asked::Move(drag, into));
+            }
         } else if actions.double_clicked {
-            *asked = Some(Asked::Rename(asset));
+            *asked = Some(Asked::Rename(target));
         } else if actions.clicked {
-            *asked = Some(Asked::Open(asset));
+            *asked = Some(match target {
+                Target::Asset(asset) => Asked::Open(asset),
+                Target::Folder(id) => Asked::Select(id),
+            });
         }
     }
 }
 
-fn buttons(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
-    let opened = state.opened(shell.library.workspace);
-    let free = opened.clone().filter(|asset| !is_busy(state, asset));
-    let (mut renamed, mut copied, mut deleted) = (false, false, false);
-    {
-        let _none = ui.disabled(free.is_none());
-        renamed |= ui.button("Rename");
-        ui.tooltip("Give the open asset another name. F2, or a double click on its name");
-        ui.same_line();
-        copied |= ui.button("Duplicate");
-        ui.tooltip("Copy the open asset. Ctrl+D");
-        ui.same_line();
-        deleted |= ui.button("Delete...");
-        ui.tooltip("Delete the file of the open asset. Del");
+/// Does what the tree asked for.
+fn answer(ui: &Ui, state: &mut EditorState, library: &mut Library, asked: Asked) {
+    match asked {
+        Asked::Open(asset) => library.open(state, asset),
+        Asked::Select(folder) => library.folder = Some(folder),
+        Asked::Rename(target) => library.begin_rename(state, target),
+        Asked::Renamed(Target::Asset(asset), name) => {
+            library.error = state.rename_asset(&asset, &name).err();
+        }
+        Asked::Renamed(Target::Folder(id), name) => {
+            library.error = state.folders.rename(id, &name).err();
+        }
+        Asked::Move(Drag::Asset(asset), folder) => {
+            library.error = state.folders.place(&asset, folder).err();
+        }
+        Asked::Move(Drag::Folder(id), parent) => {
+            library.error = state.folders.move_folder(id, parent).err();
+        }
+        Asked::Move(Drag::Entity(_), _) => {}
+        Asked::Chosen(target, choice) => choose(ui, state, library, target, choice),
     }
-    if let Some(asset) = free {
-        if renamed {
-            shell.library.begin_rename(state, asset);
-        } else if copied {
-            shell.library.duplicate(state, &asset);
-        } else if deleted {
-            shell.library.deleting = Some(asset);
+}
+
+/// Does what was chosen in the menu of the right button on `target`.
+fn choose(
+    ui: &Ui,
+    state: &mut EditorState,
+    library: &mut Library,
+    target: Option<Target>,
+    choice: usize,
+) {
+    match (choice, target) {
+        (RENAME, Some(target)) => library.begin_rename(state, target),
+        (DUPLICATE, Some(Target::Asset(asset))) if !is_busy(state, &asset) => {
+            library.duplicate(state, &asset);
+        }
+        (DELETE, Some(Target::Folder(id))) => library.delete(state, Target::Folder(id)),
+        (DELETE, Some(Target::Asset(asset))) if !is_busy(state, &asset) => {
+            library.delete(state, Target::Asset(asset));
+        }
+        (RENAME | DUPLICATE | DELETE, _) => {}
+        (_, target) => {
+            // In a folder, or beside an asset.
+            let folder = match target {
+                Some(Target::Folder(id)) => Some(id),
+                Some(Target::Asset(asset)) => state.folders.folder_of(&asset),
+                None => None,
+            };
+            // What is added under a closed row would not show.
+            if let Some(folder) = folder {
+                ui.open_line(folder_key(folder));
+            }
+            if choice == NEW_FOLDER {
+                library.add_folder(state, folder);
+            } else if let Some(&(workspace, ..)) = NEW.get(choice) {
+                library.add(state, workspace, folder);
+            }
         }
     }
-    let model = match opened {
+}
+
+/// Add and New folder, above the tree, and what acts on the selected row.
+fn buttons(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
+    let added = ui.menu_button("Add", &NEW.map(|(_, name, help)| (name, help)));
+    ui.tooltip("Add an asset at the top of the tree. The right button on a folder adds in it.");
+    if let Some(&(workspace, ..)) = added.and_then(|index| NEW.get(index)) {
+        shell.library.add(state, workspace, None);
+    }
+    ui.same_line();
+    let folder = ui.picture_button("New folder", Picture::NewFolder, false);
+    ui.tooltip("New folder. Drag assets onto it to group them.");
+    if folder {
+        shell.library.add_folder(state, None);
+    }
+    let selected = shell.library.selected(state);
+    let is_asset = matches!(selected, Some(Target::Asset(_)));
+    let (mut renamed, mut copied, mut deleted) = (false, false, false);
+    {
+        let _none = ui.disabled(selected.is_none());
+        renamed |= ui.button("Rename");
+        ui.tooltip("Give what is selected another name. F2, or a double click on its name");
+        ui.same_line();
+        {
+            let _folder = ui.disabled(!is_asset);
+            copied |= ui.button("Duplicate");
+            ui.tooltip("Copy the open asset. Ctrl+D");
+        }
+        ui.same_line();
+        deleted |= ui.button("Delete...");
+        ui.tooltip(
+            "Delete the file of the open asset, after asking. A folder goes at once, and what \
+             it holds goes up. Del",
+        );
+    }
+    match selected {
+        Some(target) if renamed => shell.library.begin_rename(state, target),
+        Some(target) if deleted => shell.library.delete(state, target),
+        Some(Target::Asset(asset)) if copied => shell.library.duplicate(state, &asset),
+        _ => {}
+    }
+    let model = match state.opened(shell.library.workspace) {
         Some(Asset::Model(id)) => Some(id),
         _ => None,
     };

@@ -100,7 +100,9 @@ impl FormView {
                 .child(arrow(open))
                 .on_click(self.sender(id, |_: &ClickEvent| Action::Toggle))
         });
-        let tree = line.open.is_some() || line.depth > 0 || line.takes == Takes::Entities;
+        let tree = line.open.is_some()
+            || line.depth > 0
+            || matches!(line.takes, Takes::Entities | Takes::Assets);
         let link = self.shared.link.clone();
         let hover = cx.theme().list_hover;
         let picture = line.picture.map(|picture| {
@@ -148,21 +150,6 @@ impl FormView {
                 !line.help.is_empty() && self.context_menu.is_none(),
                 |div| div.tooltip(help(line.help.clone())),
             )
-            .when_some(line.add.clone(), |row, text| {
-                row.child(
-                    div()
-                        .id("add")
-                        .flex_none()
-                        .h_flex()
-                        .justify_center()
-                        .size(px(ROW - 4.0))
-                        .rounded(cx.theme().radius)
-                        .hover(|style| style.bg(cx.theme().secondary_hover))
-                        .tooltip(help(text))
-                        .child(Symbol::empty().path("icons/plus.svg").xsmall())
-                        .on_click(self.sender(id, |_: &ClickEvent| Action::Add)),
-                )
-            })
             .when_some(line.drag.clone(), |div, drag| {
                 let name = SharedString::from(line.name.clone());
                 div.on_drag(drag, move |_, _, window, cx| {
