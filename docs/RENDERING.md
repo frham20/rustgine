@@ -14,10 +14,10 @@
 
 | # | Pass | Code | Shaders | Skipped when | Timer (`GpuMark` interval) |
 |---|---|---|---|---|---|
-| 0 | Models: those that were loaded come in, the CPU chooses their copies and levels, their places are copied (a copy, no draw) | `Models::receive`, `Models::show`, `Models::prepare` ([MODELS](MODELS.md)) | | no model in the scene | `lod` |
-| 1 | Terrain level of detail (compute) | `Terrain::prepare` | `terrain_lod.hlsl`, `terrain_seams.hlsl` | the mesh is settled for this view | `lod` |
+| 0 | Models: those that were loaded come in, the CPU chooses their copies and levels, their places are copied (a copy, no draw) | `Models::receive`, `Models::show`, `Models::prepare` ([MODELS](MODELS.md)) | | no model in the scene | |
+| 1 | The patches of the ground, chosen by the CPU for the camera and the cascades that are drawn ([TERRAIN](TERRAIN.md)) | `Terrain::prepare` | | | |
 | 2 | Forest culling (compute): `count_forest`, `scan_forest`, `scatter_forest` for each tree of the biome, a level for each tree of the forest | `Landscape::prepare_forest_draws` | `forest_cull.hlsl` | views unchanged | `forest_draws` |
-| 3 | Trees settle on the refined ground | `Landscape::anchor_trees` | `forest_anchor.hlsl` | terrain unchanged | `anchor` |
+| 3 | Trees settle on the ground as it is drawn | `Landscape::anchor_trees` | `forest_anchor.hlsl` | neither the ground nor the place of the camera changed | `anchor` |
 | 4 | Grass generation (compute) | `Grass::prepare` | `grass_generate.hlsl` | grass off | `grass_gen` |
 | 5 | Shadow cascades (4) | `shadow_pass` | `terrain_vs`, `land_vs`, `forest_vs`, `model_vs` | Sun below horizon, wireframe only, or nothing changed | `shadows` |
 | 6 | Cloud shadow map, 256² `R8` | `cloud_shadow_pass` | `cloud_shadow_ps` | Sun below horizon, shadow samples 0 | `shadows` |
@@ -80,7 +80,8 @@ Main graphics root signature (`pipeline.rs`, `signature`):
 | 2 | | table `t0` (scene colour, cloud layer, bloom source) |
 | 3 | | table `t1` shadow array |
 | 4 | `GRASS_PATCHES_ROOT` | root SRV `t2` (grass patches, tree instances or places of the models) |
-| 5, 6 | | root SRV `t7`, `t8` (active leaves, resolved vertices) |
+| 5 | `TERRAIN_PATCHES_ROOT` | root SRV `t7`: the patches of the ground of the view being drawn |
+| 6 | `TERRAIN_SURFACE_ROOT` | table `t3`, `t4`: the heights and the normals of the ground, for every stage, bound for the whole frame |
 | 7 | | table `t9`–`t11` G-buffer and depth |
 | 8 | `TERRAIN_TEXTURES_ROOT` | table `t12` terrain tiles **or** cloud noise (rebound by the cloud passes) |
 | 9 | `INSTANCE_BASE_ROOT` | constant `b2` |
@@ -92,9 +93,9 @@ Main graphics root signature (`pipeline.rs`, `signature`):
 | 19 | `MODEL_PICTURES_ROOT` | table `t22` to `t24`: the colour, the normals and the surface of a model's material |
 | 20 | `MODEL_MATERIAL_ROOT` | seven constants `b4`: the rest of that material |
 
-Static samplers: `s0` shadow comparison, `s1` anisotropic wrap, `s2` linear wrap (clouds), `s3` anisotropic clamp (landforms, bloom).
+Static samplers: `s0` shadow comparison, `s1` anisotropic wrap, `s2` linear wrap (clouds), `s3` anisotropic clamp (landforms, normals of the ground, bloom).
 
-Other root signatures: terrain LOD (`LodPipeline` in `terrain.rs`), forest compute (`Pipelines::new`: `forest_root` for the anchoring, `cull_root` for the culling, which reads the stands and the trees and writes the counts, the lists and the commands), grass compute (`grass/compute.rs`), overlay (`renderer/overlay.rs`), previews (`renderer/preview.rs`: constants `b0`, constants `b1` with whether needles are drawn or the material of a model, table `t0`–`t2` with the cards, the bark colour and the bark normal, or the pictures of that material; static samplers `s0` linear clamp, `s1` anisotropic wrap).
+Other root signatures: normals of the ground (`NormalPass` in `terrain/surface.rs`, with a heap of its own, when the relief changes), forest compute (`Pipelines::new`: `forest_root` for the anchoring, which reads the ground through `terrain_surface_table`, `cull_root` for the culling, which reads the stands and the trees and writes the counts, the lists and the commands), grass compute (`grass/compute.rs`), overlay (`renderer/overlay.rs`), previews (`renderer/preview.rs`: constants `b0`, constants `b1` with whether needles are drawn or the material of a model, table `t0`–`t2` with the cards, the bark colour and the bark normal, or the pictures of that material; static samplers `s0` linear clamp, `s1` anisotropic wrap).
 
 Surface pipelines come in three variants (`SurfacePipelines`: geometry, depth, wireframe). Grass uses mesh shaders when supported, else instancing (`--grass-path`).
 
@@ -115,8 +116,9 @@ HLSL trap: `condition ? f() : g()` evaluates both sides. Put costly work under `
 | Frame block | `scene.rs` `Frame` | `lighting.hlsli` |
 | Cascade count 4 | `scene.rs` `SHADOW_CASCADES` | `lighting.hlsli`, `forest_cull.hlsl` |
 | Lights per frame 32 | `scene.rs` `MAX_LIGHTS` (the array of `Frame` holds three `float4` each) | `lighting.hlsli` `lights[96]` |
-| Root cells 64 | `terrain/heightfield.rs` `ROOT_CELLS` | `terrain_common.hlsli` |
-| LOD thread counts | `terrain.rs` `UPDATE_THREADS`, `REDUCE_THREADS`, `ROOT_THREADS` | `terrain_lod.hlsl` |
+| Quads of a patch 32, bits of a patch | `terrain/quadtree.rs` `PATCH_CELLS`, `Lod::pack` | `terrain_surface.hlsli`, `terrain_vs` |
+| Choice of the levels, and where they slide (0.7) | `terrain/quadtree.rs` `Lod::splits`, `MIN_DETAIL` | `terrain_surface.hlsli` `groundLevel`, `MORPH_START` |
+| Threads of the normals 8 × 8 | `terrain/surface.rs` `GROUP` | `terrain_normals.hlsl` |
 | Grass blades and groups | `grass.rs` `MAX_BLADES`, `grass/compute.rs` `GROUP_WIDTH` | `grass_common.hlsli`, `grass_generate.hlsl` |
 | Grass wind period | `scene.rs` `WIND_PERIOD` | `grass.hlsl` (0.65 rad/s) |
 | Levels of the forest 5 and their order | `trees/map_mesh.rs` `LEVELS`, `renderer/scenery/mod.rs` `LODS_PER_VIEW` and the eleven root constants of `prepare_forest_draws` (`FOREST_CONSTANTS`: the stand count and the tree count, the four distances at which the tree's levels end, five indices) | `forest_cull.hlsl` `LODS`, `ForestCull`; `scenery.hlsl` `CARDS_LOD`, `FACING_LOD` |

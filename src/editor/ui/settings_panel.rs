@@ -15,6 +15,7 @@ use crate::{
     grass::{GrassSettings, MAX_DRAW_DISTANCE, MIN_DRAW_DISTANCE},
     renderer::{Renderer, SHADOW_MAP_SIZES},
     scene::{CloudQuality, WaterSettings},
+    terrain::quadtree::Lod,
 };
 
 /// What the panel keeps between frames. The values themselves live in the
@@ -54,7 +55,8 @@ pub fn draw(ui: &Ui, shell: &mut Shell, renderer: &mut Renderer) {
     let camera = &mut shell.camera;
     ui.panel(Panel::Settings, || {
         if section(ui, "Rendering", true) {
-            rendering_settings(ui, &mut shadow_size, &mut state.max_fps);
+            let detail = renderer.terrain_detail();
+            rendering_settings(ui, &mut shadow_size, detail, &mut state.max_fps);
             if state.shadow_resize_failed {
                 ui.text_wrapped("Could not allocate the selected shadow map.");
             }
@@ -267,7 +269,7 @@ fn water_settings(ui: &Ui, water: &mut WaterSettings) {
     }
 }
 
-fn rendering_settings(ui: &Ui, shadow_size: &mut u32, max_fps: &mut u32) {
+fn rendering_settings(ui: &Ui, shadow_size: &mut u32, detail: &mut u32, max_fps: &mut u32) {
     let column = value_column(ui, &["Shadow map size"]);
     label(ui, column, "Max FPS");
     ui.count(
@@ -285,6 +287,20 @@ fn rendering_settings(ui: &Ui, shadow_size: &mut u32, max_fps: &mut u32) {
     if ui.combo("##shadow_size", &mut choice, &resolutions) {
         *shadow_size = SHADOW_MAP_SIZES[choice].0;
     }
+    label(ui, column, "Terrain detail");
+    count(
+        ui,
+        "##terrain_detail",
+        Lod::MIN_DETAIL,
+        Lod::MAX_DETAIL,
+        detail,
+    );
+    tooltip(
+        ui,
+        "How many cells of the map around the camera are drawn whole. Beyond, the cells \
+         double in size each time the distance does. Higher values keep small relief \
+         farther away, for more triangles.",
+    );
 }
 
 fn camera_settings(ui: &Ui, camera: &mut Camera) {

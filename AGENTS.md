@@ -54,7 +54,7 @@ The map of the source is in [Source layout](docs/ARCHITECTURE.md#source-layout).
 
 - Camera depth is reversed, `D32_FLOAT`, with no far plane: nearer is greater, and 0 is the sky.
 - The scene is linear `R16G16B16A16_FLOAT`. HDR presents scRGB, where 1.0 is 80 nits; SDR applies a filmic curve and encodes sRGB once.
-- A frame: terrain level of detail (compute), forest culling, grass, shadow cascades, G-buffer, water surface, clouds, lighting, water, output, then the interface. One direct queue; each frame slot waits for its fence before it is reused.
+- A frame: the patches of the ground (a quadtree, on the CPU), forest culling, grass, shadow cascades, G-buffer, water surface, clouds, lighting, water, output, then the interface. One direct queue; each frame slot waits for its fence before it is reused.
 - The G-buffer holds sRGB albedo with metallic, and a packed normal with roughness and a material class.
 - The frame constants are laid out twice: `Frame` in `src/scene.rs` and the constant buffer in `shaders/lighting.hlsli`. Change both together. Other values shared between Rust and HLSL are marked by comments; a mismatch is a silent GPU bug.
 - `TerrainMap` is the only source of relief. Its cell count is a multiple of `CELL_BLOCK` (64); `grid_for` turns a size (1 to 16 km) and a spacing (4 to 16 m) into a grid. CPU code that works on the map does not use Direct3D.

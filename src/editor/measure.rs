@@ -14,7 +14,7 @@ use super::{
 };
 use crate::{
     biomes::biome::BiomeTree,
-    renderer::Renderer,
+    renderer::{RenderMode, Renderer},
     roads::network::{Place, RoadNetwork, Style, Surface},
     terrain::{
         generator::{generate, GeneratorParams, Progress},
@@ -47,7 +47,7 @@ enum Kind {
 }
 
 struct Sample {
-    gpu: [f64; 10],
+    gpu: [f64; 9],
     /// The test patch of the biome editor.
     patch: f64,
     record: f64,
@@ -418,6 +418,20 @@ impl Measure {
             low_pose(shell, state);
         }
         env_camera(shell, &state.map);
+        let eye = shell.camera.eye;
+        println!(
+            "CAMERA eye={eye:.1} ground={:.1}",
+            state.map.height_at(Vec2::new(eye.x, eye.z))
+        );
+        if let Some(detail) = env_f32("RG_DETAIL") {
+            *renderer.terrain_detail() = detail as u32;
+        }
+        // 1 for the wireframe over the scene, 2 for the wireframe alone.
+        shell.render_mode = match env_f32("RG_WIREFRAME") {
+            Some(1.0) => RenderMode::WireframeOverlay,
+            Some(2.0) => RenderMode::WireframeOnly,
+            _ => RenderMode::Normal,
+        };
         // The elevation and the azimuth of the Sun, in degrees.
         if let Ok(sun) = std::env::var("RG_SUN") {
             let look = renderer.look();
@@ -770,7 +784,6 @@ impl Measure {
             mean(&|s| s.ui),
         );
         let names = [
-            "lod",
             "forest_draws",
             "anchor",
             "grass_gen",

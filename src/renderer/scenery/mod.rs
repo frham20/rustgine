@@ -545,7 +545,7 @@ impl Landscape {
     }
 
     /// Follows an edit of the areas of `changes` of the terrain on screen. The
-    /// trees settle on the ground with the next refinement of the terrain.
+    /// trees settle on the ground in the next frame.
     pub(super) unsafe fn update(
         &mut self,
         device: &ID3D12Device,
@@ -680,9 +680,9 @@ impl Landscape {
             transition(list, &grove.instances, srv, uav);
             list.SetComputeRootSignature(&self.pipes.forest_root);
             list.SetComputeRootConstantBufferView(0, frame);
-            terrain.bind_active_surface(list, 1, 2);
-            list.SetComputeRootUnorderedAccessView(3, grove.instances.GetGPUVirtualAddress());
-            list.SetComputeRoot32BitConstant(4, grove.tree_count, 0);
+            terrain.bind_compute(list, 1);
+            list.SetComputeRootUnorderedAccessView(2, grove.instances.GetGPUVirtualAddress());
+            list.SetComputeRoot32BitConstant(3, grove.tree_count, 0);
             list.SetPipelineState(&self.pipes.anchor_trees);
             // A dispatch has at most 65535 groups.
             list.Dispatch(grove.tree_count.div_ceil(64).min(65_535), 1, 1);

@@ -1,3 +1,5 @@
+#pragma once
+
 cbuffer Frame : register(b0) {
     column_major float4x4 viewProjection;
     column_major float4x4 lightProjection[4];
@@ -6,12 +8,13 @@ cbuffer Frame : register(b0) {
     float4 grassParams; // Wind time in seconds, followed by the linear RGB grass color scale.
     float4 outputParams; // Exposure multiplier, HDR flag, paper white and peak in nits.
     float4 terrainParams; // Grid spacing, viewport height, pixel scale and viewport width.
-    uint4 terrainGrid; // Grid cells per side, root count, nodes per root and pool capacity.
+    uint2 terrainGrid; // Grid cells per side and coarsest level of the quadtree.
+    float2 terrainLod; // Reach of the finest level, then the least distance to any of the ground, in metres.
     uint4 fpsHud; // Glyph pixel scale (zero hides the HUD), then eight packed glyph indices.
     float2 depthProjection; // Perspective matrix Z coefficients for reconstructing view depth.
     float curvature; // How much a point drops per square metre of its distance to the camera.
     float lakeLevel; // Lake elevation in metres.
-    float4 terrainFrustum[6]; // World-space inward planes for terrain LOD selection.
+    float4 terrainFrustum[6]; // World-space inward planes of the view.
     float4 shadowRanges; // Outer radius of each shadow cascade, in metres.
     uint cloudRenderDivisor;
     uint cloudViewSteps;

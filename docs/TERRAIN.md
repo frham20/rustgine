@@ -9,18 +9,31 @@
 * `height_at` is bilinear and clamped. `floor::Floor::ground` is the highest of the bilinear surface and both triangulations, and uses `Surroundings` outside the map. On a road it is the deck or the shoulder.
 * **Every write returns a `DirtyRect`** (`min` included, `max` excluded); readers refresh only that. A change of `cells` or `step_m` needs a full rebuild.
 
-## Level of detail on the GPU (`terrain.rs`, `terrain_lod.hlsl`)
+## Level of detail: a quadtree (`quadtree.rs`, `surface.rs`, `terrain_surface.hlsli`, `terrain.hlsl`)
 
-The map is covered by pairs of right triangles (roots), one pair per 64×64 cells. A node splits by bisecting its longest edge, down to `MAX_DEPTH` = 12 (one cell). Node ids are a binary heap inside each root; corners are derived from the id (`nodeCorners`). Active leaves live in a fixed pool (`POOL_CAPACITY` = 524 288) with an occupancy bitmap and a sum tree.
+The ground is drawn as patches of 32 × 32 quads (`PATCH_CELLS`), instances of one index buffer. At level 0 the quads are the cells of the map; each level doubles their size, up to the one patch that covers the map. A map whose cells are no power of two has a tree that goes past its edge: the last heights go on there, and `terrain_vs` clips it (`SV_ClipDistance`).
 
-Each update: `terrain_evaluate` classifies every leaf as split, merge or keep from its projected error (split above 6 pixels, merge below 3.9, weaker off screen) → `terrain_split_offsets` → `terrain_apply` → reduction → seam passes, which force edge vertices onto coarser neighbours so that no crack opens → `ExecuteIndirect` draw.
+* **Choice, on the CPU, each frame** (`quadtree::select`). A level reaches `detail × spacing × 2^level` metres (`Lod::reach_m` is that of level 0; `detail` is the "Terrain detail" setting, 256 to 768 cells). A square splits when its distance is within the reach of the level below. The distance is the horizontal one, or the distance from the camera to the nearest ground if that is more (`Lod::near_m`): from high up, nothing is finer than it needs to be. It depends on the place seen from above only, so that the shader finds the same level (`groundLevel`).
+* **Culling** with the lowest and highest height of each square (`Pyramid`), for the camera, lowered by the curve of the Earth, and for each shadow cascade that is drawn. All take their levels from the camera, or the ground would shade itself.
+* **No crack, no jump.** The vertices that the next level leaves out slide onto its triangles between 0.7 of the reach and the reach (`drawnHeight`). Every quad is cut along the same diagonal, so the triangles of a level lie on those of the next. Along a coarser patch, a patch uses only the vertices that both have (the side bits of the instance). `Lod::MIN_DETAIL` = 256 is what keeps patches that touch at most a level apart and their edges equal; the reason is in its comment, and `patches_that_touch_share_their_edge` checks it.
+* **On the GPU** (`surface.rs`): the heights, one `R32_FLOAT` texture with a texel per sample, and the normals, `R16G16_SNORM` with a texel per cell and mips, which `terrain_normals.hlsl` works out from the heights. The pixel shader reads the normals, so the lighting does not depend on the level.
+* `Terrain::prepare` tells whether the ground is not the one of the last frame (edited, levels moved with the camera, or `restart`): the trees settle on it again (`forest_anchor.hlsl`), as the heights slide with the camera.
 
-* One update moves one level. The GPU reports through `LodFeedback` whether anything changed; when nothing does, updates stop (`settled`).
-* After an edit (`catch_up`), several updates run in one frame, as many as the last edits needed plus two.
-* Node errors (`heightfield.rs`) are the bound of the height departure of the whole subtree.
-* Trees are re-anchored on the refined surface after it changes (`forest_anchor.hlsl`).
+`terrain/update.rs` handles `DirtyRect` edits: it copies the heights that changed, brings the `Pyramid`, the texture, the normals and their mips up to date around them, and records `Changes` by 64-sample blocks for the scenery.
 
-`terrain/update.rs` handles `DirtyRect` edits: it recomputes vertices and the errors of the touched roots, uploads them, and records `Changes` by 64-sample blocks for the scenery.
+### Placing or drawing something on the ground
+
+Include `terrain_surface.hlsli`, from any stage:
+
+| Function | Gives |
+|---|---|
+| `float groundHeight(float2 xz)` | The height of the triangle that is drawn at a place of the map, its level and slide included |
+| `float4 groundSurface(float2 xz)` | That height, then the unit normal of the ground from the finest samples |
+| `float sampleHeight(int2 p)`, `float2 gridPlace(float2 xz)` | The height of a sample of the map; the place of a point in cells |
+
+They need the frame constants (`b0`) and the table of the heights (`t3`) and the normals (`t4`); `groundSurface` also needs the sampler `s3`. In the graphics pipelines both are bound for the whole frame, for every stage (`TERRAIN_SURFACE_ROOT`, by `Terrain::bind`). A compute root signature takes `terrain_surface_table()` as a parameter and `Terrain::bind_compute` sets it. Within one quad of a border between two levels, the drawn triangles may differ from `groundHeight` by a hundredth of the height that slides.
+
+`GBuffer terrainSurface(float3 world, float3 n)` in `terrain.hlsl` gives the ground at a place with a unit normal: its materials, relief and colour. It is for the pixel shader of anything that must look like the ground. Call it outside any branch, as it takes derivatives. It also needs what `terrain_ps` has: the tiles (`t12`), the rock slopes (`t17`) and the landforms (`t16`).
 
 ## Beyond the edge (`vista.rs`, `surroundings.rs`, `renderer/scenery/meshes.rs`)
 

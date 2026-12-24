@@ -1,7 +1,7 @@
 use super::{GrassGround, GrassSettings, LODS, LOD_COUNT, MAX_BLADES};
 use crate::{
     gpu::{buffer, buffer_with_flags, transition, uav_barrier, upload, COPY_SOURCE, SRV, UAV},
-    pipeline::{root_descriptor, serialize_signature, shader},
+    pipeline::{root_descriptor, serialize_signature, shader, terrain_surface_table},
 };
 use std::mem::ManuallyDrop;
 use windows::{core::Result, Win32::Graphics::Direct3D12::*};
@@ -148,7 +148,7 @@ impl GrassCompute {
         let mut params = vec![
             root_descriptor(D3D12_ROOT_PARAMETER_TYPE_CBV, 0),
             root_descriptor(D3D12_ROOT_PARAMETER_TYPE_CBV, 1),
-            root_descriptor(D3D12_ROOT_PARAMETER_TYPE_SRV, 4),
+            terrain_surface_table(),
         ];
         params.extend(
             (0..4).map(|register| root_descriptor(D3D12_ROOT_PARAMETER_TYPE_UAV, register)),
@@ -236,7 +236,7 @@ impl GrassCompute {
         list.SetComputeRootSignature(&self.root);
         list.SetComputeRootConstantBufferView(0, frame_constants);
         list.SetComputeRootConstantBufferView(1, slot.constants.GetGPUVirtualAddress());
-        ground.terrain.bind_base_samples(list, 2);
+        ground.terrain.bind_compute(list, 2);
         for (index, buffer) in [
             &buffers.candidates,
             &buffers.offsets,

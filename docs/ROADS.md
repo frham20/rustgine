@@ -39,7 +39,7 @@ At most 20 000 points and 2 000 roads.
 * `Source::all` says which meshes there are: each road without the stretches that its intersections take, and each intersection, a level fan around its point. Nothing overlaps, so nothing flickers. An intersection has the surface of the road that goes through it, or else of the widest one, and the others go from that surface to their own over 3 m.
 * `renderer.map().update_roads(shape)` runs every frame and does nothing while the `Arc<Shape>` is the one on screen. Otherwise only the sources that differ get new buffers.
 * The mesh is culled in parts of 64 stations. A road receives shadows and casts none: the ground under it does.
-* `road.hlsl` draws it into the G-buffer. A vertex says how far it is inside the edge of the deck, and how much of the surface is gravel and dirt. The shoulder takes the colour of the ground around it, which is `terrain_ps` itself.
+* `road.hlsl` draws it into the G-buffer. A vertex says how far it is inside the edge of the deck, and how much of the surface is gravel and dirt. The shoulder takes the colour of the ground around it, which is `terrainSurface` of `terrain.hlsl`.
 * At a distance the ground is simplified and can stand over the deck. The depth of the road is that of a place up to 0.5 % nearer (`projectRoad`), from 60 m on.
 
 ## The rest of the world (`roads/cover.rs`)

@@ -12,7 +12,7 @@ use super::{
 use crate::{
     camera::Camera,
     capture::{Readback, SceneTimer},
-    gpu::{readback_u32, transition},
+    gpu::transition,
     interface::{Glyphs, Picture, Texture},
     scene::{Animation, ModelInstance, SceneLight},
     AppResult,
@@ -106,7 +106,7 @@ impl World {
 
 impl Renderer {
     /// Draws a frame of the editor's windows, each with its own letters. Returns whether
-    /// the terrain mesh of a view is still changing, or a model of the scene or of the preview
+    /// a view is still changing, or a model of the scene or of the preview
     /// is still being loaded.
     pub unsafe fn draw_editor(
         &mut self,
@@ -160,15 +160,10 @@ impl Renderer {
                 .transpose()
         };
         let timers = [timer(view.is_some())?, timer(patch.is_some())?];
-        let mut triangles = None;
         if let Some(view) = &view {
             refining |=
                 self.map
                     .record_view(&self.gpu, i, main_display, view, timers[0].as_ref())?;
-            if capture.is_some() {
-                let terrain = &self.map.scene.terrain;
-                triangles = Some(terrain.capture_count(&self.gpu.device, &self.gpu.list)?);
-            }
         }
         if let (Some(view), Some(world)) = (&patch, &mut self.patch) {
             // How far the grass is drawn is the same everywhere.
@@ -210,9 +205,9 @@ impl Renderer {
             self.gpu.timeline.wait(self.gpu.slots[i].fence_value)?;
             readback.write_ppm(path)?;
             println!("Saved {}.", path.display());
-            if let Some(triangles) = triangles {
-                let count = readback_u32(&triangles)?;
-                println!("Terrain: {count} active triangles.");
+            if view.is_some() {
+                let triangles = self.map.scene.terrain.triangles();
+                println!("Terrain: {triangles} triangles.");
                 let drawn = self.map.scene.models.drawn();
                 println!(
                     "Models: {} copies, {} draws, {} triangles.",

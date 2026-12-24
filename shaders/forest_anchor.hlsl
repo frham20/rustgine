@@ -6,5 +6,5 @@ cbuffer Forest : register(b1) { uint instanceCount; }
 [numthreads(64, 1, 1)]
 void anchor_trees(uint id : SV_DispatchThreadID) {
     if (id >= instanceCount) return;
-    instances[id].y = groundSurface(instances[id].xz).x - 0.35;
+    instances[id].y = groundHeight(instances[id].xz) - 0.35;
 }

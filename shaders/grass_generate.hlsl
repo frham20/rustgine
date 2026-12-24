@@ -1,4 +1,4 @@
-#include "terrain_common.hlsli"
+#include "terrain_surface.hlsli"
 #include "grass_common.hlsli"
 #include "road_cover.hlsli"
 
@@ -44,12 +44,11 @@ float transitionStart(uint level) {
 }
 
 float approximateHeight(float2 xz) {
-    float2 p = clamp(xz / terrainParams.x + 0.5 * terrainGrid.x, 0.0, float(terrainGrid.x));
-    uint2 cell = min(uint2(p), terrainGrid.x - 1);
+    float2 p = clamp(gridPlace(xz), 0.0, float(terrainGrid.x));
+    int2 cell = int2(p);
     float2 t = p - cell;
-    uint i = gridIndex(cell), stride = terrainGrid.x + 1;
-    float lo = lerp(terrainSamples[i].x, terrainSamples[i + 1].x, t.x);
-    float hi = lerp(terrainSamples[i + stride].x, terrainSamples[i + stride + 1].x, t.x);
+    float lo = lerp(sampleHeight(cell), sampleHeight(cell + int2(1, 0)), t.x);
+    float hi = lerp(sampleHeight(cell + int2(0, 1)), sampleHeight(cell + 1), t.x);
     return lerp(lo, hi, t.y);
 }
 

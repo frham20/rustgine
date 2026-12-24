@@ -2,7 +2,10 @@ use crate::{
     camera::{frustum_planes, Camera},
     clouds::CloudSettings,
     ecs::id::ModelId,
-    terrain::TerrainConstants,
+    terrain::{
+        quadtree::{Lod, View},
+        TerrainConstants,
+    },
 };
 use glam::{Mat4, Vec3};
 use std::f64::consts::TAU;
@@ -306,7 +309,8 @@ pub struct Frame {
     pub grass: [f32; 4],
     pub output: [f32; 4],
     terrain_params: [f32; 4],
-    terrain_grid: [u32; 4],
+    terrain_grid: [u32; 2],
+    terrain_lod: [f32; 2],
     pub fps_hud: [u32; 4],
     depth_projection: [f32; 4],
     terrain_frustum: [[f32; 4]; 6],
@@ -340,12 +344,6 @@ pub struct Frame {
     lights: [[f32; 4]; 3 * MAX_LIGHTS],
 }
 
-#[derive(Clone, Copy, PartialEq)]
-pub struct TerrainLodView {
-    view_projection: [f32; 16],
-    camera_and_scale: [f32; 4],
-}
-
 impl Frame {
     pub fn new(
         [width, height]: [u32; 2],
@@ -377,7 +375,8 @@ impl Frame {
                 0.5 * height as f32 * projection.y_axis.y,
                 width as f32,
             ],
-            terrain_grid: [0; 4],
+            terrain_grid: [0; 2],
+            terrain_lod: [0.0; 2],
             fps_hud: [0; 4],
             depth_projection: [projection.z_axis.z, projection.w_axis.z, 0.0, 0.0],
             terrain_frustum: frustum_planes(view_projection).map(|plane| plane.to_array()),
@@ -461,11 +460,12 @@ impl Frame {
         self.cloud_params = clouds.constants(drift_km);
     }
 
-    /// Describes the terrain on screen. A frame that is rendered needs it; one
+    /// Describes the terrain on screen and its levels of detail. A frame that is rendered needs it; one
     /// that only gives the view's matrices does not.
-    pub fn set_terrain(&mut self, terrain: TerrainConstants) {
+    pub fn set_terrain(&mut self, terrain: TerrainConstants, lod: &Lod) {
         self.terrain_params[0] = terrain.step_m;
-        self.terrain_grid = terrain.grid;
+        self.terrain_grid = [terrain.cells, lod.top];
+        self.terrain_lod = [lod.reach_m, lod.near_m];
         self.depth_projection[3] = terrain.water_level;
         self.map_extent = terrain.landforms;
     }
@@ -483,6 +483,25 @@ impl Frame {
             eye,
             rays,
         }
+    }
+
+    /// What sees the ground: the camera, then the shadow cascades that `cascades` picks.
+    /// Only the camera sees the Earth round.
+    pub fn ground_views(
+        &self,
+        cascades: [bool; SHADOW_CASCADES],
+    ) -> [Option<View>; 1 + SHADOW_CASCADES] {
+        let eye = Vec3::from_array([self.camera[0], self.camera[1], self.camera[2]]);
+        std::array::from_fn(|view| match view.checked_sub(1) {
+            None => Some(View::new(
+                &self.view_projection,
+                eye,
+                self.depth_projection[2],
+            )),
+            Some(cascade) => {
+                cascades[cascade].then(|| View::new(&self.light_projection[cascade], eye, 0.0))
+            }
+        })
     }
 
     /// Whether the camera may see something of a ball, which it sees lowered by the
@@ -514,10 +533,6 @@ impl Frame {
         self.water_tint = [r, g, b, if open { 2.0 } else { drawn as u32 as f32 }];
     }
 
-    pub fn pixels_at_one_meter(&self) -> f32 {
-        self.terrain_params[2]
-    }
-
     pub fn configure_scenery(&mut self, camera: &Camera, shadow_size: u32) {
         // Beyond the last cascade the ground is lit as if nothing shaded it. The
         // haze has taken over by then: it hides all but 3 % of the ground at
@@ -543,18 +558,6 @@ impl Frame {
                 -center.z + extent,
             );
             *matrix = (projection * basis).to_cols_array();
-        }
-    }
-
-    pub fn terrain_lod_view(&self) -> TerrainLodView {
-        TerrainLodView {
-            view_projection: self.view_projection,
-            camera_and_scale: [
-                self.camera[0],
-                self.camera[1],
-                self.camera[2],
-                self.pixels_at_one_meter(),
-            ],
         }
     }
 }

@@ -51,15 +51,8 @@ fn main() {
         ("grass_scan", "cs_6_0"),
         ("grass_commands", "cs_6_0"),
         ("grass_scatter", "cs_6_0"),
-        ("terrain_init", "cs_6_0"),
-        ("terrain_evaluate", "cs_6_0"),
-        ("terrain_split_offsets", "cs_6_0"),
-        ("terrain_apply", "cs_6_0"),
-        ("terrain_reduce_blocks", "cs_6_0"),
-        ("terrain_reduce_root", "cs_6_0"),
-        ("terrain_seam_clear", "cs_6_0"),
-        ("terrain_seam_mark", "cs_6_0"),
-        ("terrain_seam_resolve", "cs_6_0"),
+        ("terrain_normals", "cs_6_0"),
+        ("terrain_normal_mip", "cs_6_0"),
         ("terrain_vs", "vs_6_0"),
         ("terrain_ps", "ps_6_0"),
         ("deferred_ps", "ps_6_0"),
@@ -138,10 +131,8 @@ fn main() {
             "shaders/grass_generate.hlsl"
         } else if entry.starts_with("grass_") {
             "shaders/grass.hlsl"
-        } else if entry.starts_with("terrain_seam_") {
-            "shaders/terrain_seams.hlsl"
-        } else if profile == "cs_6_0" {
-            "shaders/terrain_lod.hlsl"
+        } else if entry.starts_with("terrain_normal") {
+            "shaders/terrain_normals.hlsl"
         } else if entry.starts_with("terrain_") {
             "shaders/terrain.hlsl"
         } else {

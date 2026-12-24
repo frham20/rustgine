@@ -8,9 +8,9 @@
 
 use super::{GeneratorParams, Preset, Progress};
 use crate::terrain::{
-    heightfield::fractal,
     map::TerrainMap,
     math::{hash2, smoothstep},
+    noise::fractal,
     vista::{VistaKind, VistaParams},
 };
 use glam::Vec2;

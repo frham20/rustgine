@@ -121,7 +121,7 @@ pub struct Renderer {
     _icons: ID3D12Resource,
     /// What draws the previews of the trees and of the models.
     preview: Previewer,
-    pub last_gpu_ms: [f64; 10],
+    pub last_gpu_ms: [f64; 9],
     /// The whole of the test patch in the last frame, if it was drawn.
     pub last_patch_ms: f64,
     pub last_record_ms: f64,
@@ -184,7 +184,7 @@ impl Renderer {
             overlay,
             _icons: icons,
             preview,
-            last_gpu_ms: [0.0; 10],
+            last_gpu_ms: [0.0; 9],
             last_patch_ms: 0.0,
             last_record_ms: 0.0,
             measuring: std::env::var_os("RG_MEASURE").is_some(),
@@ -364,6 +364,12 @@ impl Renderer {
         Ok(())
     }
 
+    /// How many of its own quads each level of the ground reaches from the camera. The
+    /// least is `Lod::MIN_DETAIL`.
+    pub fn terrain_detail(&mut self) -> &mut u32 {
+        &mut self.gpu.terrain_detail
+    }
+
     pub fn shadow_size(&self) -> u32 {
         self.gpu.shadow_size
     }
@@ -472,7 +478,6 @@ impl Renderer {
             );
             let scene = Readback::record(device, list, &targets.color)?;
             let display = Readback::record(device, list, back)?;
-            let terrain_count = self.map.scene.terrain.capture_count(device, list)?;
             let grass_counts = self
                 .map
                 .scene
@@ -487,7 +492,7 @@ impl Renderer {
                 D3D12_RESOURCE_STATE_COPY_SOURCE,
                 SAMPLE_STATE,
             );
-            Some((scene, display, terrain_count, grass_counts))
+            Some((scene, display, grass_counts))
         } else {
             None
         };
@@ -500,9 +505,7 @@ impl Renderer {
         self.submit_frame()?;
         self.window.present()?;
         self.end_frame(i)?;
-        if let (Some(path), Some((scene, display, terrain_count, grass_counts))) =
-            (capture, readbacks)
-        {
+        if let (Some(path), Some((scene, display, grass_counts))) = (capture, readbacks) {
             self.gpu.timeline.wait(self.gpu.slots[i].fence_value)?;
             let (peak, count) = scene.scene_peak()?;
             display.write_ppm(path)?;
@@ -511,13 +514,13 @@ impl Renderer {
                 path.display()
             );
             if let Some(timer) = timer {
-                let [lod, forest, anchor, grass_generate, shadows, surfaces, grass_ms, clouds, resolve, output] =
+                let [forest, anchor, grass_generate, shadows, surfaces, grass_ms, clouds, resolve, output] =
                     timer.detail_milliseconds(self.gpu.queue.GetTimestampFrequency()?)?;
-                let prepare = lod + forest + anchor;
+                let prepare = forest + anchor;
                 let scene_ms =
                     prepare + grass_generate + shadows + surfaces + grass_ms + clouds + resolve;
-                let triangles = readback_u32(&terrain_count)?;
-                println!("Terrain: {triangles} active triangles.");
+                let triangles = self.map.scene.terrain.triangles();
+                println!("Terrain: {triangles} triangles.");
                 let (patches, blades_triangles) = grass_counts
                     .as_ref()
                     .map(|readback| Grass::read_counts(readback))
@@ -533,7 +536,7 @@ impl Renderer {
                     RenderMode::WireframeOnly => "wireframe",
                 };
                 println!(", {grass_ms:.3} ms grass geometry.");
-                println!("GPU passes (ms): terrain {prepare:.3}, grass generation {grass_generate:.3}, shadows {shadows:.3}, surfaces {surfaces:.3}, grass {grass_ms:.3}, clouds {clouds:.3}, {resolve_label} {resolve:.3}, output {output:.3}, total {:.3}.", scene_ms + output);
+                println!("GPU passes (ms): forest {prepare:.3}, grass generation {grass_generate:.3}, shadows {shadows:.3}, surfaces {surfaces:.3}, grass {grass_ms:.3}, clouds {clouds:.3}, {resolve_label} {resolve:.3}, output {output:.3}, total {:.3}.", scene_ms + output);
             }
         }
         self.check_debug()?;

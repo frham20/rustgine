@@ -2,9 +2,9 @@
 //! forest density and water, which the terrain shader reads for its materials.
 
 use super::{
-    heightfield::noise,
     map::{DirtyRect, TerrainMap},
     math::smoothstep,
+    noise::noise,
     surroundings::Surroundings,
     water::Water,
 };

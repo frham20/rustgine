@@ -19,7 +19,7 @@ use crate::{
     clouds::Drift,
     gpu::*,
     scene::{Frame, SHADOW_CASCADES},
-    terrain::{map::TerrainMap, LodFeedback},
+    terrain::map::TerrainMap,
 };
 use std::mem::size_of;
 use windows::{
@@ -30,7 +30,6 @@ use windows::{
 /// What one frame in flight writes for a world.
 pub(super) struct WorldSlot {
     pub(super) constants: ID3D12Resource,
-    pub(super) lod_feedback: LodFeedback,
     /// The lines of the editor's guides, as the view draws them.
     pub(super) guides: ID3D12Resource,
 }
@@ -103,7 +102,6 @@ impl World {
         let mut slots = Vec::new();
         for _ in 0..BUFFER_COUNT {
             slots.push(WorldSlot {
-                lod_feedback: LodFeedback::new(device)?,
                 constants: buffer(
                     device,
                     bytes as u64,

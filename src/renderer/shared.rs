@@ -12,6 +12,7 @@ use crate::{
     gpu::{Descriptors, Timeline},
     pipeline::{Pipelines, ScenePipelines},
     scene::{CloudQuality, Effects, GodRaySettings, LookSettings, SceneOptions, WaterSettings},
+    terrain::quadtree::Lod,
 };
 use windows::{
     core::{Interface, Result},
@@ -54,6 +55,8 @@ pub(super) struct Shared {
     pub(super) water: WaterSettings,
     pub(super) look: LookSettings,
     pub(super) shadow_size: u32,
+    /// How many of its own quads a level of the ground reaches from the camera.
+    pub(super) terrain_detail: u32,
     textures: GroundTextures,
 }
 
@@ -127,6 +130,7 @@ impl Shared {
             water: WaterSettings::default(),
             look: LookSettings::default(),
             shadow_size: DEFAULT_SHADOW_SIZE,
+            terrain_detail: Lod::DEFAULT_DETAIL,
             textures,
         })
     }

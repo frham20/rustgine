@@ -82,11 +82,7 @@ GBuffer road_ps(RoadPixel input) {
     float3 side = lerp(gravel * 0.9, dirt, dirtShare);
     float3 color = lerp(deck, side, shoulder);
     roughness = lerp(roughness, 0.95, shoulder);
-    TerrainVertex around;
-    around.position = input.position;
-    around.world = input.world;
-    around.normal = n;
-    GBuffer ground = terrain_ps(around);
+    GBuffer ground = terrainSurface(input.world, n);
     float natural = 1 - smoothstep(-0.95, -0.35, inside + 0.5 * ragged + 0.35 * fine);
     color = lerp(color, ground.albedoMetal.rgb, natural);
     roughness = lerp(roughness, ground.normalRoughMaterial.z, natural);

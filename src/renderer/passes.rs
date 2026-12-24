@@ -370,8 +370,9 @@ impl World {
     }
 
     /// Records the scene into the scene targets, for `record_output` to tone
-    /// map, on the open command list of frame slot `i`. Returns whether the
-    /// terrain mesh is still changing or a model is still being loaded.
+    /// map, on the open command list of frame slot `i`. Returns whether the next
+    /// frame of the same view may differ: the ground has just changed, a shadow
+    /// cascade waited, or a model is still being loaded.
     #[allow(clippy::too_many_arguments)]
     pub(super) unsafe fn record_scene(
         &mut self,
@@ -397,7 +398,8 @@ impl World {
             display.levels.scene_white,
             display.levels.peak,
         );
-        frame.set_terrain(self.scene.terrain.constants());
+        let lod = self.scene.terrain.lod(camera.eye, gpu.terrain_detail);
+        frame.set_terrain(self.scene.terrain.constants(), &lod);
         frame.fps_hud = fps;
         frame.cloud_quality = gpu.cloud_quality;
         frame.god_rays = gpu.god_rays;
@@ -448,22 +450,19 @@ impl World {
         if let Some(timer) = timer {
             timer.mark(list, GpuMark::Start);
         }
-        let terrain_changed = self.scene.terrain.prepare(
-            list,
-            slot.constants.GetGPUVirtualAddress(),
-            frame.terrain_lod_view(),
-            &mut slot.lod_feedback,
-        )?;
-        if let Some(timer) = timer {
-            timer.mark(list, GpuMark::LodReady);
-        }
+        // The compute shaders below read the ground through it.
+        list.SetDescriptorHeaps(&[Some(self.srv.heap.clone())]);
+        let terrain_changed =
+            self.scene
+                .terrain
+                .prepare(&gpu.device, i, &frame, &lod, shadow_plan.draw)?;
         let scenery = &mut self.scene.scenery;
         let forest_draws_changed =
             scenery.prepare_forest_draws(list, slot.constants.GetGPUVirtualAddress(), &frame);
         if let Some(timer) = timer {
             timer.mark(list, GpuMark::ForestReady);
         }
-        // Tree selection and terrain LOD both affect shadow casters.
+        // The trees that are kept and the levels of the ground both affect the shadows.
         if forest_draws_changed || terrain_changed || shadow_plan.behind {
             self.scenery_shadows_valid = false;
         }
@@ -504,6 +503,7 @@ impl World {
             self.srv.gpu(DETAIL_SLOPES_SRV),
         );
         list.SetGraphicsRootDescriptorTable(LANDFORMS_ROOT, self.srv.gpu(LANDFORMS_SRV));
+        self.scene.terrain.bind(list);
         list.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
         let targets = self.targets.as_ref().unwrap();
         if mode == RenderMode::WireframeOnly || frame.sun[1] <= 0.0 {
@@ -534,7 +534,7 @@ impl World {
         // The output adds the levels that it is told of.
         let levels = if bloom { targets.bloom_sizes.len() } else { 0 };
         list.SetGraphicsRoot32BitConstant(PASS_CONSTANT_ROOT, levels as u32, 0);
-        Ok(terrain_changed || self.scene.models.loading())
+        Ok(terrain_changed || shadow_plan.behind || self.scene.models.loading())
     }
 
     /// Tone maps the recorded scene into a target of its size, in the format of

@@ -1,5 +1,4 @@
 #include "terrain_surface.hlsli"
-#include "terrain_materials.hlsli"
 #include "gbuffer.hlsli"
 #include "grass_common.hlsli"
 

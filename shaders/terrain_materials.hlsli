@@ -1,3 +1,5 @@
+#pragma once
+
 float terrainHash(float2 lattice) {
     float3 p = frac(float3(lattice.xyx) * float3(0.1031, 0.1030, 0.0973));
     p += dot(p, p.yxz + 33.33);

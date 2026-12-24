@@ -25,7 +25,7 @@ Dependencies (`Cargo.toml`): `windows`, `glam`, `rayon`, `gpui-kit` (the interfa
 | `src/atmosphere.rs` | The atmosphere of a map (time, Sun, air, lens, clouds, god rays) as data, and its words in `.rgterrain` (no Direct3D) |
 | `src/ecs.rs`, `src/ecs/` | The entities of a scene as data: identity, names, hierarchy, transform, camera, light and model components ([ENTITIES](ENTITIES.md)) (no Direct3D) |
 | `src/grass.rs`, `src/grass/compute.rs` | Grass |
-| `src/terrain.rs`, `src/terrain/` | The map and all that derives from it; the generator; the GPU level of detail |
+| `src/terrain.rs`, `src/terrain/` | The map and all that derives from it; the generator; the quadtree that draws it |
 | `src/roads.rs`, `src/roads/` | The roads: the network, its shape in space, the ground dug and filled under it, their triangles (drawn by `renderer/roads.rs`), the section of the map file ([ROADS](ROADS.md)) |
 | `src/biomes.rs`, `src/biomes/` | The biome of a map: its trees and the look of its grass, as data, the `.rgbiome` file and the test patch of the biome editor ([BIOMES](BIOMES.md)) |
 | `src/trees.rs`, `src/trees/` | The procedural conifer: parameters, mesh and levels of detail, meshes of the map's forest, textures, billboard, `.usdz` and `.rgtree` files, camera and light of the preview ([TREES](TREES.md)) |
@@ -54,7 +54,7 @@ Dependencies (`Cargo.toml`): `windows`, `glam`, `rayon`, `gpui-kit` (the interfa
    After the panels (3), a changed `map.atmosphere` goes to the renderer.
 3. `ui::panels` (menus, toolbar, panels, dialogs as forms, published), 30 times a second or after an event; then `ui::views`, every frame: the view, its tools and the keys, then `sculpt::update` (tools edit `EditorState.map`). `library::panels` and `library::views` do the same for the library.
 4. `camera.keep_above` (after the edits of this frame).
-5. `Renderer::draw_editor`: records the scene at the size of the viewport into the view texture, and the test patch or the preview that the library shows, then the picture of each sketch on the back buffer of its window, presents. Returns whether the terrain mesh is still refining.
+5. `Renderer::draw_editor`: records the scene at the size of the viewport into the view texture, and the test patch or the preview that the library shows, then the picture of each sketch on the back buffer of its window, presents. Returns whether the next frame of the same view may differ: the ground has just changed, a far shadow cascade waited, or a model is being loaded.
 6. `file_menu::perform` (dialogs hold this thread; the interface goes on behind them).
 7. Changes of the map and of the test patch go to the GPU (below), then `settle_map`.
 8. `persist.save` (debounced), `pace_frame` at the "Max FPS" setting.
@@ -67,7 +67,7 @@ The editor owns the truth, `EditorState.map`. The renderer keeps its own copy, `
 
 | The editor sets | The loop calls | Effect |
 |---|---|---|
-| `state.mark_region(rect)` → `MapChange::Region` | `update_map_region` | Partial upload of samples and node errors (`terrain/update.rs`), submitted without waiting. Falls back to `load_map` if size, spacing, water level or hydrology differ |
+| `state.mark_region(rect)` → `MapChange::Region` | `update_map_region` | Partial upload of the heights, and their normals on the GPU (`terrain/update.rs`), submitted without waiting. Falls back to `load_map` if size, spacing, water level or hydrology differ |
 | `state.mark_replaced()` → `MapChange::Replaced` | `load_map` | Waits for the GPU, rebuilds terrain, scenery and landforms; water follows from a worker |
 | `state.map.vista` changed, stable 250 ms | `update_vista` | Ground and water beyond the edge, landform maps |
 | `state.mark_trees(area)` → `tree_change` | `update_trees` | Forest tiles under the area |
@@ -80,7 +80,7 @@ After `PAUSE` (250 ms) without edits, `settle_map` updates what derives from the
 |---|---|
 | Main | In the editor: messages and GPUI. In the runtime: everything |
 | Engine (editor) | The panels as forms, the views, recording, submission, file dialogs |
-| rayon pool | Generator, brushes above 16 K samples, vertices and node errors, sowing |
+| rayon pool | Generator, brushes above 16 K samples, the heights that are uploaded, sowing |
 | Generation worker (`ui/generator_panel.rs`) | `generate(params, progress)`; `Progress` carries the fraction and cancellation |
 | Water worker (`renderer/map_sync.rs`) | `Water::new` on a snapshot of the map, with the relief as it is without roads |
 
@@ -88,7 +88,7 @@ After `PAUSE` (250 ms) without edits, `settle_map` updates what derives from the
 
 * One queue, one `Timeline` (one fence with increasing values).
 * **Shared** (`shared.rs`): the device, the queue, the command list, the frame slots, the pipelines and the settings of the picture. **World** (`world.rs`): a map with its descriptor heaps, terrain, scenery, grass, shadows and targets. There is one for the scene, and a second one for the test patch while the library shows a biome. **Presenter** (`presenter.rs`): the swap chain of a window. A frame records every world that shows in one command list, then presents each window.
-* **Frame slot** (`FrameSlot`, one per back buffer): command allocator, overlay meshes, and for each world a `Frame` constant buffer and the LOD feedback (`WorldSlot`). `draw`/`draw_editor` wait for the slot's fence before reusing any of it.
+* **Frame slot** (`FrameSlot`, one per back buffer): command allocator, overlay meshes, and for each world a `Frame` constant buffer (`WorldSlot`) and the patches of the ground (`terrain/surface.rs`). `draw`/`draw_editor` wait for the slot's fence before reusing any of it.
 * **Edits between frames** (`Stage::submit`): two upload slots with their own allocator and staging list, so that an update does not wait for the previous one. `Terrain::upload_slot` picks the kept upload buffer.
 * **Replaced resources** are pushed to a `staging` vector that lives until its commands have run. Never drop a resource that a frame in flight may read.
 * **Rebuilds** (`record_now`, resize, shadow size, cloud resolution, view size, tree preview size or tree mesh) call `idle()` first.

@@ -1,26 +1,41 @@
-#include "terrain_common.hlsli"
-#include "terrain_materials.hlsli"
+#include "terrain_surface.hlsli"
 #include "gbuffer.hlsli"
 #include "aerial.hlsli"
 #include "geology.hlsli"
 
 cbuffer TerrainPass : register(b1) { uint projectionPass; }
 
+// A patch of the quadtree: its column and its row among the patches of its level, 10
+// bits each, its level, 4 bits, then which of its sides meet a coarser patch: the
+// left, the right, the near and the far one. `Lod::pack` in quadtree.rs writes it.
+StructuredBuffer<uint> terrainPatches : register(t7);
+
 struct TerrainVertex {
     float4 position : SV_Position;
     float3 world : WORLD;
-    float3 normal : NORMAL;
 };
 
-TerrainVertex terrain_vs(uint corner : SV_VertexID) {
-    uint2 p = gridPosition(corner);
-    float4 vertex = resolvedVertices[gridIndex(p)];
-    float3 world = terrainPosition(p, vertex.x);
-    TerrainVertex output;
-    output.world = world;
-    output.normal = vertex.yzw;
-    output.position = projectionPass == 1 ? mul(lightProjection[shadowSlice], float4(world, 1))
-                                         : projectView(world);
+struct TerrainOutput {
+    TerrainVertex vertex;
+    float2 inside : SV_ClipDistance; // Cuts what the quadtree has past the edge of the map.
+};
+
+TerrainOutput terrain_vs(uint vertex : SV_VertexID, uint instance : SV_InstanceID) {
+    uint packed = terrainPatches[instance];
+    uint level = (packed >> 20) & 15;
+    int2 place = int2(vertex % (PATCH_CELLS + 1), vertex / (PATCH_CELLS + 1));
+    bool4 coarser = (packed >> uint4(24, 25, 26, 27)) & 1;
+    // Along a coarser patch, use only the vertices that it has too.
+    if ((place.x == 0 && coarser.x) || (place.x == int(PATCH_CELLS) && coarser.y)) place.y &= ~1;
+    if ((place.y == 0 && coarser.z) || (place.y == int(PATCH_CELLS) && coarser.w)) place.x &= ~1;
+    int2 p = (int2(packed & 1023, (packed >> 10) & 1023) * int(PATCH_CELLS) + place) << level;
+    float2 xz = samplePosition(p);
+    float3 world = float3(xz.x, drawnHeight(p, level), xz.y);
+    TerrainOutput output;
+    output.vertex.world = world;
+    output.vertex.position = projectionPass == 1 ? mul(lightProjection[shadowSlice], float4(world, 1))
+                                                : projectView(world);
+    output.inside = 0.5 * terrainGrid.x * terrainParams.x - xz;
     return output;
 }
 
@@ -44,14 +59,16 @@ float3 sampleFamily(uint firstLayer, float selector, float repeatMeters, float2 
                 sampleTile(firstLayer + variant + 1, uv, dx / repeatMeters, dy / repeatMeters), t);
 }
 
-GBuffer terrain_ps(TerrainVertex input) {
-    float3 n = normalize(input.normal);
-    float2 xz = input.world.xz;
+// The ground at a place of the world, with a unit normal: its materials, their relief
+// and their colour. A pixel shader calls it outside any branch, as it takes the
+// derivatives of `world`.
+GBuffer terrainSurface(float3 world, float3 n) {
+    float2 xz = world.xz;
     // Calculate gradients before any material branches so mips stay stable at boundaries.
     float2 dx = ddx(xz), dy = ddy(xz);
     float footprint = max(length(dx), length(dy));
-    TerrainMaterials material = terrainMaterials(input.world, n, footprint);
-    float dry = dryGround(input.world.y);
+    TerrainMaterials material = terrainMaterials(world, n, footprint);
+    float dry = dryGround(world.y);
 
     float3 base = 0;
     if (material.organic > 0.0) {
@@ -82,7 +99,7 @@ GBuffer terrain_ps(TerrainVertex input) {
         float dry = 0.55 * (1.0 - material.moisture) + 1.3 * variation - 0.30;
         float3 meadow = sampleFamily(0, dry, 2.0, xz, dx, dy);
         // Give the surface the same meadow palette as the blades as their coverage thins.
-        float distanceBlend = smoothstep(8.0, 38.0, distance(camera.xyz, input.world));
+        float distanceBlend = smoothstep(8.0, 38.0, distance(camera.xyz, world));
         // This blend stands for the blades at a distance, and goes with them.
         float canopy = grassOff != 0 ? 0 : meadowCoverage(material);
         float3 canopyColor = meadowCanopyColor(variation);
@@ -93,8 +110,14 @@ GBuffer terrain_ps(TerrainVertex input) {
                           float4(0.97, 0.98, 0.94, 0.91));
     // Distant slopes resolve into forest floor and broad rock faces as the
     // individual tile variations become too small to distinguish.
-    float range = distance(camera.xyz, input.world);
-    base = lerp(base, distantHillside(input.world, n, footprint), 0.94 * smoothstep(140, 750, range));
-    GeologySurface geology = geologySurface(input.world, n, base, roughness, material.rock);
+    float range = distance(camera.xyz, world);
+    base = lerp(base, distantHillside(world, n, footprint), 0.94 * smoothstep(140, 750, range));
+    GeologySurface geology = geologySurface(world, n, base, roughness, material.rock);
     return materialSample(geology.color, geology.normal, 0, geology.roughness, MATERIAL_MATTE_GROUND);
+}
+
+GBuffer terrain_ps(TerrainVertex input) {
+    float2 uv = input.world.xz * mapExtent.x + 0.5;
+    float3 n = normalize(unpackGroundNormal(terrainNormals.Sample(landformSampler, uv)));
+    return terrainSurface(input.world, n);
 }

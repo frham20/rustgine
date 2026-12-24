@@ -24,6 +24,7 @@ use crate::{
     grass::{MAX_DRAW_DISTANCE, MIN_DRAW_DISTANCE},
     renderer::{RenderMode, Renderer, SHADOW_MAP_SIZES},
     scene::WaterSettings,
+    terrain::quadtree::Lod,
     trees::usd::MAX_VARIATIONS,
 };
 use std::{
@@ -215,6 +216,13 @@ fn visit(v: &mut dyn Visitor, shell: &mut Shell, state: &mut EditorState, render
         "shadow_map_size",
         &mut shadow,
         &SHADOW_MAP_SIZES.map(|(size, _)| size),
+    );
+
+    v.uint(
+        "terrain_detail",
+        renderer.terrain_detail(),
+        Lod::MIN_DETAIL,
+        Lod::MAX_DETAIL,
     );
 
     // Camera.

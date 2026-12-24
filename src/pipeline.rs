@@ -22,6 +22,10 @@ macro_rules! shader {
     }};
 }
 pub(crate) use shader;
+/// The patches of the ground of the draw, `t7`.
+pub const TERRAIN_PATCHES_ROOT: u32 = 5;
+/// The heights of the ground (`t3`) and its normals (`t4`), for every stage.
+pub const TERRAIN_SURFACE_ROOT: u32 = 6;
 pub const TERRAIN_TEXTURES_ROOT: u32 = 8;
 pub const GRASS_PATCHES_ROOT: u32 = 4;
 pub const INSTANCE_BASE_ROOT: u32 = 9;
@@ -113,6 +117,30 @@ pub fn root_descriptor(kind: D3D12_ROOT_PARAMETER_TYPE, register: u32) -> D3D12_
     }
 }
 
+/// The heights and the normals of the ground, as `terrain_surface.hlsli` declares them.
+static TERRAIN_SURFACE_RANGE: D3D12_DESCRIPTOR_RANGE = D3D12_DESCRIPTOR_RANGE {
+    RangeType: D3D12_DESCRIPTOR_RANGE_TYPE_SRV,
+    NumDescriptors: 2,
+    BaseShaderRegister: 3,
+    RegisterSpace: 0,
+    OffsetInDescriptorsFromTableStart: 0,
+};
+
+/// The table of a shader that includes `terrain_surface.hlsli`, for `Terrain::bind` or
+/// `Terrain::bind_compute`.
+pub fn terrain_surface_table() -> D3D12_ROOT_PARAMETER {
+    D3D12_ROOT_PARAMETER {
+        ParameterType: D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE,
+        ShaderVisibility: D3D12_SHADER_VISIBILITY_ALL,
+        Anonymous: D3D12_ROOT_PARAMETER_0 {
+            DescriptorTable: D3D12_ROOT_DESCRIPTOR_TABLE {
+                NumDescriptorRanges: 1,
+                pDescriptorRanges: &TERRAIN_SURFACE_RANGE,
+            },
+        },
+    }
+}
+
 pub unsafe fn serialize_signature(
     device: &ID3D12Device,
     desc: &D3D12_ROOT_SIGNATURE_DESC,
@@ -173,7 +201,9 @@ unsafe fn signature(device: &ID3D12Device) -> Result<ID3D12RootSignature> {
         table(1),
         root_descriptor(D3D12_ROOT_PARAMETER_TYPE_SRV, 2),
     ];
-    params.extend([7, 8].map(|register| root_descriptor(D3D12_ROOT_PARAMETER_TYPE_SRV, register)));
+    params.push(root_descriptor(D3D12_ROOT_PARAMETER_TYPE_SRV, 7));
+    params.push(terrain_surface_table());
+    debug_assert_eq!(params.len() as u32, TERRAIN_SURFACE_ROOT + 1);
     params.push(table(2));
     debug_assert_eq!(params.len() as u32, TERRAIN_TEXTURES_ROOT);
     params.push(table(3));
@@ -703,12 +733,11 @@ impl Pipelines {
                     },
                 )
             };
-            // The anchoring reads the terrain at the first two registers and keeps the trees at the
-            // third; its only constant is the number of trees.
+            // The anchoring reads the ground and moves the trees; its only constant is the
+            // number of trees.
             let forest_root = signature(&[
                 root_descriptor(D3D12_ROOT_PARAMETER_TYPE_CBV, 0),
-                root_descriptor(D3D12_ROOT_PARAMETER_TYPE_SRV, 7),
-                root_descriptor(D3D12_ROOT_PARAMETER_TYPE_SRV, 8),
+                terrain_surface_table(),
                 root_descriptor(D3D12_ROOT_PARAMETER_TYPE_UAV, 0),
                 constants(1),
             ])?;

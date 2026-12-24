@@ -6,7 +6,7 @@ use crate::{
     fps::{pace_frame, FpsCounter},
     renderer::{RenderMode, Renderer},
     scene::Animation,
-    terrain::{self, floor::Floor},
+    terrain::floor::Floor,
     window::{visible_size, DisplayCheck, OwnedWindow},
     AppResult,
 };
@@ -40,7 +40,8 @@ pub unsafe fn run(
     let mut exposure = 0.0f32;
     let mut mode = RenderMode::default();
     let mut frame = 0;
-    let capture_frame = u64::from(terrain::MAX_DEPTH + 2);
+    // The view stands still from the first frame. By then every shadow cascade is drawn.
+    let capture_frame = 3;
     loop {
         let mut msg = MSG::default();
         while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {

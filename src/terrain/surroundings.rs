@@ -2,9 +2,9 @@
 //! rises to ranges in the distance.
 
 use super::{
-    heightfield::fractal,
     map::TerrainMap,
     math::smoothstep,
+    noise::fractal,
     vista::{VistaKind, VistaParams},
 };
 use glam::Vec2;

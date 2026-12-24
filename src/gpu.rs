@@ -32,14 +32,6 @@ pub const SAMPLE: DXGI_SAMPLE_DESC = DXGI_SAMPLE_DESC {
     Quality: 0,
 };
 
-pub unsafe fn readback_u32(resource: &ID3D12Resource) -> Result<u32> {
-    let mut map = ptr::null_mut();
-    resource.Map(0, Some(&D3D12_RANGE { Begin: 0, End: 4 }), Some(&mut map))?;
-    let value = *map.cast::<u32>();
-    resource.Unmap(0, Some(&D3D12_RANGE::default()));
-    Ok(value)
-}
-
 pub struct Descriptors {
     pub heap: ID3D12DescriptorHeap,
     stride: u32,

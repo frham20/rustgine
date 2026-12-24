@@ -1,5 +1,5 @@
 use super::{
-    layout::{FOREST_PICTURES_SRV, LANDFORMS_SRV},
+    layout::{FOREST_PICTURES_SRV, LANDFORMS_SRV, TERRAIN_SURFACE_SRV},
     models::Models,
     roads::Roads,
     sampled_texture,
@@ -12,8 +12,8 @@ use crate::{
     pipeline::{ScenePipelines, SurfacePass, TerrainGraphics},
     scene::SceneOptions,
     terrain::{
-        self, landforms::Landforms, map::TerrainMap, surroundings::Surroundings, water::Water,
-        Terrain,
+        landforms::Landforms, map::TerrainMap, surroundings::Surroundings, water::Water,
+        SurfaceViews, Terrain,
     },
 };
 use windows::{
@@ -93,7 +93,17 @@ impl RenderScene {
         staging: &mut Vec<ID3D12Resource>,
         map: &TerrainMap,
     ) -> Result<Self> {
-        let terrain = Terrain::new(device, list, staging, map)?;
+        let terrain = Terrain::new(
+            device,
+            list,
+            staging,
+            SurfaceViews {
+                heights: heap.cpu(TERRAIN_SURFACE_SRV),
+                normals: heap.cpu(TERRAIN_SURFACE_SRV + 1),
+                table: heap.gpu(TERRAIN_SURFACE_SRV),
+            },
+            map,
+        )?;
         let around = Surroundings::new(terrain.map());
         let landform_srv = heap.cpu(LANDFORMS_SRV);
         let pictures: [PictureSlot; MAX_TREES] = std::array::from_fn(|tree| {
@@ -197,11 +207,8 @@ impl RenderScene {
         heap: &Descriptors,
         cascade: usize,
     ) {
-        self.terrain.draw(
-            list,
-            &self.terrain_graphics.shadow,
-            terrain::Projection::Shadow,
-        );
+        self.terrain
+            .draw(list, &self.terrain_graphics.shadow, Some(cascade));
         self.scenery.shadows(list, cascade);
         self.models.shadows(list, heap, cascade);
     }
@@ -212,11 +219,8 @@ impl RenderScene {
         heap: &Descriptors,
         pass: SurfacePass,
     ) {
-        self.terrain.draw(
-            list,
-            self.terrain_graphics.surface.get(pass),
-            terrain::Projection::Camera,
-        );
+        self.terrain
+            .draw(list, self.terrain_graphics.surface.get(pass), None);
         self.roads.draw(list, pass);
         self.scenery.surfaces(list, pass);
         self.models.surfaces(list, heap, pass);

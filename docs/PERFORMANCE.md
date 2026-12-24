@@ -24,6 +24,8 @@ The code is `editor/measure.rs`. `RG_MEASURE=1` with a release build: the editor
 | `RG_ROADS=n` | n groups of six roads that meet in every way, 1 km apart |
 | `RG_MEASURE_MAX` | Maximise the window |
 | `RG_WORKSPACE=biomes` | Open the Asset Library on a biome, whose test patch is drawn beside the scene (`patch` in `RESULT`, which `gpu` does not count) |
+| `RG_WIREFRAME` | `1` the wireframe over the scene, `2` the wireframe alone |
+| `RG_DETAIL` | Terrain detail, in cells (256 to 768) |
 | `RG_FLY_SHOT=frame:path` | Picture of one frame of the fly-through |
 | `RG_FILE=path`, `RG_KEEP` | Time save and load; keep the file |
 | `RG_SHADOWS_EVERY_FRAME` | No alternate far cascades (works without `RG_MEASURE`) |
@@ -117,11 +119,11 @@ The CPU time of a frame is about 0.7 ms with the library closed, as it was befor
 
 ## Where the time goes
 
-GPU bound everywhere. The terrain G-buffer is the largest pass (about 2 ms of shading, 0.5 ms of geometry at 5 km). A lake in view adds 0.45 ms of reflection. Shadows cost 0.8 to 1.3 ms while the camera moves and 0.08 ms when it is still. A stroke restarts the refinement and redraws the shadows. The beams of sunlight add 0.25 to 0.45 ms at 16 km (`lighting` interval), at a quarter of the scene's size with 32 samples.
+GPU bound everywhere. The terrain G-buffer is the largest pass (about 2 ms of shading, 0.5 ms of geometry at 5 km). A lake in view adds 0.45 ms of reflection. Shadows cost 0.8 to 1.3 ms while the camera moves and 0.08 ms when it is still. A stroke redraws the shadows. The beams of sunlight add 0.25 to 0.45 ms at 16 km (`lighting` interval), at a quarter of the scene's size with 32 samples.
 
 ## Done, so do not redo
 
-Parallel shader compilation; adaptive catch-up passes after edits; kept upload buffer per slot; water passes skipped when no water is in view; far cascades on alternate frames; `[branch]` around cliff, gravel, grit and fold work in the ground material.
+Parallel shader compilation; kept upload buffer per slot; water passes skipped when no water is in view; far cascades on alternate frames; `[branch]` around cliff, gravel, grit and fold work in the ground material.
 
 ## Tried and dropped
 
