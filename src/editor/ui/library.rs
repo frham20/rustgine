@@ -215,6 +215,7 @@ pub fn patch_view<'a>(
         lights: &[],
         models: &[],
         guides: &[],
+        road_marks: &[],
     })
 }
 

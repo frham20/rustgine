@@ -73,6 +73,16 @@ Dragging a road point where three roads meet, at 0.5 m on 4 km: 21 ms to carve a
 
 Roads (5 km, 4 m spacing, `RG_FLATMAP=60`, a low view of an intersection in the grass, three runs each): the generation of the grass goes from 0.05 to 0.11 ms, since it looks the roads up; everything else, the roads themselves included, is within the noise (GPU mean 1.66 to 1.69 ms without, 1.67 to 1.85 with six roads). Dragging the point where three of them meet (`RG_SCENARIOS=roads`, hills with a forest): 4.4 ms to lay the roads and dig the ground again, 8 ms to send it all to the GPU, every frame; the water and the trees follow 0.4 s after the last move. On finer grids, laying the roads and digging takes about 4 ms at 1 m and 9 ms at 0.5 m, on 4 097² samples as on 8 193². Bringing the roads over the simplified ground costs 0.02 to 0.03 ms (GPU mean 1.13 to 1.15 ms before, 1.16 to 1.17 with it, from 1 200 m with `RG_DETAIL=256`), and nothing where the ground is exact.
 
+Selecting a road (4 km, `RG_ROADS=4`: 24 roads, 11 km; maximised window; `ui_mean`, ms of CPU for each frame, high view / low view / flight). Before, the CPU cast a ray through the grid for every 8 pixels of every line; now the GPU compares the lines with the depth of the ground (`road_marks.rs`):
+
+| Spacing | Not selected | Selected, before | Selected |
+|---|---|---|---|
+| 4 m | 0.03 / 0.03 / 0.03 | 7.6 / 4.1 / 4.6 | 0.11 / 0.12 / 0.12 |
+| 1 m | 0.02 / 0.02 / 0.02 | 33.8 / 14.1 / 16.5 | 0.11 / 0.10 / 0.12 |
+| 0.5 m | 0.02 / 0.02 / 0.02 | 102 / 34.7 / 40.3 | 0.12 / 0.18 / 0.15 |
+
+On the GPU, the copy of the depth and the lines are within the noise (less than 0.1 ms). The CPU still walks every station to join them into pieces: 1.8 ms with 600 roads (280 km).
+
 Lights of the entities (still views at 5 km, maximised window, `lighting` interval and GPU mean, ms; `RG_LIGHTS=count,range,intensity`; the effect off, or no lights, costs nothing measurable):
 
 | Case | `lighting` high / low | GPU mean high / low |

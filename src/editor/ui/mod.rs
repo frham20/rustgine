@@ -42,7 +42,7 @@ use crate::{
     ecs::{component::Camera as EntityCamera, id::EntityId, world::World},
     interface::{Sketch, VK_ESCAPE, VK_HOME},
     player::Player,
-    renderer::{Guide, RenderMode, Renderer},
+    renderer::{Guide, RenderMode, Renderer, RoadMark},
     scene::{Animation, ModelInstance},
 };
 use camera_mode::{CameraMode, Orbit};
@@ -147,6 +147,8 @@ pub struct Shell {
     pub lights_skipped: usize,
     /// The lines that the view draws for the selected entity's components.
     pub guides: Vec<Guide>,
+    /// The lines and the dots that the view draws for the road tools.
+    pub road_marks: Vec<RoadMark>,
     /// How many times the layout of the panels was reset, for the interface to follow.
     pub layout_resets: u32,
 }
@@ -178,6 +180,7 @@ impl Shell {
             stop_play: false,
             lights_skipped: 0,
             guides: Vec::new(),
+            road_marks: Vec::new(),
         }
     }
 
@@ -219,6 +222,7 @@ pub fn panels(ui: &Ui, state: &mut EditorState, shell: &mut Shell, renderer: &mu
 /// The view of the scene, its tools and the keys, once per frame.
 pub fn views(sketch: &Sketch, state: &mut EditorState, shell: &mut Shell, renderer: &mut Renderer) {
     shell.guides.clear();
+    shell.road_marks.clear();
     shell.dropping = None;
     if shell.stop_play {
         play::stop(shell);
@@ -283,7 +287,7 @@ fn scene_view(
     } else {
         entity_tools(sketch, state, shell, renderer);
         if shell.selection == SceneItem::Roads {
-            road_tool::update(sketch, state);
+            shell.road_marks = road_tool::update(sketch, state);
         }
     }
     scene_panel::shortcuts(sketch, state, shell);

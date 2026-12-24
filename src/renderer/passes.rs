@@ -276,7 +276,11 @@ impl World {
             );
             SurfacePass::Geometry
         };
-        self.scene.draw_surfaces(list, &self.srv, base_pass);
+        self.scene.draw_ground(list, base_pass);
+        if self.keeps_ground {
+            targets.keep_ground(list);
+        }
+        self.scene.draw_objects(list, &self.srv, base_pass);
         if let Some(timer) = timer {
             timer.mark(list, GpuMark::SurfacesReady);
         }
@@ -310,8 +314,9 @@ impl World {
         }
         if mode != RenderMode::Normal {
             list.OMSetRenderTargets(1, Some(&color), false, Some(&depth));
+            self.scene.draw_ground(list, SurfacePass::Wireframe);
             self.scene
-                .draw_surfaces(list, &self.srv, SurfacePass::Wireframe);
+                .draw_objects(list, &self.srv, SurfacePass::Wireframe);
             if let Some(grass) = &self.scene.grass {
                 grass.draw(list, frame_index, SurfacePass::Wireframe);
             }

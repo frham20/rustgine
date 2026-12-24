@@ -4,7 +4,7 @@ use super::{
     layout::{
         BLOOM_LEVELS, BLOOM_RTV, BLOOM_SRV, CLOUD_RTV, CLOUD_SRV, COLOR_COPY_SRV, COLOR_RTV,
         COLOR_SRV, DEPTH_DSV, DEPTH_SRV, GBUFFER_RTV, GBUFFER_SRV, GOD_RAYS_DIVISOR, GOD_RAYS_RTV,
-        GOD_RAYS_SRV, SAMPLE_STATE, SHADOW_DSV, SHADOW_SRV, WATER_RTV, WATER_SRV,
+        GOD_RAYS_SRV, GROUND_DEPTH_SRV, SAMPLE_STATE, SHADOW_DSV, SHADOW_SRV, WATER_RTV, WATER_SRV,
     },
     WIREFRAME_BACKGROUND,
 };
@@ -25,6 +25,8 @@ pub(super) struct Targets {
     pub(super) water: ID3D12Resource,
     pub(super) gbuffer: Vec<ID3D12Resource>,
     pub(super) depth: ID3D12Resource,
+    /// The depth of the land and of the roads alone. Made the first time that it is asked for.
+    ground_depth: Option<ID3D12Resource>,
     pub(super) bloom: ID3D12Resource,
     /// The size of each level of the bloom.
     pub(super) bloom_sizes: Vec<[u32; 2]>,
@@ -216,9 +218,49 @@ impl Targets {
             water,
             gbuffer,
             depth,
+            ground_depth: None,
             bloom,
             bloom_sizes,
         })
+    }
+
+    /// Makes `ground_depth`, if there is none yet.
+    pub(super) unsafe fn need_ground_depth(
+        &mut self,
+        device: &ID3D12Device,
+        srv: &Descriptors,
+    ) -> Result<()> {
+        if self.ground_depth.is_none() {
+            let [width, height] = self.size;
+            // The format of `depth`, which is copied whole.
+            let format = DXGI_FORMAT_R32_TYPELESS;
+            let copy = resource(
+                device,
+                D3D12_HEAP_TYPE_DEFAULT,
+                &texture(width, height, format, D3D12_RESOURCE_FLAG_NONE),
+                SAMPLE_STATE,
+                None,
+            )?;
+            create_depth_view(device, &copy, srv.cpu(GROUND_DEPTH_SRV));
+            self.ground_depth = Some(copy);
+        }
+        Ok(())
+    }
+
+    /// Copies the depth, which is being written, to `ground_depth`.
+    pub(super) unsafe fn keep_ground(&self, list: &ID3D12GraphicsCommandList) {
+        let Some(copy) = &self.ground_depth else {
+            return;
+        };
+        let (from, to) = (
+            D3D12_RESOURCE_STATE_COPY_SOURCE,
+            D3D12_RESOURCE_STATE_COPY_DEST,
+        );
+        transition(list, &self.depth, D3D12_RESOURCE_STATE_DEPTH_WRITE, from);
+        transition(list, copy, SAMPLE_STATE, to);
+        list.CopyResource(copy, &self.depth);
+        transition(list, copy, to, SAMPLE_STATE);
+        transition(list, &self.depth, from, D3D12_RESOURCE_STATE_DEPTH_WRITE);
     }
 }
 
@@ -286,6 +328,15 @@ pub(super) unsafe fn create_depth_views(
         ..Default::default()
     };
     device.CreateDepthStencilView(resource, Some(&depth), dsv);
+    create_depth_view(device, resource, srv);
+}
+
+/// The view that the shaders read a depth with.
+unsafe fn create_depth_view(
+    device: &ID3D12Device,
+    resource: &ID3D12Resource,
+    srv: D3D12_CPU_DESCRIPTOR_HANDLE,
+) {
     let view = D3D12_SHADER_RESOURCE_VIEW_DESC {
         Format: DXGI_FORMAT_R32_FLOAT,
         ViewDimension: D3D12_SRV_DIMENSION_TEXTURE2D,

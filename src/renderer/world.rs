@@ -11,6 +11,7 @@ use super::{
     map_sync::MapSync,
     overlay,
     presenter::Display,
+    road_marks::MarkBuffer,
     scene::RenderScene,
     shared::Shared,
     targets::{create_cloud_target, create_shadow, Targets},
@@ -32,6 +33,7 @@ pub(super) struct WorldSlot {
     pub(super) constants: ID3D12Resource,
     /// The lines of the editor's guides, as the view draws them.
     pub(super) guides: ID3D12Resource,
+    pub(super) marks: MarkBuffer,
 }
 
 /// The tone mapped image of a world, in the encoding of the window that shows it.
@@ -53,6 +55,8 @@ pub(super) struct World {
     /// How many lights that mattered the last frame left out.
     pub(super) lights_skipped: usize,
     pub(super) scenery_shadows_valid: bool,
+    /// Whether the scene keeps the depth of its ground, for the marks of the roads.
+    pub(super) keeps_ground: bool,
     pub(super) far_shadows: far_shadows::FarShadows,
     pub(super) map_sync: MapSync,
     pub(super) scene: RenderScene,
@@ -109,6 +113,7 @@ impl World {
                     D3D12_RESOURCE_STATE_GENERIC_READ,
                 )?,
                 guides: guides::vertex_buffer(device)?,
+                marks: MarkBuffer::default(),
             });
         }
         let shadow = create_shadow(device, &dsv, &srv, gpu.shadow_size, SHADOW_CASCADES)?;
@@ -134,6 +139,7 @@ impl World {
             cloud_drift: Drift::default(),
             lights_skipped: 0,
             scenery_shadows_valid: false,
+            keeps_ground: false,
             far_shadows: far_shadows::FarShadows::new(),
             map_sync: MapSync::new(device)?,
             scene,

@@ -7,17 +7,14 @@
 //! under a road that is dragged changes. A drag starts every frame from the roads as they
 //! were when it began, so that what it passes over is left as it was.
 
-use super::{
-    pick::{pick, pick_on},
-    transform_gizmo::unit_at,
-    transform_tool::nearest_on_line,
-};
+use super::{pick::pick_on, transform_gizmo::unit_at, transform_tool::nearest_on_line};
 use crate::{
     editor::{EditorState, ViewState},
     interface::{MouseButton, Sketch, VK_ESCAPE},
+    renderer::{DeckPoint, RoadMark, Stroke},
     roads::{
         network::{Height, Place, PointId, RoadId, RoadNetwork, Style, HEIGHT_M},
-        shape::{curve, nearest, Line, Shape},
+        shape::{curve, nearest, Line, Shape, Station},
     },
     terrain::map::TerrainMap,
 };
@@ -122,11 +119,11 @@ impl RoadTool {
 }
 
 /// Runs once per frame while the roads are selected in the scene: draws them over the view
-/// and lets the mouse edit them.
-pub fn update(sketch: &Sketch, state: &mut EditorState) {
+/// and lets the mouse edit them. Returns the lines and the dots that the renderer draws.
+pub fn update(sketch: &Sketch, state: &mut EditorState) -> Vec<RoadMark> {
     let Some(view) = state.view else {
         state.roads.drag = None;
-        return;
+        return Vec::new();
     };
     forget_missing(state);
     let mouse = sketch.mouse();
@@ -151,11 +148,12 @@ pub fn update(sketch: &Sketch, state: &mut EditorState) {
             }
         }
     }
-    let overlay = Overlay {
+    let mut overlay = Overlay {
         sketch,
         view: &view,
         map: &state.map,
         tool: &state.roads,
+        marks: Vec::new(),
     };
     let [left, top] = view.position;
     let [width, height] = view.size;
@@ -168,6 +166,7 @@ pub fn update(sketch: &Sketch, state: &mut EditorState) {
             sketch.text(at.to_array(), HOVERED, &note);
         }
     });
+    overlay.marks
 }
 
 /// Lets go of what an undo or a deletion took away.
@@ -187,13 +186,13 @@ fn forget_missing(state: &mut EditorState) {
 }
 
 /// Where each point of the roads is in space.
-fn spots(network: &RoadNetwork, shape: &Shape) -> BTreeMap<PointId, Vec3> {
+fn spots(network: &RoadNetwork, shape: &Shape) -> BTreeMap<PointId, DeckPoint> {
     (network.roads().iter().zip(&shape.lines))
         .flat_map(|(road, line)| {
-            road.points.iter().zip(&line.knots).map(|(&id, &knot)| {
-                let station = &line.stations[knot];
-                (id, Vec3::new(station.at.x, station.y, station.at.y))
-            })
+            road.points
+                .iter()
+                .zip(&line.knots)
+                .map(|(&id, &knot)| (id, on_deck(&line.stations[knot])))
         })
         .collect()
 }
@@ -252,7 +251,7 @@ fn target_of(
     let point = spots(network, shape)
         .into_iter()
         .filter(|&(id, _)| free(id))
-        .filter_map(|(id, at)| Some((id, mouse.distance(view.project(at)?.0.into()))))
+        .filter_map(|(id, at)| Some((id, mouse.distance(view.project(at.middle)?.0.into()))))
         .filter(|&(_, distance)| distance < PICK_POINT)
         .min_by(|a, b| a.1.total_cmp(&b.1));
     if let Some((id, _)) = point {
@@ -305,7 +304,7 @@ fn place_in_space(map: &TerrainMap, place: Place) -> Option<Vec3> {
             let y = map.natural_at(at).max(map.water_level);
             Some(Vec3::new(at.x, y, at.y))
         }
-        Place::Point(id) => spots(network, map.roads.shape()).get(&id).copied(),
+        Place::Point(id) => (spots(network, map.roads.shape()).get(&id)).map(|at| at.middle),
         Place::Curve { position, y, .. } => Some(Vec3::new(position.x, y, position.y)),
     }
 }
@@ -313,7 +312,9 @@ fn place_in_space(map: &TerrainMap, place: Place) -> Option<Vec3> {
 /// The base and the tip of the handle that raises and lowers the selected point.
 fn handle(view: &ViewState, map: &TerrainMap, tool: &RoadTool) -> Option<[Vec3; 2]> {
     let id = tool.point.filter(|_| tool.mode == Mode::Edit)?;
-    let base = *spots(map.roads.network(), map.roads.shape()).get(&id)?;
+    let base = spots(map.roads.network(), map.roads.shape())
+        .get(&id)?
+        .middle;
     let length = unit_at(view, base)?;
     Some([base, base + Vec3::Y * length])
 }
@@ -588,64 +589,74 @@ struct Overlay<'a> {
     view: &'a ViewState,
     map: &'a TerrainMap,
     tool: &'a RoadTool,
+    /// The lines and the dots, which the renderer draws: only the GPU can tell which of
+    /// thousands of pieces are behind a hill, at every frame.
+    marks: Vec<RoadMark>,
 }
 
-impl Overlay<'_> {
-    /// Whether no hill is in front of a point of a road.
-    fn visible(&self, point: Vec3) -> bool {
-        let eye = self.view.eye;
-        let toward = self.view.lowered(point) - eye;
-        let away = toward.length();
-        // The ground beside the road can be a little higher than the deck.
-        let margin = 1.0 + 0.01 * away;
-        pick(self.map, eye, toward, self.view.curve)
-            .is_none_or(|hit| self.view.lowered(hit).distance(eye) > away - margin)
+fn on_deck(station: &Station) -> DeckPoint {
+    DeckPoint {
+        middle: Vec3::new(station.at.x, station.y, station.at.y),
+        across: station.side() * station.section.half,
     }
+}
 
-    /// A line through points of the world, whose colour can change on the way. What is
-    /// behind a hill is faint.
-    fn line(&self, points: impl Iterator<Item = (Vec3, [f32; 4])>, width: f32) {
+/// A place that is on no road.
+fn off_road(middle: Vec3) -> DeckPoint {
+    DeckPoint {
+        middle,
+        across: Vec2::ZERO,
+    }
+}
+
+impl<'a> Overlay<'a> {
+    /// A line through places of the world, whose colour can change on the way. On a road, it
+    /// runs `side` times as far from the middle as the edge of the deck.
+    fn line(&mut self, points: impl Iterator<Item = (DeckPoint, [f32; 4])>, side: f32, width: f32) {
         let [left, top] = self.view.position;
         let low = Vec2::new(left, top) - PIECE;
         let high = low + Vec2::from(self.view.size) + 2.0 * PIECE;
-        let mut from: Option<(Vec2, [f32; 4])> = None;
+        let scale = self.sketch.scale;
+        let mut from: Option<(DeckPoint, Vec2, [f32; 4])> = None;
         let mut points = points.peekable();
         while let Some((point, color)) = points.next() {
-            let Some((at, _)) = self.view.project(point) else {
+            let Some((at, _)) = self.view.project(point.at(side)) else {
                 from = None;
                 continue;
             };
             let at = Vec2::from(at);
-            let Some((last, shade)) = from else {
-                from = Some((at, color));
+            let Some((start, last, shade)) = from else {
+                from = Some((point, at, color));
                 continue;
             };
             if last.distance(at) < PIECE && shade == color && points.peek().is_some() {
                 continue;
             }
-            from = Some((at, color));
+            from = Some((point, at, color));
             if last.max(at).cmplt(low).any() || last.min(at).cmpgt(high).any() {
                 continue;
             }
-            let faint = if self.visible(point) { 1.0 } else { 0.2 };
-            let dim = |[r, g, b, a]: [f32; 4]| [r, g, b, a * faint];
-            let (a, b) = (last.to_array(), at.to_array());
-            self.sketch.line(a, b, dim(SHADOW), width + 2.0);
-            self.sketch.line(a, b, dim(shade), width);
+            let stroke = Stroke {
+                color: shade,
+                width: (width * scale).max(1.0),
+                outline: scale,
+            };
+            self.marks
+                .push(RoadMark::line([start, point], side, stroke));
         }
     }
 
-    fn dot(&self, at: Vec3, radius: f32, color: [f32; 4]) {
-        let Some((center, _)) = self.view.project(at) else {
-            return;
+    fn dot(&mut self, at: DeckPoint, radius: f32, color: [f32; 4]) {
+        let scale = self.sketch.scale;
+        let stroke = Stroke {
+            color,
+            width: 2.0 * radius * scale,
+            outline: 1.5 * scale,
         };
-        let faint = if self.visible(at) { 1.0 } else { 0.3 };
-        let dim = |[r, g, b, a]: [f32; 4]| [r, g, b, a * faint];
-        self.sketch.circle_filled(center, radius + 1.5, dim(SHADOW));
-        self.sketch.circle_filled(center, radius, dim(color));
+        self.marks.push(RoadMark::dot(at, stroke));
     }
 
-    fn draw(&self, hover: Option<Place>) {
+    fn draw(&mut self, hover: Option<Place>) {
         let (network, shape) = (self.map.roads.network(), self.map.roads.shape());
         for (index, line) in shape.lines.iter().enumerate() {
             let selected = self.tool.road == Some(line.id);
@@ -653,19 +664,11 @@ impl Overlay<'_> {
             for (_, _, range) in shape.faults.iter().filter(|fault| fault.1 == index) {
                 colors[range.start..=range.end].fill(FAULT);
             }
-            let along = |across: f32| {
-                line.stations
-                    .iter()
-                    .zip(&colors)
-                    .map(move |(station, &color)| {
-                        let at = station.at + station.side() * (across * station.section.half);
-                        (Vec3::new(at.x, station.y, at.y), color)
-                    })
-            };
-            self.line(along(0.0), if selected { 2.5 } else { 1.5 });
+            let points = || (line.stations.iter().map(on_deck)).zip(colors.iter().copied());
+            self.line(points(), 0.0, if selected { 2.5 } else { 1.5 });
             if selected {
-                self.line(along(-1.0), 1.0);
-                self.line(along(1.0), 1.0);
+                self.line(points(), -1.0, 1.0);
+                self.line(points(), 1.0, 1.0);
             }
         }
         if !self.tool.is_active() {
@@ -727,12 +730,12 @@ impl Overlay<'_> {
     }
 
     /// Where the road that is being drawn would go with a click on `place`.
-    fn next_stretch(&self, place: Option<Place>) {
+    fn next_stretch(&mut self, place: Option<Place>) {
         let mut places = last_places(self.map, self.tool);
         let Some(&from) = places.last() else {
             return;
         };
-        self.dot(from, 5.0, SELECTED);
+        self.dot(off_road(from), 5.0, SELECTED);
         let Some(to) = place.and_then(|place| place_in_space(self.map, place)) else {
             return;
         };
@@ -743,8 +746,8 @@ impl Overlay<'_> {
         let start = (whole.iter().rposition(|&at| at == flat[flat.len() - 2])).unwrap_or(0);
         let points = whole[start..].iter().map(|&at| {
             let y = self.map.natural_at(at).max(self.map.water_level);
-            (Vec3::new(at.x, y, at.y), CONNECT)
+            (off_road(Vec3::new(at.x, y, at.y)), CONNECT)
         });
-        self.line(points, 2.0);
+        self.line(points, 0.0, 2.0);
     }
 }

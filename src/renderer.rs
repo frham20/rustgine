@@ -10,6 +10,7 @@ mod overlay;
 mod passes;
 mod presenter;
 mod preview;
+mod road_marks;
 mod roads;
 mod sampled_texture;
 mod scene;
@@ -24,6 +25,7 @@ pub use self::guides::{layout as guide_layout, Guide};
 pub use self::icon_atlas::{decode as icon_pixels, SIZE as ICON_ATLAS_SIZE};
 pub use self::models::Models;
 pub use self::preview::{ModelPreview, Preview, TreePreview};
+pub use self::road_marks::{DeckPoint, RoadMark, Stroke};
 pub use self::scene_view::{EditorFrame, SceneView};
 pub use self::world::Stage;
 use self::{

@@ -213,15 +213,20 @@ impl RenderScene {
         self.models.shadows(list, heap, cascade);
     }
 
-    pub(super) unsafe fn draw_surfaces(
+    /// The land and the roads.
+    pub(super) unsafe fn draw_ground(&self, list: &ID3D12GraphicsCommandList, pass: SurfacePass) {
+        self.terrain
+            .draw(list, self.terrain_graphics.surface.get(pass), None);
+        self.roads.draw(list, pass);
+    }
+
+    /// What stands on them, without the grass.
+    pub(super) unsafe fn draw_objects(
         &self,
         list: &ID3D12GraphicsCommandList,
         heap: &Descriptors,
         pass: SurfacePass,
     ) {
-        self.terrain
-            .draw(list, self.terrain_graphics.surface.get(pass), None);
-        self.roads.draw(list, pass);
         self.scenery.surfaces(list, pass);
         self.models.surfaces(list, heap, pass);
     }

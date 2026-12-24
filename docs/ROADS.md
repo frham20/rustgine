@@ -40,7 +40,7 @@ At most 20 000 points and 2 000 roads.
 * `renderer.map().update_roads(shape)` runs every frame and does nothing while the `Arc<Shape>` is the one on screen. Otherwise only the sources that differ get new buffers.
 * The mesh is culled in parts of 64 stations. A road receives shadows and casts none: the ground under it does.
 * `road.hlsl` draws it into the G-buffer. A vertex says how far it is inside the edge of the deck, and how much of the surface is gravel and dirt. The shoulder takes the colour of the ground around it, which is `terrainSurface` of `terrain.hlsl`.
-* **At a distance** the ground is simplified: it can stand over the deck, or leave it in the air. `road_vs` (`roadLift`) brings each section of the road, as a whole, over the highest ground that is drawn (`groundHeight`) at five places across its deck: it never leans. An intersection takes the most that its deck needs anywhere and stays level; the ends that touch it take the same lift, which fades over 40 m along each road. The lower edge of the sides goes 0.3 m under the drawn ground. The sections are in a buffer of each mesh (`LiftSection`). Where the ground is drawn from all its samples nothing moves; elsewhere the lift slides with the levels, as they do. It is for the eye only: Play, trees and grass keep the real heights.
+* **At a distance** the ground is simplified: it can stand over the deck, or leave it in the air. `road_vs` (`roadLift`, `road_lift.hlsli`) brings each section of the road, as a whole, over the highest ground that is drawn (`groundHeight`) at five places across its deck: it never leans. An intersection takes the most that its deck needs anywhere and stays level; the ends that touch it take the same lift, which fades over 40 m along each road. The lower edge of the sides goes 0.3 m under the drawn ground. The sections are in a buffer of each mesh (`LiftSection`). Where the ground is drawn from all its samples nothing moves; elsewhere the lift slides with the levels, as they do. It is for the eye only: Play, trees and grass keep the real heights.
 
 ## The rest of the world (`roads/cover.rs`)
 
@@ -64,6 +64,8 @@ At most 20 000 points and 2 000 roads.
 | Edit | Del | Deletes the selected point, or else the road |
 | Draw | Click | Adds a point. On a point or a curve, it connects. From a free end of the selected road, that road goes on |
 | Both | Esc | Puts back what is dragged, or ends the road, or lets go of the point; then puts the tool down |
+
+The lines along the roads and the dots of their points are made by `road_tool.rs` and drawn by the renderer ([Rendering](RENDERING.md)), faint where the land hides them. Trees, grass and models do not hide them.
 
 A drag starts each frame from the roads as they were when it began, and follows the mouse on the natural relief, so the ground that moves under the road does not move the point. `EditorState::edit_roads` is the only way in: a gesture is one undo step, which keeps the whole network from before (`Step::Roads`).
 

@@ -402,6 +402,9 @@ pub struct Pipelines {
     /// format of an SDR display or of an HDR one.
     pub guides_sdr: ID3D12PipelineState,
     pub guides_hdr: ID3D12PipelineState,
+    /// The marks of the road tools, drawn after them.
+    pub road_marks_sdr: ID3D12PipelineState,
+    pub road_marks_hdr: ID3D12PipelineState,
 }
 
 #[derive(Clone)]
@@ -937,14 +940,17 @@ impl Pipelines {
         )?;
         // Lines of the editor's guides: alpha blended, and tested against the depth of
         // the scene, which they write.
-        let guides = |format| {
-            let mut desc = states(true, false, format, RasterFaces::TwoSided);
+        let blended = |depth, format| {
+            let mut desc = states(depth, false, format, RasterFaces::TwoSided);
             let target = &mut desc.BlendState.RenderTarget[0];
             target.BlendEnable = true.into();
             target.SrcBlend = D3D12_BLEND_SRC_ALPHA;
             target.DestBlend = D3D12_BLEND_INV_SRC_ALPHA;
+            desc
+        };
+        let guides = |format| {
             with_layout(
-                desc,
+                blended(true, format),
                 shader!("guide_vs"),
                 shader!("guide_ps"),
                 &crate::renderer::guide_layout(),
@@ -952,11 +958,24 @@ impl Pipelines {
         };
         let guides_sdr = guides(SDR_FORMAT)?;
         let guides_hdr = guides(SCENE_FORMAT)?;
+        // Their shader compares them with the depth of the ground alone.
+        let road_marks = |format| {
+            graphics(
+                blended(false, format),
+                shader!("guide_road_vs"),
+                shader!("guide_road_ps"),
+                false,
+            )
+        };
+        let road_marks_sdr = road_marks(SDR_FORMAT)?;
+        let road_marks_hdr = road_marks(SCENE_FORMAT)?;
         Ok((
             Self {
                 root,
                 guides_sdr,
                 guides_hdr,
+                road_marks_sdr,
+                road_marks_hdr,
                 sdr,
                 hdr,
                 lighting,

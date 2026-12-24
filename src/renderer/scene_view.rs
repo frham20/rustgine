@@ -7,7 +7,7 @@ use super::{
     preview::Preview,
     shared::Shared,
     world::World,
-    Guide, RenderMode, Renderer,
+    Guide, RenderMode, Renderer, RoadMark,
 };
 use crate::{
     camera::Camera,
@@ -39,6 +39,8 @@ pub struct SceneView<'a> {
     pub models: &'a [ModelInstance],
     /// Lines that the editor draws into the picture, hidden by what is in front.
     pub guides: &'a [Guide],
+    /// The marks of the road tools, faint behind the land.
+    pub road_marks: &'a [RoadMark],
 }
 
 /// What the windows of the editor show in one frame.
@@ -68,6 +70,11 @@ impl World {
         view: &SceneView<'_>,
         timer: Option<&SceneTimer>,
     ) -> AppResult<bool> {
+        self.keeps_ground = !view.road_marks.is_empty();
+        if self.keeps_ground {
+            let targets = self.targets.as_mut().unwrap();
+            targets.need_ground_depth(&gpu.device, &self.srv)?;
+        }
         let refining = self.record_scene(
             gpu,
             i,
@@ -81,7 +88,8 @@ impl World {
             view.models,
             timer,
         )?;
-        let color = &self.view.as_ref().unwrap().color;
+        let color = self.view.as_ref().unwrap().color.clone();
+        let color = &color;
         transition(
             &gpu.list,
             color,
@@ -91,6 +99,7 @@ impl World {
         self.record_output(gpu, display.hdr, self.rtv.cpu(VIEW_RTV));
         let targets = self.targets.as_ref().unwrap();
         self.record_guides(gpu, i, display, targets, view.size, view.guides)?;
+        self.record_road_marks(gpu, i, display, view.road_marks)?;
         if let Some(timer) = timer {
             timer.finish(&gpu.list);
         }

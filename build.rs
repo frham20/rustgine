@@ -92,6 +92,8 @@ fn main() {
         ("tree_line_ps", "ps_6_0"),
         ("guide_vs", "vs_6_0"),
         ("guide_ps", "ps_6_0"),
+        ("guide_road_vs", "vs_6_0"),
+        ("guide_road_ps", "ps_6_0"),
     ];
     // Every entry point is its own run of the compiler, and they do not depend
     // on each other: compile them all at once.

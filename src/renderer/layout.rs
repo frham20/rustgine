@@ -47,8 +47,10 @@ pub(super) const WATER_SRV: usize = COLOR_COPY_SRV + 1;
 /// One view of each level of the bloom.
 pub(super) const BLOOM_SRV: usize = WATER_SRV + 1;
 pub(super) const GOD_RAYS_SRV: usize = BLOOM_SRV + BLOOM_LEVELS;
+/// `Targets::ground_depth`.
+pub(super) const GROUND_DEPTH_SRV: usize = GOD_RAYS_SRV + 1;
 /// The pictures that the tree preview wraps on its tree, `TEXTURE_COUNT` of them.
-pub(super) const TREE_SRV: usize = GOD_RAYS_SRV + 1;
+pub(super) const TREE_SRV: usize = GROUND_DEPTH_SRV + 1;
 /// The pictures that the trees of the forest wear, a pair for each tree of the
 /// biome: the picture of a spray of needles, then the picture of the tree seen
 /// from the side, which its crossed cards wear. The pair of a tree is bound as one
