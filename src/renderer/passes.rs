@@ -19,6 +19,7 @@ use crate::{
     camera::Camera,
     capture::{GpuMark, SceneTimer},
     gpu::*,
+    grass::GrassGround,
     pipeline::{
         SurfacePass, CASCADE_ROOT, CLOUD_SHADOW_ROOT, LANDFORMS_ROOT, PASS_CONSTANT_ROOT,
         TERRAIN_TEXTURES_ROOT, WATER_CLOUDS_ROOT, WATER_SURFACE_ROOT,
@@ -482,7 +483,10 @@ impl World {
                 list,
                 i,
                 slot.constants.GetGPUVirtualAddress(),
-                &self.scene.terrain,
+                GrassGround {
+                    terrain: &self.scene.terrain,
+                    roads: self.scene.roads.cover(),
+                },
             )?;
         }
         if let Some(timer) = timer {

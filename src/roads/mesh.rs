@@ -5,15 +5,11 @@
 use super::{
     carve::UNDER_M,
     network::{PointId, RoadId, Surface},
-    shape::{Line, Node, Shape, Station},
+    shape::{Line, Node, Shape, Station, APRON_M},
 };
 use glam::{Vec2, Vec3};
 use std::ops::Range;
 
-/// The apron around the shoulders, which goes on under the ground: on a wide grid the
-/// ground can lie lower than it should.
-const APRON_M: f32 = 0.75;
-const APRON_DEPTH_M: f32 = 1.6;
 /// A road takes this long to go from the surface of another one to its own.
 const BLEND_M: f32 = 3.0;
 /// Stations of a road whose triangles are drawn or not as a whole.
@@ -54,13 +50,13 @@ fn rib(station: &Station) -> Rib {
     let foot = half + station.section.shoulder;
     let apron = foot + APRON_M;
     [
-        (-apron, UNDER_M + APRON_DEPTH_M, -1.5),
+        (-apron, station.depth[0], -1.5),
         (-foot, UNDER_M, -1.0),
         (-half, 0.0, 0.0),
         (0.0, 0.0, half),
         (half, 0.0, 0.0),
         (foot, UNDER_M, -1.0),
-        (apron, UNDER_M + APRON_DEPTH_M, -1.5),
+        (apron, station.depth[1], -1.5),
     ]
 }
 
@@ -225,7 +221,7 @@ impl RoadMesh {
             let foot = rim.at + rim.out * rim.shoulder;
             add(rim.at, 0.0, rim.inside);
             add(foot, UNDER_M, -1.0);
-            add(foot + rim.out * APRON_M, UNDER_M + APRON_DEPTH_M, -1.5);
+            add(foot + rim.out * APRON_M, rim.depth, -1.5);
         }
         let count = node.rim.len();
         for (i, rim) in node.rim.iter().enumerate() {
@@ -298,7 +294,8 @@ impl RoadMesh {
 /// How far beyond a free end, and how far under the deck, its ribs are, from the outside in.
 fn end_ribs(end: &Station) -> [(f32, f32); 2] {
     let foot = end.section.shoulder;
-    [(foot + APRON_M, UNDER_M + APRON_DEPTH_M), (foot, UNDER_M)]
+    let [a, b] = end.depth;
+    [(foot + APRON_M, a.max(b)), (foot, UNDER_M)]
 }
 
 /// The share of gravel and of dirt.

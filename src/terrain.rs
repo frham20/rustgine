@@ -18,6 +18,7 @@ use crate::{
         buffer, buffer_with_flags, readback_u32, transition, uav_barrier, COPY_SOURCE, SRV, UAV,
     },
     pipeline::{root_descriptor, serialize_signature, shader},
+    roads::{layer::RoadLayer, shape::Shape},
     scene::TerrainLodView,
 };
 use generator::hydrology::RiverParams;
@@ -25,7 +26,7 @@ use heightfield::{
     root_count, write_node_errors, write_vertices, ERRORS_PER_ROOT, NODES_PER_ROOT, ROOT_CELLS,
 };
 use map::TerrainMap;
-use std::{mem::ManuallyDrop, ptr, slice};
+use std::{mem::ManuallyDrop, ptr, slice, sync::Arc};
 use windows::{
     core::Result,
     Win32::Graphics::{
@@ -382,7 +383,7 @@ impl Terrain {
                 sediment: None,
                 trees: Default::default(),
                 biome: map.biome.clone(),
-                roads: Default::default(),
+                roads: RoadLayer::shown(map.roads.shape()),
                 ..*map
             },
             initialized: false,
@@ -433,6 +434,7 @@ impl Terrain {
         self.map.vista = map.vista;
         self.map.heights.clone_from(&map.heights);
         self.map.trees.clone_from(&map.trees);
+        self.set_roads(map.roads.shape());
         self.map.biome.clone_from(&map.biome);
         self.hydrology = hydrology(map);
         self.constants = constants(map);
@@ -467,6 +469,11 @@ impl Terrain {
     /// the forest again where they changed.
     pub fn set_trees(&mut self, trees: &trees::TreeLayer) {
         self.map.trees.clone_from(trees);
+    }
+
+    /// Follows a change of the roads. The scenery keeps off them.
+    pub fn set_roads(&mut self, shape: &Arc<Shape>) {
+        self.map.roads = RoadLayer::shown(shape);
     }
 
     /// Follows a change of the biome. Returns whether the forest has to be sown

@@ -31,6 +31,14 @@ impl RoadLayer {
         &self.shape
     }
 
+    /// Only what the roads are in space, for a map that is shown and not edited.
+    pub fn shown(shape: &Arc<Shape>) -> Self {
+        Self {
+            shape: Arc::clone(shape),
+            ..Self::default()
+        }
+    }
+
     /// The bytes that the relief without roads takes.
     pub fn bytes(&self) -> usize {
         size_of_val(&self.natural[..])
@@ -90,11 +98,12 @@ impl TerrainMap {
         let natural = std::mem::take(&mut self.roads.natural);
         let mut tiles = Tiles::new(self);
         tiles.mark_rect(edited);
-        let shape = Shape::new(&self.roads.network, self.water_level, |at| {
+        let mut shape = Shape::new(&self.roads.network, self.water_level, |at| {
             self.bilinear(&natural, at)
         });
         tiles.mark_changes(self, &self.roads.shape, &shape);
         let changed = carve(self, &natural, &shape, &tiles);
+        shape.reach_ground(|at| self.height_at(at));
         self.roads.shape = Arc::new(shape);
         self.roads.natural = natural;
         changed
@@ -104,9 +113,12 @@ impl TerrainMap {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::roads::{
-        network::{Place, Style},
-        shape::nearest,
+    use crate::{
+        roads::{
+            network::{Place, Style},
+            shape::nearest,
+        },
+        terrain::floor::Floor,
     };
 
     /// Hills with slopes of up to about 40 %.
@@ -162,6 +174,13 @@ mod tests {
                 for station in &line.stations {
                     let across = |x: f32| map.height_at(station.at + station.side() * x);
                     let half = station.section.half;
+                    let stood_on = Floor::new(&map).ground(station.at);
+                    assert!(
+                        (stood_on - station.y).abs() < 0.05,
+                        "{stood_on} on {}",
+                        station.y
+                    );
+                    assert!(shape.cover.is_near(station.at, 0.0));
                     for i in -4..=4 {
                         let ground = across(half * i as f32 / 4.0);
                         assert!(ground <= station.y - 0.04, "{ground} over {}", station.y);

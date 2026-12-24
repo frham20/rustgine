@@ -30,17 +30,27 @@ At most 20 000 points and 2 000 roads.
 * Whatever changes the relief goes through `edit_natural`, which shows it the natural relief in `heights` and lays the roads again. The brushes and the undo history do.
 * `set_roads` changes the network. Both compute only the tiles that the old and the new roads reach and return a `DirtyRect`. The result depends on the relief and the roads alone, so removing a road gives the ground back to the bit.
 * The ground lies 0.15 m under the deck. The level strip is wide enough for the cells of the grid that the deck touches: half the width, the shoulder and a diagonal of a cell on each side. **At a spacing of 4 m a road of 6 m takes a strip of about 19 m**, and more on coarser maps.
-* Beyond it the ground may rise or fall by the slope of the road, a little steeper farther away, so that no bank reaches more than 120 m. Between two roads that disagree, the lower one wins: the ground never covers a deck.
+* Beyond it the ground may rise or fall by the slope of the road, a little steeper farther away, so that no bank reaches more than 120 m. Between two roads side by side at different heights, as the legs of a hairpin, each keeps its own strip up to where the triangles under the lower one begin: the ground never covers a deck.
 
 ## The picture (`roads/mesh.rs`, `renderer/roads.rs`)
 
-`RoadMesh` turns a line into triangles, seven vertices across each station: the deck, the shoulders that go down to the ground, and an apron that goes on 1.6 m below it. What one sees as the edge of a road is therefore the line where it meets the ground, also where a wide grid leaves the ground lower than it should be.
+`RoadMesh` turns a line into triangles, seven vertices across each station: the deck, the shoulders that go down to the ground, and an apron that goes on into it. The apron is as deep as the ground asks (`Shape::reach_ground`): where another road is dug right beside this one, it is a wall down to it. What one sees as the edge of a road is therefore the line where it meets the ground, also where a wide grid leaves the ground lower than it should be.
 
 * `Source::all` says which meshes there are: each road without the stretches that its intersections take, and each intersection, a level fan around its point. Nothing overlaps, so nothing flickers. An intersection has the surface of the road that goes through it, or else of the widest one, and the others go from that surface to their own over 3 m.
 * `renderer.map().update_roads(shape)` runs every frame and does nothing while the `Arc<Shape>` is the one on screen. Otherwise only the sources that differ get new buffers.
 * The mesh is culled in parts of 64 stations. A road receives shadows and casts none: the ground under it does.
 * `road.hlsl` draws it into the G-buffer. A vertex says how far it is inside the edge of the deck, and how much of the surface is gravel and dirt. The shoulder takes the colour of the ground around it, which is `terrain_ps` itself.
 * At a distance the ground is simplified and can stand over the deck. The depth of the road is that of a place up to 0.5 % nearer (`projectRoad`), from 60 m on.
+
+## The rest of the world (`roads/cover.rs`)
+
+`Shape::cover` sorts the pieces of all the roads by square of the map plane, 16 m wide or more, so that a place is looked up at once.
+
+* `Floor` stands on the deck and its shoulders: the player and the cameras do too, and entities put on the ground.
+* No tree is sown less than 3.5 m from a shoulder. A tree placed by hand that a road covers stays in the map, out of sight.
+* No blade of grass stands on a road. The same squares are on the GPU (`renderer/roads.rs`, `road_cover.hlsli`), where `roadIsNear` decides for each patch; far away, where a patch is several metres wide, the grass ends that much earlier.
+* The lakes and rivers are those of the natural relief: a road neither dams a river nor drains a lake. Their surface is left out of every cell that a road touches (`inland_mesh`), so a road crosses a river on a bank, with the water on both sides. The sea and the lakes at the water level are a plane: a road whose height is Fixed under it is under water.
+* `update_roads` marks what changed for `settle_map`, so the trees and the water follow after the usual pause.
 
 ## In the editor
 

@@ -522,9 +522,9 @@ pub unsafe fn run(host: Host, renderer: &mut Renderer) -> AppResult<()> {
             // The scenery follows an edit after a pause, and a capture waits for it.
             let update_ms = update_started.elapsed().as_secs_f64() * 1000.0;
             let settle_started = Instant::now();
-            refining |= renderer.map().settle_map()?;
+            refining |= renderer.map().settle_map(Some(state.map.natural()))?;
             if let Some(mut patch) = renderer.patch() {
-                refining |= patch.settle_map()?;
+                refining |= patch.settle_map(None)?;
             }
             let settle_ms = settle_started.elapsed().as_secs_f64() * 1000.0;
             if let Some(running) = measure.as_mut() {

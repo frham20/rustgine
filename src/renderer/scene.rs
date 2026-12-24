@@ -131,7 +131,7 @@ impl RenderScene {
             .transpose()?;
         Ok(Self {
             scenery,
-            roads: Roads::new(pipelines.roads),
+            roads: Roads::new(device, pipelines.roads)?,
             models: Models::new(device, heap, pipelines.models),
             water: None,
             terrain,

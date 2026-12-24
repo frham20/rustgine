@@ -5,6 +5,7 @@
 
 pub mod binary;
 pub mod carve;
+pub mod cover;
 pub mod layer;
 pub mod mesh;
 pub mod network;

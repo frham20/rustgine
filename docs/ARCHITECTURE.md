@@ -72,7 +72,7 @@ The editor owns the truth, `EditorState.map`. The renderer keeps its own copy, `
 | `state.map.vista` changed, stable 250 ms | `update_vista` | Ground and water beyond the edge, landform maps |
 | `state.mark_trees(area)` → `tree_change` | `update_trees` | Forest tiles under the area |
 
-After `PAUSE` (250 ms) without edits, `settle_map` updates what derives from the relief: scenery (forest, meshes of water and ranges) and landform maps. For maps with hydrology, `Water::new` runs first on a worker thread (`WaterJob`) and is applied when it finishes.
+After `PAUSE` (250 ms) without edits, `settle_map` updates what derives from the relief: scenery (forest, meshes of water and ranges) and landform maps. For maps with hydrology, `Water::new` runs first on a worker thread (`WaterJob`) and is applied when it finishes. A change of the roads counts as an edit of what they cover (`update_roads`).
 
 ## Threads
 
@@ -82,7 +82,7 @@ After `PAUSE` (250 ms) without edits, `settle_map` updates what derives from the
 | Engine (editor) | The panels as forms, the views, recording, submission, file dialogs |
 | rayon pool | Generator, brushes above 16 K samples, vertices and node errors, sowing |
 | Generation worker (`ui/generator_panel.rs`) | `generate(params, progress)`; `Progress` carries the fraction and cancellation |
-| Water worker (`renderer/map_sync.rs`) | `Water::new` on a snapshot of the map |
+| Water worker (`renderer/map_sync.rs`) | `Water::new` on a snapshot of the map, with the relief as it is without roads |
 
 ## GPU ownership and synchronisation
 

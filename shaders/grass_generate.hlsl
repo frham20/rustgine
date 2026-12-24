@@ -1,5 +1,6 @@
 #include "terrain_common.hlsli"
 #include "grass_common.hlsli"
+#include "road_cover.hlsli"
 
 cbuffer GrassGenerate : register(b1) {
     float4 lodEnds;
@@ -93,6 +94,8 @@ Patch classifyCell(uint group, uint lane) {
         fade *= 1.0 - smoothstep(drawDistance - 3.0, drawDistance, distanceToPatch);
     }
     if (fade < 0.005) return patch;
+    // No blade on a road, but some between the stones of its shoulders.
+    if (roadIsNear(xz, radius - 0.3)) return patch;
 
     float baseBlades = fullDensity != 0 ? 32.0 : 32.0
         - 26.0 * smoothstep(4.0, 19.0, distanceToPatch)

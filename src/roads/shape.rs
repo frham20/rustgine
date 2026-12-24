@@ -7,7 +7,10 @@
 //! intersection until they are clear of each other: a side road would otherwise
 //! meet a road that climbs with one edge higher than the other.
 
-use super::network::{Height, PointId, RoadId, RoadNetwork, Style, Surface};
+use super::{
+    cover::Cover,
+    network::{Height, PointId, RoadId, RoadNetwork, Style, Surface},
+};
 use crate::terrain::math::smoothstep;
 use glam::Vec2;
 use std::{collections::BTreeMap, ops::Range};
@@ -30,6 +33,14 @@ const LEVEL_M: f32 = 2.0 * STATION_M;
 const MOST_OF_SPAN: f32 = 0.45;
 /// A road becomes wider or narrower by one metre over this many.
 const TAPER: f32 = 10.0;
+/// How far the sides of a road go on out from its shoulders, how far under the deck they
+/// go at least, and how far into the ground: when it is simplified it can lie lower.
+pub const APRON_M: f32 = 0.75;
+const LEAST_DEPTH_M: f32 = 1.75;
+const INTO_GROUND_M: f32 = 1.25;
+/// The depth of the sides changes by steps, for a road not to change with each stroke of
+/// a brush beside it.
+const DEPTH_STEP_M: f32 = 0.5;
 /// The roads that leave an intersection are looked at this far from it.
 const APART_M: f32 = 150.0;
 
@@ -71,6 +82,9 @@ pub struct Station {
     /// How far it is from the start of the road.
     pub s: f32,
     pub section: Section,
+    /// How far under the deck its sides go, against `side` and toward it, for them to end
+    /// in the ground. See `Shape::reach_ground`.
+    pub depth: [f32; 2],
 }
 
 impl Station {
@@ -87,6 +101,7 @@ impl Station {
             y: mix(self.y, other.y),
             s: mix(self.s, other.s),
             section: self.section.lerp(other.section, t),
+            depth: [0, 1].map(|i| mix(self.depth[i], other.depth[i])),
         }
     }
 }
@@ -155,6 +170,8 @@ pub struct Rim {
     pub shoulder: f32,
     /// How far it is from the sides of the road that ends there.
     pub inside: f32,
+    /// As that of a station.
+    pub depth: f32,
 }
 
 impl Node {
@@ -194,6 +211,8 @@ pub struct Shape {
     pub nodes: Vec<Node>,
     /// The stretches that cannot be driven, by line and stations.
     pub faults: Vec<(Fault, usize, Range<usize>)>,
+    /// Where the roads are, to look a place up.
+    pub cover: Cover,
 }
 
 /// A knot of the profile: how far along the road, and how high.
@@ -293,9 +312,50 @@ impl Shape {
         }
         find_faults(&lines, &nodes, &mut faults);
         Self {
+            cover: Cover::new(&lines, &nodes),
             lines,
             nodes,
             faults,
+        }
+    }
+}
+
+impl Shape {
+    /// Makes the sides of the roads go down into `ground`, the relief with the roads. It can
+    /// lie far under a deck where another road runs lower beside it.
+    pub(super) fn reach_ground(&mut self, ground: impl Fn(Vec2) -> f32) {
+        let depth = |y: f32, foot: Vec2, out: Vec2| {
+            let low = [0.0, 0.5, 1.0]
+                .map(|share| ground(foot + out * (share * APRON_M)))
+                .into_iter()
+                .fold(f32::MAX, f32::min);
+            let depth = (y - low + INTO_GROUND_M - LEAST_DEPTH_M).max(0.0);
+            LEAST_DEPTH_M + (depth / DEPTH_STEP_M).ceil() * DEPTH_STEP_M
+        };
+        for line in &mut self.lines {
+            for station in &mut line.stations {
+                let foot = station.section.half + station.section.shoulder;
+                station.depth = [-1.0, 1.0].map(|sign| {
+                    let out = station.side() * sign;
+                    depth(station.y, station.at + out * foot, out)
+                });
+            }
+            // An end goes down to the ground beyond it too.
+            let last = line.stations.len() - 1;
+            for (at, sign) in [(0, -1.0), (last, 1.0)] {
+                let station = &mut line.stations[at];
+                let out = station.direction * sign;
+                for across in [-1.0, 0.0, 1.0] {
+                    let edge = station.at + station.side() * (across * station.section.half);
+                    let deep = depth(station.y, edge + out * station.section.shoulder, out);
+                    station.depth = station.depth.map(|depth| depth.max(deep));
+                }
+            }
+        }
+        for node in &mut self.nodes {
+            for rim in &mut node.rim {
+                rim.depth = depth(node.y, rim.at + rim.out * rim.shoulder, rim.out);
+            }
         }
     }
 }
@@ -360,6 +420,7 @@ fn trace(places: &[Vec2], section: Section) -> (Vec<Station>, Vec<usize>) {
                 y: 0.0,
                 s,
                 section,
+                depth: [LEAST_DEPTH_M; 2],
             });
         }
         knots.push(stations.len() - 1);
@@ -517,12 +578,14 @@ fn rim(lines: &[Line], node: &Node) -> Vec<Rim> {
             out: -end.side(),
             shoulder: end.section.shoulder,
             inside: 0.0,
+            depth: LEAST_DEPTH_M,
         });
         rim.push(Rim {
             at: end.at,
             out: Vec2::ZERO,
             shoulder: 0.0,
             inside: half,
+            depth: LEAST_DEPTH_M,
         });
         // From the left side of this road to the right side of the next one, along both:
         // toward the place where the two sides would meet, if they do.
@@ -556,6 +619,7 @@ fn rim(lines: &[Line], node: &Node) -> Vec<Rim> {
                 out: -along.normalize_or(back).perp(),
                 shoulder: end.section.shoulder * u + next.section.shoulder * t,
                 inside: 0.0,
+                depth: LEAST_DEPTH_M,
             });
         }
     }

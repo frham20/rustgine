@@ -1,7 +1,7 @@
 //! The roads on the GPU: a mesh for each, uploaded again only when it changes.
 
 use crate::{
-    gpu::upload_to_gpu,
+    gpu::{buffer, upload_to_gpu},
     pipeline::{SurfacePass, SurfacePipelines},
     roads::{
         mesh::{Part, RoadMesh, RoadVertex, Source},
@@ -62,15 +62,31 @@ pub(super) struct Roads {
     /// What the pieces were made from, one for each `Source`.
     shape: Arc<Shape>,
     pieces: Vec<Piece>,
+    /// The squares and the pieces of `Shape::cover`, for the grass.
+    cover: [ID3D12Resource; 2],
 }
 
 impl Roads {
-    pub(super) fn new(pipes: SurfacePipelines) -> Self {
-        Self {
+    pub(super) unsafe fn new(device: &ID3D12Device, pipes: SurfacePipelines) -> Result<Self> {
+        // New buffers are zero, which stands for no square at all.
+        let empty = || {
+            buffer(
+                device,
+                256,
+                D3D12_HEAP_TYPE_UPLOAD,
+                D3D12_RESOURCE_STATE_GENERIC_READ,
+            )
+        };
+        Ok(Self {
             pipes,
             shape: Default::default(),
             pieces: Vec::new(),
-        }
+            cover: [empty()?, empty()?],
+        })
+    }
+
+    pub(super) fn cover(&self) -> &[ID3D12Resource; 2] {
+        &self.cover
     }
 
     pub(super) fn shows(&self, shape: &Arc<Shape>) -> bool {
@@ -110,6 +126,14 @@ impl Roads {
         for piece in old.into_iter().flatten() {
             staging.extend([piece.vertices, piece.indices]);
         }
+        let read = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
+        let table = upload_to_gpu(device, list, &shape.cover.table(), read, staging)?;
+        // A buffer cannot be empty; without a square nothing reads this one.
+        let pieces = match shape.cover.pieces() {
+            [] => upload_to_gpu(device, list, &[0u32; 16], read, staging)?,
+            pieces => upload_to_gpu(device, list, pieces, read, staging)?,
+        };
+        staging.extend(std::mem::replace(&mut self.cover, [table, pieces]));
         self.shape = Arc::clone(shape);
         Ok(())
     }

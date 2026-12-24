@@ -153,6 +153,9 @@ pub(super) fn scatter_tile(
             if rand(7) >= density {
                 continue;
             }
+            if map.roads.shape().cover.clears(p) {
+                continue;
+            }
             let Some(species) = map.biome.pick(rand(13)) else {
                 continue;
             };
@@ -169,9 +172,10 @@ pub(super) fn scatter_tile(
     for tree in placed {
         let y = map.height_at(tree.position);
         // A tree stands on dry ground, as the tree tool plants it. One that the
-        // ground fell away under stays in the map, out of sight, and comes back
-        // if the ground rises.
-        if y < water_level {
+        // ground fell away under, or that a road covers, stays in the map, out of sight, and comes back
+        // if the ground rises or the road goes.
+        let on_road = map.roads.shape().cover.is_near(tree.position, 0.0);
+        if y < water_level || on_road {
             continue;
         }
         let Some(species) = species_of(map, tree) else {

@@ -122,6 +122,7 @@ HLSL trap: `condition ? f() : g()` evaluates both sides. Put costly work under `
 | Levels of the forest 5 and their order | `trees/map_mesh.rs` `LEVELS`, `renderer/scenery/mod.rs` `LODS_PER_VIEW` and the eleven root constants of `prepare_forest_draws` (`FOREST_CONSTANTS`: the stand count and the tree count, the four distances at which the tree's levels end, five indices) | `forest_cull.hlsl` `LODS`, `ForestCull`; `scenery.hlsl` `CARDS_LOD`, `FACING_LOD` |
 | Material, places and vertices of the models | `renderer/models/mod.rs` `MaterialConstants` and the bits above it, `batches.rs` `Placement`, `models/model.rs` `Vertex` | `model.hlsl`; the material in `model_preview.hlsl` too |
 | Vertices of the roads | `roads/mesh.rs` `RoadVertex`, `pipeline.rs` `road_layout` | `road.hlsl` `Vertex` |
+| What the roads cover | `roads/cover.rs` `Piece`, `Cover::table`, `OVERLAP_M` | `road_cover.hlsli` |
 | Tree seed scale 13.198 | `terrain/trees.rs` `SEED_SCALE` | `scenery.hlsl` |
 | Scale of the beams of sunlight 4 | `renderer/layout.rs` `GOD_RAYS_DIVISOR` | `god_rays.hlsl` `RAYS_DIVISOR` |
 | Cloud shapes and constants | `clouds.rs` `Shape`, `CloudSettings::constants` | `clouds.hlsli` |

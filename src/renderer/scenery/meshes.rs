@@ -15,6 +15,7 @@ use crate::{
 };
 use glam::{UVec2, Vec2, Vec3};
 use rayon::prelude::*;
+use std::f32::consts::SQRT_2;
 use windows::{
     core::Result,
     Win32::Graphics::{Direct3D12::*, Dxgi::Common::DXGI_FORMAT_R32_UINT},
@@ -352,7 +353,13 @@ fn add_open_water(lake: &mut Mesh, around: &Surroundings, water_level: f32, side
 pub(super) fn inland_mesh(map: &TerrainMap, water: &Water) -> Mesh {
     let n = map.samples() as usize;
     let z = &map.heights;
-    let wet = |i: usize| water.level[i] > z[i].max(map.water_level) + 0.02;
+    // No cell that a road touches has a wet corner, or its water would lie on the deck.
+    let roads = &map.roads.shape().cover;
+    let on_road = |i: usize| {
+        let at = map.position((i % n) as u32, (i / n) as u32);
+        roads.is_near(at, SQRT_2 * map.step_m)
+    };
+    let wet = |i: usize| water.level[i] > z[i].max(map.water_level) + 0.02 && !on_road(i);
     let cells: Vec<usize> = (0..n - 1)
         .into_par_iter()
         .flat_map_iter(|row| {

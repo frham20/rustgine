@@ -6,7 +6,7 @@
 
 * Side 1 to 16 km, spacing 4 to 16 m. `grid_for(side, step)` keeps the side and adjusts the spacing so that `cells` is a multiple of `CELL_BLOCK` = 64.
 * Default map (`TerrainMap::default`): flat, dry, 1 km, 256 cells (3.90625 m), ground 200 m, water level 165 m, no automatic forest, with the default vista, the sea (the ground sinks into the water beyond its edge). New and the generator start from the same vista.
-* `height_at` is bilinear and clamped. `floor::Floor::ground` is the highest of the bilinear surface and both triangulations, and uses `Surroundings` outside the map.
+* `height_at` is bilinear and clamped. `floor::Floor::ground` is the highest of the bilinear surface and both triangulations, and uses `Surroundings` outside the map. On a road it is the deck or the shoulder.
 * **Every write returns a `DirtyRect`** (`min` included, `max` excluded); readers refresh only that. A change of `cells` or `step_m` needs a full rebuild.
 
 ## Level of detail on the GPU (`terrain.rs`, `terrain_lod.hlsl`)
@@ -33,20 +33,20 @@ Changing the type on an existing map only changes what lies beyond it; `shore_m`
 ## Water (`water.rs`, meshes, shaders)
 
 * **Sea level water** is drawn wherever the ground is below `water_level` (`lake_mesh`).
-* **Lakes and rivers above it** exist on maps with `flow`. `Water::new(map, rivers)` derives them from the current heights: hollows at least 1 m deep and large enough become lakes with a shore of shingle; river courses follow the drainage. An edit can therefore move or drain water. It runs on a worker thread.
+* **Lakes and rivers above it** exist on maps with `flow`. `Water::new(map, rivers)` derives them from the current heights, without the roads (`TerrainMap::natural`): hollows at least 1 m deep and large enough become lakes with a shore of shingle; river courses follow the drainage. An edit can therefore move or drain water. It runs on a worker thread.
 * `Water::cover_at` keeps trees and grass off water and banks; `LandformMaps` carry it to the ground materials.
 * The water passes run only when a water box is in view (`Landscape::see_water`; the open sea always).
 
 ## Forest (`renderer/scenery/forest.rs`, `forest_cull.hlsl`)
 
-* Tiles of about 125 m (at most 127 per side), each sown on a 16×16 jittered grid. `landforms::forest_density` depends on height above water (timberline near +410 to +555 m), slope (none above about 1.0 rise/run) and a stand noise; water cover removes trees. Deterministic.
-* Hand-placed trees come after the automatic ones of their tile; erased discs hide automatic ones. A placed tree under water is kept in the map but not drawn.
+* Tiles of about 125 m (at most 127 per side), each sown on a 16×16 jittered grid. `landforms::forest_density` depends on height above water (timberline near +410 to +555 m), slope (none above about 1.0 rise/run) and a stand noise; water cover removes trees, and none stands on a road or beside it (`Cover::clears`). Deterministic.
+* Hand-placed trees come after the automatic ones of their tile; erased discs hide automatic ones. A placed tree under water or on a road is kept in the map but not drawn.
 * The forest is culled by the GPU for the camera and each cascade. A stand (a tile with trees) is tested as a whole against the view; then each of its trees is tested and given a level by its own distance to the camera, with five levels: the three levels of detail of the tree (under 45, 110 and 240 m by default), crossed cards, one triangle (beyond 2 500 m, 700 m for shadows); the distances are the tree's own ([TREES](TREES.md#on-the-map)). No shadows beyond 6 000 m in the last cascade.
 * **The biome:** `TerrainMap::biome` ([BIOMES](BIOMES.md)) says how much forest there is (`forest_density`, no tree means no automatic forest) and how tall the sown trees are. Each tree of the biome (a `ConiferParams` made in the tree editor; a map has none until one is put in its biome) is grown by `trees::map_mesh::map_trees` into its own meshes and pictures; each instance scales them to its own height. Each sown tree is of the species that `Biome::pick` gives its cell, by the shares; a placed tree has the species that the Plant tool gave it, or the biome picks one from where it stands. `Stage::update_biome` (called every frame, and by `load_map`) grows new trees on other threads, shows them and sows the forest again when the biome changes the trees or how it is sown. See [TREES](TREES.md#on-the-map).
 
 ## Grass (`grass.rs`, `grass/compute.rs`, `grass_generate.hlsl`, `grass.hlsl`)
 
-Blades are generated on the GPU every frame around the camera: four LOD grids (cells of 0.56 m and multiples), classify → scan → commands → scatter → indirect draw with mesh shaders or instancing. Settings: draw distance and the end of each LOD; density, height and colour come from the biome of the map. Off, nothing is generated and the ground stops blending toward the blade colour (`grassOff`). `terrain_surface.hlsli` puts blades on the drawn triangles.
+Blades are generated on the GPU every frame around the camera: four LOD grids (cells of 0.56 m and multiples), classify → scan → commands → scatter → indirect draw with mesh shaders or instancing. Settings: draw distance and the end of each LOD; density, height and colour come from the biome of the map. Off, nothing is generated and the ground stops blending toward the blade colour (`grassOff`). `terrain_surface.hlsli` puts blades on the drawn triangles. The classification leaves out the patches that a road touches (`road_cover.hlsli`).
 
 ## Ground materials (`landforms.rs`, `terrain_materials.hlsli`)
 

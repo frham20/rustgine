@@ -4,7 +4,8 @@
 //! curve, so the ground is level across the road like the road itself. That level strip
 //! is wider than the road by the diagonal of a cell, so that every triangle that the
 //! road touches lies on it. Beyond, the ground may differ from the natural one by the
-//! slope of the road's sides only, and past `BANK_M` not at all.
+//! slope of the road's sides only, and past `BANK_M` not at all. Two roads that run side by
+//! side at different heights each keep their own strip, up to where the lower one needs it.
 //!
 //! A sample depends on the natural relief and on the roads alone. It can therefore be
 //! worked out again anywhere, in any order, and goes back to the natural relief, to the
@@ -41,6 +42,12 @@ fn bank(beyond: f32, slope: f32) -> f32 {
     } else {
         slope * beyond / (1.0 - beyond / BANK_M)
     }
+}
+
+/// How far from the middle of a road a sample can be a corner of a triangle that the deck
+/// touches.
+fn needed(section: &Section, step_m: f32) -> f32 {
+    section.half + SQRT_2 * step_m
 }
 
 /// Half the width of the level strip.
@@ -417,16 +424,32 @@ impl<'a> Grid<'a> {
             .map(|at| {
                 let p = self.position(at);
                 let (mut floor, mut ceiling) = (f32::MIN, f32::MAX);
+                // The lowest road that needs this sample to be its ground, and the nearest
+                // one that would like it to be.
+                let mut under: Option<f32> = None;
+                let mut beside: Option<(f32, f32)> = None;
                 for (chunk, _) in &near {
                     chunk.nearest(p, |distance, height, section| {
+                        if distance <= needed(section, self.step_m) {
+                            under = Some(under.map_or(height, |lowest| lowest.min(height)));
+                        }
+                        let edge = distance - section.half - section.shoulder;
+                        if distance <= strip(section, self.step_m)
+                            && beside.is_none_or(|(nearest, _)| edge < nearest)
+                        {
+                            beside = Some((edge, height));
+                        }
                         let bank = bank(distance - strip(section, self.step_m), section.slope);
                         floor = floor.max(height - bank);
                         ceiling = ceiling.min(height + bank);
                     });
                 }
-                // Where two roads ask for different heights the lower one has its way, so
-                // that no ground stands on it.
-                self.natural(at).max(floor).min(ceiling)
+                // Where two roads need different heights the lower one has its way, so that no
+                // ground stands on it. Elsewhere a road keeps what it stands on, however deep
+                // another one is dug beside it.
+                under
+                    .or(beside.map(|(_, height)| height))
+                    .unwrap_or_else(|| self.natural(at).max(floor).min(ceiling))
             })
             .collect();
 

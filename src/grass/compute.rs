@@ -1,8 +1,7 @@
-use super::{GrassSettings, LODS, LOD_COUNT, MAX_BLADES};
+use super::{GrassGround, GrassSettings, LODS, LOD_COUNT, MAX_BLADES};
 use crate::{
     gpu::{buffer, buffer_with_flags, transition, uav_barrier, upload, COPY_SOURCE, SRV, UAV},
     pipeline::{root_descriptor, serialize_signature, shader},
-    terrain::Terrain,
 };
 use std::mem::ManuallyDrop;
 use windows::{core::Result, Win32::Graphics::Direct3D12::*};
@@ -154,6 +153,8 @@ impl GrassCompute {
         params.extend(
             (0..4).map(|register| root_descriptor(D3D12_ROOT_PARAMETER_TYPE_UAV, register)),
         );
+        // What the roads cover, see `road_cover.hlsli`.
+        params.extend([5, 6].map(|t| root_descriptor(D3D12_ROOT_PARAMETER_TYPE_SRV, t)));
         let root = serialize_signature(
             device,
             &D3D12_ROOT_SIGNATURE_DESC {
@@ -202,7 +203,7 @@ impl GrassCompute {
         list: &ID3D12GraphicsCommandList,
         frame_index: usize,
         frame_constants: u64,
-        terrain: &Terrain,
+        ground: GrassGround,
         work: &GrassWork,
     ) -> Result<()> {
         let slot = &mut self.slots[frame_index];
@@ -235,7 +236,7 @@ impl GrassCompute {
         list.SetComputeRootSignature(&self.root);
         list.SetComputeRootConstantBufferView(0, frame_constants);
         list.SetComputeRootConstantBufferView(1, slot.constants.GetGPUVirtualAddress());
-        terrain.bind_base_samples(list, 2);
+        ground.terrain.bind_base_samples(list, 2);
         for (index, buffer) in [
             &buffers.candidates,
             &buffers.offsets,
@@ -246,6 +247,9 @@ impl GrassCompute {
         .enumerate()
         {
             list.SetComputeRootUnorderedAccessView(index as u32 + 3, buffer.GetGPUVirtualAddress());
+        }
+        for (index, buffer) in ground.roads.iter().enumerate() {
+            list.SetComputeRootShaderResourceView(index as u32 + 7, buffer.GetGPUVirtualAddress());
         }
         list.SetPipelineState(&self.classify);
         list.Dispatch(work.groups, 1, 1);

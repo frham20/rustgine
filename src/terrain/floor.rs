@@ -12,7 +12,7 @@ pub const EYE_HEIGHT_M: f32 = 1.8288;
 /// slope that rises toward the lens does not cut the near plane.
 const REACH_M: f32 = 0.6;
 
-/// The ground of a map and of the land around it.
+/// The ground of a map, with the roads on it, and of the land around it.
 pub struct Floor<'a> {
     map: &'a TerrainMap,
     // Only built when the camera leaves the map.
@@ -63,6 +63,8 @@ impl<'a> Floor<'a> {
         let (h00, h10) = (map.height(x, z), map.height(x + 1, z));
         let (h01, h11) = (map.height(x, z + 1), map.height(x + 1, z + 1));
         let bilinear = h00 + u * (h10 - h00) + v * (h01 - h00) + u * v * (h00 - h10 - h01 + h11);
-        bilinear.max(highest_in_cell([h00, h10, h01, h11], Vec2::new(u, v)))
+        let ground = bilinear.max(highest_in_cell([h00, h10, h01, h11], Vec2::new(u, v)));
+        let road = map.roads.shape().cover.height(xz);
+        road.map_or(ground, |road| road.max(ground))
     }
 }

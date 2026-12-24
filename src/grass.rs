@@ -200,6 +200,13 @@ impl GrassSettings {
     }
 }
 
+/// What the grass grows on, and the roads that it keeps off.
+pub struct GrassGround<'a> {
+    pub terrain: &'a Terrain,
+    /// The buffers of `road_cover.hlsli`.
+    pub roads: &'a [ID3D12Resource; 2],
+}
+
 impl Grass {
     pub unsafe fn new(
         device: &ID3D12Device,
@@ -277,11 +284,11 @@ impl Grass {
         list: &ID3D12GraphicsCommandList,
         frame_index: usize,
         constants: u64,
-        terrain: &Terrain,
+        ground: GrassGround,
     ) -> Result<()> {
         let work = GrassWork::new(&self.settings, self.full_density, self.indexed.is_none());
         self.compute
-            .record(device, list, frame_index, constants, terrain, &work)
+            .record(device, list, frame_index, constants, ground, &work)
     }
 
     pub unsafe fn draw(

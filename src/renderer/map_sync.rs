@@ -208,17 +208,21 @@ impl Stage<'_> {
         // A job for the previous map is left to finish by itself.
         self.world.map_sync.water = None;
         self.record_now(|device, list, staging, scene| scene.load_map(device, list, staging, map))?;
-        self.start_water(Changes::default());
+        self.start_water(Changes::default(), Some(map.natural()));
         Ok(())
     }
 
     /// Works out the water of the map on screen, for the scenery to follow with
-    /// `changes` once it is ready.
-    fn start_water(&mut self, changes: Changes) {
+    /// `changes` once it is ready. A road neither dams a river nor drains a lake: the water
+    /// follows `natural`, the relief without the roads, where there are any.
+    fn start_water(&mut self, changes: Changes, natural: Option<&[f32]>) {
         let Some(rivers) = self.world.scene.terrain.hydrology() else {
             return;
         };
-        let snapshot = self.world.scene.terrain.map().clone();
+        let mut snapshot = self.world.scene.terrain.map().clone();
+        if let Some(natural) = natural {
+            snapshot.heights.copy_from_slice(natural);
+        }
         let worker = thread::spawn(move || {
             let started = Instant::now();
             let water = Water::new(&snapshot, &rivers);
@@ -265,7 +269,25 @@ impl Stage<'_> {
         if self.world.scene.roads.shows(shape) {
             return Ok(());
         }
-        self.submit(|device, list, staging, scene| scene.roads.follow(device, list, staging, shape))
+        self.submit(|device, list, staging, scene| {
+            scene.roads.follow(device, list, staging, shape)
+        })?;
+        let terrain = &mut self.world.scene.terrain;
+        let shown = Arc::clone(terrain.map().roads.shape());
+        // A map that was just loaded came with its roads.
+        if !Arc::ptr_eq(&shown, shape) {
+            terrain.set_roads(shape);
+            let sync = &mut self.world.map_sync;
+            let map = terrain.map();
+            let boxes = shown.cover.changes(&shape.cover);
+            sync.changes.mark_blocks(map, |rect| {
+                let low = map.position(rect.min.x, rect.min.y);
+                let high = low + (rect.max - rect.min).as_vec2() * map.step_m;
+                (boxes.iter()).any(|(min, max)| low.cmple(*max).all() && high.cmpge(*min).all())
+            });
+            sync.edited = Instant::now();
+        }
+        Ok(())
     }
 
     /// Shows another vista around the map on screen, without touching its
@@ -378,8 +400,9 @@ impl Stage<'_> {
     }
 
     /// Brings the scenery up to date once the edits have paused. Returns whether
-    /// it was still behind.
-    pub unsafe fn settle_map(&mut self) -> Result<bool> {
+    /// it was still behind. `natural` is the relief without the roads, for a map that can
+    /// have some.
+    pub unsafe fn settle_map(&mut self, natural: Option<&[f32]>) -> Result<bool> {
         if self
             .world
             .map_sync
@@ -397,7 +420,7 @@ impl Stage<'_> {
         if sync.water.is_none() && !sync.changes.is_empty() && sync.edited.elapsed() >= PAUSE {
             let changes = std::mem::take(&mut self.world.map_sync.changes);
             if self.world.scene.terrain.hydrology().is_some() {
-                self.start_water(changes);
+                self.start_water(changes, natural);
             } else {
                 self.submit(|device, list, staging, scene| {
                     scene.update_scenery(device, list, staging, &changes, None)
