@@ -52,8 +52,13 @@ starts a fly-through of the default map.
 - [Known issues](docs/KNOWN_ISSUES.md)
 
 ## Screenshots
+<img width="2459" height="1430" alt="Rustgine  _  Terrain editor 12_23_2026 9_56_22 PM" src="https://github.com/user-attachments/assets/753f2dac-f76c-4367-b05d-5f44e672a711" />
+<img width="2459" height="1430" alt="Rustgine  _  Terrain editor 12_23_2026 9_57_13 PM" src="https://github.com/user-attachments/assets/b0332269-b08d-4ff4-8210-469485273a53" />
 <img width="2722" height="1462" alt="Rustgine  _  Terrain editor 12_23_2026 5_20_13 PM" src="https://github.com/user-attachments/assets/e245e647-b5bc-4c77-b7cb-c13d3cce7c3e" />
 <img width="1699" height="949" alt="Rustgine  _  Terrain editor 12_22_2026 7_31_28 PM" src="https://github.com/user-attachments/assets/71d86331-2d10-4b80-9254-f61b7918bf43" />
+
+
+## Old Screenshots
 <img width="2550" height="1426" alt="Rustgine  _  Terrain editor 12_18_2026 4_24_22 PM" src="https://github.com/user-attachments/assets/bd9869fb-5284-41ed-abb2-0d684439c7f4" />
 <img width="2550" height="1426" alt="Rustgine  _  Terrain editor 12_18_2026 4_23_10 PM" src="https://github.com/user-attachments/assets/a648f3ed-b261-420d-8c14-be7972d957bd" />
 <img width="2637" height="1567" alt="Rustgine  _  Terrain editor 12_16_2026 5_33_00 PM" src="https://github.com/user-attachments/assets/da2e1236-7edc-4df8-b27c-cbbbb6b8b2d8" />
@@ -61,9 +66,6 @@ starts a fly-through of the default map.
 <img width="2968" height="1609" alt="Rustgine  _  Terrain editor 12_16_2026 4_09_29 PM" src="https://github.com/user-attachments/assets/acc2c635-2842-43a2-ba0b-a6cd10ac86b1" />
 <img width="2968" height="1609" alt="Rustgine  _  Terrain editor 12_16_2026 4_03_54 PM" src="https://github.com/user-attachments/assets/1b4d87a6-d59b-4d58-b9bc-0f6df62b9d5c" />
 <img width="2638" height="1609" alt="Rustgine  _  Terrain editor 12_16_2026 10_46_44 AM" src="https://github.com/user-attachments/assets/e7d9d5f0-da40-4296-a5c1-ee65f58b7b72" />
-
-
-## Old Screenshots
 <img width="1268" height="781" alt="image" src="https://github.com/user-attachments/assets/188aa959-4a7a-4e1e-bae3-06fa935b4ce3" />
 <img width="959" height="620" alt="image" src="https://github.com/user-attachments/assets/2a5f15e4-466d-460e-8f30-eaed3183c2b3" />
 <img width="1352" height="851" alt="image" src="https://github.com/user-attachments/assets/b674f046-298e-4db3-aa3f-f201bc1e2e59" />
