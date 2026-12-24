@@ -1,0 +1,353 @@
+//! The Jeep that Play drives: a rigid body on four wheels, each with a suspension of its
+//! own. Nothing pushes the body along: the engine and the brakes turn the wheels, and
+//! only the grip of the tires on the ground moves the vehicle, or holds it.
+//!
+//! Metres, kilograms, seconds, newtons and radians. In the space of the body the origin
+//! is the center of mass, -Z is forward, +X is right and +Y is up. No Direct3D.
+
+pub mod chase;
+mod drivetrain;
+pub mod looks;
+mod spec;
+mod tire;
+
+use drivetrain::Drivetrain;
+use glam::{Mat4, Quat, Vec2, Vec3};
+use tire::Tire;
+
+/// The physics step, in seconds: short enough for the stiff springs of the tires.
+const STEP: f32 = 1.0 / 480.0;
+/// The most time that a slow frame makes the physics catch up with.
+const MAX_CATCH_UP: f32 = 0.1;
+const GRAVITY: Vec3 = Vec3::new(0.0, -9.81, 0.0);
+/// The distance across which the slope of the ground is measured under the hull.
+const SLOPE_M: f32 = 0.2;
+
+/// The keys that drive, as they are held.
+#[derive(Clone, Copy, Default)]
+pub struct Controls {
+    pub accelerate: bool,
+    /// Brakes; pressed again once stopped, backs up.
+    pub brake: bool,
+    /// -1 to the left, 1 to the right.
+    pub steer: f32,
+    pub handbrake: bool,
+}
+
+/// Where the body is.
+#[derive(Clone, Copy)]
+struct Pose {
+    position: Vec3,
+    rotation: Quat,
+}
+
+struct Wheel {
+    /// Where the hub is in the body when the vehicle stands still on level ground.
+    rest: Vec3,
+    front: bool,
+    /// How far the suspension holds the hub above `rest`.
+    travel: f32,
+    /// The velocity of the hub in the world, along the up axis of the body.
+    rise: f32,
+    /// The turn of the wheel about the up axis: positive is to the left.
+    steer: f32,
+    /// The speed of the rotation, positive when it rolls forward, and its angle.
+    spin: f32,
+    angle: f32,
+    tire: Tire,
+}
+
+pub struct Vehicle {
+    pose: Pose,
+    /// The pose a step ago, to draw between the two.
+    previous: Pose,
+    velocity: Vec3,
+    /// In the world.
+    angular_velocity: Vec3,
+    /// Front left, front right, rear left, rear right.
+    wheels: [Wheel; 4],
+    drivetrain: Drivetrain,
+    /// The angle of the steering, positive to the left.
+    steer: f32,
+    /// Physics time that has not been stepped yet.
+    time: f32,
+}
+
+impl Vehicle {
+    /// Holds the vehicle `drop` metres above the ground at `at`, along its slope, headed
+    /// as a camera of this yaw. It falls from there.
+    pub fn new(at: Vec2, yaw: f32, drop: f32, ground: &impl Fn(Vec2) -> f32) -> Self {
+        let heading = Vec2::new(yaw.sin(), -yaw.cos());
+        let side = Vec2::new(-heading.y, heading.x);
+        let hub = spec::hub_rest(true, 1.0);
+        let along = |direction: Vec2, reach: f32| {
+            let rise = ground(at + direction * reach) - ground(at - direction * reach);
+            Vec3::new(direction.x, 0.5 * rise / reach, direction.y)
+        };
+        let back = -along(heading, -hub.z).normalize();
+        let up = back.cross(along(side, hub.x)).normalize();
+        let right = up.cross(back);
+        let rotation = Quat::from_mat3(&glam::Mat3::from_cols(right, up, back)).normalize();
+        let mut position = Vec3::new(at.x, 0.0, at.y);
+        let wheels =
+            [(true, -1.0), (true, 1.0), (false, -1.0), (false, 1.0)].map(|(front, x)| Wheel {
+                rest: spec::hub_rest(front, x),
+                front,
+                travel: -spec::DROOP_M,
+                rise: 0.0,
+                steer: 0.0,
+                spin: 0.0,
+                angle: 0.0,
+                tire: Tire::default(),
+            });
+        // The wheel that is the nearest to the ground is at the wanted height.
+        position.y = wheels
+            .iter()
+            .map(|wheel| {
+                let hub = position + rotation * (wheel.rest + Vec3::Y * wheel.travel);
+                ground(Vec2::new(hub.x, hub.z)) + spec::TIRE_RADIUS_M + drop - hub.y
+            })
+            .fold(f32::MIN, f32::max);
+        let pose = Pose { position, rotation };
+        Self {
+            pose,
+            previous: pose,
+            velocity: Vec3::ZERO,
+            angular_velocity: Vec3::ZERO,
+            wheels,
+            drivetrain: Drivetrain::default(),
+            steer: 0.0,
+            time: 0.0,
+        }
+    }
+
+    /// Lets `seconds` go by. `ground` is the height of the ground at a place, and `water`
+    /// the level of the water.
+    pub fn update(
+        &mut self,
+        seconds: f32,
+        controls: Controls,
+        ground: &impl Fn(Vec2) -> f32,
+        water: f32,
+    ) {
+        self.time += seconds.clamp(0.0, MAX_CATCH_UP);
+        while self.time >= STEP {
+            self.time -= STEP;
+            self.previous = self.pose;
+            self.step(controls, ground, water);
+        }
+    }
+
+    /// The pose between the last two physics steps.
+    fn shown(&self) -> Pose {
+        let blend = (self.time / STEP).clamp(0.0, 1.0);
+        Pose {
+            position: self.previous.position.lerp(self.pose.position, blend),
+            rotation: self.previous.rotation.slerp(self.pose.rotation, blend),
+        }
+    }
+
+    /// From the space of the body to the world.
+    fn matrix(&self) -> Mat4 {
+        let pose = self.shown();
+        Mat4::from_rotation_translation(pose.rotation, pose.position)
+    }
+
+    pub fn position(&self) -> Vec3 {
+        self.shown().position
+    }
+
+    /// The yaw of a camera that looks where the vehicle is headed, unless it points
+    /// straight up or down.
+    pub fn yaw(&self) -> Option<f32> {
+        let forward = self.shown().rotation * Vec3::NEG_Z;
+        let flat = Vec2::new(forward.x, forward.z);
+        (flat.length() > 0.2).then(|| flat.x.atan2(-flat.y))
+    }
+
+    /// In metres per second along its own axis, negative in reverse.
+    pub fn speed(&self) -> f32 {
+        self.velocity.dot(self.pose.rotation * Vec3::NEG_Z)
+    }
+
+    /// `R`, or the number of the gear.
+    pub fn gear(&self) -> String {
+        self.drivetrain.name()
+    }
+
+    fn turn_steering(&mut self, wanted: f32) {
+        // A key is all or nothing: at speed it turns the wheels no farther than what the
+        // tires can use.
+        let speed = self.speed();
+        let useful = (spec::WHEELBASE_M * spec::STEER_ACCEL / (speed * speed).max(0.1)).atan();
+        let limit = (useful + spec::STEER_SLIP).min(spec::MAX_STEER);
+        let target = -wanted.clamp(-1.0, 1.0) * limit;
+        let back = target.abs() < self.steer.abs() || target * self.steer < 0.0;
+        let seconds = if back {
+            spec::UNSTEER_SECONDS
+        } else {
+            spec::STEER_SECONDS
+        };
+        let step = limit / seconds * STEP;
+        self.steer += (target - self.steer).clamp(-step, step);
+        // The inner wheel turns more, so that both roll around the same center.
+        let curve = self.steer.tan() / spec::WHEELBASE_M;
+        for wheel in self.wheels.iter_mut().filter(|wheel| wheel.front) {
+            let slope = spec::WHEELBASE_M * curve / (1.0 + curve * wheel.rest.x);
+            wheel.steer = slope.atan();
+        }
+    }
+
+    fn step(&mut self, controls: Controls, ground: &impl Fn(Vec2) -> f32, water: f32) {
+        self.turn_steering(controls.steer);
+        let speed = self.speed();
+        let spins = [0, 1, 2, 3].map(|i| self.wheels[i].spin);
+        let power = self.drivetrain.step(controls, speed, spins, STEP);
+
+        let Pose { position, rotation } = self.pose;
+        let [right, up, forward] = [Vec3::X, Vec3::Y, Vec3::NEG_Z].map(|axis| rotation * axis);
+        // The sway bars resist the difference between the two wheels of an axle.
+        let travels = [0, 1, 2, 3].map(|i| self.wheels[i].travel);
+        let mut force = Vec3::ZERO;
+        let mut torque = Vec3::ZERO;
+        for (i, wheel) in self.wheels.iter_mut().enumerate() {
+            let arm = rotation * (wheel.rest + Vec3::Y * wheel.travel);
+            let hub = position + arm;
+            let carried = self.velocity + self.angular_velocity.cross(arm);
+            let closing = wheel.rise - carried.dot(up);
+
+            let sway = spec::sway_bar(wheel.front) * (travels[i] - travels[i ^ 1]);
+            let spring = spec::suspension(wheel.front, wheel.travel, closing) + sway;
+            force += up * spring;
+            torque += arm.cross(up * spring);
+
+            let (sin, cos) = wheel.steer.sin_cos();
+            let heading = forward * cos - right * sin;
+            let axle = right * cos + forward * sin;
+            let moving = carried + up * closing;
+            let push = wheel
+                .tire
+                .step(hub, heading, axle, moving, wheel.spin, ground, STEP);
+
+            // The suspension takes what is along its axis, and the body the rest, at the
+            // place where the tire touches the ground.
+            let lift = push.force.dot(up);
+            let shove = push.force - up * lift;
+            let touch = push.at - hub;
+            force += shove;
+            torque += (arm + touch).cross(shove);
+            wheel.rise += ((lift - spring) / spec::WHEEL_MASS_KG + GRAVITY.dot(up)) * STEP;
+
+            // The ground turns the wheel back; the shafts and the brakes, which are held
+            // by the body, turn the body the other way.
+            let resisted = touch.cross(push.force).dot(axle);
+            let inertia = power.inertia;
+            let driven = power.drive[i];
+            let free = wheel.spin + (driven - resisted) / inertia * STEP;
+            let rolling = push.load * spec::ROLLING_RESISTANCE * spec::TIRE_RADIUS_M;
+            let slowed = |torque: f32| {
+                let most = torque / inertia * STEP;
+                free.clamp(-most, most)
+            };
+            let stopping = power.brake[i];
+            wheel.spin = free - slowed(stopping + rolling);
+            let braked = -slowed(stopping) * inertia / STEP;
+            torque += axle * (driven + braked - touch.cross(shove).dot(axle));
+            wheel.angle = (wheel.angle + wheel.spin * STEP).rem_euclid(std::f32::consts::TAU);
+        }
+        self.hull(ground, &mut force, &mut torque);
+        self.drag(water, &mut force, &mut torque);
+
+        // The wheels are carried along by the body, but go up and down by themselves.
+        let lift = force.dot(up);
+        let acceleration =
+            GRAVITY + up * (lift / spec::SPRUNG_KG) + (force - up * lift) / spec::MASS_KG;
+        self.velocity += acceleration * STEP;
+        let turning = rotation.inverse() * self.angular_velocity;
+        let twist = rotation.inverse() * torque - turning.cross(spec::INERTIA * turning);
+        self.angular_velocity += rotation * (twist / spec::INERTIA) * STEP;
+        self.pose.position += self.velocity * STEP;
+        let turned = Quat::from_scaled_axis(self.angular_velocity * STEP);
+        self.pose.rotation = (turned * rotation).normalize();
+        for wheel in &mut self.wheels {
+            let arm = rotation * (wheel.rest + Vec3::Y * wheel.travel);
+            let carried = self.velocity + self.angular_velocity.cross(arm);
+            wheel.travel += (wheel.rise - carried.dot(up)) * STEP;
+        }
+    }
+
+    /// The parts of the body that hit the ground.
+    fn hull(&self, ground: &impl Fn(Vec2) -> f32, force: &mut Vec3, torque: &mut Vec3) {
+        for corner in spec::HULL {
+            let arm = self.pose.rotation * corner;
+            let at = self.pose.position + arm;
+            let xz = Vec2::new(at.x, at.z);
+            let below = ground(xz) - at.y;
+            if below <= 0.0 {
+                continue;
+            }
+            let slope = |axis: Vec2| {
+                let half = axis * 0.5 * SLOPE_M;
+                (ground(xz + half) - ground(xz - half)) / SLOPE_M
+            };
+            let normal = Vec3::new(-slope(Vec2::X), 1.0, -slope(Vec2::Y)).normalize();
+            let moving = self.velocity + self.angular_velocity.cross(arm);
+            let away = moving.dot(normal);
+            let press = spec::HULL_STIFFNESS * below * normal.y - spec::HULL_DAMPING * away;
+            let press = press.max(0.0);
+            let sliding = moving - normal * away;
+            let rub = (sliding * spec::HULL_DAMPING).clamp_length_max(spec::HULL_GRIP * press);
+            let push = normal * press - rub;
+            *force += push;
+            *torque += arm.cross(push);
+        }
+    }
+
+    /// The air, and the water that the vehicle wades in.
+    fn drag(&self, water: f32, force: &mut Vec3, torque: &mut Vec3) {
+        let speed = self.velocity.length();
+        *force -= self.velocity * (spec::AIR_DRAG * speed);
+        let bottom = self.pose.position.y - spec::CENTER_HEIGHT_M;
+        let wet = ((water - bottom) / spec::HEIGHT_M).clamp(0.0, 1.0);
+        *force -= self.velocity * (wet * (spec::WATER_DRAG + spec::WATER_DRAG_SQUARE * speed));
+        *torque -= self.angular_velocity * (wet * spec::WATER_TURN_DRAG);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn drive(vehicle: &mut Vehicle, seconds: f32, controls: Controls) {
+        for _ in 0..(seconds * 60.0) as usize {
+            vehicle.update(1.0 / 60.0, controls, &|_| 0.0, -10.0);
+        }
+    }
+
+    /// The wheels do nothing in the air; on the ground they move the vehicle and stop it,
+    /// and the suspension holds it at its height.
+    #[test]
+    fn only_the_grip_of_the_tires_moves_the_vehicle() {
+        let go = Controls {
+            accelerate: true,
+            ..Default::default()
+        };
+        let stop = Controls {
+            brake: true,
+            ..Default::default()
+        };
+        let mut vehicle = Vehicle::new(Vec2::ZERO, 0.0, 10.0, &|_| 0.0);
+        drive(&mut vehicle, 1.0, go);
+        assert!(vehicle.wheels.iter().all(|wheel| wheel.spin > 1.0));
+        assert!(vehicle.velocity.x.hypot(vehicle.velocity.z) < 0.01);
+
+        let mut vehicle = Vehicle::new(Vec2::ZERO, 0.0, 0.5, &|_| 0.0);
+        drive(&mut vehicle, 4.0, Controls::default());
+        assert!((vehicle.position().y - spec::CENTER_HEIGHT_M).abs() < 0.01);
+        assert!(vehicle.velocity.length() < 0.01);
+        drive(&mut vehicle, 3.0, go);
+        assert!(vehicle.speed() > 10.0 && vehicle.position().z < -10.0);
+        drive(&mut vehicle, 4.0, stop);
+        assert!(vehicle.velocity.length() < 0.05);
+    }
+}

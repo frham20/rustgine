@@ -6,13 +6,13 @@ mod loading;
 
 use self::{
     batches::{Batch, Batches, Placement, Shape},
-    loading::{Answer, GpuModel, Loader, Upload},
+    loading::{Answer, GpuModel, Loader, Source, Upload},
 };
 use super::layout::{BUFFER_COUNT, MODEL_MATERIALS, MODEL_PICTURES_SRV, PICTURES_PER_MATERIAL};
 use crate::{
     ecs::id::ModelId,
     gpu::{buffer, transition, upload, Descriptors, SRV},
-    models::model::{Distances, Material, Vertex},
+    models::model::{Distances, Material, Model, Vertex},
     pipeline::{
         ModelFaces, ModelPipelines, SurfacePass, INSTANCE_BASE_ROOT, MODEL_CONSTANTS,
         MODEL_MATERIAL_ROOT, MODEL_PICTURES_ROOT, PASS_CONSTANT_ROOT, TREE_LIST_ROOT,
@@ -67,6 +67,8 @@ struct Entry {
     /// The last request for this model: the answers to the others are left out.
     ticket: u64,
     waiting: bool,
+    /// The program made it: no file could give it back, so it stays.
+    made: bool,
     ready: Option<Ready>,
     /// Why its file could not be loaded, the last time.
     failure: Option<String>,
@@ -149,20 +151,30 @@ impl Models {
     /// Loads a model, or loads it again if its file changed: the old one is drawn until
     /// the new one is there.
     pub fn load(&mut self, id: ModelId, path: PathBuf) {
+        self.ask(id, Source::File(path));
+    }
+
+    /// Takes in a model that no file has. It stays until the end.
+    pub fn add(&mut self, model: Model) {
+        self.ask(model.id, Source::Made(Box::new(model)));
+    }
+
+    fn ask(&mut self, id: ModelId, source: Source) {
         self.next_ticket += 1;
         let entry = self.entries.entry(id).or_default();
         entry.ticket = self.next_ticket;
         entry.waiting = true;
-        self.loader.ask(id, entry.ticket, path);
+        entry.made = matches!(source, Source::Made(_));
+        self.loader.ask(id, entry.ticket, source);
     }
 
-    /// Lets go of the models that `wanted` refuses.
+    /// Lets go of the models of the files that `wanted` refuses.
     pub fn keep(&mut self, wanted: impl Fn(ModelId) -> bool) {
         let gone: Vec<ModelId> = self
             .entries
-            .keys()
-            .copied()
-            .filter(|&id| !wanted(id))
+            .iter()
+            .filter(|&(&id, entry)| !entry.made && !wanted(id))
+            .map(|(&id, _)| id)
             .collect();
         for id in gone {
             let ready = self.entries.remove(&id).and_then(|entry| entry.ready);

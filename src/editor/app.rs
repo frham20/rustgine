@@ -20,6 +20,7 @@ use crate::{
     renderer::{EditorFrame, Preview, Renderer},
     scene::Animation,
     terrain::{floor::Floor, trees::Area},
+    vehicle::looks,
     window::DisplayCheck,
     AppResult,
 };
@@ -420,6 +421,14 @@ pub unsafe fn run(host: Host, renderer: &mut Renderer) -> AppResult<()> {
             let lights = view_panel::scene_lights(&state.entities);
             let mut models = view_panel::scene_models(&state.entities);
             models.extend(shell.dropping);
+            if let Some(game) = &shell.playing {
+                for (id, make) in looks::models() {
+                    if !renderer.models().knows(id) {
+                        renderer.models().add(make(id));
+                    }
+                }
+                models.extend(looks::instances(&game.vehicle));
+            }
             let kind = shell.library.workspace;
             let shows_preview = shows_library && shell.library.pane.rect.is_some();
             let previewed = (kind == Workspace::Models && shows_preview)

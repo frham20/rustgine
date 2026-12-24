@@ -63,7 +63,14 @@ pub(super) struct Upload {
 struct Request {
     id: ModelId,
     ticket: u64,
-    path: PathBuf,
+    source: Source,
+}
+
+/// Where a model comes from.
+pub(super) enum Source {
+    File(PathBuf),
+    /// The program made it.
+    Made(Box<Model>),
 }
 
 pub(super) struct Answer {
@@ -85,8 +92,12 @@ impl Loader {
         let (done, answers) = channel();
         let device = device.clone();
         thread::spawn(move || {
-            for Request { id, ticket, path } in work {
-                let upload = file::load(&path).and_then(|model| {
+            for Request { id, ticket, source } in work {
+                let model = match source {
+                    Source::File(path) => file::load(&path),
+                    Source::Made(model) => Ok(*model),
+                };
+                let upload = model.and_then(|model| {
                     unsafe { upload(&device, model) }.map_err(|error| error.to_string())
                 });
                 if done.send(Answer { id, ticket, upload }).is_err() {
@@ -97,10 +108,10 @@ impl Loader {
         Self { requests, answers }
     }
 
-    pub fn ask(&self, id: ModelId, ticket: u64, path: PathBuf) {
+    pub fn ask(&self, id: ModelId, ticket: u64, source: Source) {
         // The thread only ends with the loader, or with a failure of its own, after
         // which nothing more is loaded.
-        let _ = self.requests.send(Request { id, ticket, path });
+        let _ = self.requests.send(Request { id, ticket, source });
     }
 
     pub fn answers(&self) -> impl Iterator<Item = Answer> + '_ {

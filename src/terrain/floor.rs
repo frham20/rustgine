@@ -46,10 +46,35 @@ impl<'a> Floor<'a> {
             .fold(f32::MIN, f32::max)
     }
 
+    /// The elevation of the ground as it is drawn near the camera: every cell is cut from
+    /// its first corner to the opposite one, as `groundHeight` of the shaders does.
+    pub fn drawn(&self, xz: Vec2) -> f32 {
+        self.on_roads(xz, |[h00, h10, h01, h11], Vec2 { x: u, y: v }| {
+            if u >= v {
+                h00 + u * (h10 - h00) + v * (h11 - h10)
+            } else {
+                h00 + u * (h11 - h01) + v * (h01 - h00)
+            }
+        })
+    }
+
     /// The elevation of the ground, never under the surface that is drawn: of
     /// the bilinear surface and of the two ways to cut a cell in triangles, the
     /// highest. They agree along the edges of a cell, so this is continuous.
     pub fn ground(&self, xz: Vec2) -> f32 {
+        self.on_roads(xz, |corners, at| {
+            let [h00, h10, h01, h11] = corners;
+            let bilinear = h00
+                + at.x * (h10 - h00)
+                + at.y * (h01 - h00)
+                + at.x * at.y * (h00 - h10 - h01 + h11);
+            bilinear.max(highest_in_cell(corners, at))
+        })
+    }
+
+    /// The elevation that `in_cell` gives from the corners of a cell, at (0, 0), (1, 0),
+    /// (0, 1) and (1, 1), and the place in it, or that of the road there.
+    fn on_roads(&self, xz: Vec2, in_cell: impl Fn([f32; 4], Vec2) -> f32) -> f32 {
         let map = self.map;
         let cells = map.cells as f32;
         let p = xz / map.step_m + Vec2::splat(cells * 0.5);
@@ -62,8 +87,7 @@ impl<'a> Floor<'a> {
         let (u, v) = (p.x - x as f32, p.y - z as f32);
         let (h00, h10) = (map.height(x, z), map.height(x + 1, z));
         let (h01, h11) = (map.height(x, z + 1), map.height(x + 1, z + 1));
-        let bilinear = h00 + u * (h10 - h00) + v * (h01 - h00) + u * v * (h00 - h10 - h01 + h11);
-        let ground = bilinear.max(highest_in_cell([h00, h10, h01, h11], Vec2::new(u, v)));
+        let ground = in_cell([h00, h10, h01, h11], Vec2::new(u, v));
         let road = map.roads.shape().cover.height(xz);
         road.map_or(ground, |road| road.max(ground))
     }

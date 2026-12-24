@@ -17,13 +17,13 @@ mod grass;
 mod interface;
 mod models;
 mod pipeline;
-mod player;
 mod renderer;
 mod roads;
 mod runtime;
 mod scene;
 mod terrain;
 mod trees;
+mod vehicle;
 mod window;
 mod window_input;
 

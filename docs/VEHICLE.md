@@ -1,0 +1,48 @@
+# The Jeep of Play
+
+Play drives a Jeep Wrangler Rubicon with four doors. The simulation is in `src/vehicle.rs` and `src/vehicle/` (no Direct3D): a rigid body on four wheels, each with its own suspension. No force pushes the body along. The engine and the brakes turn the wheels, and only the grip of the tires on the ground moves the vehicle, holds it on a slope or lets it slide.
+
+| File | Holds |
+|---|---|
+| `vehicle.rs` | `Vehicle`: the body, the wheels, the steering, the step; `Controls`, the keys |
+| `vehicle/spec.rs` | every number of the Jeep, with where it comes from |
+| `vehicle/tire.rs` | where a tire touches the ground, its load and its grip |
+| `vehicle/drivetrain.rs` | pedals, engine, gearbox, four-wheel drive, brakes |
+| `vehicle/chase.rs` | the camera that follows |
+| `vehicle/looks.rs` | the placeholder: boxes and cylinders |
+
+`editor/ui/play.rs` joins them to the editor: the keys, the start and the end.
+
+## Conventions
+
+Metres, kilograms, seconds, newtons, radians. In the space of the body the origin is the center of mass, 0.75 m above level ground at rest; -Z is forward, +X right, +Y up, as for the entities. The wheels are in the order front left, front right, rear left, rear right.
+
+## A step (480 a second)
+
+1. **Steering.** A held key turns the wheels in 0.55 s, up to 36° (a turning circle of 11.8 m) and less at speed, about what the tires can use. The inner wheel turns more (Ackermann).
+2. **Drivetrain.** The torque of the V6 goes through a torque converter, the eight gears and the axles to the four wheels, a quarter each. The transfer case ties the front and rear shafts strongly together, and the differentials tie the wheels of an axle weakly. The engine lets go of a wheel that spins, and the brakes of one that locks.
+3. **Suspension.** Each hub moves by itself along the up axis of the body, with its own mass, between the tire and a spring with a shock absorber, stops at both ends (12 cm up, 13 cm down) and the sway bar of its axle.
+4. **Tire.** The ground is read at nine places along the wheel, and the nearest point of that profile to the hub gives the contact, so a wheel climbs what is in front of it and not only what is under it. The load comes from how much the tire is squeezed. The grip comes from the slip, forward and sideways together, through the rubber (`Tire::bend`), a spring that lets go as the wheel rolls: this is what keeps a stopped vehicle still on a slope. It is at most 0.85 of the load, and 0.68 when the tire slides.
+5. **Body.** The forces of the wheels, of the hull where it touches the ground (16 points), of the air and of the water turn and move it.
+
+The ground is `Floor::drawn`: the triangles that are drawn near the camera, and the roads. The pose that is drawn is between the last two steps. A frame of 60 a second costs under 0.1 ms.
+
+## Keys
+
+W accelerates, S brakes, A and D steer, Space is the handbrake, which locks the rear wheels and lets go of their shaft. S backs up only when it is pressed again once the vehicle has stopped; W then brakes and goes forward again.
+
+## Camera
+
+The mouse turns it around the vehicle, 7 m away. After 1.5 s without the mouse it comes back behind a vehicle that goes forward at more than 7 km/h. It stays 1.83 m above the ground and 0.5 m above the water.
+
+## Looks
+
+`looks::models` makes three models (the body, a wheel, a link of the suspension) that the renderer keeps (`Models::add`), and `looks::instances` places them each frame: the body, four wheels that steer, roll and go up and down, and for each a spring and an arm stretched from the body to the hub. A real model with a skeleton only has to replace this file: `Wheel` has what its bones need (`travel`, `steer`, `angle`).
+
+## Limits
+
+- The real Rubicon has solid axles; the wheels here are independent on purpose.
+- One kind of ground: mud, snow and asphalt grip the same. Trees and entities are not solid.
+- No low range, no lockers, no sound. Water only slows the vehicle.
+- A vehicle on its roof stays there: Escape, then Play, starts again.
+- The sun shadows of the plants and the models are drawn again at each frame while the Jeep moves.

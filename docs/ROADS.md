@@ -46,7 +46,7 @@ At most 20 000 points and 2 000 roads.
 
 `Shape::cover` sorts the pieces of all the roads by square of the map plane, 16 m wide or more, so that a place is looked up at once.
 
-* `Floor` stands on the deck and its shoulders: the player and the cameras do too, and entities put on the ground.
+* `Floor` stands on the deck and its shoulders: the wheels of the Jeep and the cameras do too, and entities put on the ground.
 * No tree is sown less than 3.5 m from a shoulder. A tree placed by hand that a road covers stays in the map, out of sight.
 * No blade of grass stands on a road. The same squares are on the GPU (`renderer/roads.rs`, `road_cover.hlsli`), where `roadIsNear` decides for each patch; far away, where a patch is several metres wide, the grass ends that much earlier.
 * The lakes and rivers are those of the natural relief: a road neither dams a river nor drains a lake. Their surface is left out of every cell that a road touches (`inland_mesh`), so a road crosses a river on a bank, with the water on both sides. The sea and the lakes at the water level are a plane: a road whose height is Fixed under it is under water.

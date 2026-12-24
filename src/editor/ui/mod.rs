@@ -41,7 +41,6 @@ use crate::{
     camera::Camera,
     ecs::{component::Camera as EntityCamera, id::EntityId, world::World},
     interface::{Sketch, VK_ESCAPE, VK_HOME},
-    player::Player,
     renderer::{Guide, RenderMode, Renderer, RoadMark},
     scene::{Animation, ModelInstance},
 };
@@ -136,8 +135,8 @@ pub struct Shell {
     pub fps: u32,
     /// Set by the View menu: every setting goes back to its default.
     pub reset_settings: bool,
-    /// The person that the camera is while the game plays.
-    pub playing: Option<Player>,
+    /// The vehicle and its camera, while the game plays.
+    pub playing: Option<play::Game>,
     /// The camera entity that the view shows the scene through, in place of the
     /// editor's camera, which it leaves as it was.
     pub through: Option<EntityId>,
@@ -341,6 +340,19 @@ fn menus(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
     });
 }
 
+/// The speed and the gear of the vehicle, and the keys that drive it.
+fn play_status(shell: &Shell) -> String {
+    let driven = shell.playing.as_ref().map(|game| &game.vehicle);
+    let (speed, gear) = driven.map_or_else(Default::default, |vehicle| {
+        (vehicle.speed().abs() * 3.6, vehicle.gear())
+    });
+    format!(
+        "{speed:.0} km/h   Gear {gear}   |   W accelerate   S brake, reverse   A/D steer   \
+         Space handbrake   Esc leaves Play   |   {} FPS",
+        shell.fps
+    )
+}
+
 /// The facts of the map on the left of the status bar, and the controls on the right.
 fn scene_status(ui: &Ui, state: &EditorState, shell: &Shell) {
     let map = &state.map;
@@ -364,10 +376,7 @@ fn scene_status(ui: &Ui, state: &EditorState, shell: &Shell) {
     }
     let speed = shell.camera.speed_kmh;
     let controls = match shell.camera_mode {
-        _ if shell.playing.is_some() => format!(
-            "WASD walk   Shift run   Space jump   Esc leaves Play   |   {} FPS",
-            shell.fps
-        ),
+        _ if shell.playing.is_some() => play_status(shell),
         CameraMode::Fly if shell.pane.input.flying => {
             format!("WASD, Q/E fly  Shift faster  Wheel {speed:.0} km/h")
         }

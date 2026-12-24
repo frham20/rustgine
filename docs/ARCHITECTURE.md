@@ -20,7 +20,8 @@ Dependencies (`Cargo.toml`): `windows`, `glam`, `rayon`, `gpui-kit` (the interfa
 | `src/display.rs` | Adapter choice, HDR/SDR detection and levels |
 | `src/capture.rs` | GPU timestamps and read-back of pictures |
 | `src/scene.rs` | `Frame` constants, `Animation` (the clocks of the wind), the settings structs of the effects |
-| `src/camera.rs`, `src/player.rs`, `src/fps.rs` | Fly camera, walking body, frame pacing |
+| `src/camera.rs`, `src/fps.rs` | Fly camera, frame pacing |
+| `src/vehicle.rs`, `src/vehicle/` | The Jeep of Play: its physics, its camera and its placeholder ([VEHICLE](VEHICLE.md)) (no Direct3D) |
 | `src/clouds.rs` | Cloud layers, presets, drift |
 | `src/atmosphere.rs` | The atmosphere of a map (time, Sun, air, lens, clouds, god rays) as data, and its words in `.rgterrain` (no Direct3D) |
 | `src/ecs.rs`, `src/ecs/` | The entities of a scene as data: identity, names, hierarchy, transform, camera, light and model components ([ENTITIES](ENTITIES.md)) (no Direct3D) |
@@ -34,7 +35,7 @@ Dependencies (`Cargo.toml`): `windows`, `glam`, `rayon`, `gpui-kit` (the interfa
 | `assets/` | Terrain tiles (DDS, see [assets/terrain/README.md](../assets/terrain/README.md)), cloud noise, icon atlas |
 | `tools/` | Python scripts that bake the cloud noise and the rock detail slopes |
 
-**Dependency rule:** the editor depends on the engine, never the reverse. `src/terrain/map.rs`, `generator/`, `trees.rs`, `vista.rs`, `water.rs`, `surroundings.rs`, `floor.rs`, everything in `src/trees/`, `src/roads/` and everything in `src/biomes/`, `src/ecs/`, `src/models/` and `src/atmosphere.rs` use no Direct3D.
+**Dependency rule:** the editor depends on the engine, never the reverse. `src/terrain/map.rs`, `generator/`, `trees.rs`, `vista.rs`, `water.rs`, `surroundings.rs`, `floor.rs`, everything in `src/trees/`, `src/roads/` and everything in `src/biomes/`, `src/ecs/`, `src/models/`, `src/vehicle/` and `src/atmosphere.rs` use no Direct3D.
 
 ## Startup (`main.rs`)
 

@@ -101,9 +101,9 @@ Type of landscape (a drop-down), seed (with a **Random** button beside it), size
 
 New (flat map of a chosen size and spacing, in the sea; at first 1 km at 1 m, the map that the editor starts with, with no entities), Open, Save, Save As (the file keeps the entities: see [ENTITIES](ENTITIES.md#files)), with a question before unsaved changes are lost. The menu records a request; `file_menu::perform` shows the dialog between frames.
 
-## Play mode (`ui/play.rs`, `player.rs`)
+## Play mode (`ui/play.rs`, `vehicle/`)
 
-The play button starts the game in the Viewport, which it shows if it was hidden. The interface stays around it and follows the game (the status bar gives the keys and the place of the camera), but the game holds the mouse and the keys, so nothing in the panels answers until Escape, which leaves the camera where the player's eyes were. The body starts at the camera, at most 50 m above the ground; if a camera entity has **Play from here**, it starts at that entity instead, looking where it looks (yaw and pitch; the roll is dropped) and seeing with its field of view and near plane, which `Camera::lens` carries and Escape resets ([ENTITIES](ENTITIES.md#in-the-editor)). Walk 1.4 m/s, run 5 m/s (Shift), jump 0.5 m (Space), eyes 1.83 m, gravity 9.81, slopes above about 50° stop, water slows from 0.4 m and is a wall beyond 3 m, trees are not solid. Physics at 120 Hz with interpolation. No editing; disabled while generating.
+The play button starts the game in the Viewport, which it shows if it was hidden. The interface stays around it and follows the game (the status bar gives the speed, the gear and the keys), but the game holds the mouse and the keys, so nothing in the panels answers until Escape, which leaves the camera where that of the game was. A Jeep falls from 0.7 m onto the ground, 7 m in front of the place where the camera is, whatever its height; if a camera entity has **Play from here**, it is in front of that entity instead, headed where it looks and seen with its lens ([ENTITIES](ENTITIES.md#in-the-editor)). W accelerates, S brakes (pressed again once stopped, it backs up), A and D steer, Space is the handbrake, and the mouse turns the camera around the vehicle. How it drives is in [VEHICLE](VEHICLE.md). No editing; disabled while generating.
 
 ## Camera and viewport
 
