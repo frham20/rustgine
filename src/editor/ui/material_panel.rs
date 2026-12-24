@@ -88,7 +88,8 @@ fn pictures(ui: &Ui, column: f32, material: &Pbr) -> Option<Asked> {
                     .file_name()
                     .map_or_else(Default::default, |file| file.to_string_lossy());
                 let [width, height] = map.size;
-                ui.text_dim(format!("{file}, {width} x {height}"));
+                // The size first: a long name is cut off at the edge of the panel.
+                ui.text_dim(format!("{width} x {height}, {file}"));
                 tooltip(ui, &map.source);
                 if slot.is_single() {
                     label(ui, column, "Channel");

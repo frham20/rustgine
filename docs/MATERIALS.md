@@ -34,7 +34,7 @@ Magic `RGMATER\0`, `u32` version, `u64` identity, `u64` hash of the content, `u6
 
 One file per material, in `RG_MATERIALS` or `%APPDATA%\Rustgine\materials`. The name of a material is the name of its file and may change; its identity does not, and is what the models keep. A damaged file, or a copy of another made outside the editor, is not listed, and the library says so.
 
-**Import.** Each material of an imported model becomes one of the library ([MODELS](MODELS.md#import-modelsusdrs-modelsusdmaterialsrs-modelsusdskeletonrs)), under its name in the file, or the name of the model if the file gives none. One that has the same numbers and pictures as a material of that name (or that name and a number) is that material: two models made from the same file share them. Else a taken name gets a number.
+**Import.** Each material of an imported model becomes one of the library ([MODELS](MODELS.md#import-modelsusdrs-modelsusdmaterialsrs-modelsusdskeletonrs)), under its name in the file, or the name of the model if the file gives none. One that has the same numbers and pictures as a material of that name (or that name and a number) is that material: two models made from the same file share them. So do two models from unrelated files whose materials agree in both, such as two plain grey ones called `Metal`, and a change to one shows on both. Else a taken name gets a number.
 
 ## In the Asset Library (`editor/ui/material_panel.rs`, `editor/ui/material_preview.rs`)
 
@@ -51,4 +51,4 @@ A change shows at once, on the sphere and on every model in the scene that wears
 
 ## Drawing
 
-The preview uses the light of the preview of the models (`model_preview.hlsl`), and the scene draws a material as part of a model ([MODELS](MODELS.md#drawing-renderermodels-shadersmodelhlsl)). The loading thread of the models reads the file, packs the roughness into the green and the metal into the blue of one picture, and makes the smaller levels. A material takes up to three textures of video memory, uncompressed: 22 MB for each of 2048 x 2048.
+The preview uses the light of the preview of the models (`model_preview.hlsl`), and the scene draws a material as part of a model ([MODELS](MODELS.md#drawing-renderermodels-shadersmodelhlsl)). The loading thread of the models reads the file, packs the roughness into the green and the metal into the blue of one picture, and makes the smaller levels. A material takes up to three textures of video memory, uncompressed: 22 MB for each of 2048 x 2048. Materials do not share textures: two made from the same pictures each have their own, in memory and in their files.
