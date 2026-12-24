@@ -10,7 +10,7 @@
 //! worked out again anywhere, in any order, and goes back to the natural relief, to the
 //! bit, once no road reaches it.
 
-use super::shape::{Line, Node, Section, Shape, Station};
+use super::shape::{nearest, Line, Node, Section, Shape, Station};
 use crate::terrain::map::{DirtyRect, TerrainMap};
 use glam::{UVec2, Vec2};
 use rayon::prelude::*;
@@ -83,6 +83,8 @@ enum Part<'a> {
     Road(&'a Line, Range<usize>),
     /// A place where roads end, for the ground that is behind all of them.
     Node(&'a Node),
+    /// The deck of an intersection.
+    Pad(&'a Node),
 }
 
 /// A piece of the roads that is near a tile or not as a whole.
@@ -113,6 +115,16 @@ impl<'a> Chunk<'a> {
     }
 
     fn node(node: &'a Node, step_m: f32) -> Self {
+        if !node.rim.is_empty() {
+            return Self {
+                extent: Extent::of(node.rim.iter().map(|rim| rim.at)),
+                low: node.y - UNDER_M,
+                high: node.y - UNDER_M,
+                strip: strip(&beside(node), step_m),
+                slope: node.section.slope,
+                part: Part::Pad(node),
+            };
+        }
         Self {
             extent: Extent::of([node.at].into_iter()),
             low: node.y - UNDER_M,
@@ -128,6 +140,7 @@ impl<'a> Chunk<'a> {
     /// beside itself has several.
     fn nearest(&self, p: Vec2, mut visit: impl FnMut(f32, f32, &Section)) {
         match &self.part {
+            Part::Pad(node) => visit(from_pad(node, p), node.y - UNDER_M, &beside(node)),
             Part::Node(node) => {
                 let from = p - node.at;
                 let behind = |direction: Vec2| from.dot(direction) <= 1e-2;
@@ -166,6 +179,33 @@ impl<'a> Chunk<'a> {
                 }
             }
         }
+    }
+}
+
+/// What is around the deck of an intersection.
+fn beside(node: &Node) -> Section {
+    Section {
+        half: 0.0,
+        ..node.section
+    }
+}
+
+/// How far a place is from the deck of an intersection.
+fn from_pad(node: &Node, p: Vec2) -> f32 {
+    let mut within = false;
+    let mut distance = f32::MAX;
+    for (i, a) in node.rim.iter().enumerate() {
+        let (a, b) = (a.at, node.rim[(i + 1) % node.rim.len()].at);
+        distance = distance.min(nearest(a, b, p).1);
+        // Whether a line from `p` toward +X crosses this side.
+        if (a.y > p.y) != (b.y > p.y) && p.x < a.x + (b.x - a.x) * (p.y - a.y) / (b.y - a.y) {
+            within = !within;
+        }
+    }
+    if within {
+        0.0
+    } else {
+        distance
     }
 }
 
@@ -238,7 +278,8 @@ impl Tiles {
             }
             for node in &shape.nodes {
                 let same = |other: &&Node| {
-                    (other.at, other.y, other.section) == (node.at, node.y, node.section)
+                    (other.at, other.y, other.section, &other.rim)
+                        == (node.at, node.y, node.section, &node.rim)
                         && (other.mouths.iter().map(|m| m.direction))
                             .eq(node.mouths.iter().map(|m| m.direction))
                 };

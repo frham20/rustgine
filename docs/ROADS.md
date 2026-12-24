@@ -20,6 +20,7 @@ At most 20 000 points and 2 000 roads.
 * In plan, a centripetal Catmull-Rom curve through the points. In height, a monotone cubic, which never goes above or below the two points it is between.
 * Two ends that meet go on into each other: same direction, same slope, and the width changes over 10 m per metre of difference.
 * Where three stretches or more meet (`Node::is_intersection`), all of them have the height of the point until they are clear of each other, and a little beyond. That keeps every branch level across.
+* `Node::rim` is the edge of the deck of an intersection: the ends of its roads, 4 m and a shoulder beyond the place where they are clear of each other, and round corners between them. The ground under it is level (`Part::Pad` of the carving).
 * `faults` lists what cannot be driven: steeper than 15 %, a curve that turns inside the width, a crossing without a connection, two intersections too close to each other. The view shows them in red and the properties say which.
 
 ## The ground (`roads/carve.rs`, `roads/layer.rs`)
@@ -35,10 +36,11 @@ At most 20 000 points and 2 000 roads.
 
 `RoadMesh` turns a line into triangles, seven vertices across each station: the deck, the shoulders that go down to the ground, and an apron that goes on 1.6 m below it. What one sees as the edge of a road is therefore the line where it meets the ground, also where a wide grid leaves the ground lower than it should be.
 
-* `renderer.map().update_roads(shape)` runs every frame and does nothing while the `Arc<Shape>` is the one on screen. Otherwise only the roads that differ get new buffers.
+* `Source::all` says which meshes there are: each road without the stretches that its intersections take, and each intersection, a level fan around its point. Nothing overlaps, so nothing flickers. An intersection has the surface of the road that goes through it, or else of the widest one, and the others go from that surface to their own over 3 m.
+* `renderer.map().update_roads(shape)` runs every frame and does nothing while the `Arc<Shape>` is the one on screen. Otherwise only the sources that differ get new buffers.
 * The mesh is culled in parts of 64 stations. A road receives shadows and casts none: the ground under it does.
 * `road.hlsl` draws it into the G-buffer. A vertex says how far it is inside the edge of the deck, and how much of the surface is gravel and dirt. The shoulder takes the colour of the ground around it, which is `terrain_ps` itself.
-* At a distance the ground is simplified and can stand over the deck. The depth of the road is that of a place up to 0.4 % nearer (`projectRoad`), from 50 m on.
+* At a distance the ground is simplified and can stand over the deck. The depth of the road is that of a place up to 0.5 % nearer (`projectRoad`), from 60 m on.
 
 ## In the editor
 

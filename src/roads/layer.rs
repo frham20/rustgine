@@ -128,7 +128,10 @@ mod tests {
             (120.0, -90.0),
             (330.0, 140.0),
         ];
-        network.add_road("Main", wide, &places.map(|at| Place::Ground(at.into())));
+        let main = network.add_road("Main", wide, &places.map(|at| Place::Ground(at.into())));
+        let middle = network.road(main).expect("it was added").points[1];
+        let places = [Place::Point(middle), Place::Ground((-60.0, 120.0).into())];
+        network.add_road("Side", Style::default(), &places);
         let places = [(-300.0, 300.0), (-160.0, 210.0), (40.0, 260.0)];
         network.add_road(
             "Other",
@@ -145,7 +148,17 @@ mod tests {
         for step_m in [4.0, 10.0, 16.0] {
             let mut map = hills(step_m);
             map.set_roads(roads());
-            for line in &map.roads.shape().lines {
+            let shape = map.roads.shape();
+            let node = (shape.nodes.iter()).find(|node| node.is_intersection());
+            let node = node.expect("a road joins another one");
+            for rim in &node.rim {
+                for at in [rim.at, rim.at.lerp(node.at, 0.5)] {
+                    let ground = map.height_at(at);
+                    assert!(ground <= node.y - 0.04, "{ground} over {}", node.y);
+                    assert!(ground > node.y - 1.5, "{ground} under {}", node.y);
+                }
+            }
+            for line in &shape.lines {
                 for station in &line.stations {
                     let across = |x: f32| map.height_at(station.at + station.side() * x);
                     let half = station.section.half;

@@ -4,16 +4,18 @@
 
 use super::{
     carve::UNDER_M,
-    network::Surface,
-    shape::{Line, Station},
+    network::{PointId, RoadId, Surface},
+    shape::{Line, Node, Shape, Station},
 };
-use glam::Vec3;
+use glam::{Vec2, Vec3};
 use std::ops::Range;
 
 /// The apron around the shoulders, which goes on under the ground: on a wide grid the
 /// ground can lie lower than it should.
 const APRON_M: f32 = 0.75;
 const APRON_DEPTH_M: f32 = 1.6;
+/// A road takes this long to go from the surface of another one to its own.
+const BLEND_M: f32 = 3.0;
 /// Stations of a road whose triangles are drawn or not as a whole.
 const PART: usize = 64;
 
@@ -62,12 +64,122 @@ fn rib(station: &Station) -> Rib {
     ]
 }
 
+/// A part of a road between two intersections, or up to its ends.
+#[derive(Clone, Copy, PartialEq)]
+pub struct Stretch {
+    /// Where it begins and ends along the road.
+    ends: [f32; 2],
+    /// The surface that it goes on from at each end, and how much of it there is there.
+    from: [Option<(Surface, f32)>; 2],
+}
+
+impl Stretch {
+    /// The share of gravel and of dirt at `s`.
+    fn look(&self, own: Surface, s: f32) -> [f32; 2] {
+        let mut mixed = look(own);
+        for (end, from) in self.ends.iter().zip(&self.from) {
+            let Some((other, most)) = *from else {
+                continue;
+            };
+            let share = most * (1.0 - (s - end).abs() / BLEND_M).max(0.0);
+            let other = look(other);
+            mixed = [0, 1].map(|i| mixed[i] + (other[i] - mixed[i]) * share);
+        }
+        mixed
+    }
+}
+
+/// What one mesh is made from: a road without its intersections, or an intersection. Two
+/// that are equal give the same mesh.
+#[derive(PartialEq)]
+pub enum Source<'a> {
+    Road(&'a Line, Vec<Stretch>),
+    Pad(&'a Node),
+}
+
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+pub enum SourceId {
+    Road(RoadId),
+    Pad(PointId),
+}
+
+impl<'a> Source<'a> {
+    /// All the meshes of the roads of `shape`.
+    pub fn all(shape: &'a Shape) -> Vec<Self> {
+        let mut cuts: Vec<Vec<(f32, f32, Surface)>> = vec![Vec::new(); shape.lines.len()];
+        let mut joins = vec![[None; 2]; shape.lines.len()];
+        for node in &shape.nodes {
+            for mouth in &node.mouths {
+                if node.is_intersection() {
+                    let (a, b) = (mouth.node_s, mouth.edge_s);
+                    cuts[mouth.line].push((a.min(b), a.max(b), node.surface));
+                } else {
+                    let end = usize::from(mouth.node_s > 0.0);
+                    let other = node.mouths.iter().find(|other| *other != mouth);
+                    joins[mouth.line][end] =
+                        other.map(|other| (shape.lines[other.line].surface, 0.5));
+                }
+            }
+        }
+        let roads = (shape.lines.iter().zip(cuts).zip(joins)).map(|((line, mut cuts), joins)| {
+            cuts.sort_by(|a, b| a.0.total_cmp(&b.0));
+            let mut stretches = Vec::new();
+            let (mut from, mut other) = (0.0, joins[0]);
+            for (low, high, surface) in cuts {
+                stretches.push(Stretch {
+                    ends: [from, low],
+                    from: [other, Some((surface, 1.0))],
+                });
+                (from, other) = (high, Some((surface, 1.0)));
+            }
+            stretches.push(Stretch {
+                ends: [from, line.length()],
+                from: [other, joins[1]],
+            });
+            // Nothing is left of what lies between the two halves of an intersection.
+            stretches.retain(|stretch| stretch.ends[1] - stretch.ends[0] > 0.01);
+            Self::Road(line, stretches)
+        });
+        let pads = (shape.nodes.iter())
+            .filter(|node| node.is_intersection())
+            .map(Self::Pad);
+        roads.chain(pads).collect()
+    }
+
+    pub fn id(&self) -> SourceId {
+        match self {
+            Self::Road(line, _) => SourceId::Road(line.id),
+            Self::Pad(node) => SourceId::Pad(node.point),
+        }
+    }
+
+    pub fn mesh(&self) -> RoadMesh {
+        let mut mesh = RoadMesh::default();
+        match self {
+            Self::Road(line, stretches) => {
+                for stretch in stretches {
+                    mesh.add_stretch(line, stretch);
+                }
+            }
+            Self::Pad(node) => mesh.add_pad(node),
+        }
+        mesh
+    }
+}
+
 impl RoadMesh {
-    pub fn of_line(line: &Line) -> Self {
-        let mut mesh = Self::default();
-        let stations = &line.stations;
+    fn add_stretch(&mut self, line: &Line, stretch: &Stretch) {
+        let first = self.vertices.len();
+        let [from, to] = stretch.ends;
+        let between = (line.stations.iter()).filter(|station| {
+            // Not so near an end that the triangles have no length.
+            station.s > from + 0.05 && station.s < to - 0.05
+        });
+        let stations: Vec<Station> = (std::iter::once(line.at(from)))
+            .chain(between.copied())
+            .chain([line.at(to)])
+            .collect();
         let last = stations.len() - 1;
-        let look = look(line.surface);
         let normals: Vec<Vec3> = (0..=last)
             .map(|i| {
                 let (a, b) = (&stations[i.max(1) - 1], &stations[(i + 1).min(last)]);
@@ -76,22 +188,73 @@ impl RoadMesh {
                 Vec3::new(-run.x, 1.0, -run.y).normalize()
             })
             .collect();
+        let look = |station: &Station| stretch.look(line.surface, station.s);
         // Beyond an end that no other road goes on from, the deck goes down like its sides.
-        if !line.shared[0] {
-            for (beyond, under) in end_ribs(&stations[0]) {
-                mesh.rib(&stations[0], -beyond, under, normals[0], look);
+        if from == 0.0 && !line.shared[0] {
+            let end = &stations[0];
+            for (beyond, under) in end_ribs(end) {
+                self.rib(end, -beyond, under, normals[0], look(end));
             }
         }
         for (station, &normal) in stations.iter().zip(&normals) {
-            mesh.rib(station, 0.0, 0.0, normal, look);
+            self.rib(station, 0.0, 0.0, normal, look(station));
         }
-        if !line.shared[1] {
-            for (beyond, under) in end_ribs(&stations[last]).into_iter().rev() {
-                mesh.rib(&stations[last], beyond, under, normals[last], look);
+        if to == line.length() && !line.shared[1] {
+            let end = &stations[last];
+            for (beyond, under) in end_ribs(end).into_iter().rev() {
+                self.rib(end, beyond, under, normals[last], look(end));
             }
         }
-        mesh.join_ribs();
-        mesh
+        self.join_ribs(first);
+    }
+
+    /// The level deck of an intersection, as a fan around its point, and its shoulders.
+    fn add_pad(&mut self, node: &Node) {
+        let [gravel, dirt] = look(node.surface);
+        let mut add = |at: Vec2, under: f32, inside: f32| {
+            self.vertices.push(RoadVertex {
+                position: [at.x, node.y - under, at.y],
+                normal: [0.0, 1.0, 0.0],
+                inside,
+                gravel,
+                dirt,
+            });
+        };
+        add(node.at, 0.0, node.section.half);
+        for rim in &node.rim {
+            let foot = rim.at + rim.out * rim.shoulder;
+            add(rim.at, 0.0, rim.inside);
+            add(foot, UNDER_M, -1.0);
+            add(foot + rim.out * APRON_M, UNDER_M + APRON_DEPTH_M, -1.5);
+        }
+        let count = node.rim.len();
+        for (i, rim) in node.rim.iter().enumerate() {
+            let next = (i + 1) % count;
+            let (a, b) = (1 + 3 * i as u32, 1 + 3 * next as u32);
+            self.indices.extend([0, b, a]);
+            if rim.out != Vec2::ZERO && node.rim[next].out != Vec2::ZERO {
+                for k in 0..2 {
+                    let (a, b) = (a + k, b + k);
+                    self.indices.extend([a, b, b + 1, a, b + 1, a + 1]);
+                }
+            }
+        }
+        self.end_part(0, 0..self.vertices.len());
+    }
+
+    /// Closes the part that begins at the index `from` and has these vertices.
+    fn end_part(&mut self, from: usize, vertices: Range<usize>) {
+        let corners = self.vertices[vertices].iter();
+        let (low, high) = corners
+            .map(|v| Vec3::from_array(v.position))
+            .fold((Vec3::INFINITY, Vec3::NEG_INFINITY), |(low, high), p| {
+                (low.min(p), high.max(p))
+            });
+        self.parts.push(Part {
+            indices: from as u32..self.indices.len() as u32,
+            low,
+            high,
+        });
     }
 
     /// Adds the vertices across the road at a station, or `beyond` it and `under` its deck.
@@ -113,31 +276,21 @@ impl RoadMesh {
         }
     }
 
-    /// The triangles between each rib and the next one.
-    fn join_ribs(&mut self) {
+    /// The triangles between each rib and the next one, from the vertex `start`.
+    fn join_ribs(&mut self, start: usize) {
         const WIDE: usize = size_of::<Rib>() / size_of::<(f32, f32, f32)>();
-        let ribs = self.vertices.len() / WIDE;
+        let ribs = (self.vertices.len() - start) / WIDE;
         for first in (0..ribs - 1).step_by(PART) {
             let end = (first + PART).min(ribs - 1);
-            let from = self.indices.len() as u32;
+            let from = self.indices.len();
             for row in first..end {
                 for k in 0..WIDE - 1 {
-                    let a = (row * WIDE + k) as u32;
+                    let a = (start + row * WIDE + k) as u32;
                     let c = a + WIDE as u32;
                     self.indices.extend([a, a + 1, c + 1, a, c + 1, c]);
                 }
             }
-            let corners = self.vertices[first * WIDE..(end + 1) * WIDE].iter();
-            let (low, high) = corners
-                .map(|v| Vec3::from_array(v.position))
-                .fold((Vec3::INFINITY, Vec3::NEG_INFINITY), |(low, high), p| {
-                    (low.min(p), high.max(p))
-                });
-            self.parts.push(Part {
-                indices: from..self.indices.len() as u32,
-                low,
-                high,
-            });
+            self.end_part(from, start + first * WIDE..start + (end + 1) * WIDE);
         }
     }
 }

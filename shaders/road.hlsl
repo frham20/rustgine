@@ -20,11 +20,11 @@ struct RoadPixel {
 // The ground of the distance is simplified and can stand over the deck. The depth of the road is
 // therefore that of a place a little nearer, in proportion to the distance: none of it close by,
 // where the ground is exact.
-static const float NEARER = 0.004;
+static const float NEARER = 0.005;
 
 float4 projectRoad(float3 world) {
     float3 seen = bent(world) - camera.xyz;
-    float nearer = NEARER * smoothstep(50, 800, length(seen));
+    float nearer = NEARER * smoothstep(5, 60, length(seen));
     return mul(viewProjection, float4(camera.xyz + seen * (1 - nearer), 1));
 }
 

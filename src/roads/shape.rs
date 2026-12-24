@@ -20,7 +20,9 @@ pub const MAX_GRADE: f32 = 0.15;
 const ABOVE_WATER_M: f32 = 1.0;
 /// What an intersection adds to each road beyond the place where it is clear of the
 /// others, for the corners to be round.
-const CORNER_M: f32 = 2.5;
+const CORNER_M: f32 = 4.0;
+/// About how far apart the points around the corners of an intersection are.
+const RIM_M: f32 = 0.7;
 /// How far the height of an intersection goes on beyond its edge: more than one
 /// station, so that the road is still level right at the edge.
 const LEVEL_M: f32 = 2.0 * STATION_M;
@@ -76,6 +78,17 @@ impl Station {
     pub fn side(&self) -> Vec2 {
         self.direction.perp()
     }
+
+    fn lerp(&self, other: &Self, t: f32) -> Self {
+        let mix = |a: f32, b: f32| a + (b - a) * t;
+        Self {
+            at: self.at.lerp(other.at, t),
+            direction: (self.direction.lerp(other.direction, t)).normalize_or(self.direction),
+            y: mix(self.y, other.y),
+            s: mix(self.s, other.s),
+            section: self.section.lerp(other.section, t),
+        }
+    }
 }
 
 /// A road from one end to the other.
@@ -93,6 +106,14 @@ pub struct Line {
 impl Line {
     pub fn length(&self) -> f32 {
         self.stations.last().map_or(0.0, |last| last.s)
+    }
+
+    /// The road at `s` metres from its start.
+    pub fn at(&self, s: f32) -> Station {
+        let next = (self.stations.partition_point(|station| station.s < s))
+            .clamp(1, self.stations.len() - 1);
+        let (a, b) = (&self.stations[next - 1], &self.stations[next]);
+        a.lerp(b, ((s - a.s) / (b.s - a.s)).clamp(0.0, 1.0))
     }
 }
 
@@ -117,6 +138,23 @@ pub struct Node {
     /// The widest of what meets there.
     pub section: Section,
     pub mouths: Vec<Mouth>,
+    /// The surface of the road that goes on through it, or else of the widest one.
+    pub surface: Surface,
+    /// The edge of the deck of an intersection, all around it; empty where only two ends
+    /// meet. The roads begin where it ends.
+    pub rim: Vec<Rim>,
+}
+
+/// A point of the edge of an intersection. They go around with the X axis toward the Z axis.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Rim {
+    pub at: Vec2,
+    /// Away from the deck, of length 1. Zero in the middle of the end of a road, where the
+    /// deck goes on.
+    pub out: Vec2,
+    pub shoulder: f32,
+    /// How far it is from the sides of the road that ends there.
+    pub inside: f32,
 }
 
 impl Node {
@@ -250,6 +288,9 @@ impl Shape {
                 }
             }
         }
+        for node in nodes.iter_mut().filter(|node| node.is_intersection()) {
+            node.rim = rim(&lines, node);
+        }
         find_faults(&lines, &nodes, &mut faults);
         Self {
             lines,
@@ -382,12 +423,24 @@ fn node(
             }
         }
     }
+    let through = |line: usize| {
+        uses.iter()
+            .any(|&(index, at)| index == line && at > 0 && at + 1 < lines[index].knots.len())
+    };
+    let main = (mouths.iter().map(|mouth| mouth.line)).max_by(|&a, &b| {
+        let width = |line: usize| lines[line].stations[0].section.half;
+        (through(a).cmp(&through(b)))
+            .then(width(a).total_cmp(&width(b)))
+            .then(b.cmp(&a))
+    });
     Node {
         point,
         at: widest.at,
         y,
         section: widest.section,
+        surface: main.map(|line| lines[line].surface).unwrap_or_default(),
         mouths,
+        rim: Vec::new(),
     }
 }
 
@@ -426,8 +479,87 @@ fn edge_of(
             })
         })
     });
-    let away = clear.map_or(f32::MAX, |station| (station.s - start).abs() + CORNER_M);
+    let shoulder = (mouths.iter())
+        .map(|mouth| lines[mouth.line].stations[0].section.shoulder)
+        .fold(0.0, f32::max);
+    let corner = CORNER_M + shoulder;
+    let away = clear.map_or(f32::MAX, |station| (station.s - start).abs() + corner);
     (away.min(room), away > room)
+}
+
+/// The edge of an intersection: the ends of its roads, and round corners between them.
+fn rim(lines: &[Line], node: &Node) -> Vec<Rim> {
+    // The end of each road, its direction away from the node.
+    let mut ends: Vec<Station> = (node.mouths.iter())
+        .map(|mouth| {
+            let end = lines[mouth.line].at(mouth.edge_s);
+            let sign = (mouth.edge_s - mouth.node_s).signum();
+            Station {
+                direction: end.direction * sign,
+                ..end
+            }
+        })
+        .collect();
+    ends.sort_by(|a, b| {
+        let angle = |end: &Station| (end.at - node.at).to_angle();
+        angle(a).total_cmp(&angle(b))
+    });
+    let mut rim = Vec::new();
+    for (i, end) in ends.iter().enumerate() {
+        let next = &ends[(i + 1) % ends.len()];
+        let half = end.section.half;
+        let (from, to) = (
+            end.at + end.side() * half,
+            next.at - next.side() * next.section.half,
+        );
+        rim.push(Rim {
+            at: end.at - end.side() * half,
+            out: -end.side(),
+            shoulder: end.section.shoulder,
+            inside: 0.0,
+        });
+        rim.push(Rim {
+            at: end.at,
+            out: Vec2::ZERO,
+            shoulder: 0.0,
+            inside: half,
+        });
+        // From the left side of this road to the right side of the next one, along both:
+        // toward the place where the two sides would meet, if they do.
+        let (back, on) = (-end.direction, -next.direction);
+        let gap = from.distance(to);
+        let across = back.perp_dot(on);
+        let handles = if across.abs() > 0.1 {
+            let a = (to - from).perp_dot(on) / across;
+            let b = (to - from).perp_dot(back) / across;
+            let most = 1.5 * gap.max(1.0);
+            (a > 0.0 && b > 0.0).then(|| [a.min(most), b.min(most)])
+        } else {
+            None
+        };
+        let [a, b] = handles.unwrap_or([0.5 * gap; 2]).map(|h| h * 2.0 / 3.0);
+        let bend = [from, from + back * a, to + on * b, to];
+        let around: f32 = bend.windows(2).map(|pair| pair[0].distance(pair[1])).sum();
+        let count = ((around / RIM_M).ceil() as usize).clamp(2, 40);
+        for i in 0..count {
+            let t = i as f32 / count as f32;
+            let u = 1.0 - t;
+            let at = bend[0] * (u * u * u)
+                + bend[1] * (3.0 * u * u * t)
+                + bend[2] * (3.0 * u * t * t)
+                + bend[3] * (t * t * t);
+            let along = (bend[1] - bend[0]) * (u * u)
+                + (bend[2] - bend[1]) * (2.0 * u * t)
+                + (bend[3] - bend[2]) * (t * t);
+            rim.push(Rim {
+                at,
+                out: -along.normalize_or(back).perp(),
+                shoulder: end.section.shoulder * u + next.section.shoulder * t,
+                inside: 0.0,
+            });
+        }
+    }
+    rim
 }
 
 /// The nearest point of a segment to `p`, as a fraction of it, and how far it is.

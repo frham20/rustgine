@@ -4,19 +4,19 @@ use crate::{
     gpu::upload_to_gpu,
     pipeline::{SurfacePass, SurfacePipelines},
     roads::{
-        mesh::{Part, RoadMesh, RoadVertex},
+        mesh::{Part, RoadMesh, RoadVertex, Source},
         shape::Shape,
     },
     scene::Sight,
 };
 use rayon::prelude::*;
-use std::{ops::Range, sync::Arc};
+use std::{collections::BTreeMap, ops::Range, sync::Arc};
 use windows::{
     core::Result,
     Win32::Graphics::{Direct3D12::*, Dxgi::Common::DXGI_FORMAT_R32_UINT},
 };
 
-/// The mesh of a road.
+/// The mesh of a road or of an intersection.
 struct Piece {
     vertices: ID3D12Resource,
     indices: ID3D12Resource,
@@ -59,7 +59,7 @@ impl Piece {
 
 pub(super) struct Roads {
     pipes: SurfacePipelines,
-    /// What the pieces were made from, one for each line.
+    /// What the pieces were made from, one for each `Source`.
     shape: Arc<Shape>,
     pieces: Vec<Piece>,
 }
@@ -87,20 +87,23 @@ impl Roads {
         shape: &Arc<Shape>,
     ) -> Result<()> {
         let mut old: Vec<Option<Piece>> = self.pieces.drain(..).map(Some).collect();
-        let known = &self.shape.lines;
-        let kept: Vec<Option<usize>> = (shape.lines.par_iter())
-            .map(|line| {
-                let at = known.iter().position(|known| known.id == line.id)?;
-                (known[at] == *line).then_some(at)
+        let (before, sources) = (Source::all(&self.shape), Source::all(shape));
+        let known: BTreeMap<_, _> = (before.iter().enumerate())
+            .map(|(i, source)| (source.id(), i))
+            .collect();
+        let kept: Vec<Option<usize>> = (sources.iter())
+            .map(|source| {
+                let i = *known.get(&source.id())?;
+                (before[i] == *source).then_some(i)
             })
             .collect();
-        let fresh: Vec<Option<RoadMesh>> = (shape.lines.par_iter().zip(&kept))
-            .map(|(line, kept)| kept.is_none().then(|| RoadMesh::of_line(line)))
+        let fresh: Vec<Option<RoadMesh>> = (sources.par_iter().zip(&kept))
+            .map(|(source, kept)| kept.is_none().then(|| source.mesh()))
             .collect();
         for (mesh, kept) in fresh.into_iter().zip(kept) {
             let piece = match (mesh, kept.and_then(|i| old[i].take())) {
                 (Some(mesh), _) => Piece::upload(mesh, device, list, staging)?,
-                (None, piece) => piece.expect("each road has a piece of its own"),
+                (None, piece) => piece.expect("each source has a piece of its own"),
             };
             self.pieces.push(piece);
         }
