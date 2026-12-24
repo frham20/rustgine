@@ -126,8 +126,8 @@ fn axes_of(tool: Tool, local: bool, rotation: Quat) -> [Vec3; 3] {
 }
 
 /// Runs once per frame while the Scene workspace shows the view, before the
-/// brushes. `moving` says that a button moves the camera. Returns whether a handle has the mouse, so that a click is not also a
-/// click on a marker.
+/// brushes. `moving` says that a button moves the camera. Returns whether a handle has
+/// the mouse, so that a click is not also a click on a marker.
 pub fn update(
     sketch: &Sketch,
     state: &mut EditorState,
