@@ -2,6 +2,7 @@
 //! window. The editor has one link for each of its windows.
 
 use crate::editor::ui::{
+    camera_mode::CameraMode,
     drop_asset::HeldAsset,
     form::{Event, Forms, Id},
     Workspace, WORKSPACES,
@@ -64,6 +65,8 @@ pub struct Published {
     pub forms: Forms,
     pub workspace: Workspace,
     pub playing: bool,
+    /// How the camera of the view moves.
+    pub camera_mode: CameraMode,
     /// How many events were counted in the forms.
     pub seen: u64,
     /// How many times the layout of the panels was reset.
@@ -97,6 +100,8 @@ pub struct Link {
     pub mouse_over: AtomicBool,
     /// The cursor is held for mouse look.
     pub looking: AtomicBool,
+    /// The bit in `buttons` of the button that holds it.
+    pub look_button: AtomicU8,
     /// The game holds the mouse, whatever its buttons do.
     pub playing: AtomicBool,
     /// The mouse movement that the camera has not taken yet, in pixels.
@@ -122,6 +127,7 @@ impl Link {
             buttons: AtomicU8::new(0),
             mouse_over: AtomicBool::new(false),
             looking: AtomicBool::new(false),
+            look_button: AtomicU8::new(0),
             playing: AtomicBool::new(false),
             look: Default::default(),
             finished: AtomicBool::new(false),

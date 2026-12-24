@@ -34,19 +34,11 @@ const WHEEL_BRUSH_STEP: f32 = 1.1;
 /// What the view keeps from one frame to the next.
 #[derive(Default)]
 pub struct ViewInput {
-    /// The right button went down over the view and is still held.
+    /// The button that moves the camera went down over the view and is still held: the
+    /// right one, or the middle one in the Orbit mode.
     pub flying: bool,
-    /// The same for the middle button, in the Orbit mode.
-    pub sliding: bool,
     /// The same for the left button.
     stroke: bool,
-}
-
-impl ViewInput {
-    /// Whether a button is held that moves the camera.
-    pub fn moves_camera(&self) -> bool {
-        self.flying || self.sliding
-    }
 }
 
 /// The part of the window that a view covers.
@@ -151,9 +143,9 @@ const CAMERAS: [(CameraMode, Icon, &str, &str); 2] = [
         CameraMode::Orbit,
         Icon::OrbitCamera,
         "Orbit camera",
-        "Orbit camera: the right button turns around the selected entity, the wheel goes toward \
-         it and the middle button slides the view. With no entity selected, the right button \
-         looks around and the wheel moves forward and back.",
+        "Orbit camera: the middle button turns around the selected entity, or slides the view \
+         with Shift, and the wheel goes toward the entity. With no entity selected, the middle \
+         button looks around and the wheel moves forward and back.",
     ),
 ];
 const TOOLBAR_HEIGHT: f32 = 32.0;
@@ -221,7 +213,7 @@ fn camera_buttons(ui: &Ui, shell: &mut Shell) {
 /// field or a handle is held.
 pub(super) fn frame_key(sketch: &Sketch, state: &EditorState, shell: &mut Shell, models: &Models) {
     let input = sketch.input;
-    if shell.pane.input.moves_camera() || sketch.busy || input.ctrl() || input.alt() {
+    if shell.pane.input.flying || sketch.busy || input.ctrl() || input.alt() {
         return;
     }
     if sketch.is_key_pressed(VK_X) {
@@ -324,12 +316,11 @@ pub fn draw(
 
     // Only once the button is down: the click frame still holds the mouse
     // movement that led to it.
-    let moving = shell.pane.input.moves_camera();
+    let moving = shell.pane.input.flying;
     let brushing = hovered && !moving && state.tool_active();
-    let orbiting = shell.camera_mode == CameraMode::Orbit;
-    if orbiting {
+    if shell.camera_mode == CameraMode::Orbit {
         // The wheel is the brush's, and a view through a camera entity stays as it is,
-        // until a button moves the camera.
+        // until the button moves the camera.
         let free = hovered && !brushing && !shell.pane.input.stroke && shell.through.is_none();
         let wheel = if moving || free {
             sketch.input.wheel()
@@ -344,16 +335,13 @@ pub fn draw(
         resize_brush(sketch, state);
     }
     let input = &mut shell.pane.input;
-    input.flying &= sketch.is_mouse_down(MouseButton::Right);
-    input.sliding &= sketch.is_mouse_down(MouseButton::Middle);
+    let button = shell.camera_mode.button();
+    input.flying &= sketch.is_mouse_down(button);
     input.stroke &= sketch.is_mouse_down(MouseButton::Left);
-    if !input.moves_camera() && !input.stroke && hovered {
-        if sketch.is_mouse_clicked(MouseButton::Right) {
+    if !input.flying && !input.stroke && hovered {
+        if sketch.is_mouse_clicked(button) {
             input.flying = true;
-            // The editor's camera flies, so the view comes back to it.
-            shell.through = None;
-        } else if orbiting && sketch.is_mouse_clicked(MouseButton::Middle) {
-            input.sliding = true;
+            // The editor's camera moves, so the view comes back to it.
             shell.through = None;
         } else if sketch.is_mouse_clicked(MouseButton::Left) {
             input.stroke = true;
@@ -361,7 +349,7 @@ pub fn draw(
     }
 
     // The same matrix as the one the renderer draws this frame with.
-    let (pressed, moving) = (input.stroke, input.moves_camera());
+    let (pressed, moving) = (input.stroke, input.flying);
     let seen = shell.view_camera(&state.entities);
     let frame = Frame::new(scene_size, &seen, shell.animation, 0.0, false, 80.0, 80.0);
     let mut view = ViewState {
@@ -376,7 +364,7 @@ pub fn draw(
     view.ray = (hovered && !moving).then(|| view.ray_through(mouse));
     match shell.through.and_then(|id| state.entities.name(id)) {
         // Seen through a camera the view is a picture: no tool works on it.
-        Some(name) => frame_of_camera(sketch, &area, name),
+        Some(name) => frame_of_camera(sketch, &area, name, button),
         None => {
             state.view = Some(view);
             if let Some(held) = held.filter(|_| hovered) {
@@ -389,8 +377,9 @@ pub fn draw(
 const CAMERA_FRAME: [f32; 4] = [1.0, 0.78, 0.25, 1.0];
 
 /// The frame and the label that show the view is through a camera.
-fn frame_of_camera(sketch: &Sketch, area: &Area, name: &str) {
-    let label = format!("Camera: {name}   (Esc or the right button to leave)");
+fn frame_of_camera(sketch: &Sketch, area: &Area, name: &str, button: MouseButton) {
+    let button = format!("{button:?}").to_lowercase();
+    let label = format!("Camera: {name}   (Esc or the {button} button to leave)");
     let inset = Vec2::splat(1.5);
     let (min, max) = (area.min + inset, area.max() - inset);
     sketch.rect(min.to_array(), max.to_array(), CAMERA_FRAME, 3.0);

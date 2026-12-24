@@ -18,8 +18,8 @@
 | Where | Input | Effect |
 |---|---|---|
 | Viewport, Fly camera | Right button held | Look; WASD move, Q/E down/up, Shift faster, wheel changes speed |
-| Viewport, Orbit camera, an entity selected | Right button held; wheel; middle button held | Turn around the entity; go toward it, as far as its middle, or away; slide the view, and the point that it turns around |
-| Viewport, Orbit camera, no entity selected | Right button held; wheel; middle button held | Look around; move forward or back, by the camera speed (Shift doubles it); slide the view |
+| Viewport, Orbit camera, an entity selected | Middle button held; Shift + middle button held; wheel | Turn around the entity; slide the view, and the point that it turns around; go toward the entity, as far as its middle, or away |
+| Viewport, Orbit camera, no entity selected | Middle button held; Shift + middle button held; wheel | Look around; slide the view; move forward or back, by the camera speed (Shift doubles it) |
 | Viewport | Wheel (brush active, no camera button held) | Brush radius |
 | Viewport | Left button | Apply the tool; Shift smooths (or erases with a tree tool) |
 | Anywhere | Home | Frame the map |
@@ -34,7 +34,7 @@
 | Asset Library | Ctrl+S, F2, Del, Ctrl+D | Save, rename, delete, copy the open asset |
 | Viewport | Left button on nothing that can be selected (not on a handle, not with a brush) | Select nothing: Properties shows "Nothing selected" |
 | Anywhere (not typing, not flying) | Q, W, E, R | Select, Move, Rotate, Scale tool |
-| Viewport seen through a camera | Escape, right button | Leave the camera view |
+| Viewport seen through a camera | Escape, right button (Fly) or middle button (Orbit) | Leave the camera view |
 | Anywhere | Escape | Put the tool down (ignored in a dialog, a text field or a stroke); leaves Play |
 | Runtime | WASD, Shift (50/100 km/h), click for mouse look, F1, Insert/Delete grass distance, Space pause, +/− exposure, Escape | |
 
@@ -105,12 +105,12 @@ The play button hides the interface and fills the window; Escape returns, leavin
 
 `Camera` (`camera.rs`): eye, yaw, pitch, `lens` (`Lens`: field of view and near plane, 56° and 0.12 m for the editor), `speed_kmh` (10 to 5 000 in the editor), look sensitivity 0.0025 rad per pixel, pitch ±89°. `keep_above` holds the eyes at least 1.83 m over the ground. The viewport (`ui/view_panel.rs`) shows the scene one image pixel per screen pixel and builds the pick ray from the same matrix as the renderer (`Frame::new`).
 
-**Fly and Orbit** (`Shell::camera_mode`, saved as `camera_mode`; Fly at first). The two buttons in the toolbar of the Viewport choose how the scene's camera moves; the preview of a biome always flies. Orbit (`ui/camera_mode.rs`) takes the mouse only, no keys. Its pivot is the middle of the box that **Frame the selection** uses, plus the offset that the middle button gave it (`Shell::orbit`), which another selection, X or a change of mode clears.
+**Fly and Orbit** (`Shell::camera_mode`, saved as `camera_mode`; Fly at first). The two buttons in the toolbar of the Viewport choose how the scene's camera moves; the preview of a biome always flies. Orbit (`ui/camera_mode.rs`) takes the mouse only: the middle button turns, with Shift it slides (Shift may change during a drag), and the right button does nothing. Its pivot is the middle of the box that **Frame the selection** uses, plus the offset that the slides gave it (`Shell::orbit`), which another selection, X or a change of mode clears.
 
 - `Camera::orbit` turns the camera and its place together, so the pivot keeps its distance and its place in the view: selecting an entity does not move the camera. A pivot that is out of sight is looked at when the camera next turns or goes toward it.
 - `Camera::approach` leaves 85 % of the distance per notch, less 5 cm, and stops on the pivot.
 - Where the ground is in the way, both climb over it at the same distance and look down as much (`Camera::climb`). The middle of an entity that is lower than the eyes may go (1.83 m) is therefore not reached: the camera stops above it.
-- The middle button moves the camera so that the pivot follows the mouse. With no entity selected there is no distance to go by: a drag over the height of the view is worth 1 s of flight, and a notch of the wheel 0.1 s.
+- A slide moves the camera so that the pivot follows the mouse. With no entity selected there is no distance to go by: a drag over the height of the view is worth 1 s of flight, and a notch of the wheel 0.1 s.
 
 ## Saved settings (`persist.rs`)
 

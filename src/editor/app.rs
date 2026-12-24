@@ -348,6 +348,7 @@ pub unsafe fn run(host: Host, renderer: &mut Renderer) -> AppResult<()> {
                 });
                 link.publish(Published {
                     playing: shell.playing.is_some(),
+                    camera_mode: shell.camera_mode,
                     layout_resets: shell.layout_resets,
                     library_requests: shell.library.requests,
                     ..published

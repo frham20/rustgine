@@ -2,7 +2,10 @@
 //! that hands it the mouse.
 
 use super::{pixel_rect, window, Link, Shared};
-use crate::interface::{WHEEL_NOTCH, WM_MOUSELEAVE};
+use crate::{
+    editor::ui::camera_mode::CameraMode,
+    interface::{WHEEL_NOTCH, WM_MOUSELEAVE},
+};
 use gpui_kit::*;
 use std::{
     cell::Cell,
@@ -14,7 +17,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WM_RBUTTONDOWN, WM_RBUTTONUP,
 };
 
-const RIGHT: u8 = 2;
+pub(super) const RIGHT: u8 = 2;
+pub(super) const MIDDLE: u8 = 4;
 
 pub struct Viewport {
     shared: Rc<Shared>,
@@ -28,7 +32,7 @@ fn button_messages(button: MouseButton) -> Option<(u8, u32, u32)> {
     Some(match button {
         MouseButton::Left => (1, WM_LBUTTONDOWN, WM_LBUTTONUP),
         MouseButton::Right => (RIGHT, WM_RBUTTONDOWN, WM_RBUTTONUP),
-        MouseButton::Middle => (4, WM_MBUTTONDOWN, WM_MBUTTONUP),
+        MouseButton::Middle => (MIDDLE, WM_MBUTTONDOWN, WM_MBUTTONUP),
         MouseButton::Navigate(_) => return None,
     })
 }
@@ -69,7 +73,13 @@ fn forward_mouse(link: &Arc<Link>, focus: &FocusHandle, hitbox: &Hitbox, window:
             };
             window.focus(&focus, cx);
             link.buttons.fetch_or(bit, Relaxed);
-            if bit == RIGHT && link.published().workspace.flies() {
+            let published = link.published();
+            let look = match published.camera_mode {
+                CameraMode::Fly => RIGHT,
+                CameraMode::Orbit => MIDDLE,
+            };
+            if bit == look && published.workspace.flies() {
+                link.look_button.store(bit, Relaxed);
                 window::begin_look(&link);
             }
             link.input(down, 0, packed(event.position, window));

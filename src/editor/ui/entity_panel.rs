@@ -261,7 +261,7 @@ fn camera(ui: &Ui, state: &mut EditorState, shell: &mut Shell, id: EntityId) {
     tooltip(
         ui,
         "Shows the viewport as this camera sees it, with its field of view and near \
-         plane. The editor's camera stays where it is. Escape or the right button \
+         plane. The editor's camera stays where it is. Escape or the camera's button \
          leaves; the tools are off meanwhile.",
     );
     if ui.wide_button("Remove Camera") {

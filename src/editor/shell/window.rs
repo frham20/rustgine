@@ -1,7 +1,10 @@
 //! What GPUI does not give of the window: its handle, the raw keys for the view, and
 //! the mouse look.
 
-use super::link::Link;
+use super::{
+    link::Link,
+    view::{MIDDLE, RIGHT},
+};
 use glam::{IVec2, Vec2};
 use gpui_kit::App;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
@@ -84,7 +87,16 @@ unsafe extern "system" fn hooked(
                 link.add_look(movement(&mouse));
             }
         }
-        WM_RBUTTONUP if !link.playing.load(Relaxed) => end_look(link),
+        WM_RBUTTONUP | WM_MBUTTONUP if !link.playing.load(Relaxed) => {
+            let button = if message == WM_RBUTTONUP {
+                RIGHT
+            } else {
+                MIDDLE
+            };
+            if link.look_button.load(Relaxed) == button {
+                end_look(link);
+            }
+        }
         // The window loses the mouse or the keys: nothing stays held.
         WM_KILLFOCUS | WM_CANCELMODE => {
             end_look(link);
@@ -112,8 +124,8 @@ unsafe extern "system" fn hooked(
     DefSubclassProc(hwnd, message, w, l)
 }
 
-/// Hides the cursor and holds it where it is, until the right button is released or
-/// the window loses the focus. While the game plays, it stays held.
+/// Hides the cursor and holds it where it is, until the button in `Link::look_button` is
+/// released or the window loses the focus. While the game plays, it stays held.
 pub fn begin_look(link: &Link) {
     if link.looking.load(Relaxed) {
         return;

@@ -294,7 +294,7 @@ fn entity_tools(
     // A folder has no place in the view: no handles and no marker.
     let selected =
         scene_panel::selected_entity(state, shell).filter(|&id| !state.entities.is_folder(id));
-    let moving = shell.pane.input.moves_camera();
+    let moving = shell.pane.input.flying;
     // Hidden by what is in front of them, unlike the handles drawn next.
     shell.guides = visuals::guides(state, renderer.models(), selected);
     let taken = transform_tool::update(sketch, state, selected, moving);
@@ -361,11 +361,11 @@ fn scene_status(ui: &Ui, state: &EditorState, shell: &Shell) {
         ),
         CameraMode::Orbit => {
             let mouse = if scene_panel::selected_entity(state, shell).is_some() {
-                "Right button orbit   Middle button slide   Wheel closer"
+                "Middle button orbit   Shift + middle button slide   Wheel closer"
             } else if state.tool_active() {
-                "Right button look   Middle button slide   Wheel brush size"
+                "Middle button look   Shift + middle button slide   Wheel brush size"
             } else {
-                "Right button look   Middle button slide   Wheel move"
+                "Middle button look   Shift + middle button slide   Wheel move"
             };
             format!("{mouse}   |   {} FPS", shell.fps)
         }

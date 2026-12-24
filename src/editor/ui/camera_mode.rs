@@ -7,7 +7,11 @@ use super::{
     Shell,
 };
 use crate::{
-    camera::Camera, ecs::id::EntityId, editor::EditorState, interface::Sketch, renderer::Models,
+    camera::Camera,
+    ecs::id::EntityId,
+    editor::EditorState,
+    interface::{MouseButton, Sketch},
+    renderer::Models,
     terrain::floor::Floor,
 };
 use glam::Vec3;
@@ -19,12 +23,22 @@ pub enum CameraMode {
     Orbit,
 }
 
+impl CameraMode {
+    /// The button that moves the camera while it is held.
+    pub fn button(self) -> MouseButton {
+        match self {
+            Self::Fly => MouseButton::Right,
+            Self::Orbit => MouseButton::Middle,
+        }
+    }
+}
+
 /// What the camera of the Orbit mode turns around.
 #[derive(Default)]
 pub struct Orbit {
     /// The selected entity, when the offset was last changed.
     entity: Option<EntityId>,
-    /// From the middle of the entity to the pivot: how far the middle button moved it.
+    /// From the middle of the entity to the pivot: how far a slide moved it.
     offset: Vec3,
 }
 
@@ -53,13 +67,14 @@ pub fn update(
             offset: Vec3::ZERO,
         };
     }
-    let (turning, sliding) = (shell.pane.input.flying, shell.pane.input.sliding);
-    if !turning && !sliding && wheel == 0.0 {
+    let (held, shift) = (shell.pane.input.flying, sketch.input.shift());
+    // Shift may go down or up during a drag.
+    let (turning, sliding) = (held && !shift, held && shift);
+    if !held && wheel == 0.0 {
         return;
     }
     // Physical pixels: from the held cursor, or else from the interface.
     let moved = shell.pane.look.unwrap_or(sketch.input.mouse_delta());
-    let boost = sketch.input.shift();
     let floor = Floor::new(&state.map);
     let camera = &mut shell.camera;
     let [width, height] = area.pixels.map(|side| side as f32);
@@ -71,9 +86,9 @@ pub fn update(
             camera.turn(moved);
         }
         if sliding {
-            camera.slide(moved * (camera.speed(boost) * DRAG_SECONDS / height));
+            camera.slide(moved * (camera.speed(false) * DRAG_SECONDS / height));
         }
-        camera.eye += camera.forward() * (camera.speed(boost) * NOTCH_SECONDS * wheel);
+        camera.eye += camera.forward() * (camera.speed(shift) * NOTCH_SECONDS * wheel);
         return;
     };
     if sliding {
@@ -83,7 +98,7 @@ pub fn update(
         // The ground may stop the camera, and the pivot goes where it goes.
         camera.keep_above(&floor);
         shell.orbit.offset += camera.eye - before;
-        // The wheel goes on from the new pivot in the next frame.
+        // The wheel does nothing during a slide.
         return;
     }
     face(camera, pivot, width / height);
