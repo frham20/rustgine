@@ -147,6 +147,8 @@ impl Library {
             }
             Ok(None) => {
                 self.workspace = workspace;
+                // The model that comes is the selected row, not the folder that takes it.
+                self.folder = None;
                 state.import_into = folder;
                 state.models.import_asked = true;
             }
