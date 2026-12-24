@@ -68,6 +68,7 @@ Max FPS 30 to 2 000 (60), shadow map 512 to 4096 (2048), camera speed (from the 
 |---|---|---|
 | Sculpt brushes, undo/redo | `editor/tools/` | [EDITOR](EDITOR.md) |
 | Plant and erase trees | `editor/tools/tree_tool.rs`, `terrain/trees.rs` | [EDITOR](EDITOR.md) |
+| Roads: draw, connect, level ground under them | `roads/`, `editor/tools/road_tool.rs` | [ROADS](ROADS.md) |
 | Generate: presets, erosion, rivers, lakes | `terrain/generator/` | [TERRAIN](TERRAIN.md) |
 | Vista beyond the edge | `terrain/vista.rs`, `surroundings.rs` | [TERRAIN](TERRAIN.md) |
 | Automatic conifer forest | `renderer/scenery/`, `terrain/landforms.rs` | [TERRAIN](TERRAIN.md) |

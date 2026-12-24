@@ -335,6 +335,10 @@ pub fn running_dialog(ui: &Ui, state: &mut EditorState) {
             Ok(Some(mut map)) => {
                 // A new relief keeps the biome.
                 map.biome = state.map.biome.clone();
+                // The roads rest on it.
+                let mut roads = state.map.roads.network().clone();
+                roads.settle_on(map.side_m());
+                map.set_roads(roads);
                 // One undo step brings the previous map back.
                 state.history.replace(&mut state.map, map);
                 // Saving must not overwrite the file of the previous map.

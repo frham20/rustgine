@@ -32,6 +32,9 @@ pub fn update(sketch: &Sketch, state: &mut EditorState) {
     // typed in, or a handle of the view is held: while an item is active.
     if !sketch.busy {
         state.history.commit_entities(&state.entities);
+        if !held {
+            state.history.commit_roads(&state.map);
+        }
     }
     shortcuts(sketch, state);
 
@@ -63,7 +66,7 @@ pub fn update(sketch: &Sketch, state: &mut EditorState) {
         let area = brush::footprint(&state.map, &brush, center);
         state.history.touch(&state.map, area);
         let seconds = sketch.seconds.min(MAX_FRAME_SECONDS);
-        let changed = brush::apply(&mut state.map, &brush, center, seconds);
+        let changed = (state.map).edit_natural(|map| brush::apply(map, &brush, center, seconds));
         state.mark_region(changed);
     }
     // Flatten works toward the height where the stroke began, and before that,
@@ -98,7 +101,10 @@ fn shortcuts(sketch: &Sketch, state: &mut EditorState) {
         && !state.history.is_busy()
         && !state.view.is_some_and(|view| view.pressed)
     {
-        state.deselect_tool();
+        // First what the tool has begun, then the tool.
+        if !state.roads.step_back() {
+            state.deselect_tool();
+        }
     }
     if sketch.typing || !input.ctrl() || state.history.is_busy() {
         return;
@@ -117,8 +123,7 @@ pub(in crate::editor) fn travel(
     step: fn(&mut History, &mut TerrainMap, &mut World) -> DirtyRect,
 ) {
     let changed = step(&mut state.history, &mut state.map, &mut state.entities);
-    // A step over every sample may be another map, to be loaded like a new one.
-    if changed == DirtyRect::all(&state.map) {
+    if state.history.take_map_replaced() {
         state.mark_replaced();
     } else {
         state.mark_region(changed);

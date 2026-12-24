@@ -4,7 +4,7 @@
 //!   water level and `u32` optional layers (bit 0 flow, bit 1 sediment);
 //! - with bit 2, the river size and stream source in km² as two `f32`, which
 //!   go with flow. Files without it use the default settings;
-//! - `(cells + 1)²` heights as `f32`, then each optional layer of the same size;
+//! - `(cells + 1)²` heights as `f32`, without the roads, then each optional layer of the same size;
 //! - with bit 3, the trees placed by hand: a `u32` count of trees, a `u32` count
 //!   of erased discs, then each tree as world X, world Z and height and each disc
 //!   as world X, world Z and radius, all `f32`. Files without it have none;
@@ -42,6 +42,10 @@
 //!   the Sun, so that it needs bit 9. Files without it have one word there, the
 //!   time of day in minutes, which gives the place of the Sun. New files that have
 //!   an atmosphere always have it;
+//! - with bit 13, the roads, after the atmosphere and before the entities: see
+//!   `roads::binary`. Like that of the entities the section ends with its own length. The
+//!   heights are then those of the relief without the roads, which are laid over it again
+//!   when the file is read. Files without it have no roads;
 //! - a `u64` checksum (FNV-1a over the 32-bit words) of everything before it.
 
 use crate::atmosphere::{self, Atmosphere};
@@ -50,6 +54,7 @@ use crate::biomes::{
     biome::{Biome, BiomeTree},
 };
 use crate::ecs::{binary as entity_binary, world::World};
+use crate::roads::{binary as road_binary, layer::RoadLayer, network::RoadNetwork};
 use crate::terrain::{
     generator::hydrology::RiverParams,
     map::{grid_for, TerrainMap, CELL_BLOCK, MAX_SIDE_M, MAX_STEP_M, MIN_SIDE_M, MIN_STEP_M},
@@ -64,6 +69,7 @@ use glam::Vec2;
 use std::{
     fs::{self, File},
     io::{Error, ErrorKind, Read, Result, Seek, SeekFrom, Write},
+    ops::RangeInclusive,
     path::Path,
 };
 
@@ -88,6 +94,7 @@ const ATMOSPHERE: u32 = 512;
 const ENTITIES: u32 = 1024;
 const LODS: u32 = 2048;
 const SUN: u32 = 4096;
+const ROADS: u32 = 8192;
 /// The parameters of `ConiferParams`, a word each. A test keeps it true.
 const SPECIES_FIELDS: usize = 20;
 const SPECIES_BYTES: usize = 4 * SPECIES_FIELDS;
@@ -109,13 +116,15 @@ pub fn save(map: &TerrainMap, entities: &World, path: &Path) -> Result<()> {
     check_trees(&map.trees)?;
     check_biome(&map.biome)?;
     let entity_bytes = encode_entities(entities)?;
+    let road_bytes = encode_roads(map.roads.network())?;
     let mut name = path
         .file_name()
         .ok_or_else(|| Error::new(ErrorKind::InvalidInput, "the path names no file"))?
         .to_os_string();
     name.push(format!(".{}.tmp", std::process::id()));
     let temporary = path.with_file_name(name);
-    let result = write(map, &entity_bytes, &temporary).and_then(|()| fs::rename(&temporary, path));
+    let result = write(map, &road_bytes, &entity_bytes, &temporary)
+        .and_then(|()| fs::rename(&temporary, path));
     if result.is_err() {
         let _ = fs::remove_file(&temporary);
     }
@@ -123,13 +132,17 @@ pub fn save(map: &TerrainMap, entities: &World, path: &Path) -> Result<()> {
 }
 
 /// The arrays of a map, in file order.
-fn layers(map: &TerrainMap) -> impl Iterator<Item = &Vec<f32>> {
-    [Some(&map.heights), map.flow.as_ref(), map.sediment.as_ref()]
-        .into_iter()
-        .flatten()
+fn layers(map: &TerrainMap) -> impl Iterator<Item = &[f32]> {
+    [
+        Some(map.natural()),
+        map.flow.as_deref(),
+        map.sediment.as_deref(),
+    ]
+    .into_iter()
+    .flatten()
 }
 
-fn write(map: &TerrainMap, entity_bytes: &[u8], path: &Path) -> Result<()> {
+fn write(map: &TerrainMap, road_bytes: &[u8], entity_bytes: &[u8], path: &Path) -> Result<()> {
     let flags = if map.flow.is_some() { FLOW | RIVERS } else { 0 }
         | if map.sediment.is_some() { SEDIMENT } else { 0 }
         | if map.trees.is_empty() { 0 } else { TREES }
@@ -148,6 +161,7 @@ fn write(map: &TerrainMap, entity_bytes: &[u8], path: &Path) -> Result<()> {
         } else {
             ATMOSPHERE | SUN
         }
+        | if road_bytes.is_empty() { 0 } else { ROADS }
         | if entity_bytes.is_empty() { 0 } else { ENTITIES }
         | if map
             .trees
@@ -240,6 +254,10 @@ fn write(map: &TerrainMap, entity_bytes: &[u8], path: &Path) -> Result<()> {
         checksum.add(&bytes);
         file.write_all(&bytes)?;
     }
+    if flags & ROADS != 0 {
+        checksum.add(road_bytes);
+        file.write_all(road_bytes)?;
+    }
     if flags & ENTITIES != 0 {
         checksum.add(entity_bytes);
         file.write_all(entity_bytes)?;
@@ -288,13 +306,23 @@ pub fn load(path: &Path) -> Result<(TerrainMap, World)> {
             | ATMOSPHERE
             | ENTITIES
             | LODS
-            | SUN)
+            | SUN
+            | ROADS)
         != 0
     {
         return Err(invalid("the file has unknown layers"));
     }
     let entity_bytes = if flags & ENTITIES != 0 {
-        entities_length(&mut file, length)?
+        let bounds = entity_binary::MIN_BYTES..=entity_binary::MAX_BYTES;
+        section_length(&mut file, length, 0, bounds)
+            .ok_or_else(|| invalid("the entities of the file are damaged"))?
+    } else {
+        0
+    };
+    let road_bytes = if flags & ROADS != 0 {
+        let bounds = road_binary::MIN_BYTES..=road_binary::MAX_BYTES;
+        section_length(&mut file, length, entity_bytes, bounds)
+            .ok_or_else(|| invalid("the roads of the file are damaged"))?
     } else {
         0
     };
@@ -318,6 +346,7 @@ pub fn load(path: &Path) -> Result<(TerrainMap, World)> {
         }
         // At the end of the file, before the checksum, but of a fixed length.
         + atmosphere_bytes
+        + road_bytes
         + entity_bytes;
     let expected = (HEADER_BYTES + settings + CHECKSUM_BYTES) as u64 + arrays * samples as u64 * 4;
     // The trees and the biome follow the arrays. The counts of the trees and the
@@ -447,6 +476,13 @@ pub fn load(path: &Path) -> Result<(TerrainMap, World)> {
         }
         .map_err(invalid)?;
     }
+    let mut roads = RoadNetwork::default();
+    if flags & ROADS != 0 {
+        let mut bytes = vec![0; road_bytes];
+        file.read_exact(&mut bytes)?;
+        checksum.add(&bytes);
+        roads = road_binary::decode(&bytes).map_err(invalid)?;
+    }
     let mut entities = World::default();
     if flags & ENTITIES != 0 {
         let mut bytes = vec![0; entity_bytes];
@@ -459,7 +495,7 @@ pub fn load(path: &Path) -> Result<(TerrainMap, World)> {
     if u64::from_le_bytes(stored) != checksum.0 {
         return Err(invalid("the file is damaged: its checksum does not match"));
     }
-    let map = TerrainMap {
+    let mut map = TerrainMap {
         cells,
         step_m,
         heights,
@@ -472,33 +508,35 @@ pub fn load(path: &Path) -> Result<(TerrainMap, World)> {
         vista,
         biome,
         atmosphere,
+        roads: RoadLayer::default(),
     };
     for values in layers(&map) {
         check_finite(values)?;
     }
+    map.set_roads(roads);
     Ok((map, entities))
 }
 
-/// The length of the entities section, which ends with it, whose place is just
-/// before the checksum. Leaves the file where it was after the header.
-fn entities_length(file: &mut File, length: u64) -> Result<usize> {
-    let invalid_length = || invalid("the entities of the file are damaged");
-    if length < (HEADER_BYTES + CHECKSUM_BYTES + entity_binary::MIN_BYTES) as u64 {
-        return Err(invalid_length());
+/// The length of a section that ends with it and lies before the checksum and the `after`
+/// bytes that precede this, if it is within `bounds` and fits in the file. Leaves the file
+/// where it was after the header.
+fn section_length(
+    file: &mut File,
+    length: u64,
+    after: usize,
+    bounds: RangeInclusive<usize>,
+) -> Option<usize> {
+    let room = (length as usize).checked_sub(HEADER_BYTES + CHECKSUM_BYTES + after)?;
+    if room < *bounds.start() {
+        return None;
     }
-    file.seek(SeekFrom::Start(length - CHECKSUM_BYTES as u64 - 4))?;
+    let end = (HEADER_BYTES + room) as u64;
+    file.seek(SeekFrom::Start(end - 4)).ok()?;
     let mut word = [0; 4];
-    file.read_exact(&mut word)?;
-    file.seek(SeekFrom::Start(HEADER_BYTES as u64))?;
+    file.read_exact(&mut word).ok()?;
+    file.seek(SeekFrom::Start(HEADER_BYTES as u64)).ok()?;
     let bytes = u32::from_le_bytes(word) as usize;
-    let room = (length as usize).saturating_sub(HEADER_BYTES + CHECKSUM_BYTES);
-    if !(entity_binary::MIN_BYTES..=entity_binary::MAX_BYTES).contains(&bytes)
-        || !bytes.is_multiple_of(4)
-        || bytes > room
-    {
-        return Err(invalid_length());
-    }
-    Ok(bytes)
+    (bounds.contains(&bytes) && bytes.is_multiple_of(4) && bytes <= room).then_some(bytes)
 }
 
 fn read_layer(file: &mut File, checksum: &mut Checksum, samples: usize) -> Result<Vec<f32>> {
@@ -604,6 +642,17 @@ fn encode_entities(entities: &World) -> Result<Vec<u8>> {
     }
     let bytes = entity_binary::encode(entities);
     entity_binary::decode(&bytes).map(drop).map_err(invalid)?;
+    Ok(bytes)
+}
+
+/// The roads as the file keeps them: empty for none, and checked to be ones that `load`
+/// reads back.
+fn encode_roads(roads: &RoadNetwork) -> Result<Vec<u8>> {
+    if roads.is_empty() {
+        return Ok(Vec::new());
+    }
+    let bytes = road_binary::encode(roads);
+    road_binary::decode(&bytes).map(drop).map_err(invalid)?;
     Ok(bytes)
 }
 
@@ -894,5 +943,42 @@ mod tests {
         let (_, none) = load(&path).unwrap();
         let _ = fs::remove_file(&path);
         assert!(none.is_empty());
+    }
+
+    /// The roads come back with the biome, the atmosphere and the entities around them, over
+    /// the same ground, and the relief under them is the one from before.
+    #[test]
+    fn roads_survive_a_save() {
+        use crate::ecs::transform::Transform;
+        use crate::roads::network::{Height, Place, Style, Surface};
+        let mut map = TerrainMap::from_fn(1024.0, 16.0, 0.0, |p| 90.0 + 0.05 * p.x);
+        map.biome.name = "Test".into();
+        map.atmosphere.look.sun_elevation = 12.5;
+        let natural = map.heights.clone();
+        let mut roads = RoadNetwork::default();
+        let ground = |x, z| Place::Ground(Vec2::new(x, z));
+        let main = [ground(-300.0, 0.0), ground(10.0, 40.0), ground(250.0, 0.0)];
+        let main = roads.add_road("Grand \u{e9}", Style::default(), &main);
+        let middle = roads.road(main).unwrap().points[1];
+        roads.point_mut(middle).unwrap().height = Height::Fixed(120.0);
+        let style = Style {
+            width_m: 4.5,
+            surface: Surface::Dirt,
+            ..Style::default()
+        };
+        roads.add_road("Side", style, &[Place::Point(middle), ground(0.0, 300.0)]);
+        map.set_roads(roads);
+        let mut world = World::default();
+        world.spawn("Here", Transform::IDENTITY, None).unwrap();
+        let path = temporary("roads");
+        save(&map, &world, &path).unwrap();
+        let (back, entities) = load(&path).unwrap();
+        let _ = fs::remove_file(&path);
+        assert!(back.roads.network() == map.roads.network());
+        assert!(back.heights == map.heights);
+        assert!(back.natural() == natural);
+        assert_eq!(back.biome, map.biome);
+        assert!(back.atmosphere == map.atmosphere);
+        assert!(entities == world);
     }
 }

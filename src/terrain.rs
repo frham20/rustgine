@@ -382,6 +382,7 @@ impl Terrain {
                 sediment: None,
                 trees: Default::default(),
                 biome: map.biome.clone(),
+                roads: Default::default(),
                 ..*map
             },
             initialized: false,

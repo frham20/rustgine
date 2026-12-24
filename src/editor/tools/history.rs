@@ -1,8 +1,10 @@
 //! Undo and redo. An edit keeps the old and new heights of the tiles that it
-//! changed; a replaced map is kept whole, and so are the entities.
+//! changed, on the relief without the roads; a replaced map is kept whole, and so are the
+//! entities and the roads.
 
 use crate::biomes::biome::Biome;
 use crate::ecs::world::World;
+use crate::roads::network::RoadNetwork;
 use crate::terrain::{
     map::{DirtyRect, TerrainMap},
     trees::{Area, PlacedTree, TreeLayer},
@@ -44,6 +46,8 @@ enum Step {
     Biome(Box<Biome>),
     /// The entities on the other side of this step, swapped with the current ones.
     Entities(Box<World>),
+    /// The roads on the other side of this step, swapped with the current ones.
+    Roads(Box<RoadNetwork>),
 }
 
 impl Step {
@@ -60,12 +64,14 @@ impl Step {
                     .map(|layer| size_of_val(&layer[..]))
                     .sum::<usize>()
                     + map.trees.bytes()
+                    + map.roads.bytes()
             }
             Self::Trees { other, biome, .. } => {
                 other.bytes() + biome.as_ref().map_or(0, |_| size_of::<Biome>())
             }
             Self::Biome(_) => size_of::<Biome>(),
             Self::Entities(world) => world.bytes(),
+            Self::Roads(network) => network.bytes(),
         }
     }
 
@@ -93,13 +99,15 @@ impl Step {
                 if (*cells, *step_m) != (map.cells, map.step_m) {
                     return None;
                 }
-                let mut changed = DirtyRect::EMPTY;
-                for tile in tiles {
-                    let values = if old { &tile.before } else { &tile.after };
-                    write(map, tile.rect, values);
-                    changed = changed.union(tile.rect);
-                }
-                Some(changed)
+                Some(map.edit_natural(|map| {
+                    let mut changed = DirtyRect::EMPTY;
+                    for tile in tiles {
+                        let values = if old { &tile.before } else { &tile.after };
+                        write(map, tile.rect, values);
+                        changed = changed.union(tile.rect);
+                    }
+                    changed
+                }))
             }
             Self::Map(other) => {
                 std::mem::swap(map, other);
@@ -122,21 +130,26 @@ impl Step {
                 std::mem::swap(world, other);
                 Some(DirtyRect::EMPTY)
             }
+            Self::Roads(other) => {
+                let roads = std::mem::replace(&mut **other, map.roads.network().clone());
+                Some(map.set_roads(roads))
+            }
         }
     }
 }
 
-/// The samples of `rect`, row by row.
+/// The samples of `rect` without the roads, row by row.
 fn read(map: &TerrainMap, rect: DirtyRect) -> Vec<f32> {
     let width = (rect.max.x - rect.min.x) as usize;
     let mut values = Vec::with_capacity(width * (rect.max.y - rect.min.y) as usize);
     for z in rect.min.y..rect.max.y {
         let start = map.index(rect.min.x, z);
-        values.extend_from_slice(&map.heights[start..start + width]);
+        values.extend_from_slice(&map.natural()[start..start + width]);
     }
     values
 }
 
+/// Writes what `read` gave. Call it within `edit_natural`.
 fn write(map: &mut TerrainMap, rect: DirtyRect, values: &[f32]) {
     let width = (rect.max.x - rect.min.x) as usize;
     for (z, row) in (rect.min.y..).zip(values.chunks_exact(width)) {
@@ -165,6 +178,10 @@ pub struct History {
     entities_change: bool,
     /// The entities as they were when the current edit of them began.
     entities: Option<World>,
+    /// The roads as they were when the current edit of them began.
+    roads: Option<RoadNetwork>,
+    /// Undo or redo gave the map another relief, which may have another size.
+    map_replaced: bool,
     undo: VecDeque<Step>,
     redo: Vec<Step>,
 }
@@ -236,10 +253,32 @@ impl History {
         std::mem::take(&mut self.entities_change)
     }
 
-    /// Whether an edit of the map or of the entities has started and is not
+    /// Saves the roads before the current edit changes them. Call it before every such
+    /// change: only the first call of an edit keeps anything.
+    pub fn touch_roads(&mut self, map: &TerrainMap) {
+        if self.roads.is_none() {
+            self.roads = Some(map.roads.network().clone());
+        }
+    }
+
+    /// Ends the current edit of the roads, which becomes one undo step if it changed them.
+    pub fn commit_roads(&mut self, map: &TerrainMap) {
+        if let Some(before) = self.roads.take() {
+            if before != *map.roads.network() {
+                self.push(Step::Roads(Box::new(before)));
+            }
+        }
+    }
+
+    /// Whether undo or redo replaced the map since the last call.
+    pub fn take_map_replaced(&mut self) -> bool {
+        std::mem::take(&mut self.map_replaced)
+    }
+
+    /// Whether an edit of the map, of the roads or of the entities has started and is not
     /// committed yet.
     pub fn is_busy(&self) -> bool {
-        self.is_editing() || self.entities.is_some()
+        self.is_editing() || self.entities.is_some() || self.roads.is_some()
     }
 
     /// Ends the current edit, which becomes one undo step.
@@ -283,6 +322,7 @@ impl History {
     /// Replaces the whole map as one undo step, for a generated or preset map.
     pub fn replace(&mut self, map: &mut TerrainMap, mut new: TerrainMap) -> DirtyRect {
         self.commit(map);
+        self.commit_roads(map);
         // The sky is not part of the relief: the new map keeps the one in use.
         new.atmosphere = map.atmosphere;
         let old = std::mem::replace(map, new);
@@ -339,6 +379,7 @@ impl History {
     /// Reverts the last step and returns the samples to refresh.
     pub fn undo(&mut self, map: &mut TerrainMap, world: &mut World) -> DirtyRect {
         self.commit(map);
+        self.commit_roads(map);
         self.commit_entities(world);
         let Some(mut step) = self.undo.pop_back() else {
             return DirtyRect::EMPTY;
@@ -346,6 +387,7 @@ impl History {
         let area = step.tree_area();
         self.biome_change |= step.changes_biome();
         self.entities_change |= matches!(step, Step::Entities(_));
+        self.map_replaced |= matches!(step, Step::Map(_));
         match step.apply(map, world, true) {
             Some(changed) => {
                 self.note_trees(area);
@@ -358,6 +400,7 @@ impl History {
 
     pub fn redo(&mut self, map: &mut TerrainMap, world: &mut World) -> DirtyRect {
         self.commit(map);
+        self.commit_roads(map);
         self.commit_entities(world);
         let Some(mut step) = self.redo.pop() else {
             return DirtyRect::EMPTY;
@@ -365,6 +408,7 @@ impl History {
         let area = step.tree_area();
         self.biome_change |= step.changes_biome();
         self.entities_change |= matches!(step, Step::Entities(_));
+        self.map_replaced |= matches!(step, Step::Map(_));
         match step.apply(map, world, false) {
             Some(changed) => {
                 self.note_trees(area);

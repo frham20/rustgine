@@ -12,6 +12,17 @@ const MAX_DISTANCE: f64 = 1.0e7;
 /// map is seen lowered by `drop` metres per square metre of distance to the
 /// camera; the point returned is that of the flat map.
 pub fn pick(map: &TerrainMap, origin: Vec3, direction: Vec3, drop: f32) -> Option<Vec3> {
+    pick_on(map, &map.heights, origin, direction, drop)
+}
+
+/// The same on `heights`, which are the samples of the map or of its relief without roads.
+pub fn pick_on(
+    map: &TerrainMap,
+    heights: &[f32],
+    origin: Vec3,
+    direction: Vec3,
+    drop: f32,
+) -> Option<Vec3> {
     let direction = direction.normalize_or_zero();
     if direction == Vec3::ZERO || !origin.is_finite() {
         return None;
@@ -59,10 +70,9 @@ pub fn pick(map: &TerrainMap, origin: Vec3, direction: Vec3, drop: f32) -> Optio
         let end = exit[0].min(exit[1]).min(far).max(t);
 
         let [x, z] = cell.map(|v| v as u32);
-        let h00 = f64::from(map.height(x, z));
-        let h10 = f64::from(map.height(x + 1, z));
-        let h01 = f64::from(map.height(x, z + 1));
-        let h11 = f64::from(map.height(x + 1, z + 1));
+        let height = |x, z| f64::from(heights[map.index(x, z)]);
+        let (h00, h10) = (height(x, z), height(x + 1, z));
+        let (h01, h11) = (height(x, z + 1), height(x + 1, z + 1));
         // The surface of the cell is h00 + a u + b v + c u v.
         let (a, b, c) = (h10 - h00, h01 - h00, h00 - h10 - h01 + h11);
         let u = start[0] + slope[0] * t - cell[0] as f64;

@@ -15,6 +15,7 @@ use super::{
 use crate::{
     biomes::biome::BiomeTree,
     renderer::Renderer,
+    roads::network::{Place, RoadNetwork, Style, Surface},
     terrain::generator::{generate, GeneratorParams, Progress},
     AppResult,
 };
@@ -69,6 +70,71 @@ pub struct Measure {
     frame_allocations: (u64, u64),
     /// `RG_FLY_SHOT=frame:path`: a picture of this frame of the flight.
     fly_shot: Option<(usize, std::path::PathBuf)>,
+}
+
+/// `groups` times the same roads, a kilometre apart: a wide one that a side road, a road that
+/// crosses it and two that leave at sharp angles meet, and that goes on as a narrow one.
+fn test_roads(groups: usize) -> RoadNetwork {
+    const APART_M: f32 = 1_000.0;
+    let mut network = RoadNetwork::default();
+    let across = (groups as f32).sqrt().ceil().max(1.0) as usize;
+    for group in 0..groups {
+        let cell = Vec2::new((group % across) as f32, (group / across) as f32);
+        let middle = (cell - 0.5 * (across - 1) as f32) * APART_M;
+        let ground = |x: f32, z: f32| Place::Ground(middle + Vec2::new(x, z));
+        let like = |width_m, surface| Style {
+            width_m,
+            surface,
+            ..Style::default()
+        };
+        let main = [
+            (-380.0, -60.0),
+            (-150.0, 20.0),
+            (0.0, 0.0),
+            (170.0, -40.0),
+            (380.0, 50.0),
+        ];
+        let main = network.add_road(
+            "Main",
+            like(9.0, Surface::Asphalt),
+            &main.map(|(x, z)| ground(x, z)),
+        );
+        let points = network.road(main).expect("it was added").points.clone();
+        let mut add = |name, style, places: [Place; 3]| {
+            network.add_road(name, style, &places);
+        };
+        let on = |at: usize| Place::Point(points[at]);
+        let side = like(6.0, Surface::Gravel);
+        add(
+            "Side",
+            side,
+            [on(2), ground(60.0, 150.0), ground(20.0, 330.0)],
+        );
+        let cross = like(4.5, Surface::Dirt);
+        add(
+            "Cross",
+            cross,
+            [ground(230.0, -300.0), on(3), ground(120.0, 180.0)],
+        );
+        let fork = like(6.0, Surface::Asphalt);
+        add(
+            "Fork",
+            fork,
+            [on(1), ground(-280.0, 130.0), ground(-400.0, 330.0)],
+        );
+        add(
+            "Fork",
+            fork,
+            [on(1), ground(-230.0, 180.0), ground(-200.0, 390.0)],
+        );
+        let narrow = like(5.0, Surface::Asphalt);
+        add(
+            "Narrow",
+            narrow,
+            [on(4), ground(430.0, 230.0), ground(260.0, 350.0)],
+        );
+    }
+    network
 }
 
 /// Flies 250 m above the ground, a third of the way up the map, facing north.
@@ -289,6 +355,20 @@ impl Measure {
             }
         }
         state.map = map;
+        // `RG_ROADS=n`: n groups of roads that meet in every way, on a square grid.
+        if let Some(groups) = env_f32("RG_ROADS") {
+            let roads = test_roads(groups as usize);
+            let t = Instant::now();
+            state.map.set_roads(roads);
+            println!(
+                "ROADS ms={:.1} roads={} stations={}",
+                t.elapsed().as_secs_f64() * 1000.0,
+                state.map.roads.network().roads().len(),
+                (state.map.roads.shape().lines.iter())
+                    .map(|line| line.stations.len())
+                    .sum::<usize>()
+            );
+        }
         let t = Instant::now();
         renderer.map().load_map(&state.map)?;
         println!("LOAD_MAP ms={:.0}", t.elapsed().as_secs_f64() * 1000.0);

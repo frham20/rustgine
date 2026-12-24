@@ -3,7 +3,7 @@
 //! Direct3D.
 
 use super::{generator::hydrology::RiverParams, trees::TreeLayer, vista::VistaParams};
-use crate::{atmosphere::Atmosphere, biomes::biome::Biome};
+use crate::{atmosphere::Atmosphere, biomes::biome::Biome, roads::layer::RoadLayer};
 use glam::{UVec2, Vec2};
 use rayon::prelude::*;
 
@@ -28,7 +28,8 @@ pub struct TerrainMap {
     pub cells: u32,
     /// Distance between neighbouring height samples.
     pub step_m: f32,
-    /// `(cells + 1)²` elevations in metres, row by row along +Z, each row along +X.
+    /// `(cells + 1)²` elevations in metres, row by row along +Z, each row along +X. The
+    /// roads are dug into them: `edit_natural` changes the relief under the roads.
     pub heights: Vec<f32>,
     pub water_level: f32,
     /// The automatic forest grows where the ground allows it. The trees placed by
@@ -52,6 +53,8 @@ pub struct TerrainMap {
     /// The Sun, the sky and the lens of the scene. The renderer does not
     /// read it from the map: the editor gives it to the renderer.
     pub atmosphere: Atmosphere,
+    /// The roads, and the relief as it is without them.
+    pub roads: RoadLayer,
 }
 
 /// Returns the cell count and sample spacing for a requested size. The side is
@@ -87,6 +90,7 @@ impl TerrainMap {
             vista: VistaParams::default(),
             biome: Biome::default(),
             atmosphere: Atmosphere::default(),
+            roads: RoadLayer::default(),
         };
         let samples = map.samples();
         map.heights = (0..samples * samples)
@@ -128,13 +132,19 @@ impl TerrainMap {
 
     /// Bilinear elevation at a world position, clamped to the map.
     pub fn height_at(&self, xz: Vec2) -> f32 {
+        self.bilinear(&self.heights, xz)
+    }
+
+    /// The same in another layer of elevations of this map.
+    pub fn bilinear(&self, heights: &[f32], xz: Vec2) -> f32 {
+        let height = |x: u32, z: u32| heights[self.index(x, z)];
         let p = (xz / self.step_m + Vec2::splat(self.cells as f32 * 0.5))
             .clamp(Vec2::ZERO, Vec2::splat(self.cells as f32));
         let x = (p.x as u32).min(self.cells - 1);
         let z = (p.y as u32).min(self.cells - 1);
         let (u, v) = (p.x - x as f32, p.y - z as f32);
-        let near = self.height(x, z) + u * (self.height(x + 1, z) - self.height(x, z));
-        let far = self.height(x, z + 1) + u * (self.height(x + 1, z + 1) - self.height(x, z + 1));
+        let near = height(x, z) + u * (height(x + 1, z) - height(x, z));
+        let far = height(x, z + 1) + u * (height(x + 1, z + 1) - height(x, z + 1));
         near + v * (far - near)
     }
 }

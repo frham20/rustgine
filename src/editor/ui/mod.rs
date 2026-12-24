@@ -21,6 +21,7 @@ pub mod orbit;
 pub mod panels;
 pub mod play;
 pub mod properties_panel;
+pub mod road_panel;
 pub mod scene_panel;
 pub mod settings_panel;
 pub mod toolbar;
@@ -32,7 +33,7 @@ pub mod view_panel;
 use super::{
     tools::{
         markers::{self, Click},
-        model_pick, sculpt, transform_tool, visuals,
+        model_pick, road_tool, sculpt, transform_tool, visuals,
     },
     EditorState,
 };
@@ -99,6 +100,9 @@ pub enum SceneItem {
     Entity = 3,
     /// Nothing: a click in the view on nothing that can be selected leaves this.
     None = 4,
+    /// The roads of the map, a child of the terrain: all of them, or the one that
+    /// `EditorState::roads` has selected.
+    Roads = 5,
 }
 
 /// The state of the window around the map: its panels and the camera.
@@ -119,6 +123,7 @@ pub struct Shell {
     pub entity: Option<EntityId>,
     /// What the panels of the entities remember between frames.
     pub entity_ui: scene_panel::EntityUi,
+    pub road_ui: road_panel::RoadUi,
     /// The asset that is dragged from the library over the window.
     pub held: Option<HeldAsset>,
     /// The model that is held over the view, at the place where it would go.
@@ -159,6 +164,7 @@ impl Shell {
             selection: SceneItem::default(),
             entity: None,
             entity_ui: Default::default(),
+            road_ui: Default::default(),
             held: None,
             dropping: None,
             copy: None,
@@ -276,8 +282,12 @@ fn scene_view(
         }
     } else {
         entity_tools(sketch, state, shell, renderer);
+        if shell.selection == SceneItem::Roads {
+            road_tool::update(sketch, state);
+        }
     }
     scene_panel::shortcuts(sketch, state, shell);
+    road_panel::shortcuts(sketch, state, shell);
     // After the view, so that it sees the one of this frame.
     sculpt::update(sketch, state);
 }

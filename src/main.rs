@@ -19,6 +19,7 @@ mod models;
 mod pipeline;
 mod player;
 mod renderer;
+mod roads;
 mod runtime;
 mod scene;
 mod terrain;

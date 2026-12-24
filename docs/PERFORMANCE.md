@@ -20,6 +20,7 @@ The code is `editor/measure.rs`. `RG_MEASURE=1` with a release build: the editor
 | `RG_OFF` | `clouds,god_rays,grass,lights` |
 | `RG_LIGHTS` | `count,range_m,intensity`: point lights in a spiral over the map, 3 m over the ground (0, 250, 50) |
 | `RG_MODEL` | `name,count,spacing_m`: copies of a model of the library on a square grid around the middle of the map (1, 10) |
+| `RG_ROADS=n` | n groups of six roads that meet in every way, 1 km apart |
 | `RG_MEASURE_MAX` | Maximise the window |
 | `RG_WORKSPACE=biomes` | Open the Asset Library on a biome, whose test patch is drawn beside the scene (`patch` in `RESULT`, which `gpu` does not count) |
 | `RG_FLY_SHOT=frame:path` | Picture of one frame of the fly-through |

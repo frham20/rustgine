@@ -6,7 +6,7 @@ use super::{
     form::{Panel, Ui},
     generator_panel,
     panels::{infos, planting_tools, sculpt_tools, section, value_column},
-    SceneItem, Shell,
+    road_panel, SceneItem, Shell,
 };
 use crate::editor::EditorState;
 
@@ -15,6 +15,7 @@ pub fn draw(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
         SceneItem::Atmosphere => atmosphere(ui, state),
         SceneItem::Terrain => terrain(ui, state),
         SceneItem::Biomes => biomes(ui, state, shell),
+        SceneItem::Roads => road_panel::draw(ui, state, shell),
         SceneItem::Entity => entity_panel::draw(ui, state, shell),
         SceneItem::None => nothing_selected(ui),
     });

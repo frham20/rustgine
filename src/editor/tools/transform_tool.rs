@@ -204,7 +204,7 @@ fn keys(sketch: &Sketch, state: &mut EditorState, moving: bool) {
 }
 
 /// The parameter along the line `from + along * t` of the point nearest to the ray.
-fn nearest_on_line(from: Vec3, along: Vec3, ray: (Vec3, Vec3)) -> Option<f32> {
+pub(super) fn nearest_on_line(from: Vec3, along: Vec3, ray: (Vec3, Vec3)) -> Option<f32> {
     let (eye, direction) = ray;
     let toward = along.dot(direction);
     let separation = from - eye;

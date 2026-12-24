@@ -1,11 +1,11 @@
 //! The Scene panel: the elements of the scene in a tree. The one that is
 //! selected is what the Properties panel shows. The entities follow the atmosphere
-//! and the terrain, nested by parent and grouped in folders. Buttons add them, and the
+//! and the terrain with its biomes and its roads, nested by parent and grouped in folders. Buttons add them, and the
 //! menu of the right button adds under a row, copies and deletes.
 
 use super::{
     form::{ContextEntry, ContextMenu, Drag, Line, Panel, Picture, Takes, Ui},
-    SceneItem, Shell,
+    road_panel, SceneItem, Shell,
 };
 use crate::{
     camera::Camera as EditorCamera,
@@ -150,6 +150,7 @@ pub fn draw(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
         let mut asked = Asked::default();
         let menus = Menus::new(state.entities.len() >= MAX_ENTITIES);
         let mut picked = None;
+        let mut road_asked = Vec::new();
         let mut row = |item, depth, name: &str, help: &str, open| {
             let actions = ui.line(
                 name,
@@ -198,11 +199,17 @@ pub fn draw(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
                 "The forest and the grass of the map, and the tools that plant trees.",
                 None,
             );
+            let roads = &state.map.roads;
+            let open_roads = (!roads.network().is_empty()).then(|| ui.is_line_open("Roads"));
+            road_asked = road_panel::rows(ui, state, shell, open_roads);
         }
         if let Some(item) = picked.filter(|&item| item != shell.selection) {
             shell.selection = item;
             // A tool belongs to the element whose properties show it.
             state.deselect_tool();
+        }
+        for asked in road_asked {
+            road_panel::answer(ui, state, shell, asked);
         }
         entities(ui, state, shell, &menus, asked);
     });

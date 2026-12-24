@@ -1,0 +1,57 @@
+# Roads
+
+A road is a curve through points on the map, under which the ground is dug or filled so that the road is level from side to side. It climbs and descends along its length and never leans. The code is in `src/roads/` (no Direct3D), the tools in `src/editor/tools/road_tool.rs` and the panels in `src/editor/ui/road_panel.rs`.
+
+## Data (`roads/network.rs`)
+
+`TerrainMap::roads` is a `RoadLayer`: the `RoadNetwork`, the relief as it is without roads, and the `Shape`.
+
+* A **point** has a number, a place on the map plane, and a height: `Auto`, on the ground as it is without roads and 1 m out of the water, or `Fixed`, at an elevation.
+* A **road** has a number, a name, a `Style` (width 3 to 30 m, shoulder 0.5 to 5 m, slope of the banks 20 to 200 %, surface) and the numbers of its points.
+* Two roads are **connected** where they share a point. A connection in the middle of a road adds a point there. `disconnect` gives each road a point of its own again.
+* `tidy` keeps the network sound after each edit: no road with fewer than two points, no point without a road, no point twice in a row.
+
+At most 20 000 points and 2 000 roads.
+
+## Shape (`roads/shape.rs`)
+
+`Shape::new` turns the network into stations about 2 m apart: place, direction, height and cross section. The carving, the tools and whatever draws the roads read these stations, so they agree.
+
+* In plan, a centripetal Catmull-Rom curve through the points. In height, a monotone cubic, which never goes above or below the two points it is between.
+* Two ends that meet go on into each other: same direction, same slope, and the width changes over 10 m per metre of difference.
+* Where three stretches or more meet (`Node::is_intersection`), all of them have the height of the point until they are clear of each other, and a little beyond. That keeps every branch level across.
+* `faults` lists what cannot be driven: steeper than 15 %, a curve that turns inside the width, a crossing without a connection, two intersections too close to each other. The view shows them in red and the properties say which.
+
+## The ground (`roads/carve.rs`, `roads/layer.rs`)
+
+`TerrainMap::heights` is the ground with its roads, which everything reads. While there are roads the layer keeps the **natural relief** beside it (`map.natural()`).
+
+* Whatever changes the relief goes through `edit_natural`, which shows it the natural relief in `heights` and lays the roads again. The brushes and the undo history do.
+* `set_roads` changes the network. Both compute only the tiles that the old and the new roads reach and return a `DirtyRect`. The result depends on the relief and the roads alone, so removing a road gives the ground back to the bit.
+* The ground lies 0.15 m under the deck. The level strip is wide enough for the cells of the grid that the deck touches: half the width, the shoulder and a diagonal of a cell on each side. **At a spacing of 4 m a road of 6 m takes a strip of about 19 m**, and more on coarser maps.
+* Beyond it the ground may rise or fall by the slope of the road, a little steeper farther away, so that no bank reaches more than 120 m. Between two roads that disagree, the lower one wins: the ground never covers a deck.
+
+## In the editor
+
+**Roads** is under Terrain in the Scene panel, with a row for each road. The right button has New road, Duplicate and Delete; F2 or a double click renames. Selecting a road takes the Edit tool.
+
+| Tool | Gesture | Does |
+|---|---|---|
+| Edit | Drag a point | Moves it. Onto a point or the curve of a road, it connects to it |
+| Edit | Drag the green arrow of the selected point | Raises or lowers it, which makes its height Fixed. Ctrl: whole metres |
+| Edit | Click a road, then its curve | Selects it, then adds a point there |
+| Edit | Del | Deletes the selected point, or else the road |
+| Draw | Click | Adds a point. On a point or a curve, it connects. From a free end of the selected road, that road goes on |
+| Both | Esc | Puts back what is dragged, or ends the road, or lets go of the point; then puts the tool down |
+
+A drag starts each frame from the roads as they were when it began, and follows the mouse on the natural relief, so the ground that moves under the road does not move the point. `EditorState::edit_roads` is the only way in: a gesture is one undo step, which keeps the whole network from before (`Step::Roads`).
+
+Generating a map keeps the roads and rests them on the new relief: points off the map are dropped and every height becomes Auto.
+
+## File
+
+Flag 8192 of `.rgterrain`, written only if there are roads: see [TERRAIN](TERRAIN.md#rgterrain-files). The section is `roads/binary.rs`. The heights of the file are those of the natural relief, and the roads are laid when it is read.
+
+## Limits
+
+No bridge, no tunnel, no markings on the road, and the grid of the terrain is not finer under a road.

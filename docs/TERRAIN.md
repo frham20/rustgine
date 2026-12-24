@@ -2,7 +2,7 @@
 
 ## The map (`src/terrain/map.rs`)
 
-`TerrainMap` is the only source of relief: `cells` per side, `step_m`, `heights` as `(cells + 1)²` `f32` rows along +Z (each row along +X), `water_level`, `forest` flag, optional `flow` (catchment in m²) and `sediment`, `rivers` (`RiverParams`), `trees` (`TreeLayer`), `vista` (`VistaParams`), `biome` (`Biome`), `atmosphere` (`Atmosphere`, `src/atmosphere.rs`: the place and the look of the Sun, the air and the lens, the clouds and the god rays; the editor gives it to the renderer, which does not read it from the map).
+`TerrainMap` is the only source of relief: `cells` per side, `step_m`, `roads` (`RoadLayer`: a change of the relief goes through `edit_natural`, [ROADS](ROADS.md)), `heights` as `(cells + 1)²` `f32` rows along +Z (each row along +X), `water_level`, `forest` flag, optional `flow` (catchment in m²) and `sediment`, `rivers` (`RiverParams`), `trees` (`TreeLayer`), `vista` (`VistaParams`), `biome` (`Biome`), `atmosphere` (`Atmosphere`, `src/atmosphere.rs`: the place and the look of the Sun, the air and the lens, the clouds and the god rays; the editor gives it to the renderer, which does not read it from the map).
 
 * Side 1 to 16 km, spacing 4 to 16 m. `grid_for(side, step)` keeps the side and adjusts the spacing so that `cells` is a multiple of `CELL_BLOCK` = 64.
 * Default map (`TerrainMap::default`): flat, dry, 1 km, 256 cells (3.90625 m), ground 200 m, water level 165 m, no automatic forest, with the default vista, the sea (the ground sinks into the water beyond its edge). New and the generator start from the same vista.
@@ -64,7 +64,7 @@ Two RGBA8 maps with mips (inner: the map; outer: `outer_span`), channels shelter
 
 ## File format `.rgterrain` (`editor/map_file.rs`, version 1, little-endian)
 
-Magic `RGTERRAN`, `u32` version, `u32` cells, `f32` spacing, `f32` water level, `u32` flags; optional river settings, vista and tree; heights, then optional flow and sediment; optional trees and their species, biome, atmosphere and entities; `u64` FNV-1a checksum.
+Magic `RGTERRAN`, `u32` version, `u32` cells, `f32` spacing, `f32` water level, `u32` flags; optional river settings, vista and tree; heights, then optional flow and sediment; optional trees and their species, biome, atmosphere, roads and entities; `u64` FNV-1a checksum.
 
 | Flag | Meaning | Absent means |
 |---|---|---|
@@ -81,5 +81,6 @@ Magic `RGTERRAN`, `u32` version, `u32` cells, `f32` spacing, `f32` water level, 
 | 1024 | the entities of the scene (`ecs/binary.rs`), after the atmosphere and before the checksum, written only if there are any: a `u32` count, then per entity, parents before children, its identity and its parent's (`u64`, 0 for none), its name (`u32` length, UTF-8 padded to words), its local transform (10 `f32`: position, quaternion, scale), a `u32` mask of its components (1 camera, 2 light, 4 model, or 8 alone for a folder) and their fields; and as the last word the length of the section in bytes, because the biome before it takes the rest of the file | no entities |
 | 2048 | the distances at which the levels of detail of each tree of the biome end, at the end of the biome's section (so it needs flag 128): four `f32` per tree, tree after tree (`biomes::binary`, [TREES](TREES.md#on-the-map)). Written only if a tree has other than the default distances | the default distances (45, 110, 240 and 2 500 m) |
 | 4096 | the atmosphere begins with the elevation and the azimuth of the Sun (so it needs flag 512). Always written with an atmosphere | one word in their place, the time of day in minutes, which gives the place of the Sun: 38 numbers in all |
+| 8192 | the roads, after the atmosphere and before the entities (`roads::binary`, [ROADS](ROADS.md)); the section ends with its own length, like that of the entities. The heights are then those without the roads | no road |
 
 A new field takes a new flag (as the tree did, without a new version), is written only when it differs from the default, and keeps old files readable. Unknown flags are refused. `load` checks magic, version, grid, flags, length, checksum and finite values before allocating much (the entities also: unit quaternions, identities that are not zero or used twice, parents read before their children, names that are unique without regard to case and at most 128 bytes, at most 10 000 entities and one camera that plays); `save` writes a temporary file and renames it.

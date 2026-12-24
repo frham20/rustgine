@@ -7,6 +7,7 @@ Written for whoever changes the engine next. The rules of work (language, tests,
 | [ARCHITECTURE.md](ARCHITECTURE.md) | Modules, startup, the two frame loops, how an edit reaches the screen, threads, GPU synchronisation |
 | [RENDERING.md](RENDERING.md) | Passes of a frame, targets, root signatures and registers, shaders, values shared between Rust and HLSL |
 | [TERRAIN.md](TERRAIN.md) | The map, level of detail, surroundings, water, forest, grass, generator, `.rgterrain` |
+| [ROADS.md](ROADS.md) | Roads: points and curves, the ground under them, the tools, the file |
 | [BIOMES.md](BIOMES.md) | The biome of a map: its trees and the look of its grass, `.rgbiome` |
 | [TREES.md](TREES.md) | The tree editor: the generator, levels of detail, `.usdz` export, saved trees, the preview |
 | [ENTITIES.md](ENTITIES.md) | Entities of a scene: identity, names, hierarchy, transform, camera, light and model components |
@@ -24,6 +25,7 @@ Where to start for a change:
 | A look or an effect | RENDERING, then EXTENDING | `src/scene.rs`, `src/renderer/passes.rs`, the shader |
 | The shape of the land | TERRAIN | `src/terrain/` |
 | The Asset Library | EDITOR | `src/editor/ui/library.rs`, `src/editor/assets.rs` |
+| A road | ROADS | `src/roads/`, `src/editor/tools/road_tool.rs` |
 | An editing tool or a panel | EDITOR, then EXTENDING | `src/editor/` |
 | A tree or the tree editor | TREES | `src/trees/`, `src/editor/tree_editor.rs` |
 | A model or its import | MODELS | `src/models/`, `src/editor/model_library.rs` |

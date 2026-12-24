@@ -1,6 +1,7 @@
 //! The lowest place for the eyes of a person walking on the map.
 
 use super::{map::TerrainMap, surroundings::Surroundings};
+use crate::roads::carve::highest_in_cell;
 use glam::Vec2;
 use std::cell::OnceCell;
 
@@ -62,18 +63,6 @@ impl<'a> Floor<'a> {
         let (h00, h10) = (map.height(x, z), map.height(x + 1, z));
         let (h01, h11) = (map.height(x, z + 1), map.height(x + 1, z + 1));
         let bilinear = h00 + u * (h10 - h00) + v * (h01 - h00) + u * v * (h00 - h10 - h01 + h11);
-        // Diagonal from (0, 0) to (1, 1).
-        let first = if u >= v {
-            h00 + u * (h10 - h00) + v * (h11 - h10)
-        } else {
-            h00 + u * (h11 - h01) + v * (h01 - h00)
-        };
-        // Diagonal from (1, 0) to (0, 1).
-        let second = if u + v <= 1.0 {
-            h00 + u * (h10 - h00) + v * (h01 - h00)
-        } else {
-            h11 + (1.0 - u) * (h01 - h11) + (1.0 - v) * (h10 - h11)
-        };
-        bilinear.max(first).max(second)
+        bilinear.max(highest_in_cell([h00, h10, h01, h11], Vec2::new(u, v)))
     }
 }
