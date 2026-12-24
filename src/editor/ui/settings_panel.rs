@@ -116,25 +116,23 @@ fn lights_settings(ui: &Ui, enabled: &mut bool) {
 /// How well the clouds are drawn, which depends on the machine and not on the map.
 fn cloud_quality_settings(ui: &Ui, clouds: &mut CloudQuality) {
     let column = value_column(ui, &["Shadow samples"]);
-    ui.text("Sky resolution");
+    let resolutions = [("1/8", 8), ("1/4", 4), ("1/2", 2), ("Full", 1)];
+    let mut choice = resolutions
+        .iter()
+        .position(|&(_, divisor)| divisor == clouds.resolution_divisor)
+        .unwrap_or(0);
+    label(ui, column, "Sky resolution");
+    if ui.combo(
+        "##cloud_resolution",
+        &mut choice,
+        &resolutions.map(|(name, _)| name),
+    ) {
+        clouds.resolution_divisor = resolutions[choice].1;
+    }
     tooltip(
         ui,
         "Fraction of the screen width and height. Higher values sharpen cloud edges.",
     );
-    for (index, (label, divisor)) in [("1/8", 8), ("1/4", 4), ("1/2", 2), ("Full", 1)]
-        .into_iter()
-        .enumerate()
-    {
-        if index > 0 {
-            ui.same_line();
-        }
-        if ui.radio_button(
-            &format!("{label}##cloud_resolution"),
-            clouds.resolution_divisor == divisor,
-        ) {
-            clouds.resolution_divisor = divisor;
-        }
-    }
     label(ui, column, "Ray samples");
     count(ui, "##view_steps", 12, 128, &mut clouds.view_steps);
     tooltip(ui, "More samples resolve finer shapes in the sky.");
