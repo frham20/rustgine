@@ -94,7 +94,7 @@ A stroke is: `footprint` → `History::touch` → `apply` → `state.mark_region
 
 ## Generate (`ui/generator_panel.rs`)
 
-Preset, seed, size, spacing, relief (50 to 2 000 m, the preset sets a typical value), water level (0 to 500 m), and the collapsible Erosion, Rivers and Vista groups. The job runs on a thread with a progress popup and Cancel; the result replaces the map as one undo step. Vista settings act on the current map at once. Defaults: seed 1, 5 km, 512 cells, High mountains, relief 900 m, water 165 m, Water vista (the edges of the map sink into the sea).
+Type of landscape (a drop-down), seed (with a **Random** button beside it), size, spacing, relief (50 to 2 000 m, the type sets a typical value), water level (0 to 500 m), and the collapsible Erosion, Rivers and Vista groups. The job runs on a thread with a progress popup and Cancel; the result replaces the map as one undo step. The Vista group has its own type (a drop-down: Mountains, Hills, Flat or Water) and seed. Vista settings act on the current map at once. Defaults: seed 1, 5 km, 512 cells, High mountains, relief 900 m, water 165 m, Water vista (the edges of the map sink into the sea).
 
 ## Files (`ui/file_menu.rs`)
 

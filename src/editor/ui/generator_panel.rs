@@ -45,22 +45,23 @@ pub fn settings(ui: &Ui, state: &mut EditorState) {
     let column = value_column(ui, &["Water level"]);
 
     ui.separator("Landscape");
-    for (preset, name) in PRESETS {
-        // The label shows only the name; the part after ## gives the button
-        // its own identity, apart from the vista's button of the same name.
-        if ui.radio_button(&format!("{name}##landscape"), params.preset == preset) {
-            params.preset = preset;
-            params.relief_m = preset.typical_relief_m();
-        }
+    let mut choice = PRESETS
+        .iter()
+        .position(|&(preset, _)| preset == params.preset)
+        .unwrap_or(0);
+    label(ui, column, "Type");
+    if ui.combo("##landscape", &mut choice, &PRESETS.map(|(_, name)| name)) {
+        params.preset = PRESETS[choice].0;
+        params.relief_m = params.preset.typical_relief_m();
     }
-    label(ui, column, "Seed");
-    ui.whole_number("##seed", MAX_SEED, &mut params.seed);
-    label(ui, column, "");
-    if ui.wide_button("Random seed") {
-        // Any number that changes from one click to the next.
-        let time = SystemTime::now().duration_since(UNIX_EPOCH);
-        params.seed = time.map_or(0, |time| time.subsec_nanos() % 1_000_000);
-    }
+    tooltip(ui, "Choosing one also sets its usual relief.");
+    seed(
+        ui,
+        column,
+        "seed",
+        "Another landscape of the same type.",
+        &mut params.seed,
+    );
 
     ui.space();
     ui.separator("Map");
@@ -135,33 +136,48 @@ pub fn settings(ui: &Ui, state: &mut EditorState) {
     }
 }
 
+/// A seed, with the button that draws another one at its right. `id` tells it from the
+/// other seeds of the panel.
+fn seed(ui: &Ui, column: f32, id: &str, help: &str, value: &mut u32) {
+    label(ui, column, "Seed");
+    ui.whole_number(&format!("##{id}"), MAX_SEED, value);
+    tooltip(ui, help);
+    ui.same_line();
+    if ui.button(&format!("Random##{id}")) {
+        // Any number that changes from one click to the next. 0 is left out: it is the
+        // original vista.
+        let time = SystemTime::now().duration_since(UNIX_EPOCH);
+        *value = time.map_or(1, |time| 1 + time.subsec_nanos() % 1_000_000);
+    }
+    tooltip(ui, "Draws another seed.");
+}
+
 fn vista(ui: &Ui, params: &mut VistaParams) {
     let column = value_column(ui, &["Shore width", "Foot height", "Blend width"]);
-    ui.text("Beyond the map");
-    for (index, (kind, name)) in VistaKind::ALL.into_iter().enumerate() {
-        if index % 2 == 1 {
-            ui.same_line();
-        }
-        if ui.radio_button(&format!("{name}##vista"), params.kind == kind) {
-            params.kind = kind;
-        }
+    let mut choice = VistaKind::ALL
+        .iter()
+        .position(|&(kind, _)| kind == params.kind)
+        .unwrap_or(0);
+    label(ui, column, "Type");
+    if ui.combo(
+        "##vista",
+        &mut choice,
+        &VistaKind::ALL.map(|(_, name)| name),
+    ) {
+        params.kind = VistaKind::ALL[choice].0;
     }
     tooltip(
         ui,
-        "Mountains and hills rise from the edge of the map. Flat is an almost level plain. Water is a sea: Generate lets the map fall under it near its edge.",
+        "What lies beyond the map. Mountains and hills rise from its edge. Flat is an almost level plain. Water is a sea: Generate lets the map fall under it near its edge.",
     );
     let land = params.kind != VistaKind::Water;
-    label(ui, column, "Seed");
-    ui.whole_number("##vista_seed", MAX_SEED, &mut params.seed);
-    tooltip(
+    seed(
         ui,
-        "Another landscape of the same kind. 0 is the original one.",
+        column,
+        "vista_seed",
+        "Another landscape of the same type. 0 is the original one.",
+        &mut params.seed,
     );
-    label(ui, column, "");
-    if ui.wide_button("Random vista") {
-        let time = SystemTime::now().duration_since(UNIX_EPOCH);
-        params.seed = time.map_or(1, |time| 1 + time.subsec_nanos() % 1_000_000);
-    }
     {
         let _off = ui.disabled(!land);
         let row =
