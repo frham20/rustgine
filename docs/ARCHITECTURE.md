@@ -32,11 +32,12 @@ Dependencies (`Cargo.toml`): `windows`, `glam`, `rayon`, `gpui-kit` (the interfa
 | `src/biomes.rs`, `src/biomes/` | The biome of a map: its trees and the look of its grass, as data, the `.rgbiome` file and the test patch of the biome editor ([BIOMES](BIOMES.md)) |
 | `src/trees.rs`, `src/trees/` | The procedural conifer: parameters, mesh and levels of detail, meshes of the map's forest, textures, billboard, `.usdz` and `.rgtree` files, camera and light of the preview ([TREES](TREES.md)) |
 | `src/models.rs`, `src/models/` | Models: the data, the `.rgmodel` file, the USD import ([MODELS](MODELS.md)) (no Direct3D) |
+| `src/materials.rs`, `src/materials/` | The PBR materials of the library and the `.rgmaterial` file ([MATERIALS](MATERIALS.md)) (no Direct3D) |
 | `shaders/` | HLSL, compiled by `build.rs` with DXC and embedded |
 | `assets/` | Terrain tiles (DDS, see [assets/terrain/README.md](../assets/terrain/README.md)), cloud noise, icon atlas |
 | `tools/` | Python scripts that bake the cloud noise and the rock detail slopes |
 
-**Dependency rule:** the editor depends on the engine, never the reverse. `src/terrain/map.rs`, `generator/`, `trees.rs`, `vista.rs`, `water.rs`, `surroundings.rs`, `floor.rs`, everything in `src/trees/`, `src/roads/` and everything in `src/biomes/`, `src/ecs/`, `src/models/`, `src/vehicle/` and `src/atmosphere.rs` use no Direct3D. Nor does `src/logic/`, which only asks `renderer::Models` about the models that it moves.
+**Dependency rule:** the editor depends on the engine, never the reverse. `src/terrain/map.rs`, `generator/`, `trees.rs`, `vista.rs`, `water.rs`, `surroundings.rs`, `floor.rs`, everything in `src/trees/`, `src/roads/` and everything in `src/biomes/`, `src/ecs/`, `src/models/`, `src/materials/`, `src/vehicle/` and `src/atmosphere.rs` use no Direct3D. Nor does `src/logic/`, which only asks `renderer::Models` about the models that it moves.
 
 ## Startup (`main.rs`)
 

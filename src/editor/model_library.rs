@@ -1,12 +1,13 @@
 //! The library of models: one `.rgmodel` file each, in a folder of the user's, and
 //! the import that adds to it, which works on a thread of its own.
 
-use super::file_name::file_name;
+use super::{file_name::file_name, material_library::Deposit};
 use crate::{
-    ecs::id::ModelId,
+    ecs::id::{MaterialId, ModelId},
+    materials::Pbr,
     models::{
         file,
-        model::{Distances, Model},
+        model::{Distances, Material, Model},
         usd,
     },
     renderer::Models,
@@ -40,7 +41,8 @@ pub struct Facts {
     /// The vertices and the triangles of each level of detail.
     pub levels: Vec<[usize; 2]>,
     pub distances: Distances,
-    pub materials: Vec<String>,
+    /// The name of each material, and the one of the library that it refers to.
+    pub materials: Vec<(String, Option<MaterialId>)>,
     pub bones: Vec<String>,
     /// The size of each picture, in pixels.
     pub pictures: Vec<[u32; 2]>,
@@ -56,7 +58,11 @@ impl From<Model> for Facts {
                 .iter()
                 .map(|level| [level.vertices.len(), level.triangles()])
                 .collect(),
-            materials: model.materials.into_iter().map(|m| m.name).collect(),
+            materials: model
+                .materials
+                .into_iter()
+                .map(|m| (m.name, m.link))
+                .collect(),
             bones: model.bones.into_iter().map(|b| b.name).collect(),
             pictures: model.pictures.iter().map(|p| p.size).collect(),
             source: model.source,
@@ -97,6 +103,9 @@ pub struct ModelLibrary {
     pub import_asked: bool,
     /// Asks for the chosen model to be imported again, between frames.
     pub again_asked: bool,
+    /// Asks for a material of the chosen model to be one of the library, between
+    /// frames: its place among the materials, and the material.
+    pub assign_asked: Option<(usize, MaterialId)>,
     /// The distances of the chosen model are not in its file yet.
     pub distances_changed: bool,
     /// Asks for them to be saved, between frames.
@@ -118,6 +127,7 @@ impl ModelLibrary {
             failures: Vec::new(),
             import_asked: false,
             again_asked: false,
+            assign_asked: None,
             distances_changed: false,
             save_asked: false,
         };
@@ -287,6 +297,37 @@ impl ModelLibrary {
         Ok(())
     }
 
+    /// Has the material at `index` of the chosen model be a material of the library.
+    pub fn assign(&mut self, index: usize, material: MaterialId) -> Result<(), String> {
+        let id = self.selected().ok_or("No model is chosen.")?;
+        if self.is_busy(id) {
+            return Err("The model is being imported.".into());
+        }
+        let path = self.path(id).ok_or("The model is missing.")?;
+        let mut model = file::load(&path)
+            .map_err(|error| format!("Could not open {}\n\n{error}", path.display()))?;
+        model.link(index, material);
+        file::save(&model, &path)
+            .map_err(|error| format!("Could not save {}\n\n{error}", path.display()))?;
+        self.select(id);
+        self.renewed.push(id);
+        Ok(())
+    }
+
+    /// The names of the models that refer to a material of the library.
+    pub fn users(&self, material: MaterialId) -> Vec<String> {
+        let refers = |entry: &&Entry| {
+            self.path(entry.id)
+                .and_then(|path| file::load_materials(&path).ok())
+                .is_some_and(|all| all.iter().any(|m| m.link == Some(material)))
+        };
+        self.entries
+            .iter()
+            .filter(refers)
+            .map(|entry| entry.name.clone())
+            .collect()
+    }
+
     /// Whether an import is about to write the file of this model.
     pub fn is_busy(&self, id: ModelId) -> bool {
         self.job.as_ref().is_some_and(|job| job.id == id)
@@ -298,8 +339,8 @@ impl ModelLibrary {
     }
 
     /// Adds the model of a USD file, under the name of the file or the first free
-    /// one after it.
-    pub fn import(&mut self, source: &Path) -> Result<(), String> {
+    /// one after it. Its materials go to `deposit`.
+    pub fn import(&mut self, source: &Path, deposit: Deposit) -> Result<(), String> {
         let folder = self
             .folder
             .as_ref()
@@ -308,17 +349,17 @@ impl ModelLibrary {
             .map_err(|error| format!("Could not make {}\n\n{error}", folder.display()))?;
         let stem = source.file_stem().unwrap_or_default().to_string_lossy();
         let target = self.free_path(&stem)?;
-        self.start(source.to_owned(), target, ModelId::random(), None)
+        self.start(source.to_owned(), target, ModelId::random(), None, deposit)
     }
 
     /// Reads the USD file of the chosen model again. It keeps its identity, its
-    /// name and its distances.
-    pub fn import_again(&mut self) -> Result<(), String> {
+    /// name and its distances, and the materials of the library that it refers to.
+    pub fn import_again(&mut self, deposit: Deposit) -> Result<(), String> {
         let id = self.selected().ok_or("No model is chosen.")?;
         let path = self.path(id).ok_or("The model is missing.")?;
         let facts = self.facts().ok_or("The model is missing.")??;
         let (source, distances) = (PathBuf::from(&facts.source), facts.distances);
-        self.start(source, path, id, Some(distances))
+        self.start(source, path, id, Some(distances), deposit)
     }
 
     fn start(
@@ -327,6 +368,7 @@ impl ModelLibrary {
         target: PathBuf,
         id: ModelId,
         distances: Option<Distances>,
+        mut deposit: Deposit,
     ) -> Result<(), String> {
         let file = source.file_name().unwrap_or_default().to_string_lossy();
         let file = file.into_owned();
@@ -334,6 +376,10 @@ impl ModelLibrary {
             let mut model = usd::import(&source, id)
                 .map_err(|error| format!("Could not import {}\n\n{error}", source.display()))?;
             model.distances = distances.unwrap_or(model.distances);
+            // What the model referred to before an import again, if it did.
+            let before = file::load_materials(&target).unwrap_or_default();
+            let name = target.file_stem().unwrap_or_default().to_string_lossy();
+            share_materials(&mut model, &name, before, &mut deposit)?;
             file::save(&model, &target)
                 .map_err(|error| format!("Could not save {}\n\n{error}", target.display()))
         };
@@ -346,17 +392,18 @@ impl ModelLibrary {
         Ok(())
     }
 
-    /// Takes in an import that has ended, and shows its model. Call it every frame.
-    pub fn finish_import(&mut self) -> Result<(), String> {
-        let Some(job) = self.job.take_if(|job| job.worker.is_finished()) else {
-            return Ok(());
-        };
+    /// Takes in an import that has ended, and shows its model. `None` while there is
+    /// none. Call it every frame.
+    pub fn finish_import(&mut self) -> Option<Result<(), String>> {
+        let job = self.job.take_if(|job| job.worker.is_finished())?;
         let failed = format!("Could not import {}\n\nThe reader failed.", job.file);
-        job.worker.join().unwrap_or(Err(failed))?;
-        self.scan();
-        self.select(job.id);
-        self.renewed.push(job.id);
-        Ok(())
+        let result = job.worker.join().unwrap_or(Err(failed));
+        if result.is_ok() {
+            self.scan();
+            self.select(job.id);
+            self.renewed.push(job.id);
+        }
+        Some(result)
     }
 
     /// Has the renderer load the models of the library that the entities or the preview
@@ -398,4 +445,42 @@ impl ModelLibrary {
         let (_, why) = self.failures.iter().find(|(failed, _)| *failed == id)?;
         Some(why)
     }
+}
+
+/// Has each material of an imported model be a material of the library: the one that
+/// the model called the same before, if the library still has it, so that what was
+/// changed in it stays, or else one that holds what the file says. `name` is the one of
+/// the model, for the materials that the file does not name.
+fn share_materials(
+    model: &mut Model,
+    name: &str,
+    mut before: Vec<Material>,
+    deposit: &mut Deposit,
+) -> Result<(), String> {
+    let unnamed = Material::default().name;
+    let mut links = Vec::with_capacity(model.materials.len());
+    for material in &model.materials {
+        let kept = before
+            .iter()
+            .position(|old| old.name == material.name)
+            .and_then(|at| before.remove(at).link)
+            .filter(|&id| deposit.has(id));
+        let link = match kept {
+            Some(id) => id,
+            None => {
+                let shared = Pbr::from_model(material, &model.pictures, &model.source)?;
+                let called = if material.name == unnamed {
+                    name
+                } else {
+                    &material.name
+                };
+                deposit.add(called, &shared)?
+            }
+        };
+        links.push(link);
+    }
+    for (index, link) in links.into_iter().enumerate() {
+        model.link(index, link);
+    }
+    Ok(())
 }

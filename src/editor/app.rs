@@ -2,13 +2,14 @@
 //! of the Asset Library, while it is open.
 
 use super::{
+    material_library::PREVIEW_SPHERE,
     measure::Measure,
     persist::Persist,
     shell::{Command, Link, OpenedLibrary, Places, Published},
     ui::{
         self, file_menu,
         form::{Event, Ui},
-        library, model_panel, tree_export, view_panel, Shell, Workspace,
+        library, material_panel, model_panel, tree_export, view_panel, Shell, Workspace,
     },
     EditorState, MapChange,
 };
@@ -18,7 +19,7 @@ use crate::{
     camera::Camera,
     fps::pace_frame,
     interface::{Glyphs, Input, Picture, Sketch},
-    renderer::{EditorFrame, Preview, Renderer},
+    renderer::{EditorFrame, ModelPreview, Preview, Renderer},
     scene::Animation,
     terrain::{floor::Floor, trees::Area, vista::VistaParams},
     window::DisplayCheck,
@@ -246,15 +247,20 @@ impl Follow {
     }
 }
 
-/// What `RG_WORKSPACE` asks to see: `trees`, `biomes` or `models`, with the name of an asset
-/// after a slash, or else the first one of the kind.
+/// What `RG_WORKSPACE` asks to see: `trees`, `biomes`, `models` or `materials`, with the
+/// name of an asset after a slash, or else the first one of the kind.
 fn asked_workspace() -> Option<(Workspace, Option<String>)> {
     let asked = std::env::var("RG_WORKSPACE").ok()?;
     let (kind, name) = match asked.split_once('/') {
         Some((kind, name)) => (kind, Some(name.to_owned())),
         None => (asked.as_str(), None),
     };
-    let kinds = [Workspace::Trees, Workspace::Biomes, Workspace::Models];
+    let kinds = [
+        Workspace::Trees,
+        Workspace::Biomes,
+        Workspace::Models,
+        Workspace::Materials,
+    ];
     let workspace = kinds
         .into_iter()
         .find(|workspace| workspace.name().eq_ignore_ascii_case(kind))?;
@@ -496,11 +502,23 @@ pub unsafe fn run(host: Host, renderer: &mut Renderer) -> AppResult<()> {
                 .then(|| state.models.selected())
                 .flatten();
             state.models.serve(renderer.models(), &models, previewed);
+            // The material that the preview shows on its sphere.
+            let worn = (kind == Workspace::Materials && shows_preview)
+                .then(|| state.materials.selected())
+                .flatten();
+            state.materials.serve(renderer.models(), worn);
             let preview = match kind {
                 Workspace::Trees if shows_preview => state.tree_editor.preview().map(Preview::Tree),
                 Workspace::Models => previewed
                     .and_then(|id| state.model_view.preview(id))
                     .map(Preview::Model),
+                Workspace::Materials => worn.and_then(|id| {
+                    let sphere = state.material_view.preview(*PREVIEW_SPHERE)?;
+                    Some(Preview::Model(ModelPreview {
+                        wears: Some(id),
+                        ..sphere
+                    }))
+                }),
                 _ => None,
             };
             let patch = library::patch_view(&shell.library, &state.biomes.camera, shell.animation)
@@ -536,6 +554,7 @@ pub unsafe fn run(host: Host, renderer: &mut Renderer) -> AppResult<()> {
             let owner = library.as_ref().map_or(hwnd, |library| library.hwnd);
             let failed = tree_export::perform(owner, &mut state)
                 .and(model_panel::perform(owner, &mut state))
+                .and(material_panel::perform(owner, &mut state))
                 .err();
             if let Some(error) = failed {
                 // An import can end once the library is closed.

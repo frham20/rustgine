@@ -67,17 +67,17 @@ Interface rules: label on the left, control on the right, one column per group (
 
 ## Asset Library (`ui/library.rs`)
 
-A window of its own for the trees, the biomes and the models, beside the scene, which stays on screen and alive. The **Asset Library** button opens it or brings it to the front; so do **Edit in the Asset Library** (Biomes) and **Open the library** (the Model component), on their asset. Closing it leaves the editor open, with the edits that are not saved; closing the main window closes both.
+A window of its own for the trees, the biomes, the models and the materials, beside the scene, which stays on screen and alive. The **Asset Library** button opens it or brings it to the front; so do **Edit in the Asset Library** (Biomes) and **Open the library** (the Model component), on their asset. Closing it leaves the editor open, with the edits that are not saved; closing the main window closes both.
 
-* **Assets** (left, always there; its width is kept): the assets of each kind (`editor/assets.rs`), a search field for all of them, a **+** on each kind (a new tree, a new biome, the import of a model), **Rename** (or a double click), **Duplicate**, **Delete...**, which asks first, and **Read the folders again**. Files that cannot be listed are named under the tree.
-* A click opens an asset, and the rest of the window becomes the workspace of its kind, each with its own layout: [trees](TREES.md#the-panels-editorui) (Preview; Tree and Export), [biomes](BIOMES.md#the-biome-editor) (Biome preview; Biome), [models](MODELS.md#in-the-asset-library) (Model preview; Model). One asset of each kind can be open at a time.
-* **Saving:** Ctrl+S or File > Save writes the open tree or biome to its file. A dot marks one that has edits which its file lacks; the editor asks before another of its kind takes its place, and before it closes. A model has nothing to save: its distances are written as they are set. None of this is in the undo history, which belongs to the map.
+* **Assets** (left, always there; its width is kept): the assets of each kind (`editor/assets.rs`), a search field for all of them, a **+** on each kind (a new tree, a new biome, the import of a model, a new material), **Rename** (or a double click), **Duplicate**, **Delete...**, which asks first, and **Read the folders again**. Files that cannot be listed are named under the tree.
+* A click opens an asset, and the rest of the window becomes the workspace of its kind, each with its own layout: [trees](TREES.md#the-panels-editorui) (Preview; Tree and Export), [biomes](BIOMES.md#the-biome-editor) (Biome preview; Biome), [models](MODELS.md#in-the-asset-library) (Model preview; Model), [materials](MATERIALS.md#in-the-asset-library-editoruimaterial_panelrs-editoruimaterial_previewrs) (Material preview; Material). One asset of each kind can be open at a time.
+* **Saving:** Ctrl+S or File > Save writes the open tree or biome to its file. A dot marks one that has edits which its file lacks; the editor asks before another of its kind takes its place, and before it closes. A model and a material have nothing to save: their changes are written as they are made. None of this is in the undo history, which belongs to the map.
 
 **Dragging into the scene** (`ui/drop_asset.rs`): a model shows where it would go and becomes an entity there. A tree shows a circle and its name, and is planted there at its own height; if no tree of the biome of the map has the same parameters it joins the biome with a share of 0, so that the forest does not grow it, and is refused when the biome has its eight trees. Water and what lies off the map take no tree. A biome frames the whole view and becomes the biome of the map. An asset that is open is dropped as it is edited, saved or not. Each drop is one undo step. A tree can also be dropped on the Biome panel.
 
 Windows sends the messages of a drag to the window where it began, so the library follows the mouse over the main window itself (`Editor::carry` in `shell/editor.rs`, `window::mouse_in`) and tells the engine through the link of that window (`Command::HoldAsset`).
 
-`RG_WORKSPACE=trees`, `biomes` or `models` opens the library on the first asset of that kind, and `RG_WORKSPACE=trees/Pine` on that one. A `--capture` then shows the view of the library in place of the scene.
+`RG_WORKSPACE=trees`, `biomes`, `models` or `materials` opens the library on the first asset of that kind, and `RG_WORKSPACE=trees/Pine` on that one. A `--capture` then shows the view of the library in place of the scene.
 
 ## Tools
 

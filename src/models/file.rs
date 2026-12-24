@@ -7,8 +7,9 @@
 //!   longer drawn (0 for never);
 //! - the box, six `f32`;
 //! - a `u32` count of materials, and each: its name, the colour, metal, roughness
-//!   and cutoff as `f32`, a `u32` for double-sided, and its three pictures as
-//!   `u32` (all ones for none);
+//!   and cutoff as `f32`, a `u32` for double-sided, its three pictures as `u32`
+//!   (all ones for none), and the material of the library that it refers to as a
+//!   `u64` (0 for none);
 //! - a `u32` count of bones, and each: its name, its parent as a `u32` (all ones for
 //!   none) and its place at rest, a matrix of sixteen `f32`, a column after the other;
 //! - a `u32` count of levels, and each: its counts of vertices, indices and parts,
@@ -17,7 +18,7 @@
 //! - a `u32` count of pictures, and each: its length in bytes, then a PNG.
 //!
 //! A text is its length in bytes as a `u32`, then UTF-8. Version 1 has no bones, not even
-//! their count; it is still read.
+//! their count, and versions 1 and 2 no materials of the library; both are still read.
 
 use super::{
     model::{
@@ -26,7 +27,7 @@ use super::{
     },
     picture,
 };
-use crate::ecs::id::ModelId;
+use crate::ecs::id::{MaterialId, ModelId};
 use glam::{Mat4, Vec3};
 use rayon::prelude::*;
 use std::{
@@ -37,15 +38,17 @@ use std::{
 
 pub const EXTENSION: &str = "rgmodel";
 const MAGIC: [u8; 8] = *b"RGMODEL\0";
-const VERSION: u32 = 2;
+const VERSION: u32 = 3;
 /// The first version with bones.
 const BONES_VERSION: u32 = 2;
+/// The first version whose materials can be those of the library.
+const LINKS_VERSION: u32 = 3;
 const HEADER_BYTES: usize = 36;
 const NO_PICTURE: u32 = u32::MAX;
 const NO_PARENT: u32 = u32::MAX;
 const VERTEX_FLOATS: usize = 8;
 
-fn checksum(bytes: &[u8]) -> u64 {
+pub(crate) fn checksum(bytes: &[u8]) -> u64 {
     // By words of 8 bytes, as a model may be large.
     let (words, rest) = bytes.as_chunks::<8>();
     let step = |hash: u64, word: u64| (hash ^ word).wrapping_mul(0x0000_0100_0000_01B3);
@@ -57,22 +60,26 @@ fn checksum(bytes: &[u8]) -> u64 {
 }
 
 #[derive(Default)]
-struct Writer(Vec<u8>);
+pub(crate) struct Writer(pub Vec<u8>);
 
 impl Writer {
-    fn word(&mut self, value: u32) {
+    pub fn word(&mut self, value: u32) {
         self.0.extend(value.to_le_bytes());
     }
 
-    fn count(&mut self, value: usize) {
+    pub fn long(&mut self, value: u64) {
+        self.0.extend(value.to_le_bytes());
+    }
+
+    pub fn count(&mut self, value: usize) {
         self.word(value as u32);
     }
 
-    fn floats(&mut self, values: &[f32]) {
+    pub fn floats(&mut self, values: &[f32]) {
         self.0.extend(values.iter().flat_map(|v| v.to_le_bytes()));
     }
 
-    fn text(&mut self, text: &str) {
+    pub fn text(&mut self, text: &str) {
         self.count(text.len());
         self.0.extend(text.as_bytes());
     }
@@ -101,6 +108,7 @@ fn encode(model: &Model) -> Result<Vec<u8>, String> {
         ] {
             out.word(map.unwrap_or(NO_PICTURE));
         }
+        out.long(material.link.map_or(0, MaterialId::bits));
     }
     out.count(model.bones.len());
     for bone in &model.bones {
@@ -164,10 +172,10 @@ fn write_distances(out: &mut Writer, distances: &Distances) {
 }
 
 /// Reads values out of the body of a file, which is an error once it has run out.
-struct Reader<'a>(&'a [u8]);
+pub(crate) struct Reader<'a>(pub &'a [u8]);
 
 impl<'a> Reader<'a> {
-    fn take(&mut self, length: usize) -> Result<&'a [u8], String> {
+    pub fn take(&mut self, length: usize) -> Result<&'a [u8], String> {
         let (taken, rest) = self
             .0
             .split_at_checked(length)
@@ -176,7 +184,11 @@ impl<'a> Reader<'a> {
         Ok(taken)
     }
 
-    fn word(&mut self) -> Result<u32, String> {
+    pub fn long(&mut self) -> Result<u64, String> {
+        Ok(u64::from(self.word()?) | u64::from(self.word()?) << 32)
+    }
+
+    pub fn word(&mut self) -> Result<u32, String> {
         let bytes = self.take(4)?;
         Ok(u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]))
     }
@@ -199,7 +211,7 @@ impl<'a> Reader<'a> {
             .map(|&word| u32::from_le_bytes(word)))
     }
 
-    fn floats<const N: usize>(&mut self) -> Result<[f32; N], String> {
+    pub fn floats<const N: usize>(&mut self) -> Result<[f32; N], String> {
         let mut values = [0.0; N];
         for (value, word) in values.iter_mut().zip(self.words(N)?) {
             *value = f32::from_bits(word);
@@ -211,7 +223,7 @@ impl<'a> Reader<'a> {
         }
     }
 
-    fn text(&mut self) -> Result<String, String> {
+    pub fn text(&mut self) -> Result<String, String> {
         let length = self.word()? as usize;
         String::from_utf8(self.take(length)?.to_vec()).map_err(|error| error.to_string())
     }
@@ -287,9 +299,8 @@ fn read_header(bytes: &[u8]) -> Result<(u32, ModelId, u64, u64), String> {
             "Its version is {version}, this program reads up to {VERSION}."
         ));
     }
-    let mut long = || Ok::<_, String>(u64::from(reader.word()?) | u64::from(reader.word()?) << 32);
-    let id = ModelId::from_bits(long()?).ok_or("It has no identity.")?;
-    Ok((version, id, long()?, long()?))
+    let id = ModelId::from_bits(reader.long()?).ok_or("It has no identity.")?;
+    Ok((version, id, reader.long()?, reader.long()?))
 }
 
 /// The version and the identity in a file, and the body once its checksum has been checked.
@@ -312,6 +323,36 @@ fn read_origin(reader: &mut Reader) -> Result<(String, Vec<String>), String> {
     Ok((source, warnings))
 }
 
+fn read_materials(reader: &mut Reader, version: u32) -> Result<Vec<Material>, String> {
+    let mut materials = Vec::new();
+    for _ in 0..reader.count(MAX_MATERIALS)? {
+        let name = reader.text()?;
+        let color = reader.floats()?;
+        let [metal, roughness, cutoff] = reader.floats()?;
+        let double_sided = reader.word()? != 0;
+        let mut map = || Ok::<_, String>(Some(reader.word()?).filter(|&map| map != NO_PICTURE));
+        let [color_map, normal_map, surface_map] = [map()?, map()?, map()?];
+        let link = if version >= LINKS_VERSION {
+            MaterialId::from_bits(reader.long()?)
+        } else {
+            None
+        };
+        materials.push(Material {
+            name,
+            link,
+            color,
+            metal,
+            roughness,
+            cutoff,
+            double_sided,
+            color_map,
+            normal_map,
+            surface_map,
+        });
+    }
+    Ok(materials)
+}
+
 fn decode(bytes: &[u8]) -> Result<Model, String> {
     let (version, id, mut reader) = open(bytes)?;
     let (source, warnings) = read_origin(&mut reader)?;
@@ -323,25 +364,7 @@ fn decode(bytes: &[u8]) -> Result<Model, String> {
     }
     .ordered();
     let (min, max) = (Vec3::from(reader.floats()?), Vec3::from(reader.floats()?));
-    let mut materials = Vec::new();
-    for _ in 0..reader.count(MAX_MATERIALS)? {
-        let name = reader.text()?;
-        let color = reader.floats()?;
-        let [metal, roughness, cutoff] = reader.floats()?;
-        let double_sided = reader.word()? != 0;
-        let mut map = || Ok::<_, String>(Some(reader.word()?).filter(|&map| map != NO_PICTURE));
-        materials.push(Material {
-            name,
-            color,
-            metal,
-            roughness,
-            cutoff,
-            double_sided,
-            color_map: map()?,
-            normal_map: map()?,
-            surface_map: map()?,
-        });
-    }
+    let materials = read_materials(&mut reader, version)?;
     let mut bones: Vec<Bone> = Vec::new();
     if version >= BONES_VERSION {
         for index in 0..reader.count(MAX_BONES)? {
@@ -393,6 +416,16 @@ fn decode(bytes: &[u8]) -> Result<Model, String> {
     })
 }
 
+/// The materials of the model in a file, without its meshes and its pictures.
+pub fn load_materials(path: &Path) -> Result<Vec<Material>, String> {
+    let bytes = fs::read(path).map_err(|error| error.to_string())?;
+    let (version, _, mut reader) = open(&bytes)?;
+    read_origin(&mut reader)?;
+    // The distances and the box.
+    reader.take(10 * size_of::<f32>())?;
+    read_materials(&mut reader, version)
+}
+
 pub fn load(path: &Path) -> Result<Model, String> {
     decode(&fs::read(path).map_err(|error| error.to_string())?)
 }
@@ -425,7 +458,7 @@ pub fn save_distances(distances: &Distances, path: &Path) -> Result<(), String> 
 }
 
 /// Writes beside the file first, so that a failure does not lose the old one.
-fn write(bytes: &[u8], path: &Path) -> io::Result<()> {
+pub(crate) fn write(bytes: &[u8], path: &Path) -> io::Result<()> {
     let partial = path.with_extension("partial");
     fs::write(&partial, bytes)?;
     fs::rename(&partial, path)
@@ -446,7 +479,10 @@ mod tests {
             max: Vec3::ONE,
             bones: Vec::new(),
             levels: vec![Level::default()],
-            materials: vec![Material::default()],
+            materials: vec![Material {
+                link: Some(MaterialId::random()),
+                ..Material::default()
+            }],
             pictures: Vec::new(),
         };
         let name = format!("{:x}.{EXTENSION}", model.id.bits());
@@ -458,7 +494,9 @@ mod tests {
         };
         save_distances(&model.distances, &path).unwrap();
         let read = load(&path);
+        let materials = load_materials(&path);
         fs::remove_file(&path).unwrap();
+        assert_eq!(materials.unwrap(), model.materials);
         assert_eq!(read.unwrap(), model);
     }
 }

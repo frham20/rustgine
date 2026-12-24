@@ -48,7 +48,7 @@ pub const TREE_LIST_ROOT: u32 = 18;
 pub const MODEL_PICTURES_ROOT: u32 = 19;
 /// The rest of the material of a model, `b4`: `MODEL_CONSTANTS` numbers.
 pub const MODEL_MATERIAL_ROOT: u32 = 20;
-pub const MODEL_CONSTANTS: u32 = 7;
+pub const MODEL_CONSTANTS: u32 = 10;
 /// The root constant of the passes that have no cascade to name: the size of a
 /// bloom level, or the number of levels that the output adds.
 pub const PASS_CONSTANT_ROOT: u32 = 1;

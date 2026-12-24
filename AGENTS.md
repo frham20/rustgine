@@ -48,6 +48,7 @@ The map of the source is in [Source layout](docs/ARCHITECTURE.md#source-layout).
 - `src/trees/`: the procedural conifer of the tree editor, its textures and files, and the camera of its preview (no Direct3D; `src/renderer/preview/tree.rs` draws it).
 - `src/vehicle.rs`, `src/vehicle/`: the Jeep that Play drives (no Direct3D).
 - `src/models/`: the models of the entities, their `.rgmodel` files and their import from USD (no Direct3D).
+- `src/materials/`: the PBR materials of the library and their `.rgmaterial` files (no Direct3D).
 - `shaders/`: HLSL, compiled by DXC in `build.rs` with warnings as errors and embedded in the executable.
 - `tools/`: scripts that bake assets. `docs/`: architecture, rendering, terrain, editor, features, recipes, performance, known issues.
 

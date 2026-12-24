@@ -3,7 +3,7 @@
 
 use super::{element, pipeline, Constants, Depth, DRAW_ROOT, TEXTURES_ROOT};
 use crate::{
-    ecs::id::ModelId,
+    ecs::id::{MaterialId, ModelId},
     gpu::Descriptors,
     pipeline::{shader, ModelFaces},
     renderer::Models,
@@ -22,6 +22,8 @@ pub struct ModelPreview {
     pub size: [u32; 2],
     pub model: ModelId,
     pub level: usize,
+    /// A material of the library that the whole model wears in place of its own.
+    pub wears: Option<MaterialId>,
     pub camera: OrbitCamera,
     pub view: ViewSettings,
     /// The point of the model that goes to the middle of the ground.
@@ -97,12 +99,13 @@ impl ModelPipes {
     ) {
         let roots = [TEXTURES_ROOT, DRAW_ROOT];
         let (model, level) = (preview.model, preview.level);
-        models.draw_alone(list, heap, model, level, roots, |faces| match faces {
+        let what = (model, level, preview.wears);
+        models.draw_alone(list, heap, what, roots, |faces| match faces {
             ModelFaces::Front => &self.front,
             ModelFaces::TwoSided | ModelFaces::Cutout => &self.both_sides,
         });
         if preview.view.mode == ViewMode::Wireframe {
-            models.draw_alone(list, heap, model, level, roots, |_| &self.wireframe);
+            models.draw_alone(list, heap, what, roots, |_| &self.wireframe);
         }
     }
 }

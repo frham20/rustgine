@@ -31,6 +31,7 @@ pub enum Panel {
     TreeExport,
     Biome,
     Model,
+    Material,
     /// The HDR calibration, over the view.
     Calibration,
     /// The dialog that blocks the rest.

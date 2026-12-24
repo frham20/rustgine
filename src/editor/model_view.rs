@@ -1,7 +1,6 @@
 //! How the Asset Library looks at the open model. The renderer draws the preview
 //! from this.
 
-use super::model_library::Facts;
 use crate::{
     ecs::id::ModelId,
     renderer::ModelPreview,
@@ -65,18 +64,26 @@ impl ModelView {
     }
 
     /// Brings the camera and the level up to date for a preview of `size` pixels of
-    /// this model. `seconds` is the time since the last frame.
-    pub fn refresh(&mut self, size: [u32; 2], seconds: f32, id: ModelId, facts: &Facts) {
+    /// this model, which is in this box and has this many levels. `seconds` is the time
+    /// since the last frame.
+    pub fn refresh(
+        &mut self,
+        size: [u32; 2],
+        seconds: f32,
+        id: ModelId,
+        [min, max]: [Vec3; 2],
+        levels: usize,
+    ) {
         if self.turntable {
             self.camera.yaw += seconds.min(0.1) * 0.5;
         }
-        let seen = Some((id, facts.min, facts.max));
+        let seen = Some((id, min, max));
         if self.framed != seen {
             self.framed = seen;
             self.level = 0;
             self.frame();
         }
-        self.level = self.level.min(facts.levels.len() - 1);
+        self.level = self.level.min(levels - 1);
         self.size = Some(size);
     }
 
@@ -89,6 +96,7 @@ impl ModelView {
             size: self.size?,
             model: id,
             level: self.level,
+            wears: None,
             camera: self.camera,
             view: self.view,
             origin: Vec3::new(0.5 * (min.x + max.x), min.y, 0.5 * (min.z + max.z)),

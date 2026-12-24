@@ -1,6 +1,6 @@
 # Models
 
-A model is a mesh with materials, pictures, levels of detail and maybe a skeleton, made in another program and brought in from a USD file. The library keeps the models as `.rgmodel` files; an entity shows one with its `Model` component ([ENTITIES](ENTITIES.md)). The data, the file and the import are in `src/models/` (no Direct3D).
+A model is a mesh with materials, levels of detail and maybe a skeleton, made in another program and brought in from a USD file. Its materials are those of the library ([MATERIALS](MATERIALS.md)). The library keeps the models as `.rgmodel` files; an entity shows one with its `Model` component ([ENTITIES](ENTITIES.md)). The data, the file and the import are in `src/models/` (no Direct3D).
 
 ## The data (`models/model.rs`)
 
@@ -10,7 +10,7 @@ A model is a mesh with materials, pictures, levels of detail and maybe a skeleto
 | `Level` | vertices (position in metres with `y` up, normal, texture coordinates with `v` down: 32 bytes), indices, and `Part`s: the run of indices that wears one material. 1 to 4 levels, the finest first. In a model with bones, also a `Skin` for each vertex |
 | `Bone` | name, parent (always before it in the list) and place at rest, a matrix to the space of the model |
 | `Skin` | the four bones that move a vertex and their weights, of 255 in all: 8 bytes. 0 is the model itself, `i + 1` the bone `i` |
-| `Material` | linear colour, metal, roughness, alpha cutoff (0 cuts nothing), two-sided, and up to three pictures: colour with alpha (sRGB), normal (green up), surface (roughness in the green, metal in the blue). The numbers multiply the pictures |
+| `Material` | the name that the file gives it, and the identity of a material of the library. Without one, what the model holds itself: linear colour, metal, roughness, alpha cutoff (0 cuts nothing), two-sided, and up to three pictures: colour with alpha (sRGB), normal (green up), surface (roughness in the green, metal in the blue) |
 | `Distances` | where levels 0, 1 and 2 give way to the next, and where the model is no longer drawn (or never) |
 
 There are no tangents: the basis of a normal map comes from the derivatives of the position and the texture coordinates in the pixel shader (`bumped`, `model.hlsl`).
@@ -43,6 +43,10 @@ A mesh that belongs to no level is in all of them, and a group with fewer levels
 
 **Levels that are made** (`models/simplify.rs`, with [meshoptimizer](https://github.com/zeux/meshoptimizer) through the crate `meshopt`), when the file gives one level of at least 300 triangles. They are made from the finest, each to stay within a pixel of it (0.7 mrad, a screen of 1440 lines) at the distance where it begins: 20, 50 and 120 radii. A level that does not save 30 % of the one before is left out. Each material is simplified alone; small pieces go once they are smaller than the error. A material that is cut out or two-sided and made of many small pieces, such as leaves, is thinned instead: one piece in 2, 5 and 9 is left, enlarged inwards to cover as much within the same outline. The remarks say how many levels were made; **Import again** makes them for a model that was imported before. A head of 252 000 triangles gets 875, 396 and 181, in about a second.
 
+**Materials** go to the library ([MATERIALS](MATERIALS.md#library-editormaterial_libraryrs)), and the model keeps their identities and no picture. **Import again** keeps the material that a name referred to before, with what was changed in it or chosen for it, as long as the library has it; delete the material first to get what the file says.
+
+A model that holds its materials itself, imported before there was a library of materials or made by the program, is drawn with those. **Import again** puts them in the library.
+
 Left out, with a remark that the Model window shows: shapes that are not meshes (spheres, curves, points), copies placed by a `PointInstancer`, the animations of a skeleton and blend shapes, emission, partial transparency (cut out at half, or opaque if it is a constant), the transform of a texture, pictures in tiles (UDIM), other shaders (MaterialX), files that are missing. A subdivision surface is not subdivided. The wrap mode of textures is ignored: they repeat.
 
 ## Drawing (`renderer/models/`, `shaders/model.hlsl`)
@@ -53,13 +57,14 @@ The editor gives the renderer, each frame, the copies that the entities show: `S
 * **Choice** (`batches.rs`, CPU). For each copy: the distance from the camera to the middle of its box gives its level (`Distances::level_at`) or hides it, whatever its scale; its ball is tested against the camera, lowered by the curve of the Earth, and against each shadow cascade that is drawn. A cascade leaves out the casters smaller than one of its texels. The shadows use the level of the camera. Copies change level at once, without a fade.
 * **Batches.** The copies that a view sees are sorted by model, level and whether they have a pose. Each group is one `DrawIndexedInstanced` for each material of the level, whatever the number of copies. The matrices and the lists of the views go up once a frame in one buffer.
 * **Bones.** `ModelInstance::pose` has a matrix for the model and one for each bone, which take them from rest to where they are, in the space of the model. The copy then has as many places in a row in the buffer, and `model_posed_vs` blends those that the `Skin` of the vertex names. The skins are in a vertex buffer of their own, so a copy without a pose costs the same as a model without bones: it is drawn at rest, by `model_vs`. A pose made for another number of bones is ignored. The culling and the clicks take the model at rest. Only Play makes a pose ([VEHICLE](VEHICLE.md#looks)).
+* **Materials of the library** (`materials.rs`). The models that are loaded say which they refer to; `MaterialLibrary::serve` has them loaded once, whatever the number of models, and lets go of the others. Until one is there, and if the library no longer has it, the part is drawn with what the model holds, which is plain grey once it refers to a material. The numbers of the material that is being edited go straight to it (`Models::set_params`).
 * **Materials.** `materialSample` with the standard class: the light of the land and the plants, plus a reflection of the sky and the ground that the roughness dims (`shadeSurface`); metal shows only that reflection, the Sun and the entities' lights, not the scene around it. Three pipelines (`ModelFaces`), and three more for the posed copies: from outside, two-sided, cut out; only the last has a pixel shader for its shadow. A cut-out material is always two-sided. Pictures are 8 bits a channel, uncompressed: one of 2048 x 2048 takes 22 MB of video memory with its levels. There is room for 4 095 materials with pictures at once.
 
 `RG_MODEL=name,count,spacing_m` puts copies of a model of the library on a grid, to look at it or to measure ([PERFORMANCE](PERFORMANCE.md)).
 
-## File `.rgmodel` (`models/file.rs`, version 2, little-endian)
+## File `.rgmodel` (`models/file.rs`, version 3, little-endian)
 
-Magic `RGMODEL\0`, `u32` version, `u64` identity, `u64` length and FNV-1a checksum (over words of 8 bytes) of the rest; then the source, the remarks, the distances, the box, the materials, the bones, the levels and the pictures as PNG. The head of the file gives the layout. Version 1, without bones, is still read: **Import again** brings the bones of a model that was imported then. The library reads only the first 36 bytes to list a model. `save_distances` changes the distances and the checksum, and leaves the pictures packed. `load` checks the length, the checksum, the counts, the indices and that every number is finite; `save` writes a temporary file and renames it.
+Magic `RGMODEL\0`, `u32` version, `u64` identity, `u64` length and FNV-1a checksum (over words of 8 bytes) of the rest; then the source, the remarks, the distances, the box, the materials, the bones, the levels and the pictures as PNG. The head of the file gives the layout. Version 3 adds to each material the identity of the material of the library. Version 1, without bones, and version 2 are still read: **Import again** brings the bones of a model that was imported with version 1, and moves its materials to the library. The library reads only the first 36 bytes to list a model. `save_distances` changes the distances and the checksum, and leaves the pictures packed. `load` checks the length, the checksum, the counts, the indices and that every number is finite; `save` writes a temporary file and renames it.
 
 ## Library (`editor/model_library.rs`)
 
@@ -74,11 +79,11 @@ The window and its tree of assets are described in [EDITOR](EDITOR.md#asset-libr
 | Panel | What it does |
 |---|---|
 | Model preview (centre) | The chosen model, one level at a time: **Lit** or **Wireframe**, **LOD 0** to **LOD 3**, **Ground**, **Turntable**, **Frame the model**. Middle button to turn, Shift + middle button to slide, wheel to go closer, F to frame |
-| Model (right) | The triangles of each level; **Distances**: where each level but the last ends, whether the model is hidden when far and past which distance (1 m to 100 km), **Defaults**; source, size, materials, pictures, the names of the **Bones**, the remarks of the import, and **Import again** |
+| Model (right) | The triangles of each level; **Distances**: where each level but the last ends, whether the model is hidden when far and past which distance (1 m to 100 km), **Defaults**; source, size, the names of the **Bones**, the remarks of the import; **Materials**: for each, the material of the library that it wears, which can be changed, and **Edit** to open it; and **Import again** |
 
 A distance is measured from the camera to the middle of the model, whatever the scale of the entity. The scene follows a slider at once; the file is written when it is let go. A model that is being imported again cannot be edited, renamed or deleted meanwhile. None of this is in the undo history, which belongs to the map.
 
-**The preview** (`editor/model_view.rs`, `renderer/preview/model.rs`, `shaders/model_preview.hlsl`) draws the buffers and the pictures that the scene uses, so it needs the model loaded, and brings every model to a radius of 5 units so that one camera and one haze suit them all. The ground is a checkerboard whose squares stay 1 m wide at the size of the model. Its light is simpler than the scene's: one Sun without shadows and a reflection of a plain sky.
+**The preview** (`editor/model_view.rs`, `renderer/preview/model.rs`, `shaders/model_preview.hlsl`) draws the buffers and the materials that the scene uses, so it needs the model loaded, and brings every model to a radius of 5 units so that one camera and one haze suit them all. The ground is a checkerboard whose squares stay 1 m wide at the size of the model. Its light is simpler than the scene's: one Sun without shadows and a reflection of a plain sky.
 
 ## In the scene
 

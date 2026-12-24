@@ -6,6 +6,7 @@ mod assets;
 mod biome_editor;
 mod file_name;
 mod map_file;
+mod material_library;
 mod measure;
 mod model_library;
 mod model_view;
@@ -139,6 +140,10 @@ pub struct EditorState {
     pub models: model_library::ModelLibrary,
     /// How the Asset Library looks at the chosen model.
     pub model_view: model_view::ModelView,
+    /// The materials that the models refer to.
+    pub materials: material_library::MaterialLibrary,
+    /// How the Asset Library looks at the chosen material, on its sphere.
+    pub material_view: model_view::ModelView,
     /// Taken by the frame loop after each frame.
     pub change: MapChange,
     /// Where the trees placed by hand changed, taken after each frame like
@@ -176,6 +181,8 @@ impl EditorState {
             biomes: biome_editor::BiomeEditor::new(),
             models: model_library::ModelLibrary::open(),
             model_view: Default::default(),
+            materials: material_library::MaterialLibrary::open(),
+            material_view: Default::default(),
             change: MapChange::None,
             tree_change: None,
             unsaved: false,
