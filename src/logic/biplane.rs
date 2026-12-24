@@ -5,7 +5,7 @@ use super::{Context, GameLogic, Visitor};
 use crate::{
     airplane::{
         chase::{Chase, DISTANCE_M},
-        looks, Airplane, Controls, Tuning,
+        looks, rig, Airplane, Controls, Tuning,
     },
     ecs::{component::Model, transform::Transform},
     interface::{Input, VK_A, VK_D, VK_S, VK_W},
@@ -259,10 +259,8 @@ fn show(context: &mut Context, flying: &Flying, turn: f32) {
     let model = worn.and_then(|worn| Some((worn.model?, worn.cast_shadows)));
     let bounds = model.and_then(|(model, _)| context.models.bounds(model));
     if let Some(id) = context.entity {
-        let place = match bounds {
-            Some((min, max)) => body * looks::fit([min, max], turn, flying.scale),
-            None => body * Mat4::from_scale(flying.scale),
-        };
+        let fit = bounds.map(|(min, max)| looks::fit([min, max], turn, flying.scale));
+        let place = body * fit.unwrap_or(Mat4::from_scale(flying.scale));
         let parent = context.world.parent_matrix(id).unwrap_or_default();
         context
             .world
@@ -274,7 +272,10 @@ fn show(context: &mut Context, flying: &Flying, turn: f32) {
                 model,
                 world: place,
                 cast_shadows,
-                pose: None,
+                pose: fit.and_then(|fit| {
+                    let bones = context.models.bones(model)?;
+                    rig::pose(bones, fit, &flying.airplane)
+                }),
             });
         }
     }

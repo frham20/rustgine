@@ -57,6 +57,30 @@ pub struct Bone {
     pub rest: Mat4,
 }
 
+/// The words of a name in lowercase: `Wheel_FL`, `wheelFL` and `FLWheel` have the same.
+pub fn words(name: &str) -> Vec<String> {
+    let letters: Vec<char> = name.chars().collect();
+    let mut words = vec![String::new()];
+    for (i, &letter) in letters.iter().enumerate() {
+        let before = i.checked_sub(1).map(|i| letters[i]);
+        let after = letters.get(i + 1);
+        let starts = letter.is_uppercase()
+            && (before.is_some_and(char::is_lowercase)
+                || before.is_some_and(char::is_uppercase)
+                    && after.is_some_and(|letter| letter.is_lowercase()));
+        if starts || !letter.is_alphanumeric() {
+            words.push(String::new());
+        }
+        if letter.is_alphanumeric() {
+            if let Some(word) = words.last_mut() {
+                word.extend(letter.to_lowercase());
+            }
+        }
+    }
+    words.retain(|word| !word.is_empty());
+    words
+}
+
 /// The triangles of a level that wear one material: a run of its indices.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Part {

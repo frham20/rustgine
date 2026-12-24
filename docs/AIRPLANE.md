@@ -10,6 +10,7 @@ Play flies a Super Stearman 450: a Boeing-Stearman biplane whose engine was chan
 | `airplane/pilot.rs` | the throttle lever, the pedals and the stick that the keys and the mouse move |
 | `airplane/chase.rs` | the camera behind |
 | `airplane/looks.rs` | where the model of the entity goes, and the placeholder |
+| `airplane/rig.rs` | the bones of the model, found and moved |
 
 `logic/biplane.rs` joins them to the game.
 
@@ -53,11 +54,21 @@ These come from the simulation, set to agree with what is published of the Stear
 
 ## Looks
 
-The model of the entity is placed by its box: its wheels, its nose and its middle go where those of the airplane are (`looks::fit`), at the scale of the entity, and **Model turn** turns it so that its nose is in front. The model moves in one piece. Without a model the placeholder is a few boxes with a propeller that turns. The entity goes with the airplane, and the scene is put back when the game ends.
+The model of the entity is placed by its box: its wheels, its nose and its middle go where those of the airplane are (`looks::fit`), at the scale of the entity, and **Model turn** turns it so that its nose is in front. Without a model the placeholder is a few boxes with a propeller that turns. The entity goes with the airplane, and the scene is put back when the game ends.
+
+**Bones** (`airplane/rig.rs`) are found by their names, whose words may be joined by anything or by capitals. Each turns about its own place, so it must be on the shaft or on the hinge; its axes do not matter.
+
+| Bone | Found by | What moves it |
+|---|---|---|
+| Propeller | `propeller` or `prop` | turns with the engine, shown at 11 turns a second at full power: the real 38 would look still or backward |
+| Ailerons | `aileron` | up on the side that the stick goes to, down on the other; the side comes from where it is |
+| Elevator | `elevator` | up with the stick back |
+| Rudder | `rudder` | to the side of the pedal |
+| Tail wheel | `tail wheel` | steers with the rudder |
 
 ## Limits
 
-- The propeller, the control surfaces and the wheels of the model do not move: that needs bones in the model.
+- The main wheels of the model do not turn. A model without bones moves in one piece.
 - No landing, no take-off, no damage, no wind, no sound, no instruments but the status bar.
 - The mass, the inertia and the aerodynamic coefficients are estimates.
 - The camera stays level: it does not roll with the airplane.

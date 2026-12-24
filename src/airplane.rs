@@ -8,11 +8,13 @@ mod aero;
 pub mod chase;
 pub mod looks;
 mod pilot;
+pub mod rig;
 pub mod spec;
 
+pub use aero::Surfaces;
 pub use pilot::{Controls, Pilot};
 
-use aero::{Engine, Flow, Surfaces};
+use aero::{Engine, Flow};
 use glam::{Quat, Vec2, Vec3};
 
 /// The physics step, in seconds: short enough for the damping of the roll.
@@ -20,6 +22,9 @@ const STEP: f32 = 1.0 / 240.0;
 /// The most time that a slow frame makes the physics catch up with.
 const MAX_CATCH_UP: f32 = 0.1;
 const GRAVITY: Vec3 = Vec3::new(0.0, -9.81, 0.0);
+/// The propeller is drawn turning this fast at full power, in turns a second: at its real
+/// 38 the eye would see it stand still or go backward.
+const PROP_SHOWN_TURNS: f32 = 11.0;
 /// The rounds of the search for the trim.
 const TRIM_ROUNDS: usize = 30;
 
@@ -172,7 +177,7 @@ pub struct Airplane {
     rpm: f32,
     /// The part of the wing that has stalled.
     stalled: f32,
-    /// How far the propeller has turned.
+    /// How far the propeller is shown to have turned.
     propeller: f32,
     /// Seconds since it last hit the ground.
     since_crash: f32,
@@ -288,7 +293,8 @@ impl Airplane {
         self.rates += (load.torque - self.rates.cross(momentum)) / spec::INERTIA * STEP;
         self.pose.position += self.velocity * STEP;
         self.pose.rotation = (rotation * Quat::from_scaled_axis(self.rates * STEP)).normalize();
-        let turned = engine.rpm * std::f32::consts::PI / 30.0 * STEP;
+        let turns = PROP_SHOWN_TURNS * engine.rpm / spec::MAX_RPM;
+        let turned = turns * std::f32::consts::TAU * STEP;
         self.propeller = (self.propeller + turned).rem_euclid(std::f32::consts::TAU);
     }
 
@@ -349,6 +355,11 @@ impl Airplane {
     /// Whether it hit the ground less than `seconds` ago.
     pub fn crashed_within(&self, seconds: f32) -> bool {
         self.since_crash < seconds
+    }
+
+    /// Where the control surfaces are, each from -1 to 1.
+    pub fn surfaces(&self) -> Surfaces {
+        self.surfaces
     }
 
     /// The angle of the propeller, clockwise seen from the cockpit.
