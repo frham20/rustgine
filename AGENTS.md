@@ -87,7 +87,6 @@ The map of the source is in [Source layout](docs/ARCHITECTURE.md#source-layout).
 ## Known limits and open work
 
 - River and lake drainage in the generator is sequential and dominates large maps; a parallel version would change the maps.
-- `Renderer::draw` and `draw_editor` each record the output and the capture: change both.
 - At most two cloud layers. Right at the horizon the Sun can show through far clouds. Night is very dark, with or without clouds.
 - Reflections in water show only what is on screen. Far sea can show faint hatching.
 - Moving the running window between HDR and SDR screens has not been verified.

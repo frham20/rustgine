@@ -27,7 +27,7 @@ For a new pass:
 6. **Timing:** a `GpuMark` in `capture.rs` changes the `[f64; 10]` of `detail_milliseconds`, `Renderer::last_gpu_ms` and the names in `measure.rs`. Otherwise the pass counts in the next mark.
 7. Update [RENDERING.md](RENDERING.md).
 
-If the pass happens in the output, remember that `draw` and `draw_editor` are separate.
+A pass that happens in the output goes in `World::record_output`, which `draw` and `draw_editor` share.
 
 ## Something drawn in the world
 

@@ -31,9 +31,7 @@ pub(super) const SHADOW_SRV: usize = 1;
 pub(super) const GBUFFER_SRV: usize = SHADOW_SRV + 1;
 pub(super) const DEPTH_SRV: usize = GBUFFER_SRV + GBUFFER_FORMATS.len();
 pub(super) const TERRAIN_TEXTURES_SRV: usize = DEPTH_SRV + 1;
-// The three-entry terrain table spans a register that its shaders do not use.
-pub(super) const UNUSED_SRV: usize = TERRAIN_TEXTURES_SRV + 1;
-pub(super) const CLOUD_NOISE_SRV: usize = UNUSED_SRV + 1;
+pub(super) const CLOUD_NOISE_SRV: usize = TERRAIN_TEXTURES_SRV + 1;
 pub(super) const CLOUD_SRV: usize = CLOUD_NOISE_SRV + 1;
 pub(super) const CLOUD_SHADOW_SRV: usize = CLOUD_SRV + 1;
 pub(super) const DETAIL_SLOPES_SRV: usize = CLOUD_SHADOW_SRV + 1;

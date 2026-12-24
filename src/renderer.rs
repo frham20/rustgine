@@ -102,6 +102,13 @@ pub enum Surface {
     UnderInterface,
 }
 
+/// The copies of a frame of the runtime that is captured, besides the one of the window.
+struct SceneCapture {
+    /// The scene before it is tone mapped.
+    color: Readback,
+    grass_counts: Option<ID3D12Resource>,
+}
+
 pub struct Renderer {
     displays: Displays,
     gpu: Shared,
@@ -453,95 +460,82 @@ impl Renderer {
             timer.as_ref(),
         )?;
         let (device, list) = (&self.gpu.device, &self.gpu.list);
-        let targets = self.map.targets.as_ref().unwrap();
-        let (back, target) = self.window.back();
-        transition(
-            list,
-            back,
-            D3D12_RESOURCE_STATE_PRESENT,
-            D3D12_RESOURCE_STATE_RENDER_TARGET,
-        );
+        let target = self.window.begin(list);
         self.map.record_output(&self.gpu, display.hdr, target);
         if let Some(timer) = &timer {
             timer.finish(list);
         }
-        let readbacks = if capture.is_some() {
-            transition(
-                list,
-                back,
-                D3D12_RESOURCE_STATE_RENDER_TARGET,
-                D3D12_RESOURCE_STATE_COPY_SOURCE,
-            );
-            transition(
-                list,
-                &targets.color,
-                SAMPLE_STATE,
-                D3D12_RESOURCE_STATE_COPY_SOURCE,
-            );
-            let scene = Readback::record(device, list, &targets.color)?;
-            let display = Readback::record(device, list, back)?;
-            let grass_counts = self
-                .map
-                .scene
-                .grass
-                .as_ref()
-                .map(|grass| grass.capture_counts(device, list, i))
-                .transpose()?
-                .flatten();
-            transition(
-                list,
-                &targets.color,
-                D3D12_RESOURCE_STATE_COPY_SOURCE,
-                SAMPLE_STATE,
-            );
-            Some((scene, display, grass_counts))
-        } else {
-            None
+        let scene = match capture {
+            Some(_) => Some(self.record_scene_capture(i)?),
+            None => None,
         };
-        let state = if capture.is_some() {
-            D3D12_RESOURCE_STATE_COPY_SOURCE
-        } else {
-            D3D12_RESOURCE_STATE_RENDER_TARGET
-        };
-        transition(list, back, state, D3D12_RESOURCE_STATE_PRESENT);
+        let shown = self.window.finish(device, list, capture.is_some())?;
         self.submit_frame()?;
         self.window.present()?;
         self.end_frame(i)?;
-        if let (Some(path), Some((scene, display, grass_counts))) = (capture, readbacks) {
+        if let (Some(path), Some(scene), Some(shown)) = (capture, scene, shown) {
             self.gpu.timeline.wait(self.gpu.slots[i].fence_value)?;
-            let (peak, count) = scene.scene_peak()?;
-            display.write_ppm(path)?;
+            let (peak, count) = scene.color.scene_peak()?;
+            shown.write_ppm(path)?;
             println!(
                 "Saved {}. Scene-linear RGB peak {peak:.3}, {count} pixels above 1.0.",
                 path.display()
             );
             if let Some(timer) = timer {
-                let [forest, anchor, grass_generate, shadows, surfaces, grass_ms, clouds, resolve, output] =
-                    timer.detail_milliseconds(self.gpu.queue.GetTimestampFrequency()?)?;
-                let prepare = forest + anchor;
-                let scene_ms =
-                    prepare + grass_generate + shadows + surfaces + grass_ms + clouds + resolve;
-                let triangles = self.map.scene.terrain.triangles();
-                println!("Terrain: {triangles} triangles.");
-                let (patches, blades_triangles) = grass_counts
-                    .as_ref()
-                    .map(|readback| Grass::read_counts(readback))
-                    .transpose()?
-                    .unwrap_or_default();
-                if let Some(grass) = &self.map.scene.grass {
-                    println!("Grass distance: {} m.", grass.draw_distance());
-                }
-                print!("Grass: {patches} visible patches, {blades_triangles} candidate triangles. GPU: {scene_ms:.3} ms scene");
-                let resolve_label = match mode {
-                    RenderMode::Normal => "lighting",
-                    RenderMode::WireframeOverlay => "lighting + wireframe",
-                    RenderMode::WireframeOnly => "wireframe",
-                };
-                println!(", {grass_ms:.3} ms grass geometry.");
-                println!("GPU passes (ms): forest {prepare:.3}, grass generation {grass_generate:.3}, shadows {shadows:.3}, surfaces {surfaces:.3}, grass {grass_ms:.3}, clouds {clouds:.3}, {resolve_label} {resolve:.3}, output {output:.3}, total {:.3}.", scene_ms + output);
+                self.report(&timer, scene.grass_counts.as_ref(), mode)?;
             }
         }
         self.check_debug()?;
+        Ok(())
+    }
+
+    /// Records the copies of the scene that a capture reports on.
+    unsafe fn record_scene_capture(&self, i: usize) -> Result<SceneCapture> {
+        let (device, list) = (&self.gpu.device, &self.gpu.list);
+        let color = &self.map.targets.as_ref().unwrap().color;
+        let source = D3D12_RESOURCE_STATE_COPY_SOURCE;
+        transition(list, color, SAMPLE_STATE, source);
+        let copy = Readback::record(device, list, color)?;
+        transition(list, color, source, SAMPLE_STATE);
+        let grass = self.map.scene.grass.as_ref();
+        let grass_counts = grass
+            .map(|grass| grass.capture_counts(device, list, i))
+            .transpose()?
+            .flatten();
+        Ok(SceneCapture {
+            color: copy,
+            grass_counts,
+        })
+    }
+
+    /// Prints what a captured frame drew and how long its passes took.
+    unsafe fn report(
+        &self,
+        timer: &SceneTimer,
+        grass_counts: Option<&ID3D12Resource>,
+        mode: RenderMode,
+    ) -> Result<()> {
+        let [forest, anchor, grass_generate, shadows, surfaces, grass_ms, clouds, resolve, output] =
+            timer.detail_milliseconds(self.gpu.queue.GetTimestampFrequency()?)?;
+        let prepare = forest + anchor;
+        let scene_ms = prepare + grass_generate + shadows + surfaces + grass_ms + clouds + resolve;
+        let triangles = self.map.scene.terrain.triangles();
+        println!("Terrain: {triangles} triangles.");
+        let (patches, blades_triangles) = grass_counts
+            .map(|readback| Grass::read_counts(readback))
+            .transpose()?
+            .unwrap_or_default();
+        if let Some(grass) = &self.map.scene.grass {
+            println!("Grass distance: {} m.", grass.draw_distance());
+        }
+        print!("Grass: {patches} visible patches, {blades_triangles} candidate triangles. GPU: {scene_ms:.3} ms scene");
+        let resolve_label = match mode {
+            RenderMode::Normal => "lighting",
+            RenderMode::WireframeOverlay => "lighting + wireframe",
+            RenderMode::WireframeOnly => "wireframe",
+        };
+        println!(", {grass_ms:.3} ms grass geometry.");
+        println!("GPU passes (ms): forest {prepare:.3}, grass generation {grass_generate:.3}, shadows {shadows:.3}, surfaces {surfaces:.3}, grass {grass_ms:.3}, clouds {clouds:.3}, {resolve_label} {resolve:.3}, output {output:.3}, total {:.3}.", scene_ms + output);
         Ok(())
     }
 

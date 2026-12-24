@@ -3,6 +3,7 @@
 
 use super::{layer::Layer, layout::BUFFER_COUNT, Surface};
 use crate::{
+    capture::Readback,
     display::{
         supports_tearing, windows_white_nits, HdrLevels, HdrSettings, Output, DEFAULT_WHITE_NITS,
         FALLBACK_WHITE_NITS,
@@ -226,9 +227,44 @@ impl Presenter {
     }
 
     /// The buffer that the next frame of the window goes to, and the view to draw in it.
-    pub(super) unsafe fn back(&self) -> (&ID3D12Resource, D3D12_CPU_DESCRIPTOR_HANDLE) {
+    unsafe fn back(&self) -> (&ID3D12Resource, D3D12_CPU_DESCRIPTOR_HANDLE) {
         let i = self.swap.GetCurrentBackBufferIndex() as usize;
         (&self.back[i], self.rtv.cpu(i))
+    }
+
+    /// Records the start of the drawing into the next back buffer. Returns the view to draw in.
+    pub(super) unsafe fn begin(
+        &self,
+        list: &ID3D12GraphicsCommandList,
+    ) -> D3D12_CPU_DESCRIPTOR_HANDLE {
+        let (back, target) = self.back();
+        transition(
+            list,
+            back,
+            D3D12_RESOURCE_STATE_PRESENT,
+            D3D12_RESOURCE_STATE_RENDER_TARGET,
+        );
+        target
+    }
+
+    /// Leaves that buffer ready to be presented. Copies it out for a capture.
+    pub(super) unsafe fn finish(
+        &self,
+        device: &ID3D12Device,
+        list: &ID3D12GraphicsCommandList,
+        capture: bool,
+    ) -> Result<Option<Readback>> {
+        let (back, _) = self.back();
+        let mut state = D3D12_RESOURCE_STATE_RENDER_TARGET;
+        let mut readback = None;
+        if capture {
+            let source = D3D12_RESOURCE_STATE_COPY_SOURCE;
+            transition(list, back, state, source);
+            state = source;
+            readback = Some(Readback::record(device, list, back)?);
+        }
+        transition(list, back, state, D3D12_RESOURCE_STATE_PRESENT);
+        Ok(readback)
     }
 
     pub(super) unsafe fn present(&self) -> Result<()> {

@@ -244,13 +244,7 @@ impl Renderer {
             _ => &self.window,
         };
         let (device, list) = (&self.gpu.device, &self.gpu.list);
-        let (back, target) = window.back();
-        transition(
-            list,
-            back,
-            D3D12_RESOURCE_STATE_PRESENT,
-            D3D12_RESOURCE_STATE_RENDER_TARGET,
-        );
+        let target = window.begin(list);
         list.OMSetRenderTargets(1, Some(&target), false, None);
         // scRGB is linear, with the same white level as the interface shader.
         let gain = window.display(self.hdr).interface_gain();
@@ -294,15 +288,6 @@ impl Renderer {
                 }]),
             );
         }
-        let mut state = D3D12_RESOURCE_STATE_RENDER_TARGET;
-        let mut readback = None;
-        if capture {
-            let source = D3D12_RESOURCE_STATE_COPY_SOURCE;
-            transition(list, back, state, source);
-            state = source;
-            readback = Some(Readback::record(device, list, back)?);
-        }
-        transition(list, back, state, D3D12_RESOURCE_STATE_PRESENT);
-        Ok(readback)
+        Ok(window.finish(device, list, capture)?)
     }
 }

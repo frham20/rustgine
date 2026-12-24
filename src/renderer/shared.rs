@@ -3,7 +3,7 @@
 
 use super::{
     cloud_noise,
-    layout::{BUFFER_COUNT, CLOUD_NOISE_SRV, DETAIL_SLOPES_SRV, TERRAIN_TEXTURES_SRV, UNUSED_SRV},
+    layout::{BUFFER_COUNT, CLOUD_NOISE_SRV, DETAIL_SLOPES_SRV, TERRAIN_TEXTURES_SRV},
     map_sync::Growth,
     terrain_textures, DEFAULT_SHADOW_SIZE,
 };
@@ -16,10 +16,7 @@ use crate::{
 };
 use windows::{
     core::{Interface, Result},
-    Win32::{
-        Foundation::RECT,
-        Graphics::{Direct3D12::*, Dxgi::Common::DXGI_FORMAT_R8G8B8A8_UNORM},
-    },
+    Win32::{Foundation::RECT, Graphics::Direct3D12::*},
 };
 
 /// What one frame in flight uses, whatever it draws.
@@ -146,21 +143,6 @@ impl Shared {
             self.device
                 .CreateShaderResourceView(texture, None, heap.cpu(slot));
         }
-        self.device.CreateShaderResourceView(
-            None,
-            Some(&D3D12_SHADER_RESOURCE_VIEW_DESC {
-                Format: DXGI_FORMAT_R8G8B8A8_UNORM,
-                ViewDimension: D3D12_SRV_DIMENSION_TEXTURE2D,
-                Shader4ComponentMapping: D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING,
-                Anonymous: D3D12_SHADER_RESOURCE_VIEW_DESC_0 {
-                    Texture2D: D3D12_TEX2D_SRV {
-                        MipLevels: 1,
-                        ..Default::default()
-                    },
-                },
-            }),
-            heap.cpu(UNUSED_SRV),
-        );
     }
 
     /// Waits until the GPU has nothing left to do.
