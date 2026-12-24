@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod airplane;
 #[cfg(feature = "alloc-stats")]
 mod alloc_stats;
 mod atmosphere;

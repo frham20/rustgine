@@ -3,6 +3,7 @@
 //! that were changed for that entity. To add a logic, write it in a file of its own in
 //! `logic/` and list it in `LOGICS`, where the editor finds it.
 
+mod biplane;
 mod jeep;
 mod session;
 mod spin;
@@ -114,6 +115,12 @@ pub const LOGICS: &[Registration] = &[
         help: "A Jeep that drives on the ground. The model of the entity gives it its looks, \
                and the entity goes with it.",
         new: boxed::<jeep::Jeep>,
+    },
+    Registration {
+        name: "Biplane",
+        help: "A Super Stearman 450 that flies. The model of the entity gives it its looks, \
+               and the entity goes with it.",
+        new: boxed::<biplane::Biplane>,
     },
     Registration {
         name: "Spin",

@@ -15,6 +15,7 @@ Written for whoever changes the engine next. The rules of work (language, tests,
 | [MATERIALS.md](MATERIALS.md) | The PBR materials of the library, `.rgmaterial`, their panel and their preview |
 | [LOGIC.md](LOGIC.md) | Game logic: the logics of the entities, their parameters, how to write one |
 | [VEHICLE.md](VEHICLE.md) | The Jeep of Play: suspension, tires, drivetrain, camera, the bones of the model of the player, placeholder |
+| [AIRPLANE.md](AIRPLANE.md) | The biplane of Play: controls, flight model, start and crash, the model of the entity |
 | [EDITOR.md](EDITOR.md) | Controls, panels, the Asset Library, tools, undo, Play mode, settings file, command line |
 | [FEATURES.md](FEATURES.md) | Every feature, where its code is and what its settings are |
 | [EXTENDING.md](EXTENDING.md) | Recipes to add a setting, an effect, a pass, a shader, a tool, and how to check it |
@@ -35,6 +36,7 @@ Where to start for a change:
 | A material | MATERIALS | `src/materials/`, `src/editor/material_library.rs` |
 | A logic of the game | LOGIC | `src/logic.rs`, `src/logic/` |
 | The Jeep or its driving | VEHICLE | `src/vehicle.rs`, `src/vehicle/` |
+| The biplane or its flight | AIRPLANE | `src/airplane.rs`, `src/airplane/` |
 | The flora of a map | BIOMES | `src/biomes/`, `src/renderer/scenery/forest.rs` |
 | A file or a saved setting | EDITOR, TERRAIN | `src/editor/persist.rs`, `src/editor/map_file.rs` |
 | Speed | PERFORMANCE | `src/editor/measure.rs`, `src/capture.rs` |

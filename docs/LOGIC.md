@@ -7,6 +7,7 @@ A logic is code of the game that runs an entity while Play does. It is written i
 | `logic.rs` | `GameLogic`, what a logic does; `Context` and `Player`, what it sees; `Visitor`, how it names its parameters; `LOGICS`, the table of the logics |
 | `logic/session.rs` | `Session`: the logics of the scene while the game plays |
 | `logic/jeep.rs` | the Jeep: the vehicle of [VEHICLE](VEHICLE.md), the keys, the camera, the model |
+| `logic/biplane.rs` | the biplane: the airplane of [AIRPLANE](AIRPLANE.md), the keys, the mouse, the camera, the model |
 | `logic/spin.rs` | turns its entity: the simplest one |
 
 ## The logics
@@ -14,6 +15,7 @@ A logic is code of the game that runs an entity while Play does. It is written i
 | Name | Parameters (default) |
 |---|---|
 | Jeep | Driven (yes), Start at the camera (yes), Drop height (0.7 m), Engine torque, Tire grip, Brake force and Spring rate (factors, 1), Steering lock (36°), Top speed (160 km/h), Stability control (yes), Camera distance (7 m) |
+| Biplane | Flown (yes), Start at the camera (yes), Height (500 m), Start speed (198 km/h), Engine power and Engine effects (factors, 1), Mouse sensitivity (1), Stick centering (1.5), Inverted mouse (no), Model turn (180°), Camera distance (18 m) |
 | Spin | Turn speed: yaw, pitch and roll per second (45°, 0, 0) |
 
 ## A game (`Session`)
