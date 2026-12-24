@@ -267,7 +267,8 @@ impl Stage<'_> {
             return Ok(());
         }
         self.submit(|device, list, staging, scene| {
-            scene.roads.follow(device, list, staging, shape)
+            let terrain = &mut scene.terrain;
+            scene.roads.follow(device, list, staging, terrain, shape)
         })?;
         let terrain = &mut self.world.scene.terrain;
         let shown = Arc::clone(terrain.map().roads.shape());

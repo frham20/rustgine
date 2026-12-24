@@ -1,17 +1,18 @@
 //! The roads on the GPU: a mesh for each, uploaded again only when it changes.
 
 use crate::{
-    gpu::{buffer, upload_to_gpu},
+    gpu::{buffer, transition},
     pipeline::{SurfacePass, SurfacePipelines, ROAD_SECTIONS_ROOT},
     roads::{
         mesh::{Part, RoadMesh, RoadVertex, Source},
         shape::Shape,
     },
     scene::Sight,
+    terrain::Terrain,
 };
 use glam::Vec3;
 use rayon::prelude::*;
-use std::{collections::BTreeMap, ops::Range, sync::Arc};
+use std::{collections::BTreeMap, ops::Range, ptr, sync::Arc};
 use windows::{
     core::Result,
     Win32::Graphics::{Direct3D12::*, Dxgi::Common::DXGI_FORMAT_R32_UINT},
@@ -31,39 +32,121 @@ struct Piece {
 }
 
 impl Piece {
-    unsafe fn upload(
-        mesh: RoadMesh,
-        device: &ID3D12Device,
-        list: &ID3D12GraphicsCommandList,
-        staging: &mut Vec<ID3D12Resource>,
-    ) -> Result<Self> {
+    /// Records the copy of `mesh` into the buffers of `old`, or into new ones.
+    unsafe fn upload(mesh: RoadMesh, old: Option<Self>, batch: &mut Batch) -> Result<Self> {
+        let [vertices, indices, sections] = match old {
+            Some(old) => [old.vertices, old.indices, old.sections].map(Some),
+            None => [None, None, None],
+        };
         Ok(Self {
-            vertices: upload_to_gpu(
-                device,
-                list,
+            vertices: batch.fill(
+                vertices,
                 &mesh.vertices,
                 D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER,
-                staging,
             )?,
-            indices: upload_to_gpu(
-                device,
-                list,
-                &mesh.indices,
-                D3D12_RESOURCE_STATE_INDEX_BUFFER,
-                staging,
-            )?,
-            sections: upload_to_gpu(
-                device,
-                list,
+            indices: batch.fill(indices, &mesh.indices, D3D12_RESOURCE_STATE_INDEX_BUFFER)?,
+            sections: batch.fill(
+                sections,
                 &mesh.sections,
                 D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
-                staging,
             )?,
             vertex_bytes: size_of_val(&mesh.vertices[..]) as u32,
             index_bytes: size_of_val(&mesh.indices[..]) as u32,
             parts: mesh.parts,
             seen: Vec::new(),
         })
+    }
+
+    fn bytes(mesh: &RoadMesh) -> u64 {
+        Batch::room(&mesh.vertices) + Batch::room(&mesh.indices) + Batch::room(&mesh.sections)
+    }
+}
+
+/// Copies of one submission, all out of one upload buffer. Making a buffer costs more than
+/// filling it, and a road that is dragged changes at every frame, so those on the GPU are
+/// filled again while they are large enough. The queue does that after the frames that read
+/// them, and before those that follow.
+struct Batch<'a> {
+    device: &'a ID3D12Device,
+    list: &'a ID3D12GraphicsCommandList,
+    /// Takes the buffers that are too small, since frames in flight may read them.
+    staging: &'a mut Vec<ID3D12Resource>,
+    source: ID3D12Resource,
+    mapped: *mut u8,
+    used: u64,
+}
+
+impl<'a> Batch<'a> {
+    /// The least size of a buffer on the GPU, and the alignment of its memory.
+    const BLOCK: u64 = D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT as u64;
+
+    /// What `values` take in the upload buffer.
+    fn room<T>(values: &[T]) -> u64 {
+        (size_of_val(values) as u64).next_multiple_of(16)
+    }
+
+    unsafe fn new(
+        device: &'a ID3D12Device,
+        list: &'a ID3D12GraphicsCommandList,
+        staging: &'a mut Vec<ID3D12Resource>,
+        source: ID3D12Resource,
+    ) -> Result<Self> {
+        let mut mapped = ptr::null_mut();
+        source.Map(0, Some(&D3D12_RANGE::default()), Some(&mut mapped))?;
+        Ok(Self {
+            device,
+            list,
+            staging,
+            source,
+            mapped: mapped.cast(),
+            used: 0,
+        })
+    }
+
+    /// Records the copy of `values` into `old`, or into a new buffer if it is too small. The
+    /// sum of the `room` of all of them must fit in the upload buffer.
+    unsafe fn fill<T>(
+        &mut self,
+        old: Option<ID3D12Resource>,
+        values: &[T],
+        state: D3D12_RESOURCE_STATES,
+    ) -> Result<ID3D12Resource> {
+        let bytes = size_of_val(values);
+        debug_assert!(self.used + bytes as u64 <= self.source.GetDesc().Width);
+        let to = match old {
+            Some(old) if old.GetDesc().Width >= bytes as u64 => old,
+            old => {
+                self.staging.extend(old);
+                // With room to grow as the road is dragged.
+                let size = (bytes as u64 + bytes as u64 / 4).next_multiple_of(Self::BLOCK);
+                buffer(
+                    self.device,
+                    size.max(Self::BLOCK),
+                    D3D12_HEAP_TYPE_DEFAULT,
+                    D3D12_RESOURCE_STATE_COMMON,
+                )?
+            }
+        };
+        if bytes == 0 {
+            return Ok(to);
+        }
+        ptr::copy_nonoverlapping(
+            values.as_ptr().cast::<u8>(),
+            self.mapped.add(self.used as usize),
+            bytes,
+        );
+        // A buffer is back in the common state after each submission, which a copy accepts.
+        self.list
+            .CopyBufferRegion(&to, 0, &self.source, self.used, bytes as u64);
+        transition(self.list, &to, D3D12_RESOURCE_STATE_COPY_DEST, state);
+        self.used += Self::room(values);
+        Ok(to)
+    }
+}
+
+impl Drop for Batch<'_> {
+    fn drop(&mut self) {
+        unsafe { self.source.Unmap(0, None) }
     }
 }
 
@@ -83,8 +166,8 @@ impl Roads {
             buffer(
                 device,
                 256,
-                D3D12_HEAP_TYPE_UPLOAD,
-                D3D12_RESOURCE_STATE_GENERIC_READ,
+                D3D12_HEAP_TYPE_DEFAULT,
+                D3D12_RESOURCE_STATE_COMMON,
             )
         };
         Ok(Self {
@@ -104,12 +187,14 @@ impl Roads {
     }
 
     /// Records the upload of the roads of `shape` that differ from those on screen. The
-    /// buffers that they replace go to `staging`, since frames in flight may read them.
+    /// buffers that nothing uses any more go to `staging`, since frames in flight may read
+    /// them. It takes the upload buffer of `terrain` for this submission.
     pub(super) unsafe fn follow(
         &mut self,
         device: &ID3D12Device,
         list: &ID3D12GraphicsCommandList,
         staging: &mut Vec<ID3D12Resource>,
+        terrain: &mut Terrain,
         shape: &Arc<Shape>,
     ) -> Result<()> {
         let mut old: Vec<Option<Piece>> = self.pieces.drain(..).map(Some).collect();
@@ -117,33 +202,42 @@ impl Roads {
         let known: BTreeMap<_, _> = (before.iter().enumerate())
             .map(|(i, source)| (source.id(), i))
             .collect();
-        let kept: Vec<Option<usize>> = (sources.iter())
-            .map(|source| {
-                let i = *known.get(&source.id())?;
-                (before[i] == *source).then_some(i)
+        // The piece on screen of each source, if it had one.
+        let last: Vec<Option<usize>> = (sources.iter())
+            .map(|source| known.get(&source.id()).copied())
+            .collect();
+        let fresh: Vec<Option<RoadMesh>> = (sources.par_iter().zip(&last))
+            .map(|(source, last)| {
+                let kept = last.is_some_and(|i| before[i] == *source);
+                (!kept).then(|| source.mesh())
             })
             .collect();
-        let fresh: Vec<Option<RoadMesh>> = (sources.par_iter().zip(&kept))
-            .map(|(source, kept)| kept.is_none().then(|| source.mesh()))
-            .collect();
-        for (mesh, kept) in fresh.into_iter().zip(kept) {
-            let piece = match (mesh, kept.and_then(|i| old[i].take())) {
-                (Some(mesh), _) => Piece::upload(mesh, device, list, staging)?,
-                (None, piece) => piece.expect("each source has a piece of its own"),
+        let table = shape.cover.table();
+        let squares = shape.cover.pieces();
+        let room = fresh.iter().flatten().map(Piece::bytes).sum::<u64>()
+            + Batch::room(&table)
+            + Batch::room(squares);
+        let source = terrain.upload_buffer(device, staging, room)?;
+        let mut batch = Batch::new(device, list, staging, source)?;
+        for (mesh, last) in fresh.into_iter().zip(last) {
+            let old = last.and_then(|i| old[i].take());
+            let piece = match mesh {
+                Some(mesh) => Piece::upload(mesh, old, &mut batch)?,
+                None => old.expect("each source has a piece of its own"),
             };
             self.pieces.push(piece);
         }
+        let read = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
+        let [old_table, old_squares] = self.cover.clone().map(Some);
+        self.cover[0] = batch.fill(old_table, &table, read)?;
+        // Without a square nothing reads them.
+        if !squares.is_empty() {
+            self.cover[1] = batch.fill(old_squares, squares, read)?;
+        }
+        drop(batch);
         for piece in old.into_iter().flatten() {
             staging.extend([piece.vertices, piece.indices, piece.sections]);
         }
-        let read = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
-        let table = upload_to_gpu(device, list, &shape.cover.table(), read, staging)?;
-        // A buffer cannot be empty; without a square nothing reads this one.
-        let pieces = match shape.cover.pieces() {
-            [] => upload_to_gpu(device, list, &[0u32; 16], read, staging)?,
-            pieces => upload_to_gpu(device, list, pieces, read, staging)?,
-        };
-        staging.extend(std::mem::replace(&mut self.cover, [table, pieces]));
         self.shape = Arc::clone(shape);
         Ok(())
     }

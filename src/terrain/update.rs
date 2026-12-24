@@ -90,7 +90,7 @@ impl Terrain {
     /// Each of the two slots of the submissions between frames keeps one, which
     /// is idle when the slot is used again, as the slot waits for its fence
     /// first. A buffer too small is replaced, and one too big is not kept.
-    unsafe fn upload_buffer(
+    pub unsafe fn upload_buffer(
         &mut self,
         device: &ID3D12Device,
         staging: &mut Vec<ID3D12Resource>,
