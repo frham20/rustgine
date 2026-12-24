@@ -8,7 +8,17 @@ struct Vertex {
     // How far inside the edge of the deck it is, in metres, or on the shoulder minus the share of
     // it that lies between. Then how much of the surface is gravel, and how much is dirt.
     float3 surface : TEXCOORD;
+    uint section : SECTION;
 };
+
+// `LiftSection` of src/roads/mesh.rs.
+struct Section {
+    float3 middle;
+    float share;
+    float2 across;
+    uint2 pad;
+};
+StructuredBuffer<Section> sections : register(t2);
 
 struct RoadPixel {
     float4 position : SV_Position;
@@ -17,20 +27,50 @@ struct RoadPixel {
     float3 surface : TEXCOORD;
 };
 
-// The ground of the distance is simplified and can stand over the deck. The depth of the road is
-// therefore that of a place a little nearer, in proportion to the distance: none of it close by,
-// where the ground is exact.
-static const float NEARER = 0.005;
+// The ground of the distance is simplified and can stand over the deck, or leave it in the
+// air. A road is lifted over it a whole section at a time, so that it never leans, and its
+// sides go down into it.
 
-float4 projectRoad(float3 world) {
-    float3 seen = bent(world) - camera.xyz;
-    float nearer = NEARER * smoothstep(5, 60, length(seen));
-    return mul(viewProjection, float4(camera.xyz + seen * (1 - nearer), 1));
+// How far over the drawn ground a lifted deck is. Under the exact ground there is at least
+// `CLEAR_M` of carve.rs, which is more, so nothing is lifted there.
+static const float OVER_GROUND = 0.04;
+// How far the lower edge of the sides is under the drawn ground.
+static const float INTO_GROUND = 0.3;
+
+// Whether the ground is drawn from all its samples up to `reach` metres around a place.
+bool groundIsExact(float2 xz, float reach) {
+    float away = max(distance(xz, camera.xz), terrainLod.y) + reach + 2 * terrainParams.x;
+    return away < MORPH_START * levelReach(0);
+}
+
+// The least height that brings one section over the ground.
+float sectionLift(Section s) {
+    if (groundIsExact(s.middle.xz, length(s.across))) return 0;
+    float ground = -1e9;
+    for (int i = -2; i <= 2; ++i) ground = max(ground, groundHeight(s.middle.xz + 0.5 * i * s.across));
+    return max(0, ground + OVER_GROUND - s.middle.y);
+}
+
+float roadLift(Section s) {
+    // Exactly the same for the intersection and for the ends of the roads that touch it.
+    float own = s.share < 1 ? sectionLift(s) : 0;
+    if (s.share <= 0) return own;
+    float pad = 0;
+    for (uint i = 0; i < s.pad.y; ++i) pad = max(pad, sectionLift(sections[s.pad.x + i]));
+    return max(own, s.share * pad);
+}
+
+float4 projectRoad(Vertex v) {
+    float3 world = v.p;
+    world.y += roadLift(sections[v.section]);
+    bool side = v.surface.x < -1.25;
+    if (side && !groundIsExact(world.xz, 0)) world.y = min(world.y, groundHeight(world.xz) - INTO_GROUND);
+    return projectView(world);
 }
 
 RoadPixel road_vs(Vertex v) {
     RoadPixel o;
-    o.position = projectRoad(v.p);
+    o.position = projectRoad(v);
     o.world = v.p;
     o.normal = v.n;
     o.surface = v.surface;
