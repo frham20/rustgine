@@ -8,7 +8,7 @@ use crate::{
         looks, rig, Airplane, Controls, Tuning,
     },
     ecs::{component::Model, transform::Transform},
-    interface::{Input, VK_A, VK_D, VK_S, VK_W},
+    interface::{Input, MouseButton, VK_A, VK_D, VK_S, VK_W},
     scene::ModelInstance,
     terrain::{floor::Floor, map::TerrainMap},
 };
@@ -213,7 +213,12 @@ impl GameLogic for Biplane {
         let Some(player) = &context.player else {
             return;
         };
-        let controls = self.controls(player.input, player.look);
+        // While the middle button is held, the mouse turns the camera around the
+        // airplane, and the stick is as if the mouse were left alone.
+        let looking = player.input.is_mouse_down(MouseButton::Middle);
+        let around = looking.then_some(player.look);
+        let stick = if looking { Vec2::ZERO } else { player.look };
+        let controls = self.controls(player.input, stick);
         let Some(flying) = &mut self.flying else {
             return;
         };
@@ -224,7 +229,9 @@ impl GameLogic for Biplane {
         }
         let at = flying.airplane.pose().position;
         flying.height = at.y - ground(Vec2::new(at.x, at.z));
-        flying.chase.update(context.seconds, &flying.airplane);
+        flying
+            .chase
+            .update(context.seconds, &flying.airplane, around);
         if let Some(player) = &mut context.player {
             flying.chase.place(player.camera, &flying.airplane, &ground);
         }
@@ -243,7 +250,7 @@ impl GameLogic for Biplane {
         };
         Some(format!(
             "{warning}Throttle {:.0} %   {:.0} rpm   {:.0} km/h   {:.0} m above ground   |   \
-             W/S throttle   A/D rudder   Mouse: stick (roll and pitch)",
+             W/S throttle   A/D rudder   Mouse: stick (roll and pitch)   Middle button: look around",
             airplane.throttle() * 100.0,
             airplane.rpm(),
             airplane.speed() * KMH,

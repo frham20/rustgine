@@ -97,6 +97,18 @@ unsafe extern "system" fn hooked(
                 end_look(link);
             }
         }
+        // The game covers the view, which then hears of no button going down: the middle
+        // one, which it uses, is taken here. Its release reaches the view if the game ends
+        // while it is held.
+        WM_MBUTTONDOWN | WM_MBUTTONDBLCLK if link.playing.load(Relaxed) => {
+            link.buttons.fetch_or(MIDDLE, Relaxed);
+            link.input(WM_MBUTTONDOWN, 0, l.0);
+        }
+        WM_MBUTTONUP if link.playing.load(Relaxed) => {
+            if link.buttons.fetch_and(!MIDDLE, Relaxed) & MIDDLE != 0 {
+                link.input(message, 0, l.0);
+            }
+        }
         // The window loses the mouse or the keys: nothing stays held.
         WM_KILLFOCUS | WM_CANCELMODE => {
             end_look(link);
