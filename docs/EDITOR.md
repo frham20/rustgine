@@ -31,6 +31,8 @@
 | Viewport | Left button on a handle | Drag it with the Move, Rotate or Scale tool (Ctrl snaps, Escape cancels the drag) |
 | Viewport | Left button on an entity's symbol or on its model | Select that entity |
 | Asset Library | Drag an asset over the Viewport of the main window | A model goes there, a tree is planted there, a biome becomes that of the whole map; Escape cancels |
+| Asset Library, over a preview | Middle button held; Shift + middle button held; wheel | Turn around the tree, the model or the middle of the test patch; slide; go closer or away |
+| Asset Library, over the preview of a biome | Right button held | Fly, as with the Fly camera |
 | Asset Library | Ctrl+S, F2, Del, Ctrl+D | Save, rename, delete, copy the open asset |
 | Viewport | Left button on nothing that can be selected (not on a handle, not with a brush) | Select nothing: Properties shows "Nothing selected" |
 | Anywhere (not typing, not flying) | Q, W, E, R | Select, Move, Rotate, Scale tool |
@@ -105,12 +107,13 @@ The play button hides the interface and fills the window; Escape returns, leavin
 
 `Camera` (`camera.rs`): eye, yaw, pitch, `lens` (`Lens`: field of view and near plane, 56° and 0.12 m for the editor), `speed_kmh` (10 to 5 000 in the editor), look sensitivity 0.0025 rad per pixel, pitch ±89°. `keep_above` holds the eyes at least 1.83 m over the ground. The viewport (`ui/view_panel.rs`) shows the scene one image pixel per screen pixel and builds the pick ray from the same matrix as the renderer (`Frame::new`).
 
-**Fly and Orbit** (`Shell::camera_mode`, saved as `camera_mode`; Fly at first). The two buttons in the toolbar of the Viewport choose how the scene's camera moves; the preview of a biome always flies. Orbit (`ui/camera_mode.rs`) takes the mouse only: the middle button turns, with Shift it slides (Shift may change during a drag), and the right button does nothing. Its pivot is the middle of the box that **Frame the selection** uses, plus the offset that the slides gave it (`Shell::orbit`), which another selection, X or a change of mode clears.
+**Fly and Orbit** (`Shell::camera_mode`, saved as `camera_mode`; Fly at first). The two buttons in the toolbar of the Viewport choose how the scene's camera moves; in the Asset Library the middle button always orbits (below). Orbit (`ui/camera_mode.rs`) takes the mouse only: the middle button turns, with Shift it slides (Shift may change during a drag), and the right button does nothing. Its pivot is the middle of the box that **Frame the selection** uses, plus the offset that the slides gave it (`Shell::orbit`), which another selection, X or a change of mode clears.
 
 - `Camera::orbit` turns the camera and its place together, so the pivot keeps its distance and its place in the view: selecting an entity does not move the camera. A pivot that is out of sight is looked at when the camera next turns or goes toward it.
 - `Camera::approach` leaves 85 % of the distance per notch, less 5 cm, and stops on the pivot.
 - Where the ground is in the way, both climb over it at the same distance and look down as much (`Camera::climb`). The middle of an entity that is lower than the eyes may go (1.83 m) is therefore not reached: the camera stops above it.
 - A slide moves the camera so that the pivot follows the mouse. With no entity selected there is no distance to go by: a drag over the height of the view is worth 1 s of flight, and a notch of the wheel 0.1 s.
+- The previews of the Asset Library take the same gestures (`camera_mode::Motion`), sensitivity and steps of the wheel. Trees and models move an `OrbitCamera` (`trees/view.rs`, `ui/orbit.rs`), the patch of a biome the same `Camera` as the scene, around the middle of the patch (`camera_mode::around`).
 
 ## Saved settings (`persist.rs`)
 

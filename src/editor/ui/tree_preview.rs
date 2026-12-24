@@ -33,7 +33,7 @@ const LEVELS: [(Shown, &str); 4] = [
 ];
 
 /// Draws the preview in the view of the workspace.
-pub fn draw(sketch: &Sketch, editor: &mut TreeEditor, pane: &Pane) {
+pub fn draw(sketch: &Sketch, editor: &mut TreeEditor, pane: &mut Pane) {
     let Some(area) = pane.area() else {
         return;
     };
@@ -42,7 +42,7 @@ pub fn draw(sketch: &Sketch, editor: &mut TreeEditor, pane: &Pane) {
         return;
     }
     editor.refresh(area.pixels, sketch.seconds);
-    if orbit::show(sketch, &area, &mut editor.camera) {
+    if orbit::show(sketch, &area, pane, &mut editor.camera) {
         editor.frame();
     }
     let mesh = editor.mesh();
@@ -53,8 +53,8 @@ pub fn draw(sketch: &Sketch, editor: &mut TreeEditor, pane: &Pane) {
         mesh.max.y,
         mesh.crown_diameter(),
     );
-    let controls = "Drag to turn, wheel to zoom, F to frame the tree";
-    orbit::labels(sketch, &area, controls, &facts);
+    let controls = format!("{}   F frame the tree", orbit::CONTROLS);
+    orbit::labels(sketch, &area, &controls, &facts);
 }
 
 /// The bar above the picture: how the tree is drawn, which level of detail, the

@@ -1,36 +1,54 @@
 //! What the previews of the trees and of the models share: the picture that the
 //! renderer draws, turned with the mouse, and the labels over it.
 
-use super::view_panel::Area;
+use super::{
+    camera_mode::Motion,
+    view_panel::{Area, Pane},
+};
 use crate::{
+    camera::LOOK_SENSITIVITY,
     interface::{MouseButton, Sketch, Texture, LINE_HEIGHT, VK_F},
     trees::view::OrbitCamera,
 };
 use glam::Vec2;
 
-// Radians of turn for each unit that the mouse drags.
-const DRAG_TURN: f32 = 0.008;
-// The distance of the camera that one notch of the wheel changes.
-const WHEEL_ZOOM: f32 = 0.9;
+/// The gestures that the previews have in common.
+pub const CONTROLS: &str = "Middle button orbit   Shift + middle button slide   Wheel closer";
 const LABEL_MARGIN: f32 = 8.0;
 const LABEL_PADDING: f32 = 6.0;
 
-/// Draws the picture, and turns the camera with the mouse. Returns whether the key
-/// that frames was pressed over it.
-pub fn show(sketch: &Sketch, area: &Area, camera: &mut OrbitCamera) -> bool {
+/// Draws the picture, and moves the camera with the mouse as the Orbit mode of the scene
+/// does. Returns whether the key that frames was pressed over it.
+pub fn show(sketch: &Sketch, area: &Area, pane: &mut Pane, camera: &mut OrbitCamera) -> bool {
     area.show(sketch, Texture::Preview);
-    let buttons = [MouseButton::Left, MouseButton::Right, MouseButton::Middle];
-    // The interface only tells of a button that went down over the picture.
-    if buttons.iter().any(|&button| sketch.is_mouse_down(button)) {
-        let moved = sketch.input.mouse_delta() / sketch.scale;
-        camera.turn(-moved.x * DRAG_TURN, moved.y * DRAG_TURN);
-    }
     let hovered = area.contains(sketch.mouse());
-    let wheel = sketch.input.wheel();
-    if hovered && wheel != 0.0 {
-        camera.zoom(WHEEL_ZOOM.powf(wheel));
+    let held = pane.input.orbiting;
+    let wheel = if hovered || held {
+        sketch.input.wheel()
+    } else {
+        0.0
+    };
+    let motion = Motion::new(sketch, pane, held, wheel);
+    if motion.turn != Vec2::ZERO {
+        let turn = motion.turn * LOOK_SENSITIVITY;
+        camera.turn(-turn.x, turn.y);
     }
+    if motion.slide != Vec2::ZERO {
+        camera.slide(motion.slide / area.pixels[1] as f32);
+    }
+    if wheel != 0.0 {
+        camera.approach(wheel);
+    }
+    hold(sketch, pane, hovered);
     hovered && sketch.is_key_pressed(VK_F)
+}
+
+/// Follows the middle button, after the camera moved: the frame of the click still holds
+/// the movement that led to it.
+pub fn hold(sketch: &Sketch, pane: &mut Pane, hovered: bool) {
+    let input = &mut pane.input;
+    input.orbiting &= sketch.is_mouse_down(MouseButton::Middle);
+    input.orbiting |= hovered && !input.flying && sketch.is_mouse_clicked(MouseButton::Middle);
 }
 
 /// A line over the top of the picture, and one over its bottom.

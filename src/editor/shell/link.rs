@@ -65,7 +65,7 @@ pub struct Published {
     pub forms: Forms,
     pub workspace: Workspace,
     pub playing: bool,
-    /// How the camera of the view moves.
+    /// How the camera of the scene moves.
     pub camera_mode: CameraMode,
     /// How many events were counted in the forms.
     pub seen: u64,

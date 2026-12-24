@@ -3,7 +3,7 @@
 
 use super::{pixel_rect, window, Link, Shared};
 use crate::{
-    editor::ui::camera_mode::CameraMode,
+    editor::ui::{camera_mode::CameraMode, Workspace},
     interface::{WHEEL_NOTCH, WM_MOUSELEAVE},
 };
 use gpui_kit::*;
@@ -74,11 +74,13 @@ fn forward_mouse(link: &Arc<Link>, focus: &FocusHandle, hitbox: &Hitbox, window:
             window.focus(&focus, cx);
             link.buttons.fetch_or(bit, Relaxed);
             let published = link.published();
-            let look = match published.camera_mode {
-                CameraMode::Fly => RIGHT,
-                CameraMode::Orbit => MIDDLE,
+            let moves_camera = match (published.workspace, published.camera_mode) {
+                (Workspace::Scene, CameraMode::Fly) => bit == RIGHT,
+                (Workspace::Scene, CameraMode::Orbit) => bit == MIDDLE,
+                (Workspace::Biomes, _) => bit == RIGHT || bit == MIDDLE,
+                (Workspace::Trees | Workspace::Models, _) => bit == MIDDLE,
             };
-            if bit == look && published.workspace.flies() {
+            if moves_camera && !link.looking.load(Relaxed) {
                 link.look_button.store(bit, Relaxed);
                 window::begin_look(&link);
             }

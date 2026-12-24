@@ -17,6 +17,8 @@ pub struct BiomeEditor {
     pub library: AssetFolder<Biome>,
     /// The camera of the preview, apart from the one that looks over the map.
     pub camera: Camera,
+    /// What the camera turns around.
+    pivot: Vec3,
     /// The patch that the renderer shows while the library shows a biome.
     patch: Option<TerrainMap>,
 }
@@ -28,6 +30,7 @@ impl BiomeEditor {
             selected: 0,
             library: AssetFolder::new(),
             camera: Self::start_camera(),
+            pivot: Self::start_pivot(),
             patch: None,
         }
     }
@@ -49,6 +52,18 @@ impl BiomeEditor {
 
     pub fn reset_camera(&mut self) {
         self.camera = Self::start_camera();
+        self.pivot = Self::start_pivot();
+    }
+
+    /// The middle of the patch.
+    fn start_pivot() -> Vec3 {
+        Vec3::Y * preview::middle_m()
+    }
+
+    /// The camera, what it turns around and the ground under it, while the patch is there.
+    pub fn orbit(&mut self) -> Option<(&mut Camera, &mut Vec3, Floor<'_>)> {
+        let floor = Floor::new(self.patch.as_ref()?);
+        Some((&mut self.camera, &mut self.pivot, floor))
     }
 
     /// The patch to show the biome on, made when the preview opens.

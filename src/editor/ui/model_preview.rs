@@ -24,7 +24,7 @@ const VIEW_MODES: [(ViewMode, &str, &str); 2] = [
 const LEVELS: [&str; crate::models::model::MAX_LEVELS] = ["LOD 0", "LOD 1", "LOD 2", "LOD 3"];
 
 /// Draws the preview in the view of the workspace.
-pub fn draw(sketch: &Sketch, state: &mut EditorState, models: &Models, pane: &Pane) {
+pub fn draw(sketch: &Sketch, state: &mut EditorState, models: &Models, pane: &mut Pane) {
     let (library, view) = (&mut state.models, &mut state.model_view);
     let Some(area) = pane.area() else {
         return;
@@ -39,7 +39,7 @@ pub fn draw(sketch: &Sketch, state: &mut EditorState, models: &Models, pane: &Pa
         _ => return,
     };
     view.refresh(area.pixels, sketch.seconds, id, facts);
-    if orbit::show(sketch, &area, &mut view.camera) {
+    if orbit::show(sketch, &area, pane, &mut view.camera) {
         view.frame();
     }
     let levels = facts.levels.len();
@@ -62,8 +62,8 @@ pub fn draw(sketch: &Sketch, state: &mut EditorState, models: &Models, pane: &Pa
     } else {
         "Loading...".into()
     };
-    let top = "Drag to turn, wheel to zoom, F to frame the model";
-    orbit::labels(sketch, &area, top, &bottom);
+    let top = format!("{}   F frame the model", orbit::CONTROLS);
+    orbit::labels(sketch, &area, &top, &bottom);
 }
 
 /// How the model is drawn, which level of detail, the ground, the turntable and the

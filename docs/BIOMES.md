@@ -40,7 +40,7 @@ How far the grass is drawn (enabled, draw distance, the end of each level of det
 The panels of the Asset Library while a biome is open (`ui/library.rs`, `shell/docks.rs`; the state is in `editor/biome_editor.rs`):
 
 * **Biome** (`ui/biome_panel.rs`): forest density; **Add a tree** (a copy of a tree of the library, which can also be dragged onto the panel; it gets heights of 0.7 to 1.3 times its own height and the average share of the others), the list of trees with the chance of each (its share over the total) and, for the selected one, name, share, the two heights, a button that reads the saved tree of the same name again and one that removes it; the grass (density, height, colour); and the group **On the map**.
-* **Biome preview** (`ui/biome_preview.rs`): the scene drawn by the renderer, with its sky, its light and its grass, seen from a camera of its own that flies like the one over the map (right button, WASD, Q/E, wheel for the speed, Home puts it back, the three rendering modes of the Viewport).
+* **Biome preview** (`ui/biome_preview.rs`): the scene drawn by the renderer, with its sky, its light and its grass, seen from a camera of its own that flies like the one over the map (right button, WASD, Q/E, wheel for the speed) or, with the middle button, Shift + middle button and the wheel, moves around the middle of the patch as the [Orbit camera](EDITOR.md#camera-and-viewport) of the scene does (Home puts it back, the three rendering modes of the Viewport).
 
 The biomes are `.rgbiome` files (`editor/asset_folder.rs`), in `RG_BIOMES` or `%APPDATA%\Rustgine\biomes`. The name of a biome is that of its file.
 

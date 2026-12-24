@@ -5,7 +5,8 @@ use crate::{
 use glam::{Mat3, Mat4, Vec2, Vec3, Vec4};
 use std::f32::consts::TAU;
 
-const LOOK_SENSITIVITY: f32 = 0.0025;
+/// The turn of a camera, in radians, for each pixel that the mouse moves.
+pub const LOOK_SENSITIVITY: f32 = 0.0025;
 const PITCH_LIMIT: f32 = 89.0_f32.to_radians();
 /// What one notch of the wheel leaves of the distance to a pivot, and the metres that it
 /// takes besides, without which the camera would never arrive.
@@ -197,8 +198,7 @@ impl Camera {
         let before = *self;
         let away = self.eye - pivot;
         let distance = away.length();
-        let wanted = distance * APPROACH_FACTOR.powf(notches) - APPROACH_STEP_M * notches;
-        let wanted = wanted.clamp(0.0, MAX_ORBIT_M.max(distance));
+        let wanted = approached(distance, notches).min(MAX_ORBIT_M.max(distance));
         self.eye = pivot + away.normalize_or(-self.forward()) * wanted;
         if !self.climb(pivot, wanted, floor) {
             *self = before;
@@ -264,6 +264,12 @@ impl Camera {
     pub fn speed(&self, boost: bool) -> f32 {
         self.speed_kmh / 3.6 * if boost { 2.0 } else { 1.0 }
     }
+}
+
+/// What is left of a distance to a pivot after so many notches of the wheel toward it, or
+/// away from it if they are negative.
+pub fn approached(distance: f32, notches: f32) -> f32 {
+    (distance * APPROACH_FACTOR.powf(notches) - APPROACH_STEP_M * notches).max(0.0)
 }
 
 /// The direction of the world ray through a point of a perspective view, given

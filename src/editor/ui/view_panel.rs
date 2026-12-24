@@ -37,6 +37,8 @@ pub struct ViewInput {
     /// The button that moves the camera went down over the view and is still held: the
     /// right one, or the middle one in the Orbit mode.
     pub flying: bool,
+    /// The same for the middle button in the Asset Library, where it always turns the camera.
+    pub orbiting: bool,
     /// The same for the left button.
     stroke: bool,
 }

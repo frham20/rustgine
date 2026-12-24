@@ -82,11 +82,6 @@ impl Workspace {
             Self::Models => "Models",
         }
     }
-
-    /// Whether the right button flies over the view, rather than turn what it shows.
-    pub fn flies(self) -> bool {
-        matches!(self, Self::Scene | Self::Biomes)
-    }
 }
 
 /// An element of the scene, as the Scene panel lists it: the one that is selected

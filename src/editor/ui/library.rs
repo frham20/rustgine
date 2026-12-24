@@ -4,7 +4,7 @@
 use super::{
     biome_panel, biome_preview,
     form::{Drag, Line, Panel, Ui},
-    model_panel, model_preview, scene_panel, tree_export, tree_panel, tree_preview,
+    model_panel, model_preview, orbit, scene_panel, tree_export, tree_panel, tree_preview,
     view_panel::{self, Pane, ViewInput},
     Shell, Workspace,
 };
@@ -195,7 +195,7 @@ pub fn views(
         }
         Workspace::Models => model_preview::draw(sketch, state, renderer.models(), pane),
     }
-    if pane.size.is_none() {
+    if pane.rect.is_none() {
         pane.input = ViewInput::default();
     }
 }
@@ -458,7 +458,10 @@ fn status(state: &EditorState, shell: &Shell) -> (String, String) {
                     biome.forest_density,
                     biome.grass.density_percent,
                 ),
-                format!("Hold the right button to fly   |   {fps} FPS"),
+                format!(
+                    "{}   Hold the right button to fly   |   {fps} FPS",
+                    orbit::CONTROLS
+                ),
             )
         }
         Workspace::Trees => {
@@ -471,12 +474,12 @@ fn status(state: &EditorState, shell: &Shell) -> (String, String) {
                     mesh.triangle_count(),
                     state.tree_editor.params.seed,
                 ),
-                format!("Drag to turn   Wheel to zoom   |   {fps} FPS"),
+                format!("{}   |   {fps} FPS", orbit::CONTROLS),
             )
         }
         Workspace::Models | Workspace::Scene => (
             format!("Model {name}"),
-            format!("Drag to turn   Wheel to zoom   |   {fps} FPS"),
+            format!("{}   |   {fps} FPS", orbit::CONTROLS),
         ),
     }
 }
