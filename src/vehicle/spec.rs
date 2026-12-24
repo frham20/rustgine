@@ -4,9 +4,9 @@
 //! From the sheet of the manufacturer: the mass and how it is shared, the wheelbase, the
 //! track, the size, the ground clearance, the tires (LT285/70R17), the turning circle, the
 //! power, the torque and the ratios. The rates of the springs are those that owners give
-//! for the factory's. The grip sideways and the help against tipping over are more than
-//! real, for a vehicle that is easy to drive. The rest is estimated. The real one has solid
-//! axles: here the wheels are independent, which is what was asked for.
+//! for the factory's. The grip is set by the 0.73 g sideways that the press measured on
+//! a four-door with this engine. The rest is estimated. The real one has solid axles: here
+//! the wheels are independent, which is what was asked for.
 
 use glam::Vec3;
 
@@ -36,25 +36,13 @@ pub const TIRE_DAMPING: f32 = 1_500.0;
 /// Squeezed by more than this, the tire touches its rim.
 pub const TIRE_SQUEEZE_M: f32 = 0.10;
 pub const RIM_STIFFNESS: f32 = 1_500_000.0;
-/// The most that a tire pushes along the wheel, for a unit of load: an all-terrain tire on
-/// dry ground.
-pub const GRIP: f32 = 0.85;
-/// The same sideways: more than a real tire has, so that the vehicle turns at speed, and
-/// more in the rear, so that it does not spin around when the pedal comes up in a turn.
-pub fn side_grip(front: bool) -> f32 {
-    if front {
-        1.3
-    } else {
-        1.7
-    }
+/// The most that a tire pushes for a unit of load, in any direction: an all-terrain tire on
+/// dry ground that carries its share of the weight. A tire that carries more grips less
+/// for each unit, so an axle that leans on its outer wheel holds less in a turn.
+pub fn grip(load: f32) -> f32 {
+    let share = 4.0 * load / (GRAVITY * MASS_KG);
+    0.85 - 0.08 * (share - 1.0).clamp(-1.0, 3.0)
 }
-/// What is left of the height over which the push of the tires sideways tips the body, and
-/// what keeps the body along the ground while a wheel touches it: newton-metres for a
-/// radian, and for a radian per second. A real Jeep has none of this help, and tips over
-/// when the steering goes from one side to the other.
-pub const TIP_SHARE: f32 = 0.35;
-pub const UPRIGHT_STIFFNESS: f32 = 25_000.0;
-pub const UPRIGHT_DAMPING: f32 = 4_000.0;
 pub const ROLLING_RESISTANCE: f32 = 0.02;
 /// Of a wheel with its tire, about its axle.
 pub const WHEEL_INERTIA: f32 = 2.8;
@@ -117,13 +105,13 @@ pub fn sway_bar(front: bool) -> f32 {
 
 /// The turning circle is 11.8 m.
 pub const MAX_STEER: f32 = 36.0 * std::f32::consts::PI / 180.0;
-/// At speed the steering stops at this sideways acceleration, and a little farther for
-/// the slip of the tires.
-pub const STEER_ACCEL: f32 = 12.0;
-pub const STEER_SLIP: f32 = 8.0 * std::f32::consts::PI / 180.0;
+/// At speed the steering stops at this sideways acceleration, the most that the tires give,
+/// and a little farther for their slip.
+pub const STEER_ACCEL: f32 = 7.0;
+pub const STEER_SLIP: f32 = 1.5 * std::f32::consts::PI / 180.0;
 /// The time that a held key takes to turn the wheels all the way, and to let them back.
-pub const STEER_SECONDS: f32 = 0.55;
-pub const UNSTEER_SECONDS: f32 = 0.3;
+pub const STEER_SECONDS: f32 = 0.7;
+pub const UNSTEER_SECONDS: f32 = 0.4;
 
 /// Newton-metres by turns per minute, at full throttle: 353 at 4 800, and 213 kW at 6 400.
 pub const ENGINE_TORQUE: [(f32, f32); 7] = [

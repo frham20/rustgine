@@ -8,6 +8,7 @@ Play drives a Jeep Wrangler Rubicon with four doors. The simulation is in `src/v
 | `vehicle/spec.rs` | every number of the Jeep, with where it comes from |
 | `vehicle/tire.rs` | where a tire touches the ground, its load and its grip |
 | `vehicle/drivetrain.rs` | pedals, engine, gearbox, four-wheel drive, brakes |
+| `vehicle/stability.rs` | the stability control: which wheel it brakes, and when |
 | `vehicle/chase.rs` | the camera that follows |
 | `vehicle/rig.rs` | the model of the player: its bones, found and moved |
 | `vehicle/looks.rs` | the placeholder: boxes and cylinders |
@@ -20,14 +21,27 @@ Metres, kilograms, seconds, newtons, radians. In the space of the body the origi
 
 ## A step (480 a second)
 
-1. **Steering.** A held key turns the wheels in 0.55 s, up to 36° (a turning circle of 11.8 m) and less at speed, about what the tires can use. The inner wheel turns more (Ackermann).
+1. **Steering.** A held key turns the wheels in 0.7 s, up to 36° (a turning circle of 11.8 m) and less at speed, about what the tires can use. The inner wheel turns more (Ackermann).
 2. **Drivetrain.** The torque of the V6 goes through a torque converter, the eight gears and the axles to the four wheels, a quarter each. The transfer case ties the front and rear shafts strongly together, and the differentials tie the wheels of an axle weakly. The engine lets go of a wheel that spins, and the brakes of one that locks.
 3. **Suspension.** Each hub moves by itself along the up axis of the body, with its own mass, between the tire and a spring with a shock absorber, stops at both ends (12 cm up, 13 cm down) and the sway bar of its axle.
-4. **Tire.** The ground is read at nine places along the wheel, and the nearest point of that profile to the hub gives the contact, so a wheel climbs what is in front of it and not only what is under it. The load comes from how much the tire is squeezed. The grip comes from the slip, forward and sideways together, through the rubber (`Tire::bend`), a spring that lets go as the wheel rolls: this is what keeps a stopped vehicle still on a slope. Along the wheel it is at most 0.85 of the load, and 0.68 when the tire slides. Sideways it is more than a real tire has, 1.3 in front and 1.7 in the rear (`side_grip`), so that the vehicle turns at speed (a radius of about 70 m at 100 km/h) and does not spin around.
-5. **Help.** A real Jeep driven with keys tips over when the steering goes from one side to the other. Here only 0.35 of the height of the center of mass counts for what the tires push sideways (`TIP_SHARE`), and while a wheel touches the ground a spring and a damper keep the body along its slope (`Vehicle::upright`). It still leans about 3° in a turn, and still rolls over on a cliff or after a bad landing.
+4. **Tire.** The ground is read at nine places along the wheel, and the nearest point of that profile to the hub gives the contact, so a wheel climbs what is in front of it and not only what is under it. The load comes from how much the tire is squeezed. The grip comes from the slip, forward and sideways together, through the rubber (`Tire::bend`), a spring that lets go as the wheel rolls: this is what keeps a stopped vehicle still on a slope. At its best it is 0.85 of the load, in any direction, and a fifth less when the tire slides. A tire that carries more than its share grips less for each newton (`spec::grip`), so a turn, which leans the body on its outer wheels, costs grip.
+5. **Stability control** (`stability::help`), as in the real Jeep, with only the brakes and the engine to act. When the vehicle turns more than it is steered, it brakes the outer front wheel; when it turns less, the inner rear one; and it lets the engine go. When the body is about to lean as far as its springs let it, it brakes the outer front wheel, which then lets go of the ground sideways instead of tipping the body over. It does nothing under 18 km/h or with the handbrake.
 6. **Body.** The forces of the wheels, of the hull where it touches the ground (16 points), of the air and of the water turn and move it.
 
 The ground is `Floor::drawn`: the triangles that are drawn near the camera, and the roads. The pose that is drawn is between the last two steps. A frame of 60 a second costs under 0.1 ms.
+
+## What it can do
+
+Nothing helps the vehicle that a real one does not have. On level ground it is close to what the press measured (0.73 g sideways and about 42 m to stop from 100 km/h, for a four-door with this engine on road tires; about 7.5 s from 0 to 60 mph for the Rubicon):
+
+| | |
+|---|---|
+| 0 to 100 km/h | 7.5 s |
+| 100 km/h to 0 | 48 m |
+| Sideways | 7.0 m/s² |
+| Radius of the tightest turn at 60 and 100 km/h | 40 and 114 m |
+
+The driver has to slow down before a turn. On level ground the steering alone does not tip it over; a bump taken sideways, a side slope or a bad landing does.
 
 ## Keys
 

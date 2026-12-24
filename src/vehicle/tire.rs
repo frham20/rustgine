@@ -110,8 +110,7 @@ fn curve(slip: f32) -> f32 {
 
 impl Tire {
     /// The push of the ground on a wheel whose hub goes at `moving`, headed along
-    /// `heading` with `axle` on its right, and that turns at `spin`. It pushes sideways by at
-    /// most `side_grip` for a unit of load.
+    /// `heading` with `axle` on its right, and that turns at `spin`.
     #[allow(clippy::too_many_arguments)]
     pub fn step(
         &mut self,
@@ -120,7 +119,6 @@ impl Tire {
         axle: Vec3,
         moving: Vec3,
         spin: f32,
-        side_grip: f32,
         ground: &impl Fn(Vec2) -> f32,
         seconds: f32,
     ) -> Push {
@@ -154,8 +152,7 @@ impl Tire {
         self.bend = (self.bend / best).clamp_length_max(MOST_SLIP) * best;
         let slip = (self.bend + sliding * (DAMPING / (1.0 + rolling))) / best;
         let size = slip.length();
-        let most = Vec2::new(spec::GRIP, side_grip) * load;
-        let grip = slip.normalize_or_zero() * curve(size) * most;
+        let grip = slip.normalize_or_zero() * curve(size) * spec::grip(load) * load;
         Push {
             at: contact.at,
             force: contact.normal * load + forward * grip.x + right * grip.y,

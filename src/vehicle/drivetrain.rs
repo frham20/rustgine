@@ -1,6 +1,6 @@
 //! The engine, the gearbox and the brakes: what the keys do to the wheels.
 
-use super::{spec, Controls};
+use super::{spec, stability::Help, Controls};
 use std::f32::consts::PI;
 
 /// The time that a pedal takes to go all the way down.
@@ -125,8 +125,16 @@ impl Drivetrain {
         self.since_shift = 0.0;
     }
 
-    /// `speed` is that of the vehicle, forward, and `spins` those of the wheels.
-    pub fn step(&mut self, controls: Controls, speed: f32, spins: [f32; 4], seconds: f32) -> Power {
+    /// `speed` is that of the vehicle, forward, and `spins` those of the wheels. `help` is
+    /// what the stability control wants.
+    pub fn step(
+        &mut self,
+        controls: Controls,
+        help: &Help,
+        speed: f32,
+        spins: [f32; 4],
+        seconds: f32,
+    ) -> Power {
         let (go, stop) = self.pedals(controls, speed);
         let press = |pedal: &mut f32, down: bool, time: f32| {
             let step = seconds / time;
@@ -157,7 +165,7 @@ impl Drivetrain {
         let total = ratio * spec::AXLE_RATIO;
         let pushes = self.since_shift >= SHIFT_SECONDS && speed * way < top;
         let engine = if pushes {
-            full_torque(rpm) * self.throttle * gain * total * spec::EFFICIENCY * way
+            full_torque(rpm) * self.throttle * help.engine * gain * total * spec::EFFICIENCY * way
         } else {
             0.0
         };
@@ -190,13 +198,17 @@ impl Drivetrain {
                 part * engine * traction + shared + spec::AXLE_COUPLING * (mean - spin);
             let slip = (speed.abs() - spin.abs() * spec::TIRE_RADIUS_M) / speed.abs().max(1e-3);
             let locking = speed.abs() > ANTILOCK_SPEED && slip > ANTILOCK_SLIP;
-            let pedal = if locking { 0.0 } else { self.brake };
+            let pressed = if locking {
+                0.0
+            } else {
+                help.brake[i].max(self.brake * brake)
+            };
             let hand = if controls.handbrake && !is_front {
                 spec::HANDBRAKE
             } else {
                 0.0
             };
-            power.brake[i] = pedal * brake + hand + part * held;
+            power.brake[i] = pressed + hand + part * held;
         }
         power
     }

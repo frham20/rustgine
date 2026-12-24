@@ -10,10 +10,12 @@ mod drivetrain;
 pub mod looks;
 pub mod rig;
 mod spec;
+mod stability;
 mod tire;
 
 use drivetrain::Drivetrain;
 use glam::{Mat4, Quat, Vec2, Vec3};
+use stability::{Help, Motion};
 use tire::Tire;
 
 /// The physics step, in seconds: short enough for the stiff springs of the tires.
@@ -203,21 +205,32 @@ impl Vehicle {
         self.turn_steering(controls.steer);
         let speed = self.speed();
         let spins = [0, 1, 2, 3].map(|i| self.wheels[i].spin);
-        let power = self.drivetrain.step(controls, speed, spins, STEP);
-
         let Pose { position, rotation } = self.pose;
         let [right, up, forward] = [Vec3::X, Vec3::Y, Vec3::NEG_Z].map(|axis| rotation * axis);
-        // The sway bars resist the difference between the two wheels of an axle.
         let travels = [0, 1, 2, 3].map(|i| self.wheels[i].travel);
+        // The driver who pulls the handbrake wants to slide.
+        let help = if controls.handbrake {
+            Help::NONE
+        } else {
+            let sunk = travels[0] + travels[2] - travels[1] - travels[3];
+            stability::help(&Motion {
+                speed,
+                steer: self.steer,
+                turning: self.angular_velocity.dot(up),
+                lean: sunk / (4.0 * spec::hub_rest(true, 1.0).x),
+                leaning: -self.angular_velocity.dot(forward),
+            })
+        };
+        let power = self.drivetrain.step(controls, &help, speed, spins, STEP);
         let mut force = Vec3::ZERO;
         let mut torque = Vec3::ZERO;
-        let mut touches = false;
         for (i, wheel) in self.wheels.iter_mut().enumerate() {
             let arm = rotation * (wheel.rest + Vec3::Y * wheel.travel);
             let hub = position + arm;
             let carried = self.velocity + self.angular_velocity.cross(arm);
             let closing = wheel.rise - carried.dot(up);
 
+            // The sway bars resist the difference between the two wheels of an axle.
             let sway = spec::sway_bar(wheel.front) * (travels[i] - travels[i ^ 1]);
             let spring = spec::suspension(wheel.front, wheel.travel, closing) + sway;
             force += up * spring;
@@ -227,16 +240,9 @@ impl Vehicle {
             let heading = forward * cos - right * sin;
             let axle = right * cos + forward * sin;
             let moving = carried + up * closing;
-            let push = wheel.tire.step(
-                hub,
-                heading,
-                axle,
-                moving,
-                wheel.spin,
-                spec::side_grip(wheel.front),
-                ground,
-                STEP,
-            );
+            let push = wheel
+                .tire
+                .step(hub, heading, axle, moving, wheel.spin, ground, STEP);
 
             // The suspension takes what is along its axis, and the body the rest, at the
             // place where the tire touches the ground.
@@ -245,10 +251,6 @@ impl Vehicle {
             let touch = push.at - hub;
             force += shove;
             torque += (arm + touch).cross(shove);
-            // Part of what tips the body over is held back.
-            let height = up * (arm + touch).dot(up) * (1.0 - spec::TIP_SHARE);
-            torque -= height.cross(right * shove.dot(right));
-            touches |= push.load > 0.0;
             wheel.rise += ((lift - spring) / spec::WHEEL_MASS_KG + GRAVITY.dot(up)) * STEP;
 
             // The ground turns the wheel back; the shafts and the brakes, which are held
@@ -267,9 +269,6 @@ impl Vehicle {
             let braked = -slowed(stopping) * inertia / STEP;
             torque += axle * (driven + braked - touch.cross(shove).dot(axle));
             wheel.angle = (wheel.angle + wheel.spin * STEP).rem_euclid(std::f32::consts::TAU);
-        }
-        if touches {
-            torque += forward * self.upright(ground);
         }
         self.hull(ground, &mut force, &mut torque);
         self.drag(water, &mut force, &mut torque);
@@ -290,21 +289,6 @@ impl Vehicle {
             let carried = self.velocity + self.angular_velocity.cross(arm);
             wheel.travel += (wheel.rise - carried.dot(up)) * STEP;
         }
-    }
-
-    /// The help that keeps the body along the ground: a torque about its forward axis.
-    fn upright(&self, ground: &impl Fn(Vec2) -> f32) -> f32 {
-        let [right, up, forward] =
-            [Vec3::X, Vec3::Y, Vec3::NEG_Z].map(|axis| self.pose.rotation * axis);
-        let at = |side: f32| {
-            let hub = self.pose.position + right * (side * spec::hub_rest(true, 1.0).x);
-            Vec3::new(hub.x, ground(Vec2::new(hub.x, hub.z)), hub.z)
-        };
-        let across = at(1.0) - at(-1.0);
-        // Positive leans to the right.
-        let lean = across.normalize_or(right).dot(up).clamp(-1.0, 1.0).asin();
-        let turning = self.angular_velocity.dot(forward);
-        -spec::UPRIGHT_STIFFNESS * lean - spec::UPRIGHT_DAMPING * turning
     }
 
     /// The parts of the body that hit the ground.
@@ -383,9 +367,9 @@ mod tests {
     }
 
     /// With the pedal down, the steering held or thrown from side to side turns the vehicle
-    /// at any speed, and never tips it over.
+    /// about as hard as the real one can at any speed, without a spin and on its wheels.
     #[test]
-    fn it_turns_at_speed_and_stays_on_its_wheels() {
+    fn it_turns_like_the_real_one_and_stays_on_its_wheels() {
         for speed in [10.0, 20.0, 30.0, 40.0] {
             for period in [0.8, 1.5, 100.0] {
                 let mut vehicle = Vehicle::new(Vec2::ZERO, 0.0, 0.0, &|_| 0.0);
@@ -401,8 +385,12 @@ mod tests {
                     controls.steer = if turns % 2 == 0 { 1.0 } else { -1.0 };
                     drive(&mut vehicle, 0.1, controls);
                     assert!((vehicle.pose.rotation * Vec3::Y).y > 0.98);
+                    let way = vehicle.velocity.normalize();
+                    let heading = vehicle.pose.rotation * Vec3::NEG_Z;
+                    assert!(way.dot(heading) > 15f32.to_radians().cos());
                     if period > 6.0 && i == 30 {
-                        assert!(vehicle.yaw().unwrap() > 45f32.to_radians());
+                        let sideways = vehicle.velocity.length() * vehicle.angular_velocity.y;
+                        assert!((5.5..8.5).contains(&sideways.abs()));
                     }
                 }
             }
