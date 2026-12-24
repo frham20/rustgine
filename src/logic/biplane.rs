@@ -96,13 +96,14 @@ impl GameLogic for Biplane {
         );
         visitor.flag(
             "Start at the camera",
-            "It starts above the camera, headed where the camera looks. Otherwise above \
-             its entity, headed as its model faces.",
+            "It starts where the camera is, headed where the camera looks. Otherwise at \
+             Height above its entity, headed as its model faces.",
             &mut self.at_camera,
         );
         visitor.number(
             "Height",
-            "Above the ground, where it starts and comes back after hitting it.",
+            "Above the ground, where it comes back after hitting it, and where it starts \
+             above its entity.",
             [50.0, 3000.0],
             "%.0f m",
             &mut self.altitude_m,
@@ -175,6 +176,8 @@ impl GameLogic for Biplane {
         };
         let matrix = context.entity.and_then(|id| context.world.world_matrix(id));
         let scale = matrix.map_or(Vec3::ONE, |matrix| matrix.to_scale_rotation_translation().0);
+        let floor = Floor::new(context.map);
+        let ground = surface(&floor, context.map);
         let (at, yaw) = match matrix.filter(|_| !self.at_camera) {
             Some(matrix) => {
                 let turned = context
@@ -183,13 +186,12 @@ impl GameLogic for Biplane {
                     .unwrap_or_default();
                 let nose = turned * Quat::from_rotation_y(-self.turn_deg.to_radians());
                 let way = nose * Vec3::NEG_Z;
-                let at = matrix.w_axis;
-                (Vec2::new(at.x, at.z), way.x.atan2(-way.z))
+                let under = Vec2::new(matrix.w_axis.x, matrix.w_axis.z);
+                let height = ground(under) + self.altitude_m;
+                let at = Vec3::new(under.x, height, under.y);
+                (at, way.x.atan2(-way.z))
             }
-            None => (
-                Vec2::new(player.camera.eye.x, player.camera.eye.z),
-                player.camera.yaw,
-            ),
+            None => (player.camera.eye, player.camera.yaw),
         };
         let tuning = Tuning {
             power: self.power,
@@ -197,8 +199,7 @@ impl GameLogic for Biplane {
             altitude: self.altitude_m,
             speed: self.speed_kmh / KMH,
         };
-        let floor = Floor::new(context.map);
-        let airplane = Airplane::new(at, yaw, tuning, &surface(&floor, context.map));
+        let airplane = Airplane::new(at, yaw, tuning, &ground);
         let chase = Chase::new(&airplane, self.camera_m);
         self.flying = Some(Flying {
             airplane,

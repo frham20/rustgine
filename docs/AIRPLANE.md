@@ -36,7 +36,7 @@ The parameters are the height and speed of the start, factors of the power and o
 
 ## Start and crash
 
-It flies from the start: 500 m above the camera (or above its entity), level, at 198 km/h, with the throttle and the trim that hold this. The trim is found by Newton's method from the numbers of `spec.rs`, so other numbers need no other change. Left alone at that throttle it keeps its height and heading. Another throttle makes it climb or descend, and since the trim no longer cancels the torque, it slowly starts to turn: the pilot holds the wings level.
+It flies from the start, level, at 198 km/h, with the throttle and the trim that hold this. With **Start at the camera** it starts where the camera is, headed where it looks (a camera less than 2.6 m above the ground or the water is lifted that high); otherwise 500 m above its entity. The trim is found by Newton's method from the numbers of `spec.rs`, so other numbers need no other change. Left alone at that throttle it keeps its height and heading. Another throttle makes it climb or descend, and since the trim no longer cancels the torque, it slowly starts to turn: the pilot holds the wings level.
 
 When any of its points (wheels, tail wheel, propeller, nose, tips) reaches the ground or the water, it starts again above that place, level, headed as it was. There is no landing and no take-off. Trees and entities are not solid.
 

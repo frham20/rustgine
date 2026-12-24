@@ -25,6 +25,8 @@ const GRAVITY: Vec3 = Vec3::new(0.0, -9.81, 0.0);
 /// The propeller is drawn turning this fast at full power, in turns a second: at its real
 /// 38 the eye would see it stand still or go backward.
 const PROP_SHOWN_TURNS: f32 = 11.0;
+/// A start that is asked nearer the ground than this leaves the wheels as far above it.
+const START_CLEARANCE_M: f32 = 0.5;
 /// The rounds of the search for the trim.
 const TRIM_ROUNDS: usize = 30;
 
@@ -36,9 +38,9 @@ pub struct Tuning {
     /// Of the torque of the engine, the gyroscope of the propeller and the pull to the
     /// left.
     pub effects: f32,
-    /// Above the ground, where it starts and comes back after a crash.
+    /// Above the ground, where it comes back after a crash.
     pub altitude: f32,
-    /// Its speed there, in m/s.
+    /// Its speed there and at the start, in m/s.
     pub speed: f32,
 }
 
@@ -186,9 +188,12 @@ pub struct Airplane {
 }
 
 impl Airplane {
-    /// Flies level above `at`, headed as a camera of this yaw. `ground` is the height of
-    /// what it would hit at a place: the ground or the water.
-    pub fn new(at: Vec2, yaw: f32, tuning: Tuning, ground: &impl Fn(Vec2) -> f32) -> Self {
+    /// Flies level from `at`, headed as a camera of this yaw. `ground` is the height of
+    /// what it would hit at a place, the ground or the water: a start too near it is
+    /// lifted just clear.
+    pub fn new(at: Vec3, yaw: f32, tuning: Tuning, ground: &impl Fn(Vec2) -> f32) -> Self {
+        let lowest = ground(Vec2::new(at.x, at.z)) - spec::WHEEL_BOTTOM_Y + START_CLEARANCE_M;
+        let at = at.with_y(at.y.max(lowest));
         let pose = Pose {
             position: Vec3::ZERO,
             rotation: Quat::IDENTITY,
@@ -200,7 +205,7 @@ impl Airplane {
             velocity: Vec3::ZERO,
             rates: Vec3::ZERO,
             pilot: Pilot::default(),
-            trim: trim(ground(at) + tuning.altitude, &tuning),
+            trim: trim(at.y, &tuning),
             throttle: 0.0,
             surfaces: Surfaces::default(),
             rpm: 0.0,
@@ -209,17 +214,16 @@ impl Airplane {
             since_crash: f32::INFINITY,
             time: 0.0,
         };
-        airplane.place(at, yaw, ground);
+        airplane.place(at, yaw);
         airplane
     }
 
-    /// Puts it back in steady flight above `at`, the controls as trimmed.
-    fn place(&mut self, at: Vec2, yaw: f32, ground: &impl Fn(Vec2) -> f32) {
+    /// Puts it in steady flight at `position`, the controls as trimmed.
+    fn place(&mut self, position: Vec3, yaw: f32) {
         let heading = Quat::from_rotation_y(-yaw);
         let rotation = heading
             * Quat::from_rotation_x(self.trim.attack)
             * Quat::from_rotation_z(-self.trim.bank);
-        let position = Vec3::new(at.x, ground(at) + self.tuning.altitude, at.y);
         self.pose = Pose { position, rotation };
         self.previous = self.pose;
         self.velocity = heading * Vec3::NEG_Z * self.tuning.speed;
@@ -249,8 +253,9 @@ impl Airplane {
             self.step();
             if self.hits(ground) {
                 let at = Vec2::new(self.pose.position.x, self.pose.position.z);
+                let above = Vec3::new(at.x, ground(at) + self.tuning.altitude, at.y);
                 let yaw = self.yaw();
-                self.place(at, yaw, ground);
+                self.place(above, yaw);
                 self.since_crash = 0.0;
                 return true;
             }
@@ -380,14 +385,16 @@ mod tests {
         crashed
     }
 
-    /// Left alone it keeps its height and its heading; pushed into the ground it starts
-    /// again 500 m above it, level.
+    /// Left alone it keeps the height that it started at and its heading; pushed into the
+    /// ground it starts again 500 m above it, level.
     #[test]
     fn it_flies_by_itself_and_comes_back_after_a_crash() {
-        let mut airplane = Airplane::new(Vec2::ZERO, 1.0, Tuning::default(), &|_| 100.0);
+        let start = Vec3::new(0.0, 300.0, 0.0);
+        let mut airplane = Airplane::new(start, 1.0, Tuning::default(), &|_| 100.0);
+        assert_eq!(airplane.pose().position, start);
         assert!(!fly(&mut airplane, 30.0, Controls::default()));
         let at = airplane.pose().position;
-        assert!((at.y - 600.0).abs() < 5.0, "{}", at.y);
+        assert!((at.y - 300.0).abs() < 5.0, "{}", at.y);
         assert!((airplane.yaw() - 1.0).abs() < 0.05, "{}", airplane.yaw());
         assert!((airplane.speed() - Tuning::default().speed).abs() < 1.0);
 
