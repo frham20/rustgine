@@ -17,7 +17,6 @@ const MAX_SMOOTH_REACH: u32 = 512;
 const BAND_ROWS: usize = 512;
 
 #[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
-// The panel that selects the other tools is not written yet.
 pub enum BrushTool {
     #[default]
     Raise,

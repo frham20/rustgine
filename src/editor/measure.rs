@@ -1,6 +1,6 @@
 //! Frame-time measurements of the editor, for comparing builds. Set `RG_MEASURE=1`
-//! to generate a map and time its passes, and see `README.md` for the other
-//! variables: `RG_SIDE_KM`, `RG_STEP_M`, `RG_SCENARIOS` (`all`, `stroke`, `still` or
+//! to generate a map and time its passes, and see `docs/PERFORMANCE.md` for
+//! the other variables: `RG_SIDE_KM`, `RG_STEP_M`, `RG_SCENARIOS` (`all`, `stroke`, `still` or
 //! `none` for a capture), `RG_POSE=low`, `RG_FILE` and `RG_MEASURE_MAX`.
 
 use super::{
@@ -580,10 +580,15 @@ impl Measure {
         if let Ok(w) = std::env::var("RG_WATER") {
             let v: Vec<f32> = w.split(',').filter_map(|x| x.trim().parse().ok()).collect();
             let water = renderer.water();
-            water.absorption = v[0];
-            water.visibility = v[1];
-            water.refraction = v[2];
-            water.reflect = v[3] > 0.5;
+            match v[..] {
+                [absorption, visibility, refraction, reflect] => {
+                    water.absorption = absorption;
+                    water.visibility = visibility;
+                    water.refraction = refraction;
+                    water.reflect = reflect > 0.5;
+                }
+                _ => eprintln!("RG_WATER: four numbers are needed"),
+            }
         }
         let span = state.map.side_m().min(6_000.0);
         self.center = Vec2::new(0.0, 0.04 * span);
