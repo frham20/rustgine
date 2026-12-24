@@ -4,8 +4,9 @@
 //! From the sheet of the manufacturer: the mass and how it is shared, the wheelbase, the
 //! track, the size, the ground clearance, the tires (LT285/70R17), the turning circle, the
 //! power, the torque and the ratios. The rates of the springs are those that owners give
-//! for the factory's. The rest is estimated. The real one has solid axles: here the
-//! wheels are independent, which is what was asked for.
+//! for the factory's. The grip sideways and the help against tipping over are more than
+//! real, for a vehicle that is easy to drive. The rest is estimated. The real one has solid
+//! axles: here the wheels are independent, which is what was asked for.
 
 use glam::Vec3;
 
@@ -35,9 +36,25 @@ pub const TIRE_DAMPING: f32 = 1_500.0;
 /// Squeezed by more than this, the tire touches its rim.
 pub const TIRE_SQUEEZE_M: f32 = 0.10;
 pub const RIM_STIFFNESS: f32 = 1_500_000.0;
-/// The most that a tire pushes sideways, for a unit of load: an all-terrain tire on dry
-/// ground.
+/// The most that a tire pushes along the wheel, for a unit of load: an all-terrain tire on
+/// dry ground.
 pub const GRIP: f32 = 0.85;
+/// The same sideways: more than a real tire has, so that the vehicle turns at speed, and
+/// more in the rear, so that it does not spin around when the pedal comes up in a turn.
+pub fn side_grip(front: bool) -> f32 {
+    if front {
+        1.3
+    } else {
+        1.7
+    }
+}
+/// What is left of the height over which the push of the tires sideways tips the body, and
+/// what keeps the body along the ground while a wheel touches it: newton-metres for a
+/// radian, and for a radian per second. A real Jeep has none of this help, and tips over
+/// when the steering goes from one side to the other.
+pub const TIP_SHARE: f32 = 0.35;
+pub const UPRIGHT_STIFFNESS: f32 = 25_000.0;
+pub const UPRIGHT_DAMPING: f32 = 4_000.0;
 pub const ROLLING_RESISTANCE: f32 = 0.02;
 /// Of a wheel with its tire, about its axle.
 pub const WHEEL_INERTIA: f32 = 2.8;
@@ -102,8 +119,8 @@ pub fn sway_bar(front: bool) -> f32 {
 pub const MAX_STEER: f32 = 36.0 * std::f32::consts::PI / 180.0;
 /// At speed the steering stops at this sideways acceleration, and a little farther for
 /// the slip of the tires.
-pub const STEER_ACCEL: f32 = 8.0;
-pub const STEER_SLIP: f32 = 5.0 * std::f32::consts::PI / 180.0;
+pub const STEER_ACCEL: f32 = 12.0;
+pub const STEER_SLIP: f32 = 8.0 * std::f32::consts::PI / 180.0;
 /// The time that a held key takes to turn the wheels all the way, and to let them back.
 pub const STEER_SECONDS: f32 = 0.55;
 pub const UNSTEER_SECONDS: f32 = 0.3;
