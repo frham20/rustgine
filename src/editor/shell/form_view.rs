@@ -165,11 +165,11 @@ impl FormView {
         }
         if let [Item {
             id,
-            control: Control::DropRoom(takes),
+            control: Control::DropRoom { takes, menu },
             ..
         }] = &row.items[..]
         {
-            return self.drop_room(*id, *takes, cx);
+            return self.drop_room(*id, *takes, menu.as_ref(), cx);
         }
         let label = row.label.as_ref().map(|label| {
             div()
@@ -297,7 +297,7 @@ impl FormView {
                 .into_any_element(),
             // A list that shares its row with something else.
             Control::Lines(lines) => self.lines(place.0, lines, window, cx),
-            Control::DropRoom(takes) => self.drop_room(id, *takes, cx),
+            Control::DropRoom { takes, menu } => self.drop_room(id, *takes, menu.as_ref(), cx),
             Control::Patch(room) => {
                 wide = false;
                 self.patch(id, *room)

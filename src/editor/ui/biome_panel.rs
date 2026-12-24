@@ -36,7 +36,7 @@ pub fn draw(ui: &Ui, state: &mut EditorState, error: &mut Option<String>) {
         if section(ui, "On the map", true) {
             on_the_map(ui, state);
         }
-        added = added.or(ui.drop_room("a tree", Takes::Trees));
+        added = added.or(ui.drop_room("a tree", Takes::Trees, None).dropped);
         if let Some(Drag::Asset(Asset::Tree(name))) = added {
             *error = add_tree(state, &name).err();
         }

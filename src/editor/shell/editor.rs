@@ -2,21 +2,21 @@
 //! toolbar, the panels, the status bar, and what goes over them.
 
 use super::{
-    docks::Docks, form_view::FormView, link::Layouts, open_library, view::Viewport, window,
-    Command, Link, Places, Shared,
+    docks::Docks, form_view::FormView, link::Layouts, menus::fill_menu, open_library,
+    view::Viewport, window, Command, Link, Places, Shared,
 };
 use crate::editor::{
     assets::Asset,
     ui::{
         drop_asset::HeldAsset,
-        form::{Action, Drag, Event, Id, Menu, MenuEntry, Panel, DISMISS},
+        form::{Action, Drag, Event, Panel, DISMISS},
         Workspace,
     },
 };
 use component::{
     button::{Button, ButtonVariants as _},
     h_resizable,
-    menu::{DropdownMenu as _, PopupMenu, PopupMenuItem},
+    menu::{DropdownMenu as _, PopupMenuItem},
     resizable_panel,
     status_bar::StatusBar,
     ActiveTheme as _, ResizableState, Sizable as _, StyledExt as _,
@@ -604,47 +604,6 @@ fn around(whole: Bounds<Pixels>, holes: &[Bounds<Pixels>]) -> Vec<Bounds<Pixels>
         }
     }
     pieces
-}
-
-/// Adds the entries of the engine to a menu.
-fn fill_menu(popup: PopupMenu, menu: &Menu, link: &Arc<Link>) -> PopupMenu {
-    menu.entries.iter().fold(popup, |popup, entry| match entry {
-        MenuEntry::Separator => popup.separator(),
-        MenuEntry::Item {
-            id,
-            name,
-            shortcut,
-            enabled,
-            checked,
-        } => {
-            let (id, link): (Id, _) = (*id, link.clone());
-            let (name, shortcut) = (SharedString::from(name.clone()), *shortcut);
-            let item = PopupMenuItem::element(move |_, cx| {
-                div()
-                    .h_flex()
-                    .w_full()
-                    .gap_6()
-                    .justify_between()
-                    .child(name.clone())
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(cx.theme().muted_foreground)
-                            .child(shortcut),
-                    )
-            });
-            popup.item(
-                item.checked(*checked)
-                    .disabled(!*enabled)
-                    .on_click(move |_, _, _| {
-                        link.event(Event {
-                            id,
-                            action: Action::Press,
-                        });
-                    }),
-            )
-        }
-    })
 }
 
 impl Render for Editor {

@@ -11,6 +11,7 @@ mod editor;
 mod form_view;
 mod help;
 mod link;
+mod menus;
 mod view;
 mod window;
 

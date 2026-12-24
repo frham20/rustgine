@@ -1,10 +1,10 @@
 //! The Scene panel: the elements of the scene in a tree. The one that is
 //! selected is what the Properties panel shows. The entities follow the atmosphere
-//! and the terrain, nested by parent and grouped in folders, with the buttons that
-//! add, copy and delete them.
+//! and the terrain, nested by parent and grouped in folders. Buttons add them, and the
+//! menu of the right button adds under a row, copies and deletes.
 
 use super::{
-    form::{Drag, Line, Panel, Picture, Takes, Ui},
+    form::{ContextEntry, ContextMenu, Drag, Line, Panel, Picture, Takes, Ui},
     SceneItem, Shell,
 };
 use crate::{
@@ -52,15 +52,94 @@ struct Asked {
     cancelled: bool,
     /// The row whose name is being typed shows.
     typing: bool,
+    /// What was chosen in the menu of an entity, or in one that is about none.
+    chosen: Option<(Option<EntityId>, usize)>,
 }
 
 /// The kinds of entity that the Add menu makes.
 #[derive(Clone, Copy)]
-pub(in crate::editor) enum Kind {
+enum Kind {
     Entity,
     Camera,
     Light,
     Model,
+}
+
+/// The kinds, with their names and what they are.
+const KINDS: [(Kind, (&str, &str)); 4] = [
+    (
+        Kind::Entity,
+        ("Entity", "An entity with a transform and nothing else."),
+    ),
+    (
+        Kind::Camera,
+        ("Camera", "A point of view that Play can start from."),
+    ),
+    (Kind::Light, ("Light", "A point or spot light.")),
+    (
+        Kind::Model,
+        (
+            "Model",
+            "A model of the library, which its properties choose.",
+        ),
+    ),
+];
+
+/// The choices of the menus of the right button: first the places in `KINDS`, then these.
+const NEW_FOLDER: usize = KINDS.len();
+const DUPLICATE: usize = NEW_FOLDER + 1;
+const DELETE: usize = NEW_FOLDER + 2;
+
+/// The menus of the right button.
+struct Menus {
+    entity: ContextMenu,
+    folder: ContextMenu,
+    /// Of the atmosphere, the terrain and the biomes: a scene has one of each, which is
+    /// neither copied nor deleted.
+    fixed: ContextMenu,
+    /// Of the empty room under the tree.
+    room: ContextMenu,
+}
+
+impl Menus {
+    fn new(full: bool) -> Self {
+        let item = |name, shortcut, enabled, choice| ContextEntry::Item {
+            name,
+            shortcut,
+            enabled,
+            choice,
+        };
+        // A folder goes at the top or in another folder.
+        let new = |folders: bool| {
+            let kinds = KINDS.iter().enumerate();
+            let entries = kinds
+                .map(|(index, &(_, (name, _)))| item(name, "", !full, index))
+                .chain([
+                    ContextEntry::Separator,
+                    item("Folder", "", !full && folders, NEW_FOLDER),
+                ])
+                .collect();
+            ContextEntry::Submenu {
+                name: "New",
+                entries,
+            }
+        };
+        let row = |folders, removable| {
+            [
+                new(folders),
+                ContextEntry::Separator,
+                item("Duplicate", "Ctrl+D", removable && !full, DUPLICATE),
+                item("Delete", "Del", removable, DELETE),
+            ]
+            .into()
+        };
+        Self {
+            entity: row(false, true),
+            folder: row(true, true),
+            fixed: row(true, false),
+            room: [new(true)].into(),
+        }
+    }
 }
 
 /// The tree of the scene: the atmosphere, the terrain with its biomes, and the
@@ -69,6 +148,7 @@ pub fn draw(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
     ui.panel(Panel::Scene, || {
         buttons(ui, state, shell);
         let mut asked = Asked::default();
+        let menus = Menus::new(state.entities.len() >= MAX_ENTITIES);
         let mut picked = None;
         let mut row = |item, depth, name: &str, help: &str, open| {
             let actions = ui.line(
@@ -81,11 +161,15 @@ pub fn draw(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
                     open,
                     // The way back to the top when the tree fills the panel.
                     takes: Takes::Entities,
+                    menu: Some(menus.fixed.clone()),
                     ..Default::default()
                 },
             );
             if actions.clicked {
                 picked = Some(item);
+            }
+            if let Some(choice) = actions.chosen {
+                asked.chosen = Some((None, choice));
             }
             if let Some(Drag::Entity(id)) = actions.dropped {
                 asked.reparent = Some((id, None));
@@ -120,31 +204,12 @@ pub fn draw(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
             // A tool belongs to the element whose properties show it.
             state.deselect_tool();
         }
-        entities(ui, state, shell, asked);
+        entities(ui, state, shell, &menus, asked);
     });
 }
 
-/// Add, New folder, Duplicate and Delete, above the tree.
+/// Add and New folder, above the tree.
 fn buttons(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
-    const KINDS: [(Kind, (&str, &str)); 4] = [
-        (
-            Kind::Entity,
-            ("Entity", "An entity with a transform and nothing else."),
-        ),
-        (
-            Kind::Camera,
-            ("Camera", "A point of view that Play can start from."),
-        ),
-        (Kind::Light, ("Light", "A point or spot light.")),
-        (
-            Kind::Model,
-            (
-                "Model",
-                "A model of the library, which its properties choose.",
-            ),
-        ),
-    ];
-    let selected = selected_entity(state, shell);
     let full = state.entities.len() >= MAX_ENTITIES;
     let added = {
         let _disabled = ui.disabled(full);
@@ -156,7 +221,7 @@ fn buttons(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
         "Add an entity where the middle of the view meets the ground."
     });
     if let Some(index) = added {
-        add(state, shell, KINDS[index].0);
+        add(state, shell, KINDS[index].0, None);
     }
     ui.same_line();
     let folder = {
@@ -165,26 +230,7 @@ fn buttons(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
     };
     ui.tooltip("New folder. Drag entities onto it to group them; they do not move.");
     if folder {
-        add_folder(state, shell);
-    }
-    ui.same_line();
-    let duplicated = {
-        let _disabled = ui.disabled(selected.is_none() || full);
-        ui.button("Duplicate")
-    };
-    ui.tooltip("Copy the selected entity and what is under it. Ctrl+D");
-    ui.same_line();
-    let deleted = {
-        let _disabled = ui.disabled(selected.is_none());
-        ui.button("Delete")
-    };
-    ui.tooltip("Delete the selected entity and what is under it. Del");
-    if let Some(id) = selected {
-        if duplicated {
-            duplicate(state, shell, id);
-        } else if deleted {
-            delete(state, shell, id);
-        }
+        add_folder(state, shell, None);
     }
     if let Some(notice) = &shell.entity_ui.notice {
         ui.text_warning(notice);
@@ -265,8 +311,15 @@ pub fn add_model(state: &mut EditorState, shell: &mut Shell, model: ModelId, at:
     }
 }
 
-pub(in crate::editor) fn add(state: &mut EditorState, shell: &mut Shell, kind: Kind) {
-    let at = placement(state, &shell.camera);
+/// Adds an entity under `parent`, or at the top of the tree. It goes where its parent is,
+/// or in the middle of the view if it has none or is in a folder.
+fn add(state: &mut EditorState, shell: &mut Shell, kind: Kind, parent: Option<EntityId>) {
+    let placed = parent.is_some_and(|parent| !state.entities.is_folder(parent));
+    let transform = if placed {
+        Transform::IDENTITY
+    } else {
+        Transform::at(placement(state, &shell.camera))
+    };
     let name = match kind {
         Kind::Entity => "Entity",
         Kind::Camera => "Camera",
@@ -274,7 +327,7 @@ pub(in crate::editor) fn add(state: &mut EditorState, shell: &mut Shell, kind: K
         Kind::Model => "Model",
     };
     let world = state.edit_entities();
-    match world.spawn(name, Transform::at(at), None) {
+    match world.spawn(name, transform, parent) {
         Ok(id) => {
             match kind {
                 Kind::Entity => {}
@@ -288,9 +341,10 @@ pub(in crate::editor) fn add(state: &mut EditorState, shell: &mut Shell, kind: K
     }
 }
 
-/// Adds a folder at the top of the tree, whose name is typed at once.
-fn add_folder(state: &mut EditorState, shell: &mut Shell) {
-    match state.edit_entities().spawn_folder() {
+/// Adds a folder in the folder `parent`, or at the top of the tree. Its name is typed at
+/// once.
+fn add_folder(state: &mut EditorState, shell: &mut Shell, parent: Option<EntityId>) {
+    match state.edit_entities().spawn_folder(parent) {
         Ok(id) => {
             select(state, shell, id);
             shell.entity_ui.rename = Some(id);
@@ -318,21 +372,31 @@ fn delete(state: &mut EditorState, shell: &mut Shell, id: EntityId) {
 }
 
 /// The entities, at the top of the tree or under their parent.
-fn entities(ui: &Ui, state: &mut EditorState, shell: &mut Shell, mut asked: Asked) {
+fn entities(ui: &Ui, state: &mut EditorState, shell: &mut Shell, menus: &Menus, mut asked: Asked) {
     let world = &state.entities;
     let tree = Tree {
         ui,
         world,
         selected: selected_entity(state, shell),
         renaming: shell.entity_ui.rename,
+        menus,
     };
     tree.rows(&world.roots().collect::<Vec<_>>(), 0, &mut asked);
-    if let Some(Drag::Entity(id)) = ui.drop_room("top of the tree", Takes::Entities) {
+    let room = Some(menus.room.clone());
+    let actions = ui.drop_room("top of the tree", Takes::Entities, room);
+    if let Some(Drag::Entity(id)) = actions.dropped {
         asked.reparent = Some((id, None));
+    }
+    if let Some(choice) = actions.chosen {
+        asked.chosen = Some((None, choice));
     }
     // It may be under a row that is closed.
     asked.cancelled |= !asked.typing;
+    let chosen = asked.chosen;
     apply(state, shell, asked);
+    if let Some((target, choice)) = chosen {
+        choose(ui, state, shell, target, choice);
+    }
 }
 
 /// The rows of the entities.
@@ -341,6 +405,7 @@ struct Tree<'a> {
     world: &'a World,
     selected: Option<EntityId>,
     renaming: Option<EntityId>,
+    menus: &'a Menus,
 }
 
 impl Tree<'_> {
@@ -375,11 +440,19 @@ impl Tree<'_> {
                     renaming: self.renaming == Some(id),
                     drag: Some(Drag::Entity(id)),
                     takes: Takes::Entities,
+                    menu: Some(if folder {
+                        self.menus.folder.clone()
+                    } else {
+                        self.menus.entity.clone()
+                    }),
                     ..Default::default()
                 },
             );
             if actions.clicked {
                 asked.select = Some(id);
+            }
+            if let Some(choice) = actions.chosen {
+                asked.chosen = Some((Some(id), choice));
             }
             if actions.double_clicked {
                 asked.rename = Some(id);
@@ -441,6 +514,32 @@ fn apply(state: &mut EditorState, shell: &mut Shell, asked: Asked) {
                     shell.entity_ui.notice = None;
                 }
                 Err(error) => shell.entity_ui.notice = Some(error.to_string()),
+            }
+        }
+    }
+}
+
+/// Does what was chosen in the menu of the right button on `target`.
+fn choose(
+    ui: &Ui,
+    state: &mut EditorState,
+    shell: &mut Shell,
+    target: Option<EntityId>,
+    choice: usize,
+) {
+    match (choice, target) {
+        (DUPLICATE, Some(id)) => duplicate(state, shell, id),
+        (DELETE, Some(id)) => delete(state, shell, id),
+        (DUPLICATE | DELETE, None) => {}
+        _ => {
+            // What is added under a closed row would not show.
+            if let Some(id) = target {
+                ui.open_line(id.bits());
+            }
+            if choice == NEW_FOLDER {
+                add_folder(state, shell, target);
+            } else if let Some(&(kind, _)) = KINDS.get(choice) {
+                add(state, shell, kind, target);
             }
         }
     }

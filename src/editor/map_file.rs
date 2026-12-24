@@ -846,7 +846,7 @@ mod tests {
         map.atmosphere.look.sun_elevation = 12.5;
         let mut world = World::default();
         // Made in the order of the file, since a world also compares its slots.
-        let folder = world.spawn_folder().unwrap();
+        let folder = world.spawn_folder(None).unwrap();
         let rig = world
             .spawn("Rig", Transform::at(Vec3::new(1.0, 2.0, 3.0)), Some(folder))
             .unwrap();

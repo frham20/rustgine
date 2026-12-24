@@ -234,9 +234,13 @@ impl World {
         Ok(id)
     }
 
-    /// Makes an empty folder at the top, with the first free name.
-    pub fn spawn_folder(&mut self) -> Result<EntityId, Error> {
-        let id = self.spawn(FOLDER_NAME, Transform::IDENTITY, None)?;
+    /// Makes an empty folder with the first free name, last among the children of the
+    /// folder `parent` (`None` for the top).
+    pub fn spawn_folder(&mut self, parent: Option<EntityId>) -> Result<EntityId, Error> {
+        if parent.is_some_and(|parent| !self.is_folder(parent)) {
+            return Err(Error::FolderUnderEntity);
+        }
+        let id = self.spawn(FOLDER_NAME, Transform::IDENTITY, parent)?;
         self.make_folder(id)?;
         Ok(id)
     }
@@ -785,7 +789,10 @@ mod tests {
             ..Transform::at(Vec3::new(7.0, 1.0, -3.0))
         };
         let lamp = world.spawn("Lamp", turned, None).unwrap();
-        let (outer, inner) = (world.spawn_folder().unwrap(), world.spawn_folder().unwrap());
+        let (outer, inner) = (
+            world.spawn_folder(None).unwrap(),
+            world.spawn_folder(None).unwrap(),
+        );
         assert_eq!(world.name(inner), Some("Folder 2"));
         world.set_parent(inner, Some(outer)).unwrap();
         world.set_parent(lamp, Some(inner)).unwrap();

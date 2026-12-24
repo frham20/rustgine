@@ -1,8 +1,14 @@
 //! The lists and the trees. A long one only has elements for the lines that show.
 
 use super::{arrow, help, icons, Dragged, FormView, Kind, ROW};
-use crate::editor::ui::form::{Action, Drag, Event, Id, Line, Takes};
-use component::{input::Input, ActiveTheme as _, Icon as Symbol, Sizable as _, StyledExt as _};
+use crate::editor::{
+    shell::menus::fill_context_menu,
+    ui::form::{Action, ContextMenu, Drag, Event, Id, Line, Takes},
+};
+use component::{
+    input::Input, menu::ContextMenuExt as _, ActiveTheme as _, Icon as Symbol, Sizable as _,
+    StyledExt as _,
+};
 use gpui_kit::{prelude::FluentBuilder as _, *};
 use std::ops::Range;
 
@@ -167,22 +173,51 @@ impl FormView {
                     })
                 })
             });
-        if line.takes != Takes::Nothing {
-            self.takes(id, line.takes, row, cx).into_any_element()
+        let row = if line.takes != Takes::Nothing {
+            self.takes(id, line.takes, row, cx)
         } else {
-            row.into_any_element()
+            row
+        };
+        match &line.menu {
+            Some(menu) => {
+                // The line that the menu is about stands out.
+                let press = self.sender(id, |_: &MouseDownEvent| Action::Press);
+                let row = row.on_mouse_down(MouseButton::Right, press);
+                self.with_menu(id, menu, row)
+            }
+            None => row.into_any_element(),
         }
     }
 
+    /// Lets the right button open `menu` on `element`, for the control `id`.
+    fn with_menu(&self, id: Id, menu: &ContextMenu, element: Stateful<Div>) -> AnyElement {
+        let (link, menu) = (self.shared.link.clone(), menu.clone());
+        element
+            .context_menu(move |popup, window, cx| {
+                fill_context_menu(popup, id, &menu, &link, window, cx)
+            })
+            .into_any_element()
+    }
+
     /// The height that is left under the rows, where something can be dropped.
-    pub fn drop_room(&self, id: Id, takes: Takes, cx: &App) -> AnyElement {
+    pub fn drop_room(
+        &self,
+        id: Id,
+        takes: Takes,
+        menu: Option<&ContextMenu>,
+        cx: &App,
+    ) -> AnyElement {
         let room = div()
             .id(("room", id))
             .flex_1()
             .w_full()
             .min_h(px(2.0 * ROW))
             .rounded(cx.theme().radius);
-        self.takes(id, takes, room, cx).into_any_element()
+        let room = self.takes(id, takes, room, cx);
+        match menu {
+            Some(menu) => self.with_menu(id, menu, room),
+            None => room.into_any_element(),
+        }
     }
 
     /// Lets what `takes` accepts be dropped on `element`, for the control `id`.

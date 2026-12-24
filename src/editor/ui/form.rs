@@ -181,6 +181,27 @@ pub struct Tool {
     pub icon: Option<Icon>,
 }
 
+/// An entry of the menu that the right button opens on a line, or on the room under the
+/// lines.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum ContextEntry {
+    Item {
+        name: &'static str,
+        shortcut: &'static str,
+        enabled: bool,
+        /// What the line answers when the item is chosen.
+        choice: usize,
+    },
+    Submenu {
+        name: &'static str,
+        entries: ContextMenu,
+    },
+    Separator,
+}
+
+/// Many lines share one.
+pub type ContextMenu = Arc<[ContextEntry]>;
+
 /// A line of a list or of a tree.
 #[derive(Clone, PartialEq, Default, Debug)]
 pub struct Line {
@@ -201,6 +222,8 @@ pub struct Line {
     pub takes: Takes,
     /// The help of the button that adds something under the row, if it has one.
     pub add: Option<String>,
+    /// What the right button opens. It presses the line too.
+    pub menu: Option<ContextMenu>,
 }
 
 /// What happened to a line.
@@ -213,6 +236,16 @@ pub struct LineActions {
     pub cancelled: bool,
     pub dropped: Option<Drag>,
     pub added: bool,
+    /// The `choice` of an item of its menu.
+    pub chosen: Option<usize>,
+}
+
+/// What happened to the room under the lines.
+#[derive(Default)]
+pub struct RoomActions {
+    pub dropped: Option<Drag>,
+    /// The `choice` of an item of its menu.
+    pub chosen: Option<usize>,
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -271,7 +304,10 @@ pub enum Control {
     Progress(f32),
     Lines(Vec<Line>),
     /// The height that is left in the panel, where something can be dropped.
-    DropRoom(Takes),
+    DropRoom {
+        takes: Takes,
+        menu: Option<ContextMenu>,
+    },
     /// Room that the engine fills, under the interface.
     Patch([f32; 2]),
 }
@@ -806,9 +842,7 @@ impl Ui {
 
     /// A line of a list, after the last one. `key` tells it from the others.
     pub fn line(&self, key: impl Hash, mut line: Line) -> LineActions {
-        let mut hasher = DefaultHasher::new();
-        (self.panel.get(), "line", key).hash(&mut hasher);
-        line.id = hasher.finish() | 1;
+        line.id = self.line_id(key);
         let mut actions = LineActions::default();
         self.take(line.id, |action| {
             match action {
@@ -819,6 +853,7 @@ impl Ui {
                 Action::Cancel => actions.cancelled = true,
                 Action::Drop(drag) => actions.dropped = Some(drag.clone()),
                 Action::Add => actions.added = true,
+                Action::Index(choice) => actions.chosen = Some(*choice),
                 _ => return false,
             }
             true
@@ -843,27 +878,38 @@ impl Ui {
         actions
     }
 
-    /// The height that is left under the rest of the panel. Returns what was dropped there.
-    pub fn drop_room(&self, label: &str, takes: Takes) -> Option<Drag> {
+    /// The height that is left under the rest of the panel, where something can be dropped
+    /// and the right button opens `menu`.
+    pub fn drop_room(&self, label: &str, takes: Takes, menu: Option<ContextMenu>) -> RoomActions {
         let id = self.id(label);
-        let mut dropped = None;
-        self.take(id, |action| match action {
-            Action::Drop(drag) => {
-                dropped = Some(drag.clone());
-                true
+        let mut actions = RoomActions::default();
+        self.take(id, |action| {
+            match action {
+                Action::Drop(drag) => actions.dropped = Some(drag.clone()),
+                Action::Index(choice) => actions.chosen = Some(*choice),
+                _ => return false,
             }
-            _ => false,
+            true
         });
-        self.put(id, Control::DropRoom(takes));
-        dropped
+        self.put(id, Control::DropRoom { takes, menu });
+        actions
+    }
+
+    fn line_id(&self, key: impl Hash) -> Id {
+        let mut hasher = DefaultHasher::new();
+        (self.panel.get(), "line", key).hash(&mut hasher);
+        hasher.finish() | 1
     }
 
     /// Whether what is under a line shows. It does until the line is closed.
     pub fn is_line_open(&self, key: impl Hash) -> bool {
-        let mut hasher = DefaultHasher::new();
-        (self.panel.get(), "line", key).hash(&mut hasher);
-        let id = hasher.finish() | 1;
+        let id = self.line_id(key);
         self.open.borrow().get(&id).copied().unwrap_or(true)
+    }
+
+    /// Shows what is under a line, from the next frame on.
+    pub fn open_line(&self, key: impl Hash) {
+        self.open.borrow_mut().insert(self.line_id(key), true);
     }
 
     /// Room for the engine to draw in, in interface units. Returns where the interface

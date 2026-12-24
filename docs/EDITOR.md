@@ -27,6 +27,7 @@
 | Anywhere | F1 | Standard → Wireframe → Wireframe only |
 | Anywhere | Ctrl+N, Ctrl+O, Ctrl+S | New, Open, Save |
 | Anywhere | Ctrl+Z, Ctrl+Y or Ctrl+Shift+Z | Undo, redo |
+| Scene panel | Right button on a row or on the empty room under the tree | The menu with New, Duplicate and Delete: see [ENTITIES](ENTITIES.md#in-the-editor) |
 | Entity selected (not typing, no field held) | F2, Del, Ctrl+D | Rename in the tree, delete, duplicate |
 | Viewport | Left button on a handle | Drag it with the Move, Rotate or Scale tool (Ctrl snaps, Escape cancels the drag) |
 | Viewport | Left button on an entity's symbol or on its model | Select that entity |
