@@ -593,8 +593,12 @@ fn delete_dialog(
             }
             Asset::Material(_) => {
                 if users > 0 {
+                    let refer = match users {
+                        1 => "model refers",
+                        _ => "models refer",
+                    };
                     ui.text_wrapped(format!(
-                        "{users} models refer to it, and would be drawn plain grey there."
+                        "{users} {refer} to it, and would be drawn plain grey there."
                     ));
                 }
                 ui.text_dim("The picture files that it came from are not deleted.");
