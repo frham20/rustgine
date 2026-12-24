@@ -425,7 +425,9 @@ impl World {
         let open = self.scene.terrain.map().vista.kind == VistaKind::Water;
         let sight = frame.sight();
         self.scene.scenery.see_water(open, &sight);
-        self.scene.roads.see(&sight);
+        self.scene
+            .roads
+            .see(&sight, glam::Vec3::from_slice(&frame.camera[..3]));
         frame.set_water(gpu.water, self.scene.scenery.has_water(), open);
         frame.configure_scenery(camera, gpu.shadow_size);
         let shadow_plan = self.far_shadows.plan(&mut frame);

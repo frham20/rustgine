@@ -14,6 +14,12 @@ use std::ops::Range;
 const BLEND_M: f32 = 3.0;
 /// Stations of a road whose triangles are drawn or not as a whole.
 const PART: usize = 64;
+/// An intersection that is lifted over the simplified ground of the distance lifts the roads
+/// that leave it over this length, less and less.
+const LIFT_BLEND_M: f32 = 40.0;
+/// The most lines from the middle of an intersection to its edge along which the ground
+/// under it is looked up.
+const SPOKES: usize = 16;
 
 /// `Vertex` in road.hlsl.
 #[repr(C)]
@@ -26,6 +32,23 @@ pub struct RoadVertex {
     inside: f32,
     gravel: f32,
     dirt: f32,
+    /// What it is lifted with, in `RoadMesh::sections`.
+    section: u32,
+}
+
+/// `Section` in road.hlsl: a level line across a deck. All that belongs to it is lifted by
+/// one height over the ground that is drawn, so that the road stays level across.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct LiftSection {
+    middle: [f32; 3],
+    /// How much it follows the intersection below: 1 for the intersection itself and the
+    /// ends of the roads that touch it, which then stay joined.
+    share: f32,
+    /// From the middle to the edge of the deck.
+    across: [f32; 2],
+    /// The first of the sections that cover the deck of that intersection, and their count.
+    pad: [u32; 2],
 }
 
 /// Triangles that are drawn together, and a box around them.
@@ -40,6 +63,7 @@ pub struct RoadMesh {
     pub vertices: Vec<RoadVertex>,
     pub indices: Vec<u32>,
     pub parts: Vec<Part>,
+    pub sections: Vec<LiftSection>,
 }
 
 /// How far a place across the road is from the middle, how far under the deck, and `inside`.
@@ -62,14 +86,16 @@ fn rib(station: &Station) -> Rib {
 
 /// A part of a road between two intersections, or up to its ends.
 #[derive(Clone, Copy, PartialEq)]
-pub struct Stretch {
+pub struct Stretch<'a> {
     /// Where it begins and ends along the road.
     ends: [f32; 2],
     /// The surface that it goes on from at each end, and how much of it there is there.
     from: [Option<(Surface, f32)>; 2],
+    /// The intersection at each end.
+    pads: [Option<&'a Node>; 2],
 }
 
-impl Stretch {
+impl Stretch<'_> {
     /// The share of gravel and of dirt at `s`.
     fn look(&self, own: Surface, s: f32) -> [f32; 2] {
         let mut mixed = look(own);
@@ -89,7 +115,7 @@ impl Stretch {
 /// that are equal give the same mesh.
 #[derive(PartialEq)]
 pub enum Source<'a> {
-    Road(&'a Line, Vec<Stretch>),
+    Road(&'a Line, Vec<Stretch<'a>>),
     Pad(&'a Node),
 }
 
@@ -102,13 +128,13 @@ pub enum SourceId {
 impl<'a> Source<'a> {
     /// All the meshes of the roads of `shape`.
     pub fn all(shape: &'a Shape) -> Vec<Self> {
-        let mut cuts: Vec<Vec<(f32, f32, Surface)>> = vec![Vec::new(); shape.lines.len()];
+        let mut cuts: Vec<Vec<(f32, f32, &'a Node)>> = vec![Vec::new(); shape.lines.len()];
         let mut joins = vec![[None; 2]; shape.lines.len()];
         for node in &shape.nodes {
             for mouth in &node.mouths {
                 if node.is_intersection() {
                     let (a, b) = (mouth.node_s, mouth.edge_s);
-                    cuts[mouth.line].push((a.min(b), a.max(b), node.surface));
+                    cuts[mouth.line].push((a.min(b), a.max(b), node));
                 } else {
                     let end = usize::from(mouth.node_s > 0.0);
                     let other = node.mouths.iter().find(|other| *other != mouth);
@@ -120,17 +146,20 @@ impl<'a> Source<'a> {
         let roads = (shape.lines.iter().zip(cuts).zip(joins)).map(|((line, mut cuts), joins)| {
             cuts.sort_by(|a, b| a.0.total_cmp(&b.0));
             let mut stretches = Vec::new();
-            let (mut from, mut other) = (0.0, joins[0]);
-            for (low, high, surface) in cuts {
+            let (mut from, mut other, mut pad) = (0.0, joins[0], None);
+            for (low, high, node) in cuts {
+                let surface = Some((node.surface, 1.0));
                 stretches.push(Stretch {
                     ends: [from, low],
-                    from: [other, Some((surface, 1.0))],
+                    from: [other, surface],
+                    pads: [pad, Some(node)],
                 });
-                (from, other) = (high, Some((surface, 1.0)));
+                (from, other, pad) = (high, surface, Some(node));
             }
             stretches.push(Stretch {
                 ends: [from, line.length()],
                 from: [other, joins[1]],
+                pads: [pad, None],
             });
             // Nothing is left of what lies between the two halves of an intersection.
             stretches.retain(|stretch| stretch.ends[1] - stretch.ends[0] > 0.01);
@@ -185,28 +214,73 @@ impl RoadMesh {
             })
             .collect();
         let look = |station: &Station| stretch.look(line.surface, station.s);
+        let pads = stretch
+            .pads
+            .map(|pad| pad.map(|node| self.add_spokes(node)));
+        let blend = LIFT_BLEND_M.min(0.5 * (to - from));
+        let first_section = self.sections.len() as u32;
+        for station in &stations {
+            let near = if station.s - from < to - station.s {
+                0
+            } else {
+                1
+            };
+            let away = (station.s - stretch.ends[near]).abs();
+            self.sections.push(LiftSection {
+                middle: [station.at.x, station.y, station.at.y],
+                share: pads[near].map_or(0.0, |_| (1.0 - away / blend).max(0.0)),
+                across: (station.side() * station.section.half).to_array(),
+                pad: pads[near].unwrap_or_default(),
+            });
+        }
+        let last_section = first_section + last as u32;
         // Beyond an end that no other road goes on from, the deck goes down like its sides.
         if from == 0.0 && !line.shared[0] {
             let end = &stations[0];
             for (beyond, under) in end_ribs(end) {
-                self.rib(end, -beyond, under, normals[0], look(end));
+                self.rib(end, -beyond, under, normals[0], look(end), first_section);
             }
         }
-        for (station, &normal) in stations.iter().zip(&normals) {
-            self.rib(station, 0.0, 0.0, normal, look(station));
+        for ((station, &normal), section) in stations.iter().zip(&normals).zip(first_section..) {
+            self.rib(station, 0.0, 0.0, normal, look(station), section);
         }
         if to == line.length() && !line.shared[1] {
             let end = &stations[last];
             for (beyond, under) in end_ribs(end).into_iter().rev() {
-                self.rib(end, beyond, under, normals[last], look(end));
+                self.rib(end, beyond, under, normals[last], look(end), last_section);
             }
         }
         self.join_ribs(first);
     }
 
+    /// Adds sections that cover the deck of an intersection, each from its middle to its edge.
+    /// Returns which they are.
+    fn add_spokes(&mut self, node: &Node) -> [u32; 2] {
+        let first = self.sections.len();
+        let step = node.rim.len().div_ceil(SPOKES).max(1);
+        for rim in node.rim.iter().step_by(step) {
+            let middle = 0.5 * (node.at + rim.at);
+            self.sections.push(LiftSection {
+                middle: [middle.x, node.y, middle.y],
+                share: 0.0,
+                across: (rim.at - middle).to_array(),
+                pad: [0; 2],
+            });
+        }
+        [first, self.sections.len() - first].map(|i| i as u32)
+    }
+
     /// The level deck of an intersection, as a fan around its point, and its shoulders.
     fn add_pad(&mut self, node: &Node) {
         let [gravel, dirt] = look(node.surface);
+        let pad = self.add_spokes(node);
+        let section = self.sections.len() as u32;
+        self.sections.push(LiftSection {
+            middle: [node.at.x, node.y, node.at.y],
+            share: 1.0,
+            across: [0.0; 2],
+            pad,
+        });
         let mut add = |at: Vec2, under: f32, inside: f32| {
             self.vertices.push(RoadVertex {
                 position: [at.x, node.y - under, at.y],
@@ -214,6 +288,7 @@ impl RoadMesh {
                 inside,
                 gravel,
                 dirt,
+                section,
             });
         };
         add(node.at, 0.0, node.section.half);
@@ -254,7 +329,15 @@ impl RoadMesh {
     }
 
     /// Adds the vertices across the road at a station, or `beyond` it and `under` its deck.
-    fn rib(&mut self, station: &Station, beyond: f32, under: f32, normal: Vec3, look: [f32; 2]) {
+    fn rib(
+        &mut self,
+        station: &Station,
+        beyond: f32,
+        under: f32,
+        normal: Vec3,
+        look: [f32; 2],
+        section: u32,
+    ) {
         for (across, down, inside) in rib(station) {
             let at = station.at + station.side() * across + station.direction * beyond;
             let inside = match under {
@@ -268,6 +351,7 @@ impl RoadMesh {
                 inside,
                 gravel: look[0],
                 dirt: look[1],
+                section,
             });
         }
     }

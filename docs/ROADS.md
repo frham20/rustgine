@@ -40,7 +40,7 @@ At most 20 000 points and 2 000 roads.
 * `renderer.map().update_roads(shape)` runs every frame and does nothing while the `Arc<Shape>` is the one on screen. Otherwise only the sources that differ get new buffers.
 * The mesh is culled in parts of 64 stations. A road receives shadows and casts none: the ground under it does.
 * `road.hlsl` draws it into the G-buffer. A vertex says how far it is inside the edge of the deck, and how much of the surface is gravel and dirt. The shoulder takes the colour of the ground around it, which is `terrainSurface` of `terrain.hlsl`.
-* At a distance the ground is simplified and can stand over the deck. The depth of the road is that of a place up to 0.5 % nearer (`projectRoad`), from 60 m on.
+* **At a distance** the ground is simplified: it can stand over the deck, or leave it in the air. `road_vs` (`roadLift`) brings each section of the road, as a whole, over the highest ground that is drawn (`groundHeight`) at five places across its deck: it never leans. An intersection takes the most that its deck needs anywhere and stays level; the ends that touch it take the same lift, which fades over 40 m along each road. The lower edge of the sides goes 0.3 m under the drawn ground. The sections are in a buffer of each mesh (`LiftSection`). Where the ground is drawn from all its samples nothing moves; elsewhere the lift slides with the levels, as they do. It is for the eye only: Play, trees and grass keep the real heights.
 
 ## The rest of the world (`roads/cover.rs`)
 

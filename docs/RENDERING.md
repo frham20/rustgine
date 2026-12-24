@@ -79,7 +79,7 @@ Main graphics root signature (`pipeline.rs`, `signature`):
 | 1 | `PASS_CONSTANT_ROOT` | one constant `b1` (projection, draw flags, bloom level size or count, cloud shadow size) |
 | 2 | | table `t0` (scene colour, cloud layer, bloom source) |
 | 3 | | table `t1` shadow array |
-| 4 | `GRASS_PATCHES_ROOT` | root SRV `t2` (grass patches, tree instances or places of the models) |
+| 4 | `GRASS_PATCHES_ROOT`, `ROAD_SECTIONS_ROOT` | root SRV `t2` (grass patches, tree instances, places of the models or sections of the roads) |
 | 5 | `TERRAIN_PATCHES_ROOT` | root SRV `t7`: the patches of the ground of the view being drawn |
 | 6 | `TERRAIN_SURFACE_ROOT` | table `t3`, `t4`: the heights and the normals of the ground, for every stage, bound for the whole frame |
 | 7 | | table `t9`–`t11` G-buffer and depth |

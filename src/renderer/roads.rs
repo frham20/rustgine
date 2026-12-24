@@ -2,13 +2,14 @@
 
 use crate::{
     gpu::{buffer, upload_to_gpu},
-    pipeline::{SurfacePass, SurfacePipelines},
+    pipeline::{SurfacePass, SurfacePipelines, ROAD_SECTIONS_ROOT},
     roads::{
         mesh::{Part, RoadMesh, RoadVertex, Source},
         shape::Shape,
     },
     scene::Sight,
 };
+use glam::Vec3;
 use rayon::prelude::*;
 use std::{collections::BTreeMap, ops::Range, sync::Arc};
 use windows::{
@@ -20,6 +21,8 @@ use windows::{
 struct Piece {
     vertices: ID3D12Resource,
     indices: ID3D12Resource,
+    /// `RoadMesh::sections`.
+    sections: ID3D12Resource,
     vertex_bytes: u32,
     index_bytes: u32,
     parts: Vec<Part>,
@@ -47,6 +50,13 @@ impl Piece {
                 list,
                 &mesh.indices,
                 D3D12_RESOURCE_STATE_INDEX_BUFFER,
+                staging,
+            )?,
+            sections: upload_to_gpu(
+                device,
+                list,
+                &mesh.sections,
+                D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
                 staging,
             )?,
             vertex_bytes: size_of_val(&mesh.vertices[..]) as u32,
@@ -124,7 +134,7 @@ impl Roads {
             self.pieces.push(piece);
         }
         for piece in old.into_iter().flatten() {
-            staging.extend([piece.vertices, piece.indices]);
+            staging.extend([piece.vertices, piece.indices, piece.sections]);
         }
         let read = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
         let table = upload_to_gpu(device, list, &shape.cover.table(), read, staging)?;
@@ -139,10 +149,18 @@ impl Roads {
     }
 
     /// Decides what the frame that is recorded draws.
-    pub(super) fn see(&mut self, sight: &Sight) {
+    pub(super) fn see(&mut self, sight: &Sight, eye: Vec3) {
+        // The share of its distance by which road.hlsl may move a road up or down: that of the
+        // widest cell drawn there with `Lod::MIN_DETAIL`, twice over for the steepest ground.
+        const LIFT: f32 = 1.0 / 64.0;
+        let sees = |part: &Part| {
+            let farthest = (part.low - eye).abs().max((part.high - eye).abs());
+            let lift = Vec3::Y * farthest.length() * LIFT;
+            sight.sees_box(part.low - lift, part.high + lift)
+        };
         for piece in &mut self.pieces {
             piece.seen.clear();
-            for part in piece.parts.iter().filter(|p| sight.sees_box(p.low, p.high)) {
+            for part in piece.parts.iter().filter(|part| sees(part)) {
                 match piece.seen.last_mut() {
                     Some(last) if last.end == part.indices.start => last.end = part.indices.end,
                     _ => piece.seen.push(part.indices.clone()),
@@ -161,6 +179,10 @@ impl Roads {
                     SizeInBytes: piece.vertex_bytes,
                     StrideInBytes: size_of::<RoadVertex>() as u32,
                 }]),
+            );
+            list.SetGraphicsRootShaderResourceView(
+                ROAD_SECTIONS_ROOT,
+                piece.sections.GetGPUVirtualAddress(),
             );
             list.IASetIndexBuffer(Some(&D3D12_INDEX_BUFFER_VIEW {
                 BufferLocation: piece.indices.GetGPUVirtualAddress(),

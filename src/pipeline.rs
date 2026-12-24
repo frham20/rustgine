@@ -27,6 +27,7 @@ pub const TERRAIN_PATCHES_ROOT: u32 = 5;
 /// The heights of the ground (`t3`) and its normals (`t4`), for every stage.
 pub const TERRAIN_SURFACE_ROOT: u32 = 6;
 pub const TERRAIN_TEXTURES_ROOT: u32 = 8;
+pub const ROAD_SECTIONS_ROOT: u32 = 4;
 pub const GRASS_PATCHES_ROOT: u32 = 4;
 pub const INSTANCE_BASE_ROOT: u32 = 9;
 pub const GRASS_STATS_ROOT: u32 = 10;
@@ -823,13 +824,19 @@ impl Pipelines {
                 )?,
             }
         };
-        // The roads carry what their surface is instead of the coordinates of a picture.
+        // The roads carry what their surface is instead of the coordinates of a picture, then
+        // the section that they are lifted with.
         let road_layout = [
             tree_layout[0],
             tree_layout[1],
             D3D12_INPUT_ELEMENT_DESC {
                 Format: DXGI_FORMAT_R32G32B32_FLOAT,
                 ..tree_layout[2]
+            },
+            D3D12_INPUT_ELEMENT_DESC {
+                SemanticName: s!("SECTION"),
+                Format: DXGI_FORMAT_R32_UINT,
+                ..tree_layout[4]
             },
         ];
         let roads = SurfacePipelines::new(
