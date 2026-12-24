@@ -7,9 +7,10 @@ use super::{
     map_file as file,
     tools::{
         brush::{self, BrushTool},
+        road_tool::Mode,
         tree_tool,
     },
-    ui::{play, Shell},
+    ui::{play, SceneItem, Shell},
     EditorState,
 };
 use crate::{
@@ -413,6 +414,14 @@ impl Measure {
                     .map(|line| line.stations.len())
                     .sum::<usize>()
             );
+        }
+        // `RG_SELECT_ROAD=n`: the road n of those is selected, with the Edit tool. With no such
+        // road, the Roads row is.
+        if let Some(index) = env_f32("RG_SELECT_ROAD") {
+            shell.selection = SceneItem::Roads;
+            state.roads.set_mode(Mode::Edit);
+            let road = state.map.roads.network().roads().get(index as usize);
+            state.roads.select(road.map(|road| road.id));
         }
         let t = Instant::now();
         renderer.map().load_map(&state.map)?;

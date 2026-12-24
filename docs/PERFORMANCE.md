@@ -22,6 +22,7 @@ The code is `editor/measure.rs`. `RG_MEASURE=1` with a release build: the editor
 | `RG_LIGHTS` | `count,range_m,intensity`: point lights in a spiral over the map, 3 m over the ground (0, 250, 50) |
 | `RG_MODEL` | `name,count,spacing_m`: copies of a model of the library on a square grid around the middle of the map (1, 10) |
 | `RG_ROADS=n` | n groups of six roads that meet in every way, 1 km apart |
+| `RG_SELECT_ROAD=n` | Selects the road n of `RG_ROADS` with the Edit tool, in every phase and in captures; with no such road, the Roads row |
 | `RG_MEASURE_MAX` | Maximise the window |
 | `RG_WORKSPACE=biomes` | Open the Asset Library on a biome, whose test patch is drawn beside the scene (`patch` in `RESULT`, which `gpu` does not count) |
 | `RG_SPACING` | Gives the map another spacing after it is made, as the Terrain properties do; prints `SPACING` |
