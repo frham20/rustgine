@@ -66,7 +66,7 @@ impl Default for Biplane {
 }
 
 /// The height of what the airplane would hit: the ground or the water.
-fn surface<'a>(floor: &'a Floor, map: &TerrainMap) -> impl Fn(Vec2) -> f32 + 'a {
+fn surface<'f, 'm>(floor: &'f Floor<'m>, map: &TerrainMap) -> impl Fn(Vec2) -> f32 + use<'f, 'm> {
     let water = map.water_level;
     move |xz| floor.drawn(xz).max(water)
 }
