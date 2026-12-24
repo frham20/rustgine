@@ -68,7 +68,7 @@ A drag starts from the numbers of the frame it began on and is solved from the m
 
 **Play from a camera.** The play button (`ui/play.rs`, using `Camera::through` too) starts from the camera entity that has **Play from here**, if there is one: the Jeep is put on the ground 7 m in front of its world position, headed along its yaw, and the camera behind it takes the lens (`Camera::lens`) of the entity, its field of view and near plane, which Escape sets back to the editor's. Without one it starts from the view as before.
 
-**The player.** An entity called `player` that has a model gives it to the Jeep of Play, which moves its bones ([VEHICLE](VEHICLE.md#looks)).
+**The player.** An entity called `player` that has a model gives it to the Jeep of Play, which moves its bones. The entity goes along with all that is under it, and is back in its place when Play ends ([VEHICLE](VEHICLE.md#looks)).
 
 ## Files
 

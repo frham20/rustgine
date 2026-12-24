@@ -157,6 +157,11 @@ impl Rig {
         self.wheels.is_some()
     }
 
+    /// Where the model is in the world.
+    pub fn place(&self, vehicle: &Vehicle) -> Mat4 {
+        vehicle.matrix() * self.to_vehicle
+    }
+
     /// The model `model`, where the vehicle is and as its wheels are.
     pub fn instance(&self, model: ModelId, cast_shadows: bool, vehicle: &Vehicle) -> ModelInstance {
         let turns = [0, 1, 2, 3].map(|i| {
@@ -175,7 +180,7 @@ impl Rig {
         });
         ModelInstance {
             model,
-            world: vehicle.matrix() * self.to_vehicle,
+            world: self.place(vehicle),
             cast_shadows,
             pose,
         }

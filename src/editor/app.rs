@@ -259,6 +259,10 @@ pub unsafe fn run(host: Host, renderer: &mut Renderer) -> AppResult<()> {
         loop {
             before_frame();
             let asked = screen.receive(&mut shell, &mut persist);
+            if asked.close && shell.playing.is_some() {
+                // What is saved now is the scene, not the game.
+                ui::play::stop(&mut state, &mut shell);
+            }
             if asked.close
                 && file_menu::may_discard(hwnd, &mut state)
                 && library::may_discard(hwnd, &mut state)
@@ -416,6 +420,11 @@ pub unsafe fn run(host: Host, renderer: &mut Renderer) -> AppResult<()> {
                     && (!refining || waited.elapsed() >= MAX_CAPTURE_WAIT)
             });
             let shot = measure.as_ref().and_then(|measure| measure.fly_shot());
+            // Before the rest of the scene, which the player may carry.
+            let played = shell
+                .playing
+                .as_mut()
+                .map(|game| game.show(&mut state.entities, renderer.models()));
             let camera = shell.view_camera(&state.entities);
             let lights = view_panel::scene_lights(&state.entities);
             let mut models = view_panel::scene_models(
@@ -423,9 +432,7 @@ pub unsafe fn run(host: Host, renderer: &mut Renderer) -> AppResult<()> {
                 shell.playing.as_ref().and_then(|game| game.player()),
             );
             models.extend(shell.dropping.clone());
-            if let Some(game) = &mut shell.playing {
-                models.extend(game.models(&state.entities, renderer.models()));
-            }
+            models.extend(played.into_iter().flatten());
             let kind = shell.library.workspace;
             let shows_preview = shows_library && shell.library.pane.rect.is_some();
             let previewed = (kind == Workspace::Models && shows_preview)

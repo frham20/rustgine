@@ -38,7 +38,9 @@ The mouse turns it around the vehicle, 7 m away. After 1.5 s without the mouse i
 
 ## Looks
 
-If the scene has an entity called `player`, in any case, with a model, the vehicle is that model (`Game::models` in `editor/ui/play.rs`): the entity is not drawn where it stands while the game plays, and only its scale and its **Cast shadows** count. The vehicle still starts in front of the camera. Without such an entity, or until its model is loaded, it is the placeholder.
+If the scene has an entity called `player`, in any case, with a model, the vehicle is that model (`Game::show` in `editor/ui/play.rs`). Without such an entity, if it has no model or until the model is loaded, it is the placeholder.
+
+**The entity goes with the vehicle.** At each frame its transform becomes the place of the root of the model, at the scale that it had, and all that is under it in the hierarchy (models, lights) follows, as with any parent. The vehicle still starts in front of the camera, so the entity goes there first. When the game ends, or the window closes, the entity is back where it was (`play::stop`): nothing of this is saved or in the undo history.
 
 **The rig** (`Rig`) finds the bones by their names, whose words may be joined by anything or by capitals (`wheel_FL`, `Wheel.FL`, `FrontLeftWheel`):
 
@@ -57,7 +59,7 @@ The others follow their parent. The model is turned so that its front wheels are
 ## Limits
 
 - The real Rubicon has solid axles; the wheels here are independent on purpose. A model with solid axles leans them to follow the wheels.
-- The entities under the player in the hierarchy stay where they are.
+- What is under the player follows its body, not its wheels, and the ground does not stop it.
 - One kind of ground: mud, snow and asphalt grip the same. Trees and entities are not solid.
 - No low range, no lockers, no sound. Water only slows the vehicle.
 - A vehicle on its roof stays there: Escape, then Play, starts again.

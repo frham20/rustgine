@@ -224,7 +224,7 @@ pub fn views(sketch: &Sketch, state: &mut EditorState, shell: &mut Shell, render
     shell.road_marks.clear();
     shell.dropping = None;
     if shell.stop_play {
-        play::stop(shell);
+        play::stop(state, shell);
     }
     if shell.playing.is_some() {
         play::frame(sketch, state, shell);
