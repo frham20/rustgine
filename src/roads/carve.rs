@@ -32,6 +32,9 @@ const CHUNK: usize = 16;
 /// The widest gap between the places across the deck where the ground is checked.
 const ACROSS_M: f32 = 1.5;
 
+/// More than the rounding of a position on the largest map.
+const ROUNDING_M: f32 = 0.02;
+
 /// How far from the natural relief the ground can be at `beyond` metres from the level
 /// strip.
 fn bank(beyond: f32, slope: f32) -> f32 {
@@ -81,6 +84,13 @@ impl Extent {
             .max(other.min - self.max)
             .max(Vec2::ZERO)
             .length()
+    }
+
+    /// The least and the most of `(p - from).dot(way)` over the places `p` of the box.
+    fn along(&self, from: Vec2, way: Vec2) -> (f32, f32) {
+        let middle = (0.5 * (self.min + self.max) - from).dot(way);
+        let around = (0.5 * (self.max - self.min) + ROUNDING_M).dot(way.abs());
+        (middle - around, middle + around)
     }
 }
 
@@ -142,57 +152,206 @@ impl<'a> Chunk<'a> {
         }
     }
 
+    /// Adds to `pieces` what of the chunk can change the ground of a tile: `extent`, whose
+    /// ground without the chunk is between `bottom` and `highest`.
+    fn pieces(&'a self, extent: &Extent, [bottom, highest]: [f32; 2], pieces: &mut Vec<Piece<'a>>) {
+        let (line, range) = match &self.part {
+            Part::Road(line, range) => (line, range),
+            Part::Node(node) => return pieces.push(Piece::Node(node)),
+            Part::Pad(node) => return pieces.push(Piece::Pad(Pad::new(node, extent))),
+        };
+
+        let stations = &line.stations;
+        let last = stations.len() - 2;
+        // Whether a place of the tile can be beyond the end of the segment `i`.
+        let can_pass = |i: usize| {
+            let way = stations[i + 1].at - stations[i].at;
+            extent.along(stations[i].at, way).1 > way.length_squared()
+        };
+        let mut past = match range.start {
+            0 => !line.shared[0],
+            start => can_pass(start - 1),
+        };
+        let mut run: Vec<Segment> = Vec::new();
+        for i in range.clone() {
+            let (a, b) = (&stations[i], &stations[i + 1]);
+            let way = b.at - a.at;
+            let (least, most) = extent.along(a.at, way);
+            let passes = most > way.length_squared();
+            let visits = (least < 0.0 && past)
+                || (most >= 0.0 && least <= way.length_squared())
+                || (passes && i == last && !line.shared[1]);
+            past = passes;
+            let reaches = || {
+                let around = Extent::of([a.at, b.at].into_iter());
+                let beyond = around.distance(extent) - ROUNDING_M - self.strip;
+                let bank = bank(beyond, self.slope);
+                beyond <= 0.0
+                    || a.y.min(b.y) - UNDER_M + bank < highest
+                    || a.y.max(b.y) - UNDER_M - bank > bottom
+            };
+            if visits && reaches() {
+                run.push(Segment::new(a, b));
+            } else if !run.is_empty() {
+                pieces.push(Piece::road(line, i, std::mem::take(&mut run)));
+            }
+        }
+        if !run.is_empty() {
+            pieces.push(Piece::road(line, range.end, run));
+        }
+    }
+}
+
+/// What of a chunk can change the ground of a tile.
+enum Piece<'a> {
+    Road {
+        /// The stations at both ends of each segment.
+        stations: &'a [Station],
+        segments: Vec<Segment>,
+        /// The segment before the first one, or whether the road has a free end there.
+        before: Result<Segment, bool>,
+        /// Whether the road has a free end after the last one.
+        ends: bool,
+    },
+    Node(&'a Node),
+    Pad(Pad<'a>),
+}
+
+/// The way from a station to the next one.
+struct Segment {
+    from: Vec2,
+    way: Vec2,
+    /// The square of its length.
+    end: f32,
+}
+
+impl Segment {
+    fn new(a: &Station, b: &Station) -> Self {
+        let way = b.at - a.at;
+        Self {
+            from: a.at,
+            way,
+            end: way.length_squared().max(1e-12),
+        }
+    }
+
+    /// Where `p` falls along it, from 0 to `end`: the division waits until `p` is beside it.
+    fn along(&self, p: Vec2) -> f32 {
+        (p - self.from).dot(self.way)
+    }
+}
+
+impl<'a> Piece<'a> {
+    /// The segments of `line` before the station `end`.
+    fn road(line: &'a Line, end: usize, segments: Vec<Segment>) -> Self {
+        let stations = &line.stations;
+        let start = end - segments.len();
+        Self::Road {
+            stations: &stations[start..=end],
+            segments,
+            before: match start {
+                0 => Err(!line.shared[0]),
+                start => Ok(Segment::new(&stations[start - 1], &stations[start])),
+            },
+            ends: end + 1 == stations.len() && !line.shared[1],
+        }
+    }
+
     /// Calls `visit` with each place that is the nearest one to `p` around: its distance,
     /// the height of the ground there and what the road is like. A road that comes back
     /// beside itself has several.
     fn nearest(&self, p: Vec2, mut visit: impl FnMut(f32, f32, &Section)) {
-        match &self.part {
-            Part::Pad(node) => visit(from_pad(node, p), node.y - UNDER_M, &beside(node)),
-            Part::Node(node) => {
+        match self {
+            Self::Pad(pad) => visit(pad.distance(p), pad.node.y - UNDER_M, &beside(pad.node)),
+            Self::Node(node) => {
                 let from = p - node.at;
                 let behind = |direction: Vec2| from.dot(direction) <= 1e-2;
                 if node.mouths.iter().all(|mouth| behind(mouth.direction)) {
                     visit(from.length(), node.y - UNDER_M, &node.section);
                 }
             }
-            Part::Road(line, range) => {
-                let stations = &line.stations;
-                // Where `p` falls along the segment that starts at a station, and where that
-                // segment ends: the division waits until `p` is beside it.
-                let along = |i: usize| {
-                    let way = stations[i + 1].at - stations[i].at;
-                    let along = (p - stations[i].at).dot(way);
-                    (along, way.length_squared().max(1e-12))
+            Self::Road {
+                stations,
+                segments,
+                before,
+                ends,
+            } => {
+                // Beyond the end of the segment before.
+                let mut past = match before {
+                    Ok(segment) => segment.along(p) > segment.end,
+                    Err(free) => *free,
                 };
-                let last = stations.len() - 2;
-                // Beyond the end of the segment before the first one of the chunk.
-                let mut past = match range.start {
-                    0 => !line.shared[0],
-                    start => {
-                        let (t, end) = along(start - 1);
-                        t > end
-                    }
-                };
-                for i in range.clone() {
-                    let (t, end) = along(i);
-                    let (a, b) = (&stations[i], &stations[i + 1]);
+                for (i, segment) in segments.iter().enumerate() {
+                    let (t, end) = (segment.along(p), segment.end);
                     if t < 0.0 {
                         if past {
+                            let a = &stations[i];
                             visit(p.distance(a.at), a.y - UNDER_M, &a.section);
                         }
                     } else if t <= end {
+                        let (a, b) = (&stations[i], &stations[i + 1]);
                         let t = t / end;
                         let section = a.section.lerp(b.section, t);
                         let y = a.y + (b.y - a.y) * t;
                         visit(p.distance(a.at.lerp(b.at, t)), y - UNDER_M, &section);
-                    } else if i == last && !line.shared[1] {
-                        visit(p.distance(b.at), b.y - UNDER_M, &b.section);
                     }
                     past = t > end;
+                }
+                if past && *ends {
+                    let b = &stations[segments.len()];
+                    visit(p.distance(b.at), b.y - UNDER_M, &b.section);
                 }
             }
         }
     }
+}
+
+/// The deck of an intersection, seen from a tile.
+struct Pad<'a> {
+    node: &'a Node,
+    /// The sides of the rim that can be the nearest one to a place of the tile.
+    sides: Vec<(Vec2, Vec2)>,
+    /// Whether the tile can have places on the deck.
+    overlaps: bool,
+}
+
+impl<'a> Pad<'a> {
+    fn new(node: &'a Node, extent: &Extent) -> Self {
+        let middle = 0.5 * (extent.min + extent.max);
+        // As far as a place of the tile is from its middle.
+        let around = 0.5 * extent.min.distance(extent.max) + ROUNDING_M;
+        let away = |(a, b): (Vec2, Vec2)| nearest(a, b, middle).1;
+        let least = sides(node).map(away).fold(f32::MAX, f32::min);
+        Self {
+            node,
+            sides: (sides(node).filter(|&side| away(side) <= least + 2.0 * around)).collect(),
+            overlaps: least <= around || is_within(node, middle),
+        }
+    }
+
+    /// How far a place of the tile is from the deck.
+    fn distance(&self, p: Vec2) -> f32 {
+        if self.overlaps && is_within(self.node, p) {
+            return 0.0;
+        }
+        (self.sides.iter()).fold(f32::MAX, |least, &(a, b)| least.min(nearest(a, b, p).1))
+    }
+}
+
+/// The sides of the deck of an intersection.
+fn sides(node: &Node) -> impl Iterator<Item = (Vec2, Vec2)> + '_ {
+    let next = node.rim.iter().cycle().skip(1);
+    node.rim.iter().zip(next).map(|(a, b)| (a.at, b.at))
+}
+
+/// Whether a place is on the deck of an intersection.
+fn is_within(node: &Node, p: Vec2) -> bool {
+    // Whether a line from `p` toward +X crosses an odd number of sides.
+    sides(node).fold(false, |within, (a, b)| {
+        let crosses =
+            (a.y > p.y) != (b.y > p.y) && p.x < a.x + (b.x - a.x) * (p.y - a.y) / (b.y - a.y);
+        within != crosses
+    })
 }
 
 /// What is around the deck of an intersection.
@@ -200,25 +359,6 @@ fn beside(node: &Node) -> Section {
     Section {
         half: 0.0,
         ..node.section
-    }
-}
-
-/// How far a place is from the deck of an intersection.
-fn from_pad(node: &Node, p: Vec2) -> f32 {
-    let mut within = false;
-    let mut distance = f32::MAX;
-    for (i, a) in node.rim.iter().enumerate() {
-        let (a, b) = (a.at, node.rim[(i + 1) % node.rim.len()].at);
-        distance = distance.min(nearest(a, b, p).1);
-        // Whether a line from `p` toward +X crosses this side.
-        if (a.y > p.y) != (b.y > p.y) && p.x < a.x + (b.x - a.x) * (p.y - a.y) / (b.y - a.y) {
-            within = !within;
-        }
-    }
-    if within {
-        0.0
-    } else {
-        distance
     }
 }
 
@@ -352,6 +492,14 @@ pub fn carve(map: &mut TerrainMap, natural: &[f32], shape: &Shape, tiles: &Tiles
         .enumerate()
         .map(|(z, band)| {
             let z = z as u32;
+            // Most of the roads of a large map are far from this row of tiles.
+            let rows = [z * TILE, (z + 1) * TILE].map(|z| grid.position(UVec2::new(0, z)).y);
+            let chunks: Vec<&Chunk> = (chunks.iter())
+                .filter(|chunk| {
+                    let reach = chunk.strip + BANK_M + 2.0 * grid.step_m;
+                    chunk.extent.max.y + reach > rows[0] && chunk.extent.min.y - reach < rows[1]
+                })
+                .collect();
             let mut changed = DirtyRect::EMPTY;
             for x in (0..tiles.side).filter(|x| tiles.marked[(z * tiles.side + x) as usize]) {
                 let min = UVec2::new(x, z) * TILE;
@@ -393,7 +541,7 @@ impl<'a> Grid<'a> {
     }
 
     /// Calls `write` with each sample from `min` to `max` and its height.
-    fn tile(&self, chunks: &[Chunk], min: UVec2, max: UVec2, mut write: impl FnMut(UVec2, f32)) {
+    fn tile(&self, chunks: &[&Chunk], min: UVec2, max: UVec2, mut write: impl FnMut(UVec2, f32)) {
         // One more sample on each side, for the cells that the tile is a part of.
         let low = min.saturating_sub(UVec2::ONE);
         let high = (max + 1).min(UVec2::splat(self.samples));
@@ -403,7 +551,7 @@ impl<'a> Grid<'a> {
         };
         let mut near: Vec<(&Chunk, f32)> = chunks
             .iter()
-            .map(|chunk| (chunk, chunk.extent.distance(&extent)))
+            .map(|&chunk| (chunk, chunk.extent.distance(&extent)))
             .filter(|(chunk, distance)| *distance < chunk.strip + BANK_M)
             .collect();
         let each = |low: UVec2, high: UVec2| {
@@ -420,7 +568,12 @@ impl<'a> Grid<'a> {
             let bank = bank(distance - chunk.strip, chunk.slope);
             chunk.low + bank < highest || chunk.high - bank > bottom
         });
-        if near.is_empty() {
+        let mut pieces = Vec::new();
+        for (chunk, _) in &near {
+            chunk.pieces(&extent, [bottom, highest], &mut pieces);
+        }
+        // Where no piece is, no deck is either.
+        if pieces.is_empty() {
             each(min, max).for_each(|at| write(at, self.natural(at)));
             return;
         }
@@ -434,8 +587,8 @@ impl<'a> Grid<'a> {
                 // one that would like it to be.
                 let mut under: Option<f32> = None;
                 let mut beside: Option<(f32, f32)> = None;
-                for (chunk, _) in &near {
-                    chunk.nearest(p, |distance, height, section| {
+                for piece in &pieces {
+                    piece.nearest(p, |distance, height, section| {
                         if distance <= needed(section, self.step_m) {
                             under = Some(under.map_or(height, |lowest| lowest.min(height)));
                         }

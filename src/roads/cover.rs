@@ -147,15 +147,26 @@ impl Cover {
             ..Self::default()
         };
         let mut placed: Vec<(u32, u32)> = Vec::new();
+        let mut starts = vec![0u32; cover.tiles.element_product() as usize + 1];
         for (i, piece) in (0..).zip(&all) {
             let (low, high) = piece.extent();
-            placed.extend(cover.tiles_of(low, high).map(|tile| (tile, i)));
+            for tile in cover.tiles_of(low, high) {
+                placed.push((tile, i));
+                starts[tile as usize + 1] += 1;
+            }
         }
-        placed.sort_unstable();
-        cover.starts = (0..=cover.tiles.element_product())
-            .map(|tile| placed.partition_point(|&(other, _)| other < tile) as u32)
-            .collect();
-        cover.pieces = placed.iter().map(|&(_, i)| all[i as usize]).collect();
+        for tile in 1..starts.len() {
+            starts[tile] += starts[tile - 1];
+        }
+        // The pieces of a square stay in the order of the roads.
+        let mut next = starts.clone();
+        cover.pieces = vec![all[0]; placed.len()];
+        for (tile, i) in placed {
+            let to = &mut next[tile as usize];
+            cover.pieces[*to as usize] = all[i as usize];
+            *to += 1;
+        }
+        cover.starts = starts;
         cover
     }
 
@@ -169,10 +180,12 @@ impl Cover {
 
     fn near(&self, p: Vec2, reach: f32) -> impl Iterator<Item = &Piece> {
         let tiles = (!self.pieces.is_empty()).then(|| self.tiles_of(p - reach, p + reach));
-        tiles.into_iter().flatten().flat_map(|tile| {
-            let range = self.starts[tile as usize]..self.starts[tile as usize + 1];
-            &self.pieces[range.start as usize..range.end as usize]
-        })
+        (tiles.into_iter().flatten()).flat_map(|tile| self.square(tile as usize))
+    }
+
+    /// The pieces that touch a square.
+    fn square(&self, tile: usize) -> &[Piece] {
+        &self.pieces[self.starts[tile] as usize..self.starts[tile + 1] as usize]
     }
 
     /// Whether a road, with its shoulders, is less than `reach` metres from `p`.
@@ -188,18 +201,30 @@ impl Cover {
 
     /// Boxes around what grows or flows otherwise with `other` in the place of these roads.
     pub fn changes(&self, other: &Self) -> Vec<(Vec2, Vec2)> {
-        let known = |cover: &Self| -> HashSet<_> { cover.pieces.iter().map(Piece::bits).collect() };
-        let (old, new) = (known(self), known(other));
-        (self
-            .pieces
-            .iter()
-            .filter(|piece| !new.contains(&piece.bits())))
-        .chain((other.pieces.iter()).filter(|piece| !old.contains(&piece.bits())))
-        .map(|piece| {
-            let (low, high) = piece.extent();
-            (low - TREES_OFF_M, high + TREES_OFF_M)
-        })
-        .collect()
+        let layout = |cover: &Self| (cover.origin, cover.tile_m, cover.tiles);
+        let mut changed: Vec<&Piece> = Vec::new();
+        if layout(self) == layout(other) {
+            // A piece is then in the same squares of both.
+            for tile in 0..self.tiles.element_product() as usize {
+                let (old, new) = (self.square(tile), other.square(tile));
+                if old != new {
+                    changed.extend(old.iter().filter(|piece| !new.contains(piece)));
+                    changed.extend(new.iter().filter(|piece| !old.contains(piece)));
+                }
+            }
+        } else {
+            let known =
+                |cover: &Self| -> HashSet<_> { cover.pieces.iter().map(Piece::bits).collect() };
+            let (old, new) = (known(self), known(other));
+            changed.extend((self.pieces.iter()).filter(|piece| !new.contains(&piece.bits())));
+            changed.extend((other.pieces.iter()).filter(|piece| !old.contains(&piece.bits())));
+        }
+        (changed.into_iter())
+            .map(|piece| {
+                let (low, high) = piece.extent();
+                (low - TREES_OFF_M, high + TREES_OFF_M)
+            })
+            .collect()
     }
 
     /// How high the road stands at `p`, on its deck or on its shoulders, which go down to

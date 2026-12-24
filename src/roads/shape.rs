@@ -13,6 +13,7 @@ use super::{
 };
 use crate::terrain::math::smoothstep;
 use glam::Vec2;
+use rayon::prelude::*;
 use std::{collections::BTreeMap, ops::Range};
 
 /// About how far apart the stations are, in metres.
@@ -323,7 +324,7 @@ impl Shape {
 impl Shape {
     /// Makes the sides of the roads go down into `ground`, the relief with the roads. It can
     /// lie far under a deck where another road runs lower beside it.
-    pub(super) fn reach_ground(&mut self, ground: impl Fn(Vec2) -> f32) {
+    pub(super) fn reach_ground(&mut self, ground: impl Fn(Vec2) -> f32 + Sync) {
         let depth = |y: f32, foot: Vec2, out: Vec2| {
             let low = [0.0, 0.5, 1.0]
                 .map(|share| ground(foot + out * (share * APRON_M)))
@@ -332,7 +333,7 @@ impl Shape {
             let depth = (y - low + INTO_GROUND_M - LEAST_DEPTH_M).max(0.0);
             LEAST_DEPTH_M + (depth / DEPTH_STEP_M).ceil() * DEPTH_STEP_M
         };
-        for line in &mut self.lines {
+        self.lines.par_iter_mut().for_each(|line| {
             for station in &mut line.stations {
                 let foot = station.section.half + station.section.shoulder;
                 station.depth = [-1.0, 1.0].map(|sign| {
@@ -351,7 +352,7 @@ impl Shape {
                     station.depth = station.depth.map(|depth| depth.max(deep));
                 }
             }
-        }
+        });
         for node in &mut self.nodes {
             for rim in &mut node.rim {
                 rim.depth = depth(node.y, rim.at + rim.out * rim.shoulder, rim.out);
@@ -526,14 +527,19 @@ fn edge_of(
     let (here, next) = stretches[i];
     let span = &lines[mouths[i].line].stations;
     let room = MOST_OF_SPAN * (span[next].s - span[here].s).abs();
+    let others: Vec<Vec<Station>> = (0..mouths.len())
+        .filter(|&j| j != i)
+        .map(|j| {
+            stations(j)
+                .take_while(|other| (other.s - mouths[j].node_s).abs() < APART_M)
+                .collect()
+        })
+        .collect();
     let clear = stations(i).find(|station| {
         [-1.0, 1.0].iter().all(|side| {
             let edge = station.at + station.side() * (side * station.section.half);
-            (0..mouths.len()).filter(|&j| j != i).all(|j| {
-                let others: Vec<Station> = stations(j)
-                    .take_while(|other| (other.s - mouths[j].node_s).abs() < APART_M)
-                    .collect();
-                others.windows(2).all(|pair| {
+            others.iter().all(|other| {
+                other.windows(2).all(|pair| {
                     let (_, distance) = nearest(pair[0].at, pair[1].at, edge);
                     distance > pair[0].section.half
                 })
@@ -789,7 +795,9 @@ fn find_faults(lines: &[Line], nodes: &[Node], faults: &mut Vec<(Fault, usize, R
             node.at.distance(at) <= reach
         })
     };
-    for (i, (line, range, min, max)) in boxes.iter().enumerate() {
+    let crossings = |i: usize| {
+        let (line, range, min, max) = &boxes[i];
+        let mut found = Vec::new();
         for (other, others, low, high) in &boxes[i..] {
             if min.cmpgt(*high).any() || low.cmpgt(*max).any() {
                 continue;
@@ -803,12 +811,19 @@ fn find_faults(lines: &[Line], nodes: &[Node], faults: &mut Vec<(Fault, usize, R
                     let (p, q) = (&lines[*line].stations, &lines[*other].stations);
                     let crossing = cross(p[a].at, p[a + 1].at, q[b].at, q[b + 1].at);
                     if crossing.is_some_and(|at| !joined(at)) {
-                        note(faults, Fault::Crossing, *line, a);
-                        note(faults, Fault::Crossing, *other, b);
+                        found.extend([(*line, a), (*other, b)]);
                     }
                 }
             }
         }
+        found
+    };
+    let crossings: Vec<_> = (0..boxes.len())
+        .into_par_iter()
+        .flat_map_iter(crossings)
+        .collect();
+    for (line, at) in crossings {
+        note(faults, Fault::Crossing, line, at);
     }
 }
 

@@ -34,9 +34,18 @@ const NOTHING: [f32; 2] = [f32::MAX, f32::MIN];
 /// The heights under a square of level 0, borders included.
 fn leaf(map: &TerrainMap, x: u32, z: u32) -> [f32; 2] {
     let (x, z) = (x * PATCH_CELLS, z * PATCH_CELLS);
-    (z..=z + PATCH_CELLS)
-        .flat_map(|z| &map.heights[map.index(x, z)..=map.index(x + PATCH_CELLS, z)])
-        .fold(NOTHING, |range, &h| join(range, [h, h]))
+    // Four at a time: a stroke or a road goes over millions of samples.
+    let (mut low, mut high) = (Vec4::MAX, Vec4::MIN);
+    for z in z..=z + PATCH_CELLS {
+        let row = &map.heights[map.index(x, z)..=map.index(x + PATCH_CELLS, z)];
+        let (fours, rest) = row.as_chunks::<4>();
+        let fours = fours.iter().map(|&four| Vec4::from_array(four));
+        for heights in fours.chain(rest.iter().map(|&h| Vec4::splat(h))) {
+            low = low.min(heights);
+            high = high.max(heights);
+        }
+    }
+    [low.min_element(), high.max_element()]
 }
 
 impl Extents {
