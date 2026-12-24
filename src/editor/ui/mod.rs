@@ -15,6 +15,8 @@ pub mod generator_panel;
 pub mod hdr_panel;
 pub mod icons;
 pub mod library;
+pub mod material_panel;
+pub mod material_preview;
 pub mod model_panel;
 pub mod model_preview;
 pub mod orbit;
@@ -64,13 +66,16 @@ pub enum Workspace {
     Biomes,
     /// The models: the preview of one, its facts and its distances.
     Models,
+    /// The materials: the preview of one on a sphere, its textures and its numbers.
+    Materials,
 }
 
-pub const WORKSPACES: [Workspace; 4] = [
+pub const WORKSPACES: [Workspace; 5] = [
     Workspace::Scene,
     Workspace::Trees,
     Workspace::Biomes,
     Workspace::Models,
+    Workspace::Materials,
 ];
 
 impl Workspace {
@@ -80,6 +85,7 @@ impl Workspace {
             Self::Trees => "Trees",
             Self::Biomes => "Biomes",
             Self::Models => "Models",
+            Self::Materials => "Materials",
         }
     }
 }

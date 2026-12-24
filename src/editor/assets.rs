@@ -1,10 +1,11 @@
-//! The assets of the library, whatever their kind: the trees and the biomes, which the
-//! user makes here, and the models, which are imported.
+//! The assets of the library, whatever their kind: the trees, the biomes and the
+//! materials, which the user makes here, and the models, which are imported with their
+//! materials.
 
 use super::{ui::Workspace, EditorState};
 use crate::{
     biomes::biome::{Biome, BiomeTree, MAX_TREES},
-    ecs::id::ModelId,
+    ecs::id::{MaterialId, ModelId},
     trees::{
         file::Tree,
         params::{MAX_HEIGHT_M, MIN_HEIGHT_M},
@@ -17,6 +18,7 @@ pub enum Asset {
     Tree(String),
     Biome(String),
     Model(ModelId),
+    Material(MaterialId),
 }
 
 impl Asset {
@@ -26,6 +28,7 @@ impl Asset {
             Self::Tree(_) => Workspace::Trees,
             Self::Biome(_) => Workspace::Biomes,
             Self::Model(_) => Workspace::Models,
+            Self::Material(_) => Workspace::Materials,
         }
     }
 
@@ -34,6 +37,7 @@ impl Asset {
             Self::Tree(_) => "tree",
             Self::Biome(_) => "biome",
             Self::Model(_) => "model",
+            Self::Material(_) => "material",
         }
     }
 }
@@ -46,6 +50,7 @@ impl EditorState {
             Workspace::Trees => Some(Asset::Tree(self.tree_editor.library.opened()?.into())),
             Workspace::Biomes => Some(Asset::Biome(self.biomes.library.opened()?.into())),
             Workspace::Models => self.models.selected().map(Asset::Model),
+            Workspace::Materials => self.materials.selected().map(Asset::Material),
         }
     }
 
@@ -62,6 +67,10 @@ impl EditorState {
                 let entries = self.models.entries().iter();
                 entries.map(|entry| Asset::Model(entry.id)).collect()
             }
+            Workspace::Materials => {
+                let entries = self.materials.entries().iter();
+                entries.map(|entry| Asset::Material(entry.id)).collect()
+            }
         }
     }
 
@@ -69,11 +78,15 @@ impl EditorState {
         match asset {
             Asset::Tree(name) | Asset::Biome(name) => name.clone(),
             Asset::Model(id) => self.models.name(*id).unwrap_or("Missing model").to_owned(),
+            Asset::Material(id) => {
+                let name = self.materials.name(*id);
+                name.unwrap_or("Missing material").to_owned()
+            }
         }
     }
 
     /// Whether the asset is open and has edits that its file does not have. Those of a
-    /// model are saved as they are made.
+    /// model and of a material are saved as they are made.
     pub fn is_asset_unsaved(&self, asset: &Asset) -> bool {
         let trees = &self.tree_editor;
         match asset {
@@ -84,7 +97,7 @@ impl EditorState {
                 self.biomes.library.opened() == Some(name)
                     && self.biomes.library.is_unsaved(&self.biomes.edited)
             }
-            Asset::Model(_) => false,
+            Asset::Model(_) | Asset::Material(_) => false,
         }
     }
 
@@ -104,6 +117,7 @@ impl EditorState {
                 self.biomes.selected = 0;
             }
             Asset::Model(id) => self.models.select(*id),
+            Asset::Material(id) => self.materials.select(*id),
         }
         Ok(())
     }
@@ -116,11 +130,11 @@ impl EditorState {
                 self.tree_editor.library.save(&tree)
             }
             Workspace::Biomes => self.biomes.library.save(&self.biomes.edited),
-            Workspace::Scene | Workspace::Models => Ok(()),
+            Workspace::Scene | Workspace::Models | Workspace::Materials => Ok(()),
         }
     }
 
-    /// Adds a new tree or a new biome.
+    /// Adds a new tree, biome or material.
     pub fn new_asset(&mut self, workspace: Workspace) -> Result<Option<Asset>, String> {
         Ok(match workspace {
             Workspace::Trees => {
@@ -132,6 +146,7 @@ impl EditorState {
                 let biome = Biome::default();
                 Some(Asset::Biome(self.biomes.library.add("Biome", biome)?))
             }
+            Workspace::Materials => Some(Asset::Material(self.materials.add()?)),
             Workspace::Scene | Workspace::Models => None,
         })
     }
@@ -148,6 +163,7 @@ impl EditorState {
                 Asset::Biome(self.biomes.library.add(name, biome)?)
             }
             Asset::Model(id) => Asset::Model(self.models.duplicate(*id)?),
+            Asset::Material(id) => Asset::Material(self.materials.duplicate(*id)?),
         })
     }
 
@@ -166,6 +182,10 @@ impl EditorState {
                 self.models.rename(*id, name)?;
                 asset.clone()
             }
+            Asset::Material(id) => {
+                self.materials.rename(*id, name)?;
+                asset.clone()
+            }
         })
     }
 
@@ -174,6 +194,7 @@ impl EditorState {
             Asset::Tree(name) => self.tree_editor.library.delete(name),
             Asset::Biome(name) => self.biomes.library.delete(name),
             Asset::Model(id) => self.models.delete(*id),
+            Asset::Material(id) => self.materials.delete(*id),
         }
     }
 
@@ -182,6 +203,7 @@ impl EditorState {
         self.tree_editor.library.scan();
         self.biomes.library.scan();
         self.models.scan();
+        self.materials.read_again();
     }
 
     /// A tree of the library, with the edits that it has if it is open.

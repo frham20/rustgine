@@ -94,7 +94,7 @@ Main graphics root signature (`pipeline.rs`, `signature`):
 | 17 | `TREE_PICTURES_ROOT` | table `t20`, `t21`: the picture of a spray of needles and the picture of the crossed cards of the forest |
 | 18 | `TREE_LIST_ROOT` | root SRV `t14`: the indices of the trees that the culling kept at the level and view being drawn, or of the first place of each copy of the models |
 | 19 | `MODEL_PICTURES_ROOT` | table `t22` to `t24`: the colour, the normals and the surface of a model's material |
-| 20 | `MODEL_MATERIAL_ROOT` | seven constants `b4`: the rest of that material |
+| 20 | `MODEL_MATERIAL_ROOT` | ten constants `b4`: the rest of that material |
 
 Static samplers: `s0` shadow comparison, `s1` anisotropic wrap, `s2` linear wrap (clouds), `s3` anisotropic clamp (landforms, normals of the ground, bloom).
 

@@ -1,0 +1,227 @@
+//! The panel of a material of the library: its pictures and its numbers. A change
+//! shows at once and is written to its file as it is made.
+
+use super::{
+    file_menu::{choose_path, Dialog},
+    form::{Panel, Ui},
+    panels::{label, logarithmic, section, slider, toggle, tooltip, value_column},
+};
+use crate::{
+    editor::{material_library::MaterialLibrary, EditorState},
+    materials::{Params, Pbr, Slot, MAX_NORMAL_STRENGTH, PICTURE_EXTENSIONS, SLOTS, TILING_RANGE},
+};
+use std::path::Path;
+use windows::Win32::Foundation::HWND;
+
+const CHANNELS: [&str; 4] = ["Red", "Green", "Blue", "Alpha"];
+/// The gamma that the colour of the picker is shown with.
+const GAMMA: f32 = 2.2;
+
+/// What the controls of the pictures were asked for.
+enum Asked {
+    Choose(Slot),
+    Clear(Slot),
+    Channel(Slot, u8),
+}
+
+pub fn draw(ui: &Ui, library: &mut MaterialLibrary) {
+    ui.panel(Panel::Material, || {
+        let chosen = library.selected();
+        let Some(name) = chosen.and_then(|id| library.name(id)).map(str::to_owned) else {
+            ui.text_dim("No material is open.");
+            return;
+        };
+        ui.text(name);
+        ui.space();
+        let material = match library.material() {
+            Some(Ok(material)) => material,
+            Some(Err(error)) => {
+                ui.text_wrapped(error);
+                return;
+            }
+            None => return,
+        };
+        let column = value_column(ui, &["Cut out under"]);
+        label(ui, column, "Type");
+        ui.text("PBR");
+        let asked = pictures(ui, column, material);
+        let params = numbers(ui, column, material);
+        match asked {
+            Some(Asked::Choose(slot)) => library.picture_asked = Some(slot),
+            Some(Asked::Clear(slot)) => library.clear_asked = Some(slot),
+            Some(Asked::Channel(slot, channel)) => library.set_channel(slot, channel),
+            None => {}
+        }
+        if let Some(params) = params {
+            library.set_params(params);
+        }
+        // Once the slider is let go.
+        library.save_asked |= library.changed && ui.held.get().is_none();
+    });
+}
+
+/// The pictures of the material. Returns what was asked for.
+fn pictures(ui: &Ui, column: f32, material: &Pbr) -> Option<Asked> {
+    let mut asked = None;
+    if !section(ui, "Textures##material_textures", true) {
+        return asked;
+    }
+    for slot in SLOTS {
+        let name = slot.name();
+        let map = material.map(slot);
+        label(ui, column, name);
+        if ui.button(&format!("Choose...##{name}")) {
+            asked = Some(Asked::Choose(slot));
+        }
+        tooltip(ui, "A PNG or JPEG picture. It is kept in the material.");
+        ui.same_line();
+        {
+            let _none = ui.disabled(map.is_none());
+            if ui.button(&format!("Clear##{name}")) {
+                asked = Some(Asked::Clear(slot));
+            }
+        }
+        label(ui, column, "");
+        match map {
+            Some(map) => {
+                let file = Path::new(&map.source)
+                    .file_name()
+                    .map_or_else(Default::default, |file| file.to_string_lossy());
+                let [width, height] = map.size;
+                ui.text_dim(format!("{file}, {width} x {height}"));
+                tooltip(ui, &map.source);
+                if slot.is_single() {
+                    label(ui, column, "Channel");
+                    let mut channel = usize::from(map.channel);
+                    if ui.combo(&format!("##{name}_channel"), &mut channel, &CHANNELS) {
+                        asked = Some(Asked::Channel(slot, channel as u8));
+                    }
+                    tooltip(
+                        ui,
+                        "The channel of the picture that is read, for one that packs \
+                         several values.",
+                    );
+                }
+            }
+            None => ui.text_dim("None"),
+        }
+    }
+    asked
+}
+
+/// The numbers of the material. Returns them if they were changed.
+fn numbers(ui: &Ui, column: f32, material: &Pbr) -> Option<Params> {
+    if !section(ui, "Parameters##material_parameters", true) {
+        return None;
+    }
+    let mut params = material.params;
+    label(ui, column, "Color");
+    let mut shown = params.color.map(|value| value.powf(1.0 / GAMMA));
+    if ui.color("##material_color", &mut shown) {
+        params.color = shown.map(|value| value.powf(GAMMA));
+    }
+    tooltip(ui, "Multiplies the base color texture, if there is one.");
+    label(ui, column, "Metallic");
+    slider(ui, "##material_metal", 0.0, 1.0, "%.2f", &mut params.metal);
+    tooltip(ui, "Multiplies the metallic texture, if there is one.");
+    label(ui, column, "Roughness");
+    slider(
+        ui,
+        "##material_roughness",
+        0.0,
+        1.0,
+        "%.2f",
+        &mut params.roughness,
+    );
+    tooltip(ui, "Multiplies the roughness texture, if there is one.");
+    let has_normal = material.map(Slot::Normal).is_some();
+    {
+        let _flat = ui.disabled(!has_normal);
+        label(ui, column, "Relief");
+        slider(
+            ui,
+            "##material_relief",
+            0.0,
+            MAX_NORMAL_STRENGTH,
+            "%.2f",
+            &mut params.normal_strength,
+        );
+        tooltip(ui, "How strong the normal texture is.");
+        toggle(
+            ui,
+            column,
+            "Green down",
+            "##material_green",
+            &mut params.flip_green,
+        );
+        tooltip(
+            ui,
+            "For a normal texture made for Direct3D, whose green goes down. Without it, \
+             green goes up, as in OpenGL and USD.",
+        );
+    }
+    let [least, most] = TILING_RANGE;
+    for (axis, name) in ["Tiling across", "Tiling down"].into_iter().enumerate() {
+        label(ui, column, name);
+        logarithmic(
+            ui,
+            &format!("##material_tiling{axis}"),
+            least,
+            most,
+            "%.2f",
+            &mut params.tiling[axis],
+        );
+        tooltip(
+            ui,
+            "How many times the textures repeat across the coordinates of a mesh.",
+        );
+    }
+    {
+        let _opaque = ui.disabled(material.map(Slot::Color).is_none());
+        label(ui, column, "Cut out under");
+        slider(
+            ui,
+            "##material_cutoff",
+            0.0,
+            1.0,
+            "%.2f",
+            &mut params.cutoff,
+        );
+        tooltip(
+            ui,
+            "The parts of the base color texture whose alpha is under this are not drawn. \
+             0 cuts nothing.",
+        );
+    }
+    toggle(
+        ui,
+        column,
+        "Two-sided",
+        "##material_sides",
+        &mut params.double_sided,
+    );
+    tooltip(ui, "Whether the surface is seen from behind too.");
+    (params != material.params).then_some(params)
+}
+
+/// Saves and chooses what was asked for. Call it between frames, as the file dialog
+/// runs a message loop of its own.
+pub fn perform(hwnd: HWND, state: &mut EditorState) -> Result<(), String> {
+    let materials = &mut state.materials;
+    let mut result = Ok(());
+    if std::mem::take(&mut materials.save_asked) {
+        result = materials.save();
+    }
+    if let Some(slot) = materials.clear_asked.take() {
+        result = result.and(materials.set_picture(slot, None));
+    }
+    if let Some(slot) = materials.picture_asked.take() {
+        let kind = ("Picture", PICTURE_EXTENSIONS.as_slice());
+        let chosen = choose_path(hwnd, Dialog::Open, None, kind);
+        result = result.and(chosen.and_then(|path| match path {
+            Some(path) => materials.set_picture(slot, Some(&path)),
+            None => Ok(()),
+        }));
+    }
+    result
+}

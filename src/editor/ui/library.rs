@@ -4,13 +4,14 @@
 use super::{
     biome_panel, biome_preview,
     form::{Drag, Line, Panel, Ui},
-    model_panel, model_preview, orbit, scene_panel, tree_export, tree_panel, tree_preview,
+    material_panel, material_preview, model_panel, model_preview, orbit, scene_panel, tree_export,
+    tree_panel, tree_preview,
     view_panel::{self, Pane, ViewInput},
     Shell, Workspace,
 };
 use crate::{
     camera::Camera,
-    ecs::component::Model,
+    ecs::{component::Model, id::MaterialId},
     editor::{assets::Asset, EditorState},
     interface::{Sketch, VK_D, VK_DELETE, VK_F2, VK_HOME, VK_S},
     renderer::{RenderMode, Renderer, SceneView},
@@ -23,13 +24,14 @@ use windows::{
 
 /// The kinds of assets, in the order of the tree: the name of the kind and the help of the
 /// button that adds one.
-const KINDS: [(Workspace, &str); 3] = [
+const KINDS: [(Workspace, &str); 4] = [
     (Workspace::Trees, "Make a new tree."),
     (Workspace::Biomes, "Make a new biome."),
     (
         Workspace::Models,
         "Import a model from a USD file (.usd, .usda, .usdc or .usdz).",
     ),
+    (Workspace::Materials, "Make a new PBR material."),
 ];
 
 pub struct Library {
@@ -51,6 +53,8 @@ pub struct Library {
     rename: Option<Asset>,
     /// Whether to delete it is being asked.
     deleting: Option<Asset>,
+    /// How many models refer to the material that the dialog asks about.
+    users: Option<(MaterialId, usize)>,
     /// The asset to open once it is known what becomes of the edits of the open one.
     leaving: Option<Asset>,
 }
@@ -67,6 +71,7 @@ impl Default for Library {
             search: String::new(),
             rename: None,
             deleting: None,
+            users: None,
             leaving: None,
         }
     }
@@ -150,8 +155,15 @@ pub fn panels(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
             biome_panel::draw(ui, state, &mut library.error);
         }
         Workspace::Models => {
-            model_panel::draw(ui, &mut state.models);
+            let asked = model_panel::draw(ui, &mut state.models, &state.materials);
             model_preview::toolbar(ui, &mut state.models, &mut state.model_view);
+            if let Some(material) = asked {
+                library.open(state, Asset::Material(material));
+            }
+        }
+        Workspace::Materials => {
+            material_panel::draw(ui, &mut state.materials);
+            material_preview::toolbar(ui, &mut state.material_view);
         }
     }
     menus(ui, state, shell);
@@ -194,6 +206,7 @@ pub fn views(
             biome_preview::draw(sketch, &mut state.biomes, pane, mode, patch);
         }
         Workspace::Models => model_preview::draw(sketch, state, renderer.models(), pane),
+        Workspace::Materials => material_preview::draw(sketch, state, renderer.models(), pane),
     }
     if pane.rect.is_none() {
         pane.input = ViewInput::default();
@@ -280,10 +293,11 @@ fn assets(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
             Some(Asked::Add(workspace)) => library.add(state, workspace),
             None => {}
         }
-        if !state.models.ignored().is_empty() {
+        let ignored = [state.models.ignored(), state.materials.ignored()].concat();
+        if !ignored.is_empty() {
             ui.space();
             ui.text_dim("Not listed");
-            for file in state.models.ignored() {
+            for file in ignored {
                 ui.text_wrapped(file);
             }
         }
@@ -295,6 +309,7 @@ fn assets(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
             state.tree_editor.library.folder(),
             state.biomes.library.folder(),
             state.models.folder(),
+            state.materials.folder(),
         ];
         let folders: Vec<_> = folders
             .into_iter()
@@ -348,6 +363,7 @@ fn kind(
         let help = match workspace {
             Workspace::Trees => "Drag it into the scene to plant it there.",
             Workspace::Biomes => "Drag it into the scene to make it the biome of the map.",
+            Workspace::Materials => "The models that refer to it wear it.",
             _ => "Drag it into the scene to put it there.",
         };
         let unsaved = state.is_asset_unsaved(&asset);
@@ -364,7 +380,7 @@ fn kind(
                 detail: if unsaved { "●" } else { "" }.to_owned(),
                 selected,
                 renaming,
-                drag: Some(Drag::Asset(asset.clone())),
+                drag: (workspace != Workspace::Materials).then(|| Drag::Asset(asset.clone())),
                 ..Default::default()
             },
         );
@@ -478,6 +494,10 @@ fn status(state: &EditorState, shell: &Shell) -> (String, String) {
                 format!("{}   |   {fps} FPS", orbit::CONTROLS),
             )
         }
+        Workspace::Materials => (
+            format!("Material {name}"),
+            format!("{}   |   {fps} FPS", orbit::CONTROLS),
+        ),
         Workspace::Models | Workspace::Scene => (
             format!("Model {name}"),
             format!("{}   |   {fps} FPS", orbit::CONTROLS),
@@ -542,6 +562,13 @@ fn delete_dialog(
     library: &mut Library,
     asset: Asset,
 ) -> Option<Asset> {
+    // Every model file is read for this, so only once.
+    if let Asset::Material(id) = asset {
+        if library.users.is_none_or(|(counted, _)| counted != id) {
+            library.users = Some((id, state.models.users(id).len()));
+        }
+    }
+    let users = library.users.map_or(0, |(_, users)| users);
     let (delete, cancel) = ui.dialog("Delete the asset", || {
         let name = state.asset_name(&asset);
         ui.text_wrapped(format!(
@@ -564,6 +591,14 @@ fn delete_dialog(
                 }
                 ui.text_dim("The USD file that it came from is not deleted.");
             }
+            Asset::Material(_) => {
+                if users > 0 {
+                    ui.text_wrapped(format!(
+                        "{users} models refer to it, and would be drawn plain grey there."
+                    ));
+                }
+                ui.text_dim("The picture files that it came from are not deleted.");
+            }
         }
         let delete = ui.button("Delete");
         ui.same_line();
@@ -571,6 +606,9 @@ fn delete_dialog(
     });
     if delete {
         library.error = state.delete_asset(&asset).err();
+    }
+    if delete || cancel {
+        library.users = None;
     }
     (!delete && !cancel).then_some(asset)
 }

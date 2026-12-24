@@ -1,4 +1,5 @@
-//! The panel of a model of the library: what it is made of, and how far it is drawn.
+//! The panel of a model of the library: what it is made of, the materials that it
+//! refers to, and how far it is drawn.
 
 use super::{
     file_menu::{choose_path, Dialog},
@@ -6,7 +7,9 @@ use super::{
     panels::{label, logarithmic, section, toggle, tooltip, value_column},
 };
 use crate::{
+    ecs::id::MaterialId,
     editor::{
+        material_library::MaterialLibrary,
         model_library::{Facts, ModelLibrary},
         EditorState,
     },
@@ -20,8 +23,14 @@ use windows::Win32::Foundation::HWND;
 /// The least distance that can be set, in metres.
 const MIN_DISTANCE_M: f32 = 1.0;
 
-/// What the chosen model is made of, and how far it is drawn.
-pub fn draw(ui: &Ui, library: &mut ModelLibrary) {
+/// What the chosen model is made of, and how far it is drawn. Returns the material
+/// that is asked to be opened.
+pub fn draw(
+    ui: &Ui,
+    library: &mut ModelLibrary,
+    materials: &MaterialLibrary,
+) -> Option<MaterialId> {
+    let mut open = None;
     ui.panel(Panel::Model, || {
         let chosen = library.selected();
         let Some(name) = chosen.and_then(|id| library.name(id)) else {
@@ -40,6 +49,12 @@ pub fn draw(ui: &Ui, library: &mut ModelLibrary) {
             None => return,
         };
         let changed = sections(ui, facts, busy);
+        let asked = material_rows(ui, facts, materials, busy);
+        if let Some(Asked::Open(material)) = asked {
+            open = Some(material);
+        } else if let Some(Asked::Assign(index, material)) = asked {
+            library.assign_asked = Some((index, material));
+        }
         if let Some(changed) = changed {
             library.set_distances(changed);
         }
@@ -59,6 +74,66 @@ pub fn draw(ui: &Ui, library: &mut ModelLibrary) {
             library.again_asked = true;
         }
     });
+    open
+}
+
+/// What a row of a material was asked for.
+enum Asked {
+    Open(MaterialId),
+    /// The material at this place among those of the model is to be that one.
+    Assign(usize, MaterialId),
+}
+
+/// The material of the library that each material of the model refers to.
+fn material_rows(ui: &Ui, facts: &Facts, library: &MaterialLibrary, busy: bool) -> Option<Asked> {
+    /// A longer name is cut off, so that the choices keep their room.
+    const WIDEST_COLUMN: f32 = 150.0;
+    if !section(ui, "Materials##model_materials", true) {
+        return None;
+    }
+    let names: Vec<&str> = facts.materials.iter().map(|(name, _)| &**name).collect();
+    let column = value_column(ui, &names).min(WIDEST_COLUMN);
+    let entries = library.entries();
+    let mut asked = None;
+    for (index, (name, link)) in facts.materials.iter().enumerate() {
+        let found = link.and_then(|id| entries.iter().position(|entry| entry.id == id));
+        // What the list says while the material is none of the library.
+        let other = match (link, found) {
+            (None, _) => Some("In the model"),
+            (Some(_), None) => Some("Missing material"),
+            (Some(_), Some(_)) => None,
+        };
+        let first = usize::from(other.is_some());
+        let choices: Vec<&str> = other
+            .into_iter()
+            .chain(entries.iter().map(|entry| &*entry.name))
+            .collect();
+        let mut current = found.unwrap_or(0);
+        label(ui, column, name);
+        {
+            let _busy = ui.disabled(busy);
+            if ui.combo(&format!("##model_material{index}"), &mut current, &choices)
+                && current >= first
+            {
+                asked = Some(Asked::Assign(index, entries[current - first].id));
+            }
+        }
+        tooltip(
+            ui,
+            "The material of the library that this part of the model wears.",
+        );
+        if let Some(found) = found {
+            label(ui, column, "");
+            if ui.button(&format!("Edit##model_material{index}")) {
+                asked = Some(Asked::Open(entries[found].id));
+            }
+            tooltip(ui, "Opens the material.");
+        }
+    }
+    if facts.materials.iter().any(|(_, link)| link.is_none()) {
+        ui.text_wrapped("Import again puts the materials of the model in the library.");
+    }
+    asked
 }
 
 /// The groups of the Model window. Returns the distances if they were changed; they
@@ -89,20 +164,15 @@ fn sections(ui: &Ui, facts: &Facts, busy: bool) -> Option<Distances> {
             "Size",
             format!("{width:.2} x {height:.2} x {depth:.2} m (width, height, depth)"),
         );
-        row("Materials", facts.materials.join(", "));
         let sizes: Vec<String> = facts
             .pictures
             .iter()
             .map(|[width, height]| format!("{width} x {height}"))
             .collect();
-        row(
-            "Pictures",
-            if sizes.is_empty() {
-                "None".into()
-            } else {
-                sizes.join(", ")
-            },
-        );
+        // Those of the materials that are still in the model.
+        if !sizes.is_empty() {
+            row("Pictures", sizes.join(", "));
+        }
     }
     if !facts.bones.is_empty() && section(ui, "Bones##model_bones", false) {
         for bone in &facts.bones {
@@ -162,18 +232,28 @@ fn distances(ui: &Ui, column: f32, facts: &Facts) -> Option<Distances> {
 /// it between frames, as the file dialog runs a message loop of its own.
 pub fn perform(hwnd: HWND, state: &mut EditorState) -> Result<(), String> {
     let models = &mut state.models;
-    let mut result = models.finish_import();
+    let materials = &mut state.materials;
+    let mut result = Ok(());
+    if let Some(imported) = models.finish_import() {
+        result = imported;
+        // The import may have added some, even if it failed.
+        materials.scan();
+    }
     if std::mem::take(&mut models.save_asked) {
         result = result.and(models.save_distances());
     }
+    if let Some((index, material)) = models.assign_asked.take() {
+        result = result.and(models.assign(index, material));
+    }
     if std::mem::take(&mut models.again_asked) {
-        result = result.and(models.import_again());
+        let deposit = materials.deposit();
+        result = result.and(deposit.and_then(|deposit| models.import_again(deposit)));
     }
     if std::mem::take(&mut models.import_asked) {
         let kind = ("USD model", usd::EXTENSIONS.as_slice());
         let chosen = choose_path(hwnd, Dialog::Open, None, kind);
         result = result.and(chosen.and_then(|path| match path {
-            Some(path) => models.import(&path),
+            Some(path) => models.import(&path, materials.deposit()?),
             None => Ok(()),
         }));
     }

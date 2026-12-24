@@ -38,7 +38,8 @@ pub fn draw(sketch: &Sketch, state: &mut EditorState, models: &Models, pane: &mu
         // The Model panel says why.
         _ => return,
     };
-    view.refresh(area.pixels, sketch.seconds, id, facts);
+    let bounds = [facts.min, facts.max];
+    view.refresh(area.pixels, sketch.seconds, id, bounds, facts.levels.len());
     if orbit::show(sketch, &area, pane, &mut view.camera) {
         view.frame();
     }

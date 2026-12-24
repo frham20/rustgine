@@ -2,8 +2,9 @@
 //! own: the frames only submit the commands that it recorded.
 
 use crate::{
-    ecs::id::ModelId,
+    ecs::id::{MaterialId, ModelId},
     gpu::{texture, upload_to_gpu, Descriptors},
+    materials::{self, Params},
     models::{
         file,
         hit::Solid,
@@ -64,27 +65,45 @@ pub(super) struct Upload {
     pub staging: Vec<ID3D12Resource>,
 }
 
+/// Recorded commands that fill a material, with all that they read.
+pub(super) struct MaterialUpload {
+    pub params: Params,
+    /// Where the colour, normal and surface pictures are in `views`.
+    pub pictures: [Option<usize>; 3],
+    pub textures: Vec<ID3D12Resource>,
+    /// A view of each picture, which the shaders cannot see.
+    pub views: Descriptors,
+    pub list: ID3D12GraphicsCommandList,
+    pub allocator: ID3D12CommandAllocator,
+    pub staging: Vec<ID3D12Resource>,
+}
+
 struct Request {
-    id: ModelId,
     ticket: u64,
     source: Source,
 }
 
-/// Where a model comes from.
+/// What to load, and where it comes from.
 pub(super) enum Source {
-    File(PathBuf),
+    File(ModelId, PathBuf),
     /// The program made it.
     Made(Box<Model>),
+    Material(MaterialId, PathBuf),
+}
+
+pub(super) enum Loaded {
+    Model(ModelId, std::result::Result<Upload, String>),
+    Material(MaterialId, std::result::Result<MaterialUpload, String>),
 }
 
 pub(super) struct Answer {
-    pub id: ModelId,
     /// The one that the request was given.
     pub ticket: u64,
-    pub upload: std::result::Result<Upload, String>,
+    pub loaded: Loaded,
 }
 
-/// The thread that loads the models, one after the other. It ends with this.
+/// The thread that loads the models and the materials, one after the other. It ends
+/// with this.
 pub(super) struct Loader {
     requests: Sender<Request>,
     answers: Receiver<Answer>,
@@ -96,15 +115,25 @@ impl Loader {
         let (done, answers) = channel();
         let device = device.clone();
         thread::spawn(move || {
-            for Request { id, ticket, source } in work {
-                let model = match source {
-                    Source::File(path) => file::load(&path),
-                    Source::Made(model) => Ok(*model),
+            for Request { ticket, source } in work {
+                let of_model = |model: std::result::Result<Model, String>| {
+                    model.and_then(|model| {
+                        unsafe { upload(&device, model) }.map_err(|error| error.to_string())
+                    })
                 };
-                let upload = model.and_then(|model| {
-                    unsafe { upload(&device, model) }.map_err(|error| error.to_string())
-                });
-                if done.send(Answer { id, ticket, upload }).is_err() {
+                let loaded = match source {
+                    Source::File(id, path) => Loaded::Model(id, of_model(file::load(&path))),
+                    Source::Made(model) => Loaded::Model(model.id, of_model(Ok(*model))),
+                    Source::Material(id, path) => Loaded::Material(
+                        id,
+                        materials::file::load(&path).and_then(|(_, material)| {
+                            let pictures = material.pictures()?;
+                            unsafe { upload_material(&device, material.params, pictures) }
+                                .map_err(|error| error.to_string())
+                        }),
+                    ),
+                };
+                if done.send(Answer { ticket, loaded }).is_err() {
                     return;
                 }
             }
@@ -112,15 +141,64 @@ impl Loader {
         Self { requests, answers }
     }
 
-    pub fn ask(&self, id: ModelId, ticket: u64, source: Source) {
+    pub fn ask(&self, ticket: u64, source: Source) {
         // The thread only ends with the loader, or with a failure of its own, after
         // which nothing more is loaded.
-        let _ = self.requests.send(Request { id, ticket, source });
+        let _ = self.requests.send(Request { ticket, source });
     }
 
     pub fn answers(&self) -> impl Iterator<Item = Answer> + '_ {
         self.answers.try_iter()
     }
+}
+
+unsafe fn upload_material(
+    device: &ID3D12Device,
+    params: Params,
+    [color, normal, surface]: [Option<Picture>; 3],
+) -> Result<MaterialUpload> {
+    let allocator: ID3D12CommandAllocator =
+        device.CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT)?;
+    let list: ID3D12GraphicsCommandList =
+        device.CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, &allocator, None)?;
+    let colored = if params.cutoff > 0.0 {
+        Content::Cutout(params.cutoff)
+    } else {
+        Content::Color
+    };
+    let given = [
+        (color, colored),
+        (normal, Content::Data),
+        (surface, Content::Data),
+    ];
+    let views = Descriptors::waiting(device, given.len() as u32)?;
+    let mut staging = Vec::new();
+    let mut textures = Vec::new();
+    let mut pictures = [None; 3];
+    for (place, (picture, content)) in pictures.iter_mut().zip(given) {
+        let Some(picture) = picture else {
+            continue;
+        };
+        *place = Some(textures.len());
+        textures.push(upload_mips(
+            device,
+            &list,
+            views.cpu(textures.len()),
+            &mut staging,
+            &description(&picture, content),
+            &[&with_levels(&picture, content)],
+        )?);
+    }
+    list.Close()?;
+    Ok(MaterialUpload {
+        params,
+        pictures,
+        textures,
+        views,
+        list,
+        allocator,
+        staging,
+    })
 }
 
 unsafe fn upload(device: &ID3D12Device, model: Model) -> Result<Upload> {

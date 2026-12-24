@@ -34,10 +34,13 @@ cbuffer ModelMaterial : register(b4) {
     float materialRoughness;
     float materialCutoff;
     uint modelBits;
+    float materialNormalStrength;
+    float2 materialTiling; // How many times the pictures repeat.
 }
 static const uint HAS_COLOR = 1;
 static const uint HAS_NORMAL = 2;
 static const uint HAS_SURFACE = 4;
+static const uint GREEN_DOWN = 8;
 
 ModelSurface placed(ModelVertex v, Placement at) {
     float4 place = float4(v.p, 1);
@@ -79,27 +82,35 @@ GBuffer modelMaterial(ModelSurface input, bool front, float4 texel) {
     float3 base = materialColor;
     if (modelBits & HAS_COLOR) base *= texel.rgb;
     float metal = materialMetal, rough = materialRoughness;
-    float3 surface = modelSurface.Sample(wrapSampler, input.uv).rgb;
+    float2 uv = input.uv * materialTiling;
+    float3 surface = modelSurface.Sample(wrapSampler, uv).rgb;
     if (modelBits & HAS_SURFACE) {
         rough *= surface.g;
         metal *= surface.b;
     }
-    float3 bump = modelNormal.Sample(wrapSampler, input.uv).rgb;
-    if (modelBits & HAS_NORMAL) n = bumped(n, input.toSurface, input.uv, bump);
+    float3 bump = modelNormal.Sample(wrapSampler, uv).rgb;
+    if (modelBits & GREEN_DOWN) bump.g = 1 - bump.g;
+    // The basis comes from the coordinates before they repeat, so that another tiling
+    // across than down does not lean the relief.
+    if (modelBits & HAS_NORMAL) n = bumped(n, input.toSurface, input.uv, bump, materialNormalStrength);
     // A perfect mirror would show the Sun as a point.
     return materialSample(saturate(base), n, saturate(metal), clamp(rough, 0.05, 1), MATERIAL_STANDARD);
 }
 
+float4 colorTexel(ModelSurface input) {
+    return modelColor.Sample(wrapSampler, input.uv * materialTiling);
+}
+
 GBuffer model_ps(ModelSurface input, bool front : SV_IsFrontFace) {
-    return modelMaterial(input, front, modelColor.Sample(wrapSampler, input.uv));
+    return modelMaterial(input, front, colorTexel(input));
 }
 
 GBuffer model_cutout_ps(ModelSurface input, bool front : SV_IsFrontFace) {
-    float4 texel = modelColor.Sample(wrapSampler, input.uv);
+    float4 texel = colorTexel(input);
     clip(texel.a - materialCutoff);
     return modelMaterial(input, front, texel);
 }
 
 void model_shadow_ps(ModelSurface input) {
-    clip(modelColor.Sample(wrapSampler, input.uv).a - materialCutoff);
+    clip(colorTexel(input).a - materialCutoff);
 }

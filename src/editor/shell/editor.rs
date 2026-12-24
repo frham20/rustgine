@@ -146,7 +146,12 @@ impl Editor {
             carried: None,
             over: false,
         }));
-        let kinds = [Workspace::Trees, Workspace::Biomes, Workspace::Models];
+        let kinds = [
+            Workspace::Trees,
+            Workspace::Biomes,
+            Workspace::Models,
+            Workspace::Materials,
+        ];
         Self::with_role(role, &kinds, main, shared, window, cx)
     }
 

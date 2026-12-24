@@ -85,3 +85,24 @@ impl ModelId {
         self.0.get()
     }
 }
+
+/// Tells a material of the library apart from every other. The models keep it, so the
+/// file of a material can be renamed.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Debug)]
+pub struct MaterialId(NonZeroU64);
+
+impl MaterialId {
+    /// A new identity.
+    pub fn random() -> Self {
+        Self(random_bits())
+    }
+
+    /// The identity with these bits; `None` for zero, which means no material.
+    pub fn from_bits(bits: u64) -> Option<Self> {
+        NonZeroU64::new(bits).map(Self)
+    }
+
+    pub fn bits(self) -> u64 {
+        self.0.get()
+    }
+}

@@ -1,6 +1,6 @@
 //! What a model is made of.
 
-use crate::ecs::id::ModelId;
+use crate::ecs::id::{MaterialId, ModelId};
 use glam::{Mat4, Vec3};
 
 /// The most levels of detail of a model.
@@ -82,10 +82,15 @@ impl Level {
     }
 }
 
-/// How a surface looks. The numbers multiply the pictures, where there are any.
+/// How a surface of a model looks: a material of the library that it refers to, or else
+/// what the model holds itself. The numbers multiply the pictures, where there are any.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Material {
+    /// What the file that was imported calls it.
     pub name: String,
+    /// The material of the library that is drawn in place of what follows. Without it,
+    /// or if the library no longer has it, what follows is drawn.
+    pub link: Option<MaterialId>,
     /// Linear.
     pub color: [f32; 3],
     pub metal: f32,
@@ -106,6 +111,7 @@ impl Default for Material {
     fn default() -> Self {
         Self {
             name: "Default".into(),
+            link: None,
             color: [0.18; 3],
             metal: 0.0,
             roughness: 0.5,
@@ -119,7 +125,7 @@ impl Default for Material {
 }
 
 /// RGBA, 8 bits a channel, the top row first.
-#[derive(Clone, PartialEq, Debug)]
+#[derive(Clone, PartialEq, Default, Debug)]
 pub struct Picture {
     pub size: [u32; 2],
     pub rgba: Vec<u8>,
@@ -204,6 +210,43 @@ pub struct Model {
     pub levels: Vec<Level>,
     pub materials: Vec<Material>,
     pub pictures: Vec<Picture>,
+}
+
+impl Model {
+    /// Has the material at `index` be a material of the library. What the model held of
+    /// it is dropped, with the pictures that nothing else wears.
+    pub fn link(&mut self, index: usize, material: MaterialId) {
+        if let Some(own) = self.materials.get_mut(index) {
+            *own = Material {
+                name: std::mem::take(&mut own.name),
+                link: Some(material),
+                double_sided: own.double_sided,
+                ..Material::default()
+            };
+        }
+        self.drop_unworn_pictures();
+    }
+
+    fn drop_unworn_pictures(&mut self) {
+        let mut places = vec![None; self.pictures.len()];
+        let mut kept = Vec::new();
+        for material in &mut self.materials {
+            for map in [
+                &mut material.color_map,
+                &mut material.normal_map,
+                &mut material.surface_map,
+            ] {
+                if let Some(old) = map.map(|picture| picture as usize) {
+                    let place = *places[old].get_or_insert_with(|| {
+                        kept.push(std::mem::take(&mut self.pictures[old]));
+                        kept.len() as u32 - 1
+                    });
+                    *map = Some(place);
+                }
+            }
+        }
+        self.pictures = kept;
+    }
 }
 
 /// The box around the vertices of a level.

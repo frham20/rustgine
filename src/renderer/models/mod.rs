@@ -3,15 +3,18 @@
 
 mod batches;
 mod loading;
+mod materials;
 
 use self::{
     batches::{Batch, Batches, Placement, Shape},
-    loading::{Answer, GpuModel, Loader, Source, Upload},
+    loading::{Answer, GpuModel, Loaded, Loader, Source, Upload},
+    materials::{MaterialEntry, ReadyMaterial},
 };
 use super::layout::{BUFFER_COUNT, MODEL_MATERIALS, MODEL_PICTURES_SRV, PICTURES_PER_MATERIAL};
 use crate::{
-    ecs::id::ModelId,
+    ecs::id::{MaterialId, ModelId},
     gpu::{buffer, transition, upload, Descriptors, SRV},
+    materials::Params,
     models::model::{Bone, Distances, Material, Model, Skin, Vertex},
     pipeline::{
         ModelFaces, ModelPipelines, SurfacePass, INSTANCE_BASE_ROOT, MODEL_CONSTANTS,
@@ -31,6 +34,7 @@ use windows::{
 const HAS_COLOR: u32 = 1;
 const HAS_NORMAL: u32 = 2;
 const HAS_SURFACE: u32 = 4;
+const GREEN_DOWN: u32 = 8;
 
 /// The root parameter of the placements, `t2`.
 const PLACEMENTS_ROOT: u32 = 4;
@@ -45,6 +49,8 @@ struct MaterialConstants {
     roughness: f32,
     cutoff: f32,
     bits: u32,
+    normal_strength: f32,
+    tiling: [f32; 2],
 }
 const _: () = assert!(size_of::<MaterialConstants>() == 4 * MODEL_CONSTANTS as usize);
 
@@ -78,6 +84,7 @@ struct Entry {
 #[derive(Default)]
 struct Retired {
     models: Vec<Ready>,
+    materials: Vec<ReadyMaterial>,
     commands: Vec<(ID3D12GraphicsCommandList, ID3D12CommandAllocator)>,
     resources: Vec<ID3D12Resource>,
 }
@@ -94,11 +101,14 @@ pub struct Models {
     pipes: ModelPipelines,
     loader: Loader,
     entries: HashMap<ModelId, Entry>,
+    /// The materials of the library that are on the GPU or on their way.
+    materials: HashMap<MaterialId, MaterialEntry>,
     next_ticket: u64,
     /// The tables of the heap that no material has.
     free: Vec<usize>,
     /// Models that were let go since the last frame.
     dropped: Vec<Ready>,
+    dropped_materials: Vec<ReadyMaterial>,
     /// By frame slot.
     retired: [Retired; BUFFER_COUNT],
     /// What the frames were given, to tell when the shadows change.
@@ -131,9 +141,11 @@ impl Models {
             pipes,
             loader: Loader::new(device),
             entries: HashMap::new(),
+            materials: HashMap::new(),
             next_ticket: 0,
             free: (1..MODEL_MATERIALS).rev().collect(),
             dropped: Vec::new(),
+            dropped_materials: Vec::new(),
             retired: Default::default(),
             instances: Vec::new(),
             changed: false,
@@ -151,7 +163,7 @@ impl Models {
     /// Loads a model, or loads it again if its file changed: the old one is drawn until
     /// the new one is there.
     pub fn load(&mut self, id: ModelId, path: PathBuf) {
-        self.ask(id, Source::File(path));
+        self.ask(id, Source::File(id, path));
     }
 
     /// Takes in a model that no file has. It stays until the end.
@@ -165,7 +177,7 @@ impl Models {
         entry.ticket = self.next_ticket;
         entry.waiting = true;
         entry.made = matches!(source, Source::Made(_));
-        self.loader.ask(id, entry.ticket, source);
+        self.loader.ask(entry.ticket, source);
     }
 
     /// Lets go of the models of the files that `wanted` refuses.
@@ -188,9 +200,13 @@ impl Models {
         self.entries.get(&id)?.failure.as_deref()
     }
 
-    /// Whether a model is still being loaded.
+    /// Whether a model or a material is still being loaded, or about to be.
     pub fn loading(&self) -> bool {
         self.entries.values().any(|entry| entry.waiting)
+            || self.materials.values().any(|entry| entry.waiting)
+            || self
+                .linked_materials()
+                .any(|id| !self.materials.contains_key(&id))
     }
 
     pub fn drawn(&self) -> ModelsDrawn {
@@ -220,13 +236,31 @@ impl Models {
         heap: &Descriptors,
         i: usize,
     ) -> Result<()> {
-        for model in std::mem::take(&mut self.retired[i]).models {
-            let slots = model.looks.iter().map(|look| look.slot);
-            self.free.extend(slots.filter(|&slot| slot != 0));
-        }
+        let done = std::mem::take(&mut self.retired[i]);
+        let of_models = done.models.iter().flat_map(|model| model.looks.iter());
+        let of_materials = done.materials.iter().map(|material| &material.look);
+        let slots = of_models.chain(of_materials).map(|look| look.slot);
+        self.free.extend(slots.filter(|&slot| slot != 0));
         self.retired[i].models.append(&mut self.dropped);
+        self.retired[i]
+            .materials
+            .append(&mut self.dropped_materials);
         let answers: Vec<Answer> = self.loader.answers().collect();
-        for Answer { id, ticket, upload } in answers {
+        for Answer { ticket, loaded } in answers {
+            let (id, upload) = match loaded {
+                Loaded::Model(id, upload) => (id, upload),
+                Loaded::Material(id, upload) => {
+                    if self.awaits_material(id, ticket) {
+                        match upload {
+                            Ok(upload) => {
+                                self.take_in_material(device, queue, heap, i, id, upload)?;
+                            }
+                            Err(error) => self.fail_material(i, id, &error),
+                        }
+                    }
+                    continue;
+                }
+            };
             if self
                 .entries
                 .get(&id)
@@ -447,6 +481,7 @@ impl Models {
             ready.draw(
                 list,
                 heap,
+                |material| self.worn(ready, material, None),
                 (batch.level, batch.posed, batch.run.len() as u32),
                 [MODEL_PICTURES_ROOT, MODEL_MATERIAL_ROOT],
                 // The shadow of what is not cut out has no pixel shader.
@@ -457,14 +492,23 @@ impl Models {
         }
     }
 
+    /// What the material at `index` of a model looks like: the material of the library
+    /// that it refers to, or `instead`, once it is there, and else what the model holds.
+    fn worn<'a>(&'a self, ready: &'a Ready, index: usize, instead: Option<MaterialId>) -> &'a Look {
+        instead
+            .or(ready.gpu.materials[index].link)
+            .and_then(|id| self.materials.get(&id)?.ready.as_ref())
+            .map_or(&ready.looks[index], |material| &material.look)
+    }
+
     /// Draws one copy of a level of a model with the pipelines of someone else, whose
-    /// root parameters for the pictures and for the material are `roots`.
+    /// root parameters for the pictures and for the material are `roots`. With
+    /// `instead`, all of it wears that material of the library.
     pub(super) unsafe fn draw_alone<'a>(
         &self,
         list: &ID3D12GraphicsCommandList,
         heap: &Descriptors,
-        id: ModelId,
-        level: usize,
+        (id, level, instead): (ModelId, usize, Option<MaterialId>),
         roots: [u32; 2],
         pipeline: impl Fn(ModelFaces) -> &'a ID3D12PipelineState,
     ) {
@@ -473,6 +517,7 @@ impl Models {
             ready.draw(
                 list,
                 heap,
+                |material| self.worn(ready, material, instead),
                 (level, false, 1),
                 roots,
                 |_| true,
@@ -512,10 +557,11 @@ impl Ready {
     /// materials. `looks` says which faces need their material, and `set` holds those whose
     /// pipeline is set.
     #[allow(clippy::too_many_arguments)]
-    unsafe fn draw<'a>(
-        &self,
+    unsafe fn draw<'a, 'b>(
+        &'b self,
         list: &ID3D12GraphicsCommandList,
         heap: &Descriptors,
+        worn: impl Fn(usize) -> &'b Look,
         (level, posed, copies): (usize, bool, u32),
         [pictures_root, material_root]: [u32; 2],
         looks: impl Fn(ModelFaces) -> bool,
@@ -547,7 +593,7 @@ impl Ready {
             Format: DXGI_FORMAT_R32_UINT,
         }));
         for part in &level.parts {
-            let look = &self.looks[part.material as usize];
+            let look = worn(part.material as usize);
             if *set != Some((look.faces, posed)) {
                 list.SetPipelineState(pipeline(look.faces, posed));
                 *set = Some((look.faces, posed));
@@ -570,34 +616,68 @@ impl Ready {
 }
 
 impl Look {
+    /// Of a material that a model holds itself.
     fn new(material: &Material, slot: usize) -> Self {
-        let has = |picture: Option<u32>, bit| {
-            if slot != 0 && picture.is_some() {
-                bit
-            } else {
-                0
-            }
+        let pictures = [
+            material.color_map,
+            material.normal_map,
+            material.surface_map,
+        ];
+        let params = Params {
+            color: material.color,
+            metal: material.metal,
+            roughness: material.roughness,
+            cutoff: material.cutoff,
+            double_sided: material.double_sided,
+            ..Params::default()
         };
-        let bits = has(material.color_map, HAS_COLOR)
-            | has(material.normal_map, HAS_NORMAL)
-            | has(material.surface_map, HAS_SURFACE);
-        Self {
+        Self::of_library(&params, pictures.map(|picture| picture.is_some()), slot)
+    }
+
+    /// Of numbers, with the colour, normal and surface pictures that `has` says are in
+    /// the table `slot`. The table 0 holds none.
+    fn of_library(params: &Params, has: [bool; 3], slot: usize) -> Self {
+        let bits = has
+            .into_iter()
+            .zip([HAS_COLOR, HAS_NORMAL, HAS_SURFACE])
+            .filter(|&(has, _)| has && slot != 0)
+            .fold(0, |bits, (_, bit)| bits | bit);
+        let mut look = Self {
             slot,
-            faces: if material.cutoff > 0.0 && bits & HAS_COLOR != 0 {
-                ModelFaces::Cutout
-            } else if material.double_sided {
-                ModelFaces::TwoSided
-            } else {
-                ModelFaces::Front
-            },
+            faces: ModelFaces::Front,
             constants: MaterialConstants {
-                color: material.color,
-                metal: material.metal,
-                roughness: material.roughness,
-                cutoff: material.cutoff,
+                color: [0.0; 3],
+                metal: 0.0,
+                roughness: 0.0,
+                cutoff: 0.0,
                 bits,
+                normal_strength: 0.0,
+                tiling: [1.0; 2],
             },
-        }
+        };
+        look.apply(params);
+        look
+    }
+
+    /// Takes these numbers, with the pictures that it has.
+    fn apply(&mut self, params: &Params) {
+        let bits = self.constants.bits & !GREEN_DOWN;
+        self.faces = if params.cutoff > 0.0 && bits & HAS_COLOR != 0 {
+            ModelFaces::Cutout
+        } else if params.double_sided {
+            ModelFaces::TwoSided
+        } else {
+            ModelFaces::Front
+        };
+        self.constants = MaterialConstants {
+            color: params.color,
+            metal: params.metal,
+            roughness: params.roughness,
+            cutoff: params.cutoff,
+            bits: bits | if params.flip_green { GREEN_DOWN } else { 0 },
+            normal_strength: params.normal_strength,
+            tiling: params.tiling,
+        };
     }
 }
 
