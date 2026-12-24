@@ -42,6 +42,8 @@ enum Kind {
     Plant,
     /// Stands on the ground in Play mode.
     Play,
+    /// Drags the point where the first road of `RG_ROADS` meets others.
+    Roads,
 }
 
 struct Sample {
@@ -234,6 +236,9 @@ impl Measure {
         }
         if which == "plant" {
             kinds = vec![Kind::Plant, Kind::Settle];
+        }
+        if which == "roads" {
+            kinds = vec![Kind::Roads, Kind::Settle];
         }
         if which == "play" {
             kinds = vec![Kind::Play];
@@ -563,7 +568,7 @@ impl Measure {
         self.frame = 0;
         self.samples.clear();
         match kind {
-            Kind::Settle => {}
+            Kind::Settle | Kind::Roads => {}
             Kind::StillHigh | Kind::StrokeSmall | Kind::StrokeLarge | Kind::Plant => {
                 shell.frame_map(state);
             }
@@ -622,6 +627,26 @@ impl Measure {
                 let center = self.center + 250.0 * Vec2::from_angle(angle);
                 tree_tool::plant_at(state, center);
                 println!("PLANT_APPLY ms={:.2}", t.elapsed().as_secs_f64() * 1000.0);
+                self.last_edit = Some(Instant::now());
+            }
+            Kind::Roads if !self.waiting => {
+                let network = state.map.roads.network();
+                let dragged = network.roads().first().map(|road| road.points[1]);
+                let Some((id, point)) =
+                    dragged.and_then(|id| Some((id, network.points().get(&id)?)))
+                else {
+                    return;
+                };
+                // Around a circle, faster than a hand would.
+                let angle = self.samples.len() as f32 * 0.05;
+                let at = point.position + 1.5 * Vec2::from_angle(angle);
+                let t = Instant::now();
+                state.edit_roads(|network| {
+                    if let Some(point) = network.point_mut(id) {
+                        point.position = at;
+                    }
+                });
+                println!("ROADS_APPLY ms={:.2}", t.elapsed().as_secs_f64() * 1000.0);
                 self.last_edit = Some(Instant::now());
             }
             Kind::StrokeSmall | Kind::StrokeLarge if !self.waiting => {

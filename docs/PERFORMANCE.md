@@ -10,7 +10,7 @@ The code is `editor/measure.rs`. `RG_MEASURE=1` with a release build: the editor
 | `RG_SEED`, `RG_PRESET=hills` | Seed (1), preset (High mountains) |
 | `RG_VISTA` | `kind,seed,height,scale,roughness,blend,foot,depth,shore`; kind `mountains\|hills\|flat\|water` |
 | `RG_FLATMAP`, `RG_LOAD=file` | Flat map or a saved one, with its entities, instead of generating. `RG_FLATMAP=60`: with hills of 60 m |
-| `RG_SCENARIOS` | `all` or `stroke`: still high, still low, fly, small stroke, large stroke, settle (`all`); `plant`; `play`; `none` (only show the map); anything else, e.g. `still`: the first three |
+| `RG_SCENARIOS` | `all` or `stroke`: still high, still low, fly, small stroke, large stroke, settle (`all`); `plant`; `play`; `roads` (drags the point where the first road of `RG_ROADS` forks, then settles); `none` (only show the map); anything else, e.g. `still`: the first three |
 | `RG_POSE=low` | Low camera when nothing is measured |
 | `RG_CAM` | `x,z,height,yaw,pitch` for still phases and captures |
 | `RG_ROAD_CAM` | `road,s,distance,yaw,pitch`: looks at a place `s` metres along a road of `RG_ROADS`, from that far; the yaw is from the direction of the road |
@@ -51,6 +51,8 @@ Other views at 5 km: sowing trees 5.0, Play 6.75 (when it filled the window); Wa
 Cloud pass by preset, worst view (16 km lake), ms: fair cumulus 1.10, tall 1.41, cumulonimbus 1.47, stratus 0.93, stratocumulus 0.85, altocumulus 1.22, cirrocumulus 0.64, cirrus 0.10, cirrostratus 0.08, mixed 1.14. **Budget: keep the cloud pass at or under 1.5 ms.**
 
 CPU and memory (5 km / 16 km): idle frame about 1 ms CPU and 58 allocations; terrain update in a stroke about 0.7 to 1.8 ms; generation 1.05 s (512 cells) / 5.1 s (1 024); load on the GPU 29 / 126 ms; save and load 5+6 / 14+11 ms; video memory 260 MB at startup, about 530 / 665 MB once drawn. Release rebuild after a shader change: 5.5 s.
+
+Roads (5 km, 4 m spacing, `RG_FLATMAP=60`, a low view of an intersection in the grass, three runs each): the generation of the grass goes from 0.05 to 0.11 ms, since it looks the roads up; everything else, the roads themselves included, is within the noise (GPU mean 1.66 to 1.69 ms without, 1.67 to 1.85 with six roads). Dragging the point where three of them meet (`RG_SCENARIOS=roads`, hills with a forest): 4.4 ms to lay the roads and dig the ground again, 8 ms to send it all to the GPU, every frame; the water and the trees follow 0.4 s after the last move. On finer grids than the editor offers yet, laying the roads and digging takes about 4 ms at 1 m and 9 ms at 0.5 m, on 4 097² samples as on 8 193².
 
 Lights of the entities (still views at 5 km, maximised window, `lighting` interval and GPU mean, ms; `RG_LIGHTS=count,range,intensity`; the effect off, or no lights, costs nothing measurable):
 
