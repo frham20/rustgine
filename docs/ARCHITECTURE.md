@@ -22,9 +22,10 @@ Dependencies (`Cargo.toml`): `windows`, `glam`, `rayon`, `gpui-kit` (the interfa
 | `src/scene.rs` | `Frame` constants, `Animation` (the clocks of the wind), the settings structs of the effects |
 | `src/camera.rs`, `src/fps.rs` | Fly camera, frame pacing |
 | `src/vehicle.rs`, `src/vehicle/` | The Jeep of Play: its physics, its camera, the bones of its model and its placeholder ([VEHICLE](VEHICLE.md)) (no Direct3D) |
+| `src/logic.rs`, `src/logic/` | The game logic that runs the entities while Play does ([LOGIC](LOGIC.md)) |
 | `src/clouds.rs` | Cloud layers, presets, drift |
 | `src/atmosphere.rs` | The atmosphere of a map (time, Sun, air, lens, clouds, god rays) as data, and its words in `.rgterrain` (no Direct3D) |
-| `src/ecs.rs`, `src/ecs/` | The entities of a scene as data: identity, names, hierarchy, transform, camera, light and model components ([ENTITIES](ENTITIES.md)) (no Direct3D) |
+| `src/ecs.rs`, `src/ecs/` | The entities of a scene as data: identity, names, hierarchy, transform, camera, light, model and logic components ([ENTITIES](ENTITIES.md)) (no Direct3D) |
 | `src/grass.rs`, `src/grass/compute.rs` | Grass |
 | `src/terrain.rs`, `src/terrain/` | The map and all that derives from it; the generator; the quadtree that draws it |
 | `src/roads.rs`, `src/roads/` | The roads: the network, its shape in space, the ground dug and filled under it, their triangles (drawn by `renderer/roads.rs`), the section of the map file ([ROADS](ROADS.md)) |
@@ -36,7 +37,7 @@ Dependencies (`Cargo.toml`): `windows`, `glam`, `rayon`, `gpui-kit` (the interfa
 | `assets/` | Terrain tiles (DDS, see [assets/terrain/README.md](../assets/terrain/README.md)), cloud noise, icon atlas |
 | `tools/` | Python scripts that bake the cloud noise and the rock detail slopes |
 
-**Dependency rule:** the editor depends on the engine, never the reverse. `src/terrain/map.rs`, `generator/`, `trees.rs`, `vista.rs`, `water.rs`, `surroundings.rs`, `floor.rs`, everything in `src/trees/`, `src/roads/` and everything in `src/biomes/`, `src/ecs/`, `src/models/`, `src/materials/`, `src/vehicle/` and `src/atmosphere.rs` use no Direct3D.
+**Dependency rule:** the editor depends on the engine, never the reverse. `src/terrain/map.rs`, `generator/`, `trees.rs`, `vista.rs`, `water.rs`, `surroundings.rs`, `floor.rs`, everything in `src/trees/`, `src/roads/` and everything in `src/biomes/`, `src/ecs/`, `src/models/`, `src/materials/`, `src/vehicle/` and `src/atmosphere.rs` use no Direct3D. Nor does `src/logic/`, which only asks `renderer::Models` about the models that it moves.
 
 ## Startup (`main.rs`)
 

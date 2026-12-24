@@ -487,19 +487,15 @@ pub unsafe fn run(host: Host, renderer: &mut Renderer) -> AppResult<()> {
                     && (!refining || waited.elapsed() >= MAX_CAPTURE_WAIT)
             });
             let shot = measure.as_ref().and_then(|measure| measure.fly_shot());
-            // Before the rest of the scene, which the player may carry.
-            let played = shell
-                .playing
-                .as_mut()
-                .map(|game| game.show(&mut state.entities, renderer.models()));
             let camera = shell.view_camera(&state.entities);
             let lights = view_panel::scene_lights(&state.entities);
-            let mut models = view_panel::scene_models(
-                &state.entities,
-                shell.playing.as_ref().and_then(|game| game.player()),
-            );
+            // What the logics of the game show, in place of some of the models of the
+            // entities.
+            let shown = shell.playing.as_ref().map(|game| &game.shown);
+            let mut models =
+                view_panel::scene_models(&state.entities, shown.map_or(&[], |shown| &shown.hidden));
             models.extend(shell.dropping.clone());
-            models.extend(played.into_iter().flatten());
+            models.extend(shown.iter().flat_map(|shown| shown.models.iter().cloned()));
             let kind = shell.library.workspace;
             let shows_preview = shows_library && shell.library.pane.rect.is_some();
             let previewed = (kind == Workspace::Models && shows_preview)

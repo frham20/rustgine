@@ -78,10 +78,11 @@ fn axle_share(front: bool) -> f32 {
 }
 
 /// The force between the body and a hub, which pushes them apart: the spring, the shock
-/// absorber and the stops. `closing` is the speed at which they come together.
-pub fn suspension(front: bool, travel: f32, closing: f32) -> f32 {
+/// absorber and the stops. `closing` is the speed at which they come together, and
+/// `stiffness` is a factor of the rate of the spring.
+pub fn suspension(front: bool, travel: f32, closing: f32, stiffness: f32) -> f32 {
     // 125 and 174 lb/in.
-    let rate = if front { 21_900.0 } else { 30_500.0 };
+    let rate = stiffness * if front { 21_900.0 } else { 30_500.0 };
     let carried = GRAVITY * SPRUNG_KG * axle_share(front) * 0.5;
     let damping = if travel > BUMP_M {
         STOP_DAMPING

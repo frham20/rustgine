@@ -10,13 +10,15 @@ use super::{
 use crate::{
     ecs::{
         component::{
-            Camera, Light, LightKind, Model, MAX_FOV_DEG, MAX_INTENSITY, MAX_NEAR_M, MAX_RANGE_M,
-            MAX_SPOT_ANGLE_DEG, MIN_FOV_DEG, MIN_NEAR_M, MIN_RANGE_M, MIN_SPOT_ANGLE_DEG,
+            Camera, Light, LightKind, Logic, Model, Value, MAX_FOV_DEG, MAX_INTENSITY, MAX_NEAR_M,
+            MAX_RANGE_M, MAX_SPOT_ANGLE_DEG, MIN_FOV_DEG, MIN_NEAR_M, MIN_RANGE_M,
+            MIN_SPOT_ANGLE_DEG,
         },
         id::EntityId,
         transform::{Transform, MAX_POSITION_M, MAX_SCALE, MIN_SCALE},
     },
     editor::{assets::Asset, EditorState},
+    logic::{self, Visitor, LOGICS},
     terrain::floor::Floor,
 };
 use glam::{Vec2, Vec3};
@@ -39,6 +41,7 @@ pub fn draw(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
     camera(ui, state, shell, id);
     light(ui, state, id);
     model(ui, state, shell, id);
+    logic(ui, state, id);
     ui.space();
     add_component(ui, state, id);
 }
@@ -390,12 +393,137 @@ fn model(ui: &Ui, state: &mut EditorState, shell: &mut Shell, id: EntityId) {
     }
 }
 
+fn logic(ui: &Ui, state: &mut EditorState, id: EntityId) {
+    let Some(old) = state.entities.get::<Logic>(id) else {
+        return;
+    };
+    if !section(ui, "Logic##entity_logic", true) {
+        return;
+    }
+    let mut logic = old.clone();
+    let known = logic::find(&logic.name);
+    let defaults = known.map(logic::Registration::defaults).unwrap_or_default();
+    let mut labels = vec!["Logic"];
+    labels.extend(defaults.iter().map(|&(name, _)| name));
+    let column = value_column(ui, &labels);
+    label(ui, column, "Logic");
+    let missing = known.is_none() && !logic.name.is_empty();
+    let mut names = vec!["None"];
+    names.extend(LOGICS.iter().map(|registration| registration.name));
+    let listed = LOGICS
+        .iter()
+        .position(|registration| registration.name == logic.name);
+    let mut choice = listed.map_or(0, |index| index + 1);
+    if missing {
+        choice = names.len();
+        names.push("Missing logic");
+    }
+    if ui.combo("##logic", &mut choice, &names) && choice <= LOGICS.len() {
+        // The parameters of another logic mean nothing to this one.
+        logic = Logic {
+            name: choice
+                .checked_sub(1)
+                .map_or_else(String::new, |index| LOGICS[index].name.to_owned()),
+            params: Vec::new(),
+        };
+    }
+    tooltip(ui, "Code of the game that runs the entity while Play does.");
+    if missing {
+        ui.text_wrapped(format!(
+            "The program has no logic called {}. The scene keeps it and its parameters.",
+            old.name
+        ));
+    }
+    if let Some(registration) = logic::find(&logic.name) {
+        ui.text_wrapped(registration.help);
+        // Of the logic that was there when the panel was named.
+        if logic.name == old.name {
+            registration.create(&old).params(&mut Controls {
+                ui,
+                column,
+                defaults: &defaults,
+                logic: &mut logic,
+            });
+        }
+        let _disabled = ui.disabled(logic.params.is_empty());
+        if ui.wide_button("Reset parameters") {
+            logic.params.clear();
+        }
+    }
+    if logic != old {
+        state.edit_entities().insert(id, logic);
+    }
+    if ui.wide_button("Remove Logic") {
+        state.edit_entities().remove_component::<Logic>(id);
+    }
+}
+
+/// Draws a control for each parameter of a logic, and keeps in the component the values
+/// that are not those of the code.
+struct Controls<'a> {
+    ui: &'a Ui,
+    column: f32,
+    defaults: &'a [(&'static str, Value)],
+    logic: &'a mut Logic,
+}
+
+impl Controls<'_> {
+    fn keep(&mut self, name: &str, value: Value) {
+        let default = self.defaults.iter().any(|&(n, v)| n == name && v == value);
+        self.logic.set(name, (!default).then_some(value));
+    }
+}
+
+impl Visitor for Controls<'_> {
+    fn flag(&mut self, name: &'static str, help: &'static str, value: &mut bool) {
+        label(self.ui, self.column, name);
+        if self.ui.checkbox(&format!("##logic {name}"), value) {
+            self.keep(name, Value::Flag(*value));
+        }
+        tooltip(self.ui, help);
+    }
+
+    fn number(
+        &mut self,
+        name: &'static str,
+        help: &'static str,
+        range: [f32; 2],
+        format: &'static str,
+        value: &mut f32,
+    ) {
+        label(self.ui, self.column, name);
+        let id = format!("##logic {name}");
+        if self.ui.slider(&id, range, Scale::Linear, format, value) {
+            self.keep(name, Value::Number(*value));
+        }
+        tooltip(self.ui, help);
+    }
+
+    fn vector(
+        &mut self,
+        name: &'static str,
+        help: &'static str,
+        [min, max]: [f32; 2],
+        formats: [&'static str; 3],
+        value: &mut [f32; 3],
+    ) {
+        label(self.ui, self.column, name);
+        let id = format!("logic {name}");
+        let speed = f64::from(max - min) / 1000.0;
+        if row3(self.ui, &id, formats, speed, [(min, max); 3], value) {
+            self.keep(name, Value::Vector(*value));
+        }
+        tooltip(self.ui, help);
+    }
+}
+
 /// The button that adds a component that the entity lacks.
 fn add_component(ui: &Ui, state: &mut EditorState, id: EntityId) {
     let has_camera = state.entities.get::<Camera>(id).is_some();
     let has_light = state.entities.get::<Light>(id).is_some();
     let has_model = state.entities.get::<Model>(id).is_some();
-    let _disabled = ui.disabled(has_camera && has_light && has_model);
+    let has_logic = state.entities.get::<Logic>(id).is_some();
+    let _disabled = ui.disabled(has_camera && has_light && has_model && has_logic);
     let mut kinds = Vec::new();
     if !has_camera {
         kinds.push(("Camera", ""));
@@ -406,11 +534,15 @@ fn add_component(ui: &Ui, state: &mut EditorState, id: EntityId) {
     if !has_model {
         kinds.push(("Model", ""));
     }
+    if !has_logic {
+        kinds.push(("Logic", ""));
+    }
     let picked = ui.menu_button("Add component", &kinds);
     match picked.map(|index| kinds[index].0) {
         Some("Camera") => drop(state.edit_entities().insert(id, Camera::default())),
         Some("Light") => drop(state.edit_entities().insert(id, Light::default())),
-        Some(_) => drop(state.edit_entities().insert(id, Model::default())),
+        Some("Model") => drop(state.edit_entities().insert(id, Model::default())),
+        Some(_) => drop(state.edit_entities().insert(id, Logic::default())),
         None => {}
     }
 }

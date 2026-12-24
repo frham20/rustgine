@@ -6,8 +6,9 @@ use crate::camera::{Camera, LOOK_SENSITIVITY};
 use glam::{Vec2, Vec3};
 use std::f32::consts::{PI, TAU};
 
-/// From the camera to what it looks at, which is this high above the center of mass.
+/// From the camera to what it looks at, unless another distance is asked for.
 pub const DISTANCE_M: f32 = 7.0;
+/// What it looks at is this high above the center of mass.
 const TARGET_M: f32 = 0.6;
 /// Radians, positive looking up.
 const START_PITCH: f32 = -0.22;
@@ -24,6 +25,7 @@ const HEIGHT_RATE: f32 = 9.0;
 const OVER_WATER_M: f32 = 0.5;
 
 pub struct Chase {
+    distance: f32,
     yaw: f32,
     pitch: f32,
     /// Seconds since the mouse last moved.
@@ -32,8 +34,10 @@ pub struct Chase {
 }
 
 impl Chase {
-    pub fn new(vehicle: &Vehicle, yaw: f32) -> Self {
+    /// `distance` is that from the camera to what it looks at.
+    pub fn new(vehicle: &Vehicle, yaw: f32, distance: f32) -> Self {
         Self {
+            distance,
             yaw,
             pitch: START_PITCH,
             idle: IDLE_SECONDS,
@@ -71,7 +75,7 @@ impl Chase {
         let at = vehicle.position();
         let target = Vec3::new(at.x, self.height + TARGET_M, at.z);
         (camera.yaw, camera.pitch) = (self.yaw.rem_euclid(TAU), self.pitch);
-        camera.eye = target - camera.forward() * DISTANCE_M;
+        camera.eye = target - camera.forward() * self.distance;
         let lowest = lowest(Vec2::new(camera.eye.x, camera.eye.z)).max(water + OVER_WATER_M);
         if camera.eye.y < lowest {
             camera.eye.y = lowest;

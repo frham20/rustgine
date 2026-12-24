@@ -59,6 +59,8 @@ pub struct Rig {
     joints: Vec<Joint>,
     /// The bones of the wheels, in the order of `Vehicle::wheels`.
     wheels: Option<[usize; 4]>,
+    /// The way that the front of the model faces, in its own space.
+    front: Vec3,
 }
 
 /// The words of a name in lowercase: `Wheel_FL`, `wheelFL` and `FLWheel` have the same.
@@ -107,6 +109,11 @@ fn find_wheels(bones: &[Bone], names: &[Vec<String>]) -> Option<[usize; 4]> {
 }
 
 impl Rig {
+    /// The way that the front of the model faces, in its own space.
+    pub fn front(&self) -> Vec3 {
+        self.front
+    }
+
     /// For a model with these bones, whose box starts at `min` and ends at `max`. `scale`
     /// is that of its entity. A model without the bones of four wheels moves in one piece:
     /// it is taken to face -Z.
@@ -149,6 +156,7 @@ impl Rig {
             to_vehicle,
             joints,
             wheels,
+            front: turn.inverse() * Vec3::NEG_Z,
         }
     }
 

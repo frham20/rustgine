@@ -370,10 +370,12 @@ impl World {
             cameras,
             lights,
             models,
+            logics,
         } = &mut self.columns;
         cameras.set(index, None);
         lights.set(index, None);
         models.set(index, None);
+        logics.set(index, None);
         let slot = &mut self.slots[index];
         slot.entity = None;
         slot.generation = slot.generation.wrapping_add(1);
@@ -413,6 +415,7 @@ impl World {
                 cameras,
                 lights,
                 models,
+                logics,
             } = &mut self.columns;
             let (from, to) = (handle.index as usize, copy.index as usize);
             // A copy of the camera that plays does not play.
@@ -422,9 +425,11 @@ impl World {
             });
             let light = lights.get(from).copied();
             let model = models.get(from).copied();
+            let logic = logics.get(from).cloned();
             cameras.set(to, camera);
             lights.set(to, light);
             models.set(to, model);
+            logics.set(to, logic);
         }
         self.entity(copies[&original])
             .map(|entity| entity.id)
@@ -655,7 +660,7 @@ impl World {
 
     pub fn get<C: Component>(&self, id: EntityId) -> Option<C> {
         let handle = self.handle(id)?;
-        C::column(&self.columns).get(handle.index as usize).copied()
+        C::column(&self.columns).get(handle.index as usize).cloned()
     }
 
     /// Gives the entity the component, in place of one of its kind that it has.
@@ -675,7 +680,7 @@ impl World {
         let column = C::column(&self.columns);
         column.indices().filter_map(|index| {
             let entity = self.slots.get(index)?.entity.as_ref()?;
-            Some((entity.id, *column.get(index)?))
+            Some((entity.id, column.get(index)?.clone()))
         })
     }
 

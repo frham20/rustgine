@@ -43,6 +43,7 @@ use crate::{
     camera::Camera,
     ecs::{component::Camera as EntityCamera, id::EntityId, world::World},
     interface::{Sketch, VK_ESCAPE, VK_HOME},
+    logic::Session,
     renderer::{Guide, RenderMode, Renderer, RoadMark},
     scene::{Animation, ModelInstance},
 };
@@ -141,8 +142,8 @@ pub struct Shell {
     pub fps: u32,
     /// Set by the View menu: every setting goes back to its default.
     pub reset_settings: bool,
-    /// The vehicle and its camera, while the game plays.
-    pub playing: Option<play::Game>,
+    /// The logics of the scene, while the game plays.
+    pub playing: Option<Session>,
     /// The camera entity that the view shows the scene through, in place of the
     /// editor's camera, which it leaves as it was.
     pub through: Option<EntityId>,
@@ -233,7 +234,7 @@ pub fn views(sketch: &Sketch, state: &mut EditorState, shell: &mut Shell, render
         play::stop(state, shell);
     }
     if shell.playing.is_some() {
-        play::frame(sketch, state, shell);
+        play::frame(sketch, state, shell, renderer.models());
         return;
     }
     file_menu::shortcuts(sketch, state);
@@ -346,18 +347,11 @@ fn menus(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
     });
 }
 
-/// The speed and the gear of the vehicle, and the keys that drive it.
+/// What the logic that has the keys says, such as the speed of the Jeep, and how to leave.
 fn play_status(shell: &Shell) -> String {
-    let Some(game) = &shell.playing else {
-        return String::new();
-    };
-    let (speed, gear) = (game.vehicle.speed().abs() * 3.6, game.vehicle.gear());
-    let remark = (game.remark).map_or_else(String::new, |remark| format!("{remark}   |   "));
-    format!(
-        "{remark}{speed:.0} km/h   Gear {gear}   |   W accelerate   S brake, reverse   A/D steer   \
-         Space handbrake   Esc leaves Play   |   {} FPS",
-        shell.fps
-    )
+    let said = shell.playing.as_ref().and_then(Session::status);
+    let said = said.map_or_else(String::new, |said| format!("{said}   "));
+    format!("{said}Esc leaves Play   |   {} FPS", shell.fps)
 }
 
 /// The facts of the map on the left of the status bar, and the controls on the right.

@@ -487,12 +487,12 @@ pub fn scene_lights(world: &World) -> Vec<SceneLight> {
         .collect()
 }
 
-/// The models that the entities show, as the renderer takes them, but for the one of the
-/// entity `without`.
-pub fn scene_models(world: &World, without: Option<EntityId>) -> Vec<ModelInstance> {
+/// The models that the entities show, as the renderer takes them, but for those of the
+/// entities `without`.
+pub fn scene_models(world: &World, without: &[EntityId]) -> Vec<ModelInstance> {
     world
         .components::<Model>()
-        .filter(|(id, _)| Some(*id) != without)
+        .filter(|(id, _)| !without.contains(id))
         .filter_map(|(id, model)| {
             Some(ModelInstance {
                 model: model.model?,

@@ -10,7 +10,7 @@ use super::{
 use crate::{
     camera::Camera as EditorCamera,
     ecs::{
-        component::{Camera, Light, Model},
+        component::{Camera, Light, Logic, Model},
         id::{EntityId, ModelId},
         transform::Transform,
         world::{Error, World, MAX_ENTITIES},
@@ -493,6 +493,9 @@ fn kinds(world: &World, id: EntityId) -> String {
     }
     if world.get::<Model>(id).is_some() {
         kinds.push("Model");
+    }
+    if world.get::<Logic>(id).is_some() {
+        kinds.push("Logic");
     }
     kinds.join(", ")
 }
