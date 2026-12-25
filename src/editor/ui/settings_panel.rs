@@ -26,6 +26,10 @@ pub struct SettingsState {
     pub max_fps: u32,
     /// Whether the HDR calibration window is open.
     calibrating: bool,
+    /// Whether the editor listens for clients of the Model Context Protocol.
+    pub mcp: bool,
+    /// Where the server listens, or why it does not.
+    pub mcp_status: String,
 }
 
 impl Default for SettingsState {
@@ -35,6 +39,8 @@ impl Default for SettingsState {
             cloud_resize_failed: false,
             max_fps: DEFAULT_FPS_LIMIT,
             calibrating: false,
+            mcp: true,
+            mcp_status: String::new(),
         }
     }
 }
@@ -86,6 +92,9 @@ pub fn draw(ui: &Ui, shell: &mut Shell, renderer: &mut Renderer) {
         if section(ui, "Water", false) {
             water_settings(ui, renderer.water());
         }
+        if section(ui, "MCP server", false) {
+            mcp_settings(ui, &mut state.mcp, &state.mcp_status);
+        }
     });
     hdr_panel::calibration(ui, renderer, &mut state.calibrating);
     if shadow_size != renderer.shadow_size() {
@@ -101,6 +110,20 @@ pub fn draw(ui: &Ui, shell: &mut Shell, renderer: &mut Renderer) {
         if let Err(error) = result {
             eprintln!("Cloud target resize failed: {error}");
         }
+    }
+}
+
+/// The server by which Claude Code and other programs act on the editor.
+fn mcp_settings(ui: &Ui, enabled: &mut bool, status: &str) {
+    let column = value_column(ui, &["Enabled"]);
+    toggle(ui, column, "Enabled", "##mcp_enabled", enabled);
+    tooltip(
+        ui,
+        "Lets programs on this computer, such as Claude Code, read and edit what is open \
+         through the Model Context Protocol.",
+    );
+    if !status.is_empty() {
+        ui.text_wrapped(status);
     }
 }
 

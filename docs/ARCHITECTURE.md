@@ -35,6 +35,7 @@ Dependencies (`Cargo.toml`): `windows`, `glam`, `rayon`, `gpui-kit` (the interfa
 | `src/models.rs`, `src/models/` | Models: the data, the `.model.toml` and `.rgmodel` files, the USD import ([MODELS](MODELS.md)) (no Direct3D) |
 | `src/materials.rs`, `src/materials/` | The PBR materials of the library and the `.material.toml` file ([MATERIALS](MATERIALS.md)) (no Direct3D) |
 | `src/textures.rs`, `src/textures/` | The textures of the library, their mip levels and compression, the `.texture.toml` file ([TEXTURES](TEXTURES.md)) (no Direct3D) |
+| `src/mcp.rs`, `src/mcp/` | The server of the Model Context Protocol, which hands its calls to the editor (`editor/mcp.rs`) ([MCP](MCP.md)) (no Direct3D) |
 | `src/content.rs`, `src/text_file.rs` | The [content folder](CONTENT.md) and its TOML files (no Direct3D) |
 | `src/cache.rs` | The [cache](CONTENT.md#the-cache-cachers) of what is made from the content for the GPU (no Direct3D) |
 | `shaders/` | HLSL, compiled by `build.rs` with DXC and embedded |
@@ -62,7 +63,7 @@ Dependencies (`Cargo.toml`): `windows`, `glam`, `rayon`, `gpui-kit` (the interfa
 3. `ui::panels` (menus, toolbar, panels, dialogs as forms, published), 30 times a second or after an event; then `ui::views`, every frame: the view, its tools and the keys, then `sculpt::update` (tools edit `EditorState.map`). `library::panels` and `library::views` do the same for the library.
 4. `camera.keep_above` (after the edits of this frame).
 5. `Renderer::draw_editor`: records the scene at the size of the viewport into the view texture, and the test patch or the preview that the library shows, then the picture of each sketch on the back buffer of its window, presents. Returns whether the next frame of the same view may differ: the ground has just changed, a far shadow cascade waited, or a model is being loaded.
-6. `file_menu::perform` (dialogs hold this thread; the interface goes on behind them).
+6. `file_menu::perform` (dialogs hold this thread; the interface goes on behind them), then the calls of the [MCP server](MCP.md) (`Mcp::serve`); after `settle_map`, `Mcp::watch` answers a screenshot that waits.
 7. Changes of the map (`Follow::edits`) and of the test patch go to the GPU (below), then `settle_map`.
 8. `persist.save` (debounced), `pace_frame` at the "Max FPS" setting.
 
@@ -85,6 +86,7 @@ After `PAUSE` (250 ms) without edits, `settle_map` updates what derives from the
 
 | Thread | Work |
 |---|---|
+| `mcp server`, `mcp request` | Listen for clients of the [MCP server](MCP.md) and read their requests; a call waits there for the thread of the engine to answer it |
 | Main | In the editor: messages and GPUI. In the runtime: everything |
 | Engine (editor) | The panels as forms, the views, recording, submission, file dialogs |
 | rayon pool | Generator, brushes above 16 K samples, the heights that are uploaded, sowing |

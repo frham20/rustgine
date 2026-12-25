@@ -18,6 +18,7 @@ Written for whoever changes the engine next. The rules of work (language, tests,
 | [LOGIC.md](LOGIC.md) | Game logic: the logics of the entities, their parameters, how to write one |
 | [VEHICLE.md](VEHICLE.md) | The Jeep of Play: suspension, tires, drivetrain, camera, the bones of the model of the player, placeholder |
 | [AIRPLANE.md](AIRPLANE.md) | The biplane of Play: controls, flight model, start and crash, the model of the entity |
+| [MCP.md](MCP.md) | The MCP server: connecting Claude Code to the editor, its tools and what they do to it |
 | [EDITOR.md](EDITOR.md) | Controls, panels, the Asset Library, tools, undo, Play mode, settings file, command line |
 | [FEATURES.md](FEATURES.md) | Every feature, where its code is and what its settings are |
 | [EXTENDING.md](EXTENDING.md) | Recipes to add a setting, an effect, a pass, a shader, a tool, and how to check it |
@@ -31,6 +32,7 @@ Where to start for a change:
 | A look or an effect | RENDERING, then EXTENDING | `src/scene.rs`, `src/renderer/passes.rs`, the shader |
 | The shape of the land | TERRAIN | `src/terrain/` |
 | The Asset Library | EDITOR | `src/editor/ui/library.rs`, `src/editor/assets.rs` |
+| A tool of the MCP server | MCP | `src/editor/mcp/` |
 | A road | ROADS | `src/roads/`, `src/editor/tools/road_tool.rs` |
 | An editing tool or a panel | EDITOR, then EXTENDING | `src/editor/` |
 | A tree or the tree editor | TREES | `src/trees/`, `src/editor/tree_editor.rs` |

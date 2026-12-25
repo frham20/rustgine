@@ -195,6 +195,17 @@ impl<T: Saved> AssetFolder<T> {
         Ok(())
     }
 
+    /// Writes the file of an asset, open or not. The one that is open then has no edit
+    /// that its file does not have.
+    pub fn replace(&mut self, name: &str, asset: &T) -> Result<(), String> {
+        Self::write(&self.path(name)?, asset)?;
+        if let Some(open) = self.open.as_mut().filter(|open| open.name == name) {
+            open.saved = asset.clone();
+        }
+        self.scan();
+        Ok(())
+    }
+
     /// Adds an asset at the top of the content, under `name` or the first free one after
     /// it. Returns its name.
     pub fn add(&mut self, name: &str, asset: T) -> Result<String, String> {

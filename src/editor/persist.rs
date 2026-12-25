@@ -161,6 +161,7 @@ impl Visitor for Writer {
 /// Every setting that the editor keeps, in one line each.
 fn visit(v: &mut dyn Visitor, shell: &mut Shell, state: &mut EditorState, renderer: &mut Renderer) {
     v.flag("panel_status_bar", &mut shell.status_bar);
+    v.flag("mcp_server", &mut shell.settings.mcp);
     let export = &mut state.tree_editor.export;
     v.flag("tree_export_z_up", &mut export.z_up);
     v.flag("tree_export_centimetres", &mut export.centimetres);

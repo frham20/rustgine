@@ -11,6 +11,7 @@ mod heights;
 mod map_file;
 mod map_text;
 mod material_library;
+mod mcp;
 mod measure;
 mod model_library;
 mod model_view;

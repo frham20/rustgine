@@ -1,0 +1,600 @@
+//! The tools as a client is told of them: their names, what they do and their arguments.
+
+use serde_json::{json, Value};
+
+/// What a model reads before it uses the tools.
+pub const INSTRUCTIONS: &str = "\
+These tools act on the Rustgine terrain editor that is open on this computer: the user \
+watches the same map in its window.
+
+Positions are in metres. The map is a square centred on [0, 0]: x grows to the east and z \
+to the south, so north is -z. y is the elevation.
+
+Look before and after an edit: get_status and get_terrain describe the map, screenshot \
+shows the 3D view, and set_camera moves it. Edits of the terrain, the trees, the ground \
+and the biome of the map can be undone with undo. Edits of the atmosphere and of the \
+assets of the library cannot; the answer of set_atmosphere gives the previous values.
+
+The Asset Library holds trees (procedural conifers), biomes (which trees and grass a map \
+grows), models (USD files), materials and textures. They are files of the content folder, \
+and are written as soon as they are changed.";
+
+/// The tools that change nothing of the map or of the content.
+const READ_ONLY: [&str; 10] = [
+    "get_status",
+    "screenshot",
+    "set_camera",
+    "get_terrain",
+    "get_atmosphere",
+    "get_ground",
+    "get_biome",
+    "list_assets",
+    "get_asset",
+    "show_asset",
+];
+
+pub fn is_read_only(tool: &str) -> bool {
+    READ_ONLY.contains(&tool)
+}
+
+fn tool(name: &str, description: &str, properties: Value, required: &[&str]) -> Value {
+    json!({
+        "name": name,
+        "description": description,
+        "inputSchema": {
+            "type": "object",
+            "properties": properties,
+            "required": required,
+        },
+        "annotations": { "readOnlyHint": is_read_only(name) },
+    })
+}
+
+fn text(description: &str) -> Value {
+    json!({ "type": "string", "description": description })
+}
+
+fn number(description: &str) -> Value {
+    json!({ "type": "number", "description": description })
+}
+
+fn flag(description: &str) -> Value {
+    json!({ "type": "boolean", "description": description })
+}
+
+fn choice(values: &[&str], description: &str) -> Value {
+    json!({ "type": "string", "enum": values, "description": description })
+}
+
+fn object(description: &str) -> Value {
+    json!({ "type": "object", "description": description })
+}
+
+fn list(items: Value, description: &str) -> Value {
+    json!({ "type": "array", "items": items, "description": description })
+}
+
+fn points(description: &str) -> Value {
+    let point = json!({ "type": "array", "items": { "type": "number" } });
+    list(point, description)
+}
+
+fn color(description: &str) -> Value {
+    list(json!({ "type": "number" }), description)
+}
+
+const KINDS: [&str; 5] = ["tree", "biome", "model", "material", "texture"];
+
+fn kind() -> Value {
+    choice(&KINDS, "The kind of asset.")
+}
+
+fn name() -> Value {
+    text("The name of the asset, as list_assets gives it.")
+}
+
+fn folder() -> Value {
+    text("A folder of the Asset Library, such as \"Rocks/Large\"; \"\" is the top.")
+}
+
+fn discard() -> Value {
+    flag("Set it to lose edits that the user has not saved, after asking the user.")
+}
+
+/// The values of a tree, a material or a texture, as `create_asset` and `update_asset`
+/// take them.
+fn asset_values() -> Vec<(&'static str, Value)> {
+    vec![
+        (
+            "preset",
+            choice(
+                &["Pine", "Spruce", "Fir", "Larch"],
+                "Tree: start from this conifer, before params.",
+            ),
+        ),
+        (
+            "params",
+            object(
+                "Tree: any of its parameters by name (seed, height_m, whorls, droop, ...). \
+                 get_asset lists them with their ranges.",
+            ),
+        ),
+        (
+            "lod",
+            object(
+                "Tree: distances in metres at which its levels of detail end: lod0_end_m, \
+                 lod1_end_m, lod2_end_m, billboard_end_m.",
+            ),
+        ),
+        (
+            "color",
+            color("Material: linear colour, [r, g, b] from 0 to 1."),
+        ),
+        ("metallic", number("Material: 0 to 1.")),
+        ("roughness", number("Material: 0 to 1.")),
+        ("normal_strength", number("Material: 0 to 4.")),
+        (
+            "tiling",
+            color("Material: repeats of the pictures, [u, v]."),
+        ),
+        (
+            "cutoff",
+            number("Material: alpha under which texels are cut out, 0 to 1."),
+        ),
+        ("double_sided", flag("Material: drawn from both sides.")),
+        (
+            "green_down",
+            flag("Material: the normal map has its green going down (DirectX)."),
+        ),
+        (
+            "maps",
+            object(
+                "Material: textures of its slots base_color, normal, roughness and metallic: \
+                 each {\"texture\": name, \"channel\": \"r\"|\"g\"|\"b\"|\"a\"}, or null to \
+                 take it away.",
+            ),
+        ),
+        (
+            "type",
+            choice(
+                &["color", "normal", "grayscale", "packed"],
+                "Texture: what the picture holds.",
+            ),
+        ),
+        (
+            "compression",
+            choice(
+                &["auto", "none", "bc1", "bc3", "bc4", "bc5", "bc7"],
+                "Texture: GPU compression. get_asset lists those that suit its type.",
+            ),
+        ),
+        ("mipmaps", flag("Texture: whether smaller levels are made.")),
+        (
+            "cutout_coverage",
+            number(
+                "Texture: alpha at which a colour is cut out, which its mipmaps keep; 0 for none.",
+            ),
+        ),
+        (
+            "levels_end_m",
+            color("Model: distances in metres at which its first three levels of detail end."),
+        ),
+        (
+            "hide_m",
+            number("Model: distance past which it is not drawn; 0 for never."),
+        ),
+        (
+            "materials",
+            object(
+                "Model: library material of its materials, {\"name in the model\": \
+                 \"library material name\" or null}.",
+            ),
+        ),
+    ]
+}
+
+fn properties(entries: Vec<(&str, Value)>) -> Value {
+    Value::Object(
+        entries
+            .into_iter()
+            .map(|(key, value)| (key.to_owned(), value))
+            .collect(),
+    )
+}
+
+/// The list that `tools/list` returns.
+pub fn list_all() -> Value {
+    let with_values = |mut entries: Vec<(&'static str, Value)>| {
+        entries.extend(asset_values());
+        properties(entries)
+    };
+    let layer_look = "\"material\" (library material name, or null), \"repeat_m\" (metres of one \
+                      repeat, 0.25 to 64), \"tint\" ([r, g, b] linear), \"grass\" and \"trees\" \
+                      (whether they grow on it)";
+    let tree_of_biome = "Each entry: \"tree\" or \"model\" (library asset name), \"share\" (0 to \
+                         100, relative), \"height_min_m\"/\"height_max_m\" for trees, \
+                         \"scale_min\"/\"scale_max\" for models.";
+    json!([
+        tool(
+            "get_status",
+            "What is open in the editor: the map, its biome, the camera, unsaved changes and \
+             how many assets the library has.",
+            json!({}),
+            &[],
+        ),
+        tool(
+            "screenshot",
+            "A picture of the 3D view, without the panels, once the scene has settled; or of \
+             the preview of the asset that the Asset Library shows (see show_asset).",
+            json!({
+                "view": choice(&["scene", "asset"], "Default: scene."),
+                "max_width": number("Pixels; 1280 by default."),
+            }),
+            &[],
+        ),
+        tool(
+            "set_camera",
+            "Moves the camera of the view. Give position and target, or frame_map.",
+            json!({
+                "position": color("[x, z] or [x, y, z]."),
+                "target": color("What it looks at: [x, z] on the ground, or [x, y, z]."),
+                "height_m": number("Height above the ground for a position [x, z]; 100 by default."),
+                "frame_map": flag("Look over the whole map."),
+            }),
+            &[],
+        ),
+        tool(
+            "undo",
+            "Undoes the last edits of the map, or redoes them.",
+            json!({
+                "steps": number("1 by default."),
+                "redo": flag("Redo instead."),
+            }),
+            &[],
+        ),
+        tool(
+            "new_map",
+            "Replaces the map with a flat one, without forest.",
+            json!({
+                "side_m": number("1000 to 16000; 1000 by default."),
+                "spacing_m": number("Distance between height samples, 0.5 to 16; 1 by default."),
+                "discard_unsaved": discard(),
+            }),
+            &[],
+        ),
+        tool(
+            "open_map",
+            "Opens a .map.toml or .rgterrain file.",
+            json!({
+                "path": text("Absolute path."),
+                "discard_unsaved": discard(),
+            }),
+            &["path"],
+        ),
+        tool(
+            "save_map",
+            "Saves the map, with its atmosphere, biome, ground, roads and entities.",
+            json!({
+                "path": text("Absolute path of a .map.toml; omit to save over the open file."),
+                "overwrite": flag("Set it to replace another file that is there."),
+            }),
+            &[],
+        ),
+        tool(
+            "get_atmosphere",
+            "The Sun, haze, lens, clouds and god rays of the map, with the range of each value, \
+             and the cloud presets.",
+            json!({}),
+            &[],
+        ),
+        tool(
+            "set_atmosphere",
+            "Changes the sky of the map.",
+            json!({
+                "cloud_preset": text("A sky to start from, such as \"Cumulonimbus\"."),
+                "values": object(
+                    "Values by the names of get_atmosphere, such as {\"sun_elevation\": 8, \
+                     \"haze\": 1.5}.",
+                ),
+            }),
+            &[],
+        ),
+        tool(
+            "generate_terrain",
+            "Generates a new relief with erosion and rivers, which takes seconds to minutes. It \
+             keeps the biome, the ground, the atmosphere and the roads, and the paint if the \
+             size is the same. What is omitted is as in the Terrain panel.",
+            json!({
+                "preset": choice(&["high_mountains", "hills", "plateau"], "Also sets the relief."),
+                "seed": number("Another landscape of the same preset."),
+                "side_m": number("1000 to 16000."),
+                "spacing_m": number("0.5 to 16."),
+                "relief_m": number("Height from lowest to highest before erosion, 50 to 2000."),
+                "water_level": number("Metres, 0 to 500."),
+                "erosion": object(
+                    "carving (0-3), deposition (0-2), rain (0-2), talus_deg (25-60), \
+                     talus_passes (0-100), cliffs (0-1), rock_variation (0-1), lake_depth_m \
+                     (0.5-20).",
+                ),
+                "rivers": object("size (0-3, 0 for none), source_km2 (0.02-2; smaller is denser)."),
+                "vista": object(
+                    "What lies beyond the map: type (mountains, hills, flat or water), seed, \
+                     height, scale, roughness, blend, foot_m, depth_m, shore_m.",
+                ),
+            }),
+            &[],
+        ),
+        tool(
+            "get_terrain",
+            "The relief: its statistics, heights and slopes at points, and a map of it seen \
+             from above, north up, with water and placed trees.",
+            json!({
+                "points": points("[x, z] to read the height and the slope at."),
+                "map": flag("Whether to include the picture; true by default."),
+            }),
+            &[],
+        ),
+        tool(
+            "set_terrain",
+            "Changes the water level, the automatic forest and what lies beyond the edge of \
+             the map.",
+            json!({
+                "water_level": number("Metres."),
+                "forest": flag("Whether the forest of the biome grows by itself."),
+                "vista": object("As in generate_terrain."),
+            }),
+            &[],
+        ),
+        tool(
+            "sculpt_terrain",
+            "Applies a brush once at each point. For a ridge or a valley, space the points \
+             about half a radius apart.",
+            json!({
+                "tool": choice(&["raise", "lower", "smooth", "flatten", "noise"], "The brush."),
+                "points": points("[x, z] in metres."),
+                "radius_m": number("100 by default."),
+                "amount_m": number(
+                    "Raise, lower, noise: metres that the centre moves at each point; 10 by default.",
+                ),
+                "strength": number("Smooth and flatten: 0 to 1, how far it goes; 0.8 by default."),
+                "falloff": number("0 is a hard edge, 1 fades from the centre; 0.5 by default."),
+                "target_height_m": number("Flatten: the elevation; that of the first point by default."),
+            }),
+            &["tool", "points"],
+        ),
+        tool(
+            "get_ground",
+            "The layers of the ground (those that place themselves and the painted ones) and \
+             the rules that place them.",
+            json!({}),
+            &[],
+        ),
+        tool(
+            "set_ground",
+            "Changes the materials of the ground, and where the automatic layers are placed.",
+            json!({
+                "layers": list(
+                    object("A change of one layer."),
+                    &format!("Each entry: \"layer\" (key or name from get_ground), and any of \
+                              {layer_look}; \"name\" renames a painted layer."),
+                ),
+                "add_layers": list(
+                    object("A new painted layer."),
+                    &format!("Each entry: \"name\", and any of {layer_look}. At most 10."),
+                ),
+                "remove_layers": list(
+                    text("Name of a painted layer."),
+                    "Takes painted layers away, with what they painted.",
+                ),
+                "rules": object("Rules by key, as get_ground lists them."),
+            }),
+            &[],
+        ),
+        tool(
+            "paint_ground",
+            "Paints a painted layer of the ground over it, or erases paint.",
+            json!({
+                "layer": text("Name of a painted layer; not needed to erase."),
+                "points": points("[x, z] in metres. Space them about half a radius apart."),
+                "radius_m": number("10 by default."),
+                "amount": number("Cover given at the centre, 0 to 1; 1 by default."),
+                "falloff": number("0 is a hard edge, 1 fades from the centre; 0.3 by default."),
+                "erase": flag("Erase paint instead."),
+            }),
+            &["points"],
+        ),
+        tool(
+            "edit_trees",
+            "Places trees by hand, or erases them. The trees are those of the biome of the \
+             map (see set_biome), which decides what each species is.",
+            json!({
+                "action": choice(
+                    &["plant", "place", "erase"],
+                    "plant sows discs at points, as the Plant brush; place puts one tree at each \
+                     of `trees`; erase deletes trees and clears the forest under discs at points.",
+                ),
+                "points": points("plant, erase: centres [x, z] of the discs."),
+                "radius_m": number("plant, erase: 40 by default."),
+                "density": number("plant: trees per 100 square metres; 1.5 by default."),
+                "spacing_m": number("plant: least distance between trees; 4 by default."),
+                "height_min_m": number("plant: 12 by default."),
+                "height_max_m": number("plant: 24 by default."),
+                "species": text("plant: a tree of the biome by name; the mix of them all by default."),
+                "trees": list(
+                    object("One tree."),
+                    "place: each {\"position\": [x, z], \"height_m\": number, \"species\": name}.",
+                ),
+            }),
+            &["action"],
+        ),
+        tool(
+            "get_biome",
+            "The biome of the map, or one of the library: forest density, grass and trees.",
+            json!({ "asset": text("Library biome; omit for the biome of the map.") }),
+            &[],
+        ),
+        tool(
+            "set_biome",
+            "Changes the biome of the map, or a biome of the library. A new map has no tree: \
+             add some here before the forest can grow or trees can be placed.",
+            json!({
+                "asset": text("Library biome to change; omit to change the biome of the map."),
+                "load": text("Library biome that the map takes, before the other changes."),
+                "forest_density": number("0 to 2."),
+                "grass": object(
+                    "density_percent (0-500), height_percent (10-300), color ([r, g, b]).",
+                ),
+                "add": list(object("A tree or a model."), tree_of_biome),
+                "change": list(
+                    object("A change."),
+                    "Each entry: \"name\" (as in the biome) and any of \"share\", \
+                     \"height_min_m\", \"height_max_m\", \"scale_min\", \"scale_max\".",
+                ),
+                "remove": list(text("Name in the biome."), "Trees to take out of the biome."),
+                "discard_unsaved": discard(),
+            }),
+            &[],
+        ),
+        tool(
+            "list_assets",
+            "The assets of the library with their folders, and the folders.",
+            json!({ "kind": kind(), "folder": folder() }),
+            &[],
+        ),
+        tool(
+            "get_asset",
+            "All about an asset: its values with their ranges, and what uses it.",
+            json!({ "kind": kind(), "name": name() }),
+            &["kind", "name"],
+        ),
+        tool(
+            "show_asset",
+            "Opens an asset in the Asset Library window, to then take a screenshot of it.",
+            json!({ "kind": kind(), "name": name(), "discard_unsaved": discard() }),
+            &["kind", "name"],
+        ),
+        tool(
+            "create_asset",
+            "Makes a tree, a material or a biome. Textures and models are imported instead \
+             (import_texture, import_model). A biome then takes set_biome.",
+            with_values(vec![
+                (
+                    "kind",
+                    choice(&["tree", "material", "biome"], "The kind of asset.")
+                ),
+                (
+                    "name",
+                    text("Its name; a free one is made from it if it is taken.")
+                ),
+                ("folder", folder()),
+            ]),
+            &["kind", "name"],
+        ),
+        tool(
+            "update_asset",
+            "Changes a tree, a material, a texture (its type and compression) or a model (its \
+             distances and materials). Biomes take set_biome.",
+            with_values(vec![
+                (
+                    "kind",
+                    choice(
+                        &["tree", "material", "texture", "model"],
+                        "The kind of asset."
+                    )
+                ),
+                ("name", name()),
+                ("discard_unsaved", discard()),
+            ]),
+            &["kind", "name"],
+        ),
+        tool(
+            "rename_asset",
+            "Gives an asset another name.",
+            json!({ "kind": kind(), "name": name(), "new_name": text("The new name.") }),
+            &["kind", "name", "new_name"],
+        ),
+        tool(
+            "duplicate_asset",
+            "Copies an asset, in the folder of the original.",
+            json!({ "kind": kind(), "name": name(), "new_name": text("Name of the copy.") }),
+            &["kind", "name"],
+        ),
+        tool(
+            "delete_asset",
+            "Deletes the files of an asset. It cannot be undone: ask the user first.",
+            json!({
+                "kind": kind(),
+                "name": name(),
+                "force": flag("Delete it even if something uses it or it has unsaved edits."),
+            }),
+            &["kind", "name"],
+        ),
+        tool(
+            "move_asset",
+            "Moves an asset to a folder, which is made if it is not there.",
+            json!({ "kind": kind(), "name": name(), "folder": folder() }),
+            &["kind", "name", "folder"],
+        ),
+        tool(
+            "edit_folder",
+            "Makes, renames, moves or removes a folder of the library. Removing one keeps its \
+             assets, which go to the folder above.",
+            json!({
+                "action": choice(&["create", "rename", "move", "remove"], "What to do."),
+                "folder": folder(),
+                "new_name": text("rename: the new name."),
+                "into": text("move: the folder to put it in; \"\" for the top."),
+            }),
+            &["action", "folder"],
+        ),
+        tool(
+            "import_texture",
+            "Adds a PNG or JPEG picture to the library as a texture. A picture that the \
+             library already holds is not added twice.",
+            json!({
+                "path": text("Absolute path of the picture."),
+                "type": choice(
+                    &["color", "normal", "grayscale", "packed"],
+                    "Guessed from the name and the picture if omitted.",
+                ),
+                "name": text("Name of the texture; that of the file by default."),
+                "folder": folder(),
+            }),
+            &["path"],
+        ),
+        tool(
+            "replace_texture_picture",
+            "Gives a texture the picture of another file. It keeps its settings, and the \
+             materials that have it show the new picture.",
+            json!({ "name": name(), "path": text("Absolute path of the picture.") }),
+            &["name", "path"],
+        ),
+        tool(
+            "import_model",
+            "Imports a USD model (.usd, .usda, .usdc, .usdz), with its materials and textures. \
+             It takes seconds to minutes.",
+            json!({
+                "path": text("Absolute path of the file."),
+                "name": text("Name of the model; that of the file by default."),
+                "folder": folder(),
+            }),
+            &["path"],
+        ),
+        tool(
+            "reimport_model",
+            "Reads the USD file of a model again, after it has changed.",
+            json!({ "name": name() }),
+            &["name"],
+        ),
+        tool(
+            "export_tree",
+            "Writes a tree of the library to a .usdz file.",
+            json!({
+                "name": name(),
+                "path": text("Absolute path of the .usdz file."),
+                "overwrite": flag("Set it to replace a file that is there."),
+            }),
+            &["name", "path"],
+        ),
+    ])
+}

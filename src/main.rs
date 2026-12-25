@@ -20,6 +20,7 @@ mod grass;
 mod interface;
 mod logic;
 mod materials;
+mod mcp;
 mod models;
 mod pipeline;
 mod renderer;

@@ -31,12 +31,31 @@ struct Job {
 pub struct Generation {
     job: Option<Job>,
     failed: bool,
+    /// How many generated maps have taken the place of one.
+    installed: u32,
 }
 
 impl Generation {
     pub fn is_running(&self) -> bool {
         self.job.is_some()
     }
+}
+
+/// Starts to generate a map with the settings of the panel.
+pub fn start(state: &mut EditorState) {
+    let progress = Arc::new(Progress::default());
+    let params = state.generator.clone();
+    let shared = progress.clone();
+    state.generation.failed = false;
+    state.generation.job = Some(Job {
+        progress,
+        worker: thread::spawn(move || generate(&params, &shared)),
+    });
+}
+
+/// How many generated maps have taken the place of one.
+pub fn installed(state: &EditorState) -> u32 {
+    state.generation.installed
 }
 
 /// The generation settings and the button that starts it.
@@ -93,14 +112,7 @@ pub fn settings(ui: &Ui, state: &mut EditorState) {
 
     ui.space();
     if ui.wide_button("Generate") {
-        let progress = Arc::new(Progress::default());
-        let params = params.clone();
-        let shared = progress.clone();
-        state.generation.failed = false;
-        state.generation.job = Some(Job {
-            progress,
-            worker: thread::spawn(move || generate(&params, &shared)),
-        });
+        start(state);
     }
     if state.generation.failed {
         ui.text("The generation failed.");
@@ -333,32 +345,39 @@ fn rivers(ui: &Ui, params: &mut RiverParams) {
     tooltip(ui, "Catchment where a stream begins: smaller is denser.");
 }
 
+/// Installs the map of a generation that has ended.
+pub fn take_in(state: &mut EditorState) {
+    let Some(job) = state.generation.job.take_if(|job| job.worker.is_finished()) else {
+        return;
+    };
+    match job.worker.join() {
+        Ok(Some(mut map)) => {
+            // A new relief keeps the biome and the ground.
+            map.biome = state.map.biome.clone();
+            map.ground = state.map.ground.clone();
+            // The paint stays where it is on a map of the same size.
+            if map.side_m() == state.map.side_m() {
+                map.paint = state.map.paint.clone();
+            }
+            // The roads rest on it.
+            let mut roads = state.map.roads.network().clone();
+            roads.settle_on(map.side_m());
+            map.set_roads(roads);
+            // One undo step brings the previous map back.
+            state.history.replace(&mut state.map, map);
+            // Saving must not overwrite the file of the previous map.
+            state.path = None;
+            state.mark_replaced();
+            state.generation.installed += 1;
+        }
+        Ok(None) => {}
+        Err(_) => state.generation.failed = true,
+    }
+}
+
 /// Blocks the editor while a map is being generated, then installs it.
 pub fn running_dialog(ui: &Ui, state: &mut EditorState) {
-    if let Some(job) = state.generation.job.take_if(|job| job.worker.is_finished()) {
-        match job.worker.join() {
-            Ok(Some(mut map)) => {
-                // A new relief keeps the biome and the ground.
-                map.biome = state.map.biome.clone();
-                map.ground = state.map.ground.clone();
-                // The paint stays where it is on a map of the same size.
-                if map.side_m() == state.map.side_m() {
-                    map.paint = state.map.paint.clone();
-                }
-                // The roads rest on it.
-                let mut roads = state.map.roads.network().clone();
-                roads.settle_on(map.side_m());
-                map.set_roads(roads);
-                // One undo step brings the previous map back.
-                state.history.replace(&mut state.map, map);
-                // Saving must not overwrite the file of the previous map.
-                state.path = None;
-                state.mark_replaced();
-            }
-            Ok(None) => {}
-            Err(_) => state.generation.failed = true,
-        }
-    }
+    take_in(state);
     let Some(job) = &state.generation.job else {
         return;
     };

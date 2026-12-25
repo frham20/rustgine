@@ -168,6 +168,26 @@ impl EditorState {
         }
     }
 
+    /// Writes a tree of the library, open or not. The one that is open shows what was
+    /// written.
+    pub fn write_tree(&mut self, name: &str, tree: Tree) -> Result<(), String> {
+        self.tree_editor.library.replace(name, &tree)?;
+        if self.tree_editor.library.opened() == Some(name) {
+            self.tree_editor.show(tree);
+        }
+        Ok(())
+    }
+
+    /// The same for a biome.
+    pub fn write_biome(&mut self, name: &str, biome: Biome) -> Result<(), String> {
+        self.biomes.library.replace(name, &biome)?;
+        if self.biomes.library.opened() == Some(name) {
+            self.biomes.edited = biome;
+            self.biomes.clamp_selection();
+        }
+        Ok(())
+    }
+
     /// Adds a new tree, biome or material.
     pub fn new_asset(&mut self, workspace: Workspace) -> Result<Option<Asset>, String> {
         Ok(match workspace {

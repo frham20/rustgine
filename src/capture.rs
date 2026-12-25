@@ -144,6 +144,11 @@ impl Readback {
         })
     }
 
+    /// The size of the texture that was copied, in pixels.
+    pub fn size(&self) -> [u32; 2] {
+        [self.layout.Footprint.Width, self.layout.Footprint.Height]
+    }
+
     unsafe fn with_rows<T>(&self, f: impl FnOnce(slice::Chunks<'_, u8>) -> T) -> Result<T> {
         let mut ptr = ptr::null_mut();
         self.buffer.Map(
@@ -176,6 +181,37 @@ impl Readback {
         Ok(())
     }
 
+    /// The colours of a picture as it is shown, three bytes a pixel. `white` is the
+    /// white of a picture of an HDR window, which holds linear half floats, in units of
+    /// 80 nits; it is `None` for one of bytes.
+    pub unsafe fn rgb(&self, white: Option<f32>) -> Result<Vec<u8>> {
+        let [width, height] = self.size().map(|side| side as usize);
+        self.with_rows(|rows| {
+            let mut rgb = Vec::with_capacity(width * height * 3);
+            for row in rows.take(height) {
+                let Some(white) = white else {
+                    for pixel in row[..width * 4].as_chunks::<4>().0 {
+                        rgb.extend_from_slice(&pixel[..3]);
+                    }
+                    continue;
+                };
+                for pixel in row[..width * 8].as_chunks::<8>().0 {
+                    for &channel in pixel[..6].as_chunks::<2>().0 {
+                        // What is brighter than white has no place in the picture.
+                        let linear = (half(u16::from_le_bytes(channel)) / white).clamp(0.0, 1.0);
+                        let encoded = if linear <= 0.0031308 {
+                            linear * 12.92
+                        } else {
+                            1.055 * linear.powf(1.0 / 2.4) - 0.055
+                        };
+                        rgb.push((encoded * 255.0).round() as u8);
+                    }
+                }
+            }
+            rgb
+        })
+    }
+
     pub unsafe fn scene_peak(&self) -> Result<(f32, usize)> {
         self.with_rows(|rows| {
             let mut peak = 0u16;
@@ -196,14 +232,21 @@ impl Readback {
                     above_one += (high > 0x3c00) as usize;
                 }
             }
-            let exponent = (peak >> 10) as i32;
-            let mantissa = (peak & 1023) as f32 / 1024.0;
-            let value = if exponent == 0 {
-                mantissa * 2f32.powi(-14)
-            } else {
-                (1.0 + mantissa) * 2f32.powi(exponent - 15)
-            };
-            (value, above_one)
+            (half(peak), above_one)
         })
+    }
+}
+
+/// The value of a half float. One that is not finite, or negative, is not asked for.
+fn half(bits: u16) -> f32 {
+    if bits >= 0x7c00 {
+        return 0.0;
+    }
+    let exponent = i32::from(bits >> 10);
+    let mantissa = f32::from(bits & 1023) / 1024.0;
+    if exponent == 0 {
+        mantissa * 2f32.powi(-14)
+    } else {
+        (1.0 + mantissa) * 2f32.powi(exponent - 15)
     }
 }

@@ -172,12 +172,7 @@ impl TreeEditor {
 
     /// Writes the tree, as the export settings have it, to a `.usdz` file.
     pub fn export_to(&mut self, path: &Path) -> Result<(), String> {
-        let package = usd::package(&self.params, self.export).map_err(|error| error.to_string())?;
-        // Beside the file first, so that a failure does not lose the old one.
-        let partial = path.with_extension("partial");
-        fs::write(&partial, &package.bytes)
-            .and_then(|()| fs::rename(&partial, path))
-            .map_err(|error| error.to_string())?;
+        let package = write_usdz(&self.params, self.export, path)?;
         let levels: Vec<String> = package
             .levels
             .iter()
@@ -193,4 +188,19 @@ impl TreeEditor {
         self.exported = Some(path.to_path_buf());
         Ok(())
     }
+}
+
+/// Writes a tree to a `.usdz` file, as `settings` say.
+pub fn write_usdz(
+    params: &ConiferParams,
+    settings: ExportSettings,
+    path: &Path,
+) -> Result<usd::Package, String> {
+    let package = usd::package(params, settings).map_err(|error| error.to_string())?;
+    // Beside the file first, so that a failure does not lose the old one.
+    let partial = path.with_extension("partial");
+    fs::write(&partial, &package.bytes)
+        .and_then(|()| fs::rename(&partial, path))
+        .map_err(|error| error.to_string())?;
+    Ok(package)
 }

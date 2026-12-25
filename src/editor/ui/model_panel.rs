@@ -229,20 +229,24 @@ fn distances(ui: &Ui, column: f32, facts: &Facts) -> Option<Distances> {
     (distances != facts.distances).then_some(distances)
 }
 
+/// Takes in the import that has ended, if one has: the model that it made is chosen,
+/// and put in the folder that was asked for.
+pub fn take_in_import(state: &mut EditorState) -> Option<Result<(), String>> {
+    let mut result = state.models.finish_import()?;
+    // The import may have added some, even if it failed.
+    state.textures.scan();
+    state.materials.scan();
+    let folder = state.import_into.take();
+    if let (true, Some(id), Some(_)) = (result.is_ok(), state.models.selected(), folder) {
+        result = state.place_asset(&Asset::Model(id), folder);
+    }
+    Some(result)
+}
+
 /// Takes in the import that has ended, and saves and starts what was asked for. Call
 /// it between frames, as the file dialog runs a message loop of its own.
 pub fn perform(hwnd: HWND, state: &mut EditorState) -> Result<(), String> {
-    let mut result = Ok(());
-    if let Some(imported) = state.models.finish_import() {
-        result = imported;
-        // The import may have added some, even if it failed.
-        state.textures.scan();
-        state.materials.scan();
-        let folder = state.import_into.take();
-        if let (true, Some(id), Some(_)) = (result.is_ok(), state.models.selected(), folder) {
-            result = state.place_asset(&Asset::Model(id), folder);
-        }
-    }
+    let mut result = take_in_import(state).unwrap_or(Ok(()));
     let models = &mut state.models;
     let materials = &mut state.materials;
     if std::mem::take(&mut models.save_asked) {

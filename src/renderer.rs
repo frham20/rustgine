@@ -1,5 +1,6 @@
 mod cloud_noise;
 mod far_shadows;
+mod grab;
 mod ground;
 mod guides;
 mod icon_atlas;
@@ -22,6 +23,7 @@ mod targets;
 mod terrain_textures;
 mod world;
 
+pub use self::grab::{Grabbed, Pixels};
 pub use self::guides::{layout as guide_layout, Guide};
 pub use self::icon_atlas::{decode as icon_pixels, SIZE as ICON_ATLAS_SIZE};
 pub use self::models::Models;

@@ -120,6 +120,38 @@ impl Stamp {
     }
 }
 
+/// One application of the brush at `center`: `layer` is painted, or the paint erased
+/// without one, and `amount` is the cover that the centre gives or takes, out of 1.
+pub(in crate::editor) fn paint_at(
+    state: &mut EditorState,
+    layer: Option<usize>,
+    center: Vec2,
+    radius: f32,
+    falloff: f32,
+    amount: f32,
+) {
+    let side_m = state.map.side_m();
+    if state.map.paint.is_empty() {
+        if layer.is_none() {
+            return;
+        }
+        state.map.paint = Paint::blank(side_m);
+    }
+    let stamp = Stamp {
+        center,
+        radius: radius.max(side_m / state.map.paint.side() as f32),
+        falloff: falloff.clamp(0.0, 1.0),
+        amount,
+        layer: layer.map(|layer| layer as u8),
+    };
+    let rect = stamp.footprint(state.map.paint.side(), side_m);
+    if !rect.is_empty() {
+        state.history.touch_paint(&state.map, rect);
+        stamp.apply(&mut state.map.paint, side_m, rect);
+        state.mark_paint(rect);
+    }
+}
+
 /// Runs while a brush of the ground is in use and the mouse is over the terrain at
 /// `center`.
 pub(super) fn update(sketch: &Sketch, state: &mut EditorState, view: &ViewState, center: Vec2) {
@@ -133,24 +165,8 @@ pub(super) fn update(sketch: &Sketch, state: &mut EditorState, view: &ViewState,
     // A layer that was removed paints nothing.
     let there = state.map.ground.layer(settings.layer).is_some();
     if view.pressed && center.is_finite() && amount > 0.0 && (there || erase) {
-        if state.map.paint.is_empty() && !erase {
-            state.map.paint = Paint::blank(side_m);
-        }
-        if !state.map.paint.is_empty() {
-            let stamp = Stamp {
-                center,
-                radius,
-                falloff: settings.falloff.clamp(0.0, 1.0),
-                amount,
-                layer: (!erase).then_some(settings.layer as u8),
-            };
-            let rect = stamp.footprint(state.map.paint.side(), side_m);
-            if !rect.is_empty() {
-                state.history.touch_paint(&state.map, rect);
-                stamp.apply(&mut state.map.paint, side_m, rect);
-                state.mark_paint(rect);
-            }
-        }
+        let layer = (!erase).then_some(settings.layer);
+        paint_at(state, layer, center, radius, settings.falloff, amount);
     }
     gizmo::ground(sketch, view, &state.map, &settings, erase, center);
 }

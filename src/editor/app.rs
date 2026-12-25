@@ -3,6 +3,7 @@
 
 use super::{
     material_library::PREVIEW_SPHERE,
+    mcp::{Context, Mcp},
     measure::Measure,
     persist::Persist,
     shell::{Command, Link, OpenedLibrary, Places, Published},
@@ -333,6 +334,8 @@ pub unsafe fn run(host: Host, renderer: &mut Renderer) -> AppResult<()> {
     // Whether the renderer has the test patch of the biome editor.
     let mut on_patch = false;
     let mut follow = Follow::new(&state, first_sky);
+    // A run that takes a picture or measures is not one that its user can see.
+    let mut mcp = Mcp::new(persist.is_some() && capture.is_none() && measure.is_none());
 
     let mut screen = Screen::new(hwnd, link.clone(), commands);
     let mut library: Option<Screen> = None;
@@ -390,6 +393,17 @@ pub unsafe fn run(host: Host, renderer: &mut Renderer) -> AppResult<()> {
                 None => None,
             };
             if size.is_none() && library_size.is_none() {
+                mcp.serve(Context {
+                    state: &mut state,
+                    shell: &mut shell,
+                    renderer,
+                });
+                let context = Context {
+                    state: &mut state,
+                    shell: &mut shell,
+                    renderer,
+                };
+                mcp.watch(context, false, false);
                 std::thread::sleep(HIDDEN_PAUSE);
                 previous = Instant::now();
                 continue;
@@ -457,6 +471,8 @@ pub unsafe fn run(host: Host, renderer: &mut Renderer) -> AppResult<()> {
                         ..published
                     });
                 }
+            } else {
+                shell.library.pane.rect = None;
             }
             if alone {
                 shell.library.pane.scale = shell.pane.scale;
@@ -586,6 +602,12 @@ pub unsafe fn run(host: Host, renderer: &mut Renderer) -> AppResult<()> {
             }
             // After the frame, because a file dialog holds this thread.
             file_menu::perform(hwnd, &mut state);
+            // Before the panels, which would take in an import that a client waits for.
+            mcp.serve(Context {
+                state: &mut state,
+                shell: &mut shell,
+                renderer,
+            });
             let owner = library.as_ref().map_or(hwnd, |library| library.hwnd);
             let failed = tree_export::perform(owner, &mut state)
                 .and(model_panel::perform(owner, &mut state))
@@ -630,6 +652,12 @@ pub unsafe fn run(host: Host, renderer: &mut Renderer) -> AppResult<()> {
                 refining |= patch.settle_map(None)?;
             }
             let settle_ms = settle_started.elapsed().as_secs_f64() * 1000.0;
+            let context = Context {
+                state: &mut state,
+                shell: &mut shell,
+                renderer,
+            };
+            mcp.watch(context, refining, size.is_some());
             if let Some(running) = measure.as_mut() {
                 let wall_ms = now.elapsed().as_secs_f64() * 1000.0;
                 if running.after(renderer, refining, update_ms, settle_ms, wall_ms) {

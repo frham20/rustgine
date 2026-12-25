@@ -296,6 +296,11 @@ fn element(
 }
 
 impl Previewer {
+    /// The picture that was drawn last, if there is one.
+    pub(super) fn picture(&self) -> Option<ID3D12Resource> {
+        self.targets.as_ref().map(|targets| targets.picture.clone())
+    }
+
     /// Makes the pipelines. A tree and its pictures are uploaded when it is
     /// first drawn.
     pub(super) unsafe fn new(device: &ID3D12Device) -> Result<Self> {

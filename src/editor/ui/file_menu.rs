@@ -173,7 +173,7 @@ pub fn perform(hwnd: HWND, state: &mut EditorState) {
     }
 }
 
-fn replace(state: &mut EditorState, map: TerrainMap, path: Option<PathBuf>) {
+pub(in crate::editor) fn replace(state: &mut EditorState, map: TerrainMap, path: Option<PathBuf>) {
     state.map = map;
     state.entities = Default::default();
     state.history = History::default();
@@ -274,7 +274,7 @@ fn may_replace(hwnd: HWND, path: &Path) -> bool {
     answer == IDYES
 }
 
-fn save(state: &mut EditorState, path: PathBuf) -> Result<(), String> {
+pub(in crate::editor) fn save(state: &mut EditorState, path: PathBuf) -> Result<(), String> {
     map_text::save(&state.map, &state.entities, &path)
         .map_err(|error| format!("Could not save {}\n\n{error}", path.display()))?;
     state.path = Some(path);
