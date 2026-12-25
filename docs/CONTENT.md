@@ -16,6 +16,8 @@ The assets of a project are files of one folder, `content/`, which Git can keep 
 | Texture | `Name.texture.toml`, and `Name.png` or `Name.jpg` | [TEXTURES](TEXTURES.md#files-nametexturetoml-and-its-picture-texturesfilers) |
 | Model | `Name.model.toml`, and `Name.usdz`, `.usdc`, `.usda`, `.usd` or `.rgmodel` | [MODELS](MODELS.md#file-namemodeltoml-modelssettingsrs) |
 
+A map (`Name.map.toml` and `Name.heights`, [TERRAIN](TERRAIN.md#map-files-editormap_textrs-editorheightsrs)) can be saved there too; it is opened from the File menu, not from the Asset Library.
+
 * The end of the name says the kind, so a folder holds assets of any kind together.
 * The name of an asset is that of its file, and is unique among its kind across all folders, whatever the letter case. The second file of a name is not listed, and the library says so.
 * Materials, textures and models have an identity of 16 hexadecimal digits, which is what the others refer to: they can be renamed and moved, inside the editor or outside it. Trees and biomes have none; the library knows them by name.
@@ -45,7 +47,7 @@ What the GPU takes is made from the content the first time that it is asked for,
 
 * An entry is named by the BLAKE3 hash of all that it is made from. For a texture: the bytes of the picture, the type, the compression, the mipmaps, the cutout coverage and `TEXTURE_VERSION`, which changes with the cooking. What changes gets another entry, and nothing has to be told that the old one is stale.
 * A damaged entry is made again. The folder can be deleted at any time; nothing removes the entries that are no longer used.
-* For a model: the bytes of its USD file, the names of the materials that the library gives it (their pictures are left out) and `MODEL_VERSION`, which changes with the importer. A model whose source is an `.rgmodel` is in that form already.
+* For a model: the bytes of its USD file, the names of the materials that the library gives it (their pictures are not kept, and need not be beside the file) and `MODEL_VERSION`, which changes with the importer. A model whose source is an `.rgmodel` is in that form already.
 * For a conifer of the forest: its parameters and `TREE_VERSION`, which changes with the generator. An entry holds the five meshes and the picture of its crossed cards.
 * The text files of materials, trees and biomes are small and are read as they are.
 * `rustgine --cook` fills it with all that the content needs, without opening a window, and says how many textures, models and conifers it cooked and how many were there. A release build has no console: redirect its output to see it (`rustgine --cook | Out-Host` in PowerShell).
@@ -56,4 +58,4 @@ Older versions kept each kind in a folder of `%APPDATA%\Rustgine` (or what `RG_T
 
 The editor brings them into the content folder when it starts and there is no content folder. It builds `content.importing` and renames it once it is whole. Identities are kept, the folders of the library become folders on disk, and materials that held their pictures get textures made from them. Nothing of the old files is changed or removed. What could not be brought is said in the Asset Library. To bring them again, delete the content folder.
 
-A model was one `.rgmodel` file before it had a text. When the editor starts, each one of the content folder that has none gets a `.model.toml` (`adopt_models`). If the USD file that it came from is still there and gives the same model (the same triangles in the finest level and the same materials), that file is copied beside the text and the `.rgmodel` is removed. Else the `.rgmodel` stays as the source of the model, and the Asset Library says why. The files in `%APPDATA%` are not touched.
+A model was one `.rgmodel` file before it had a text. When the editor starts, each one of the content folder that has none gets a `.model.toml` (`adopt_models`). If the USD file that it came from is still there and gives the same model (the same triangles in the finest level and the same materials), that file is copied beside the text and the `.rgmodel` is removed; where it was is remembered in the cache, so that **Import again** still reads it on that machine. Else the `.rgmodel` stays as the source of the model, and the Asset Library says why. The files in `%APPDATA%` are not touched.

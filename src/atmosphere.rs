@@ -205,6 +205,7 @@ pub mod binary {
     /// elevation and the azimuth of the Sun are now.
     pub const TIMED_BYTES: usize = BYTES - 4;
 
+    #[cfg(test)]
     pub fn encode(atmosphere: &Atmosphere) -> Vec<u8> {
         let mut copy = *atmosphere;
         let mut bytes = Vec::with_capacity(BYTES);

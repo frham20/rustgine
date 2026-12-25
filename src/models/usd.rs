@@ -62,11 +62,13 @@ impl Warnings {
 
 /// Imports the model in the file at `path` as the model `id`. The flag says whether that
 /// file holds all of it: one that takes meshes from other files cannot be kept alone.
-pub fn import(path: &Path, id: ModelId) -> Result<(Model, bool), String> {
-    read(path, id).map_err(|error| error.to_string())
+/// The pictures of the materials named in `replaced`, which wear those of the library,
+/// need not be there.
+pub fn import(path: &Path, id: ModelId, replaced: Vec<String>) -> Result<(Model, bool), String> {
+    read(path, id, replaced).map_err(|error| error.to_string())
 }
 
-fn read(path: &Path, id: ModelId) -> Outcome<(Model, bool)> {
+fn read(path: &Path, id: ModelId, replaced: Vec<String>) -> Outcome<(Model, bool)> {
     let source = path.to_str().ok_or("The path is not valid Unicode.")?;
     let stage = usd::Stage::builder()
         .schema_registry(openusd_schemas::schema_registry())
@@ -83,7 +85,7 @@ fn read(path: &Path, id: ModelId) -> Outcome<(Model, bool)> {
     let mut reader = Reader {
         time,
         to_model: DMat4::from_mat3(turn * unit_m),
-        materials: Materials::new(stage.clone(), time),
+        materials: Materials::new(stage.clone(), time, replaced),
         skeletons: Skeletons::default(),
         warnings: Warnings::default(),
         stage,
@@ -805,7 +807,7 @@ mod tests {
         let base = std::env::temp_dir().join(format!("rustgine-{}", std::process::id()));
         let (source, saved) = (base.with_extension("usda"), base.with_extension("rgmodel"));
         std::fs::write(&source, text).unwrap();
-        let (model, alone) = import(&source, ModelId::random()).unwrap();
+        let (model, alone) = import(&source, ModelId::random(), Vec::new()).unwrap();
         assert!(alone);
         file::save(&model, &saved).unwrap();
         let back = file::load(&saved);

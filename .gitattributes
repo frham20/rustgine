@@ -1,1 +1,3 @@
 content/**/*.toml text eol=lf
+*.map.toml text eol=lf
+*.heights binary

@@ -73,7 +73,7 @@ Generating a map keeps the roads and rests them on the new relief: points off th
 
 ## File
 
-Flag 8192 of `.rgterrain`, written only if there are roads: see [TERRAIN](TERRAIN.md#rgterrain-files). The section is `roads/binary.rs`. The heights of the file are those of the natural relief, and the roads are laid when it is read.
+`[[road_points]]` and `[[roads]]` of `.map.toml` ([TERRAIN](TERRAIN.md#map-files-editormap_textrs-editorheightsrs)); in an old `.rgterrain` file, flag 8192 and `roads/binary.rs`. The heights of a map file are those of the natural relief, and the roads are laid when it is read.
 
 ## Limits
 

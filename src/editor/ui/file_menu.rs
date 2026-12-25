@@ -9,7 +9,7 @@ use super::{
     panels::{grid, label, spacing, value_column},
 };
 use crate::biomes;
-use crate::editor::{map_file as file, tools::history::History, EditorState};
+use crate::editor::{map_file, map_text, tools::history::History, EditorState};
 use crate::interface::{Sketch, VK_N, VK_O, VK_S};
 use crate::terrain::map::{TerrainMap, DEFAULT_SIDE_M, DEFAULT_STEP_M, MAX_SIDE_M, MIN_SIDE_M};
 use std::{
@@ -165,10 +165,7 @@ pub fn perform(hwnd: HWND, state: &mut EditorState) {
         }
         Request::Open => open(hwnd, state),
         Request::OpenBiome => open_biome(hwnd, state),
-        Request::Save => match state.path.clone() {
-            Some(path) => save(state, path),
-            None => save_as(hwnd, state),
-        },
+        Request::Save => save_open(hwnd, state),
         Request::SaveAs => save_as(hwnd, state),
     };
     if let Err(message) = result {
@@ -205,11 +202,7 @@ pub fn may_discard(hwnd: HWND, state: &mut EditorState) -> bool {
     };
     match answer {
         IDYES => {
-            let result = match state.path.clone() {
-                Some(path) => save(state, path),
-                None => save_as(hwnd, state),
-            };
-            if let Err(message) = result {
+            if let Err(message) = save_open(hwnd, state) {
                 state.files.error = Some(message);
             }
             // Still set if the save failed or was cancelled.
@@ -221,10 +214,10 @@ pub fn may_discard(hwnd: HWND, state: &mut EditorState) -> bool {
 }
 
 fn open(hwnd: HWND, state: &mut EditorState) -> Result<(), String> {
-    let Some(path) = choose_path(hwnd, Dialog::Open, state.path.as_deref(), TERRAIN)? else {
+    let Some(path) = choose_path(hwnd, Dialog::Open, state.path.as_deref(), MAPS)? else {
         return Ok(());
     };
-    let (map, entities) = file::load(&path)
+    let (map, entities) = map_file::load(&path)
         .map_err(|error| format!("Could not open {}\n\n{error}", path.display()))?;
     replace(state, map, Some(path));
     state.entities = entities;
@@ -242,15 +235,47 @@ fn open_biome(hwnd: HWND, state: &mut EditorState) -> Result<(), String> {
     Ok(())
 }
 
-fn save_as(hwnd: HWND, state: &mut EditorState) -> Result<(), String> {
-    match choose_path(hwnd, Dialog::Save, state.path.as_deref(), TERRAIN)? {
-        Some(path) => save(state, path),
-        None => Ok(()),
+/// Saves over the open file. A map that has none, or that was read from a
+/// `.rgterrain` file, asks for one.
+fn save_open(hwnd: HWND, state: &mut EditorState) -> Result<(), String> {
+    match state.path.clone() {
+        Some(path) if map_text::path_for(&path) == path => save(state, path),
+        _ => save_as(hwnd, state),
     }
 }
 
+fn save_as(hwnd: HWND, state: &mut EditorState) -> Result<(), String> {
+    let suggested = state.path.as_deref().map(map_text::path_for);
+    let Some(chosen) = choose_path(hwnd, Dialog::Save, suggested.as_deref(), NEW_MAP)? else {
+        return Ok(());
+    };
+    let path = map_text::path_for(&chosen);
+    // The dialog asked about the name that it returned, not about this one.
+    if path != chosen && path.exists() && !may_replace(hwnd, &path) {
+        return Ok(());
+    }
+    save(state, path)
+}
+
+fn may_replace(hwnd: HWND, path: &Path) -> bool {
+    let text: Vec<u16> = format!("{} is already there. Replace it?", path.display())
+        .encode_utf16()
+        .chain(Some(0))
+        .collect();
+    // `text` outlives the call.
+    let answer = unsafe {
+        MessageBoxW(
+            hwnd,
+            PCWSTR(text.as_ptr()),
+            w!("Rustgine"),
+            MB_YESNO | MB_ICONWARNING,
+        )
+    };
+    answer == IDYES
+}
+
 fn save(state: &mut EditorState, path: PathBuf) -> Result<(), String> {
-    file::save(&state.map, &state.entities, &path)
+    map_text::save(&state.map, &state.entities, &path)
         .map_err(|error| format!("Could not save {}\n\n{error}", path.display()))?;
     state.path = Some(path);
     state.unsaved = false;
@@ -265,7 +290,8 @@ pub(super) enum Dialog {
 
 /// What a file of a kind is called, and its extensions, the
 /// usual one first.
-const TERRAIN: (&str, &[&str]) = ("Rustgine terrain", &[file::EXTENSION]);
+const MAPS: (&str, &[&str]) = ("Rustgine map", &["map.toml", map_file::EXTENSION]);
+const NEW_MAP: (&str, &[&str]) = ("Rustgine map", &["map.toml"]);
 const BIOME: (&str, &[&str]) = ("Rustgine biome", &["toml", biomes::file::OLD_EXTENSION]);
 
 /// Shows the Windows file dialog for files of `kind`. Returns `None` if the user

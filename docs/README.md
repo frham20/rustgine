@@ -7,7 +7,7 @@ Written for whoever changes the engine next. The rules of work (language, tests,
 | [ARCHITECTURE.md](ARCHITECTURE.md) | Modules, startup, the two frame loops, how an edit reaches the screen, threads, GPU synchronisation |
 | [CONTENT.md](CONTENT.md) | The content folder: the assets as text files, how they are written, the libraries of older versions |
 | [RENDERING.md](RENDERING.md) | Passes of a frame, targets, root signatures and registers, shaders, values shared between Rust and HLSL |
-| [TERRAIN.md](TERRAIN.md) | The map, level of detail, surroundings, water, forest, grass, generator, `.rgterrain` |
+| [TERRAIN.md](TERRAIN.md) | The map, level of detail, surroundings, water, forest, grass, generator, map files |
 | [ROADS.md](ROADS.md) | Roads: points and curves, the ground under them, the tools, the file |
 | [BIOMES.md](BIOMES.md) | The biome of a map: its trees and the look of its grass, `.biome.toml` |
 | [TREES.md](TREES.md) | The tree editor: the generator, levels of detail, `.usdz` export, saved trees, the preview |

@@ -101,7 +101,7 @@ Type of landscape (a drop-down), seed (with a **Random** button beside it), size
 
 ## Files (`ui/file_menu.rs`)
 
-New (flat map of a chosen size and spacing, in the sea; at first 1 km at 1 m, the map that the editor starts with, with no entities), Open, Save, Save As (the file keeps the entities: see [ENTITIES](ENTITIES.md#files)), with a question before unsaved changes are lost. The menu records a request; `file_menu::perform` shows the dialog between frames.
+New (flat map of a chosen size and spacing, in the sea; at first 1 km at 1 m, the map that the editor starts with, with no entities), Open, Save, Save As, with a question before unsaved changes are lost. A map is saved as `Name.map.toml` and `Name.heights` ([TERRAIN](TERRAIN.md#map-files-editormap_textrs-editorheightsrs)), with its entities ([ENTITIES](ENTITIES.md#files)). Open also reads the `.rgterrain` of earlier builds; Save on one asks for the new file. The menu records a request; `file_menu::perform` shows the dialog between frames.
 
 ## Play mode (`ui/play.rs`, `logic/`)
 

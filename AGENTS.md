@@ -42,7 +42,7 @@ cargo build --release --locked
 
 The map of the source is in [Source layout](docs/ARCHITECTURE.md#source-layout). In short:
 
-- `src/editor/`: the two windows drawn by GPUI, the scene and the Asset Library (`shell/`), the frame loop on its own thread (`app.rs`), state, panels and menus (`ui/`), brushes, picking and undo (`tools/`), `.rgterrain` files, saved settings (`persist.rs`), measurement runs (`measure.rs`). The editor depends on the engine, never the reverse.
+- `src/editor/`: the two windows drawn by GPUI, the scene and the Asset Library (`shell/`), the frame loop on its own thread (`app.rs`), state, panels and menus (`ui/`), brushes, picking and undo (`tools/`), map files (`.map.toml`, `.rgterrain` read only), saved settings (`persist.rs`), measurement runs (`measure.rs`). The editor depends on the engine, never the reverse.
 - `src/renderer.rs`, `src/renderer/`, `pipeline.rs`, `gpu.rs`, `scene.rs`: the engine that both modes draw with.
 - `src/terrain/`: the map, the generator, water, trees, vista, and the terrain on the GPU.
 - `src/biomes/`: the biome of a map (its trees and the look of its grass) and its files (no Direct3D).

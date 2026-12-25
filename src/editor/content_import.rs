@@ -7,7 +7,7 @@ use super::{
     texture_library::{Deposit, TextureLibrary},
 };
 use crate::{
-    biomes, content,
+    biomes, cache, content,
     ecs::id::TextureId,
     materials::{self, Map, Pbr, Slot, SLOTS},
     models::{
@@ -296,7 +296,7 @@ fn keep_usd(model: &models::model::Model, text: &Path) -> Result<(), String> {
     if !source.is_file() {
         return Err(format!("its USD file, {}, is gone", model.source));
     }
-    let (read, alone) = usd::import(source, model.id)?;
+    let (read, alone) = usd::import(source, model.id, Settings::of(model).replaced())?;
     if !alone {
         return Err("its USD file takes meshes from other files".into());
     }
@@ -312,9 +312,9 @@ fn keep_usd(model: &models::model::Model, text: &Path) -> Result<(), String> {
 }
 
 /// Gives each `.rgmodel` of the content that has no text its `.model.toml`, and keeps
-/// its USD file in its place when that one gives the same model. Returns what to say of
-/// those that stay as they were.
-pub fn adopt_models(root: &Path) -> Vec<String> {
+/// its USD file in its place when that one gives the same model. Where that file was is
+/// remembered in `cache`. Returns what to say of those that stay as they were.
+pub fn adopt_models(root: &Path, cache: Option<&Path>) -> Vec<String> {
     let suffix = format!(".{}", models::file::EXTENSION);
     let materials: HashMap<_, String> = content::files(root, materials::file::SUFFIX)
         .into_iter()
@@ -333,7 +333,12 @@ pub fn adopt_models(root: &Path) -> Vec<String> {
             settings::save(&Settings::of(&model), &text, &name_of)
                 .map_err(|error| error.to_string())?;
             match kept {
-                Ok(()) => fs::remove_file(&path).map_err(|error| error.to_string()),
+                Ok(()) => {
+                    if let Some(cache) = cache {
+                        cache::remember_origin(cache, model.id, Path::new(&model.source));
+                    }
+                    fs::remove_file(&path).map_err(|error| error.to_string())
+                }
                 Err(why) => {
                     notes.push(format!("{name}: kept as {name}{suffix}, as {why}."));
                     Ok(())
@@ -351,7 +356,6 @@ pub fn adopt_models(root: &Path) -> Vec<String> {
 mod tests {
     use super::*;
     use crate::{
-        cache,
         ecs::id::{MaterialId, ModelId},
         models::{
             file::{checksum, Writer},
@@ -476,15 +480,22 @@ def Mesh "Tri"
 }
 "#;
         fs::write(&usd_file, text).unwrap();
-        let (mut model, _) = usd::import(&usd_file, ModelId::random()).unwrap();
+        let (mut model, _) = usd::import(&usd_file, ModelId::random(), Vec::new()).unwrap();
         models::file::save(&model, &root.join("Kept.rgmodel")).unwrap();
         model.id = ModelId::random();
         model.source = art.join("gone.usda").to_string_lossy().into_owned();
         models::file::save(&model, &root.join("Alone.rgmodel")).unwrap();
 
-        let notes = adopt_models(&root);
+        let notes = adopt_models(&root, Some(&at.join("cache")));
         assert_eq!(notes.len(), 1, "{notes:?}");
         assert!(root.join("Kept.usda").is_file() && !root.join("Kept.rgmodel").exists());
+        // Import again reads the file that it came from, not its copy.
+        let origins = fs::read_dir(at.join("cache")).unwrap().flatten();
+        let origins: Vec<String> = origins
+            .filter(|file| file.path().extension().is_some_and(|end| end == "origin"))
+            .map(|file| fs::read_to_string(file.path()).unwrap())
+            .collect();
+        assert_eq!(origins, [usd_file.to_string_lossy()]);
         assert!(root.join("Alone.rgmodel").is_file());
         let cache = at.join("cache");
         for name in ["Kept", "Alone"] {
@@ -493,7 +504,10 @@ def Mesh "Tri"
             assert_eq!(read.levels[0].triangles(), 1);
         }
         // Once they have their text, there is nothing more to do.
-        assert_eq!(adopt_models(&root), Vec::<String>::new());
+        assert_eq!(
+            adopt_models(&root, Some(&at.join("cache"))),
+            Vec::<String>::new()
+        );
         fs::remove_dir_all(at).unwrap();
     }
 }

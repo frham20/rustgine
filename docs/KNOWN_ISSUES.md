@@ -19,7 +19,7 @@ Remove an entry in the commit that fixes it.
 ## Robustness
 
 * A panic in the water worker ends the editor (`settle_map` joins it with `expect`).
-* Damaged `.rgterrain` files are refused and the open map is kept; settings values are clamped.
+* Damaged map files are refused and the open map is kept; settings values are clamped.
 * A dense map is whole in memory, as there is no streaming: about 540 MB of memory and 630 MB of video memory at 8 192 cells per side, and undo keeps the previous map when one is replaced.
 * With thousands of entities without a model, their markers and names cover the view.
 

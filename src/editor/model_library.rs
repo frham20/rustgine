@@ -452,9 +452,8 @@ impl ModelLibrary {
     pub fn import_again(&mut self, deposit: Deposit) -> Result<(), String> {
         let id = self.selected().ok_or("No model is chosen.")?;
         let path = self.path(id).ok_or("The model is missing.")?;
-        let origin = self
-            .origin_file(id)
-            .and_then(|file| fs::read_to_string(file).ok())
+        let origin = (self.cache.as_deref())
+            .and_then(|cache| fs::read_to_string(cache::origin_file(cache, id)).ok())
             .map(PathBuf::from)
             .filter(|origin| origin.is_file());
         let source = origin
@@ -467,12 +466,6 @@ impl ModelLibrary {
         self.start(source, path, id, deposit)
     }
 
-    /// Where this machine keeps the path that a model was imported from.
-    fn origin_file(&self, id: ModelId) -> Option<PathBuf> {
-        let cache = self.cache.as_ref()?;
-        Some(cache.join(format!("{:016x}.origin", id.bits())))
-    }
-
     fn start(
         &mut self,
         source: PathBuf,
@@ -483,12 +476,12 @@ impl ModelLibrary {
         let file = source.file_name().unwrap_or_default().to_string_lossy();
         let file = file.into_owned();
         let cache = self.cache.clone();
-        let origin = self.origin_file(id);
         let work = move || {
-            let (mut model, alone) = usd::import(&source, id)
-                .map_err(|error| format!("Could not import {}\n\n{error}", source.display()))?;
             // What the model referred to before an import again, if it did.
             let before = settings::load(&target).ok();
+            let replaced = before.as_ref().map_or_else(Vec::new, Settings::replaced);
+            let (mut model, alone) = usd::import(&source, id, replaced)
+                .map_err(|error| format!("Could not import {}\n\n{error}", source.display()))?;
             let worn = before.as_ref().map(|before| before.materials.clone());
             let name = content::name_of(&target, settings::SUFFIX).unwrap_or("model");
             share_materials(&mut model, name, worn.unwrap_or_default(), &mut deposit)?;
@@ -515,15 +508,8 @@ impl ModelLibrary {
                 file::save(&model, &kept).map_err(failed)?;
             } else if kept != source {
                 fs::copy(&source, &kept).map_err(failed)?;
-                if let Some(origin) = origin {
-                    // Only so that Import again finds it: nothing else depends on it.
-                    let written = origin
-                        .parent()
-                        .map_or(Ok(()), fs::create_dir_all)
-                        .and_then(|()| fs::write(&origin, source.as_os_str().as_encoded_bytes()));
-                    if let Err(error) = written {
-                        eprintln!("Could not remember where {name} came from: {error}");
-                    }
+                if let Some(cache) = cache.as_deref() {
+                    cache::remember_origin(cache, id, &source);
                 }
             }
             if alone {

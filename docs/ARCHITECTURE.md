@@ -12,7 +12,7 @@ Dependencies (`Cargo.toml`): `windows`, `glam`, `rayon`, `gpui-kit` (the interfa
 | `src/window.rs`, `src/window_input.rs` | The Win32 window of the runtime and of the captures, its messages, mouse capture |
 | `src/interface.rs`, `src/interface/` | What the engine draws over the views of the editor, and the mouse and keys that go to them |
 | `src/runtime.rs` | The fly-through loop |
-| `src/editor/` | Editor state, loop (`app.rs`), panels (`ui/`), tools (`tools/`), settings (`persist.rs`), files (`map_file.rs`), measurement (`measure.rs`) |
+| `src/editor/` | Editor state, loop (`app.rs`), panels (`ui/`), tools (`tools/`), settings (`persist.rs`), files of maps (`map_file.rs`, `map_text.rs`, `heights.rs`), measurement (`measure.rs`) |
 | `src/editor/shell.rs`, `src/editor/shell/` | The windows of the editor, drawn by GPUI: see [below](#the-interface-of-the-editor) |
 | `src/renderer.rs`, `src/renderer/` | `Renderer`: device and what every map shares (`shared.rs`), a map on the GPU (`world.rs`), a window to draw in (`presenter.rs`), frame recording (`passes.rs`, `scene_view.rs`), targets, descriptor slots (`layout.rs`), map updates (`map_sync.rs`), scenery, interface drawing, previews of a tree, of a model and of a texture (`preview.rs`, `preview/`) |
 | `src/pipeline.rs` | Main root signature and the graphics pipelines |
@@ -25,7 +25,7 @@ Dependencies (`Cargo.toml`): `windows`, `glam`, `rayon`, `gpui-kit` (the interfa
 | `src/airplane.rs`, `src/airplane/` | The biplane of Play: its flight, its camera, its placeholder ([AIRPLANE](AIRPLANE.md)) (no Direct3D) |
 | `src/logic.rs`, `src/logic/` | The game logic that runs the entities while Play does ([LOGIC](LOGIC.md)) |
 | `src/clouds.rs` | Cloud layers, presets, drift |
-| `src/atmosphere.rs` | The atmosphere of a map (time, Sun, air, lens, clouds, god rays) as data, and its words in `.rgterrain` (no Direct3D) |
+| `src/atmosphere.rs` | The atmosphere of a map (time, Sun, air, lens, clouds, god rays) as data, and its words in old `.rgterrain` files (no Direct3D) |
 | `src/ecs.rs`, `src/ecs/` | The entities of a scene as data: identity, names, hierarchy, transform, camera, light, model and logic components ([ENTITIES](ENTITIES.md)) (no Direct3D) |
 | `src/grass.rs`, `src/grass/compute.rs` | Grass |
 | `src/terrain.rs`, `src/terrain/` | The map and all that derives from it; the generator; the quadtree that draws it |

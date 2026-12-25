@@ -43,7 +43,8 @@ fn of_tree(key: &str) -> Option<(usize, &str)> {
     Some((at.parse().ok()?, key))
 }
 
-fn document(biome: &Biome) -> DocumentMut {
+/// A biome as the keys of a text: those of its own file, and of the biome of a map.
+pub fn document(biome: &Biome) -> DocumentMut {
     let mut out = text_file::new(VERSION);
     let mut trees: Vec<Table> = biome
         .trees
@@ -69,9 +70,8 @@ fn document(biome: &Biome) -> DocumentMut {
     out
 }
 
-/// The biome of the text of a file, without its name.
-fn decode(document: &DocumentMut) -> Result<Biome, String> {
-    let mut file = Reader::new(document);
+/// The biome of the keys that `file` reads, without its name.
+pub fn decode(mut file: Reader) -> Result<Biome, String> {
     let mut tables = file.tables("trees")?;
     if tables.len() > MAX_TREES {
         return Err(format!("It has more than {MAX_TREES} trees."));
@@ -167,7 +167,7 @@ pub fn load(path: &Path) -> Result<Biome, String> {
         let text = fs::read_to_string(path).map_err(|error| error.to_string())?;
         return parse_old(&text);
     }
-    let mut biome = decode(&text_file::read(path, VERSION)?)?;
+    let mut biome = decode(Reader::new(&text_file::read(path, VERSION)?))?;
     if let Some(name) = crate::content::name_of(path, SUFFIX) {
         biome.name = clean_name(name);
     }
@@ -221,7 +221,7 @@ mod tests {
             share: 40.0,
         });
         let text = document(&biome).to_string();
-        let mut read = decode(&text_file::parse(&text, VERSION).unwrap()).unwrap();
+        let mut read = decode(Reader::new(&text_file::parse(&text, VERSION).unwrap())).unwrap();
         read.name.clone_from(&biome.name);
         assert_eq!(read, biome, "{text}");
     }

@@ -7,7 +7,9 @@ mod assets;
 mod biome_editor;
 mod content_import;
 mod file_name;
+mod heights;
 mod map_file;
+mod map_text;
 mod material_library;
 mod measure;
 mod model_library;
@@ -186,7 +188,8 @@ impl EditorState {
         // The first time, the libraries of an older version come into it.
         let content_problems = root.as_deref().map_or_else(Vec::new, |root| {
             let mut problems = content_import::import(&content_import::Old::of_user(), root);
-            problems.extend(content_import::adopt_models(root));
+            let cache = crate::cache::root();
+            problems.extend(content_import::adopt_models(root, cache.as_deref()));
             problems
         });
         for problem in &content_problems {

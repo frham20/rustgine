@@ -131,6 +131,43 @@ impl<'a> Reader<'a> {
         self.take(key, "a text in quotes", Item::as_str)
     }
 
+    /// A list of lists of numbers, each of one of the lengths of `lengths`.
+    pub fn rows(
+        &mut self,
+        key: &str,
+        lengths: std::ops::RangeInclusive<usize>,
+    ) -> Result<Vec<Vec<f32>>, String> {
+        let expected = format!("a list of lists of {lengths:?} numbers");
+        let read = self.take(key, &expected, |item| {
+            let row = |row: &Value| {
+                let row: Option<Vec<f32>> = row.as_array()?.iter().map(to_number).collect();
+                row.filter(|row| lengths.contains(&row.len()))
+            };
+            item.as_array()?.iter().map(row).collect::<Option<Vec<_>>>()
+        })?;
+        Ok(read.unwrap_or_default())
+    }
+
+    /// A list of whole numbers.
+    pub fn counts(&mut self, key: &str) -> Result<Vec<u32>, String> {
+        let read = self.take(key, "a list of whole numbers", |item| {
+            let count = |value: &Value| u32::try_from(value.as_integer()?).ok();
+            item.as_array()?
+                .iter()
+                .map(count)
+                .collect::<Option<Vec<_>>>()
+        })?;
+        Ok(read.unwrap_or_default())
+    }
+
+    /// Every key of a table whose keys are not known beforehand, with its value.
+    pub fn entries(&mut self) -> Vec<(&'a str, &'a Item)> {
+        let entries: Vec<_> = self.table.iter().collect();
+        self.asked
+            .extend(entries.iter().map(|(key, _)| (*key).to_owned()));
+        entries
+    }
+
     /// The identity of an asset: 16 hexadecimal digits.
     pub fn identity(&mut self, key: &str) -> Result<Option<u64>, String> {
         let expected = "an identity: 16 hexadecimal digits in quotes, not all zeros";
@@ -178,7 +215,7 @@ impl<'a> Reader<'a> {
     }
 }
 
-fn to_number(value: &Value) -> Option<f32> {
+pub fn to_number(value: &Value) -> Option<f32> {
     let number = value
         .as_float()
         .or_else(|| value.as_integer().map(|whole| whole as f64))?;
@@ -224,6 +261,28 @@ pub fn explained(value: &str, comment: &str) -> Item {
 pub fn numbers(numbers: &[f32]) -> Item {
     let numbers: Array = numbers.iter().map(|&number| shortest(number)).collect();
     toml_edit::value(numbers)
+}
+
+pub fn counts(counts: &[u32]) -> Item {
+    let counts: Array = counts.iter().map(|&count| i64::from(count)).collect();
+    toml_edit::value(counts)
+}
+
+/// A list of lists of numbers, one a line.
+pub fn rows(rows: impl Iterator<Item = Vec<f32>>) -> Item {
+    let mut list: Array = rows
+        .map(|row| {
+            let row: Array = row.into_iter().map(shortest).collect();
+            let mut row = Value::Array(row);
+            row.decor_mut().set_prefix("\n    ");
+            row
+        })
+        .collect();
+    if !list.is_empty() {
+        list.set_trailing("\n");
+        list.set_trailing_comma(true);
+    }
+    toml_edit::value(list)
 }
 
 pub fn field(field: &Field) -> Item {

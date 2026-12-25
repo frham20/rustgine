@@ -4,7 +4,7 @@
 //! `none` for a capture), `RG_POSE=low`, `RG_FILE` and `RG_MEASURE_MAX`.
 
 use super::{
-    map_file as file,
+    map_file as file, map_text,
     tools::{
         brush::{self, BrushTool},
         road_tool::Mode,
@@ -381,23 +381,27 @@ impl Measure {
         };
         println!("MAP_HASH heights={:016x}", hash(&map.heights));
         if let Ok(path) = std::env::var("RG_FILE") {
-            let path = PathBuf::from(path);
+            let path = map_text::path_for(&PathBuf::from(path));
+            let heights = map_text::heights_path(&path);
             let t = Instant::now();
-            file::save(&map, &crate::ecs::world::World::default(), &path)?;
+            map_text::save(&map, &crate::ecs::world::World::default(), &path)?;
             let save = t.elapsed().as_secs_f64() * 1000.0;
-            let bytes = std::fs::metadata(&path).map_or(0, |m| m.len());
+            let size = |path| std::fs::metadata(path).map_or(0, |m| m.len());
+            let bytes = size(&path) + size(&heights);
             let t = Instant::now();
             let again = file::load(&path)?.0;
+            let load = t.elapsed().as_secs_f64() * 1000.0;
+            let off_m = (again.heights.iter().zip(&map.heights))
+                .fold(0.0_f32, |off, (a, b)| off.max((a - b).abs()));
             println!(
-                "FILE save_ms={save:.0} load_ms={:.0} bytes={bytes} same_cells={} same_vista={} same_heights={} vista={:?}",
-                t.elapsed().as_secs_f64() * 1000.0,
+                "FILE save_ms={save:.0} load_ms={load:.0} bytes={bytes} same_cells={} same_vista={} heights_off_mm={:.2} vista={:?}",
                 again.cells == map.cells,
                 again.vista == map.vista,
-                again.heights == map.heights,
+                off_m * 1000.0,
                 again.vista
             );
             if std::env::var_os("RG_KEEP").is_none() {
-                let _ = std::fs::remove_file(&path);
+                let _ = (std::fs::remove_file(&path), std::fs::remove_file(&heights));
             }
         }
         state.map = map;

@@ -9,7 +9,7 @@ CPU only, no Direct3D.
 | File | Holds |
 |---|---|
 | `biome.rs` | `Biome`, `BiomeTree`, `TreeKind`, `GrassLook`, their ranges, `Biome::visit` (the only list of the numbers: key and range) and `clamped` |
-| `binary.rs` | The biome as words inside `.rgterrain` ([TERRAIN](TERRAIN.md), file format) |
+| `binary.rs` | The biome as words inside old `.rgterrain` files ([TERRAIN](TERRAIN.md), file format) |
 | `file.rs` | The `.biome.toml` file: `load` and `save` |
 | `preview.rs` | The test patch of the biome editor: its ground and its forest, with a clearing of 16 m where the camera starts |
 
@@ -71,7 +71,7 @@ The preview needs a map to draw: the renderer has a second world for it, the pat
 
 `.biome.toml` (`biomes/file.rs`) is [TOML](CONTENT.md#text-files-text_filers): `version = 1`, the keys of `Biome::visit` and `Biome::visit_lod`, then a `[[trees]]` table per tree, with `name`, `model` (the identity, for those that are models, whose other keys are `share`, `scale_min` and `scale_max`) and the keys of a [tree file](TREES.md#saved-trees). A missing value is the default one (for the parameters of a tree, the default of the tree editor), and a number out of its range is clamped. The `.rgbiome` files of older versions are still read. `RG_BIOME=file` gives the first map of the editor that biome.
 
-Inside `.rgterrain` the biome is flag 128 ([TERRAIN](TERRAIN.md), file format); the distances of the levels of detail of its trees are flag 2048, at the end of the same section, written only if one tree has other than the default distances; its models are flag 16384, in the same section (`biomes::binary`).
+In a `.map.toml` the biome is `[biome]`. Inside an old `.rgterrain` it is flag 128 ([TERRAIN](TERRAIN.md), file format); the distances of the levels of detail of its trees are flag 2048, at the end of the same section, written only if one tree has other than the default distances; its models are flag 16384, in the same section (`biomes::binary`).
 
 ## Planned
 

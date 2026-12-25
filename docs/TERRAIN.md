@@ -82,7 +82,29 @@ A dense map is first made on the grid of `flow_factor`, where the three first st
 
 `StageClock` prints `GEN_STAGE` lines when `RG_MEASURE` is set. The drainage flood is sequential ; the river carving that repeats it is most of the time of a large map.
 
+## Map files (`editor/map_text.rs`, `editor/heights.rs`)
+
+A map is saved as two files: `Name.map.toml`, a text ([rules](CONTENT.md#text-files-text_filers)), and `Name.heights` beside it, which is binary.
+
+| In the text | What it holds |
+|---|---|
+| `[terrain]` | `cells`, `step_m`, `water_level`, `forest` |
+| `[rivers]` | `size`, `source_km2`. Absent on a map without rivers |
+| `[vista]` | `kind` (`mountains`, `hills`, `flat` or `water`), `seed` and the other numbers of `VistaParams` |
+| `[biome]` | `name` and the keys of a [`.biome.toml`](BIOMES.md#files). Absent for the default one |
+| `[atmosphere]` | The keys of `Atmosphere::visit`. Absent for the default one |
+| `[planted]` | `trees`, a list of `[x, z, height]` with the index of the tree in the biome after it if one was picked, and `erased`, a list of `[x, z, radius]` |
+| `[[road_points]]` | `id`, `x`, `z`, and `height` for one that is not on the ground |
+| `[[roads]]` | `id`, `name`, `width_m`, `shoulder_m`, `slope`, `surface` (`asphalt`, `gravel` or `dirt`), `points` |
+| `[[entities]]` | Parents before children: `id`, `parent`, `name`, `position`, `rotation` (a quaternion, x y z w), `scale`, `folder`, and the tables `camera`, `light`, `model` and `logic` |
+
+The heights are those of the relief without the roads, which are laid when it is read. `.heights` keeps them to 1/1024 m, so a map that was generated moves by less than 0.5 mm the first time that it is saved, and not after. Each height is written as what it differs by from the plane through its neighbours, in deflate, by runs of 128 rows, with a version, the number of cells and a checksum. A large map can give a file over the 100 MB that GitHub accepts; such a file needs Git LFS.
+
+A save writes the text over the one that is there, keeping its comments: in `[[roads]]` or `[[entities]]` a comment stays at its place in the list. A text with a mistake is not written over, and Open says its line. A change that is made to the files of the open map is not read by itself: open it again. What a map that is refused may hold is the same in both formats (`map_file::check`).
+
 ## File format `.rgterrain` (`editor/map_file.rs`, version 1, little-endian)
+
+Maps of earlier builds. They are read, never written: **Save** on one asks for the `.map.toml` to write, and leaves the old file as it is.
 
 Magic `RGTERRAN`, `u32` version, `u32` cells, `f32` spacing, `f32` water level, `u32` flags; optional river settings, vista and tree; heights, then in old files flow and sediment; optional trees and their species, biome, atmosphere, roads and entities; `u64` FNV-1a checksum.
 

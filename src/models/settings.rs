@@ -76,6 +76,12 @@ impl Settings {
         here.or_else(|| self.materials.iter().find(same))?.material
     }
 
+    /// The names of the materials of the source that wear one of the library.
+    pub fn replaced(&self) -> Vec<String> {
+        let linked = self.materials.iter().filter(|worn| worn.material.is_some());
+        linked.map(|worn| worn.name.clone()).collect()
+    }
+
     /// Has a model, as its source holds it, wear the materials of the library that
     /// the text says.
     pub fn link(&self, model: &mut Model) {

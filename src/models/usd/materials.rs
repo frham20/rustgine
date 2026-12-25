@@ -62,11 +62,17 @@ pub struct Materials {
     /// The files already decoded, by path and whether they are colours. `None` for
     /// the ones that cannot be read.
     files: HashMap<(String, bool), Option<Rc<Picture>>>,
+    /// The names of the materials that those of the library take the place of.
+    replaced: Vec<String>,
+    /// The one being read is one of those: its pictures are not missed.
+    stands_in: bool,
 }
 
 impl Materials {
-    pub fn new(stage: usd::Stage, time: usd::TimeCode) -> Self {
+    pub fn new(stage: usd::Stage, time: usd::TimeCode, replaced: Vec<String>) -> Self {
         Self {
+            replaced,
+            stands_in: false,
             stage,
             time,
             known: HashMap::new(),
@@ -128,6 +134,7 @@ impl Materials {
             return Ok(index);
         }
         let name = path.name().unwrap_or("Material").to_owned();
+        self.stands_in = self.replaced.contains(&name);
         let mut material = Material {
             name: name.clone(),
             double_sided,
@@ -427,6 +434,14 @@ impl Materials {
                     Content::Data
                 };
                 Some(Rc::new(shrink(picture, content)))
+            }
+            // What reads it still says which texture coordinates the mesh is drawn
+            // with, so a blank takes its place, for that material only.
+            Err(_) if self.stands_in => {
+                return Some(Rc::new(Picture {
+                    size: [1, 1],
+                    rgba: vec![255; 4],
+                }))
             }
             Err(error) => {
                 warnings.add(format!(

@@ -29,7 +29,7 @@ The code is `editor/measure.rs`. `RG_MEASURE=1` with a release build: the editor
 | `RG_WIREFRAME` | `1` the wireframe over the scene, `2` the wireframe alone |
 | `RG_DETAIL` | Terrain detail, in cells (256 to 768) |
 | `RG_FLY_SHOT=frame:path` | Picture of one frame of the fly-through |
-| `RG_FILE=path`, `RG_KEEP` | Time save and load; keep the file |
+| `RG_FILE=path`, `RG_KEEP` | Time save and load of the map as `.map.toml` and `.heights`; keep the files |
 | `RG_SHADOWS_EVERY_FRAME` | No alternate far cascades (works without `RG_MEASURE`) |
 
 A generated map has no tree, as every new map: its biome is empty. The measurement gives it the Pine preset of the tree editor (`BiomeTree::new`, the heights 11 to 26 m that forests have always had), so that there is a forest to cull and draw; `RG_LOAD` keeps the biome of the file.

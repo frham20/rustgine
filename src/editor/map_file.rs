@@ -1,4 +1,6 @@
-//! The versioned binary `.rgterrain` format. Version 1, all values little-endian:
+//! The files of a map. It is saved as the text of `.map.toml` (`map_text`). The
+//! binary `.rgterrain` of earlier builds is read, as the end of the name says.
+//! Version 1 of it, all values little-endian:
 //!
 //! - magic `RGTERRAN`, then `u32` version, `u32` cells, `f32` spacing, `f32`
 //!   water level and `u32` optional sections;
@@ -53,6 +55,7 @@
 //!   (`biomes::binary`), so that it needs bit 7;
 //! - a `u64` checksum (FNV-1a over the 32-bit words) of everything before it.
 
+use super::map_text;
 use crate::atmosphere::{self, Atmosphere};
 use crate::biomes::{
     binary,
@@ -72,8 +75,8 @@ use crate::terrain::{
 use crate::trees::params::{ConiferParams, Field};
 use glam::Vec2;
 use std::{
-    fs::{self, File},
-    io::{Error, ErrorKind, Read, Result, Seek, SeekFrom, Write},
+    fs::File,
+    io::{Error, ErrorKind, Read, Result, Seek, SeekFrom},
     ops::RangeInclusive,
     path::Path,
 };
@@ -108,9 +111,37 @@ const TREES_HEADER_BYTES: usize = 8;
 const TREE_BYTES: usize = 12;
 const CHUNK_BYTES: usize = 1 << 16;
 
+/// Reads a map and its entities from a file of either format.
+pub fn load(path: &Path) -> Result<(TerrainMap, World)> {
+    match crate::content::name_of(path, map_text::SUFFIX) {
+        Some(_) => map_text::load(path),
+        None => load_binary(path),
+    }
+}
+
+/// Refuses a map that could not be read back once written.
+pub(super) fn check(map: &TerrainMap, entities: &World) -> Result<()> {
+    let samples = check_grid(map.cells, map.step_m, map.water_level)?;
+    if map.natural().len() != samples {
+        return Err(invalid("the map has the wrong number of samples"));
+    }
+    check_finite(map.natural())?;
+    check_trees(&map.trees)?;
+    check_biome(&map.biome)?;
+    if let Some(rivers) = &map.rivers {
+        check_finite(&[rivers.size, rivers.source_km2])?;
+    }
+    encode_entities(entities)?;
+    encode_roads(map.roads.network()).map(drop)
+}
+
 /// Writes `map` and its entities next to `path` first and then renames it over
 /// `path`, so a failed save leaves the previous file as it was.
-pub fn save(map: &TerrainMap, entities: &World, path: &Path) -> Result<()> {
+#[cfg(test)]
+use std::{fs, io::Write};
+
+#[cfg(test)]
+fn save_binary(map: &TerrainMap, entities: &World, path: &Path) -> Result<()> {
     // Never write a file that `load` would refuse.
     let samples = check_grid(map.cells, map.step_m, map.water_level)?;
     if map.natural().len() != samples {
@@ -135,6 +166,7 @@ pub fn save(map: &TerrainMap, entities: &World, path: &Path) -> Result<()> {
     result
 }
 
+#[cfg(test)]
 fn write(map: &TerrainMap, road_bytes: &[u8], entity_bytes: &[u8], path: &Path) -> Result<()> {
     let flags = if map.rivers.is_some() { RIVERS } else { 0 }
         | if map.trees.is_empty() { 0 } else { TREES }
@@ -262,9 +294,9 @@ fn write(map: &TerrainMap, road_bytes: &[u8], entity_bytes: &[u8], path: &Path) 
     file.sync_all()
 }
 
-/// Reads a map and its entities. The header and the file length are checked
-/// before anything large is allocated.
-pub fn load(path: &Path) -> Result<(TerrainMap, World)> {
+/// Reads a `.rgterrain` file. The header and the file length are checked before
+/// anything large is allocated.
+fn load_binary(path: &Path) -> Result<(TerrainMap, World)> {
     let mut file = File::open(path)?;
     let length = file.metadata()?.len();
     let mut header = [0; HEADER_BYTES];
@@ -679,7 +711,7 @@ fn check_trees(trees: &TreeLayer) -> Result<()> {
 }
 
 /// Checks that a grid is one the editor can have, and returns its sample count.
-fn check_grid(cells: u32, step_m: f32, water_level: f32) -> Result<usize> {
+pub(super) fn check_grid(cells: u32, step_m: f32, water_level: f32) -> Result<usize> {
     let most = grid_for(MAX_SIDE_M, MIN_STEP_M).0;
     let side = cells as f32 * step_m;
     // `grid_for` keeps the side and moves the spacing, by up to half on the
@@ -731,6 +763,7 @@ mod tests {
     use super::*;
     use crate::biomes::biome::TreeKind;
     use crate::trees::lod::LodDistances;
+    use std::fs;
 
     /// The section of the tree has a fixed length in the file.
     #[test]
@@ -742,6 +775,35 @@ mod tests {
 
     fn temporary(name: &str) -> std::path::PathBuf {
         std::env::temp_dir().join(format!("rustgine-{}-{name}.rgterrain", std::process::id()))
+    }
+
+    /// Saves a map and its entities as text, reads them back and checks all of it.
+    /// Saving what was read changes neither file, and keeps a comment.
+    fn text_keeps(map: &TerrainMap, world: &World, name: &str) {
+        let path = map_text::path_for(&temporary(name));
+        let heights =
+            path.with_file_name(format!("rustgine-{}-{name}.heights", std::process::id()));
+        map_text::save(map, world, &path).unwrap();
+        let (back, entities) = load(&path).unwrap();
+        assert_eq!((back.cells, back.step_m), (map.cells, map.step_m));
+        assert_eq!(back.water_level, map.water_level);
+        assert_eq!((back.forest, back.rivers), (map.forest, map.rivers));
+        assert!(back.vista == map.vista && back.atmosphere == map.atmosphere);
+        assert_eq!(back.biome, map.biome);
+        assert_eq!(back.trees, map.trees);
+        assert!(back.roads.network() == map.roads.network());
+        let close = |(a, b): (&f32, &f32)| (a - b).abs() <= 1.0 / 1024.0;
+        assert!(back.natural().iter().zip(map.natural()).all(close));
+        assert!(entities == *world && entities.ids() == world.ids());
+
+        let text = fs::read_to_string(&path).unwrap();
+        let bytes = fs::read(&heights).unwrap();
+        fs::write(&path, format!("# Mine.\n{text}")).unwrap();
+        map_text::save(&back, &entities, &path).unwrap();
+        let again = fs::read_to_string(&path).unwrap();
+        assert_eq!(again, format!("# Mine.\n{text}"));
+        assert!(fs::read(&heights).unwrap() == bytes);
+        let _ = (fs::remove_file(&path), fs::remove_file(&heights));
     }
 
     /// A biome that is not the default comes back from a saved file, with the
@@ -779,7 +841,11 @@ mod tests {
         let rock = crate::ecs::id::ModelId::from_bits(7).unwrap();
         map.biome.trees.push(BiomeTree::model("Rock", rock));
         let path = temporary("biome");
-        save(&map, &World::default(), &path).unwrap();
+        map.forest = false;
+        map.water_level = 12.5;
+        map.rivers = Some(RiverParams::default());
+        text_keeps(&map, &World::default(), "biome");
+        save_binary(&map, &World::default(), &path).unwrap();
         let back = load(&path).unwrap().0;
         let _ = fs::remove_file(&path);
         assert_eq!(back.biome, map.biome);
@@ -800,14 +866,15 @@ mod tests {
         map.atmosphere.look.sun_elevation = 12.5;
         map.atmosphere.look.haze = 2.5;
         map.atmosphere.god_rays_enabled = false;
+        text_keeps(&map, &World::default(), "atmosphere");
         let path = temporary("atmosphere");
-        save(&map, &World::default(), &path).unwrap();
+        save_binary(&map, &World::default(), &path).unwrap();
         let back = load(&path).unwrap().0;
         assert!(back.atmosphere == map.atmosphere);
         assert_eq!(back.biome, map.biome);
         assert_eq!(back.trees, map.trees);
         map.atmosphere = Atmosphere::default();
-        save(&map, &World::default(), &path).unwrap();
+        save_binary(&map, &World::default(), &path).unwrap();
         let plain = load(&path).unwrap().0;
         let _ = fs::remove_file(&path);
         assert!(plain.atmosphere == Atmosphere::default());
@@ -819,7 +886,7 @@ mod tests {
     fn a_map_without_a_biome_has_no_tree() {
         let map = TerrainMap::flat(1024.0, 16.0);
         let path = temporary("empty_biome");
-        save(&map, &World::default(), &path).unwrap();
+        save_binary(&map, &World::default(), &path).unwrap();
         let back = load(&path).unwrap().0;
         let _ = fs::remove_file(&path);
         assert_eq!(back.biome, Biome::default());
@@ -864,10 +931,11 @@ mod tests {
         let mut map = TerrainMap::flat(1024.0, 16.0);
         assert_eq!(map.vista.kind, VistaKind::Water);
         let path = temporary("vista");
-        save(&map, &World::default(), &path).unwrap();
+        save_binary(&map, &World::default(), &path).unwrap();
         assert_eq!(load(&path).unwrap().0.vista, map.vista);
         map.vista = VistaParams::mountains();
-        save(&map, &World::default(), &path).unwrap();
+        text_keeps(&map, &World::default(), "vista");
+        save_binary(&map, &World::default(), &path).unwrap();
         assert_eq!(load(&path).unwrap().0.vista, map.vista);
         // The same file without the flag and the 36 bytes of the vista.
         let mut bytes = fs::read(&path).unwrap();
@@ -952,15 +1020,16 @@ mod tests {
                 ],
             },
         );
+        text_keeps(&map, &world, "entities");
         let path = temporary("entities");
-        save(&map, &world, &path).unwrap();
+        save_binary(&map, &world, &path).unwrap();
         let (back, entities) = load(&path).unwrap();
         assert!(entities == world);
         assert_eq!(entities.ids(), world.ids());
         assert_eq!(back.biome, map.biome);
         assert_eq!(back.trees, map.trees);
         assert!(back.atmosphere == map.atmosphere);
-        save(&map, &World::default(), &path).unwrap();
+        save_binary(&map, &World::default(), &path).unwrap();
         let (_, none) = load(&path).unwrap();
         let _ = fs::remove_file(&path);
         assert!(none.is_empty());
@@ -991,8 +1060,9 @@ mod tests {
         map.set_roads(roads);
         let mut world = World::default();
         world.spawn("Here", Transform::IDENTITY, None).unwrap();
+        text_keeps(&map, &world, "roads");
         let path = temporary("roads");
-        save(&map, &world, &path).unwrap();
+        save_binary(&map, &world, &path).unwrap();
         let (back, entities) = load(&path).unwrap();
         let _ = fs::remove_file(&path);
         assert!(back.roads.network() == map.roads.network());

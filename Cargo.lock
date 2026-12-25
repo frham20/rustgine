@@ -5928,6 +5928,7 @@ dependencies = [
  "gpui-kit",
  "intel_tex_2",
  "meshopt",
+ "miniz_oxide 0.8.9",
  "openusd",
  "openusd-schemas",
  "png 0.17.16",

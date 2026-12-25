@@ -25,6 +25,7 @@ impl VistaKind {
         (Self::Water, "Water"),
     ];
 
+    #[cfg(test)]
     pub fn to_bits(self) -> u32 {
         self as u32
     }
