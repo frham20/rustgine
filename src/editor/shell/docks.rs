@@ -57,6 +57,10 @@ fn columns(workspace: Workspace) -> Vec<Column> {
             (0.7, &[("material_preview", "Material preview", None)]),
             (0.3, &[("material", "Material", Some(Panel::Material))]),
         ],
+        Workspace::Textures => vec![
+            (0.7, &[("texture_preview", "Texture preview", None)]),
+            (0.3, &[("texture", "Texture", Some(Panel::Texture))]),
+        ],
     }
 }
 

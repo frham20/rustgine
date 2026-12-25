@@ -16,11 +16,15 @@ cbuffer Material : register(b1) {
 };
 static const uint HAS_COLOR = 1;
 static const uint HAS_NORMAL = 2;
-static const uint HAS_SURFACE = 4;
-static const uint GREEN_DOWN = 8;
+static const uint HAS_ROUGHNESS = 4;
+static const uint HAS_METAL = 8;
+static const uint GREEN_DOWN = 16;
+static const uint ROUGHNESS_CHANNEL = 8;
+static const uint METAL_CHANNEL = 10;
 Texture2D<float4> colorMap : register(t0);
 Texture2D<float4> normalMap : register(t1);
-Texture2D<float4> surfaceMap : register(t2); // Roughness in the green, metal in the blue.
+Texture2D<float4> roughnessMap : register(t2);
+Texture2D<float4> metalMap : register(t3);
 SamplerState anisotropicWrap : register(s1);
 
 // As `Vertex` in src/models/model.rs.
@@ -67,14 +71,13 @@ static const float3 MIRRORED_GROUND = float3(0.20, 0.18, 0.14);
 float4 model_preview_ps(ModelSurface surface, bool front : SV_IsFrontFace) : SV_Target {
     float3 base = saturate(baseColor(surface.uv));
     float2 uv = surface.uv * materialTiling;
-    float3 texel = surfaceMap.Sample(anisotropicWrap, uv).rgb;
+    float4 roughTexel = roughnessMap.Sample(anisotropicWrap, uv);
+    float4 metalTexel = metalMap.Sample(anisotropicWrap, uv);
     float3 bump = normalMap.Sample(anisotropicWrap, uv).rgb;
     if (materialBits & GREEN_DOWN) bump.g = 1.0 - bump.g;
     float rough = materialRoughness, metal = materialMetal;
-    if (materialBits & HAS_SURFACE) {
-        rough *= texel.g;
-        metal *= texel.b;
-    }
+    if (materialBits & HAS_ROUGHNESS) rough *= roughTexel[(materialBits >> ROUGHNESS_CHANNEL) & 3];
+    if (materialBits & HAS_METAL) metal *= metalTexel[(materialBits >> METAL_CHANNEL) & 3];
     rough = clamp(rough, 0.05, 1.0);
     metal = saturate(metal);
     float3 n = dot(surface.normal, surface.normal) > 1e-8 ? normalize(surface.normal) : float3(0.0, 1.0, 0.0);

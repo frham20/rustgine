@@ -78,7 +78,13 @@ fn forward_mouse(link: &Arc<Link>, focus: &FocusHandle, hitbox: &Hitbox, window:
                 (Workspace::Scene, CameraMode::Fly) => bit == RIGHT,
                 (Workspace::Scene, CameraMode::Orbit) => bit == MIDDLE,
                 (Workspace::Biomes, _) => bit == RIGHT || bit == MIDDLE,
-                (Workspace::Trees | Workspace::Models | Workspace::Materials, _) => bit == MIDDLE,
+                (
+                    Workspace::Trees
+                    | Workspace::Models
+                    | Workspace::Materials
+                    | Workspace::Textures,
+                    _,
+                ) => bit == MIDDLE,
             };
             if moves_camera && !link.looking.load(Relaxed) {
                 link.look_button.store(bit, Relaxed);

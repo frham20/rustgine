@@ -26,7 +26,9 @@ pub mod properties_panel;
 pub mod road_panel;
 pub mod scene_panel;
 pub mod settings_panel;
-pub mod toolbar;
+pub mod texture_panel;
+mod texture_preview;
+mod toolbar;
 pub mod tree_export;
 pub mod tree_panel;
 pub mod tree_preview;
@@ -69,14 +71,17 @@ pub enum Workspace {
     Models,
     /// The materials: the preview of one on a sphere, its textures and its numbers.
     Materials,
+    /// The textures: the mip levels of one, what it holds and its compression.
+    Textures,
 }
 
-pub const WORKSPACES: [Workspace; 5] = [
+pub const WORKSPACES: [Workspace; 6] = [
     Workspace::Scene,
     Workspace::Trees,
     Workspace::Biomes,
     Workspace::Models,
     Workspace::Materials,
+    Workspace::Textures,
 ];
 
 impl Workspace {
@@ -87,6 +92,7 @@ impl Workspace {
             Self::Biomes => "Biomes",
             Self::Models => "Models",
             Self::Materials => "Materials",
+            Self::Textures => "Textures",
         }
     }
 }

@@ -25,6 +25,7 @@ mod roads;
 mod runtime;
 mod scene;
 mod terrain;
+mod textures;
 mod trees;
 mod vehicle;
 mod window;

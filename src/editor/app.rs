@@ -9,7 +9,8 @@ use super::{
     ui::{
         self, file_menu,
         form::{Event, Ui},
-        library, material_panel, model_panel, tree_export, view_panel, Shell, Workspace,
+        library, material_panel, model_panel, texture_panel, tree_export, view_panel, Shell,
+        Workspace,
     },
     EditorState, MapChange,
 };
@@ -22,6 +23,7 @@ use crate::{
     renderer::{EditorFrame, ModelPreview, Preview, Renderer},
     scene::Animation,
     terrain::{floor::Floor, trees::Area, vista::VistaParams},
+    textures,
     window::DisplayCheck,
     AppResult,
 };
@@ -247,8 +249,8 @@ impl Follow {
     }
 }
 
-/// What `RG_WORKSPACE` asks to see: `trees`, `biomes`, `models` or `materials`, with the
-/// name of an asset after a slash, or else the first one of the kind.
+/// What `RG_WORKSPACE` asks to see: `trees`, `biomes`, `models`, `materials` or
+/// `textures`, with the name of an asset after a slash, or else the first one of the kind.
 fn asked_workspace() -> Option<(Workspace, Option<String>)> {
     let asked = std::env::var("RG_WORKSPACE").ok()?;
     let (kind, name) = match asked.split_once('/') {
@@ -260,6 +262,7 @@ fn asked_workspace() -> Option<(Workspace, Option<String>)> {
         Workspace::Biomes,
         Workspace::Models,
         Workspace::Materials,
+        Workspace::Textures,
     ];
     let workspace = kinds
         .into_iter()
@@ -515,7 +518,14 @@ pub unsafe fn run(host: Host, renderer: &mut Renderer) -> AppResult<()> {
             let worn = (kind == Workspace::Materials && shows_preview)
                 .then(|| state.materials.selected())
                 .flatten();
-            state.materials.serve(of_map, of_patch, worn);
+            state
+                .materials
+                .serve(of_map, of_patch, worn, &state.textures);
+            // The texture that the preview shows, which only the scene's side draws.
+            let looked_at = (kind == Workspace::Textures && shows_preview)
+                .then(|| state.textures.selected())
+                .flatten();
+            of_map.show_texture(looked_at);
             let preview = match kind {
                 Workspace::Trees if shows_preview => state.tree_editor.preview().map(Preview::Tree),
                 Workspace::Models => previewed
@@ -527,6 +537,13 @@ pub unsafe fn run(host: Host, renderer: &mut Renderer) -> AppResult<()> {
                         wears: Some(id),
                         ..sphere
                     }))
+                }),
+                Workspace::Textures => looked_at.and_then(|_| {
+                    let normals = matches!(
+                        state.textures.texture(),
+                        Some(Ok(texture)) if texture.kind == textures::Kind::Normal
+                    );
+                    state.texture_view.preview(normals).map(Preview::Texture)
                 }),
                 _ => None,
             };
@@ -564,6 +581,7 @@ pub unsafe fn run(host: Host, renderer: &mut Renderer) -> AppResult<()> {
             let failed = tree_export::perform(owner, &mut state)
                 .and(model_panel::perform(owner, &mut state))
                 .and(material_panel::perform(owner, &mut state))
+                .and(texture_panel::perform(owner, &mut state))
                 .err();
             if let Some(error) = failed {
                 // An import can end once the library is closed.

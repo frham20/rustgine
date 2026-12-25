@@ -13,6 +13,8 @@ mod model_library;
 mod model_view;
 mod persist;
 mod shell;
+mod texture_library;
+mod texture_view;
 mod tools;
 mod tree_editor;
 mod ui;
@@ -143,6 +145,12 @@ pub struct EditorState {
     pub model_view: model_view::ModelView,
     /// The materials that the models refer to.
     pub materials: material_library::MaterialLibrary,
+    /// The textures that the materials refer to.
+    pub textures: texture_library::TextureLibrary,
+    /// How the Asset Library looks at the chosen texture.
+    pub texture_view: texture_view::TextureView,
+    /// Where the texture that is being imported goes, if not at the top of the library.
+    pub texture_into: Option<asset_tree::FolderId>,
     /// The folders of the Asset Library.
     pub folders: asset_tree::AssetTree,
     /// Where the model that is being imported goes, if not at the top of the library.
@@ -167,6 +175,10 @@ pub struct EditorState {
 impl EditorState {
     pub fn new() -> Self {
         let map = TerrainMap::default();
+        let mut materials = material_library::MaterialLibrary::open();
+        let mut textures = texture_library::TextureLibrary::open();
+        // Those of a version whose files held their pictures.
+        materials.convert_embedded(&mut textures);
         Self {
             // The vista panel shows the vista of the map that is open.
             generator: GeneratorParams {
@@ -186,7 +198,10 @@ impl EditorState {
             biomes: biome_editor::BiomeEditor::new(),
             models: model_library::ModelLibrary::open(),
             model_view: Default::default(),
-            materials: material_library::MaterialLibrary::open(),
+            materials,
+            textures,
+            texture_view: Default::default(),
+            texture_into: None,
             folders: asset_tree::AssetTree::open(),
             import_into: None,
             material_view: Default::default(),

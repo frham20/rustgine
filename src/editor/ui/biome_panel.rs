@@ -74,7 +74,7 @@ fn add(state: &mut EditorState, asset: &Asset) -> Result<(), String> {
     let added = match asset {
         Asset::Tree(name) => tree_for(biome, name, state.current_tree(name)?, share)?,
         Asset::Model(id) => model_for(biome, &state.asset_name(asset), *id, share)?,
-        Asset::Biome(_) | Asset::Material(_) => return Ok(()),
+        Asset::Biome(_) | Asset::Material(_) | Asset::Texture(_) => return Ok(()),
     };
     let biome = &mut state.biomes.edited;
     biome.trees.push(added);

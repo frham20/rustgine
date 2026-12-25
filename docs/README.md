@@ -13,6 +13,7 @@ Written for whoever changes the engine next. The rules of work (language, tests,
 | [ENTITIES.md](ENTITIES.md) | Entities of a scene: identity, names, hierarchy, transform, camera, light and model components |
 | [MODELS.md](MODELS.md) | Models: the USD import, levels of detail and materials, `.rgmodel`, the library |
 | [MATERIALS.md](MATERIALS.md) | The PBR materials of the library, `.rgmaterial`, their panel and their preview |
+| [TEXTURES.md](TEXTURES.md) | The textures of the library: types, mip levels, compression, `.rgtexture`, their panel and their preview |
 | [LOGIC.md](LOGIC.md) | Game logic: the logics of the entities, their parameters, how to write one |
 | [VEHICLE.md](VEHICLE.md) | The Jeep of Play: suspension, tires, drivetrain, camera, the bones of the model of the player, placeholder |
 | [AIRPLANE.md](AIRPLANE.md) | The biplane of Play: controls, flight model, start and crash, the model of the entity |
@@ -34,6 +35,7 @@ Where to start for a change:
 | A tree or the tree editor | TREES | `src/trees/`, `src/editor/tree_editor.rs` |
 | A model or its import | MODELS | `src/models/`, `src/editor/model_library.rs` |
 | A material | MATERIALS | `src/materials/`, `src/editor/material_library.rs` |
+| A texture or its compression | TEXTURES | `src/textures/`, `src/editor/texture_library.rs` |
 | A logic of the game | LOGIC | `src/logic.rs`, `src/logic/` |
 | The Jeep or its driving | VEHICLE | `src/vehicle.rs`, `src/vehicle/` |
 | The biplane or its flight | AIRPLANE | `src/airplane.rs`, `src/airplane/` |

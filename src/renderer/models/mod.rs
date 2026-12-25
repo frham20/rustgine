@@ -4,13 +4,15 @@
 mod batches;
 mod loading;
 mod materials;
+mod textures;
 
-pub(super) use self::loading::MAX_PARTS;
 use self::{
     batches::{Batch, Batches, Placement, Shape},
     loading::{Answer, GpuModel, Loaded, Loader, Source, Upload},
-    materials::{MaterialEntry, ReadyMaterial},
+    materials::{MaterialEntry, ReadyMaterial, ShownEntry},
+    textures::GpuTexture,
 };
+pub(super) use self::{loading::MAX_PARTS, materials::ShownTexture};
 use super::layout::{BUFFER_COUNT, MODEL_MATERIALS, MODEL_PICTURES_SRV, PICTURES_PER_MATERIAL};
 use crate::{
     ecs::id::{MaterialId, ModelId},
@@ -24,9 +26,10 @@ use crate::{
     },
     scene::{Frame, ModelInstance, SHADOW_CASCADES},
     terrain::Projection,
+    textures::TextureFiles,
 };
 use glam::{Mat4, Vec3};
-use std::{collections::HashMap, mem::size_of, path::PathBuf};
+use std::{collections::HashMap, mem::size_of, path::PathBuf, sync::Arc};
 use windows::{
     core::{Interface, Result},
     Win32::Graphics::{Direct3D12::*, Dxgi::Common::*},
@@ -35,8 +38,12 @@ use windows::{
 // The bits of the material in `model.hlsl`.
 const HAS_COLOR: u32 = 1;
 const HAS_NORMAL: u32 = 2;
-const HAS_SURFACE: u32 = 4;
-const GREEN_DOWN: u32 = 8;
+const HAS_ROUGHNESS: u32 = 4;
+const HAS_METAL: u32 = 8;
+const GREEN_DOWN: u32 = 16;
+/// Where the two bits of the channel that each is read from start.
+const ROUGHNESS_CHANNEL: u32 = 8;
+const METAL_CHANNEL: u32 = 10;
 
 /// The root parameter of the placements, `t2`.
 const PLACEMENTS_ROOT: u32 = 4;
@@ -109,6 +116,7 @@ struct Retired {
     materials: Vec<ReadyMaterial>,
     commands: Vec<(ID3D12GraphicsCommandList, ID3D12CommandAllocator)>,
     resources: Vec<ID3D12Resource>,
+    textures: Vec<Arc<GpuTexture>>,
 }
 
 /// What was drawn of the models in the last frame, without the shadows.
@@ -125,6 +133,9 @@ pub struct Models {
     entries: HashMap<ModelId, Entry>,
     /// The materials of the library that are on the GPU or on their way.
     materials: HashMap<MaterialId, MaterialEntry>,
+    /// Where the textures of the library are.
+    textures: Arc<TextureFiles>,
+    shown: ShownEntry,
     next_ticket: u64,
     /// The tables of the heap that no material has.
     free: Vec<usize>,
@@ -164,6 +175,8 @@ impl Models {
             loader: Loader::new(device),
             entries: HashMap::new(),
             materials: HashMap::new(),
+            textures: Arc::default(),
+            shown: ShownEntry::default(),
             next_ticket: 0,
             free: (1..MODEL_MATERIALS).rev().collect(),
             dropped: Vec::new(),
@@ -226,6 +239,7 @@ impl Models {
     pub fn loading(&self) -> bool {
         self.entries.values().any(|entry| entry.waiting)
             || self.materials.values().any(|entry| entry.waiting)
+            || self.shown.waiting
             || self
                 .linked_materials()
                 .any(|id| !self.materials.contains_key(&id))
@@ -268,18 +282,30 @@ impl Models {
             .materials
             .append(&mut self.dropped_materials);
         let answers: Vec<Answer> = self.loader.answers().collect();
-        for Answer { ticket, loaded } in answers {
+        for Answer {
+            ticket,
+            loaded,
+            textures,
+        } in answers
+        {
+            for upload in textures {
+                self.take_in_texture(queue, i, upload)?;
+            }
             let (id, upload) = match loaded {
                 Loaded::Model(id, upload) => (id, upload),
                 Loaded::Material(id, upload) => {
                     if self.awaits_material(id, ticket) {
                         match upload {
                             Ok(upload) => {
-                                self.take_in_material(device, queue, heap, i, id, upload)?;
+                                self.take_in_material(device, heap, i, id, upload);
                             }
                             Err(error) => self.fail_material(i, id, &error),
                         }
                     }
+                    continue;
+                }
+                Loaded::Texture(loaded) => {
+                    self.take_in_shown(device, heap, i, ticket, loaded);
                     continue;
                 }
             };
@@ -450,9 +476,11 @@ impl Models {
         self.retired[i].resources.extend(staging);
         let mut looks = Vec::with_capacity(model.materials.len());
         for material in &model.materials {
+            // The surface is both the roughness and the metal.
             let pictures = [
                 material.color_map,
                 material.normal_map,
+                material.surface_map,
                 material.surface_map,
             ];
             let slot = if pictures.iter().all(Option::is_none) {
@@ -729,11 +757,13 @@ impl Ready {
 impl Look {
     /// Of a material that a model holds itself.
     fn new(material: &Material, slot: usize) -> Self {
-        let pictures = [
+        let worn = [
             material.color_map,
             material.normal_map,
             material.surface_map,
-        ];
+            material.surface_map,
+        ]
+        .map(|map| map.map(|_| false));
         let params = Params {
             color: material.color,
             metal: material.metal,
@@ -742,17 +772,30 @@ impl Look {
             double_sided: material.double_sided,
             ..Params::default()
         };
-        Self::of_library(&params, pictures.map(|picture| picture.is_some()), slot)
+        // Its surface has the roughness in the green and the metal in the blue.
+        Self::of_library(&params, worn, [1, 2], slot)
     }
 
-    /// Of numbers, with the colour, normal and surface pictures that `has` says are in
-    /// the table `slot`. The table 0 holds none.
-    fn of_library(params: &Params, has: [bool; 3], slot: usize) -> Self {
-        let bits = has
+    /// Of numbers, with the colour, normal, roughness and metal textures of the table
+    /// `slot`. `worn` says which ones are there, and whether each keeps the red alone;
+    /// `channels` which channels the roughness and the metal are read from. The table 0
+    /// holds none.
+    fn of_library(
+        params: &Params,
+        worn: [Option<bool>; 4],
+        channels: [u8; 2],
+        slot: usize,
+    ) -> Self {
+        let present = worn
             .into_iter()
-            .zip([HAS_COLOR, HAS_NORMAL, HAS_SURFACE])
-            .filter(|&(has, _)| has && slot != 0)
+            .zip([HAS_COLOR, HAS_NORMAL, HAS_ROUGHNESS, HAS_METAL])
+            .filter(|&(worn, _)| worn.is_some() && slot != 0)
             .fold(0, |bits, (_, bit)| bits | bit);
+        let channel = |at: usize| match worn[2 + at] {
+            Some(false) => u32::from(channels[at].min(3)),
+            _ => 0,
+        };
+        let bits = present | channel(0) << ROUGHNESS_CHANNEL | channel(1) << METAL_CHANNEL;
         let mut look = Self {
             slot,
             faces: ModelFaces::Front,

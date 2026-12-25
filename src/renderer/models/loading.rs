@@ -1,10 +1,11 @@
 //! Reads the models from their files and brings them to the GPU, on a thread of its
 //! own: the frames only submit the commands that it recorded.
 
+use super::textures::{GpuTexture, TextureCache, TextureUpload};
 use crate::{
-    ecs::id::{MaterialId, ModelId},
+    ecs::id::{MaterialId, ModelId, TextureId},
     gpu::{self, buffer, texture, upload_to_gpu, Descriptors},
-    materials::{self, Params},
+    materials::{self, Params, Pbr, SLOTS},
     models::{
         file,
         hit::Solid,
@@ -14,13 +15,17 @@ use crate::{
         },
         picture::{level_count, with_levels, Content},
     },
-    renderer::sampled_texture::upload_mips,
+    renderer::{layout::PICTURES_PER_MATERIAL, sampled_texture::upload_mips},
+    textures::TextureFiles,
 };
 use glam::Vec3;
 use rayon::prelude::*;
 use std::{
     path::PathBuf,
-    sync::mpsc::{channel, Receiver, Sender},
+    sync::{
+        mpsc::{channel, Receiver, Sender},
+        Arc,
+    },
     thread,
 };
 use windows::{
@@ -75,17 +80,15 @@ pub(super) struct Upload {
     pub staging: Vec<ID3D12Resource>,
 }
 
-/// Recorded commands that fill a material, with all that they read.
+/// A material that was read, with its textures.
 pub(super) struct MaterialUpload {
     pub params: Params,
-    /// Where the colour, normal and surface pictures are in `views`.
-    pub pictures: [Option<usize>; 3],
-    pub textures: Vec<ID3D12Resource>,
-    /// A view of each picture, which the shaders cannot see.
-    pub views: Descriptors,
-    pub list: ID3D12GraphicsCommandList,
-    pub allocator: ID3D12CommandAllocator,
-    pub staging: Vec<ID3D12Resource>,
+    /// The colour, the normals, the roughness and the metal.
+    pub textures: [Option<Arc<GpuTexture>>; PICTURES_PER_MATERIAL],
+    /// The channels that the roughness and the metal are read from.
+    pub channels: [u8; 2],
+    /// The textures that it refers to, with the revision of each.
+    pub used: Vec<(TextureId, Option<u64>)>,
 }
 
 struct Request {
@@ -98,22 +101,27 @@ pub(super) enum Source {
     File(ModelId, PathBuf),
     /// The program made it.
     Made(Box<Model>),
-    Material(MaterialId, PathBuf),
+    /// A material, and where the textures that it refers to are.
+    Material(MaterialId, PathBuf, Arc<TextureFiles>),
+    Texture(TextureId, Arc<TextureFiles>),
 }
 
 pub(super) enum Loaded {
     Model(ModelId, std::result::Result<Upload, String>),
     Material(MaterialId, std::result::Result<MaterialUpload, String>),
+    Texture(std::result::Result<Arc<GpuTexture>, String>),
 }
 
 pub(super) struct Answer {
     /// The one that the request was given.
     pub ticket: u64,
     pub loaded: Loaded,
+    /// The textures that were made for it.
+    pub textures: Vec<TextureUpload>,
 }
 
-/// The thread that loads the models and the materials, one after the other. It ends
-/// with this.
+/// The thread that loads the models, the materials and their textures, one after the
+/// other. It ends with this.
 pub(super) struct Loader {
     requests: Sender<Request>,
     answers: Receiver<Answer>,
@@ -125,25 +133,33 @@ impl Loader {
         let (done, answers) = channel();
         let device = device.clone();
         thread::spawn(move || {
+            let mut cache = TextureCache::default();
             for Request { ticket, source } in work {
                 let of_model = |model: std::result::Result<Model, String>| {
                     model.and_then(|model| {
                         unsafe { upload(&device, model) }.map_err(|error| error.to_string())
                     })
                 };
+                let mut textures = Vec::new();
                 let loaded = match source {
                     Source::File(id, path) => Loaded::Model(id, of_model(file::load(&path))),
                     Source::Made(model) => Loaded::Model(model.id, of_model(Ok(*model))),
-                    Source::Material(id, path) => Loaded::Material(
+                    Source::Material(id, path, files) => Loaded::Material(
                         id,
-                        materials::file::load(&path).and_then(|(_, material)| {
-                            let pictures = material.pictures()?;
-                            unsafe { upload_material(&device, material.params, pictures) }
-                                .map_err(|error| error.to_string())
+                        materials::file::load(&path).map(|(_, material)| unsafe {
+                            read_material(&device, &mut cache, &files, &material, &mut textures)
                         }),
                     ),
+                    Source::Texture(id, files) => {
+                        Loaded::Texture(unsafe { cache.fetch(&device, &files, id, &mut textures) })
+                    }
                 };
-                if done.send(Answer { ticket, loaded }).is_err() {
+                let answer = Answer {
+                    ticket,
+                    loaded,
+                    textures,
+                };
+                if done.send(answer).is_err() {
                     return;
                 }
             }
@@ -162,53 +178,31 @@ impl Loader {
     }
 }
 
-unsafe fn upload_material(
+/// The textures of a material, made if nothing holds them yet. One that cannot be is
+/// left out, and the material is drawn without it.
+unsafe fn read_material(
     device: &ID3D12Device,
-    params: Params,
-    [color, normal, surface]: [Option<Picture>; 3],
-) -> Result<MaterialUpload> {
-    let allocator: ID3D12CommandAllocator =
-        device.CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT)?;
-    let list: ID3D12GraphicsCommandList =
-        device.CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, &allocator, None)?;
-    let colored = if params.cutoff > 0.0 {
-        Content::Cutout(params.cutoff)
-    } else {
-        Content::Color
-    };
-    let given = [
-        (color, colored),
-        (normal, Content::Data),
-        (surface, Content::Data),
-    ];
-    let views = Descriptors::waiting(device, given.len() as u32)?;
-    let mut staging = Vec::new();
-    let mut textures = Vec::new();
-    let mut pictures = [None; 3];
-    for (place, (picture, content)) in pictures.iter_mut().zip(given) {
-        let Some(picture) = picture else {
-            continue;
-        };
-        *place = Some(textures.len());
-        textures.push(upload_mips(
-            device,
-            &list,
-            views.cpu(textures.len()),
-            &mut staging,
-            &description(&picture, content),
-            &[&with_levels(&picture, content)],
-        )?);
-    }
-    list.Close()?;
-    Ok(MaterialUpload {
-        params,
-        pictures,
+    cache: &mut TextureCache,
+    files: &TextureFiles,
+    material: &Pbr,
+    uploads: &mut Vec<TextureUpload>,
+) -> MaterialUpload {
+    let mut used = Vec::new();
+    let textures = SLOTS.map(|slot| {
+        let id = material.map(slot)?.texture;
+        used.push((id, files.get(&id).map(|file| file.revision)));
+        cache
+            .fetch(device, files, id, uploads)
+            .map_err(|error| eprintln!("A texture is left out: {error}"))
+            .ok()
+    });
+    let channel = |slot| material.map(slot).map_or(0, |map| map.channel);
+    MaterialUpload {
+        params: material.params,
         textures,
-        views,
-        list,
-        allocator,
-        staging,
-    })
+        channels: [channel(SLOTS[2]), channel(SLOTS[3])],
+        used,
+    }
 }
 
 unsafe fn upload(device: &ID3D12Device, model: Model) -> Result<Upload> {

@@ -8,6 +8,7 @@ float3 inside(float3 n, float3 toSurface) {
 
 // The normal of the picture, in the basis that the texture coordinates give on the
 // screen: a model has no tangents. The coordinates run down the picture, its green up.
+// Its blue is not read: a normal texture of two channels (BC5) has none.
 float3 bumped(float3 n, float3 toSurface, float2 uv, float3 texel, float strength) {
     float3 px = ddx(toSurface), py = ddy(toSurface);
     float2 ux = ddx(uv), uy = ddy(uv);
@@ -18,7 +19,8 @@ float3 bumped(float3 n, float3 toSurface, float2 uv, float3 texel, float strengt
     float largest = max(dot(tangent, tangent), dot(bitangent, bitangent));
     // Coordinates that do not move give no basis.
     if (largest < 1e-30) return n;
-    float3 bump = texel * 2 - 1;
+    float3 bump = float3(texel.rg * 2 - 1, 0);
+    bump.z = sqrt(saturate(1 - dot(bump.xy, bump.xy)));
     bump.xy *= strength;
     return normalize((bump.x * tangent + bump.y * bitangent) * rsqrt(largest) + bump.z * n);
 }

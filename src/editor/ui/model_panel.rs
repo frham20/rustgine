@@ -238,6 +238,7 @@ pub fn perform(hwnd: HWND, state: &mut EditorState) -> Result<(), String> {
     if let Some(imported) = models.finish_import() {
         result = imported;
         // The import may have added some, even if it failed.
+        state.textures.scan();
         materials.scan();
         let folder = state.import_into.take();
         if let (true, Some(id), Some(_)) = (result.is_ok(), models.selected(), folder) {
@@ -251,14 +252,14 @@ pub fn perform(hwnd: HWND, state: &mut EditorState) -> Result<(), String> {
         result = result.and(models.assign(index, material));
     }
     if std::mem::take(&mut models.again_asked) {
-        let deposit = materials.deposit();
+        let deposit = materials.deposit(&state.textures);
         result = result.and(deposit.and_then(|deposit| models.import_again(deposit)));
     }
     if std::mem::take(&mut models.import_asked) {
         let kind = ("USD model", usd::EXTENSIONS.as_slice());
         let chosen = choose_path(hwnd, Dialog::Open, None, kind);
         let started = chosen.and_then(|path| match path {
-            Some(path) => models.import(&path, materials.deposit()?),
+            Some(path) => models.import(&path, materials.deposit(&state.textures)?),
             None => {
                 state.import_into = None;
                 Ok(())

@@ -85,6 +85,8 @@ fn main() {
         ("overlay_ps", "ps_6_0"),
         ("preview_sky_vs", "vs_6_0"),
         ("preview_sky_ps", "ps_6_0"),
+        ("preview_texture_vs", "vs_6_0"),
+        ("preview_texture_ps", "ps_6_0"),
         ("model_preview_vs", "vs_6_0"),
         ("model_preview_ps", "ps_6_0"),
         ("model_preview_wire_ps", "ps_6_0"),
@@ -116,6 +118,8 @@ fn main() {
             || entry.starts_with("lake_")
         {
             "shaders/scenery.hlsl"
+        } else if entry.starts_with("preview_texture_") {
+            "shaders/preview_texture.hlsl"
         } else if entry.starts_with("preview_") {
             "shaders/preview_sky.hlsl"
         } else if entry.starts_with("model_preview_") {

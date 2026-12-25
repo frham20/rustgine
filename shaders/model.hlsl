@@ -25,10 +25,11 @@ cbuffer ModelPass : register(b1) { uint modelPass; } // 1 for the shadows.
 cbuffer ModelDraw : register(b2) { uint firstModel; }
 
 // The pictures of the material, which multiply its numbers; the bits of `modelBits` say
-// which ones it has.
+// which ones it has, and which channels the roughness and the metal are read from.
 Texture2D<float4> modelColor : register(t22);
 Texture2D<float4> modelNormal : register(t23);
-Texture2D<float4> modelSurface : register(t24); // Roughness in the green, metal in the blue.
+Texture2D<float4> modelRoughness : register(t24);
+Texture2D<float4> modelMetal : register(t25);
 SamplerState wrapSampler : register(s1);
 // As `MaterialConstants` in src/renderer/models/mod.rs.
 cbuffer ModelMaterial : register(b4) {
@@ -42,8 +43,11 @@ cbuffer ModelMaterial : register(b4) {
 }
 static const uint HAS_COLOR = 1;
 static const uint HAS_NORMAL = 2;
-static const uint HAS_SURFACE = 4;
-static const uint GREEN_DOWN = 8;
+static const uint HAS_ROUGHNESS = 4;
+static const uint HAS_METAL = 8;
+static const uint GREEN_DOWN = 16;
+static const uint ROUGHNESS_CHANNEL = 8;
+static const uint METAL_CHANNEL = 10;
 
 ModelSurface placed(ModelVertex v, Placement at) {
     float4 place = float4(v.p, 1);
@@ -100,11 +104,10 @@ GBuffer modelMaterial(ModelSurface input, bool front, float4 texel) {
     if (modelBits & HAS_COLOR) base *= texel.rgb;
     float metal = materialMetal, rough = materialRoughness;
     float2 uv = input.uv * materialTiling;
-    float3 surface = modelSurface.Sample(wrapSampler, uv).rgb;
-    if (modelBits & HAS_SURFACE) {
-        rough *= surface.g;
-        metal *= surface.b;
-    }
+    float4 roughTexel = modelRoughness.Sample(wrapSampler, uv);
+    float4 metalTexel = modelMetal.Sample(wrapSampler, uv);
+    if (modelBits & HAS_ROUGHNESS) rough *= roughTexel[(modelBits >> ROUGHNESS_CHANNEL) & 3];
+    if (modelBits & HAS_METAL) metal *= metalTexel[(modelBits >> METAL_CHANNEL) & 3];
     float3 bump = modelNormal.Sample(wrapSampler, uv).rgb;
     if (modelBits & GREEN_DOWN) bump.g = 1 - bump.g;
     // The basis comes from the coordinates before they repeat, so that another tiling

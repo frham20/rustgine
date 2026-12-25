@@ -151,6 +151,7 @@ impl Editor {
             Workspace::Biomes,
             Workspace::Models,
             Workspace::Materials,
+            Workspace::Textures,
         ];
         Self::with_role(role, &kinds, main, shared, window, cx)
     }

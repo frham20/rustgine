@@ -22,6 +22,9 @@ openusd-schemas = { version = "=0.9.0", features = ["geom", "shade", "skel"] }
 zune-jpeg = "0.5"
 # Makes the levels of detail that a model lacks. It compiles meshoptimizer, in C++.
 meshopt = "0.7"
+# Compresses the textures to the block formats of the GPU: BC1, BC3, BC4, BC5 and
+# BC7. It links the kernels that it ships already built.
+intel_tex_2 = "0.5"
 # The interface of the editor.
 gpui-kit = { version = "=1.1.0", default-features = false, features = ["gpui-pre", "component", "assets"] }
 raw-window-handle = "0.6"

@@ -55,10 +55,11 @@ pub(super) const TREE_SRV: usize = GROUND_DEPTH_SRV + 1;
 /// table.
 pub(super) const FOREST_PICTURES_SRV: usize = TREE_SRV + TEXTURE_COUNT;
 /// The pictures that the models wear, `PICTURES_PER_MATERIAL` for each material that
-/// has any: its colour, its normals and its surface, bound as one table. The first
+/// has any: its colour, its normals, its roughness and its metal, bound as one table. The
+/// preview of a texture takes a table of them too. The first
 /// ones hold nothing, for the materials without pictures.
 pub(super) const MODEL_PICTURES_SRV: usize = FOREST_PICTURES_SRV + 2 * MAX_TREES;
-pub(super) const PICTURES_PER_MATERIAL: usize = 3;
+pub(super) const PICTURES_PER_MATERIAL: usize = 4;
 /// How many materials with pictures there can be at once, all models together.
 pub(super) const MODEL_MATERIALS: usize = 4096;
 pub(super) const OVERLAY_SRV: usize = MODEL_PICTURES_SRV + PICTURES_PER_MATERIAL * MODEL_MATERIALS;

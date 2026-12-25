@@ -66,7 +66,7 @@ What each shader does, briefly:
 | shadow array | `D32_FLOAT`, 4 layers | 512 to 4096 |
 | cloud shadow | `R8_UNORM` | 256², 96 m per texel, on the water-level plane |
 | view (editor) | swap chain format | viewport |
-| preview of a tree or a model: colour and depth at 4 samples, resolved picture (`renderer/preview.rs`) | `R8G8B8A8_UNORM`, `D32_FLOAT` | preview panel |
+| preview of a tree, a model or a texture: colour and depth at 4 samples, resolved picture (`renderer/preview.rs`) | `R8G8B8A8_UNORM`, `D32_FLOAT` | preview panel |
 
 Material classes (`gbuffer.hlsli`): 1 standard (the models and asphalt), 2 matte ground (the land and the plants). Both take the same light from the Sun, the sky and the ground; the matte one has a weaker highlight and no reflection of the sky. Water kinds: 0 lake or sea, 1 river, 2 to 3 foam.
 
@@ -93,12 +93,12 @@ Main graphics root signature (`pipeline.rs`, `signature`):
 | 12 to 16 | `CLOUD_SHADOW_ROOT`, `LANDFORMS_ROOT`, `DETAIL_SLOPES_ROOT`, `WATER_SURFACE_ROOT`, `WATER_CLOUDS_ROOT` | tables `t15`, `t16`, `t17`, `t18`, `t19` |
 | 17 | `TREE_PICTURES_ROOT` | table `t20`, `t21`: the picture of a spray of needles and the picture of the crossed cards of the forest |
 | 18 | `TREE_LIST_ROOT` | root SRV `t14`: the indices of the trees that the culling kept at the level and view being drawn, or of the first place of each copy of the models |
-| 19 | `MODEL_PICTURES_ROOT` | table `t22` to `t24`: the colour, the normals and the surface of a model's material |
+| 19 | `MODEL_PICTURES_ROOT` | table `t22` to `t25`: the colour, the normals, the roughness and the metal of a model's material |
 | 20 | `MODEL_MATERIAL_ROOT` | ten constants `b4`: the rest of that material |
 
 Static samplers: `s0` shadow comparison, `s1` anisotropic wrap, `s2` linear wrap (clouds), `s3` anisotropic clamp (landforms, normals of the ground, bloom).
 
-Other root signatures: normals of the ground (`NormalPass` in `terrain/surface.rs`, with a heap of its own, when the relief changes), forest compute (`Pipelines::new`: `forest_root` for the anchoring, which reads the ground through `terrain_surface_table`, `cull_root` for the culling, which reads the stands, the trees and the parts of a model, and writes the counts, the lists and the commands), grass compute (`grass/compute.rs`), overlay (`renderer/overlay.rs`), previews (`renderer/preview.rs`: constants `b0`, constants `b1` with whether needles are drawn or the material of a model, table `t0`–`t2` with the cards, the bark colour and the bark normal, or the pictures of that material; static samplers `s0` linear clamp, `s1` anisotropic wrap).
+Other root signatures: normals of the ground (`NormalPass` in `terrain/surface.rs`, with a heap of its own, when the relief changes), forest compute (`Pipelines::new`: `forest_root` for the anchoring, which reads the ground through `terrain_surface_table`, `cull_root` for the culling, which reads the stands, the trees and the parts of a model, and writes the counts, the lists and the commands), grass compute (`grass/compute.rs`), overlay (`renderer/overlay.rs`), previews (`renderer/preview.rs`: constants `b0`, constants `b1` with whether needles are drawn, the material of a model or the view of a texture, table `t0`–`t3` with the cards, the bark colour and the bark normal, the pictures of that material, or that texture; static samplers `s0` linear clamp, `s1` anisotropic wrap).
 
 Surface pipelines come in three variants (`SurfacePipelines`: geometry, depth, wireframe). Grass uses mesh shaders when supported, else instancing (`--grass-path`).
 
@@ -132,6 +132,7 @@ HLSL trap: `condition ? f() : g()` evaluates both sides. Put costly work under `
 | Scale of the beams of sunlight 4 | `renderer/layout.rs` `GOD_RAYS_DIVISOR` | `god_rays.hlsl` `RAYS_DIVISOR` |
 | Cloud shapes and constants | `clouds.rs` `Shape`, `CloudSettings::constants` | `clouds.hlsli` |
 | Preview constants and view modes | `renderer/preview.rs` `Constants` | `preview.hlsli` |
+| View of a texture, its channels and flags | `renderer/preview/texture.rs` `View`, `Channels` | `preview_texture.hlsl` |
 | Vertices of the previews | `trees/model.rs` `Vertex`, `models/model.rs` `Vertex` | `tree_preview.hlsl`, `model_preview.hlsl` |
 | Root and slot indices | `pipeline.rs`, `renderer/layout.rs` | the `register(...)` of each shader |
 

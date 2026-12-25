@@ -80,8 +80,8 @@ pub fn over(
             whole_map(sketch, area, name);
             Ok(())
         }
-        // A material goes on a model in the library, not in the scene.
-        Asset::Material(_) => Ok(()),
+        // A material goes on a model, and a texture in a material, in the library.
+        Asset::Material(_) | Asset::Texture(_) => Ok(()),
     };
     if let Err(error) = result {
         state.files.report(error);

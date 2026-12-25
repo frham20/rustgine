@@ -490,12 +490,16 @@ fn share_materials(
         let link = match kept {
             Some(id) => id,
             None => {
-                let shared = Pbr::from_model(material, &model.pictures, &model.source)?;
                 let called = if material.name == unnamed {
                     name
                 } else {
                     &material.name
                 };
+                let shared =
+                    Pbr::from_model(material, &model.pictures, &model.source, |slot, texture| {
+                        let name = format!("{called} {}", slot.suffix());
+                        deposit.textures.add(&name, &texture)
+                    })?;
                 deposit.add(called, &shared)?
             }
         };

@@ -1,18 +1,23 @@
-//! The previews of the editor: a tree or a model alone, drawn by the GPU into a
-//! picture that the interface shows, with four samples a pixel, then resolved.
+//! The previews of the editor: a tree, a model or a texture alone, drawn by the GPU
+//! into a picture that the interface shows, with four samples a pixel, then resolved.
 //! The picture holds display colours, so the interface draws it like the icons,
 //! in the colours of the style, and it follows the display in HDR as the rest
 //! of the interface does.
 
 mod model;
+mod texture;
 mod tree;
 
-pub use self::{model::ModelPreview, tree::TreePreview};
+pub use self::{
+    model::ModelPreview,
+    texture::{Channels, TexturePreview},
+    tree::TreePreview,
+};
 
 pub(super) use self::tree::TEXTURE_COUNT;
-use self::{model::ModelPipes, tree::TreePreviewer};
+use self::{model::ModelPipes, texture::TexturePipe, tree::TreePreviewer};
 use super::{
-    layout::{PREVIEW_DSV, PREVIEW_RTV, SAMPLE_STATE},
+    layout::{PICTURES_PER_MATERIAL, PREVIEW_DSV, PREVIEW_RTV, SAMPLE_STATE},
     Renderer,
 };
 use crate::{
@@ -42,6 +47,7 @@ const TEXTURES_ROOT: u32 = 2;
 pub enum Preview<'a> {
     Tree(TreePreview<'a>),
     Model(ModelPreview),
+    Texture(TexturePreview),
 }
 
 /// The `Preview` block of `shaders/preview.hlsli`.
@@ -109,6 +115,7 @@ pub(super) struct Previewer {
     sky: ID3D12PipelineState,
     tree: TreePreviewer,
     models: ModelPipes,
+    textures: TexturePipe,
     targets: Option<PreviewTargets>,
 }
 
@@ -126,7 +133,8 @@ unsafe fn signature(device: &ID3D12Device) -> Result<ID3D12RootSignature> {
     };
     let range = D3D12_DESCRIPTOR_RANGE {
         RangeType: D3D12_DESCRIPTOR_RANGE_TYPE_SRV,
-        NumDescriptors: TEXTURE_COUNT as u32,
+        // The pictures of a tree or of a material.
+        NumDescriptors: TEXTURE_COUNT.max(PICTURES_PER_MATERIAL) as u32,
         ..Default::default()
     };
     let params = [
@@ -304,6 +312,7 @@ impl Previewer {
         Ok(Self {
             tree: TreePreviewer::new(device, &root)?,
             models: ModelPipes::new(device, &root)?,
+            textures: TexturePipe::new(device, &root)?,
             root,
             sky,
             targets: None,
@@ -325,6 +334,7 @@ impl Renderer {
                 tree.size
             }
             Preview::Model(model) => model.size,
+            Preview::Texture(texture) => texture.size,
         };
         if self
             .preview
@@ -402,6 +412,12 @@ impl Renderer {
         let constants = match preview {
             Preview::Tree(tree) => tree.constants(),
             Preview::Model(model) => model.constants(),
+            // Only the size of the picture is read.
+            Preview::Texture(texture) => Constants::new(
+                texture.size,
+                &OrbitCamera::framing(1.0),
+                &ViewSettings::default(),
+            ),
         };
         let [width, height] = targets.size;
         let target = self.map.rtv.cpu(PREVIEW_RTV);
@@ -429,14 +445,21 @@ impl Renderer {
             0,
         );
         list.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-        list.SetPipelineState(&previewer.sky);
-        list.DrawInstanced(3, 1, 0, 0);
+        // A texture covers the picture with a background of its own.
+        if !matches!(preview, Preview::Texture(_)) {
+            list.SetPipelineState(&previewer.sky);
+            list.DrawInstanced(3, 1, 0, 0);
+        }
         match preview {
             Preview::Tree(tree) => previewer.tree.draw(list, &self.map.srv, tree),
             Preview::Model(model) => {
                 previewer
                     .models
                     .draw(list, &self.map.srv, &self.map.scene.models, model);
+            }
+            Preview::Texture(texture) => {
+                let shown = self.map.scene.models.shown_texture();
+                previewer.textures.draw(list, &self.map.srv, shown, texture);
             }
         }
         transition(

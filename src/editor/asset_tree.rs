@@ -12,10 +12,11 @@
 //!
 //! A folder is its number, that of the folder that holds it (0 for the top) and its
 //! name, and comes after the folder that holds it. An asset is the number of its folder,
-//! then the name of a tree or of a biome, or the identity of a model or of a material.
+//! then the name of a tree or of a biome, or the identity of a model, of a material or
+//! of a texture.
 
 use super::{assets::Asset, file_name::file_name};
-use crate::ecs::id::{MaterialId, ModelId};
+use crate::ecs::id::{MaterialId, ModelId, TextureId};
 use std::{collections::HashMap, env, fs, io, path::PathBuf};
 
 const HEADER: &str = "rgfolders";
@@ -54,6 +55,7 @@ fn key(asset: &Asset) -> (&'static str, String) {
         Asset::Tree(name) | Asset::Biome(name) => name.clone(),
         Asset::Model(id) => format!("{:016x}", id.bits()),
         Asset::Material(id) => format!("{:016x}", id.bits()),
+        Asset::Texture(id) => format!("{:016x}", id.bits()),
     };
     (asset.kind(), value)
 }
@@ -65,6 +67,7 @@ fn asset(kind: &str, value: &str) -> Option<Asset> {
         "biome" => Some(Asset::Biome(value.to_owned())),
         "model" => ModelId::from_bits(bits()?).map(Asset::Model),
         "material" => MaterialId::from_bits(bits()?).map(Asset::Material),
+        "texture" => TextureId::from_bits(bits()?).map(Asset::Texture),
         _ => None,
     }
 }

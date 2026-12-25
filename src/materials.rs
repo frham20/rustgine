@@ -1,33 +1,29 @@
 //! The materials of the library: what a surface is made of, for the models to refer to.
-//! There is one kind, a PBR material: up to four pictures, and the numbers that
-//! multiply them. Each is a `.rgmaterial` file, which holds its pictures, and is told
-//! apart by an identity that another name does not change. CPU only, no Direct3D.
+//! There is one kind, a PBR material: up to four textures of the library, and the
+//! numbers that multiply them. Each is a `.rgmaterial` file, and is told apart by an
+//! identity that another name does not change. CPU only, no Direct3D.
 
 pub mod file;
 
 use crate::{
-    ecs::id::ModelId,
+    ecs::id::{ModelId, TextureId},
     models::{
         model::{self, Distances, Level, Model, Part, Picture, Vertex, MAX_LEVELS},
-        picture::{self, combine, shrink, Channel, Content},
+        picture::{combine, Channel},
     },
+    textures::{self, Kind, Texture},
 };
 use glam::Vec3;
-use std::{
-    f32::consts::{PI, TAU},
-    fs,
-    path::Path,
-    sync::Arc,
-};
+use std::f32::consts::{PI, TAU};
 
-/// The extensions of the pictures that a material takes.
+/// The extensions of the pictures that a texture is made from.
 pub const PICTURE_EXTENSIONS: [&str; 3] = ["png", "jpg", "jpeg"];
 /// The least and the most times that a material can repeat its pictures.
 pub const TILING_RANGE: [f32; 2] = [0.01, 100.0];
 /// The most that the relief of a normal map can be multiplied by.
 pub const MAX_NORMAL_STRENGTH: f32 = 4.0;
 
-/// A picture that a material can have.
+/// A texture that a material can have.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Slot {
     /// The base colour, sRGB, with the opacity in the alpha.
@@ -51,46 +47,40 @@ impl Slot {
         }
     }
 
-    /// Whether the slot takes one channel of its picture.
+    /// Whether the slot takes one channel of its texture.
     pub fn is_single(self) -> bool {
         matches!(self, Self::Roughness | Self::Metal)
     }
+
+    /// What the name of a texture made for this slot ends with.
+    pub fn suffix(self) -> &'static str {
+        match self {
+            Self::Color => "color",
+            Self::Normal => "normal",
+            Self::Roughness => "roughness",
+            Self::Metal => "metallic",
+        }
+    }
+
+    /// The kind of the texture that a picture makes for this slot. One that is not
+    /// grey holds other things in its other channels, such as an ORM picture.
+    pub fn kind_of(self, picture: &Picture) -> Kind {
+        match self {
+            Self::Color => Kind::Color,
+            Self::Normal => Kind::Normal,
+            Self::Roughness | Self::Metal if textures::is_gray(picture) => Kind::Grayscale,
+            Self::Roughness | Self::Metal => Kind::Packed,
+        }
+    }
 }
 
-/// The picture of a slot.
-#[derive(Clone, PartialEq, Debug)]
+/// The texture of a slot.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Map {
-    /// The file that it came from.
-    pub source: String,
-    /// The channel that a slot of one value reads: red, green, blue or alpha.
+    pub texture: TextureId,
+    /// The channel that a slot of one value reads: red, green, blue or alpha. A
+    /// texture that keeps the red alone is read there whatever this says.
     pub channel: u8,
-    pub size: [u32; 2],
-    /// Packed, so that a change of a number writes the file without packing it again.
-    pub png: Arc<[u8]>,
-}
-
-impl Map {
-    fn new(source: &str, picture: &Picture) -> Result<Self, String> {
-        Ok(Self {
-            source: source.to_owned(),
-            channel: 0,
-            size: picture.size,
-            png: picture::encode(picture)
-                .map_err(|error| error.to_string())?
-                .into(),
-        })
-    }
-
-    /// The map of a PNG or JPEG file, brought to a size that a material keeps.
-    pub fn read(path: &Path, slot: Slot) -> Result<Self, String> {
-        let bytes = fs::read(path).map_err(|error| error.to_string())?;
-        let content = match slot {
-            Slot::Color => Content::Color,
-            _ => Content::Data,
-        };
-        let picture = shrink(picture::decode(&bytes)?, content);
-        Self::new(&path.to_string_lossy(), &picture)
-    }
 }
 
 /// The numbers of a PBR material. They multiply the pictures, where there are any.
@@ -150,12 +140,12 @@ pub struct Pbr {
 }
 
 impl Pbr {
-    pub fn map(&self, slot: Slot) -> Option<&Map> {
-        self.maps[slot as usize].as_ref()
+    pub fn map(&self, slot: Slot) -> Option<Map> {
+        self.maps[slot as usize]
     }
 
-    /// Gives a slot a picture or takes it away. A number that multiplies a first
-    /// picture becomes 1, so that the picture shows as it is.
+    /// Gives a slot a texture or takes it away. A number that multiplies a first
+    /// texture becomes 1, so that the texture shows as it is.
     pub fn set_map(&mut self, slot: Slot, map: Option<Map>) {
         if map.is_some() && self.maps[slot as usize].is_none() {
             match slot {
@@ -169,7 +159,7 @@ impl Pbr {
     }
 
     /// What tells two materials of the same content from others: their numbers and
-    /// their pictures, wherever these came from.
+    /// their textures.
     pub fn content(&self) -> u64 {
         let mut out = crate::models::file::Writer::default();
         file::write_params(&mut out, &self.params);
@@ -177,7 +167,7 @@ impl Pbr {
             match map {
                 Some(map) => {
                     out.word(u32::from(map.channel) + 1);
-                    out.long(crate::models::file::checksum(&map.png));
+                    out.long(map.texture.bits());
                 }
                 None => out.word(0),
             }
@@ -185,49 +175,14 @@ impl Pbr {
         crate::models::file::checksum(&out.0)
     }
 
-    /// The pictures that the renderer wears: the colour, the normals, and the surface,
-    /// with the roughness in its green and the metal in its blue.
-    pub fn pictures(&self) -> Result<[Option<Picture>; 3], String> {
-        let read = |slot| -> Result<Option<Picture>, String> {
-            self.map(slot)
-                .map(|map| picture::decode(&map.png))
-                .transpose()
-        };
-        let (rough, metal) = (read(Slot::Roughness)?, read(Slot::Metal)?);
-        let channel = |slot, picture: &'_ Option<Picture>| {
-            let index = self
-                .map(slot)
-                .map_or(0, |map| usize::from(map.channel.min(3)));
-            picture.as_ref().map(|picture| (picture.clone(), index))
-        };
-        let (rough, metal) = (
-            channel(Slot::Roughness, &rough),
-            channel(Slot::Metal, &metal),
-        );
-        let surface = (rough.is_some() || metal.is_some()).then(|| {
-            fn taken(from: &Option<(Picture, usize)>) -> Channel<'_> {
-                match from {
-                    Some((picture, index)) => Channel::Of {
-                        picture,
-                        index: *index,
-                        scale: 1.0,
-                        bias: 0.0,
-                    },
-                    None => Channel::Value(255),
-                }
-            }
-            let white = Channel::Value(255);
-            combine([white, taken(&rough), taken(&metal), white])
-        });
-        Ok([read(Slot::Color)?, read(Slot::Normal)?, surface])
-    }
-
     /// The material of the library that holds what a model holds of one of its own,
-    /// whose pictures came from `source`.
+    /// whose pictures came from `source`. `add` puts a texture in the library, or
+    /// finds the one that is already there.
     pub fn from_model(
         material: &model::Material,
         pictures: &[Picture],
         source: &str,
+        mut add: impl FnMut(Slot, Texture) -> Result<TextureId, String>,
     ) -> Result<Self, String> {
         let params = Params {
             color: material.color,
@@ -236,7 +191,8 @@ impl Pbr {
             cutoff: material.cutoff,
             double_sided: material.double_sided,
             ..Params::default()
-        };
+        }
+        .clamped();
         let of = |map: Option<u32>| map.and_then(|map| pictures.get(map as usize));
         let surface = of(material.surface_map);
         // A channel that is all white says nothing: there was no picture for it.
@@ -253,16 +209,26 @@ impl Pbr {
                 combine([value, value, value, Channel::Value(255)])
             })
         };
-        let map = |picture: Option<&Picture>| {
-            picture.map(|picture| Map::new(source, picture)).transpose()
+        let mut map = |slot: Slot, picture: Option<&Picture>| -> Result<Option<Map>, String> {
+            let Some(picture) = picture else {
+                return Ok(None);
+            };
+            let mut texture = Texture::new(source, picture, slot.kind_of(picture))?;
+            if slot == Slot::Color {
+                texture.coverage = params.cutoff;
+            }
+            Ok(Some(Map {
+                texture: add(slot, texture)?,
+                channel: 0,
+            }))
         };
         Ok(Self {
-            params: params.clamped(),
+            params,
             maps: [
-                map(of(material.color_map))?,
-                map(of(material.normal_map))?,
-                map(gray(1).as_ref())?,
-                map(gray(2).as_ref())?,
+                map(Slot::Color, of(material.color_map))?,
+                map(Slot::Normal, of(material.normal_map))?,
+                map(Slot::Roughness, gray(1).as_ref())?,
+                map(Slot::Metal, gray(2).as_ref())?,
             ],
         })
     }

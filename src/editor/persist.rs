@@ -175,11 +175,12 @@ fn visit(v: &mut dyn Visitor, shell: &mut Shell, state: &mut EditorState, render
     v.flag("gizmo_local", &mut state.transform.local);
     v.flag("gizmo_snap", &mut state.transform.snap);
     let mut kind = shell.library.workspace as u32;
-    v.choice("library_workspace", &mut kind, &[1, 2, 3, 4]);
+    v.choice("library_workspace", &mut kind, &[1, 2, 3, 4, 5]);
     shell.library.workspace = match kind {
         2 => Workspace::Biomes,
         3 => Workspace::Models,
         4 => Workspace::Materials,
+        5 => Workspace::Textures,
         _ => Workspace::Trees,
     };
     // An entity is not kept: the entities belong to the map, and a map that is

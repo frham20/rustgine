@@ -35,6 +35,7 @@ pub enum Panel {
     Biome,
     Model,
     Material,
+    Texture,
     /// The HDR calibration, over the view.
     Calibration,
     /// The dialog that blocks the rest.
@@ -329,6 +330,7 @@ pub enum Picture {
     Biome,
     Model,
     Material,
+    Texture,
 }
 
 #[derive(Clone, PartialEq, Debug)]

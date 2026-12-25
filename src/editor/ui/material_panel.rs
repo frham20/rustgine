@@ -1,4 +1,4 @@
-//! The panel of a material of the library: its pictures and its numbers. A change
+//! The panel of a material of the library: its textures and its numbers. A change
 //! shows at once and is written to its file as it is made.
 
 use super::{
@@ -7,24 +7,33 @@ use super::{
     panels::{label, logarithmic, section, slider, toggle, tooltip, value_column},
 };
 use crate::{
-    editor::{material_library::MaterialLibrary, EditorState},
+    ecs::id::TextureId,
+    editor::{material_library::MaterialLibrary, texture_library::TextureLibrary, EditorState},
     materials::{Params, Pbr, Slot, MAX_NORMAL_STRENGTH, PICTURE_EXTENSIONS, SLOTS, TILING_RANGE},
+    textures::Kind,
 };
-use std::path::Path;
 use windows::Win32::Foundation::HWND;
 
 const CHANNELS: [&str; 4] = ["Red", "Green", "Blue", "Alpha"];
 /// The gamma that the colour of the picker is shown with.
 const GAMMA: f32 = 2.2;
 
-/// What the controls of the pictures were asked for.
+/// What the controls of the textures were asked for.
 enum Asked {
     Choose(Slot),
-    Clear(Slot),
+    Set(Slot, Option<TextureId>),
     Channel(Slot, u8),
+    Open(TextureId),
 }
 
-pub fn draw(ui: &Ui, library: &mut MaterialLibrary) {
+/// Returns the texture to open, if it was asked for.
+pub fn draw(
+    ui: &Ui,
+    library: &mut MaterialLibrary,
+    textures: &TextureLibrary,
+    failed: &mut Option<String>,
+) -> Option<TextureId> {
+    let mut open = None;
     ui.panel(Panel::Material, || {
         let chosen = library.selected();
         let Some(name) = chosen.and_then(|id| library.name(id)).map(str::to_owned) else {
@@ -44,12 +53,13 @@ pub fn draw(ui: &Ui, library: &mut MaterialLibrary) {
         let column = value_column(ui, &["Cut out under"]);
         label(ui, column, "Type");
         ui.text("PBR");
-        let asked = pictures(ui, column, material);
+        let asked = slots(ui, column, material, textures);
         let params = numbers(ui, column, material);
         match asked {
             Some(Asked::Choose(slot)) => library.picture_asked = Some(slot),
-            Some(Asked::Clear(slot)) => library.clear_asked = Some(slot),
+            Some(Asked::Set(slot, texture)) => *failed = library.set_texture(slot, texture).err(),
             Some(Asked::Channel(slot, channel)) => library.set_channel(slot, channel),
+            Some(Asked::Open(texture)) => open = Some(texture),
             None => {}
         }
         if let Some(params) = params {
@@ -58,53 +68,70 @@ pub fn draw(ui: &Ui, library: &mut MaterialLibrary) {
         // Once the slider is let go.
         library.save_asked |= library.changed && ui.held.get().is_none();
     });
+    open
 }
 
-/// The pictures of the material. Returns what was asked for.
-fn pictures(ui: &Ui, column: f32, material: &Pbr) -> Option<Asked> {
+/// The textures of the material. Returns what was asked for.
+fn slots(ui: &Ui, column: f32, material: &Pbr, textures: &TextureLibrary) -> Option<Asked> {
     let mut asked = None;
     if !section(ui, "Textures##material_textures", true) {
         return asked;
     }
+    let entries = textures.entries();
     for slot in SLOTS {
         let name = slot.name();
         let map = material.map(slot);
+        let known = map.and_then(|map| entries.iter().position(|e| e.id == map.texture));
+        let mut names = vec!["None"];
+        names.extend(entries.iter().map(|entry| entry.name.as_str()));
+        // One that the library no longer has is named as such.
+        let missing = map.is_some() && known.is_none();
+        if missing {
+            names.push("Missing texture");
+        }
+        let mut chosen = match (map, known) {
+            (None, _) => 0,
+            (Some(_), Some(at)) => at + 1,
+            (Some(_), None) => names.len() - 1,
+        };
         label(ui, column, name);
-        if ui.button(&format!("Choose...##{name}")) {
+        let current = chosen;
+        if ui.combo(&format!("##{name}_texture"), &mut chosen, &names) && chosen != current {
+            let texture = chosen.checked_sub(1).and_then(|at| entries.get(at));
+            asked = Some(Asked::Set(slot, texture.map(|entry| entry.id)));
+        }
+        tooltip(ui, "The texture of the library that the material wears.");
+        label(ui, column, "");
+        if ui.button(&format!("Import...##{name}")) {
             asked = Some(Asked::Choose(slot));
         }
-        tooltip(ui, "A PNG or JPEG picture. It is kept in the material.");
+        tooltip(
+            ui,
+            "A PNG or JPEG picture, which becomes a texture of the library.",
+        );
         ui.same_line();
         {
-            let _none = ui.disabled(map.is_none());
-            if ui.button(&format!("Clear##{name}")) {
-                asked = Some(Asked::Clear(slot));
+            let _none = ui.disabled(known.is_none());
+            if ui.button(&format!("Open##{name}")) {
+                asked = map.map(|map| Asked::Open(map.texture));
             }
         }
-        label(ui, column, "");
-        match map {
-            Some(map) => {
-                let file = Path::new(&map.source)
-                    .file_name()
-                    .map_or_else(Default::default, |file| file.to_string_lossy());
-                let [width, height] = map.size;
-                // The size first: a long name is cut off at the edge of the panel.
-                ui.text_dim(format!("{width} x {height}, {file}"));
-                tooltip(ui, &map.source);
-                if slot.is_single() {
-                    label(ui, column, "Channel");
-                    let mut channel = usize::from(map.channel);
-                    if ui.combo(&format!("##{name}_channel"), &mut channel, &CHANNELS) {
-                        asked = Some(Asked::Channel(slot, channel as u8));
-                    }
-                    tooltip(
-                        ui,
-                        "The channel of the picture that is read, for one that packs \
-                         several values.",
-                    );
-                }
+        tooltip(
+            ui,
+            "Opens the texture: its type, compression and mip levels.",
+        );
+        let kind = known.map(|at| entries[at].kind);
+        if let (true, Some(map)) = (slot.is_single() && kind != Some(Kind::Grayscale), map) {
+            label(ui, column, "Channel");
+            let mut channel = usize::from(map.channel);
+            if ui.combo(&format!("##{name}_channel"), &mut channel, &CHANNELS) {
+                asked = Some(Asked::Channel(slot, channel as u8));
             }
-            None => ui.text_dim("None"),
+            tooltip(
+                ui,
+                "The channel of the texture that is read, for one that packs several \
+                 values.",
+            );
         }
     }
     asked
@@ -209,18 +236,19 @@ fn numbers(ui: &Ui, column: f32, material: &Pbr) -> Option<Params> {
 /// runs a message loop of its own.
 pub fn perform(hwnd: HWND, state: &mut EditorState) -> Result<(), String> {
     let materials = &mut state.materials;
+    let textures = &mut state.textures;
     let mut result = Ok(());
     if std::mem::take(&mut materials.save_asked) {
         result = materials.save();
-    }
-    if let Some(slot) = materials.clear_asked.take() {
-        result = result.and(materials.set_picture(slot, None));
     }
     if let Some(slot) = materials.picture_asked.take() {
         let kind = ("Picture", PICTURE_EXTENSIONS.as_slice());
         let chosen = choose_path(hwnd, Dialog::Open, None, kind);
         result = result.and(chosen.and_then(|path| match path {
-            Some(path) => materials.set_picture(slot, Some(&path)),
+            Some(path) => {
+                let id = textures.import(&path, |_, picture| slot.kind_of(picture))?;
+                materials.set_texture(slot, Some(id))
+            }
             None => Ok(()),
         }));
     }

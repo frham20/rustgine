@@ -11,7 +11,9 @@ Remove an entry in the commit that fixes it.
 * The curve of the Earth is a matter of drawing, and at its real size shows little from low down. The air and the clouds keep the real radius whatever the setting.
 * The beams of sunlight reach 14 km, and those of the clouds come from the cloud shadow map (24 km square). Under a clear or an even sky, only the land casts them.
 * A thin layer of cloud seen nearly edge-on shows faint horizontal bands.
-* Models change level of detail at once, which can be seen if the levels differ much; the blades of grass grow through a model that stands on the ground; the pictures of a model are not compressed in video memory ([MODELS](MODELS.md)).
+* Models change level of detail at once, which can be seen if the levels differ much; the blades of grass grow through a model that stands on the ground; the pictures that a model holds itself, without a material of the library, are not compressed in video memory ([MODELS](MODELS.md)).
+* The textures of the library are compressed each time they are loaded, as the compressed blocks are not saved: models with many large ones can take seconds longer to show their materials ([TEXTURES](TEXTURES.md#compression)).
+* A change of the cutout of a material does not change the coverage that the mip levels of its texture keep: that is a setting of the texture.
 * Moving the running window between an HDR and an SDR screen has not been verified.
 
 ## Robustness

@@ -43,8 +43,8 @@ pub const WATER_CLOUDS_ROOT: u32 = 16;
 pub const TREE_PICTURES_ROOT: u32 = 17;
 /// The indices of the trees that the culling kept for the draw, `t14`.
 pub const TREE_LIST_ROOT: u32 = 18;
-/// The pictures of the material of a model: its colour (`t22`), its normals (`t23`) and
-/// its surface (`t24`).
+/// The pictures of the material of a model: its colour (`t22`), its normals (`t23`),
+/// its roughness (`t24`) and its metal (`t25`).
 pub const MODEL_PICTURES_ROOT: u32 = 19;
 /// The rest of the material of a model, `b4`: `MODEL_CONSTANTS` numbers.
 pub const MODEL_MATERIAL_ROOT: u32 = 20;
@@ -167,7 +167,7 @@ unsafe fn signature(device: &ID3D12Device) -> Result<ID3D12RootSignature> {
         (18, 1),
         (19, 1),
         (20, 2),
-        (22, 3),
+        (22, 4),
     ]
     .map(|(register, count)| D3D12_DESCRIPTOR_RANGE {
         RangeType: D3D12_DESCRIPTOR_RANGE_TYPE_SRV,
