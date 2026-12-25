@@ -31,7 +31,7 @@ They are TOML, starting with `version = 1`.
 * The editor writes over a file by changing only the values that differ, so comments and layout stay. In a list such as the `[[trees]]` of a biome, a comment stays at its place in the list, not with the tree that moves.
 * A file with a mistake is not written over.
 
-**Read the files again** (Asset Library) takes what was changed outside the editor into the lists. An asset that is open is not read again until it is opened again.
+**Read the files again** (Asset Library) takes in what was changed outside the editor. A tree or a biome that is open keeps what the editor holds until it is opened again.
 
 ## The libraries of older versions (`editor/content_import.rs`)
 
