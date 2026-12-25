@@ -16,6 +16,7 @@ use super::{
 };
 use crate::{
     biomes::biome::{Biome, TreeKind, MAX_TREES},
+    cache,
     ecs::id::ModelId,
     gpu::{texture, transition, uav_barrier, Descriptors},
     models::model::Distances,
@@ -30,7 +31,7 @@ use crate::{
     },
     trees::{
         lod::LodDistances,
-        map_mesh::{map_trees, MapMesh, MapTrees, LEVELS},
+        map_mesh::{MapMesh, MapTrees, LEVELS},
         params::ConiferParams,
         texture::{needle_albedo, Texture},
     },
@@ -531,6 +532,7 @@ impl Landscape {
         pipes: SceneryPipelines,
         slots: [PictureSlot; MAX_TREES],
     ) -> Result<Self> {
+        let cooked = cache::root();
         let grown: Vec<_> = terrain
             .map()
             .biome
@@ -538,7 +540,8 @@ impl Landscape {
             .iter()
             .map(|tree| match tree.kind {
                 TreeKind::Conifer { params, .. } => {
-                    Grown::Conifer(params, Arc::new(map_trees(&params)))
+                    let (trees, _) = cache::conifer(&params, cooked.as_deref());
+                    Grown::Conifer(params, Arc::new(trees))
                 }
                 TreeKind::Model { id, .. } => Grown::Model(id),
             })

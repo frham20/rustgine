@@ -9,6 +9,7 @@ use super::{
 };
 use crate::{
     biomes::biome::{Biome, BiomeTree, TreeKind, MAX_TREES},
+    cache,
     gpu::{buffer, transition, upload},
     roads::shape::Shape,
     terrain::{
@@ -21,7 +22,7 @@ use crate::{
         Changes,
     },
     trees::{
-        map_mesh::{map_trees, MapTrees},
+        map_mesh::MapTrees,
         params::{ConiferParams, Field},
     },
 };
@@ -129,9 +130,10 @@ impl Growth {
             return true;
         }
         let grow = move || {
+            let cooked = cache::root();
             missing
                 .into_par_iter()
-                .map(|(key, params)| (key, map_trees(&params)))
+                .map(|(key, params)| (key, cache::conifer(&params, cooked.as_deref()).0))
                 .collect::<Vec<_>>()
         };
         if wait {

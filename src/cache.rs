@@ -4,6 +4,7 @@
 //! folder can be deleted at any time. CPU only, no Direct3D.
 
 use crate::{
+    biomes::{self, biome::TreeKind},
     content,
     models::{
         self,
@@ -13,6 +14,12 @@ use crate::{
         usd,
     },
     textures::{self, cook::Cooked, Format},
+    trees::{
+        self,
+        map_mesh::{map_trees, MapMesh, MapTrees, MapVertex},
+        params::{ConiferParams, Field},
+        texture::Texture,
+    },
 };
 use std::{
     env, fs,
@@ -27,6 +34,11 @@ const TEXTURE_VERSION: u32 = 1;
 const TEXTURE_EXTENSION: &str = "tex";
 /// Changes when what is imported from the same file does.
 const MODEL_VERSION: u32 = 1;
+/// Changes when what is grown from the same parameters does.
+const TREE_VERSION: u32 = 1;
+const TREE_EXTENSION: &str = "tree";
+/// The floats of a vertex of a conifer.
+const VERTEX_FLOATS: usize = 12;
 /// The formats, by the number that an entry gives them.
 const FORMATS: [Format; 7] = [
     Format::Rgba8,
@@ -208,6 +220,129 @@ pub fn model(path: &Path, cache: Option<&Path>) -> Result<(Model, bool), String>
     Ok((model, made))
 }
 
+fn encode_trees(trees: &MapTrees) -> Vec<u8> {
+    let mut out = Writer::default();
+    out.0.extend(MAGIC);
+    for mesh in &trees.levels {
+        out.count(mesh.vertices.len());
+        out.count(mesh.indices.len());
+        for vertex in &mesh.vertices {
+            out.floats(&vertex.position);
+            out.floats(&vertex.normal);
+            out.floats(&vertex.uv);
+            out.floats(&[vertex.occlusion]);
+            out.floats(&vertex.color);
+        }
+        for &index in &mesh.indices {
+            out.word(index);
+        }
+    }
+    let picture = &trees.billboard_picture;
+    out.word(picture.size[0]);
+    out.word(picture.size[1]);
+    out.0.extend_from_slice(&picture.rgba);
+    out.0
+}
+
+fn decode_mesh(entry: &mut Reader) -> Result<MapMesh, String> {
+    let (vertices, indices) = (entry.word()? as usize, entry.word()? as usize);
+    let bytes = vertices.checked_mul(4 * VERTEX_FLOATS);
+    // Looked for before room is made for them.
+    let bytes = entry.take(bytes.ok_or("It is damaged.")?)?;
+    let vertices: Vec<MapVertex> = bytes
+        .as_chunks::<{ 4 * VERTEX_FLOATS }>()
+        .0
+        .iter()
+        .map(|vertex| {
+            let value: [f32; VERTEX_FLOATS] =
+                std::array::from_fn(|i| f32::from_le_bytes(vertex.as_chunks::<4>().0[i]));
+            let [x, y, z, a, b, c, u, v, occlusion, red, green, blue] = value;
+            MapVertex {
+                position: [x, y, z],
+                normal: [a, b, c],
+                uv: [u, v],
+                occlusion,
+                color: [red, green, blue],
+            }
+        })
+        .collect();
+    let bytes = indices.checked_mul(4);
+    let indices: Vec<u32> = entry
+        .take(bytes.ok_or("It is damaged.")?)?
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|&index| u32::from_le_bytes(index))
+        .collect();
+    if indices
+        .iter()
+        .any(|&index| index as usize >= vertices.len())
+    {
+        return Err("It is damaged.".into());
+    }
+    Ok(MapMesh { vertices, indices })
+}
+
+/// What an entry of a conifer holds, if it is whole.
+fn decode_trees(bytes: &[u8]) -> Result<MapTrees, String> {
+    let mut entry = Reader(bytes);
+    if entry.take(MAGIC.len())? != MAGIC {
+        return Err("It is not an entry of the cache.".into());
+    }
+    let mut levels = std::array::from_fn(|_| MapMesh::default());
+    for level in &mut levels {
+        *level = decode_mesh(&mut entry)?;
+    }
+    let size = [entry.word()?, entry.word()?];
+    let bytes = 4 * u64::from(size[0]) * u64::from(size[1]);
+    if entry.0.len() as u64 != bytes {
+        return Err("It is cut short or damaged.".into());
+    }
+    Ok(MapTrees {
+        levels,
+        billboard_picture: Texture {
+            size,
+            rgba: entry.0.to_vec(),
+        },
+    })
+}
+
+/// The meshes and the picture of a conifer of the forest, from the cache if they are
+/// there, or else grown and kept. The flag says whether they had to be grown.
+pub fn conifer(params: &ConiferParams, cache: Option<&Path>) -> (MapTrees, bool) {
+    let entry = cache.map(|cache| {
+        let mut hasher = blake3::Hasher::new();
+        hasher.update(&TREE_VERSION.to_le_bytes());
+        let mut params = params.clamped();
+        params.visit(&mut |_, field| {
+            let value = match field {
+                Field::Number(value, ..) => value.to_bits(),
+                Field::Count(value, ..) => *value,
+            };
+            hasher.update(&value.to_le_bytes());
+        });
+        let name = hasher.finalize().to_hex();
+        cache.join(format!("{name}.{TREE_EXTENSION}"))
+    });
+    let held = entry
+        .as_ref()
+        .and_then(|entry| decode_trees(&fs::read(entry).ok()?).ok());
+    if let Some(trees) = held {
+        return (trees, false);
+    }
+    let trees = map_trees(params);
+    if let Some(entry) = entry {
+        let kept = entry
+            .parent()
+            .map_or(Ok(()), fs::create_dir_all)
+            .and_then(|()| write(&encode_trees(&trees), &entry));
+        if let Err(error) = kept {
+            eprintln!("Could not keep a conifer in the cache: {error}");
+        }
+    }
+    (trees, true)
+}
+
 /// What `cook_all` did.
 #[derive(Default)]
 pub struct Report {
@@ -234,6 +369,34 @@ pub fn cook_all(content: &Path, cache: &Path) -> Report {
             Ok((_, true)) => report.made += 1,
             Ok((_, false)) => report.there += 1,
             Err(error) => report.failed.push(format!("{}: {error}", path.display())),
+        }
+    }
+    // The conifers of the trees and of the biomes.
+    let mut conifers = Vec::new();
+    for (_, path) in content::files(content, trees::file::SUFFIX) {
+        match trees::file::load(&path) {
+            Ok(tree) => conifers.push(tree.params),
+            Err(error) => report.failed.push(format!("{}: {error}", path.display())),
+        }
+    }
+    for (_, path) in content::files(content, biomes::file::SUFFIX) {
+        match biomes::file::load(&path) {
+            Ok(biome) => conifers.extend(biome.trees.iter().filter_map(|tree| match tree.kind {
+                TreeKind::Conifer { params, .. } => Some(params),
+                TreeKind::Model { .. } => None,
+            })),
+            Err(error) => report.failed.push(format!("{}: {error}", path.display())),
+        }
+    }
+    // Each one once, though several biomes may have it.
+    let mut seen: Vec<ConiferParams> = Vec::new();
+    for params in conifers {
+        if !seen.contains(&params) {
+            seen.push(params);
+            match self::conifer(&params, Some(cache)) {
+                (_, true) => report.made += 1,
+                (_, false) => report.there += 1,
+            }
         }
     }
     report
@@ -280,5 +443,19 @@ mod tests {
         }
         assert!(super::texture(&path, Some(&cache)).unwrap().1);
         fs::remove_dir_all(folder).unwrap();
+    }
+
+    /// A conifer that the cache has is the one that was grown.
+    #[test]
+    fn a_conifer_is_grown_once() {
+        let id = TextureId::random();
+        let cache = env::temp_dir().join(format!("rustgine-conifer-{:x}", id.bits()));
+        let params = ConiferParams::default();
+        let (grown, made) = conifer(&params, Some(&cache));
+        assert!(made);
+        let (held, made) = conifer(&params, Some(&cache));
+        assert!(!made);
+        assert_eq!(encode_trees(&held), encode_trees(&grown));
+        fs::remove_dir_all(cache).unwrap();
     }
 }

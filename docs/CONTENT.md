@@ -46,8 +46,9 @@ What the GPU takes is made from the content the first time that it is asked for,
 * An entry is named by the BLAKE3 hash of all that it is made from. For a texture: the bytes of the picture, the type, the compression, the mipmaps, the cutout coverage and `TEXTURE_VERSION`, which changes with the cooking. What changes gets another entry, and nothing has to be told that the old one is stale.
 * A damaged entry is made again. The folder can be deleted at any time; nothing removes the entries that are no longer used.
 * For a model: the bytes of its USD file, the names of the materials that the library gives it (their pictures are left out) and `MODEL_VERSION`, which changes with the importer. A model whose source is an `.rgmodel` is in that form already.
-* Textures and models are in it. The text files of materials, trees and biomes are small and are read as they are.
-* `rustgine --cook` fills it with all that the content needs, without opening a window, and says how many textures and models it cooked and how many were there. A release build has no console: redirect its output to see it (`rustgine --cook | Out-Host` in PowerShell).
+* For a conifer of the forest: its parameters and `TREE_VERSION`, which changes with the generator. An entry holds the five meshes and the picture of its crossed cards.
+* The text files of materials, trees and biomes are small and are read as they are.
+* `rustgine --cook` fills it with all that the content needs, without opening a window, and says how many textures, models and conifers it cooked and how many were there. A release build has no console: redirect its output to see it (`rustgine --cook | Out-Host` in PowerShell).
 
 ## The libraries of older versions (`editor/content_import.rs`)
 
