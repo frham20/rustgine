@@ -30,6 +30,9 @@ impl<'a> Args<'a> {
     /// the client believes it made.
     pub fn only(self, known: &[&str]) -> Result<(), String> {
         match self.0.keys().find(|key| !known.contains(&key.as_str())) {
+            Some(key) if known.is_empty() => Err(format!(
+                "`{key}` is not an argument here: this tool takes none."
+            )),
             Some(key) => Err(format!(
                 "`{key}` is not an argument here. Those that are: {}.",
                 known.join(", ")

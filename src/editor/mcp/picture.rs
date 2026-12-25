@@ -27,32 +27,39 @@ fn png(size: [u32; 2], rgb: &[u8]) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 
-/// The picture at most `width` pixels wide, each pixel the mean of a square of them.
+/// The picture at most `width` pixels wide, each pixel the mean of the ones that it
+/// stands for.
 fn shrunk(picture: Pixels, width: u32) -> Pixels {
-    let factor = picture.size[0].div_ceil(width.max(1));
-    if factor <= 1 {
+    let from = picture.size.map(|side| side as usize);
+    let to_width = (width.max(1) as usize).min(from[0]);
+    if to_width == from[0] {
         return picture;
     }
-    let size = picture.size.map(|side| (side / factor).max(1));
-    let row = picture.size[0] as usize * 3;
-    let factor = factor as usize;
-    let mut rgb = Vec::with_capacity(size[0] as usize * size[1] as usize * 3);
-    for y in 0..size[1] as usize {
-        for x in 0..size[0] as usize {
+    let to = [to_width, (from[1] * to_width / from[0]).max(1)];
+    // Where the pixels of one of the smaller picture begin and end along a side.
+    let span =
+        |at: usize, side: usize| at * from[side] / to[side]..(at + 1) * from[side] / to[side];
+    let mut rgb = Vec::with_capacity(to[0] * to[1] * 3);
+    for y in 0..to[1] {
+        for x in 0..to[0] {
             let mut sum = [0u32; 3];
             let mut count = 0;
-            for line in picture.rgb.chunks(row).skip(y * factor).take(factor) {
-                for pixel in line.chunks(3).skip(x * factor).take(factor) {
+            for line in span(y, 1) {
+                for column in span(x, 0) {
+                    let pixel = &picture.rgb[(line * from[0] + column) * 3..][..3];
                     for (sum, &value) in sum.iter_mut().zip(pixel) {
                         *sum += u32::from(value);
                     }
                     count += 1;
                 }
             }
-            rgb.extend(sum.map(|sum| (sum / count.max(1)) as u8));
+            rgb.extend(sum.map(|sum| (sum / count) as u8));
         }
     }
-    Pixels { size, rgb }
+    Pixels {
+        size: to.map(|side| side as u32),
+        rgb,
+    }
 }
 
 pub fn ask(context: &mut Context, args: Args) -> Answer {
