@@ -65,7 +65,8 @@ pub struct TreeEditor {
 }
 
 impl TreeEditor {
-    pub fn new() -> Self {
+    /// `content` is the content folder, where its library is.
+    pub fn new(content: Option<PathBuf>) -> Self {
         let params = ConiferParams::default();
         Self {
             params,
@@ -74,7 +75,7 @@ impl TreeEditor {
             camera: OrbitCamera::framing(params.height_m),
             turntable: false,
             shown: Shown::default(),
-            library: AssetFolder::new(),
+            library: AssetFolder::new(content),
             export: ExportSettings::default(),
             export_asked: false,
             exported: None,

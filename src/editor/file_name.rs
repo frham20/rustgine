@@ -13,19 +13,30 @@ pub fn file_name(name: &str) -> Result<&str, String> {
 }
 
 /// The file of a new asset of that name, or of the first free one after it, and the
-/// name that it has.
-pub fn free_path(folder: &Path, name: &str, extension: &str) -> Result<(String, PathBuf), String> {
+/// name that it has. `suffix` ends the name of the file, and `taken` says which names
+/// other assets of its kind have, wherever they are.
+pub fn free_path(
+    folder: &Path,
+    name: &str,
+    suffix: &str,
+    taken: impl Fn(&str) -> bool,
+) -> Result<(String, PathBuf), String> {
     (1..)
         .map(|number| match number {
             1 => name.to_owned(),
             _ => format!("{name} {number}"),
         })
         .map(|name| {
-            let path = folder.join(format!("{name}.{extension}"));
+            let path = folder.join(format!("{name}{suffix}"));
             (name, path)
         })
-        .find(|(_, path)| !path.exists())
+        .find(|(name, path)| !taken(name) && !path.exists())
         .ok_or_else(|| "There is no free name.".into())
+}
+
+/// Whether two names are the same one for Windows.
+pub fn same_name(a: &str, b: &str) -> bool {
+    a.trim().to_lowercase() == b.trim().to_lowercase()
 }
 
 /// What a file calls something, made fit for the name of a file, or `other` if nothing

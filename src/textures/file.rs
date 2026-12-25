@@ -1,144 +1,230 @@
-//! `.rgtexture`: a texture and its picture, all little-endian.
+//! `.texture.toml`: a texture as text, and its picture in the PNG or JPEG file of the
+//! same name beside it.
 //!
-//! - the magic `RGTEXTR\0`, a `u32` version, the identity as a `u64`, what
-//!   `Texture::content` says of it as a `u64`;
-//! - the length in bytes of what follows and its FNV-1a checksum, as `u64`s;
-//! - the kind and the compression as `u32`, a `u32` of flags (1 mipmaps, 2 some texel
-//!   not opaque), the coverage as an `f32`, the file that it came from, the two sides
-//!   as `u32`, the length in bytes and a PNG.
+//! ```toml
+//! version = 1
+//! id = "51c09a77e2b4d310"
+//! type = "color"            # color, normal, grayscale or packed
+//! compression = "auto"      # auto or none
+//! mipmaps = true
+//! cutout_coverage = 0.0
+//! source = "limestone.png"  # where it came from; not read again
 //!
-//! The smaller levels and the blocks of the compression are not kept: they are made
-//! from the PNG when the texture is loaded.
+//! [windows]
+//! compression = "bc7"       # bc1, bc3, bc4, bc5 or bc7, instead of auto
+//! ```
+//!
+//! What a texture holds is said for every platform; the format of a platform is in a
+//! table of its own. A picture larger than the GPU takes is shrunk when it is loaded.
 
-use super::{Compression, Kind, Texture, KINDS};
+use super::{has_alpha, Compression, Kind, Texture, KINDS};
 use crate::{
     ecs::id::TextureId,
     models::{
-        file::{checksum, write, Reader, Writer},
+        file::{checksum, write},
         model::MAX_PICTURE_SIDE,
+        picture,
     },
+    text_file::{self, Reader},
 };
 use std::{
-    fs::{self, File},
-    io::{self, Read},
-    path::Path,
+    fs, io,
+    path::{Path, PathBuf},
 };
+use toml_edit::{DocumentMut, Item, Table};
 
-pub const EXTENSION: &str = "rgtexture";
-const MAGIC: [u8; 8] = *b"RGTEXTR\0";
+pub const SUFFIX: &str = ".texture.toml";
 const VERSION: u32 = 1;
-const HEADER_BYTES: usize = 44;
-const UNKNOWN: &str = "It is of a kind that this program does not know.";
-const MIPMAPS: u32 = 1;
-const ALPHA: u32 = 2;
+/// The bytes that every PNG file starts with.
+const PNG_MAGIC: &[u8] = b"\x89PNG";
+const PLATFORM: &str = "windows";
+/// The extensions that the picture of a texture can have.
+pub const PICTURE_EXTENSIONS: [&str; 3] = ["png", "jpg", "jpeg"];
 
-/// What a file says of its texture before its picture is read.
-#[derive(Clone, Copy)]
-pub struct Header {
-    pub id: TextureId,
-    pub content: u64,
-    pub kind: Kind,
+fn kind_key(kind: Kind) -> &'static str {
+    match kind {
+        Kind::Color => "color",
+        Kind::Normal => "normal",
+        Kind::Grayscale => "grayscale",
+        Kind::Packed => "packed",
+    }
 }
 
-fn encode(id: TextureId, texture: &Texture) -> Vec<u8> {
-    let mut body = Writer::default();
-    body.word(texture.kind as u32);
-    body.word(texture.compression as u32);
-    body.word(u32::from(texture.mipmaps) * MIPMAPS + u32::from(texture.has_alpha) * ALPHA);
-    body.floats(&[texture.coverage]);
-    body.text(&texture.source);
-    body.word(texture.size[0]);
-    body.word(texture.size[1]);
-    body.count(texture.png.len());
-    body.0.extend_from_slice(&texture.png);
-    let mut out = Writer::default();
-    out.0.extend(MAGIC);
-    out.word(VERSION);
-    out.long(id.bits());
-    out.long(texture.content());
-    out.long(body.0.len() as u64);
-    out.long(checksum(&body.0));
-    out.0.extend(body.0);
-    out.0
+fn format_key(compression: Compression) -> Option<&'static str> {
+    match compression {
+        Compression::Auto | Compression::Uncompressed => None,
+        Compression::Bc1 => Some("bc1"),
+        Compression::Bc3 => Some("bc3"),
+        Compression::Bc4 => Some("bc4"),
+        Compression::Bc5 => Some("bc5"),
+        Compression::Bc7 => Some("bc7"),
+    }
 }
 
-/// The header, with the kind that the body starts with, how long the body is and its
-/// checksum.
-fn read_header(bytes: &[u8]) -> Result<(Header, u64, u64), String> {
-    let mut reader = Reader(bytes);
-    if reader.take(MAGIC.len())? != MAGIC {
-        return Err("It is not a Rustgine texture.".into());
-    }
-    let version = reader.word()?;
-    if version != VERSION {
-        return Err(format!(
-            "Its version is {version}, this program reads {VERSION}."
-        ));
-    }
-    let id = TextureId::from_bits(reader.long()?).ok_or("It has no identity.")?;
-    let content = reader.long()?;
-    let (length, sum) = (reader.long()?, reader.long()?);
-    let kind = *KINDS.get(reader.word()? as usize).ok_or(UNKNOWN)?;
-    Ok((Header { id, content, kind }, length, sum))
+/// What the text of a file says, which is all of a texture but its picture.
+struct Settings {
+    id: TextureId,
+    kind: Kind,
+    compression: Compression,
+    mipmaps: bool,
+    coverage: f32,
+    source: String,
 }
 
-fn decode(bytes: &[u8]) -> Result<(TextureId, Texture), String> {
-    let (header, length, sum) = read_header(bytes)?;
-    let body = &bytes[HEADER_BYTES..];
-    if body.len() as u64 != length || checksum(body) != sum {
-        return Err("It is cut short or damaged.".into());
+fn document(id: TextureId, texture: &Texture) -> DocumentMut {
+    let mut out = text_file::new(VERSION);
+    out["id"] = text_file::identity(id.bits());
+    out["type"] = text_file::text(kind_key(texture.kind));
+    out["compression"] = text_file::text(match texture.compression {
+        Compression::Uncompressed => "none",
+        _ => "auto",
+    });
+    out["mipmaps"] = text_file::flag(texture.mipmaps);
+    out["cutout_coverage"] = text_file::number(texture.coverage);
+    out["source"] = text_file::text(&texture.source);
+    if let Some(format) = format_key(texture.compression) {
+        let mut platform = Table::new();
+        platform["compression"] = text_file::text(format);
+        out[PLATFORM] = Item::Table(platform);
     }
-    let mut reader = Reader(body);
-    // The kind, which the header has.
-    reader.word()?;
-    let compression = *Compression::ALL
-        .get(reader.word()? as usize)
-        .ok_or(UNKNOWN)?;
-    let flags = reader.word()?;
-    let [coverage] = reader.floats()?;
-    let source = reader.text()?;
-    let size = [reader.word()?, reader.word()?];
-    if size
-        .iter()
-        .any(|&side| side == 0 || side > MAX_PICTURE_SIDE)
-    {
-        return Err("It is not valid.".into());
-    }
-    let length = reader.word()? as usize;
-    let texture = Texture {
-        kind: header.kind,
-        compression,
-        mipmaps: flags & MIPMAPS != 0,
-        coverage: coverage.clamp(0.0, 1.0),
-        source,
-        size,
-        has_alpha: flags & ALPHA != 0,
-        png: reader.take(length)?.into(),
+    out
+}
+
+fn settings(document: &DocumentMut) -> Result<Settings, String> {
+    let mut file = Reader::new(document);
+    let id = file
+        .identity("id")?
+        .and_then(TextureId::from_bits)
+        .ok_or("It has no `id`.")?;
+    let name = file.text("type")?.ok_or("It has no `type`.")?;
+    let kind = KINDS
+        .into_iter()
+        .find(|&kind| kind_key(kind) == name)
+        .ok_or_else(|| file.wrong("type", "color, normal, grayscale or packed"))?;
+    let mut compression = match file.text("compression")? {
+        None | Some("auto") => Compression::Auto,
+        Some("none") => Compression::Uncompressed,
+        Some(_) => return Err(file.wrong("compression", "auto or none")),
     };
-    Ok((header.id, texture))
+    let mut mipmaps = true;
+    file.flag("mipmaps", &mut mipmaps)?;
+    let mut coverage = 0.0;
+    file.number("cutout_coverage", &mut coverage)?;
+    let source = file.text("source")?.unwrap_or_default();
+    if let Some(mut platform) = file.table(PLATFORM)? {
+        if let Some(format) = platform.text("compression")? {
+            compression = kind
+                .compressions()
+                .iter()
+                .copied()
+                .find(|&known| format_key(known) == Some(format))
+                .ok_or_else(|| platform.wrong("compression", "a format that suits the type"))?;
+        }
+        platform.finish()?;
+    }
+    file.finish()?;
+    Ok(Settings {
+        id,
+        kind,
+        compression,
+        mipmaps,
+        coverage: coverage.clamp(0.0, 1.0),
+        source: source.to_owned(),
+    })
+}
+
+/// The name of the texture of the file at `path`.
+fn name_of(path: &Path) -> &str {
+    crate::content::name_of(path, SUFFIX).unwrap_or("texture")
+}
+
+/// The picture of the file at `path`: the one that has its name, if there is one.
+pub fn picture_path(path: &Path) -> Option<PathBuf> {
+    PICTURE_EXTENSIONS
+        .iter()
+        .map(|extension| path.with_file_name(format!("{}.{extension}", name_of(path))))
+        .find(|picture| picture.is_file())
+}
+
+/// The settings of the file at `path`, and where its picture is.
+fn open(path: &Path) -> Result<(Settings, PathBuf), String> {
+    let settings = settings(&text_file::read(path, VERSION)?)?;
+    let picture = picture_path(path).ok_or_else(|| {
+        let name = name_of(path);
+        format!("Its picture, {name}.png or {name}.jpg, is missing.")
+    })?;
+    Ok((settings, picture))
+}
+
+/// What a file says of its texture without its picture being read.
+pub fn load_header(path: &Path) -> Result<(TextureId, Kind), String> {
+    open(path).map(|(settings, _)| (settings.id, settings.kind))
+}
+
+/// The identity of a texture and what `Texture::content` says of it, without its
+/// picture being decoded.
+pub fn load_content(path: &Path) -> Result<(TextureId, u64), String> {
+    let (settings, picture) = open(path)?;
+    let bytes = fs::read(picture).map_err(|error| error.to_string())?;
+    let content = Texture::content_of_parts(settings.kind, settings.coverage, checksum(&bytes));
+    Ok((settings.id, content))
+}
+
+/// The sides of a picture once it is shrunk to what the GPU takes.
+fn shrunk(mut size: [u32; 2]) -> [u32; 2] {
+    while size[0].max(size[1]) > MAX_PICTURE_SIDE {
+        size = size.map(|side| (side / 2).max(1));
+    }
+    size
 }
 
 pub fn load(path: &Path) -> Result<(TextureId, Texture), String> {
-    decode(&fs::read(path).map_err(|error| error.to_string())?)
+    let (settings, picture) = open(path)?;
+    let bytes = fs::read(picture).map_err(|error| error.to_string())?;
+    let decoded = picture::decode(&bytes).map_err(|error| format!("Its picture: {error}"))?;
+    let texture = Texture {
+        kind: settings.kind,
+        compression: settings.compression,
+        mipmaps: settings.mipmaps,
+        coverage: settings.coverage,
+        source: settings.source,
+        size: shrunk(decoded.size),
+        has_alpha: has_alpha(&decoded),
+        picture: bytes.into(),
+    };
+    Ok((settings.id, texture))
 }
 
-/// What the header of a file says, without reading the rest.
-pub fn load_header(path: &Path) -> Result<Header, String> {
-    let mut bytes = [0; HEADER_BYTES + size_of::<u32>()];
-    File::open(path)
-        .and_then(|mut file| file.read_exact(&mut bytes))
-        .map_err(|error| error.to_string())?;
-    read_header(&bytes).map(|(header, ..)| header)
-}
-
+/// Writes the text of a texture, over its file if it has one, and its picture if that
+/// is not the one of the file already.
 pub fn save(id: TextureId, texture: &Texture, path: &Path) -> io::Result<()> {
-    write(&encode(id, texture), path)
+    text_file::save(path, &document(id, texture))?;
+    let before = picture_path(path);
+    let same = |there: Vec<u8>| there == *texture.picture;
+    if before
+        .as_ref()
+        .is_some_and(|before| fs::read(before).is_ok_and(same))
+    {
+        return Ok(());
+    }
+    let extension = if texture.picture.starts_with(PNG_MAGIC) {
+        "png"
+    } else {
+        "jpg"
+    };
+    let picture = path.with_file_name(format!("{}.{extension}", name_of(path)));
+    write(&texture.picture, &picture)?;
+    // A picture of the other format takes the place of the one that was there.
+    match before.filter(|before| *before != picture) {
+        Some(before) => fs::remove_file(before),
+        None => Ok(()),
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{models::model::Picture, textures::Kind};
+    use crate::models::model::Picture;
 
     #[test]
     fn a_texture_is_saved_and_read_back() {
@@ -152,12 +238,17 @@ mod tests {
         texture.coverage = 0.25;
 
         let id = TextureId::random();
-        let path = std::env::temp_dir().join(format!("{:x}.{EXTENSION}", id.bits()));
+        let folder = std::env::temp_dir().join(format!("rustgine-texture-{:x}", id.bits()));
+        fs::create_dir_all(&folder).unwrap();
+        let path = folder.join(format!("Rock normal{SUFFIX}"));
         save(id, &texture, &path).unwrap();
-        let (header, read) = (load_header(&path), load(&path));
-        fs::remove_file(&path).unwrap();
-        let header = header.unwrap();
-        assert_eq!((header.id, header.content), (id, texture.content()));
+        let (header, content, read) = (load_header(&path), load_content(&path), load(&path));
+        let picture = folder.join("Rock normal.png").is_file();
+        assert_eq!(picture_path(&path), Some(folder.join("Rock normal.png")));
+        fs::remove_dir_all(folder).unwrap();
+        assert!(picture);
+        assert_eq!(header.unwrap(), (id, Kind::Normal));
+        assert_eq!(content.unwrap(), (id, texture.content()));
         assert_eq!(read.unwrap(), (id, texture));
     }
 }

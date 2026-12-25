@@ -5,15 +5,16 @@ Written for whoever changes the engine next. The rules of work (language, tests,
 | Page | Read it for |
 |---|---|
 | [ARCHITECTURE.md](ARCHITECTURE.md) | Modules, startup, the two frame loops, how an edit reaches the screen, threads, GPU synchronisation |
+| [CONTENT.md](CONTENT.md) | The content folder: the assets as text files, how they are written, the libraries of older versions |
 | [RENDERING.md](RENDERING.md) | Passes of a frame, targets, root signatures and registers, shaders, values shared between Rust and HLSL |
 | [TERRAIN.md](TERRAIN.md) | The map, level of detail, surroundings, water, forest, grass, generator, `.rgterrain` |
 | [ROADS.md](ROADS.md) | Roads: points and curves, the ground under them, the tools, the file |
-| [BIOMES.md](BIOMES.md) | The biome of a map: its trees and the look of its grass, `.rgbiome` |
+| [BIOMES.md](BIOMES.md) | The biome of a map: its trees and the look of its grass, `.biome.toml` |
 | [TREES.md](TREES.md) | The tree editor: the generator, levels of detail, `.usdz` export, saved trees, the preview |
 | [ENTITIES.md](ENTITIES.md) | Entities of a scene: identity, names, hierarchy, transform, camera, light and model components |
 | [MODELS.md](MODELS.md) | Models: the USD import, levels of detail and materials, `.rgmodel`, the library |
-| [MATERIALS.md](MATERIALS.md) | The PBR materials of the library, `.rgmaterial`, their panel and their preview |
-| [TEXTURES.md](TEXTURES.md) | The textures of the library: types, mip levels, compression, `.rgtexture`, their panel and their preview |
+| [MATERIALS.md](MATERIALS.md) | The PBR materials of the library, `.material.toml`, their panel and their preview |
+| [TEXTURES.md](TEXTURES.md) | The textures of the library: types, mip levels, compression, `.texture.toml`, their panel and their preview |
 | [LOGIC.md](LOGIC.md) | Game logic: the logics of the entities, their parameters, how to write one |
 | [VEHICLE.md](VEHICLE.md) | The Jeep of Play: suspension, tires, drivetrain, camera, the bones of the model of the player, placeholder |
 | [AIRPLANE.md](AIRPLANE.md) | The biplane of Play: controls, flight model, start and crash, the model of the entity |
@@ -40,6 +41,7 @@ Where to start for a change:
 | The Jeep or its driving | VEHICLE | `src/vehicle.rs`, `src/vehicle/` |
 | The biplane or its flight | AIRPLANE | `src/airplane.rs`, `src/airplane/` |
 | The flora of a map | BIOMES | `src/biomes/`, `src/renderer/scenery/forest.rs` |
+| A file of an asset | CONTENT | `src/content.rs`, `src/text_file.rs` |
 | A file or a saved setting | EDITOR, TERRAIN | `src/editor/persist.rs`, `src/editor/map_file.rs` |
 | Speed | PERFORMANCE | `src/editor/measure.rs`, `src/capture.rs` |
 

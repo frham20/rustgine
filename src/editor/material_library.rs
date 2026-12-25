@@ -1,24 +1,19 @@
-//! The library of materials: one `.rgmaterial` file each, in a folder of the user's.
+//! The library of materials: one `.material.toml` file each, in the content folder.
 //! The one that is chosen is edited in memory, where the views follow it at once, and
 //! written as soon as a change is made.
 
 use super::{
-    file_name::{file_name, fit_name, free_path},
+    file_name::{file_name, fit_name, free_path, same_name},
     texture_library::{self, TextureLibrary},
 };
 use crate::{
+    content,
     ecs::id::{MaterialId, TextureId},
-    materials::{self, file, Map, Params, Pbr, Slot, SLOTS},
-    models::picture,
+    materials::{self, file, Map, Params, Pbr, Slot},
     renderer::Models,
-    textures::{Kind, Texture},
+    textures,
 };
-use std::{
-    collections::HashSet,
-    env, fs,
-    path::{Path, PathBuf},
-    sync::LazyLock,
-};
+use std::{collections::HashSet, fs, path::PathBuf, sync::LazyLock};
 
 /// The name of a new material.
 const NEW_NAME: &str = "Material";
@@ -35,6 +30,7 @@ pub struct Entry {
     pub id: MaterialId,
     /// What `Pbr::content` says of it.
     content: u64,
+    path: PathBuf,
 }
 
 struct Selection {
@@ -44,8 +40,8 @@ struct Selection {
 }
 
 pub struct MaterialLibrary {
-    /// `RG_MATERIALS`, or `Rustgine\materials` in the user's configuration folder.
-    folder: Option<PathBuf>,
+    /// The content folder.
+    root: Option<PathBuf>,
     /// By name.
     entries: Vec<Entry>,
     /// The files of the folder that are not listed: damaged, or copies of another.
@@ -98,22 +94,37 @@ impl Deposit {
         if let Some(known) = known {
             return Ok(known.id);
         }
-        let (name, path) = free_path(&self.folder, &name, file::EXTENSION)?;
+        let taken = |name: &str| {
+            self.entries
+                .iter()
+                .any(|entry| same_name(&entry.name, name))
+        };
+        let (name, path) = free_path(&self.folder, &name, file::SUFFIX, taken)?;
         let id = MaterialId::random();
-        file::save(id, material, &path)
+        file::save(id, material, &path, &|texture| self.textures.name(texture))
             .map_err(|error| format!("Could not save {}\n\n{error}", path.display()))?;
-        self.entries.push(Entry { name, id, content });
+        self.entries.push(Entry {
+            name,
+            id,
+            content,
+            path,
+        });
         Ok(id)
     }
 }
 
+/// What the texture `id` of the content is called.
+fn texture_name(root: &Option<PathBuf>, id: TextureId) -> Option<String> {
+    content::files(root.as_deref()?, textures::file::SUFFIX)
+        .into_iter()
+        .find(|(_, path)| textures::file::load_header(path).is_ok_and(|(found, _)| found == id))
+        .map(|(name, _)| name)
+}
+
 impl MaterialLibrary {
-    pub fn open() -> Self {
-        let folder = env::var_os("RG_MATERIALS").map(PathBuf::from).or_else(|| {
-            env::var_os("APPDATA").map(|base| PathBuf::from(base).join("Rustgine/materials"))
-        });
+    pub fn open(root: Option<PathBuf>) -> Self {
         let mut library = Self {
-            folder,
+            root,
             entries: Vec::new(),
             ignored: Vec::new(),
             selection: None,
@@ -134,45 +145,24 @@ impl MaterialLibrary {
         &self.ignored
     }
 
-    pub fn folder(&self) -> Option<&PathBuf> {
-        self.folder.as_ref()
-    }
-
-    /// Reads the folder again. There is none until a first material is made.
+    /// Looks for the files again.
     pub fn scan(&mut self) {
-        let files = self
-            .folder
-            .as_ref()
-            .and_then(|folder| fs::read_dir(folder).ok());
-        let mut found: Vec<(String, PathBuf)> = files
-            .into_iter()
-            .flatten()
-            .filter_map(|entry| Some(entry.ok()?.path()))
-            .filter(|path| {
-                path.extension()
-                    .is_some_and(|extension| extension.eq_ignore_ascii_case(file::EXTENSION))
-            })
-            .filter_map(|path| Some((path.file_stem()?.to_str()?.to_owned(), path)))
-            .collect();
-        found.sort_by_key(|(name, _)| name.to_lowercase());
+        let root = self.root.as_deref();
+        let found = root.map_or_else(Vec::new, |root| content::files(root, file::SUFFIX));
         self.entries.clear();
         self.ignored.clear();
         for (name, path) in found {
-            match file::load_header(&path) {
-                Ok(header) if header.embedded => {
-                    self.ignored.push(format!(
-                        "{name}: it holds its pictures, which could not be made textures."
-                    ));
-                }
-                Ok(header) => match self.name(header.id) {
+            match file::load(&path) {
+                Ok((id, material)) => match self.name(id) {
                     Some(first) => {
                         let ignored = format!("{name}: a copy of {first}.");
                         self.ignored.push(ignored);
                     }
                     None => self.entries.push(Entry {
                         name,
-                        id: header.id,
-                        content: header.content,
+                        id,
+                        content: material.content(),
+                        path,
                     }),
                 },
                 Err(error) => self.ignored.push(format!("{name}: {error}")),
@@ -196,9 +186,9 @@ impl MaterialLibrary {
         Some(&entry.name)
     }
 
-    fn path(&self, id: MaterialId) -> Option<PathBuf> {
-        let file = format!("{}.{}", self.name(id)?, file::EXTENSION);
-        Some(self.folder.as_ref()?.join(file))
+    pub fn path(&self, id: MaterialId) -> Option<PathBuf> {
+        let entry = self.entries.iter().find(|entry| entry.id == id)?;
+        Some(entry.path.clone())
     }
 
     /// Chooses the material that the interface shows, if the library has it.
@@ -278,41 +268,6 @@ impl MaterialLibrary {
             .collect()
     }
 
-    /// Makes textures of the pictures that the files of version 1 hold, and has those
-    /// materials refer to them. A copy of each old file is left beside it, as
-    /// `name.rgmaterial.v1`.
-    pub fn convert_embedded(&mut self, textures: &mut TextureLibrary) {
-        let Some(folder) = self.folder.clone() else {
-            return;
-        };
-        let old: Vec<(String, PathBuf)> = fs::read_dir(&folder)
-            .into_iter()
-            .flatten()
-            .filter_map(|entry| Some(entry.ok()?.path()))
-            .filter(|path| {
-                path.extension()
-                    .is_some_and(|extension| extension.eq_ignore_ascii_case(file::EXTENSION))
-                    && file::load_header(path).is_ok_and(|header| header.embedded)
-            })
-            .filter_map(|path| Some((path.file_stem()?.to_str()?.to_owned(), path)))
-            .collect();
-        if old.is_empty() {
-            return;
-        }
-        match textures.deposit() {
-            Ok(mut deposit) => {
-                for (name, path) in old {
-                    if let Err(error) = convert(&name, &path, &mut deposit) {
-                        eprintln!("The material {name} could not be converted: {error}");
-                    }
-                }
-            }
-            Err(error) => eprintln!("The materials could not be converted: {error}"),
-        }
-        textures.scan();
-        self.scan();
-    }
-
     /// Writes the chosen material, and has the views load its file again.
     pub fn save(&mut self) -> Result<(), String> {
         self.changed = false;
@@ -325,8 +280,10 @@ impl MaterialLibrary {
         };
         let id = *id;
         let path = self.path(id).ok_or("The material is missing.")?;
-        file::save(id, material, &path)
-            .map_err(|error| format!("Could not save {}\n\n{error}", path.display()))?;
+        file::save(id, material, &path, &|texture| {
+            texture_name(&self.root, texture)
+        })
+        .map_err(|error| format!("Could not save {}\n\n{error}", path.display()))?;
         let content = material.content();
         if let Some(entry) = self.entries.iter_mut().find(|entry| entry.id == id) {
             entry.content = content;
@@ -342,17 +299,24 @@ impl MaterialLibrary {
 
     fn write_new(&mut self, name: &str, material: &Pbr) -> Result<MaterialId, String> {
         let folder = self.made_folder()?;
-        let (_, path) = free_path(&folder, name, file::EXTENSION)?;
+        let taken = |name: &str| {
+            self.entries
+                .iter()
+                .any(|entry| same_name(&entry.name, name))
+        };
+        let (_, path) = free_path(&folder, name, file::SUFFIX, taken)?;
         let id = MaterialId::random();
-        file::save(id, material, &path)
-            .map_err(|error| format!("Could not save {}\n\n{error}", path.display()))?;
+        file::save(id, material, &path, &|texture| {
+            texture_name(&self.root, texture)
+        })
+        .map_err(|error| format!("Could not save {}\n\n{error}", path.display()))?;
         self.scan();
         Ok(id)
     }
 
     fn made_folder(&self) -> Result<PathBuf, String> {
         let folder = self
-            .folder
+            .root
             .clone()
             .ok_or("There is no folder for materials.")?;
         fs::create_dir_all(&folder)
@@ -377,9 +341,13 @@ impl MaterialLibrary {
         if name == current {
             return Ok(());
         }
-        let new = old.with_file_name(format!("{name}.{}", file::EXTENSION));
+        let new = old.with_file_name(format!("{name}{}", file::SUFFIX));
+        let taken = self
+            .entries
+            .iter()
+            .any(|entry| entry.id != id && same_name(&entry.name, name));
         // Windows takes a change of letter case alone for the same file.
-        if new.exists() && name.to_lowercase() != current.to_lowercase() {
+        if taken || (new.exists() && !same_name(name, current)) {
             return Err(format!("There is already a material named {name}."));
         }
         fs::rename(&old, &new)
@@ -455,121 +423,5 @@ impl MaterialLibrary {
         {
             models.set_params(*id, material.params);
         }
-    }
-}
-
-/// Turns the file of a material of version 1 into one that refers to textures.
-fn convert(name: &str, path: &Path, textures: &mut texture_library::Deposit) -> Result<(), String> {
-    let (id, params, embedded) = file::load_embedded(path)?;
-    let mut material = Pbr {
-        params,
-        ..Pbr::default()
-    };
-    for (slot, picture) in SLOTS.into_iter().zip(embedded) {
-        let Some(embedded) = picture else {
-            continue;
-        };
-        let decoded = picture::decode(&embedded.png)?;
-        let kind = slot.kind_of(&decoded);
-        let mut texture = Texture::new(&embedded.source, &decoded, kind)?;
-        if slot == Slot::Color {
-            texture.coverage = params.cutoff;
-        }
-        material.maps[slot as usize] = Some(Map {
-            texture: textures.add(&format!("{name} {}", slot.suffix()), &texture)?,
-            // A grey picture has the same in every channel.
-            channel: if kind == Kind::Packed {
-                embedded.channel
-            } else {
-                0
-            },
-        });
-    }
-    let mut old = path.as_os_str().to_owned();
-    old.push(".v1");
-    fs::copy(path, old).map_err(|error| error.to_string())?;
-    file::save(id, &material, path).map_err(|error| error.to_string())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::models::{
-        file::{checksum, Writer},
-        model::Picture,
-    };
-
-    /// A file of version 1, which holds its pictures, as that version wrote it.
-    fn embedded_file(id: MaterialId, pictures: [Option<(u32, &[u8])>; 4]) -> Vec<u8> {
-        let mut body = Writer::default();
-        body.word(0);
-        // The colour, metal, roughness, relief, tiling, cutoff and flags.
-        body.floats(&[1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 2.0, 2.0, 0.5]);
-        body.word(0);
-        for picture in pictures {
-            body.word(u32::from(picture.is_some()));
-            if let Some((channel, png)) = picture {
-                body.text("rock.png");
-                body.word(channel);
-                body.word(4);
-                body.word(4);
-                body.count(png.len());
-                body.0.extend_from_slice(png);
-            }
-        }
-        let mut out = Writer::default();
-        out.0.extend(*b"RGMATER\0");
-        out.word(1);
-        out.long(id.bits());
-        out.long(0);
-        out.long(body.0.len() as u64);
-        out.long(checksum(&body.0));
-        out.0.extend(body.0);
-        out.0
-    }
-
-    /// The pictures that a file of version 1 holds become textures, one for those that
-    /// two slots read, and the old file stays beside the new one.
-    #[test]
-    fn a_material_that_holds_its_pictures_is_converted() {
-        let root = env::temp_dir().join(format!("rustgine-convert-{}", std::process::id()));
-        fs::create_dir_all(root.join("materials")).unwrap();
-        let png = |rgba: [u8; 4]| {
-            let size = [4, 4];
-            let rgba = rgba.repeat(16);
-            picture::encode(&Picture { size, rgba }).unwrap()
-        };
-        // An ORM picture, whose green and blue the material reads.
-        let (color, orm) = (png([200, 90, 10, 0]), png([255, 80, 0, 255]));
-        let id = MaterialId::random();
-        let path = root.join("materials/Rock.rgmaterial");
-        let pictures = [
-            Some((0, &color[..])),
-            None,
-            Some((1, &orm[..])),
-            Some((2, &orm[..])),
-        ];
-        let old = embedded_file(id, pictures);
-        fs::write(&path, &old).unwrap();
-
-        let textures = root.join("textures");
-        fs::create_dir_all(&textures).unwrap();
-        let mut deposit = texture_library::Deposit::in_folder(textures);
-        convert("Rock", &path, &mut deposit).unwrap();
-
-        let (read_id, material) = file::load(&path).unwrap();
-        let [color, normal, roughness, metal] = material.maps;
-        assert_eq!(read_id, id);
-        assert_eq!(material.params.tiling, [2.0, 2.0]);
-        assert!(color.is_some() && normal.is_none());
-        let (roughness, metal) = (roughness.unwrap(), metal.unwrap());
-        assert_eq!(roughness.texture, metal.texture);
-        assert_eq!((roughness.channel, metal.channel), (1, 2));
-        assert_eq!(
-            fs::read(root.join("materials/Rock.rgmaterial.v1")).unwrap(),
-            old
-        );
-        assert_eq!(fs::read_dir(root.join("textures")).unwrap().count(), 2);
-        fs::remove_dir_all(root).unwrap();
     }
 }

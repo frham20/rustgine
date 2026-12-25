@@ -1,10 +1,10 @@
 //! Makes what the GPU holds of a texture: its smaller levels, and the blocks of its
 //! compression.
 
-use super::{Format, Kind, Texture};
+use super::{content_of, Format, Kind, Texture};
 use crate::models::{
     model::Picture,
-    picture::{self, with_levels, Content},
+    picture::{self, shrink, with_levels},
 };
 use intel_tex_2::{bc1, bc3, bc4, bc5, bc7, RSurface, RgSurface, RgbaSurface};
 use rayon::prelude::*;
@@ -27,15 +27,11 @@ pub struct Cooked {
 /// Decodes the picture of a texture, makes its levels and compresses them. This takes
 /// a moment for a large one.
 pub fn cook(texture: &Texture) -> Result<Cooked, String> {
-    let picture = picture::decode(&texture.png)?;
+    let content = content_of(texture.kind, texture.coverage);
+    let picture = shrink(picture::decode(&texture.picture)?, content);
     if picture.size != texture.size {
         return Err("Its picture is not of its size.".into());
     }
-    let content = match texture.kind {
-        Kind::Color if texture.coverage > 0.0 => Content::Cutout(texture.coverage),
-        Kind::Color => Content::Color,
-        _ => Content::Data,
-    };
     let levels = texture.levels();
     let rgba = if texture.mipmaps {
         with_levels(&picture, content)

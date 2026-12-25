@@ -221,12 +221,12 @@ pub fn perform(hwnd: HWND, state: &mut EditorState) -> Result<(), String> {
             let Some(path) = path else {
                 return Ok(());
             };
-            let before = textures.entries().len();
-            let id = textures.import_guessed(&path)?;
-            textures.select(id);
+            let before = state.textures.entries().len();
+            let id = state.textures.import_guessed(&path)?;
+            state.textures.select(id);
             // One that the library already had stays where it is.
-            match textures.entries().len() > before {
-                true => state.folders.place(&Asset::Texture(id), folder),
+            match state.textures.entries().len() > before {
+                true => state.place_asset(&Asset::Texture(id), folder),
                 false => Ok(()),
             }
         }));

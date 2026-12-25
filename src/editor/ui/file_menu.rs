@@ -32,7 +32,7 @@ enum Request {
         step_m: f32,
     },
     Open,
-    /// Replaces the biome of the map with one from a `.rgbiome` file.
+    /// Replaces the biome of the map with one from a biome file.
     OpenBiome,
     Save,
     SaveAs,
@@ -62,7 +62,7 @@ impl Default for FileMenu {
 }
 
 impl FileMenu {
-    /// Asks for a `.rgbiome` file to take the place of the biome of the map.
+    /// Asks for a biome file to take the place of the biome of the map.
     pub fn ask_open_biome(&mut self) {
         self.request = Some(Request::OpenBiome);
     }
@@ -266,7 +266,7 @@ pub(super) enum Dialog {
 /// What a file of a kind is called, and its extensions, the
 /// usual one first.
 const TERRAIN: (&str, &[&str]) = ("Rustgine terrain", &[file::EXTENSION]);
-const BIOME: (&str, &[&str]) = ("Rustgine biome", &[biomes::file::EXTENSION]);
+const BIOME: (&str, &[&str]) = ("Rustgine biome", &["toml", biomes::file::OLD_EXTENSION]);
 
 /// Shows the Windows file dialog for files of `kind`. Returns `None` if the user
 /// cancelled it.

@@ -41,5 +41,5 @@ pub fn draw(ui: &Ui, state: &mut EditorState) {
     if ui.wide_button("Open biome...") {
         state.files.ask_open_biome();
     }
-    ui.tooltip("Replace the biome of the map with one from a .rgbiome file.");
+    ui.tooltip("Replace the biome of the map with one from a .biome.toml file.");
 }

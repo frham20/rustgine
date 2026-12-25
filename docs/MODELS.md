@@ -1,6 +1,6 @@
 # Models
 
-A model is a mesh with materials, levels of detail and maybe a skeleton, made in another program and brought in from a USD file. Its materials are those of the library ([MATERIALS](MATERIALS.md)). The library keeps the models as `.rgmodel` files; an entity shows one with its `Model` component ([ENTITIES](ENTITIES.md)). The data, the file and the import are in `src/models/` (no Direct3D).
+A model is a mesh with materials, levels of detail and maybe a skeleton, made in another program and brought in from a USD file. Its materials are those of the library ([MATERIALS](MATERIALS.md)). The library keeps the models as `.rgmodel` files of the [content folder](CONTENT.md); an entity shows one with its `Model` component ([ENTITIES](ENTITIES.md)). The data, the file and the import are in `src/models/` (no Direct3D).
 
 ## The data (`models/model.rs`)
 
@@ -68,7 +68,7 @@ Magic `RGMODEL\0`, `u32` version, `u64` identity, `u64` length and FNV-1a checks
 
 ## Library (`editor/model_library.rs`)
 
-One file per model, in `RG_MODELS` or `%APPDATA%\Rustgine\models`. The name of a model is the name of its file, and may change; its identity does not, and is what the scenes keep. A file that is damaged, or that has the identity of another (a copy made in Explorer), is not listed, and the library says so.
+One file per model, in the [content folder](CONTENT.md); Git leaves them out. The name of a model is the name of its file, and may change; its identity does not, and is what the scenes keep. A file that is damaged, or that has the identity of another (a copy made in Explorer), is not listed, and the library says so.
 
 An import runs on a thread of its own (`ModelLibrary::import`), and `model_panel::perform` takes in the result between frames. A name that is taken gets a number: `Rock`, `Rock 2`. A copy gets an identity of its own (`ModelLibrary::duplicate`). **Import again** reads the USD file at the path that the model remembers, and keeps the identity, the name and the distances.
 

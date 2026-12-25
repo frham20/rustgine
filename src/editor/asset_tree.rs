@@ -1,26 +1,14 @@
-//! The folders of the Asset Library. They move no file: each asset stays in the folder
-//! of its kind on disk, and `library.rgfolders` says which folder of the library holds
-//! it. An asset that the file does not name is at the top.
-//!
-//! ```text
-//! rgfolders=1
-//! folder=1 0 Props
-//! folder=2 1 Rocks
-//! tree=1 Pine
-//! model=2 9f3a61c2d07b4e18
-//! ```
-//!
-//! A folder is its number, that of the folder that holds it (0 for the top) and its
-//! name, and comes after the folder that holds it. An asset is the number of its folder,
-//! then the name of a tree or of a biome, or the identity of a model, of a material or
-//! of a texture.
+//! The folders of the Asset Library, which are those of the content folder on disk: an
+//! asset is in the folder that holds its files. A folder is known by a number that stays
+//! while the program runs, whatever is renamed or moved through here.
 
-use super::{assets::Asset, file_name::file_name};
-use crate::ecs::id::{MaterialId, ModelId, TextureId};
-use std::{collections::HashMap, env, fs, io, path::PathBuf};
+use super::file_name::{file_name, same_name};
+use crate::content;
+use std::{
+    fs, io,
+    path::{Path, PathBuf},
+};
 
-const HEADER: &str = "rgfolders";
-const VERSION: u32 = 1;
 /// The name of a new folder.
 const NEW_NAME: &str = "Folder";
 
@@ -33,170 +21,72 @@ pub struct Folder {
     pub name: String,
     /// `None` at the top.
     pub parent: Option<FolderId>,
+    path: PathBuf,
 }
 
 pub struct AssetTree {
-    /// `RG_FOLDERS`, or `Rustgine\library.rgfolders` in the user's configuration folder.
-    file: Option<PathBuf>,
+    /// The content folder.
+    root: Option<PathBuf>,
+    /// Those that hold others before them.
     folders: Vec<Folder>,
-    /// The folder of each asset that is not at the top.
-    places: HashMap<Asset, FolderId>,
-    /// Why the file could not be read. It is then not written, so that it is not lost.
-    unreadable: Option<String>,
-}
-
-fn same_name(a: &str, b: &str) -> bool {
-    a.to_lowercase() == b.to_lowercase()
-}
-
-/// What an asset is called in the file.
-fn key(asset: &Asset) -> (&'static str, String) {
-    let value = match asset {
-        Asset::Tree(name) | Asset::Biome(name) => name.clone(),
-        Asset::Model(id) => format!("{:016x}", id.bits()),
-        Asset::Material(id) => format!("{:016x}", id.bits()),
-        Asset::Texture(id) => format!("{:016x}", id.bits()),
-    };
-    (asset.kind(), value)
-}
-
-fn asset(kind: &str, value: &str) -> Option<Asset> {
-    let bits = || u64::from_str_radix(value, 16).ok();
-    match kind {
-        "tree" => Some(Asset::Tree(value.to_owned())),
-        "biome" => Some(Asset::Biome(value.to_owned())),
-        "model" => ModelId::from_bits(bits()?).map(Asset::Model),
-        "material" => MaterialId::from_bits(bits()?).map(Asset::Material),
-        "texture" => TextureId::from_bits(bits()?).map(Asset::Texture),
-        _ => None,
-    }
+    /// The number of the last folder that was numbered.
+    last: u32,
 }
 
 impl AssetTree {
-    pub fn open() -> Self {
-        let file = env::var_os("RG_FOLDERS").map(PathBuf::from).or_else(|| {
-            env::var_os("APPDATA")
-                .map(|base| PathBuf::from(base).join("Rustgine/library.rgfolders"))
-        });
-        Self::at(file)
-    }
-
-    fn at(file: Option<PathBuf>) -> Self {
+    pub fn open(root: Option<PathBuf>) -> Self {
         let mut tree = Self {
-            file,
+            root,
             folders: Vec::new(),
-            places: HashMap::new(),
-            unreadable: None,
+            last: 0,
         };
         tree.read();
         tree
     }
 
-    pub fn file(&self) -> Option<&PathBuf> {
-        self.file.as_ref()
+    pub fn root(&self) -> Option<&Path> {
+        self.root.as_deref()
     }
 
-    /// Why the folders are not those of the file, if it could not be read.
-    pub fn unreadable(&self) -> Option<&str> {
-        self.unreadable.as_deref()
-    }
-
-    /// Reads the file again. There is none until a first folder is made.
+    /// Looks for the folders again. One that is where it was keeps its number.
     pub fn read(&mut self) {
-        self.folders.clear();
-        self.places.clear();
-        self.unreadable = None;
-        let Some(file) = self.file.clone() else {
-            return;
-        };
-        let failed = match fs::read_to_string(&file) {
-            Ok(text) => self.parse(&text).err(),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => None,
-            Err(error) => Some(error.to_string()),
-        };
-        self.unreadable = failed.map(|error| format!("{}: {error}", file.display()));
-    }
-
-    /// Takes what it can from the text of the file. A line that makes no sense is left out.
-    fn parse(&mut self, text: &str) -> Result<(), String> {
-        let mut lines = text.lines().filter_map(|line| line.split_once('='));
-        match lines.next() {
-            Some((HEADER, version)) if version.parse() == Ok(VERSION) => {}
-            _ => return Err("It is not a list of folders that this program reads.".into()),
-        }
-        let number = |text: &str| text.parse::<u32>().ok();
-        for (kind, rest) in lines {
-            if kind == "folder" {
-                let mut parts = rest.splitn(3, ' ');
-                let (Some(id), Some(parent), Some(name)) = (
-                    parts.next().and_then(number).filter(|&id| id != 0),
-                    parts.next().and_then(number),
-                    parts.next(),
-                ) else {
-                    continue;
-                };
-                let id = FolderId(id);
-                if !self.contains(id) {
-                    // Only a folder that is already there holds it, so there is no cycle.
-                    let parent = Some(FolderId(parent)).filter(|&parent| self.contains(parent));
-                    let name = name.to_owned();
-                    self.folders.push(Folder { id, name, parent });
-                }
-            } else if let Some((folder, value)) = rest.split_once(' ') {
-                let folder = number(folder).map(FolderId);
-                let folder = folder.filter(|&folder| self.contains(folder));
-                if let (Some(folder), Some(asset)) = (folder, asset(kind, value)) {
-                    self.places.insert(asset, folder);
-                }
-            }
-        }
-        Ok(())
-    }
-
-    fn text(&self) -> String {
-        let mut out = format!("{HEADER}={VERSION}\n");
-        self.write_folders(None, &mut out);
-        let mut places: Vec<_> = self
-            .places
-            .iter()
-            .map(|(asset, folder)| (key(asset), folder.0))
-            .collect();
-        places.sort();
-        for ((kind, value), folder) in places {
-            out += &format!("{kind}={folder} {value}\n");
-        }
-        out
-    }
-
-    /// The folders under `parent`, each before its own.
-    fn write_folders(&self, parent: Option<FolderId>, out: &mut String) {
-        for folder in self.children(parent) {
-            let above = parent.map_or(0, |parent| parent.0);
-            *out += &format!("folder={} {above} {}\n", folder.id.0, folder.name);
-            self.write_folders(Some(folder.id), out);
+        let root = self.root.as_deref();
+        let paths = root.map_or_else(Vec::new, content::folders);
+        let before = std::mem::take(&mut self.folders);
+        for path in paths {
+            let id = before
+                .iter()
+                .find(|folder| folder.path == path)
+                .map(|folder| folder.id)
+                .unwrap_or_else(|| {
+                    self.last += 1;
+                    FolderId(self.last)
+                });
+            let name = path.file_name().unwrap_or_default();
+            let name = name.to_string_lossy().into_owned();
+            // The one that holds it came before it.
+            let parent = path.parent().and_then(|parent| self.at(parent));
+            self.folders.push(Folder {
+                id,
+                name,
+                parent,
+                path,
+            });
         }
     }
 
-    /// Writes beside the file first, so that a failure does not lose the old one.
-    fn write(&self) -> Result<(), String> {
-        if let Some(why) = &self.unreadable {
-            return Err(format!(
-                "The folders are not saved, to keep the file.\n\n{why}"
-            ));
+    /// The folder at `path`, `None` if that is the top or no folder of the content.
+    pub fn at(&self, path: &Path) -> Option<FolderId> {
+        let folder = self.folders.iter().find(|folder| folder.path == path)?;
+        Some(folder.id)
+    }
+
+    /// Where a folder is on disk, the top being the content folder.
+    pub fn path(&self, id: Option<FolderId>) -> Option<PathBuf> {
+        match id.and_then(|id| self.folder(id)) {
+            Some(folder) => Some(folder.path.clone()),
+            None => self.root.clone(),
         }
-        let file = self
-            .file
-            .as_ref()
-            .ok_or("There is no file for the folders.")?;
-        let save = || {
-            if let Some(folder) = file.parent() {
-                fs::create_dir_all(folder)?;
-            }
-            let partial = file.with_extension("partial");
-            fs::write(&partial, self.text())?;
-            fs::rename(&partial, file)
-        };
-        save().map_err(|error| format!("Could not save {}\n\n{error}", file.display()))
     }
 
     fn folder(&self, id: FolderId) -> Option<&Folder> {
@@ -226,11 +116,6 @@ impl AssetTree {
         children
     }
 
-    /// The folder that holds an asset, `None` if it is at the top.
-    pub fn folder_of(&self, asset: &Asset) -> Option<FolderId> {
-        self.places.get(asset).copied()
-    }
-
     /// Whether a folder of `parent`, other than `but`, is called so.
     fn has_name(&self, parent: Option<FolderId>, name: &str, but: Option<FolderId>) -> bool {
         self.folders.iter().any(|folder| {
@@ -252,27 +137,54 @@ impl AssetTree {
     /// Makes a folder in `parent`, or at the top.
     pub fn create(&mut self, parent: Option<FolderId>) -> Result<FolderId, String> {
         let parent = parent.filter(|&parent| self.contains(parent));
-        let last = self.folders.iter().map(|folder| folder.id.0).max();
-        let id = FolderId(
-            last.unwrap_or(0)
-                .checked_add(1)
-                .ok_or("Too many folders.")?,
-        );
+        let within = self
+            .path(parent)
+            .ok_or("There is no folder for the assets.")?;
         let name = self.free_name(parent, NEW_NAME, None);
-        self.folders.push(Folder { id, name, parent });
-        self.write()?;
-        Ok(id)
+        let path = within.join(name);
+        fs::create_dir_all(&path)
+            .map_err(|error| format!("Could not make {}\n\n{error}", path.display()))?;
+        self.read();
+        self.at(&path)
+            .ok_or_else(|| "The folder is missing.".into())
+    }
+
+    /// Renames or moves the folder `id` to `path`, with all that it holds, and keeps
+    /// the numbers of the folders.
+    fn relocate(&mut self, id: FolderId, path: PathBuf) -> Result<(), String> {
+        let from = self
+            .folder(id)
+            .ok_or("The folder is missing.")?
+            .path
+            .clone();
+        move_path(&from, &path)?;
+        for folder in &mut self.folders {
+            if let Ok(inside) = folder.path.strip_prefix(&from) {
+                folder.path = if inside.as_os_str().is_empty() {
+                    path.clone()
+                } else {
+                    path.join(inside)
+                };
+            }
+        }
+        self.read();
+        Ok(())
     }
 
     pub fn rename(&mut self, id: FolderId, name: &str) -> Result<(), String> {
         let name = file_name(name)?.to_owned();
+        if name.starts_with('.') {
+            return Err("The name of a folder cannot start with a dot.".into());
+        }
         let parent = self.parent(id);
         if self.has_name(parent, &name, Some(id)) {
             return Err(format!("There is already a folder named {name} there."));
         }
-        let folder = self.folders.iter_mut().find(|folder| folder.id == id);
-        folder.ok_or("The folder is missing.")?.name = name;
-        self.write()
+        if self.name(id) == Some(&name) {
+            return Ok(());
+        }
+        let within = self.path(parent).ok_or("The folder is missing.")?;
+        self.relocate(id, within.join(name))
     }
 
     /// Whether `id` is `within` or is somewhere in it.
@@ -299,112 +211,100 @@ impl AssetTree {
         if parent.is_some_and(|parent| self.is_within(parent, id)) {
             return Err("A folder cannot go into itself.".into());
         }
-        if self.has_name(parent, &folder.name, Some(id)) {
-            let name = &folder.name;
+        let name = folder.name.clone();
+        if self.has_name(parent, &name, Some(id)) {
             return Err(format!("There is already a folder named {name} there."));
         }
-        if let Some(folder) = self.folders.iter_mut().find(|folder| folder.id == id) {
-            folder.parent = parent;
-        }
-        self.write()
+        let within = self.path(parent).ok_or("The folder is missing.")?;
+        self.relocate(id, within.join(name))
     }
 
     /// Removes a folder. What it holds goes to the folder that held it: no asset is
     /// deleted.
     pub fn remove(&mut self, id: FolderId) -> Result<(), String> {
-        let Some(at) = self.folders.iter().position(|folder| folder.id == id) else {
+        let Some(folder) = self.folder(id) else {
             return Ok(());
         };
-        let parent = self.folders.remove(at).parent;
-        let children: Vec<_> = self
-            .folders
-            .iter()
-            .filter(|folder| folder.parent == Some(id))
-            .map(|folder| (folder.id, folder.name.clone()))
-            .collect();
-        for (child, name) in children {
-            let name = self.free_name(parent, &name, Some(child));
-            if let Some(folder) = self.folders.iter_mut().find(|folder| folder.id == child) {
-                (folder.name, folder.parent) = (name, parent);
+        let (path, parent) = (folder.path.clone(), folder.parent);
+        let within = self.path(parent).ok_or("The folder is missing.")?;
+        let failed = |error: io::Error| format!("Could not remove {}\n\n{error}", path.display());
+        let held: Vec<PathBuf> = fs::read_dir(&path)
+            .map_err(failed)?
+            .map(|entry| entry.map(|entry| entry.path()))
+            .collect::<io::Result<_>>()
+            .map_err(failed)?;
+        // Nothing moves if something could not.
+        for from in held.iter().filter(|from| !from.is_dir()) {
+            let name = from.file_name().unwrap_or_default();
+            if within.join(name).exists() {
+                return Err(format!(
+                    "The folder above already has a file named {}.",
+                    name.to_string_lossy()
+                ));
             }
         }
-        match parent {
-            Some(parent) => {
-                for folder in self.places.values_mut().filter(|folder| **folder == id) {
-                    *folder = parent;
+        for from in held {
+            let name = from.file_name().unwrap_or_default().to_string_lossy();
+            match self.at(&from) {
+                Some(child) => {
+                    let name = self.free_name(parent, &name, Some(child));
+                    self.relocate(child, within.join(name))?;
                 }
+                None => move_path(&from, &within.join(name.as_ref()))?,
             }
-            None => self.places.retain(|_, folder| *folder != id),
         }
-        self.write()
+        fs::remove_dir(&path).map_err(failed)?;
+        self.read();
+        Ok(())
     }
+}
 
-    /// Puts an asset in `folder`, or at the top.
-    pub fn place(&mut self, asset: &Asset, folder: Option<FolderId>) -> Result<(), String> {
-        let folder = folder.filter(|&folder| self.contains(folder));
-        if self.folder_of(asset) == folder {
-            return Ok(());
-        }
-        match folder {
-            Some(folder) => self.places.insert(asset.clone(), folder),
-            None => self.places.remove(asset),
-        };
-        self.write()
+/// Renames a file or a folder, unless something else is there already.
+pub fn move_path(from: &Path, to: &Path) -> Result<(), String> {
+    // Windows takes two names that differ by their letter case alone for one.
+    let cased = from.as_os_str().eq_ignore_ascii_case(to);
+    if to.exists() && !cased {
+        return Err(format!("{} is there already.", to.display()));
     }
-
-    /// Follows an asset that is known under another name from now on.
-    pub fn renamed(&mut self, old: &Asset, new: &Asset) -> Result<(), String> {
-        if old == new {
-            return Ok(());
-        }
-        // Nothing is left of what the new name had before.
-        let folder = self.places.remove(old);
-        let stale = match folder {
-            Some(folder) => self.places.insert(new.clone(), folder),
-            None => self.places.remove(new),
-        };
-        if folder.is_none() && stale.is_none() {
-            return Ok(());
-        }
-        self.write()
-    }
+    fs::rename(from, to).map_err(|error| format!("Could not move {}\n\n{error}", from.display()))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::env;
 
-    /// The folders come back from their file, a folder cannot go into itself, and what a
+    /// The folders are those of the disk, a folder cannot go into itself, and what a
     /// removed folder held goes up without losing anything.
     #[test]
-    fn folders_keep_their_assets_through_the_file() {
-        let folder = env::temp_dir().join(format!("rustgine-folders-{}", std::process::id()));
-        let file = folder.join("library.rgfolders");
-        let mut tree = AssetTree::at(Some(file.clone()));
+    fn folders_keep_what_they_hold() {
+        let root = env::temp_dir().join(format!("rustgine-folders-{}", std::process::id()));
+        fs::create_dir_all(&root).unwrap();
+        let mut tree = AssetTree::open(Some(root.clone()));
         let props = tree.create(None).unwrap();
         tree.rename(props, "Props").unwrap();
         let rocks = tree.create(Some(props)).unwrap();
+        tree.rename(rocks, "Rocks").unwrap();
         let other = tree.create(None).unwrap();
         tree.rename(other, "Other").unwrap();
-        let pine = Asset::Tree("Old pine".into());
-        let model = Asset::Model(ModelId::from_bits(7).unwrap());
-        tree.place(&pine, Some(props)).unwrap();
-        tree.place(&model, Some(rocks)).unwrap();
+        fs::write(root.join("Props/Old pine.tree.toml"), "version = 1\n").unwrap();
         assert!(tree.move_folder(props, Some(rocks)).is_err());
-        // A folder that was made before the one that takes it in.
         tree.move_folder(props, Some(other)).unwrap();
 
-        let mut read = AssetTree::at(Some(file));
-        assert_eq!(read.unreadable(), None);
-        assert_eq!(read.parent(props), Some(other));
-        assert_eq!(read.parent(rocks), Some(props));
-        assert_eq!(read.folder_of(&pine), Some(props));
-        assert_eq!(read.folder_of(&model), Some(rocks));
+        let mut read = AssetTree::open(Some(root.clone()));
+        let at = |tree: &AssetTree, path: &str| tree.at(&root.join(path)).unwrap();
+        assert_eq!(
+            read.parent(at(&read, "Other/Props")),
+            Some(at(&read, "Other"))
+        );
+        assert_eq!(tree.parent(rocks), Some(props));
 
-        read.remove(props).unwrap();
-        assert_eq!(read.folder_of(&pine), Some(other));
-        assert_eq!(read.parent(rocks), Some(other));
-        assert_eq!(read.folder_of(&model), Some(rocks));
-        fs::remove_dir_all(folder).unwrap();
+        read.remove(at(&read, "Other/Props")).unwrap();
+        assert!(root.join("Other/Old pine.tree.toml").is_file());
+        assert_eq!(
+            read.parent(at(&read, "Other/Rocks")),
+            Some(at(&read, "Other"))
+        );
+        fs::remove_dir_all(root).unwrap();
     }
 }

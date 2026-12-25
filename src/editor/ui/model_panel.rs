@@ -232,19 +232,19 @@ fn distances(ui: &Ui, column: f32, facts: &Facts) -> Option<Distances> {
 /// Takes in the import that has ended, and saves and starts what was asked for. Call
 /// it between frames, as the file dialog runs a message loop of its own.
 pub fn perform(hwnd: HWND, state: &mut EditorState) -> Result<(), String> {
-    let models = &mut state.models;
-    let materials = &mut state.materials;
     let mut result = Ok(());
-    if let Some(imported) = models.finish_import() {
+    if let Some(imported) = state.models.finish_import() {
         result = imported;
         // The import may have added some, even if it failed.
         state.textures.scan();
-        materials.scan();
+        state.materials.scan();
         let folder = state.import_into.take();
-        if let (true, Some(id), Some(_)) = (result.is_ok(), models.selected(), folder) {
-            result = state.folders.place(&Asset::Model(id), folder);
+        if let (true, Some(id), Some(_)) = (result.is_ok(), state.models.selected(), folder) {
+            result = state.place_asset(&Asset::Model(id), folder);
         }
     }
+    let models = &mut state.models;
+    let materials = &mut state.materials;
     if std::mem::take(&mut models.save_asked) {
         result = result.and(models.save_distances());
     }

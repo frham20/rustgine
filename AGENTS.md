@@ -33,6 +33,7 @@ cargo build --release --locked
 - A running `target\release\rustgine.exe` locks the file, so the release build fails. Close only processes that you started; otherwise build with another `--target-dir`, or ask.
 - A debug build (`cargo build --locked`) turns on the D3D12 debug layer and prints its messages.
 - The editor keeps its settings in `%APPDATA%\Rustgine\settings.ini`. Set `RG_SETTINGS=none` (or a path) so that a check neither depends on the owner's settings nor changes them.
+- The editor keeps the assets in `content/` ([docs/CONTENT.md](docs/CONTENT.md)), and fills it from the old libraries when it is not there. Set `RG_CONTENT` to a folder of the check so that it does not change the owner's assets.
 - Pictures: `--capture FILE.ppm` renders in a hidden window and saves one frame. The reference picture of the flat default map is `--runtime --time 0 --capture target/reference.ppm`; compare its pixels with the same capture from a build of `main`.
 - `RG_*` variables choose the map, the view, the time, the sky and the timings: see [Measuring](docs/PERFORMANCE.md#measuring).
 - One GPU: run one window, capture or measurement at a time.
@@ -48,8 +49,9 @@ The map of the source is in [Source layout](docs/ARCHITECTURE.md#source-layout).
 - `src/trees/`: the procedural conifer of the tree editor, its textures and files, and the camera of its preview (no Direct3D; `src/renderer/preview/tree.rs` draws it).
 - `src/vehicle.rs`, `src/vehicle/`: the Jeep that Play drives (no Direct3D).
 - `src/airplane.rs`, `src/airplane/`: the biplane that Play flies (no Direct3D).
+- `src/content.rs`, `src/text_file.rs`: the content folder and its TOML files (no Direct3D).
 - `src/models/`: the models of the entities, their `.rgmodel` files and their import from USD (no Direct3D).
-- `src/materials/`: the PBR materials of the library and their `.rgmaterial` files (no Direct3D).
+- `src/materials/`: the PBR materials of the library and their `.material.toml` files (no Direct3D).
 - `shaders/`: HLSL, compiled by DXC in `build.rs` with warnings as errors and embedded in the executable.
 - `tools/`: scripts that bake assets. `docs/`: architecture, rendering, terrain, editor, features, recipes, performance, known issues.
 

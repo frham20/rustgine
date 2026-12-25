@@ -3,6 +3,7 @@
 //! imported, the textures also with the materials of a model.
 
 use super::{
+    asset_tree::{move_path, FolderId},
     ui::{Workspace, WORKSPACES},
     EditorState,
 };
@@ -14,6 +15,7 @@ use crate::{
         params::{MAX_HEIGHT_M, MIN_HEIGHT_M},
     },
 };
+use std::path::PathBuf;
 
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
 pub enum Asset {
@@ -198,7 +200,7 @@ impl EditorState {
             Asset::Material(id) => Asset::Material(self.materials.duplicate(*id)?),
             Asset::Texture(id) => Asset::Texture(self.textures.duplicate(*id)?),
         };
-        self.folders.place(&copy, self.folders.folder_of(asset))?;
+        self.place_asset(&copy, self.folder_of(asset))?;
         Ok(copy)
     }
 
@@ -226,31 +228,86 @@ impl EditorState {
                 asset.clone()
             }
         };
-        self.folders.renamed(asset, &renamed)?;
         Ok(renamed)
     }
 
     pub fn delete_asset(&mut self, asset: &Asset) -> Result<(), String> {
-        let deleted = match asset {
+        match asset {
             Asset::Tree(name) => self.tree_editor.library.delete(name),
             Asset::Biome(name) => self.biomes.library.delete(name),
             Asset::Model(id) => self.models.delete(*id),
             Asset::Material(id) => self.materials.delete(*id),
             Asset::Texture(id) => self.textures.delete(*id),
-        };
-        deleted?;
-        self.folders.place(asset, None)
+        }
     }
 
-    /// Reads the folders of the library again.
-    pub fn scan_assets(&mut self) {
+    /// The files of an asset, the one of its text first.
+    fn asset_files(&self, asset: &Asset) -> Vec<PathBuf> {
+        let file = match asset {
+            Asset::Tree(name) => self.tree_editor.library.path_of(name).map(PathBuf::from),
+            Asset::Biome(name) => self.biomes.library.path_of(name).map(PathBuf::from),
+            Asset::Model(id) => self.models.path(*id),
+            Asset::Material(id) => self.materials.path(*id),
+            Asset::Texture(id) => return self.textures.files_of(*id),
+        };
+        file.into_iter().collect()
+    }
+
+    /// The folder that holds an asset, `None` if it is at the top.
+    pub fn folder_of(&self, asset: &Asset) -> Option<FolderId> {
+        let file = match asset {
+            Asset::Texture(id) => self.textures.path(*id),
+            _ => self.asset_files(asset).into_iter().next(),
+        };
+        self.folders.at(file?.parent()?)
+    }
+
+    /// Moves the files of an asset to `folder`, or to the top.
+    pub fn place_asset(&mut self, asset: &Asset, folder: Option<FolderId>) -> Result<(), String> {
+        let within = self
+            .folders
+            .path(folder)
+            .ok_or("There is no folder for the assets.")?;
+        let moves: Vec<(PathBuf, PathBuf)> = self
+            .asset_files(asset)
+            .into_iter()
+            .filter_map(|from| {
+                let to = within.join(from.file_name()?);
+                (to != from).then_some((from, to))
+            })
+            .collect();
+        if moves.is_empty() {
+            return Ok(());
+        }
+        // Nothing moves if something could not.
+        if let Some((_, to)) = moves.iter().find(|(_, to)| to.exists()) {
+            return Err(format!("{} is there already.", to.display()));
+        }
+        for (from, to) in &moves {
+            move_path(from, to)?;
+        }
+        self.scan_libraries();
+        Ok(())
+    }
+
+    /// Looks for the files of the libraries again, after some have moved.
+    pub fn scan_libraries(&mut self) {
+        self.folders.read();
         self.tree_editor.library.scan();
         self.biomes.library.scan();
         self.models.scan();
-        self.materials.convert_embedded(&mut self.textures);
+        self.textures.scan();
+        self.materials.scan();
+    }
+
+    /// Reads the content folder and every file that is drawn again.
+    pub fn scan_assets(&mut self) {
+        self.folders.read();
+        self.tree_editor.library.scan();
+        self.biomes.library.scan();
+        self.models.scan();
         self.textures.read_again();
         self.materials.read_again();
-        self.folders.read();
     }
 
     /// A tree of the library, with the edits that it has if it is open.
@@ -277,10 +334,8 @@ impl EditorState {
         if let Some(name) = self.biomes.library.find(&biome.name) {
             return Ok(Asset::Biome(name.to_owned()));
         }
-        let asset = Asset::Biome(self.biomes.library.add(&biome.name, biome.clone())?);
-        // Not where a biome of that name was before.
-        self.folders.place(&asset, None)?;
-        Ok(asset)
+        let name = self.biomes.library.add(&biome.name, biome.clone())?;
+        Ok(Asset::Biome(name))
     }
 
     /// The trees and the biomes that have edits which are not in their files.

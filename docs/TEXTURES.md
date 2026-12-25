@@ -1,6 +1,6 @@
 # Textures
 
-A texture is a picture with what it holds, which says how the GPU keeps it: its mip levels and its compression. The library keeps each one as a `.rgtexture` file, and the materials refer to them ([MATERIALS](MATERIALS.md)). The data, the file and the compression are in `src/textures.rs` and `src/textures/` (no Direct3D).
+A texture is a picture with what it holds, which says how the GPU keeps it: its mip levels and its compression. The library keeps each one as a `.texture.toml` file with its picture beside it, in the [content folder](CONTENT.md), and the materials refer to them ([MATERIALS](MATERIALS.md)). The data, the file and the compression are in `src/textures.rs` and `src/textures/` (no Direct3D).
 
 ## The data (`textures.rs`)
 
@@ -11,7 +11,7 @@ A texture is a picture with what it holds, which says how the GPU keeps it: its 
 | Mipmaps | smaller levels down to one texel; on at first |
 | Cutout coverage | for a colour with an alpha: the smaller levels keep the share of the texels that pass this alpha; 0 for none |
 
-A texture also keeps the file that it came from, its sides, whether some texel is not opaque, and its pixels as a PNG, at most 2048 pixels a side (larger ones are halved, colours in linear light). The file that it came from is not read again.
+A texture also keeps the file that it came from, its sides, whether some texel is not opaque, and its picture, a PNG or JPEG file. The bytes of an imported picture are kept as they are, unless it is larger than 2048 pixels a side: it is then halved (colours in linear light) and kept as a PNG. The file that it came from is not read again.
 
 **The type of a new texture.** A material that makes one knows what the slot holds. **Add > Texture** guesses it (`guess_kind`): from a word of the file name (`normal`, `nrm`, `orm`, `roughness`, `ao`, `mask` and the like), and else from the picture, a normal map if nine texels in ten point out of the surface, and a colour otherwise. A map that is not grey, such as an ORM picture, is Packed channels.
 
@@ -29,17 +29,32 @@ Direct3D takes blocks only for a texture whose sides are multiples of 4: another
 
 With its levels, a texture of 2048 x 2048 takes 2.8 MB of video memory in BC1 or BC4, 5.6 MB in BC5 or BC7 and 22 MB without compression.
 
-**When it is compressed** (`textures/cook.rs`). The file keeps the PNG and the settings only. The loading thread of the models decodes it, makes the levels and compresses them each time the texture is loaded, with the ISPC kernels of the crate `intel_tex_2`, on all the cores; BC7 uses its fastest settings. A texture of 2048 x 1024 takes about 0.3 s in BC7 on four cores, and less in the other formats.
+**When it is compressed** (`textures/cook.rs`). The files keep the picture and the settings only. The loading thread of the models decodes it, makes the levels and compresses them each time the texture is loaded, with the ISPC kernels of the crate `intel_tex_2`, on all the cores; BC7 uses its fastest settings. A texture of 2048 x 1024 takes about 0.3 s in BC7 on four cores, and less in the other formats.
 
-## File `.rgtexture` (`textures/file.rs`, version 1, little-endian)
+## Files `Name.texture.toml` and its picture (`textures/file.rs`)
 
-Magic `RGTEXTR\0`, `u32` version, `u64` identity, `u64` hash of the content, `u64` length and checksum of the rest; then the type, the compression, the flags (mipmaps, alpha), the coverage, the source, the sides and the PNG. The head of the file gives the layout. The library reads only the first 48 bytes to list a texture.
+[TOML](CONTENT.md#text-files-text_filers), for every platform; the format that a platform uses is in a table of its own. The picture is `Name.png`, `Name.jpg` or `Name.jpeg` in the same folder: rename both files together.
 
-`Texture::content` hashes the type, the coverage and the PNG: it is how an import knows a texture that the library already has, whatever compression was chosen for it.
+```toml
+version = 1
+id = "51c09a77e2b4d310"
+type = "color"            # color, normal, grayscale or packed
+compression = "auto"      # auto or none
+mipmaps = true
+cutout_coverage = 0.0
+source = "limestone.png"          # the name of the file that it came from
+
+[windows]                 # only if a format was chosen by hand
+compression = "bc7"       # bc1, bc3, bc4, bc5 or bc7, one that suits the type
+```
+
+`Texture::content` hashes the type, the coverage and the bytes of the picture: it is how an import knows a texture that the library already has, whatever compression was chosen for it.
+
+The `.rgtexture` files of older versions are only read (`textures/old.rs`) to [bring the old libraries](CONTENT.md#the-libraries-of-older-versions-editorcontent_importrs) into the content folder.
 
 ## Library (`editor/texture_library.rs`)
 
-One file per texture, in `RG_TEXTURES` or `%APPDATA%\Rustgine\textures`. The name of a texture is the name of its file and may change; its identity does not, and is what the materials keep. A damaged file, or a copy of another made outside the editor, is not listed, and the library says so.
+One text file and one picture per texture. The name of a texture is the name of its files and may change; its identity does not, and is what the materials keep. A damaged file, or a copy of another made outside the editor, is not listed, and the library says so.
 
 Textures come from **Add > Texture**, from the **Import...** button of a slot of a material, and with the materials of an imported model, under the name of the material and of the slot (`Rock color`, `Rock normal`). A picture that the library already has, with the same type and coverage, is that texture: materials share it.
 

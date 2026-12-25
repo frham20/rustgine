@@ -160,7 +160,7 @@ impl ConiferParams {
         bark_furrows: 0.6,
     };
 
-    /// Every parameter, by the name that a `.rgtree` file gives it, with its
+    /// Every parameter, by the name that a tree file gives it, with its
     /// range. It is the only list of them.
     pub fn visit(&mut self, v: &mut dyn FnMut(&'static str, Field)) {
         use Field::{Count, Number};

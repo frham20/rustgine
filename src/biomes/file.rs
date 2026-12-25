@@ -1,69 +1,121 @@
-//! `.rgbiome`: a biome as `key=value` lines of text, like `.rgtree`. It holds the
-//! whole parameters of each conifer, not a name to look up, so they do not depend on
-//! the library of the machine that reads it. A model is named by its identity, and
-//! is that of the library of that machine.
+//! `.biome.toml`: a biome as text. It holds the whole parameters of each conifer, not a
+//! name to look up, so they do not depend on the library that it was made from. A model is
+//! named by its identity. The name of the biome is that of its file.
 //!
-//! ```text
-//! rgbiome=1
-//! name=Alpine forest
-//! forest_density=1
-//! grass_density=100
-//! tree.0.name=Pine
-//! tree.0.share=60
-//! tree.0.height_min=11
-//! tree.0.lod0_end_m=45
-//! tree.1.name=Rock
-//! tree.1.model=9f3a61c2d07b4e18
-//! tree.1.scale_min=0.8
+//! ```toml
+//! version = 1
+//! forest_density = 1.0
+//! grass_density = 100
+//!
+//! [[trees]]
+//! name = "Pine"
+//! share = 60.0
+//! height_min = 11.0
+//! lod0_end_m = 45.0
+//!
+//! [[trees]]
+//! name = "Rock"
+//! model = "9f3a61c2d07b4e18"
+//! scale_min = 0.8
 //! ```
 //!
-//! The trees are `tree.0.` upwards, as many as have a name. One with a `model` is
-//! that model; the others are conifers. A key that the file
-//! lacks, or gives as something other than a number, keeps the value of the
-//! default biome (for a tree, the default parameters of the tree editor); a
-//! number out of its range comes back into it. The distances at which a tree's levels of detail end
-//! (`tree.0.lod0_end_m` to `billboard_end_m`) are the default's in a file from
-//! before they could be set.
+//! A value that the file lacks is that of the default biome (for a tree, the default
+//! parameters of the tree editor), and a number out of its range comes back into it.
+//!
+//! `.rgbiome`, the `key=value` lines that a biome was before, is still read.
 
 use super::biome::{clean_name, Biome, BiomeTree, MAX_TREES};
 use crate::{
     ecs::id::ModelId,
+    text_file::{self, Reader},
     trees::params::{ConiferParams, Field},
 };
 use std::{collections::HashMap, fs, io, path::Path};
+use toml_edit::{ArrayOfTables, DocumentMut, Item, Table};
 
-pub const EXTENSION: &str = "rgbiome";
+pub const SUFFIX: &str = ".biome.toml";
+pub const OLD_EXTENSION: &str = "rgbiome";
 const VERSION: u32 = 1;
 
-/// The file of `biome`: the version, the names, then every number of
-/// `Biome::visit`. The text of a number reads back as the same number.
-fn text(biome: &Biome) -> String {
-    let mut out = format!("{EXTENSION}={VERSION}\nname={}\n", biome.name);
-    for (i, tree) in biome.trees.iter().enumerate() {
-        out += &format!("tree.{i}.name={}\n", tree.name);
-        if let Some(id) = tree.model_id() {
-            out += &format!("tree.{i}.model={:016x}\n", id.bits());
-        }
-    }
+/// The key of a number of a tree, `tree.N.key`, as the tree and the key.
+fn of_tree(key: &str) -> Option<(usize, &str)> {
+    let (at, key) = key.strip_prefix("tree.")?.split_once('.')?;
+    Some((at.parse().ok()?, key))
+}
+
+fn document(biome: &Biome) -> DocumentMut {
+    let mut out = text_file::new(VERSION);
+    let mut trees: Vec<Table> = biome
+        .trees
+        .iter()
+        .map(|tree| {
+            let mut table = Table::new();
+            table["name"] = text_file::text(&tree.name);
+            if let Some(id) = tree.model_id() {
+                table["model"] = text_file::identity(id.bits());
+            }
+            table
+        })
+        .collect();
     let mut copy = biome.clone();
-    let mut write = |key: &str, field: Field| {
-        out += &match field {
-            Field::Number(value, ..) => format!("{key}={value}\n"),
-            Field::Count(value, ..) => format!("{key}={value}\n"),
-        };
+    let mut write = |key: &str, field: Field| match of_tree(key) {
+        Some((at, key)) => trees[at][key] = text_file::field(&field),
+        None => out[key] = text_file::field(&field),
     };
     copy.visit(&mut write);
     copy.visit_lod(&mut write);
+    let trees: ArrayOfTables = trees.into_iter().collect();
+    out["trees"] = Item::ArrayOfTables(trees);
     out
 }
 
-pub fn parse(text: &str) -> Result<Biome, String> {
+/// The biome of the text of a file, without its name.
+fn decode(document: &DocumentMut) -> Result<Biome, String> {
+    let mut file = Reader::new(document);
+    let mut tables = file.tables("trees")?;
+    if tables.len() > MAX_TREES {
+        return Err(format!("It has more than {MAX_TREES} trees."));
+    }
+    let mut biome = Biome::default();
+    for table in &mut tables {
+        let name = table
+            .text("name")?
+            .ok_or_else(|| table.wrong("name", "there"))?;
+        let name = clean_name(name);
+        let tree = match table.identity("model")?.and_then(ModelId::from_bits) {
+            Some(id) => BiomeTree::model(&name, id),
+            None => BiomeTree::new(&name, ConiferParams::default()),
+        };
+        biome.trees.push(tree);
+    }
+    let mut failed = Ok(());
+    let mut read = |key: &str, field: Field| {
+        failed = std::mem::replace(&mut failed, Ok(())).and_then(|()| match of_tree(key) {
+            Some((at, key)) => tables[at].field(key, field),
+            None => file.field(key, field),
+        });
+    };
+    biome.visit(&mut read);
+    biome.visit_lod(&mut read);
+    failed?;
+    for table in tables {
+        table.finish()?;
+    }
+    file.finish()?;
+    Ok(biome.clamped())
+}
+
+/// The biome of the text of an old file.
+fn parse_old(text: &str) -> Result<Biome, String> {
     let lines: HashMap<&str, &str> = text
         .lines()
         .filter_map(|line| line.split_once('='))
         .map(|(key, value)| (key.trim(), value.trim()))
         .collect();
-    match lines.get(EXTENSION).map(|version| version.parse::<u32>()) {
+    match lines
+        .get(OLD_EXTENSION)
+        .map(|version| version.parse::<u32>())
+    {
         Some(Ok(VERSION)) => {}
         Some(Ok(version)) => {
             return Err(format!(
@@ -106,16 +158,25 @@ pub fn parse(text: &str) -> Result<Biome, String> {
     Ok(biome.clamped())
 }
 
+/// The biome of a file of the content, or of an old one, which holds its name.
 pub fn load(path: &Path) -> Result<Biome, String> {
-    let text = fs::read_to_string(path).map_err(|error| error.to_string())?;
-    parse(&text)
+    let old = path
+        .extension()
+        .is_some_and(|extension| extension.eq_ignore_ascii_case(OLD_EXTENSION));
+    if old {
+        let text = fs::read_to_string(path).map_err(|error| error.to_string())?;
+        return parse_old(&text);
+    }
+    let mut biome = decode(&text_file::read(path, VERSION)?)?;
+    if let Some(name) = crate::content::name_of(path, SUFFIX) {
+        biome.name = clean_name(name);
+    }
+    Ok(biome)
 }
 
-/// Writes beside the file first, so that a failure does not lose the old one.
+/// Writes the biome, over its file if it has one, whose comments stay.
 pub fn save(biome: &Biome, path: &Path) -> io::Result<()> {
-    let partial = path.with_extension("partial");
-    fs::write(&partial, text(biome))?;
-    fs::rename(&partial, path)
+    text_file::save(path, &document(biome))
 }
 
 #[cfg(test)]
@@ -159,16 +220,19 @@ mod tests {
             },
             share: 40.0,
         });
-        assert_eq!(parse(&text(&biome)).unwrap(), biome);
+        let text = document(&biome).to_string();
+        let mut read = decode(&text_file::parse(&text, VERSION).unwrap()).unwrap();
+        read.name.clone_from(&biome.name);
+        assert_eq!(read, biome, "{text}");
     }
 
-    /// A file that names two trees and sets some of their numbers reads as that
+    /// An old file that names two trees and sets some of their numbers reads as that
     /// biome, with the defaults for what it leaves out and the ranges kept.
     #[test]
     fn a_short_file_reads_with_defaults() {
         let text = "rgbiome=1\nname=Test\ntree.0.name=A\ntree.0.share=30\n\
                     tree.1.name=B\ntree.1.height_min=500\ngrass_density=50\n";
-        let biome = parse(text).unwrap();
+        let biome = parse_old(text).unwrap();
         assert_eq!(biome.name, "Test");
         assert_eq!(biome.trees.len(), 2);
         assert_eq!(biome.trees[0].share, 30.0);
@@ -180,6 +244,6 @@ mod tests {
             .iter()
             .all(|tree| tree.lod() == LodDistances::DEFAULT));
         assert_eq!(biome.grass.density_percent, 50);
-        assert!(parse("name=Test").is_err());
+        assert!(parse_old("name=Test").is_err());
     }
 }

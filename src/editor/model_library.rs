@@ -1,9 +1,13 @@
-//! The library of models: one `.rgmodel` file each, in a folder of the user's, and
-//! the import that adds to it, which works on a thread of its own.
+//! The library of models: one `.rgmodel` file each, in the content folder, and the
+//! import that adds to it, which works on a thread of its own.
 
-use super::{file_name::file_name, material_library::Deposit};
+use super::{
+    file_name::{file_name, free_path, same_name},
+    material_library::Deposit,
+};
 use crate::{
     biomes::biome::Biome,
+    content,
     ecs::id::{MaterialId, ModelId},
     materials::Pbr,
     models::{
@@ -17,11 +21,13 @@ use crate::{
 use glam::Vec3;
 use std::{
     collections::HashSet,
-    env, fs, io,
+    fs, io,
     path::{Path, PathBuf},
     thread::{self, JoinHandle},
 };
 
+/// What the name of a file of a model ends with.
+pub const SUFFIX: &str = ".rgmodel";
 /// The import follows the nesting of a file, which can be deep.
 const WORKER_STACK_BYTES: usize = 16 << 20;
 
@@ -30,6 +36,7 @@ pub struct Entry {
     /// The name of the file, without its extension.
     pub name: String,
     pub id: ModelId,
+    path: PathBuf,
 }
 
 /// What the interface says about a model, read from its file when it is chosen.
@@ -88,8 +95,8 @@ struct Job {
 }
 
 pub struct ModelLibrary {
-    /// `RG_MODELS`, or `Rustgine\models` in the user's configuration folder.
-    folder: Option<PathBuf>,
+    /// The content folder.
+    root: Option<PathBuf>,
     /// By name.
     entries: Vec<Entry>,
     /// The files of the folder that are not listed: damaged, or copies of another.
@@ -114,12 +121,9 @@ pub struct ModelLibrary {
 }
 
 impl ModelLibrary {
-    pub fn open() -> Self {
-        let folder = env::var_os("RG_MODELS").map(PathBuf::from).or_else(|| {
-            env::var_os("APPDATA").map(|base| PathBuf::from(base).join("Rustgine/models"))
-        });
+    pub fn open(root: Option<PathBuf>) -> Self {
         let mut library = Self {
-            folder,
+            root,
             entries: Vec::new(),
             ignored: Vec::new(),
             selection: None,
@@ -144,34 +148,19 @@ impl ModelLibrary {
         &self.ignored
     }
 
-    pub fn folder(&self) -> Option<&PathBuf> {
-        self.folder.as_ref()
-    }
-
-    /// Reads the folder again. There is none until a first model is imported.
+    /// Looks for the files again.
     pub fn scan(&mut self) {
-        let files = self
-            .folder
-            .as_ref()
-            .and_then(|folder| fs::read_dir(folder).ok());
-        let mut found: Vec<(String, PathBuf)> = files
-            .into_iter()
-            .flatten()
-            .filter_map(|entry| Some(entry.ok()?.path()))
-            .filter(|path| {
-                path.extension()
-                    .is_some_and(|extension| extension.eq_ignore_ascii_case(file::EXTENSION))
-            })
-            .filter_map(|path| Some((path.file_stem()?.to_str()?.to_owned(), path)))
-            .collect();
-        found.sort_by_key(|(name, _)| name.to_lowercase());
+        let root = self.root.as_deref();
+        let found = root.map_or_else(Vec::new, |root| content::files(root, SUFFIX));
         self.entries.clear();
         self.ignored.clear();
         // Their files may be sound now.
         self.renewed.extend(self.failures.iter().map(|(id, _)| *id));
         for (name, path) in found {
             match file::load_id(&path) {
-                Ok(id) if self.name(id).is_none() => self.entries.push(Entry { name, id }),
+                Ok(id) if self.name(id).is_none() => {
+                    self.entries.push(Entry { name, id, path });
+                }
                 Ok(id) => {
                     let first = self.name(id).unwrap_or_default();
                     self.ignored.push(format!("{name}: a copy of {first}."));
@@ -190,9 +179,9 @@ impl ModelLibrary {
         Some(&entry.name)
     }
 
-    fn path(&self, id: ModelId) -> Option<PathBuf> {
-        let file = format!("{}.{}", self.name(id)?, file::EXTENSION);
-        Some(self.folder.as_ref()?.join(file))
+    pub fn path(&self, id: ModelId) -> Option<PathBuf> {
+        let entry = self.entries.iter().find(|entry| entry.id == id)?;
+        Some(entry.path.clone())
     }
 
     /// Chooses the model that the interface shows, if the library has it.
@@ -247,9 +236,13 @@ impl ModelLibrary {
         if name == current {
             return Ok(());
         }
-        let new = old.with_file_name(format!("{name}.{}", file::EXTENSION));
+        let new = old.with_file_name(format!("{name}{SUFFIX}"));
+        let taken = self
+            .entries
+            .iter()
+            .any(|entry| entry.id != id && same_name(&entry.name, name));
         // Windows takes a change of letter case alone for the same file.
-        if new.exists() && name.to_lowercase() != current.to_lowercase() {
+        if taken || (new.exists() && !same_name(name, current)) {
             return Err(format!("There is already a model named {name}."));
         }
         fs::rename(&old, &new)
@@ -262,7 +255,7 @@ impl ModelLibrary {
     pub fn duplicate(&mut self, id: ModelId) -> Result<ModelId, String> {
         let from = self.path(id).ok_or("The model is missing.")?;
         let name = self.name(id).unwrap_or_default().to_owned();
-        let to = self.free_path(&name)?;
+        let to = self.new_path(&name)?;
         let mut model = file::load(&from)
             .map_err(|error| format!("Could not open {}\n\n{error}", from.display()))?;
         model.id = ModelId::random();
@@ -272,21 +265,16 @@ impl ModelLibrary {
         Ok(model.id)
     }
 
-    /// The file of a new model of that name, or of the first free one after it.
-    fn free_path(&self, name: &str) -> Result<PathBuf, String> {
-        let folder = self
-            .folder
-            .as_ref()
-            .ok_or("There is no folder for models.")?;
-        let path = (1..)
-            .map(|number| match number {
-                1 => format!("{name}.{}", file::EXTENSION),
-                _ => format!("{name} {number}.{}", file::EXTENSION),
-            })
-            .map(|name| folder.join(name))
-            .find(|path| !path.exists())
-            .ok_or("There is no free name.")?;
-        Ok(path)
+    /// The file of a new model of that name, or of the first free one after it, at the
+    /// top of the content.
+    fn new_path(&self, name: &str) -> Result<PathBuf, String> {
+        let folder = self.root.as_ref().ok_or("There is no folder for models.")?;
+        let taken = |name: &str| {
+            self.entries
+                .iter()
+                .any(|entry| same_name(&entry.name, name))
+        };
+        free_path(folder, name, SUFFIX, taken).map(|(_, path)| path)
     }
 
     /// Deletes the file of a model.
@@ -342,14 +330,11 @@ impl ModelLibrary {
     /// Adds the model of a USD file, under the name of the file or the first free
     /// one after it. Its materials go to `deposit`.
     pub fn import(&mut self, source: &Path, deposit: Deposit) -> Result<(), String> {
-        let folder = self
-            .folder
-            .as_ref()
-            .ok_or("There is no folder for models.")?;
+        let folder = self.root.as_ref().ok_or("There is no folder for models.")?;
         fs::create_dir_all(folder)
             .map_err(|error| format!("Could not make {}\n\n{error}", folder.display()))?;
         let stem = source.file_stem().unwrap_or_default().to_string_lossy();
-        let target = self.free_path(&stem)?;
+        let target = self.new_path(&stem)?;
         self.start(source.to_owned(), target, ModelId::random(), None, deposit)
     }
 

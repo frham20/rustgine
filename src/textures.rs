@@ -1,16 +1,17 @@
 //! The textures of the library: a picture, what it holds, and how the GPU keeps it. The
-//! materials refer to them. Each is a `.rgtexture` file, which holds its picture, and
-//! is told apart by an identity that another name does not change. CPU only, no
-//! Direct3D.
+//! materials refer to them. Each is a `.texture.toml` file of the content, beside its
+//! picture, and is told apart by an identity that another name does not change. CPU only,
+//! no Direct3D.
 
 pub mod cook;
 pub mod file;
+pub mod old;
 
 use crate::{
     ecs::id::TextureId,
     models::{
         file::{checksum, Writer},
-        model::{words, Picture},
+        model::{words, Picture, MAX_PICTURE_SIDE},
         picture::{self, shrink, Content},
     },
 };
@@ -154,13 +155,14 @@ pub struct Texture {
     /// The alpha that a material cuts its colour out at: the smaller levels keep the
     /// share of the texels that pass it. 0 for a colour that is not cut out.
     pub coverage: f32,
-    /// The file that it came from. It is not read again.
+    /// The name of the file that it came from. That one is not read again.
     pub source: String,
     pub size: [u32; 2],
     /// Whether some texel is not opaque.
     pub has_alpha: bool,
-    /// The picture, at most `MAX_PICTURE_SIDE` a side.
-    pub png: Arc<[u8]>,
+    /// The picture, as the bytes of a PNG or of a JPEG file. `size` is that of what
+    /// the GPU gets, at most `MAX_PICTURE_SIDE` a side.
+    pub picture: Arc<[u8]>,
 }
 
 impl Texture {
@@ -170,26 +172,36 @@ impl Texture {
             compression: Compression::Auto,
             mipmaps: true,
             coverage: 0.0,
-            source: source.to_owned(),
+            source: file_name_of(source),
             size: picture.size,
-            has_alpha: picture.rgba.as_chunks::<4>().0.iter().any(|t| t[3] < 255),
-            png: picture::encode(picture)
+            has_alpha: has_alpha(picture),
+            picture: picture::encode(picture)
                 .map_err(|error| error.to_string())?
                 .into(),
         })
     }
 
-    /// The texture of a PNG or JPEG file, of the kind that `kind` finds for it.
+    /// The texture of a PNG or JPEG file, of the kind that `kind` finds for it. It
+    /// keeps the bytes of the file, unless the picture is too large for the GPU.
     pub fn read(path: &Path, kind: impl FnOnce(&Picture) -> Kind) -> Result<Self, String> {
         let bytes = fs::read(path).map_err(|error| error.to_string())?;
         let decoded = picture::decode(&bytes)?;
         let kind = kind(&decoded);
-        let content = match kind {
-            Kind::Color => Content::Color,
-            _ => Content::Data,
-        };
-        let shrunk = shrink(decoded, content);
-        Self::new(&path.to_string_lossy(), &shrunk, kind)
+        let source = path.to_string_lossy();
+        if decoded.size.iter().any(|&side| side > MAX_PICTURE_SIDE) {
+            let shrunk = shrink(decoded, content_of(kind, 0.0));
+            return Self::new(&source, &shrunk, kind);
+        }
+        Ok(Self {
+            kind,
+            compression: Compression::Auto,
+            mipmaps: true,
+            coverage: 0.0,
+            source: file_name_of(&source),
+            size: decoded.size,
+            has_alpha: has_alpha(&decoded),
+            picture: bytes.into(),
+        })
     }
 
     /// Changes what the texture holds. The compression that was chosen for what it
@@ -256,12 +268,39 @@ impl Texture {
     /// What tells two textures of the same content from others: what they hold and
     /// their picture, whatever their compression.
     pub fn content(&self) -> u64 {
+        Self::content_of_parts(self.kind, self.coverage, checksum(&self.picture))
+    }
+
+    /// The same from what a file says, with the checksum of the bytes of its picture.
+    fn content_of_parts(kind: Kind, coverage: f32, picture: u64) -> u64 {
         let mut out = Writer::default();
-        out.word(self.kind as u32);
-        out.floats(&[self.coverage]);
-        out.long(checksum(&self.png));
+        out.word(kind as u32);
+        out.floats(&[coverage]);
+        out.long(picture);
         checksum(&out.0)
     }
+}
+
+/// How the smaller pictures of a texture are averaged.
+fn content_of(kind: Kind, coverage: f32) -> Content {
+    match kind {
+        Kind::Color if coverage > 0.0 => Content::Cutout(coverage),
+        Kind::Color => Content::Color,
+        _ => Content::Data,
+    }
+}
+
+fn has_alpha(picture: &Picture) -> bool {
+    picture.rgba.as_chunks::<4>().0.iter().any(|t| t[3] < 255)
+}
+
+/// The name of a file without the folders that lead to it, which are those of one
+/// computer.
+fn file_name_of(path: &str) -> String {
+    path.rsplit(['/', '\\'])
+        .next()
+        .unwrap_or_default()
+        .to_owned()
 }
 
 /// Whether a picture is grey, give or take what JPEG does to it.

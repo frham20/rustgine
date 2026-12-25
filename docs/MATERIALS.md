@@ -1,6 +1,6 @@
 # Materials
 
-A material says what a surface is made of. The library keeps each one as a `.rgmaterial` file, and the models refer to them ([MODELS](MODELS.md)). There is one kind, the **PBR** material. The data and the file are in `src/materials/` (no Direct3D).
+A material says what a surface is made of. The library keeps each one as a `.material.toml` file of the [content folder](CONTENT.md), and the models refer to them ([MODELS](MODELS.md)). There is one kind, the **PBR** material. The data and the file are in `src/materials/` (no Direct3D).
 
 ## The data (`materials.rs`)
 
@@ -24,17 +24,37 @@ A material says what a surface is made of. The library keeps each one as a `.rgm
 
 A slot that gets its first texture sets the number that multiplies it to 1 (white for the colour). Roughness and metallic also keep the channel that they read, for a texture of packed channels.
 
-## File `.rgmaterial` (`materials/file.rs`, version 2, little-endian)
+## File `Name.material.toml` (`materials/file.rs`)
 
-Magic `RGMATER\0`, `u32` version, `u64` identity, `u64` hash of the content, `u64` length and checksum of the rest; then the kind (0 for PBR), the numbers and the four slots, each with the identity of its texture and a channel. The head of the file gives the layout. The library reads only the first 44 bytes to list a material.
+[TOML](CONTENT.md#text-files-text_filers). The slots are tables, absent when empty; the comment beside an identity is the name that the texture had when the file was written.
+
+```toml
+version = 1
+id = "9f3a61c2d07b4e18"
+color = [0.5, 0.5, 0.5]        # linear
+metallic = 0.0
+roughness = 1.0
+normal_strength = 1.0
+tiling = [2.0, 2.0]
+cutoff = 0.0
+double_sided = false
+green_down = false
+
+[maps.base_color]              # or normal, roughness, metallic
+texture = "51c09a77e2b4d310"  # Limestone color
+
+[maps.roughness]
+texture = "07aa41c3be90f12d"  # Limestone ORM
+channel = "g"                  # r, g, b or a
+```
 
 `Pbr::content` hashes the numbers, the identities of the textures and the channels: it is how an import knows a material that the library already has.
 
-**Version 1** held the pictures in the file. The editor converts such files when it starts and on **Read the files again** (`MaterialLibrary::convert_embedded`): each picture becomes a texture named after the material and the slot, the material keeps its identity and refers to it, and the old file stays beside it as `name.rgmaterial.v1`, which nothing reads or deletes.
+The `.rgmaterial` files of older versions are only read (`materials/old.rs`) to [bring the old libraries](CONTENT.md#the-libraries-of-older-versions-editorcontent_importrs) into the content folder.
 
 ## Library (`editor/material_library.rs`)
 
-One file per material, in `RG_MATERIALS` or `%APPDATA%\Rustgine\materials`. The name of a material is the name of its file and may change; its identity does not, and is what the models keep. A damaged file, or a copy of another made outside the editor, is not listed, and the library says so.
+One file per material. The name of a material is the name of its file and may change; its identity does not, and is what the models keep. A damaged file, or a copy of another made outside the editor, is not listed, and the library says so.
 
 **Import.** Each material of an imported model becomes one of the library ([MODELS](MODELS.md#import-modelsusdrs-modelsusdmaterialsrs-modelsusdskeletonrs)), under its name in the file, or the name of the model if the file gives none. Its pictures become [textures](TEXTURES.md) of the library first, and it refers to them. One that has the same numbers and textures as a material of that name (or that name and a number) is that material: two models made from the same file share them. So do two models from unrelated files whose materials agree in both, such as two plain grey ones called `Metal`, and a change to one shows on both. Else a taken name gets a number.
 

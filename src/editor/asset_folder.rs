@@ -1,12 +1,14 @@
-//! The assets of a kind that each have a file of their own name in a folder of the
-//! user's: the trees and the biomes. One of them can be open, to be edited.
+//! The assets of a kind that each have a text file of their name in the content folder:
+//! the trees and the biomes. They are known by those names, which no two of a kind
+//! share, whatever folders hold them. One of them can be open, to be edited.
 
-use super::file_name::file_name;
+use super::file_name::{file_name, free_path, same_name};
 use crate::{
     biomes::{self, biome::Biome},
+    content,
     trees::{self, file::Tree},
 };
-use std::{env, fs, io, marker::PhantomData, path::Path, path::PathBuf};
+use std::{fs, io, marker::PhantomData, path::Path, path::PathBuf};
 
 /// The longest name, which a biome also keeps for each of its trees.
 const MAX_NAME_BYTES: usize = biomes::biome::MAX_NAME_BYTES;
@@ -15,10 +17,8 @@ const MAX_NAME_BYTES: usize = biomes::biome::MAX_NAME_BYTES;
 pub trait Saved: Clone + PartialEq {
     /// The kind in the messages: "tree".
     const KIND: &'static str;
-    const EXTENSION: &'static str;
-    /// The environment variable that names the folder, and the folder without it, in the
-    /// user's configuration folder.
-    const FOLDER: (&'static str, &'static str);
+    /// What the name of a file of this kind ends with.
+    const SUFFIX: &'static str;
 
     fn load(path: &Path) -> Result<Self, String>;
     fn save(&self, path: &Path) -> io::Result<()>;
@@ -28,8 +28,7 @@ pub trait Saved: Clone + PartialEq {
 
 impl Saved for Tree {
     const KIND: &'static str = "tree";
-    const EXTENSION: &'static str = trees::file::EXTENSION;
-    const FOLDER: (&'static str, &'static str) = ("RG_TREES", "Rustgine/trees");
+    const SUFFIX: &'static str = trees::file::SUFFIX;
 
     fn load(path: &Path) -> Result<Self, String> {
         trees::file::load(path)
@@ -46,8 +45,7 @@ impl Saved for Tree {
 
 impl Saved for Biome {
     const KIND: &'static str = "biome";
-    const EXTENSION: &'static str = biomes::file::EXTENSION;
-    const FOLDER: (&'static str, &'static str) = ("RG_BIOMES", "Rustgine/biomes");
+    const SUFFIX: &'static str = biomes::file::SUFFIX;
 
     fn load(path: &Path) -> Result<Self, String> {
         biomes::file::load(path)
@@ -71,26 +69,25 @@ struct Open<T> {
 }
 
 pub struct AssetFolder<T> {
-    folder: Option<PathBuf>,
-    /// The names of the files, in order.
+    /// The content folder.
+    root: Option<PathBuf>,
+    /// The names of the assets, in order.
     names: Vec<String>,
+    /// The file of each, in the same order.
+    paths: Vec<PathBuf>,
+    /// The files that are not listed: another has their name.
+    ignored: Vec<String>,
     open: Option<Open<T>>,
     kind: PhantomData<T>,
 }
 
-fn same_name(a: &str, b: &str) -> bool {
-    a.trim().to_lowercase() == b.trim().to_lowercase()
-}
-
 impl<T: Saved> AssetFolder<T> {
-    pub fn new() -> Self {
-        let (variable, usual) = T::FOLDER;
-        let folder = env::var_os(variable)
-            .map(PathBuf::from)
-            .or_else(|| env::var_os("APPDATA").map(|base| PathBuf::from(base).join(usual)));
+    pub fn new(root: Option<PathBuf>) -> Self {
         let mut assets = Self {
-            folder,
+            root,
             names: Vec::new(),
+            paths: Vec::new(),
+            ignored: Vec::new(),
             open: None,
             kind: PhantomData,
         };
@@ -102,30 +99,30 @@ impl<T: Saved> AssetFolder<T> {
         &self.names
     }
 
-    pub fn folder(&self) -> Option<&PathBuf> {
-        self.folder.as_ref()
+    pub fn ignored(&self) -> &[String] {
+        &self.ignored
     }
 
-    /// Reads the folder again. There is none until a first asset is saved.
+    /// Looks for the files again.
     pub fn scan(&mut self) {
-        let entries = self
-            .folder
-            .as_ref()
-            .and_then(|folder| fs::read_dir(folder).ok());
-        self.names = entries
-            .into_iter()
-            .flatten()
-            .filter_map(|entry| Some(entry.ok()?.path()))
-            .filter(|path| {
-                path.extension()
-                    .is_some_and(|extension| extension.eq_ignore_ascii_case(T::EXTENSION))
-            })
-            .filter_map(|path| Some(path.file_stem()?.to_str()?.to_string()))
-            .collect();
-        self.names.sort_by_key(|name| name.to_lowercase());
+        let root = self.root.as_deref();
+        let files = root.map_or_else(Vec::new, |root| content::files(root, T::SUFFIX));
+        self.names.clear();
+        self.paths.clear();
+        self.ignored.clear();
+        for (name, path) in files {
+            if self.find(&name).is_some() {
+                let kind = T::KIND;
+                let why = format!("{}: another {kind} has its name.", path.display());
+                self.ignored.push(why);
+            } else {
+                self.names.push(name);
+                self.paths.push(path);
+            }
+        }
     }
 
-    /// The name of the file that is called so, whatever its letter case.
+    /// The name of the asset that is called so, whatever its letter case.
     pub fn find(&self, name: &str) -> Option<&str> {
         let mut names = self.names.iter();
         names
@@ -133,27 +130,30 @@ impl<T: Saved> AssetFolder<T> {
             .map(String::as_str)
     }
 
-    fn path(&self, name: &str) -> Result<PathBuf, String> {
-        let folder = self
-            .folder
-            .as_ref()
-            .ok_or_else(|| format!("There is no folder for the {}s.", T::KIND))?;
-        Ok(folder.join(format!("{}.{}", file_name(name)?, T::EXTENSION)))
+    /// The file of an asset.
+    pub fn path_of(&self, name: &str) -> Option<&Path> {
+        let at = self.names.iter().position(|saved| saved == name)?;
+        Some(&self.paths[at])
     }
 
-    /// What the file called `name` holds.
+    fn path(&self, name: &str) -> Result<PathBuf, String> {
+        self.path_of(name)
+            .map(Path::to_owned)
+            .ok_or_else(|| format!("There is no {} named {name}.", T::KIND))
+    }
+
+    /// What the file of `name` holds.
     pub fn read(&self, name: &str) -> Result<T, String> {
         let path = self.path(name)?;
         T::load(&path).map_err(|error| format!("Could not open {}\n\n{error}", path.display()))
     }
 
-    fn write(&self, name: &str, asset: &T) -> Result<(), String> {
-        let path = self.path(name)?;
+    fn write(path: &Path, asset: &T) -> Result<(), String> {
         let failed = |error| format!("Could not save {}\n\n{error}", path.display());
         if let Some(folder) = path.parent() {
             fs::create_dir_all(folder).map_err(failed)?;
         }
-        asset.save(&path).map_err(failed)
+        asset.save(path).map_err(failed)
     }
 
     /// The name of the asset that is open.
@@ -181,7 +181,7 @@ impl<T: Saved> AssetFolder<T> {
         let Some(name) = self.opened().map(str::to_owned) else {
             return Ok(());
         };
-        self.write(&name, edited)?;
+        Self::write(&self.path(&name)?, edited)?;
         self.open = Some(Open {
             name,
             saved: edited.clone(),
@@ -190,17 +190,18 @@ impl<T: Saved> AssetFolder<T> {
         Ok(())
     }
 
-    /// Adds an asset, under `name` or the first free one after it. Returns its name.
+    /// Adds an asset at the top of the content, under `name` or the first free one after
+    /// it. Returns its name.
     pub fn add(&mut self, name: &str, asset: T) -> Result<String, String> {
         self.scan();
-        let name = (1..)
-            .map(|number| match number {
-                1 => name.trim().to_owned(),
-                _ => format!("{} {number}", name.trim()),
-            })
-            .find(|name| self.find(name).is_none())
-            .ok_or("There is no free name.")?;
-        self.write(&name, &asset.named(&name))?;
+        let root = self
+            .root
+            .as_ref()
+            .ok_or_else(|| format!("There is no folder for the {}s.", T::KIND))?;
+        let name = file_name(name)?;
+        let taken = |name: &str| self.find(name).is_some();
+        let (name, path) = free_path(root, name, T::SUFFIX, taken)?;
+        Self::write(&path, &asset.named(&name))?;
         self.scan();
         Ok(name)
     }
@@ -219,10 +220,14 @@ impl<T: Saved> AssetFolder<T> {
         }
         // The file moves first, so that no failure leaves two of them.
         let asset = self.read(old)?.named(new);
-        let (from, to) = (self.path(old)?, self.path(new)?);
+        let from = self.path(old)?;
+        let to = from.with_file_name(format!("{new}{}", T::SUFFIX));
+        if to.exists() && !same_name(old, new) {
+            return Err(format!("There is already a file {}.", to.display()));
+        }
         fs::rename(&from, &to)
             .map_err(|error| format!("Could not rename {}\n\n{error}", from.display()))?;
-        self.write(new, &asset)?;
+        Self::write(&to, &asset)?;
         if let Some(open) = self.open.as_mut().filter(|open| open.name == old) {
             new.clone_into(&mut open.name);
             open.saved = open.saved.clone().named(new);
@@ -247,16 +252,12 @@ impl<T: Saved> AssetFolder<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::env;
 
     #[test]
     fn a_renamed_asset_stays_open_with_its_edits() {
         let folder = env::temp_dir().join(format!("rustgine-assets-{}", std::process::id()));
-        let mut biomes = AssetFolder::<Biome> {
-            folder: Some(folder.clone()),
-            names: Vec::new(),
-            open: None,
-            kind: PhantomData,
-        };
+        let mut biomes = AssetFolder::<Biome>::new(Some(folder.clone()));
         let first = biomes.add("Taiga", Biome::default()).unwrap();
         let second = biomes.add("taiga", Biome::default()).unwrap();
         assert_eq!((first.as_str(), second.as_str()), ("Taiga", "taiga 2"));

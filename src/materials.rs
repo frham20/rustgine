@@ -1,9 +1,10 @@
 //! The materials of the library: what a surface is made of, for the models to refer to.
 //! There is one kind, a PBR material: up to four textures of the library, and the
-//! numbers that multiply them. Each is a `.rgmaterial` file, and is told apart by an
-//! identity that another name does not change. CPU only, no Direct3D.
+//! numbers that multiply them. Each is a `.material.toml` file of the content, and is told
+//! apart by an identity that another name does not change. CPU only, no Direct3D.
 
 pub mod file;
+pub mod old;
 
 use crate::{
     ecs::id::{ModelId, TextureId},
@@ -22,6 +23,9 @@ pub const PICTURE_EXTENSIONS: [&str; 3] = ["png", "jpg", "jpeg"];
 pub const TILING_RANGE: [f32; 2] = [0.01, 100.0];
 /// The most that the relief of a normal map can be multiplied by.
 pub const MAX_NORMAL_STRENGTH: f32 = 4.0;
+/// The flags of a material as a number, which old files keep and its content hashes.
+const TWO_SIDED_BIT: u32 = 1;
+const FLIP_GREEN_BIT: u32 = 2;
 
 /// A texture that a material can have.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -161,8 +165,16 @@ impl Pbr {
     /// What tells two materials of the same content from others: their numbers and
     /// their textures.
     pub fn content(&self) -> u64 {
+        let params = &self.params;
         let mut out = crate::models::file::Writer::default();
-        file::write_params(&mut out, &self.params);
+        out.floats(&params.color);
+        out.floats(&[params.metal, params.roughness, params.normal_strength]);
+        out.floats(&params.tiling);
+        out.floats(&[params.cutoff]);
+        out.word(
+            u32::from(params.double_sided) * TWO_SIDED_BIT
+                + u32::from(params.flip_green) * FLIP_GREEN_BIT,
+        );
         for map in &self.maps {
             match map {
                 Some(map) => {

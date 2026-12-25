@@ -5,6 +5,7 @@ mod asset_folder;
 mod asset_tree;
 mod assets;
 mod biome_editor;
+mod content_import;
 mod file_name;
 mod map_file;
 mod material_library;
@@ -22,6 +23,7 @@ mod ui;
 pub use shell::{capture, run};
 
 use crate::camera::view_ray;
+use crate::content;
 use crate::ecs::world::World;
 use crate::roads::network::RoadNetwork;
 use crate::terrain::{
@@ -153,6 +155,8 @@ pub struct EditorState {
     pub texture_into: Option<asset_tree::FolderId>,
     /// The folders of the Asset Library.
     pub folders: asset_tree::AssetTree,
+    /// What the import of the old libraries could not bring into the content folder.
+    pub content_problems: Vec<String>,
     /// Where the model that is being imported goes, if not at the top of the library.
     pub import_into: Option<asset_tree::FolderId>,
     /// How the Asset Library looks at the chosen material, on its sphere.
@@ -175,10 +179,14 @@ pub struct EditorState {
 impl EditorState {
     pub fn new() -> Self {
         let map = TerrainMap::default();
-        let mut materials = material_library::MaterialLibrary::open();
-        let mut textures = texture_library::TextureLibrary::open();
-        // Those of a version whose files held their pictures.
-        materials.convert_embedded(&mut textures);
+        let root = content::root();
+        // The first time, the libraries of an older version come into it.
+        let content_problems = root.as_deref().map_or_else(Vec::new, |root| {
+            content_import::import(&content_import::Old::of_user(), root)
+        });
+        for problem in &content_problems {
+            eprintln!("Not brought into the content folder: {problem}");
+        }
         Self {
             // The vista panel shows the vista of the map that is open.
             generator: GeneratorParams {
@@ -194,15 +202,16 @@ impl EditorState {
             trees: Default::default(),
             roads: Default::default(),
             transform: Default::default(),
-            tree_editor: tree_editor::TreeEditor::new(),
-            biomes: biome_editor::BiomeEditor::new(),
-            models: model_library::ModelLibrary::open(),
+            tree_editor: tree_editor::TreeEditor::new(root.clone()),
+            biomes: biome_editor::BiomeEditor::new(root.clone()),
+            models: model_library::ModelLibrary::open(root.clone()),
             model_view: Default::default(),
-            materials,
-            textures,
+            materials: material_library::MaterialLibrary::open(root.clone()),
+            textures: texture_library::TextureLibrary::open(root.clone()),
             texture_view: Default::default(),
             texture_into: None,
-            folders: asset_tree::AssetTree::open(),
+            folders: asset_tree::AssetTree::open(root),
+            content_problems,
             import_into: None,
             material_view: Default::default(),
             change: MapChange::None,

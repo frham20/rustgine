@@ -145,7 +145,7 @@ impl Library {
         match state.new_asset(workspace) {
             Ok(Some(asset)) => {
                 self.search.clear();
-                let placed = state.folders.place(&asset, folder);
+                let placed = state.place_asset(&asset, folder);
                 self.open(state, asset.clone());
                 self.rename = Some(Target::Asset(asset));
                 self.error = self.error.take().or(placed.err());
@@ -203,6 +203,7 @@ impl Library {
             Target::Folder(id) => {
                 let parent = state.folders.parent(id);
                 self.error = state.folders.remove(id).err();
+                state.scan_libraries();
                 self.folder = parent;
                 self.rename = None;
             }
@@ -429,9 +430,6 @@ fn assets(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
         if let Some(file) = state.models.importing() {
             ui.text_dim(format!("Importing {file}..."));
         }
-        if let Some(why) = state.folders.unreadable() {
-            ui.text_warning(why);
-        }
         if let Some(target) = library.reveal.take() {
             reveal(ui, state, &target);
         }
@@ -440,6 +438,9 @@ fn assets(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
             answer(ui, state, library, asked);
         }
         let ignored = [
+            state.content_problems.as_slice(),
+            state.tree_editor.library.ignored(),
+            state.biomes.library.ignored(),
             state.models.ignored(),
             state.materials.ignored(),
             state.textures.ignored(),
@@ -456,20 +457,9 @@ fn assets(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
         if ui.wide_button("Read the files again") {
             state.scan_assets();
         }
-        let folders = [
-            state.tree_editor.library.folder(),
-            state.biomes.library.folder(),
-            state.models.folder(),
-            state.materials.folder(),
-            state.textures.folder(),
-            state.folders.file(),
-        ];
-        let folders: Vec<_> = folders
-            .into_iter()
-            .flatten()
-            .map(|folder| folder.display().to_string())
-            .collect();
-        ui.tooltip(folders.join("\n"));
+        if let Some(root) = state.folders.root() {
+            ui.tooltip(root.display().to_string());
+        }
     });
 }
 
@@ -481,7 +471,7 @@ fn folder_key(id: FolderId) -> (&'static str, FolderId) {
 /// Opens the folders that hold a row.
 fn reveal(ui: &Ui, state: &EditorState, target: &Target) {
     let mut up = match target {
-        Target::Asset(asset) => state.folders.folder_of(asset),
+        Target::Asset(asset) => state.folder_of(asset),
         Target::Folder(id) => state.folders.parent(*id),
     };
     while let Some(folder) = up {
@@ -506,7 +496,7 @@ impl<'a> Tree<'a> {
     fn new(ui: &'a Ui, state: &'a EditorState, library: &Library) -> Self {
         let mut assets: HashMap<_, Vec<_>> = HashMap::new();
         for (asset, name) in state.all_assets() {
-            let folder = state.folders.folder_of(&asset);
+            let folder = state.folder_of(&asset);
             assets.entry(folder).or_default().push((asset, name));
         }
         let selected = match library.selected_folder(state) {
@@ -678,7 +668,7 @@ impl<'a> Tree<'a> {
             // On a folder, into it; on an asset, beside it.
             let into = match &target {
                 Target::Folder(id) => Some(*id),
-                Target::Asset(asset) => self.state.folders.folder_of(asset),
+                Target::Asset(asset) => self.state.folder_of(asset),
             };
             if into.is_none_or(|into| drag != Drag::Folder(into)) {
                 *asked = Some(Asked::Move(drag, into));
@@ -705,12 +695,14 @@ fn answer(ui: &Ui, state: &mut EditorState, library: &mut Library, asked: Asked)
         }
         Asked::Renamed(Target::Folder(id), name) => {
             library.error = state.folders.rename(id, &name).err();
+            state.scan_libraries();
         }
         Asked::Move(Drag::Asset(asset), folder) => {
-            library.error = state.folders.place(&asset, folder).err();
+            library.error = state.place_asset(&asset, folder).err();
         }
         Asked::Move(Drag::Folder(id), parent) => {
             library.error = state.folders.move_folder(id, parent).err();
+            state.scan_libraries();
         }
         Asked::Move(Drag::Entity(_), _) => {}
         Asked::Chosen(target, choice) => choose(ui, state, library, target, choice),
@@ -739,7 +731,7 @@ fn choose(
             // In a folder, or beside an asset.
             let folder = match target {
                 Some(Target::Folder(id)) => Some(id),
-                Some(Target::Asset(asset)) => state.folders.folder_of(&asset),
+                Some(Target::Asset(asset)) => state.folder_of(&asset),
                 None => None,
             };
             // What is added under a closed row would not show.

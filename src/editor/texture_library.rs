@@ -1,14 +1,16 @@
-//! The library of textures: one `.rgtexture` file each, in a folder of the user's. The
-//! one that is chosen is edited in memory, and written as soon as a change is made; the
-//! renderer then loads its file again.
+//! The library of textures: one `.texture.toml` file each, beside its picture, in the
+//! content folder. The one that is chosen is edited in memory, and written as soon as a
+//! change is made; the renderer then loads its file again.
 
-use super::file_name::{file_name, fit_name, free_path};
+use super::file_name::{file_name, fit_name, free_path, same_name};
 use crate::{
+    content,
     ecs::id::TextureId,
     textures::{self, file, Kind, Texture, TextureFile, TextureFiles},
 };
 use std::{
-    env, fs,
+    collections::HashMap,
+    fs,
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -23,8 +25,7 @@ pub struct Entry {
     pub name: String,
     pub id: TextureId,
     pub kind: Kind,
-    /// What `Texture::content` says of it.
-    content: u64,
+    path: PathBuf,
 }
 
 struct Selection {
@@ -34,8 +35,8 @@ struct Selection {
 }
 
 pub struct TextureLibrary {
-    /// `RG_TEXTURES`, or `Rustgine\textures` in the user's configuration folder.
-    folder: Option<PathBuf>,
+    /// The content folder.
+    root: Option<PathBuf>,
     /// By name.
     entries: Vec<Entry>,
     /// The files of the folder that are not listed: damaged, or copies of another.
@@ -60,24 +61,34 @@ pub struct TextureLibrary {
 pub struct Deposit {
     folder: PathBuf,
     entries: Vec<Entry>,
+    /// What each texture of the library holds, read when the first one is added.
+    contents: Option<HashMap<u64, TextureId>>,
 }
 
 impl Deposit {
-    /// One of an empty folder.
-    #[cfg(test)]
-    pub fn in_folder(folder: PathBuf) -> Self {
-        Self {
-            folder,
-            entries: Vec::new(),
-        }
+    fn contents(&mut self) -> &mut HashMap<u64, TextureId> {
+        let entries = &self.entries;
+        self.contents.get_or_insert_with(|| {
+            entries
+                .iter()
+                .filter_map(|entry| file::load_content(&entry.path).ok())
+                .map(|(id, content)| (content, id))
+                .collect()
+        })
+    }
+
+    /// The name of a texture, to say it in a file that refers to it.
+    pub fn name(&self, id: TextureId) -> Option<String> {
+        let entry = self.entries.iter().find(|entry| entry.id == id)?;
+        Some(entry.name.clone())
     }
 
     /// The texture of the library that holds the same as this one, or else a new one
     /// under `name`, or the first free one after it.
     pub fn add(&mut self, name: &str, texture: &Texture) -> Result<TextureId, String> {
         let content = texture.content();
-        match self.entries.iter().find(|entry| entry.content == content) {
-            Some(known) => Ok(known.id),
+        match self.contents().get(&content) {
+            Some(&known) => Ok(known),
             None => self.add_new(name, texture),
         }
     }
@@ -85,27 +96,40 @@ impl Deposit {
     /// A new texture under `name`, or the first free one after it.
     fn add_new(&mut self, name: &str, texture: &Texture) -> Result<TextureId, String> {
         let name = fit_name(name, NEW_NAME);
-        let (name, path) = free_path(&self.folder, &name, file::EXTENSION)?;
+        // A picture of the user's that has the name already is not written over.
+        let other_picture = |name: &str| {
+            file::PICTURE_EXTENSIONS.iter().any(|extension| {
+                let picture = self.folder.join(format!("{name}.{extension}"));
+                fs::read(picture).is_ok_and(|there| there != *texture.picture)
+            })
+        };
+        let taken = |name: &str| {
+            self.entries
+                .iter()
+                .any(|entry| same_name(&entry.name, name))
+                || other_picture(name)
+        };
+        let (name, path) = free_path(&self.folder, &name, file::SUFFIX, taken)?;
         let id = TextureId::random();
         file::save(id, texture, &path)
             .map_err(|error| format!("Could not save {}\n\n{error}", path.display()))?;
+        if let Some(contents) = &mut self.contents {
+            contents.insert(texture.content(), id);
+        }
         self.entries.push(Entry {
             name,
             id,
             kind: texture.kind,
-            content: texture.content(),
+            path,
         });
         Ok(id)
     }
 }
 
 impl TextureLibrary {
-    pub fn open() -> Self {
-        let folder = env::var_os("RG_TEXTURES").map(PathBuf::from).or_else(|| {
-            env::var_os("APPDATA").map(|base| PathBuf::from(base).join("Rustgine/textures"))
-        });
+    pub fn open(root: Option<PathBuf>) -> Self {
         let mut library = Self {
-            folder,
+            root,
             entries: Vec::new(),
             ignored: Vec::new(),
             selection: None,
@@ -128,57 +152,44 @@ impl TextureLibrary {
         &self.ignored
     }
 
-    pub fn folder(&self) -> Option<&PathBuf> {
-        self.folder.as_ref()
-    }
-
     /// Where the files of the textures are, for the renderer.
     pub fn files(&self) -> &Arc<TextureFiles> {
         &self.files
     }
 
-    /// Reads the folder again. There is none until a first texture is made.
+    /// Looks for the files again.
     pub fn scan(&mut self) {
-        let found = self
-            .folder
-            .as_ref()
-            .and_then(|folder| fs::read_dir(folder).ok());
-        let mut found: Vec<(String, PathBuf)> = found
-            .into_iter()
-            .flatten()
-            .filter_map(|entry| Some(entry.ok()?.path()))
-            .filter(|path| {
-                path.extension()
-                    .is_some_and(|extension| extension.eq_ignore_ascii_case(file::EXTENSION))
-            })
-            .filter_map(|path| Some((path.file_stem()?.to_str()?.to_owned(), path)))
-            .collect();
-        found.sort_by_key(|(name, _)| name.to_lowercase());
+        let root = self.root.as_deref();
+        let found = root.map_or_else(Vec::new, |root| content::files(root, file::SUFFIX));
         self.entries.clear();
         self.ignored.clear();
         let mut files = TextureFiles::new();
         for (name, path) in found {
             match file::load_header(&path) {
-                Ok(header) => match self.name(header.id) {
+                Ok((id, kind)) => match self.name(id) {
                     Some(first) => {
                         let ignored = format!("{name}: a copy of {first}.");
                         self.ignored.push(ignored);
                     }
                     None => {
                         // A file that was there keeps its revision.
-                        let revision = match self.files.get(&header.id) {
+                        let revision = match self.files.get(&id) {
                             Some(known) => known.revision,
                             None => {
                                 self.revision += 1;
                                 self.revision
                             }
                         };
-                        files.insert(header.id, TextureFile { path, revision });
+                        let file = TextureFile {
+                            path: path.clone(),
+                            revision,
+                        };
+                        files.insert(id, file);
                         self.entries.push(Entry {
                             name,
-                            id: header.id,
-                            kind: header.kind,
-                            content: header.content,
+                            id,
+                            kind,
+                            path,
                         });
                     }
                 },
@@ -203,9 +214,18 @@ impl TextureLibrary {
         Some(&entry.name)
     }
 
-    fn path(&self, id: TextureId) -> Option<PathBuf> {
-        let file = format!("{}.{}", self.name(id)?, file::EXTENSION);
-        Some(self.folder.as_ref()?.join(file))
+    pub fn path(&self, id: TextureId) -> Option<PathBuf> {
+        let entry = self.entries.iter().find(|entry| entry.id == id)?;
+        Some(entry.path.clone())
+    }
+
+    /// The files of a texture: its text and its picture.
+    pub fn files_of(&self, id: TextureId) -> Vec<PathBuf> {
+        let Some(path) = self.path(id) else {
+            return Vec::new();
+        };
+        let picture = file::picture_path(&path);
+        [Some(path), picture].into_iter().flatten().collect()
     }
 
     /// Chooses the texture that the interface shows, if the library has it.
@@ -256,9 +276,9 @@ impl TextureLibrary {
         let path = self.path(id).ok_or("The texture is missing.")?;
         file::save(id, texture, &path)
             .map_err(|error| format!("Could not save {}\n\n{error}", path.display()))?;
-        let (kind, content) = (texture.kind, texture.content());
+        let kind = texture.kind;
         if let Some(entry) = self.entries.iter_mut().find(|entry| entry.id == id) {
-            (entry.kind, entry.content) = (kind, content);
+            entry.kind = kind;
         }
         self.revision += 1;
         if let Some(file) = Arc::make_mut(&mut self.files).get_mut(&id) {
@@ -288,7 +308,7 @@ impl TextureLibrary {
     /// What an import needs to add textures.
     pub fn deposit(&self) -> Result<Deposit, String> {
         let folder = self
-            .folder
+            .root
             .clone()
             .ok_or("There is no folder for textures.")?;
         fs::create_dir_all(&folder)
@@ -296,6 +316,7 @@ impl TextureLibrary {
         Ok(Deposit {
             folder,
             entries: self.entries.clone(),
+            contents: None,
         })
     }
 
@@ -325,17 +346,31 @@ impl TextureLibrary {
     pub fn rename(&mut self, id: TextureId, name: &str) -> Result<(), String> {
         let name = file_name(name)?;
         let old = self.path(id).ok_or("The texture is missing.")?;
-        let current = self.name(id).unwrap_or_default();
+        let current = self.name(id).unwrap_or_default().to_owned();
         if name == current {
             return Ok(());
         }
-        let new = old.with_file_name(format!("{name}.{}", file::EXTENSION));
-        // Windows takes a change of letter case alone for the same file.
-        if new.exists() && name.to_lowercase() != current.to_lowercase() {
+        let new = old.with_file_name(format!("{name}{}", file::SUFFIX));
+        let cased = same_name(name, &current);
+        let taken = self
+            .entries
+            .iter()
+            .any(|entry| entry.id != id && same_name(&entry.name, name));
+        let picture = |extension: &str| new.with_file_name(format!("{name}.{extension}"));
+        let is_there = || {
+            let mut pictures = file::PICTURE_EXTENSIONS.iter();
+            new.exists() || pictures.any(|extension| picture(extension).exists())
+        };
+        if taken || (!cased && is_there()) {
             return Err(format!("There is already a texture named {name}."));
         }
-        fs::rename(&old, &new)
-            .map_err(|error| format!("Could not rename {}\n\n{error}", old.display()))?;
+        let failed = |error| format!("Could not rename {}\n\n{error}", old.display());
+        // Its picture has the name of its file.
+        if let Some(from) = file::picture_path(&old) {
+            let extension = from.extension().unwrap_or_default().to_string_lossy();
+            fs::rename(&from, picture(&extension)).map_err(failed)?;
+        }
+        fs::rename(&old, &new).map_err(failed)?;
         // The renderer finds the file under its new name.
         Arc::make_mut(&mut self.files).remove(&id);
         self.scan();
@@ -353,12 +388,14 @@ impl TextureLibrary {
         Ok(id)
     }
 
-    /// Deletes the file of a texture. The materials that have it are then drawn
+    /// Deletes the files of a texture. The materials that have it are then drawn
     /// without it.
     pub fn delete(&mut self, id: TextureId) -> Result<(), String> {
-        let path = self.path(id).ok_or("The texture is missing.")?;
-        fs::remove_file(&path)
-            .map_err(|error| format!("Could not delete {}\n\n{error}", path.display()))?;
+        self.path(id).ok_or("The texture is missing.")?;
+        for file in self.files_of(id) {
+            fs::remove_file(&file)
+                .map_err(|error| format!("Could not delete {}\n\n{error}", file.display()))?;
+        }
         self.scan();
         Ok(())
     }

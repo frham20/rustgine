@@ -8,6 +8,7 @@ use crate::{
     terrain::{floor::Floor, map::TerrainMap, trees::TreeLayer},
 };
 use glam::Vec3;
+use std::path::PathBuf;
 
 pub struct BiomeEditor {
     /// What the panels edit. The preview follows it.
@@ -24,11 +25,12 @@ pub struct BiomeEditor {
 }
 
 impl BiomeEditor {
-    pub fn new() -> Self {
+    /// `content` is the content folder, where its library is.
+    pub fn new(content: Option<PathBuf>) -> Self {
         Self {
             edited: Biome::default(),
             selected: 0,
-            library: AssetFolder::new(),
+            library: AssetFolder::new(content),
             camera: Self::start_camera(),
             pivot: Self::start_pivot(),
             patch: None,
