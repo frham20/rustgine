@@ -632,7 +632,9 @@ fn trace(
 /// water would stand above the ground beside it. From the sources down, as no
 /// bed may stand above one that drains into it. `reaches` are downstream first.
 /// `cut` is what `z` is about to lose: once the valleys are carved, only the
-/// beds that are left with less than half a channel are lowered.
+/// beds that are left with less than half a channel are lowered, and only where
+/// the course falls less than `FLOOR_SLOPE`. Lowering some nodes of a torrent
+/// and not the next ones would leave it in steps and pools.
 fn sink(reaches: &mut [Reach], z: &[f32], n: usize, cell: f32, cut: Cut) {
     // Where the banks are looked for, in half widths of the bank from the course.
     // In a carved channel, the samples near it lie on its steep sides.
@@ -649,7 +651,11 @@ fn sink(reaches: &mut [Reach], z: &[f32], n: usize, cell: f32, cut: Cut) {
             .map(|side| bilinear(z, n, reach.from + across * (side * bank)))
             .fold(f32::MAX, f32::min);
         let dug = (lowest - reach.depth).max(bilinear(z, n, reach.from) - MAX_DIG * reach.depth);
-        let short = cut == Cut::Valleys || lowest < reach.bed_from + 0.5 * reach.depth;
+        let short = cut == Cut::Valleys || {
+            let fall = bilinear(z, n, reach.from) - bilinear(z, n, reach.to);
+            let run = (reach.to - reach.from).length() * cell;
+            fall < FLOOR_SLOPE * run && lowest < reach.bed_from + 0.5 * reach.depth
+        };
         let bed = if short {
             reach.bed_from.min(dug.max(reach.least))
         } else {
@@ -668,6 +674,10 @@ fn sink(reaches: &mut [Reach], z: &[f32], n: usize, cell: f32, cut: Cut) {
         };
     }
 }
+
+/// A course that falls less than this crosses a floor rather than runs down a
+/// slope.
+const FLOOR_SLOPE: f32 = 0.1;
 
 /// How much of a valley to cut.
 #[derive(Clone, Copy, PartialEq)]
