@@ -33,6 +33,11 @@ const RECOVERY: f32 = 0.05;
 /// A step to what is this close to straight down the current, as the cosine of
 /// the angle, follows it.
 const UPSTREAM_COS: f32 = 0.5;
+/// A river that falls faster than this is a cascade, which runs thin over its
+/// ground: its level between the nodes of its course would stand high over a
+/// slope that hollows out between them.
+const CASCADE_SLOPE: f32 = 0.2;
+const CASCADE_DEPTH_M: f32 = 0.8;
 
 /// Blocks of samples over the map, those that hold something.
 struct Blocks<T> {
@@ -228,8 +233,14 @@ fn lay(relief: &Relief, lakes: &Lakes, reaches: &[Reach]) -> Blocks<Cell> {
                         let local = (z - origin.y) as usize * TILE + (x - origin.x) as usize;
                         let cell = &mut values[local];
                         if away <= spread && away < cell.away {
+                            let mut level =
+                                reach.level_from + (reach.level_to - reach.level_from) * t;
+                            if reach.slope > CASCADE_SLOPE {
+                                let ground = relief.fine[z as usize * n + x as usize];
+                                level = level.min(ground + CASCADE_DEPTH_M);
+                            }
                             *cell = Cell {
-                                level: reach.level_from + (reach.level_to - reach.level_from) * t,
+                                level,
                                 fall,
                                 away,
                                 kind: reach.kind,

@@ -259,7 +259,7 @@ pub fn route(
     if rivers.size > 0.0 {
         let mut reaches = trace(&flow, &map.heights, &lakes, rivers, n, cell, water);
         let guard = guard_lakes(&lakes, n);
-        sink(&mut reaches, &map.heights, n, cell);
+        sink(&mut reaches, &map.heights, n, cell, Cut::Valleys);
         carve(
             &mut map.heights,
             sediment,
@@ -271,7 +271,7 @@ pub fn route(
         );
         // The floor of a large valley may now lie under the bed of a stream that
         // crosses it: cut that stream its channel again.
-        sink(&mut reaches, &map.heights, n, cell);
+        sink(&mut reaches, &map.heights, n, cell, Cut::Channels);
         carve(
             &mut map.heights,
             sediment,
@@ -631,17 +631,30 @@ fn trace(
 /// Brings each bed a whole channel under the lower of its banks in `z`, or its
 /// water would stand above the ground beside it. From the sources down, as no
 /// bed may stand above one that drains into it. `reaches` are downstream first.
-fn sink(reaches: &mut [Reach], z: &[f32], n: usize, cell: f32) {
+/// `cut` is what `z` is about to lose: once the valleys are carved, only the
+/// beds that are left with less than half a channel are lowered.
+fn sink(reaches: &mut [Reach], z: &[f32], n: usize, cell: f32, cut: Cut) {
+    // Where the banks are looked for, in half widths of the bank from the course.
+    // In a carved channel, the samples near it lie on its steep sides.
+    let (sides, clear): (&[f32], f32) = match cut {
+        Cut::Valleys => (&[-1.0, -0.5, 0.0, 0.5, 1.0], cell),
+        Cut::Channels => (&[-1.0, 1.0], 2.0 * cell),
+    };
     for k in (0..reaches.len()).rev() {
         let reach = &reaches[k];
         let across = (reach.to - reach.from).perp().normalize_or_zero();
-        let bank = (reach.half_width + cell) / cell;
-        let lowest = [-1.0, -0.5, 0.0, 0.5, 1.0]
-            .into_iter()
+        let bank = (reach.half_width + clear) / cell;
+        let lowest = sides
+            .iter()
             .map(|side| bilinear(z, n, reach.from + across * (side * bank)))
             .fold(f32::MAX, f32::min);
         let dug = (lowest - reach.depth).max(bilinear(z, n, reach.from) - MAX_DIG * reach.depth);
-        let bed = reach.bed_from.min(dug.max(reach.least));
+        let short = cut == Cut::Valleys || lowest < reach.bed_from + 0.5 * reach.depth;
+        let bed = if short {
+            reach.bed_from.min(dug.max(reach.least))
+        } else {
+            reach.bed_from
+        };
         let down = reach.down;
         reaches[k].bed_from = bed;
         if let Some(d) = down {
