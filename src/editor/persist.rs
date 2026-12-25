@@ -10,6 +10,7 @@
 
 use super::{
     shell::Layouts,
+    tools::paint_tool,
     ui::{
         camera_mode::CameraMode,
         panels::{MAX_RADIUS_M, MAX_STRENGTH, MIN_RADIUS_M, MIN_STRENGTH},
@@ -189,12 +190,13 @@ fn visit(v: &mut dyn Visitor, shell: &mut Shell, state: &mut EditorState, render
         SceneItem::Entity | SceneItem::None => SceneItem::Terrain,
         other => other,
     } as u32;
-    v.choice("scene_selection", &mut item, &[0, 1, 2, 5]);
+    v.choice("scene_selection", &mut item, &[0, 1, 2, 5, 6]);
     if !matches!(shell.selection, SceneItem::Entity | SceneItem::None) {
         shell.selection = match item {
             0 => SceneItem::Atmosphere,
             2 => SceneItem::Biomes,
             5 => SceneItem::Roads,
+            6 => SceneItem::Ground,
             _ => SceneItem::Terrain,
         };
     }
@@ -333,6 +335,22 @@ fn visit(v: &mut dyn Visitor, shell: &mut Shell, state: &mut EditorState, render
         MAX_STRENGTH,
     );
     v.float("brush_falloff", &mut brush.falloff, 0.0, 1.0);
+
+    // The brush that paints the ground.
+    let paint = &mut state.ground;
+    v.float(
+        "paint_radius_m",
+        &mut paint.radius_m,
+        paint_tool::MIN_RADIUS_M,
+        paint_tool::MAX_RADIUS_M,
+    );
+    v.float(
+        "paint_strength",
+        &mut paint.strength,
+        paint_tool::MIN_STRENGTH,
+        paint_tool::MAX_STRENGTH,
+    );
+    v.float("paint_falloff", &mut paint.falloff, 0.0, 1.0);
 
     // Allocated again only if the value came back different.
     if shadow != renderer.shadow_size() {

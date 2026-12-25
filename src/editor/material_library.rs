@@ -11,6 +11,7 @@ use crate::{
     ecs::id::{MaterialId, TextureId},
     materials::{self, file, Map, Params, Pbr, Slot},
     renderer::Models,
+    terrain::ground::Ground,
     textures,
 };
 use std::{collections::HashSet, fs, path::PathBuf, sync::LazyLock};
@@ -411,14 +412,15 @@ impl MaterialLibrary {
         Ok(())
     }
 
-    /// Has the renderer load the materials that its models refer to and the one that the
-    /// preview shows, with their textures, and let go of the others; the same for the
-    /// models of the test patch of the biome editor, while there is one. Call it every
-    /// frame, after the models.
+    /// Has the renderer load the materials that its models refer to, those of the layers
+    /// of the ground and the one that the preview shows, with their textures, and let go
+    /// of the others; the same for the models of the test patch of the biome editor,
+    /// while there is one. Call it every frame, after the models.
     pub fn serve(
         &mut self,
         models: &mut Models,
         patch: Option<&mut Models>,
+        ground: &Ground,
         previewed: Option<MaterialId>,
         textures: &TextureLibrary,
     ) {
@@ -427,16 +429,22 @@ impl MaterialLibrary {
         }
         let renewed = std::mem::take(&mut self.renewed);
         models.use_textures(textures.files());
-        self.load(models, previewed, &renewed);
+        self.load(models, ground.materials().chain(previewed), &renewed);
         if let Some(patch) = patch {
             patch.use_textures(textures.files());
-            self.load(patch, None, &renewed);
+            // The patch has the ground of a new map.
+            self.load(patch, std::iter::empty(), &renewed);
         }
     }
 
-    fn load(&self, models: &mut Models, previewed: Option<MaterialId>, renewed: &[MaterialId]) {
+    fn load(
+        &self,
+        models: &mut Models,
+        others: impl Iterator<Item = MaterialId>,
+        renewed: &[MaterialId],
+    ) {
         let mut wanted: HashSet<MaterialId> = models.linked_materials().collect();
-        wanted.extend(previewed);
+        wanted.extend(others);
         models.keep_materials(|id| wanted.contains(&id));
         for &id in &wanted {
             let path = self.path(id);

@@ -8,6 +8,7 @@ use super::{
 use crate::editor::{
     tools::{
         brush::BrushTool,
+        paint_tool,
         tree_tool::{self, Mode},
     },
     EditorState,
@@ -61,6 +62,7 @@ pub fn sculpt_tools(ui: &Ui, state: &mut EditorState) {
         brush.enabled = !used;
         trees.mode = Mode::Off;
         state.transform.tool = None;
+        state.ground.mode = paint_tool::Mode::Off;
     }
     ui.space();
     ui.separator("Brush");
@@ -111,6 +113,7 @@ pub fn planting_tools(ui: &Ui, state: &mut EditorState) {
         // Clicking the tool in use puts it down.
         state.brush.enabled = false;
         state.transform.tool = None;
+        state.ground.mode = paint_tool::Mode::Off;
         let mode = tree_tool::TOOLS[picked].0;
         trees.mode = if trees.mode == mode { Mode::Off } else { mode };
     }

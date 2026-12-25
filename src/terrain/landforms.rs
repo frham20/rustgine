@@ -151,6 +151,7 @@ impl Grid {
         let height =
             |x: i32, z: i32| heights[(z.clamp(0, side - 1) * side + x.clamp(0, side - 1)) as usize];
         let (min, size) = (texels.min.as_ivec2(), (texels.max - texels.min).as_ivec2());
+        let treeless = around.map.ground.treeless();
         (0..size.x * size.y)
             .into_par_iter()
             .flat_map_iter(|i| {
@@ -185,7 +186,12 @@ impl Grid {
                     let dz = height(x, z + 1) - height(x, z - 1);
                     let slope = dx.hypot(dz) / (2.0 * step);
                     let water_level = around.water_level;
-                    forest_density(self.world(x, z), center, slope, water_level)
+                    let p = self.world(x, z);
+                    let map = around.map;
+                    match map.paint.keeps_trees_off(map.side_m(), treeless, p) {
+                        true => 0.0,
+                        false => forest_density(p, center, slope, water_level),
+                    }
                 } else {
                     0.0
                 };

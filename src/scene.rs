@@ -3,6 +3,7 @@ use crate::{
     clouds::CloudSettings,
     ecs::id::ModelId,
     terrain::{
+        ground::{Ground, LAYERS},
         quadtree::{Lod, View},
         TerrainConstants,
     },
@@ -346,6 +347,41 @@ pub struct Frame {
     /// of the inner cone; its direction and the cosine of the outer cone, which is
     /// -2 for a point.
     lights: [[f32; 4]; 3 * MAX_LIGHTS],
+    pub ground: GroundConstants,
+}
+
+/// `groundRules` to `groundPaintSide` of `lighting.hlsli`.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct GroundConstants {
+    rules: [[f32; 4]; 3],
+    /// Per layer: its colour and roughness, then its repeats per metre, the strength
+    /// of its relief and its flags.
+    pub layers: [[f32; 4]; 2 * LAYERS],
+    /// Bit of each layer that wears its own look, and not the one of the program.
+    pub own: u32,
+    /// Bit of each layer that grass grows on.
+    grass: u32,
+    /// Texels per side of the paint on the GPU, zero without any.
+    pub paint_side: u32,
+    _padding: u32,
+}
+
+impl GroundConstants {
+    /// What `ground` says without its materials: its rules, and where grass grows.
+    pub fn new(ground: &Ground) -> Self {
+        let grass = (0..LAYERS)
+            .filter(|&index| ground.layer(index).is_some_and(|layer| layer.grass))
+            .fold(0, |bits, index| bits | 1 << index);
+        Self {
+            rules: ground.rules.constants(),
+            layers: [[0.0; 4]; 2 * LAYERS],
+            own: 0,
+            grass,
+            paint_side: 0,
+            _padding: 0,
+        }
+    }
 }
 
 impl Frame {
@@ -400,6 +436,8 @@ impl Frame {
             light_count: 0,
             _light_padding: [0; 3],
             lights: [[0.0; 4]; 3 * MAX_LIGHTS],
+            // The ground of a new map, until the frame takes that of the map on screen.
+            ground: GroundConstants::new(&Ground::default()),
         }
     }
 

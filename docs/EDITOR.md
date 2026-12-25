@@ -22,7 +22,7 @@
 | Viewport, Orbit camera, an entity selected | Middle button held; Shift + middle button held; wheel | Turn around the entity; slide the view, and the point that it turns around; go toward the entity, as far as its middle, or away |
 | Viewport, Orbit camera, no entity selected | Middle button held; Shift + middle button held; wheel | Look around; slide the view; move forward or back, by the camera speed (Shift doubles it) |
 | Viewport | Wheel (brush active, no camera button held) | Brush radius |
-| Viewport | Left button | Apply the tool; Shift smooths (or erases with a tree tool) |
+| Viewport | Left button | Apply the tool; Shift smooths (or erases with a tree or a paint tool) |
 | Anywhere | Home | Frame the map |
 | Anywhere (not typing, not flying), or its button in the toolbar of the Viewport | X | Frame the selection: move the camera to see the whole selected entity |
 | Anywhere | F1 | Standard → Wireframe → Wireframe only |
@@ -54,6 +54,7 @@ The scene of the map is a tree (`ui/scene_panel.rs`): **Atmosphere**, **Terrain*
 |---|---|
 | Atmosphere | The groups Atmosphere (elevation and azimuth of the Sun, its look, air, lens), Clouds (the kind of sky, two layers, wind and light) and God rays (`ui/atmosphere_group.rs`). They are saved in the map: see [FEATURES](FEATURES.md) |
 | Terrain | Tools (the sculpting tools and the brush), Generate, Resolution (another spacing for the open map, as one undo step: trees, roads and entities keep their places), Infos |
+| Ground (under Terrain) | Layers (the list, **Add a paint layer**), the picked layer (material, repeat, tint, grass, trees, its placement rules; **Remove this layer** for a paint layer), Paint and Erase paint with their brush |
 | Biomes | Tools (Plant and Erase with their settings), Biome (name, forest, grass, trees, **Open biome...**, and **Edit in the Asset Library**, which opens the biome of that name or adds this one to the library), Grass (density, height, colour) |
 | A folder | Name, ID, parent |
 | An entity | Name, ID, parent, Transform with **Place on ground**, its components with **Add component** (`ui/entity_panel.rs`): see [ENTITIES](ENTITIES.md#in-the-editor) |
@@ -83,17 +84,18 @@ Windows sends the messages of a drag to the window where it began, so the librar
 
 ## Tools
 
-The editor starts with no tool; clicking the active tool again puts it down. Tool choice is not saved; brush size, strength and falloff are.
+The editor starts with no tool; clicking the active tool again puts it down. Tool choice is not saved; brush size, strength and falloff are, for sculpting and for painting.
 
 * **Sculpt** (`tools/brush.rs`, `tools/sculpt.rs`): Raise, Lower, Noise move ground (m/s); Smooth and Flatten blend (per second). Flatten aims at the height where the stroke starts. Radius 5 to 2 000 m (default 100), strength 0.1 to 200 (20), falloff 0 to 1 (0.5). Results depend only on map, brush, centre and time step.
 * **Plant / Erase** (`tools/tree_tool.rs`): Plant fills the disc up to a density (per 100 m²) with a minimum spacing, size and random turn; Erase deletes placed trees and clears the automatic forest under the disc. Radius 5 to 500 m. With no tree in the biome of the map Plant plants nothing and the Tree row says "Add a tree to the biome first"; Erase works. Limits in `terrain/trees.rs` (200 000 trees, 4 096 discs). The line Tree of the tool settings is the tree that Plant sows: a tree of the biome of the map, or the mix of the biome (by the shares of its trees), which is what the trees of old maps are. A model of the biome is planted the same way and takes its scale from the biome, whatever the sizes of the tool. The Biomes element of the Properties panel has the Plant and Erase tools, a Biome group (name, forest, grass, trees and their shares) and **Open biome...**, which takes the biome of a biome file for the map and marks it unsaved; the Asset Library gives the map another one. Open biome and **Use on the map** (of a tree and of a biome) are one undo step each.
+* **Paint / Erase paint** (`tools/paint_tool.rs`, `ui/ground_panel.rs`): under the Ground element. Paint covers the picked layer over what the ground places by itself; Erase (or Shift) gives it back. Radius 1 to 500 m (default 10), strength 0.5 to 20 per second (4), falloff 0 to 1 (0.5). See [TERRAIN](TERRAIN.md#paint-terrainpaintrs-ground_painthlsli-editortoolspaint_toolrs).
 * **Edit / Draw a road** (`tools/road_tool.rs`): the roads of the map, under Terrain in the Scene panel. See [ROADS](ROADS.md#in-the-editor).
 * **Gizmo** (`tools/gizmo.rs`): drawn over the viewport (`interface/sketch.rs`) on the terrain surface; the disc opacity is the brush's own `falloff_weight`.
 * **Picking** (`tools/pick.rs`): walks the grid cell by cell against the bilinear surface.
 
 A stroke is: `footprint` → `History::touch` → `apply` → `state.mark_region`, every frame the button is down; `History::commit` on release (`sculpt::update`). Trees use `History::touch_trees` and `state.mark_trees`.
 
-**Undo** (`tools/history.rs`): an edit stores the old and new heights of 64×64 tiles; Generate stores the whole map (`History::replace`); trees are swapped; the entities are swapped as a whole snapshot of the `World` (`History::touch_entities`, `commit_entities`). New and Open start an empty history. Oldest steps drop beyond 512 MiB.
+**Undo** (`tools/history.rs`): an edit stores the old and new heights of 64×64 tiles; a stroke of paint the old and new texels of its tiles; a change of the ground (material, rule, layer) the whole `Ground`, and the paint with it when a layer is removed; Generate stores the whole map (`History::replace`); trees are swapped; the entities are swapped as a whole snapshot of the `World` (`History::touch_entities`, `commit_entities`). New and Open start an empty history. Oldest steps drop beyond 512 MiB.
 
 ## Generate (`ui/generator_panel.rs`)
 

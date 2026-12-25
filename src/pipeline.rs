@@ -46,6 +46,11 @@ pub const MODEL_PICTURES_ROOT: u32 = 18;
 /// The rest of the material of a model, `b4`: `MODEL_CONSTANTS` numbers.
 pub const MODEL_MATERIAL_ROOT: u32 = 19;
 pub const MODEL_CONSTANTS: u32 = 11;
+/// The pictures of the materials of the layers of the ground: their colours (`t32`),
+/// their normals (`t48`) and their roughness (`t64`), 16 of each.
+pub const GROUND_PICTURES_ROOT: u32 = 20;
+/// The paint of the ground (`t80`), for the pixels and for the blades of grass.
+pub const GROUND_PAINT_ROOT: u32 = 21;
 /// The root constant of the passes that have no cascade to name: the size of a
 /// bloom level, or the number of levels that the output adds.
 pub const PASS_CONSTANT_ROOT: u32 = 1;
@@ -164,6 +169,8 @@ unsafe fn signature(device: &ID3D12Device) -> Result<ID3D12RootSignature> {
         (18, 1),
         (19, 1),
         (22, 4),
+        (32, 48),
+        (80, 1),
     ]
     .map(|(register, count)| D3D12_DESCRIPTOR_RANGE {
         RangeType: D3D12_DESCRIPTOR_RANGE_TYPE_SRV,
@@ -255,6 +262,13 @@ unsafe fn signature(device: &ID3D12Device) -> Result<ID3D12RootSignature> {
         },
     });
     debug_assert_eq!(params.len() as u32, MODEL_MATERIAL_ROOT + 1);
+    params.push(table(10));
+    debug_assert_eq!(params.len() as u32, GROUND_PICTURES_ROOT + 1);
+    params.push(D3D12_ROOT_PARAMETER {
+        ShaderVisibility: D3D12_SHADER_VISIBILITY_ALL,
+        ..table(11)
+    });
+    debug_assert_eq!(params.len() as u32, GROUND_PAINT_ROOT + 1);
     let shadow_sampler = D3D12_STATIC_SAMPLER_DESC {
         Filter: D3D12_FILTER_COMPARISON_MIN_MAG_LINEAR_MIP_POINT,
         AddressU: D3D12_TEXTURE_ADDRESS_MODE_BORDER,

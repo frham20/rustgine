@@ -89,6 +89,8 @@ impl TerrainMap {
             trees: self.trees.clone(),
             biome: self.biome.clone(),
             roads: RoadLayer::default(),
+            ground: self.ground.clone(),
+            paint: self.paint.clone(),
             ..*self
         };
         map.set_roads(self.roads.network().clone());

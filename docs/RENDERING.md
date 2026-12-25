@@ -48,7 +48,7 @@ What each shader does, briefly:
 * `clouds_ps`: each layer is marched with a few samples toward the Sun; `silverLining` then adds, from the ray's transmittance alone, the light that a thin fringe sends on near the Sun.
 * `water_ps`: refraction of the bed, Fresnel, screen-space reflection with the sky as fallback for every ray that touches nothing, clouds, Sun glitter, shore fade, foam, horizon blend.
 * `output_ps`: the only place with tone mapping.
-* `terrain_ps`: materials from height, slope and the landform maps (`terrain_materials.hlsli`), rock detail (`geology.hlsli`), meadow tint shared with the blades.
+* `terrain_ps`: materials from height, slope and the landform maps (`terrain_materials.hlsli`), the materials of the layers and the paint ([TERRAIN](TERRAIN.md#layers-terraingroundrs-rendererground.rs-ground_layershlsli)), rock detail (`geology.hlsli`), meadow tint shared with the blades.
 * `road_ps` (`road.hlsl`): asphalt, gravel or dirt on the deck, then the shoulder, which goes into the colour that `terrain_ps` gives the ground there ([ROADS](ROADS.md#the-picture-roadsmeshrs-rendererroadsrs)).
 
 ## Targets (`renderer/targets.rs`)
@@ -94,6 +94,8 @@ Main graphics root signature (`pipeline.rs`, `signature`):
 | 17 | `TREE_LIST_ROOT` | root SRV `t14`: the indices of the trees that the culling kept at the level and view being drawn, or of the first place of each copy of the models |
 | 18 | `MODEL_PICTURES_ROOT` | table `t22` to `t25`: the colour, the normals, the roughness and the metal of a model's material |
 | 19 | `MODEL_MATERIAL_ROOT` | eleven constants `b4`: the rest of that material, and for a conifer the height that it was grown at |
+| 20 | `GROUND_PICTURES_ROOT` | table `t32` to `t79`: the colours, normals and roughness of the materials of the 16 layers of the ground, a table for each frame slot |
+| 21 | `GROUND_PAINT_ROOT` | table `t80`: the paint of the ground, for every stage |
 
 Static samplers: `s0` shadow comparison, `s1` anisotropic wrap, `s2` linear wrap (clouds), `s3` anisotropic clamp (landforms, normals of the ground, bloom).
 

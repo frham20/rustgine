@@ -537,6 +537,9 @@ fn load_binary(path: &Path) -> Result<(TerrainMap, World)> {
         biome,
         atmosphere,
         roads: RoadLayer::default(),
+        // The format predates them.
+        ground: Default::default(),
+        paint: Default::default(),
     };
     check_finite(&map.heights)?;
     map.set_roads(roads);

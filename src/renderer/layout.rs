@@ -2,7 +2,7 @@
 //! register tables of the shaders follow the same order.
 
 use super::preview::TEXTURE_COUNT;
-use crate::{gpu::GBUFFER_FORMATS, scene::SHADOW_CASCADES};
+use crate::{gpu::GBUFFER_FORMATS, scene::SHADOW_CASCADES, terrain::ground::LAYERS};
 use windows::Win32::Graphics::Direct3D12::*;
 
 pub(super) const BUFFER_COUNT: usize = 2;
@@ -57,6 +57,13 @@ pub(super) const MODEL_PICTURES_SRV: usize = TREE_SRV + TEXTURE_COUNT;
 pub(super) const PICTURES_PER_MATERIAL: usize = 4;
 /// How many materials with pictures there can be at once, all models together.
 pub(super) const MODEL_MATERIALS: usize = 4096;
-pub(super) const OVERLAY_SRV: usize = MODEL_PICTURES_SRV + PICTURES_PER_MATERIAL * MODEL_MATERIALS;
+/// The pictures of the materials of the layers of the ground, a table for each frame
+/// slot: the colours of all layers, then their normals, then their roughness.
+pub(super) const GROUND_PICTURES_SRV: usize =
+    MODEL_PICTURES_SRV + PICTURES_PER_MATERIAL * MODEL_MATERIALS;
+pub(super) const GROUND_PICTURES: usize = 3 * LAYERS;
+/// The paint of the ground.
+pub(super) const GROUND_PAINT_SRV: usize = GROUND_PICTURES_SRV + GROUND_PICTURES * BUFFER_COUNT;
+pub(super) const OVERLAY_SRV: usize = GROUND_PAINT_SRV + 1;
 
 pub(super) const SAMPLE_STATE: D3D12_RESOURCE_STATES = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;

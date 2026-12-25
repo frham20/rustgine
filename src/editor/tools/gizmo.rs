@@ -5,11 +5,13 @@
 //!
 //! The sculpting brush is a disc whose opacity is its weight at each distance,
 //! the very function that the brush applies, scaled by its strength. An outer
-//! ring is its radius and an inner one the start of the falloff. The tree tools
-//! are a disc, and the planting brush shows where trees would stand.
+//! ring is its radius and an inner one the start of the falloff; the brushes of
+//! the ground paint are drawn in the same way. The tree tools are a disc, and the
+//! planting brush shows where trees would stand.
 
 use super::{
     brush::{self, Brush, BrushTool},
+    paint_tool,
     tree_tool::{Mode, Settings},
 };
 use crate::editor::{
@@ -48,6 +50,7 @@ fn color(tool: BrushTool) -> [f32; 3] {
 }
 
 const PLANT: [f32; 3] = [0.45, 0.9, 0.35];
+const PAINT: [f32; 3] = [0.35, 0.75, 1.0];
 const ERASE: [f32; 3] = [1.0, 0.33, 0.28];
 
 fn rgba([r, g, b]: [f32; 3], alpha: f32) -> [f32; 4] {
@@ -91,6 +94,44 @@ pub(super) fn brush(
         let lines = [
             ("Radius", format!("{radius:.0} m")),
             ("Strength", format!("{:.1} {unit}", brush.strength)),
+            ("Falloff", format!("{falloff:.2}")),
+        ];
+        canvas.readout(&lines, Some((falloff, tint)));
+    }
+}
+
+/// The brush of the ground paint over the terrain. `erase` is whether it takes paint
+/// away.
+pub(super) fn ground(
+    sketch: &Sketch,
+    view: &ViewState,
+    map: &TerrainMap,
+    settings: &paint_tool::Settings,
+    erase: bool,
+    center: Vec2,
+) {
+    let Some(canvas) = Canvas::new(sketch, view, map) else {
+        return;
+    };
+    let tint = if erase { ERASE } else { PAINT };
+    let (radius, falloff) = (settings.radius_m, settings.falloff.clamp(0.0, 1.0));
+    canvas.disc(center, radius, tint, |distance| {
+        brush::falloff_weight(distance, falloff) * 0.3
+    });
+    canvas.outline(center, radius, None, rgba(tint, 1.0), 2.5);
+    if falloff > 0.08 && falloff < 0.98 {
+        canvas.outline(center, radius * (1.0 - falloff), None, rgba(tint, 0.9), 1.5);
+    }
+    let icon = if erase {
+        Icon::ErasePaint
+    } else {
+        Icon::PaintGround
+    };
+    canvas.badge(center, icon, tint);
+    if !view.pressed {
+        let lines = [
+            ("Radius", format!("{radius:.0} m")),
+            ("Strength", format!("{:.1} /s", settings.strength)),
             ("Falloff", format!("{falloff:.2}")),
         ];
         canvas.readout(&lines, Some((falloff, tint)));

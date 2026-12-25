@@ -2,7 +2,10 @@
 //! write it; the renderer and the derived maps read it. Nothing here touches
 //! Direct3D.
 
-use super::{generator::hydrology::RiverParams, trees::TreeLayer, vista::VistaParams};
+use super::{
+    generator::hydrology::RiverParams, ground::Ground, paint::Paint, trees::TreeLayer,
+    vista::VistaParams,
+};
 use crate::{atmosphere::Atmosphere, biomes::biome::Biome, roads::layer::RoadLayer};
 use glam::{UVec2, Vec2};
 use rayon::prelude::*;
@@ -56,6 +59,10 @@ pub struct TerrainMap {
     pub atmosphere: Atmosphere,
     /// The roads, and the relief as it is without them.
     pub roads: RoadLayer,
+    /// The layers of the ground: what each looks like and where the ground places it.
+    pub ground: Ground,
+    /// Where layers were painted over the ground.
+    pub paint: Paint,
 }
 
 /// Returns the cell count and sample spacing for a requested size. The side is
@@ -114,6 +121,8 @@ impl TerrainMap {
             biome: Biome::default(),
             atmosphere: Atmosphere::default(),
             roads: RoadLayer::default(),
+            ground: Ground::default(),
+            paint: Paint::default(),
         };
         let samples = map.samples();
         map.heights = (0..samples * samples)

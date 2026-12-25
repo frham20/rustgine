@@ -5,8 +5,8 @@ use super::{
         BLOOM_RTV, BLOOM_SRV, CLOUD_NOISE_SRV, CLOUD_RTV, CLOUD_SHADOW_RTV, CLOUD_SHADOW_SIZE,
         CLOUD_SHADOW_SRV, CLOUD_SRV, COLOR_COPY_SRV, COLOR_RTV, COLOR_SRV, DEPTH_DSV,
         DETAIL_SLOPES_SRV, GBUFFER_RTV, GBUFFER_SRV, GOD_RAYS_DIVISOR, GOD_RAYS_RTV, GOD_RAYS_SRV,
-        LANDFORMS_SRV, SAMPLE_STATE, SHADOW_DSV, SHADOW_SRV, TERRAIN_TEXTURES_SRV, WATER_RTV,
-        WATER_SRV,
+        GROUND_PAINT_SRV, GROUND_PICTURES, GROUND_PICTURES_SRV, LANDFORMS_SRV, SAMPLE_STATE,
+        SHADOW_DSV, SHADOW_SRV, TERRAIN_TEXTURES_SRV, WATER_RTV, WATER_SRV,
     },
     presenter::Display,
     scenery,
@@ -21,8 +21,9 @@ use crate::{
     gpu::*,
     grass::GrassGround,
     pipeline::{
-        SurfacePass, CASCADE_ROOT, CLOUD_SHADOW_ROOT, LANDFORMS_ROOT, PASS_CONSTANT_ROOT,
-        TERRAIN_TEXTURES_ROOT, WATER_CLOUDS_ROOT, WATER_SURFACE_ROOT,
+        SurfacePass, CASCADE_ROOT, CLOUD_SHADOW_ROOT, GROUND_PAINT_ROOT, GROUND_PICTURES_ROOT,
+        LANDFORMS_ROOT, PASS_CONSTANT_ROOT, TERRAIN_TEXTURES_ROOT, WATER_CLOUDS_ROOT,
+        WATER_SURFACE_ROOT,
     },
     scene::{Animation, Frame, ModelInstance, SceneLight, SHADOW_CASCADES},
     terrain::vista::VistaKind,
@@ -434,6 +435,13 @@ impl World {
             .roads
             .see(&sight, glam::Vec3::from_slice(&frame.camera[..3]));
         frame.set_water(gpu.water, self.scene.scenery.has_water(), open);
+        frame.ground = self.scene.ground.prepare(
+            &gpu.device,
+            &self.srv,
+            i,
+            &self.scene.terrain.map().ground,
+            &self.scene.models,
+        );
         frame.configure_scenery(camera, gpu.shadow_size);
         let shadow_plan = self.far_shadows.plan(&mut frame);
         if let Some(grass) = &self.scene.grass {
@@ -514,6 +522,11 @@ impl World {
             self.srv.gpu(DETAIL_SLOPES_SRV),
         );
         list.SetGraphicsRootDescriptorTable(LANDFORMS_ROOT, self.srv.gpu(LANDFORMS_SRV));
+        list.SetGraphicsRootDescriptorTable(
+            GROUND_PICTURES_ROOT,
+            self.srv.gpu(GROUND_PICTURES_SRV + i * GROUND_PICTURES),
+        );
+        list.SetGraphicsRootDescriptorTable(GROUND_PAINT_ROOT, self.srv.gpu(GROUND_PAINT_SRV));
         self.scene.terrain.bind(list);
         list.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
         let targets = self.targets.as_ref().unwrap();

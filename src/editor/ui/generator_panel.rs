@@ -338,8 +338,13 @@ pub fn running_dialog(ui: &Ui, state: &mut EditorState) {
     if let Some(job) = state.generation.job.take_if(|job| job.worker.is_finished()) {
         match job.worker.join() {
             Ok(Some(mut map)) => {
-                // A new relief keeps the biome.
+                // A new relief keeps the biome and the ground.
                 map.biome = state.map.biome.clone();
+                map.ground = state.map.ground.clone();
+                // The paint stays where it is on a map of the same size.
+                if map.side_m() == state.map.side_m() {
+                    map.paint = state.map.paint.clone();
+                }
                 // The roads rest on it.
                 let mut roads = state.map.roads.network().clone();
                 roads.settle_on(map.side_m());

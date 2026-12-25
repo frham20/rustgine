@@ -86,6 +86,18 @@ Lire le bloc JSON ci-dessous. Chaque clé de icons est un identifiant stable. re
       "rect_px": [256,256,128,128],
       "uv0": [0.4,0.666667],
       "uv1": [0.6,1]
+    },
+    "paint_ground": {
+      "label": "Paint",
+      "rect_px": [384,256,128,128],
+      "uv0": [0.6,0.666667],
+      "uv1": [0.8,1]
+    },
+    "erase_paint": {
+      "label": "Erase paint",
+      "rect_px": [512,256,128,128],
+      "uv0": [0.8,0.666667],
+      "uv1": [1,1]
     }
   }
 }

@@ -22,6 +22,8 @@ pub enum Icon {
     FrameSelection,
     FlyCamera,
     OrbitCamera,
+    PaintGround,
+    ErasePaint,
 }
 
 impl Icon {
@@ -44,6 +46,8 @@ impl Icon {
             Self::FrameSelection => [0, 2],
             Self::FlyCamera => [1, 2],
             Self::OrbitCamera => [2, 2],
+            Self::PaintGround => [3, 2],
+            Self::ErasePaint => [4, 2],
         };
         cell.map(|index| index * Self::CELL)
     }

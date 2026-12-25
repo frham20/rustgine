@@ -10,7 +10,10 @@ use super::{
     panels::{self, button_grid, ToolButton},
     scene_panel, Shell,
 };
-use crate::editor::{tools::tree_tool, EditorState, ViewState};
+use crate::editor::{
+    tools::{paint_tool, tree_tool},
+    EditorState, ViewState,
+};
 use crate::{
     camera::Camera,
     ecs::{
@@ -404,6 +407,11 @@ fn resize_brush(sketch: &Sketch, state: &mut EditorState) {
         (
             &mut state.trees.settings.radius_m,
             tree_tool::MIN_RADIUS_M..=tree_tool::MAX_RADIUS_M,
+        )
+    } else if state.ground.mode != paint_tool::Mode::Off {
+        (
+            &mut state.ground.radius_m,
+            paint_tool::MIN_RADIUS_M..=paint_tool::MAX_RADIUS_M,
         )
     } else {
         (

@@ -1,5 +1,6 @@
 mod cloud_noise;
 mod far_shadows;
+mod ground;
 mod guides;
 mod icon_atlas;
 mod layer;

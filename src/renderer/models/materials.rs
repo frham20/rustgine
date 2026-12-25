@@ -62,6 +62,18 @@ pub(super) struct ShownEntry {
     ready: Option<ReadyMaterial>,
 }
 
+/// What a material gives to a layer of the ground.
+pub(in crate::renderer) struct GroundMaterial {
+    /// The views of its colour, normals and roughness, which the shaders cannot see.
+    pub views: [Option<D3D12_CPU_DESCRIPTOR_HANDLE>; 3],
+    pub color: [f32; 3],
+    pub roughness: f32,
+    pub normal_strength: f32,
+    pub tiling: [f32; 2],
+    /// The flags of `ModelMaterial` for those three pictures.
+    pub bits: u32,
+}
+
 /// What the preview needs to draw the texture that it shows.
 pub(in crate::renderer) struct ShownTexture {
     /// Where its table is in the heap; the texture is first in it.
@@ -153,6 +165,24 @@ impl Models {
         self.materials
             .get(&id)
             .is_some_and(|entry| entry.ready.is_some())
+    }
+
+    /// A material as a layer of the ground wears it, once it is there.
+    pub(in crate::renderer) fn ground_material(&self, id: MaterialId) -> Option<GroundMaterial> {
+        let ready = self.materials.get(&id)?.ready.as_ref()?;
+        let constants = &ready.look.constants;
+        Some(GroundMaterial {
+            views: std::array::from_fn(|picture| {
+                let texture = ready.textures[picture].as_ref()?;
+                Some(unsafe { texture.view.cpu(0) })
+            }),
+            color: constants.color,
+            roughness: constants.roughness,
+            normal_strength: constants.normal_strength,
+            tiling: constants.tiling,
+            // Without a table, the flags of its pictures are not set.
+            bits: constants.bits,
+        })
     }
 
     /// Whether a material is still being loaded.

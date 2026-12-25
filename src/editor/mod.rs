@@ -14,6 +14,7 @@ mod material_library;
 mod measure;
 mod model_library;
 mod model_view;
+mod paint_file;
 mod persist;
 mod shell;
 mod texture_library;
@@ -31,6 +32,7 @@ use crate::ecs::world::World;
 use crate::roads::network::RoadNetwork;
 use crate::terrain::{
     generator::GeneratorParams,
+    ground::Ground,
     map::{DirtyRect, TerrainMap},
     trees::Area,
 };
@@ -134,6 +136,8 @@ pub struct EditorState {
     pub path: Option<PathBuf>,
     /// `None` while the view panel is hidden.
     pub view: Option<ViewState>,
+    /// The settings of the brushes of the ground paint.
+    pub ground: tools::paint_tool::Settings,
     /// The settings of the tree brush and eraser.
     pub trees: TreeTool,
     /// The tools of the roads and the road that is selected.
@@ -171,6 +175,9 @@ pub struct EditorState {
     /// Where the trees placed by hand changed, taken after each frame like
     /// `change`.
     pub tree_change: Option<Area>,
+    /// Where the paint of the ground changed, in its texels, until the renderer has
+    /// taken it.
+    pub paint_change: Option<DirtyRect>,
     /// The map has changed since it was last loaded or saved.
     pub unsaved: bool,
     /// The state of the File menu.
@@ -205,6 +212,7 @@ impl EditorState {
             entities: World::default(),
             history: History::default(),
             brush: Brush::default(),
+            ground: Default::default(),
             path: None,
             view: None,
             trees: Default::default(),
@@ -225,6 +233,7 @@ impl EditorState {
             material_view: Default::default(),
             change: MapChange::None,
             tree_change: None,
+            paint_change: None,
             unsaved: false,
             files: Default::default(),
             generation: Default::default(),
@@ -258,9 +267,29 @@ impl EditorState {
         self.tree_change = Some(self.tree_change.map_or(area, |old| old.union(area)));
     }
 
+    /// Asks for the paint of the ground to be shown again within `rect`, in its texels.
+    pub fn mark_paint(&mut self, rect: DirtyRect) {
+        if !rect.is_empty() {
+            self.unsaved = true;
+            self.paint_change = Some(self.paint_change.map_or(rect, |old| old.union(rect)));
+        }
+    }
+
+    /// Changes the layers of the ground, as a part of one undo step that ends when
+    /// nothing is held any more.
+    pub fn edit_ground(&mut self, ground: Ground) {
+        if ground != self.map.ground {
+            self.history.touch_ground(&self.map);
+            self.map.ground = ground;
+            self.unsaved = true;
+        }
+    }
+
     /// Whether a tool that edits the terrain is selected.
     pub fn tool_active(&self) -> bool {
-        self.brush.enabled || self.trees.is_active()
+        self.brush.enabled
+            || self.trees.is_active()
+            || self.ground.mode != tools::paint_tool::Mode::Off
     }
 
     /// Whether the map is being generated, which keeps the game from starting.
@@ -290,6 +319,7 @@ impl EditorState {
     /// Puts the brushes and the tools of the roads down, and leaves the tools of the entities as they are.
     pub fn deselect_brushes(&mut self) {
         self.brush.enabled = false;
+        self.ground.mode = tools::paint_tool::Mode::Off;
         self.trees.settings.mode = tools::tree_tool::Mode::Off;
         self.roads.set_mode(tools::road_tool::Mode::Off);
     }
