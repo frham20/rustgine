@@ -523,8 +523,14 @@ pub unsafe fn run(host: Host, renderer: &mut Renderer) -> AppResult<()> {
             // What the logics of the game show, in place of some of the models of the
             // entities.
             let shown = shell.playing.as_ref().map(|game| &game.shown);
-            let mut models =
-                view_panel::scene_models(&state.entities, shown.map_or(&[], |shown| &shown.hidden));
+            let mut models = view_panel::scene_models(
+                &state.entities,
+                shown.map_or(&[], |shown| &shown.hidden),
+                |id| {
+                    let game = shell.playing.as_ref();
+                    game.is_some_and(|game| game.moves(&state.entities, id))
+                },
+            );
             models.extend(shell.dropping.clone());
             models.extend(shown.iter().flat_map(|shown| shown.models.iter().cloned()));
             let kind = shell.library.workspace;

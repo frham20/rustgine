@@ -617,13 +617,10 @@ impl Landscape {
             })
     }
 
-    pub(super) unsafe fn prepare_forest_draws(
-        &mut self,
-        list: &ID3D12GraphicsCommandList,
-        constants: u64,
-        frame: &Frame,
-        models: &Models,
-    ) -> bool {
+    /// Whether the forest changed in more than what the view sees of it, since the last
+    /// culling: it was sown or edited, or what it draws came, changed or went. Call it
+    /// before `prepare_forest_draws`.
+    pub(super) fn forest_renewed(&mut self, models: &Models) -> bool {
         // A model that came, changed or went changes what is culled of it.
         let states: Vec<_> = (self.sets.iter())
             .map(|set| {
@@ -635,13 +632,25 @@ impl Landscape {
             self.model_states = states;
             self.last_view = None;
         }
+        self.last_view.is_none()
+    }
+
+    /// Culls the forest for the camera and the cascades of the frame, unless it was
+    /// done for the same view.
+    pub(super) unsafe fn prepare_forest_draws(
+        &mut self,
+        list: &ID3D12GraphicsCommandList,
+        constants: u64,
+        frame: &Frame,
+        models: &Models,
+    ) {
         let view = ForestView {
             camera: frame.view_projection,
             lights: frame.light_projection,
             eye: frame.camera,
         };
         if self.last_view.as_ref() == Some(&view) {
-            return false;
+            return;
         }
         let indirect = D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT;
         let read = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
@@ -695,7 +704,6 @@ impl Landscape {
             grove.culled = true;
         }
         self.last_view = Some(view);
-        true
     }
 
     pub(super) unsafe fn anchor_trees(

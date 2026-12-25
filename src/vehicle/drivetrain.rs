@@ -83,6 +83,11 @@ impl Drivetrain {
         }
     }
 
+    /// Whether both pedals are all the way up.
+    pub fn released(&self) -> bool {
+        self.throttle == 0.0 && self.brake == 0.0
+    }
+
     /// Whether the driver wants to go and to stop, once the direction is chosen.
     fn pedals(&mut self, controls: Controls, speed: f32) -> (bool, bool) {
         let Controls {

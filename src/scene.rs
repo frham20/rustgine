@@ -2,6 +2,7 @@ use crate::{
     camera::{frustum_planes, Camera},
     clouds::CloudSettings,
     ecs::id::ModelId,
+    renderer::MovingShadow,
     terrain::{
         ground::{Ground, LAYERS},
         quadtree::{Lod, View},
@@ -16,6 +17,8 @@ const WIND_PERIOD: f64 = TAU / 0.65;
 /// Outer radius of the farthest shadow cascade.
 const SHADOW_RANGE_M: f32 = 18_000.0;
 pub const SHADOW_CASCADES: usize = 4;
+/// Texels a side of the shadow map of what moves (`renderer/models/moving.rs`).
+pub const MOVING_SHADOW_SIZE: u32 = 1024;
 /// How many lights the lighting pass takes in one frame. Kept equal by hand to
 /// the size of `lights` in `lighting.hlsli`.
 pub const MAX_LIGHTS: usize = 32;
@@ -273,6 +276,9 @@ pub struct ModelInstance {
     /// in the space of the model; `None` at rest. The model does not leave the ball around
     /// its box by much.
     pub pose: Option<Arc<[Mat4]>>,
+    /// Play may move it at any frame: its shadow is drawn apart, so that those of what
+    /// stands still are kept.
+    pub moving: bool,
 }
 
 /// What a frame sees, in the form that tests a box quickly and never misses
@@ -309,6 +315,8 @@ impl Sight {
 pub struct Frame {
     pub view_projection: [f32; 16],
     pub light_projection: [[f32; 16]; SHADOW_CASCADES],
+    /// The layer of what moves, the last of `lightProjection` in the shaders.
+    moving_projection: [f32; 16],
     pub camera: [f32; 4],
     pub sun: [f32; 4],
     pub grass: [f32; 4],
@@ -320,6 +328,9 @@ pub struct Frame {
     depth_projection: [f32; 4],
     terrain_frustum: [[f32; 4]; 6],
     shadow_ranges: [f32; SHADOW_CASCADES],
+    /// Of the layer of what moves: the width of a texel in metres, zero without the
+    /// layer, then the depth bias.
+    moving_shadow: [f32; 4],
     pub cloud_quality: CloudQuality,
     pub god_rays: GodRaySettings,
     /// One when the user turned the blades of grass off.
@@ -403,6 +414,7 @@ impl Frame {
         Self {
             view_projection: view_projection.to_cols_array(),
             light_projection: [[0.0; 16]; SHADOW_CASCADES],
+            moving_projection: [0.0; 16],
             camera: camera.eye.extend(1.0).to_array(),
             // `set_look` turns it to where the Sun stands.
             sun: Vec3::Y.extend(5.0).to_array(),
@@ -421,6 +433,7 @@ impl Frame {
             depth_projection: [projection.z_axis.z, projection.w_axis.z, 0.0, 0.0],
             terrain_frustum: frustum_planes(view_projection).map(|plane| plane.to_array()),
             shadow_ranges: [0.0; SHADOW_CASCADES],
+            moving_shadow: [0.0; 4],
             cloud_quality: CloudQuality::default(),
             god_rays: GodRaySettings::default(),
             grass_off: 0,
@@ -577,15 +590,39 @@ impl Frame {
         self.water_tint = [r, g, b, if open { 2.0 } else { drawn as u32 as f32 }];
     }
 
-    pub fn configure_scenery(&mut self, camera: &Camera, shadow_size: u32) {
+    /// Sets the layer of what moves, if there is one.
+    pub fn set_moving_shadow(&mut self, shadow: Option<&MovingShadow>) {
+        if let Some(shadow) = shadow {
+            self.moving_projection = shadow.projection.to_cols_array();
+            self.moving_shadow = [shadow.texel_m, shadow.bias, 0.0, 0.0];
+        }
+    }
+
+    /// The space in which the shadows are drawn: it looks along the light.
+    pub fn light_basis(&self) -> Mat4 {
+        let sun = Vec3::from_array([self.sun[0], self.sun[1], self.sun[2]]);
+        let up = if sun.y.abs() > 0.99 { Vec3::Z } else { Vec3::Y };
+        Mat4::look_to_rh(Vec3::ZERO, -sun, up)
+    }
+
+    /// The camera in that space: the cascades are boxes around it.
+    pub fn light_center(&self) -> Vec3 {
+        let [x, y, z, _] = self.camera;
+        self.light_basis().transform_point3(Vec3::new(x, y, z))
+    }
+
+    /// The outer radius of each shadow cascade, in metres.
+    pub fn shadow_ranges(&self) -> [f32; SHADOW_CASCADES] {
+        self.shadow_ranges
+    }
+
+    pub fn configure_scenery(&mut self, shadow_size: u32) {
         // Beyond the last cascade the ground is lit as if nothing shaded it. The
         // haze has taken over by then: it hides all but 3 % of the ground at
         // this distance, even in clear valley air.
         self.shadow_ranges = [120.0, 650.0, 3_200.0, SHADOW_RANGE_M];
-        let sun = Vec3::from_array([self.sun[0], self.sun[1], self.sun[2]]);
-        let up = if sun.y.abs() > 0.99 { Vec3::Z } else { Vec3::Y };
-        let basis = Mat4::look_to_rh(Vec3::ZERO, -sun, up);
-        let center = basis.transform_point3(camera.eye);
+        let basis = self.light_basis();
+        let center = self.light_center();
         for (matrix, radius) in self.light_projection.iter_mut().zip(self.shadow_ranges) {
             // Snap in a fixed light basis so camera motion and rotation keep texels stable.
             let extent = radius * 1.02;

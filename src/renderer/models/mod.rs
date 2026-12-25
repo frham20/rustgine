@@ -5,8 +5,10 @@
 mod batches;
 mod loading;
 mod materials;
+mod moving;
 mod textures;
 
+pub use self::moving::MovingShadow;
 use self::{
     batches::{Batch, Batches, Placement, Shape},
     loading::{record, Answer, GpuModel, Loaded, Loader, Source, Upload},
@@ -130,6 +132,17 @@ pub struct ModelsDrawn {
     pub copies: usize,
     pub draws: usize,
     pub triangles: u64,
+}
+
+/// What `Models::show` found.
+pub(super) struct Shown {
+    /// Copies that stand still, or models, came, changed or went: the cascades have
+    /// to be drawn again.
+    pub standing: bool,
+    /// The same for the copies of the layer of what moves.
+    pub moved: bool,
+    /// That layer, if anything moves and casts a shadow.
+    pub layer: Option<MovingShadow>,
 }
 
 pub struct Models {
@@ -342,15 +355,69 @@ impl Models {
         Ok(())
     }
 
-    /// Takes the copies that the scene has now. Returns whether they, or what became of
-    /// their models, may change the shadows.
-    pub(super) fn show(&mut self, instances: &[ModelInstance]) -> bool {
-        if self.instances != instances {
+    /// Takes the copies that the scene has now, and fits the layer of the shadows of
+    /// those that move, as `frame` sees them. Returns what of the shadows has changed.
+    pub(super) fn show(&mut self, instances: &[ModelInstance], frame: &Frame) -> Shown {
+        // Those that move and cast a shadow, the nearest to the camera first.
+        let eye = Vec3::from_slice(&frame.camera[..3]);
+        let mut movers: Vec<(usize, Vec3, f32)> = instances
+            .iter()
+            .enumerate()
+            .filter(|(_, instance)| instance.moving && instance.cast_shadows)
+            .filter_map(|(at, instance)| {
+                let shape = self.shape(instance.model)?;
+                let (center, radius) = batches::ball(instance, &shape);
+                let level = shape.distances.level_at(center.distance(eye), shape.levels);
+                level.map(|_| (at, center, radius))
+            })
+            .collect();
+        movers.sort_by(|a, b| a.1.distance(eye).total_cmp(&b.1.distance(eye)));
+        let balls: Vec<_> = movers.iter().map(|&(_, c, r)| (c, r)).collect();
+        let mut left_out = Vec::new();
+        let layer = moving::fit(frame, &balls, &mut left_out);
+        // What does not fit goes with what stands still.
+        let left_out: Vec<usize> = left_out.into_iter().map(|at| movers[at].0).collect();
+        let moves =
+            |at: usize, instance: &ModelInstance| instance.moving && !left_out.contains(&at);
+        fn drawn(instance: &ModelInstance) -> impl PartialEq + '_ {
+            let pose = instance.pose.as_ref();
+            (instance.model, instance.world, instance.cast_shadows, pose)
+        }
+        let same = |moving: bool| {
+            let before = self.instances.iter().filter(|i| i.moving == moving);
+            let now = (instances.iter().enumerate()).filter(|&(at, i)| moves(at, i) == moving);
+            before
+                .map(drawn)
+                .eq(now.map(|(_, instance)| drawn(instance)))
+        };
+        // What became of the models may change either.
+        let loaded = std::mem::take(&mut self.changed);
+        let standing = loaded || !same(false);
+        let moved = loaded || !same(true);
+        if standing || moved {
             self.instances.clear();
             self.instances.extend_from_slice(instances);
-            self.changed = true;
+            for &at in &left_out {
+                self.instances[at].moving = false;
+            }
         }
-        std::mem::take(&mut self.changed)
+        Shown {
+            standing,
+            moved,
+            layer,
+        }
+    }
+
+    /// What the culling needs of a model, once it is there.
+    fn shape(&self, id: ModelId) -> Option<Shape> {
+        let model = &self.ready(id)?.gpu;
+        Some(Shape {
+            center: model.center,
+            radius: model.radius,
+            distances: model.distances,
+            levels: model.levels.len(),
+            bones: model.bones.len(),
+        })
     }
 
     /// Whether a model is there to be drawn.
@@ -574,16 +641,7 @@ impl Models {
         shadow_size: u32,
         shadow_cascades: [bool; SHADOW_CASCADES],
     ) -> Result<()> {
-        let shape = |id| {
-            let model = &self.ready(id)?.gpu;
-            Some(Shape {
-                center: model.center,
-                radius: model.radius,
-                distances: model.distances,
-                levels: model.levels.len(),
-                bones: model.bones.len(),
-            })
-        };
+        let shape = |id| self.shape(id);
         self.batches = Batches::new(&self.instances, shape, frame, shadow_size, shadow_cascades);
         if self.batches.list.is_empty() {
             return Ok(());
@@ -720,6 +778,8 @@ impl Models {
         });
     }
 
+    /// Draws into the shadow map of a cascade the copies that stand still, or with
+    /// `SHADOW_CASCADES` into the layer of what moves those that do.
     pub(super) unsafe fn shadows(
         &self,
         list: &ID3D12GraphicsCommandList,

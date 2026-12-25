@@ -31,7 +31,7 @@ A pass that happens in the output goes in `World::record_output`, which `draw` a
 
 ## Something drawn in the world
 
-Add its draws to `RenderScene::draw_surfaces` (G-buffer and wireframe) and, if it casts shadows, `draw_shadow`; build pipelines with `SurfacePipelines::new` so that all three modes work. Write `materialSample(...)`. Clear `scenery_shadows_valid` when its casters change. Data that follows the map is rebuilt in `RenderScene::load_map`, updated in `map_sync.rs` (`update_scenery`), with replaced buffers moved to `staging`.
+Add its draws to `RenderScene::draw_surfaces` (G-buffer and wireframe) and, if it casts shadows, `draw_shadow`; build pipelines with `SurfacePipelines::new` so that all three modes work. Write `materialSample(...)`. Call `ShadowCache::redraw` when its casters change. Data that follows the map is rebuilt in `RenderScene::load_map`, updated in `map_sync.rs` (`update_scenery`), with replaced buffers moved to `staging`.
 
 ## An editing tool
 

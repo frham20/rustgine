@@ -55,6 +55,8 @@ pub fn over(
                     world: Mat4::from_translation(at),
                     cast_shadows: true,
                     pose: None,
+                    // It follows the mouse.
+                    moving: true,
                 });
             }
             Ok(())

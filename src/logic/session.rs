@@ -115,6 +115,15 @@ impl Session {
         }
     }
 
+    /// Whether a logic may move the entity `id`: it, or one above it, runs one.
+    pub fn moves(&self, world: &World, id: EntityId) -> bool {
+        std::iter::successors(Some(id), |&id| world.parent(id)).any(|id| {
+            self.running
+                .iter()
+                .any(|running| running.entity == Some(id))
+        })
+    }
+
     /// What the status bar says of the logic that has the keys.
     pub fn status(&self) -> Option<String> {
         self.running.get(self.player)?.logic.status()

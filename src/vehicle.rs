@@ -25,9 +25,20 @@ const MAX_CATCH_UP: f32 = 0.1;
 const GRAVITY: Vec3 = Vec3::new(0.0, -9.81, 0.0);
 /// The distance across which the slope of the ground is measured under the hull.
 const SLOPE_M: f32 = 0.2;
+/// A vehicle that stays this close to one place and this way, in metres and radians, for
+/// this many steps while no key drives it goes to sleep. The springs and the tires never
+/// quite stop, and what it moves then is under the first of these.
+const REST_M: f32 = 0.002;
+const REST_RAD: f32 = 0.002;
+const REST_STEPS: u32 = 480;
+/// What a hub and a wheel may still do then, in metres and radians a second.
+const REST_RISE: f32 = 0.01;
+const REST_SPIN: f32 = 0.1;
+/// A sleeping vehicle wakes when the ground under a wheel is no longer where it was.
+const WAKE_GROUND_M: f32 = 0.001;
 
 /// The keys that drive, as they are held.
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Default, PartialEq)]
 pub struct Controls {
     pub accelerate: bool,
     /// Brakes; pressed again once stopped, backs up.
@@ -38,7 +49,7 @@ pub struct Controls {
 }
 
 /// What may be changed of the Jeep for one vehicle: the factors are 1 for the real one.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub struct Tuning {
     /// Of the torque of the engine.
     pub engine: f32,
@@ -92,6 +103,14 @@ struct Wheel {
     tire: Tire,
 }
 
+/// What a sleeping vehicle was left with: a change of any of it wakes it.
+#[derive(PartialEq)]
+struct Sleep {
+    handbrake: bool,
+    tuning: Tuning,
+    water: f32,
+}
+
 pub struct Vehicle {
     pub tuning: Tuning,
     pose: Pose,
@@ -107,6 +126,13 @@ pub struct Vehicle {
     steer: f32,
     /// Physics time that has not been stepped yet.
     time: f32,
+    /// Where it was when it last moved, and for how many steps it has stayed there.
+    rest: Pose,
+    rested: u32,
+    /// Set while it stands still: no step is made, so that nothing of it changes.
+    sleep: Option<Sleep>,
+    /// The ground under the four hubs when it went to sleep.
+    ground_at_sleep: [f32; 4],
 }
 
 impl Vehicle {
@@ -155,6 +181,10 @@ impl Vehicle {
             drivetrain: Drivetrain::default(),
             steer: 0.0,
             time: 0.0,
+            rest: pose,
+            rested: 0,
+            sleep: None,
+            ground_at_sleep: [0.0; 4],
         }
     }
 
@@ -167,12 +197,69 @@ impl Vehicle {
         ground: &impl Fn(Vec2) -> f32,
         water: f32,
     ) {
+        let idle = !controls.accelerate && !controls.brake && controls.steer == 0.0;
+        let as_left = Sleep {
+            handbrake: controls.handbrake,
+            tuning: self.tuning,
+            water,
+        };
+        if let Some(sleep) = &self.sleep {
+            let under = self.ground_under(ground);
+            let moved = (under.iter().zip(self.ground_at_sleep))
+                .any(|(now, then)| (now - then).abs() > WAKE_GROUND_M);
+            if idle && !moved && *sleep == as_left {
+                return;
+            }
+            self.sleep = None;
+            self.rested = 0;
+        }
         self.time += seconds.clamp(0.0, MAX_CATCH_UP);
         while self.time >= STEP {
             self.time -= STEP;
             self.previous = self.pose;
             self.step(controls, ground, water);
+            if idle && self.stands() {
+                self.rested += 1;
+            } else {
+                self.rested = 0;
+                self.rest = self.pose;
+            }
         }
+        if self.rested >= REST_STEPS {
+            self.fall_asleep(ground);
+            self.sleep = Some(as_left);
+        }
+    }
+
+    /// Whether it is still where it was when it last moved, with nothing left moving.
+    fn stands(&self) -> bool {
+        self.pose.position.distance(self.rest.position) < REST_M
+            && self.pose.rotation.angle_between(self.rest.rotation) < REST_RAD
+            && self.steer == 0.0
+            && self.drivetrain.released()
+            && (self.wheels.iter())
+                .all(|wheel| wheel.rise.abs() < REST_RISE && wheel.spin.abs() < REST_SPIN)
+    }
+
+    /// Stops all that moves, so that what is drawn of it stays the same to the last bit.
+    fn fall_asleep(&mut self, ground: &impl Fn(Vec2) -> f32) {
+        self.velocity = Vec3::ZERO;
+        self.angular_velocity = Vec3::ZERO;
+        for wheel in &mut self.wheels {
+            wheel.rise = 0.0;
+            wheel.spin = 0.0;
+        }
+        self.previous = self.pose;
+        self.time = 0.0;
+        self.ground_at_sleep = self.ground_under(ground);
+    }
+
+    fn ground_under(&self, ground: &impl Fn(Vec2) -> f32) -> [f32; 4] {
+        let Pose { position, rotation } = self.pose;
+        std::array::from_fn(|i| {
+            let hub = position + rotation * self.wheels[i].rest;
+            ground(Vec2::new(hub.x, hub.z))
+        })
     }
 
     /// The pose between the last two physics steps.
@@ -379,6 +466,7 @@ impl Vehicle {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::camera::Camera;
 
     fn drive(vehicle: &mut Vehicle, seconds: f32, controls: Controls) {
         for _ in 0..(seconds * 60.0) as usize {
@@ -411,6 +499,62 @@ mod tests {
         assert!(vehicle.speed() > 10.0 && vehicle.position().z < -10.0);
         drive(&mut vehicle, 4.0, stop);
         assert!(vehicle.velocity.length() < 0.05);
+    }
+
+    /// A Jeep that is left alone stops to the last bit, and so does the camera behind it:
+    /// while they moved by a tenth of a millimetre, every shadow was drawn again at each
+    /// frame. It still wakes for a key or for the ground, and still rolls down a slope.
+    #[test]
+    fn a_jeep_at_rest_stops_changing() {
+        const HILL: f32 = 335.6;
+        let flat = |_: Vec2| HILL;
+        let at = Vec2::new(720.0, 1.0);
+        let mut vehicle = Vehicle::new(at, 0.3, 0.7, &flat);
+        let mut chase = chase::Chase::new(&vehicle, 0.3, chase::DISTANCE_M);
+        let mut camera = Camera::start(8_000.0, HILL);
+        let mut frame = |vehicle: &mut Vehicle, controls, ground: &dyn Fn(Vec2) -> f32| {
+            vehicle.update(1.0 / 144.0, controls, &ground, 0.0);
+            chase.update(1.0 / 144.0, Vec2::ZERO, vehicle);
+            chase.place(&mut camera, vehicle, 0.0, ground);
+            (vehicle.matrix(), camera.eye)
+        };
+        for _ in 0..144 * 5 {
+            frame(&mut vehicle, Controls::default(), &flat);
+        }
+        let still = frame(&mut vehicle, Controls::default(), &flat);
+        for _ in 0..144 {
+            assert_eq!(frame(&mut vehicle, Controls::default(), &flat), still);
+        }
+        // The ground is dug under it.
+        let dug = |_: Vec2| HILL - 0.3;
+        for _ in 0..144 {
+            frame(&mut vehicle, Controls::default(), &dug);
+        }
+        assert!(vehicle.position().y < still.0.w_axis.y - 0.2);
+        for _ in 0..144 * 5 {
+            frame(&mut vehicle, Controls::default(), &dug);
+        }
+        assert!(vehicle.sleep.is_some());
+        // A pedal wakes it.
+        let go = Controls {
+            accelerate: true,
+            ..Default::default()
+        };
+        for _ in 0..144 {
+            frame(&mut vehicle, go, &dug);
+        }
+        assert!(vehicle.speed() > 1.0);
+        // Left on a slope of 1 in 20 without a brake, it rolls away.
+        let slope = |xz: Vec2| 0.05 * xz.y;
+        let mut vehicle = Vehicle::new(Vec2::ZERO, 0.0, 0.1, &slope);
+        drive_on(&mut vehicle, 8.0, &slope);
+        assert!(vehicle.sleep.is_none() && vehicle.position().z < -2.0);
+    }
+
+    fn drive_on(vehicle: &mut Vehicle, seconds: f32, ground: &impl Fn(Vec2) -> f32) {
+        for _ in 0..(seconds * 60.0) as usize {
+            vehicle.update(1.0 / 60.0, Controls::default(), ground, -100.0);
+        }
     }
 
     /// With the pedal down, the steering held or thrown from side to side turns the vehicle

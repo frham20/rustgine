@@ -572,8 +572,7 @@ impl Stage<'_> {
         let World { scene, srv, .. } = &mut *self.world;
         self.gpu
             .run_now(|gpu, staging| record(&gpu.device, &gpu.list, staging, scene, srv))?;
-        self.world.scenery_shadows_valid = false;
-        self.world.far_shadows.redraw();
+        self.world.shadows.redraw();
         Ok(())
     }
 }

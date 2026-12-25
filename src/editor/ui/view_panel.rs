@@ -496,8 +496,12 @@ pub fn scene_lights(world: &World) -> Vec<SceneLight> {
 }
 
 /// The models that the entities show, as the renderer takes them, but for those of the
-/// entities `without`.
-pub fn scene_models(world: &World, without: &[EntityId]) -> Vec<ModelInstance> {
+/// entities `without`. `moves` says which ones a game may move.
+pub fn scene_models(
+    world: &World,
+    without: &[EntityId],
+    moves: impl Fn(EntityId) -> bool,
+) -> Vec<ModelInstance> {
     world
         .components::<Model>()
         .filter(|(id, _)| !without.contains(id))
@@ -507,6 +511,7 @@ pub fn scene_models(world: &World, without: &[EntityId]) -> Vec<ModelInstance> {
                 world: world.world_matrix(id)?,
                 cast_shadows: model.cast_shadows,
                 pose: None,
+                moving: moves(id),
             })
         })
         .collect()

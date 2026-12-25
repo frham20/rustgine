@@ -21,6 +21,8 @@ const RETURN_SPEED: f32 = 2.0;
 const RETURN_RATE: f32 = 2.5;
 /// How fast the camera follows the vehicle up and down, to leave out the shaking.
 const HEIGHT_RATE: f32 = 9.0;
+/// Closer than this it is there, so that the camera of a vehicle that stands is still.
+const HEIGHT_THERE_M: f32 = 0.001;
 /// The camera stays this far above the water.
 const OVER_WATER_M: f32 = 0.5;
 
@@ -47,7 +49,11 @@ impl Chase {
 
     /// `mouse` is its movement in pixels.
     pub fn update(&mut self, seconds: f32, mouse: Vec2, vehicle: &Vehicle) {
-        self.height += (vehicle.position().y - self.height) * ease(HEIGHT_RATE, seconds);
+        let height = vehicle.position().y;
+        self.height += (height - self.height) * ease(HEIGHT_RATE, seconds);
+        if (height - self.height).abs() < HEIGHT_THERE_M {
+            self.height = height;
+        }
         if mouse != Vec2::ZERO {
             self.idle = 0.0;
             self.yaw += mouse.x * LOOK_SENSITIVITY;

@@ -2,7 +2,7 @@
 
 cbuffer Frame : register(b0) {
     column_major float4x4 viewProjection;
-    column_major float4x4 lightProjection[4];
+    column_major float4x4 lightProjection[5]; // The four cascades, then the layer of what moves.
     float4 camera;
     float4 sun;       // Surface-to-light direction and incident irradiance.
     float4 grassParams; // Wind time in seconds, followed by the linear RGB grass color scale.
@@ -16,6 +16,8 @@ cbuffer Frame : register(b0) {
     float lakeLevel; // Lake elevation in metres.
     float4 terrainFrustum[6]; // World-space inward planes of the view.
     float4 shadowRanges; // Outer radius of each shadow cascade, in metres.
+    // Of the layer of what moves: the width of a texel in metres, zero without it, then the depth bias.
+    float4 movingShadow;
     uint cloudRenderDivisor;
     uint cloudViewSteps;
     uint cloudLightSteps;
@@ -74,6 +76,7 @@ float3 skyDirection(float3 direction) {
 Texture2DArray<float> shadowDepth : register(t1);
 SamplerComparisonState shadowSampler : register(s0);
 Texture2D<float> cloudShadowMap : register(t15);
+Texture2D<float> movingShadowDepth : register(t20);
 SamplerState cloudSampler : register(s2);
 
 float sampleShadow(float3 world, uint slice, float bias) {
@@ -85,6 +88,27 @@ float sampleShadow(float3 world, uint slice, float bias) {
     [unroll] for (int y = -1; y <= 1; ++y) {
         [unroll] for (int x = -1; x <= 1; ++x) {
             sum += shadowDepth.SampleCmpLevelZero(shadowSampler, float3(uv, slice), p.z - bias, int2(x, y));
+        }
+    }
+    return sum / 9;
+}
+
+// Where `world` is in the map of what Play moves, which the cascades do not hold, and
+// the depth to compare there; false outside of it. A receiver past the far side of the
+// box, along the light, is as shaded as one that is on it.
+bool movingPlace(float3 world, out float3 place) {
+    float4 light = mul(lightProjection[4], float4(world, 1));
+    place = float3(light.xy * float2(0.5, -0.5) + 0.5, min(light.z, 1) - movingShadow.y);
+    return movingShadow.x > 0 && all(place.xy >= 0) && all(place.xy <= 1) && light.z > 0;
+}
+
+float movingVisibility(float3 world) {
+    float3 place;
+    if (!movingPlace(world, place)) return 1;
+    float sum = 0;
+    [unroll] for (int y = -1; y <= 1; ++y) {
+        [unroll] for (int x = -1; x <= 1; ++x) {
+            sum += movingShadowDepth.SampleCmpLevelZero(shadowSampler, place.xy, place.z, int2(x, y));
         }
     }
     return sum / 9;
@@ -108,7 +132,7 @@ float visibility(float3 world, float3 n) {
         }
         shadow = lerp(shadow, next, blend);
     }
-    return shadow;
+    return min(shadow, movingVisibility(world + n * (0.65 * movingShadow.x)));
 }
 
 static const float CLOUD_SHADOW_TEXEL = 96; // metres on the reference lake plane
