@@ -20,7 +20,7 @@ grows), models (USD files), materials and textures. They are files of the conten
 and are written as soon as they are changed.";
 
 /// The tools that change nothing of the map or of the content.
-const READ_ONLY: [&str; 10] = [
+const READ_ONLY: [&str; 9] = [
     "get_status",
     "screenshot",
     "set_camera",
@@ -30,7 +30,6 @@ const READ_ONLY: [&str; 10] = [
     "get_biome",
     "list_assets",
     "get_asset",
-    "show_asset",
 ];
 
 pub fn is_read_only(tool: &str) -> bool {

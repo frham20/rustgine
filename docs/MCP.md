@@ -37,7 +37,7 @@ Paths are absolute paths of this computer. `tools/list` gives the arguments of e
 * An edit is refused while Play runs, while a map is generated, and while the user is in the middle of a stroke or of a drag.
 * Edits of the relief, the ground, the paint, the placed trees and the biome of the map are undo steps, as those of the user. Those of the atmosphere, the water level excepted, are not.
 * The assets are written at once. A tree or a biome that is open with unsaved edits, and a map with unsaved changes, are only thrown away with `discard_unsaved`; files are only replaced or deleted with `overwrite` or `force`. No Windows message box is shown.
-* A screenshot waits for the scene to settle. A minimised editor draws none.
+* A screenshot waits for the scene to settle. A minimised editor draws none. In an HDR window, what is brighter than the white of the interface is clipped to it, so a bright sky can look flatter than on screen.
 
 ## Code
 
