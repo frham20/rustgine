@@ -11,7 +11,10 @@ use super::{
 use crate::{
     biomes::biome::{Biome, TreeKind},
     cache,
-    ecs::{component::Model as ModelComponent, id::ModelId},
+    ecs::{
+        component::Model as ModelComponent,
+        id::{ModelId, TreeId},
+    },
     editor::{
         asset_tree::FolderId,
         assets::{model_for, tree_for, Asset},
@@ -187,18 +190,26 @@ fn tree_value(tree: Tree) -> Value {
     json!({ "preset": preset, "presets": presets, "params": values, "lod": distances })
 }
 
+/// The name that the tree with this identity has in the library now.
+fn tree_name(state: &EditorState, id: TreeId) -> Option<&String> {
+    let mut names = state.tree_editor.library.names().iter();
+    names.find(|name| state.saved_tree(name).is_ok_and(|(other, _)| other == id))
+}
+
 fn biome_value(state: &EditorState, biome: &Biome) -> Value {
     let mut trees: Vec<Value> = biome
         .trees
         .iter()
         .map(|tree| match &tree.kind {
             TreeKind::Conifer {
+                source,
                 height_min_m,
                 height_max_m,
                 ..
             } => json!({
                 "name": tree.name,
                 "kind": "tree",
+                "tree": source.id().and_then(|id| tree_name(state, id)),
                 "share": rounded(tree.share),
                 "height_min_m": rounded(*height_min_m),
                 "height_max_m": rounded(*height_max_m),
