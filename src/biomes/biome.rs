@@ -1,8 +1,9 @@
 //! The biome of a map and the numbers that describe it.
 
 use crate::{
-    ecs::id::ModelId,
+    ecs::id::{ModelId, TreeId},
     trees::{
+        file::Tree,
         lod::LodDistances,
         params::{ConiferParams, Field, MAX_HEIGHT_M, MIN_HEIGHT_M},
     },
@@ -55,11 +56,34 @@ pub struct BiomeTree {
     pub share: f32,
 }
 
+/// Where the shape and the distances of a conifer come from.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Source {
+    /// The biome holds them itself: one made in memory, or read from a file of before
+    /// the trees had identities, until it is saved.
+    Own,
+    /// The saved tree of the library with this identity: see `Biome::resolve`.
+    Library(TreeId),
+    /// The library has no tree with this identity: the forest grows nothing of it.
+    Missing(TreeId),
+}
+
+impl Source {
+    /// The tree of the library that it names.
+    pub fn id(self) -> Option<TreeId> {
+        match self {
+            Self::Own => None,
+            Self::Library(id) | Self::Missing(id) => Some(id),
+        }
+    }
+}
+
 #[derive(Clone, PartialEq, Debug)]
 pub enum TreeKind {
-    /// The parameters are a copy of the saved tree, so that a biome does not depend
-    /// on the library that it was made from.
+    /// A tree of the tree editor. The files of a biome only name it: `params` and `lod`
+    /// are what it is in the library.
     Conifer {
+        source: Source,
         params: ConiferParams,
         /// How far each level of the tree is drawn. It does not change the tree.
         lod: LodDistances,
@@ -84,6 +108,7 @@ impl BiomeTree {
         Self {
             name: name.into(),
             kind: TreeKind::Conifer {
+                source: Source::Own,
                 params,
                 lod: LodDistances::DEFAULT,
                 height_min_m: 11.0,
@@ -103,6 +128,26 @@ impl BiomeTree {
                 scale_max: 1.2,
             },
             share: 100.0,
+        }
+    }
+
+    /// Whether it is a tree that the library no longer has.
+    pub fn is_missing(&self) -> bool {
+        matches!(
+            self.kind,
+            TreeKind::Conifer {
+                source: Source::Missing(_),
+                ..
+            }
+        )
+    }
+
+    /// Its share of the forest that grows: none for a missing tree.
+    fn sown_share(&self) -> f32 {
+        if self.is_missing() {
+            0.0
+        } else {
+            self.share.max(0.0)
         }
     }
 
@@ -169,7 +214,44 @@ impl Biome {
     /// Whether the forest has trees of the tree editor, which the ground under it
     /// takes the colour of from afar.
     pub fn has_conifer(&self) -> bool {
-        self.trees.iter().any(|tree| tree.model_id().is_none())
+        self.trees
+            .iter()
+            .any(|tree| tree.model_id().is_none() && !tree.is_missing())
+    }
+
+    /// Gives each conifer that names a tree of the library what `saved` says that the
+    /// tree is, and marks those that it does not have. One that has a shape of its own,
+    /// which is that of a tree of the library, takes its name in: `same` finds it.
+    /// Returns the names of those that have just gone missing.
+    pub fn resolve(
+        &mut self,
+        saved: impl Fn(TreeId) -> Option<Tree>,
+        same: impl Fn(&ConiferParams) -> Option<TreeId>,
+    ) -> Vec<String> {
+        let mut gone = Vec::new();
+        for tree in &mut self.trees {
+            let TreeKind::Conifer {
+                source,
+                params,
+                lod,
+                ..
+            } = &mut tree.kind
+            else {
+                continue;
+            };
+            let Some(id) = source.id().or_else(|| same(params)) else {
+                continue;
+            };
+            if let Some(found) = saved(id) {
+                *source = Source::Library(id);
+                *params = found.params;
+                *lod = found.lod;
+            } else if *source != Source::Missing(id) {
+                *source = Source::Missing(id);
+                gone.push(tree.name.clone());
+            }
+        }
+        gone
     }
 
     /// The models that the biome sows.
@@ -181,18 +263,19 @@ impl Biome {
     /// chance of a tree is its share over the sum of all. `None` when no tree
     /// has a share.
     pub fn pick(&self, chance: f32) -> Option<usize> {
-        let total: f32 = self.trees.iter().map(|tree| tree.share).sum();
+        let total: f32 = self.trees.iter().map(BiomeTree::sown_share).sum();
         let mut left = chance * total;
         let mut picked = None;
         for (i, tree) in self.trees.iter().enumerate() {
-            if tree.share <= 0.0 {
+            let share = tree.sown_share();
+            if share <= 0.0 {
                 continue;
             }
             picked = Some(i);
-            if left < tree.share {
+            if left < share {
                 break;
             }
-            left -= tree.share;
+            left -= share;
         }
         picked
     }
@@ -201,7 +284,14 @@ impl Biome {
     /// same density, and the same shares and sizes for the same trees. What the
     /// trees look like and the names do not change where they stand.
     pub fn sows_like(&self, other: &Self) -> bool {
-        let sowing = |tree: &BiomeTree| (tree.share, tree.model_id().is_some(), tree.size_range());
+        let sowing = |tree: &BiomeTree| {
+            (
+                tree.share,
+                tree.is_missing(),
+                tree.model_id().is_some(),
+                tree.size_range(),
+            )
+        };
         self.forest_density == other.forest_density
             && self.trees.len() == other.trees.len()
             && self
@@ -372,5 +462,33 @@ mod tests {
         assert!(a.sows_like(&b));
         b.trees[0].share = 50.0;
         assert!(!a.sows_like(&b));
+    }
+
+    /// A conifer is what its tree is in the library. One that the library lacks grows
+    /// nothing, and comes back with it.
+    #[test]
+    fn a_conifer_follows_its_tree_of_the_library() {
+        let id = TreeId::random();
+        let spruce = Tree {
+            params: ConiferParams::SPRUCE,
+            ..Tree::default()
+        };
+        let mut biome = with_shares(&[100.0]);
+        let library = |found: TreeId| (found == id).then_some(spruce);
+        // A shape of its own that the library has takes the tree in.
+        biome.trees[0] = BiomeTree::new("Spruce", ConiferParams::SPRUCE);
+        assert!(biome.resolve(library, |_| Some(id)).is_empty());
+        let followed = biome.clone();
+        assert!(matches!(
+            followed.trees[0].kind,
+            TreeKind::Conifer { source, .. } if source == Source::Library(id)
+        ));
+        assert_eq!(biome.resolve(|_| None, |_| None), ["Spruce"]);
+        assert_eq!(biome.pick(0.5), None);
+        assert!(!biome.has_conifer());
+        assert!(!biome.sows_like(&followed));
+        assert!(biome.resolve(|_| None, |_| None).is_empty());
+        biome.resolve(library, |_| None);
+        assert_eq!(biome, followed);
     }
 }

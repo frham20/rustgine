@@ -951,7 +951,9 @@ fn delete_dialog(
             asset.kind()
         ));
         match &asset {
-            Asset::Tree(_) => ui.text_dim("The biomes that have it keep their copy."),
+            Asset::Tree(_) => {
+                ui.text_dim("The biomes and the maps that have it no longer grow it.")
+            }
             Asset::Biome(_) => ui.text_dim("The maps that have it keep their copy."),
             Asset::Model(id) => {
                 let users = state
