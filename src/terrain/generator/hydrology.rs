@@ -304,14 +304,21 @@ fn lake_levels(flow: &Drainage, z: &[f32], n: usize, cell: f32, depth: f32) -> V
     lakes
 }
 
+/// How far under the surface of a lake the river that leaves it is cut, so that
+/// the lake runs into it with some depth.
+const OUTFLOW_CUT_M: f32 = 0.8;
+/// The most that a bed is dug under the ground of its course to bring it under its
+/// banks, in depths of its channel.
+const MAX_DIG: f32 = 3.0;
+
 /// The lowest that carving may take every sample: lake beds stay as they are, and
-/// the ground around a lake keeps its water in.
+/// the ground around a lake keeps its water in, but for the channels that cross it.
 fn guard_lakes(lakes: &[f32], n: usize) -> Vec<f32> {
     const RIM: usize = 3;
     let mut guard = vec![DRY; lakes.len()];
     let mut ring: Vec<usize> = (0..lakes.len()).filter(|&i| lakes[i] != DRY).collect();
     for &i in &ring {
-        guard[i] = lakes[i] - 0.4;
+        guard[i] = lakes[i];
     }
     for _ in 0..RIM {
         let mut next = Vec::new();
@@ -363,6 +370,16 @@ impl Reach {
     fn extent(&self, cell: f32) -> f32 {
         self.floor + (6.0 * cell).max(4.0 * self.cap())
     }
+}
+
+/// The height at a place given in samples of a grid of `n` per side.
+fn bilinear(z: &[f32], n: usize, p: Vec2) -> f32 {
+    let p = p.clamp(Vec2::ZERO, Vec2::splat((n - 1) as f32));
+    let (x, row) = ((p.x as usize).min(n - 2), (p.y as usize).min(n - 2));
+    let (u, v) = (p.x - x as f32, p.y - row as f32);
+    let near = z[row * n + x] + u * (z[row * n + x + 1] - z[row * n + x]);
+    let far = z[(row + 1) * n + x] + u * (z[(row + 1) * n + x + 1] - z[(row + 1) * n + x]);
+    near + v * (far - near)
 }
 
 /// Turns the drainage into river courses: samples with a large enough catchment,
@@ -422,7 +439,7 @@ fn trace(
     for (i, &level) in lakes.iter().enumerate() {
         let r = flow.receiver[i] as usize;
         if level != DRY && node_of[r] != NONE {
-            lip[node_of[r]] = lip[node_of[r]].max(level - 0.4);
+            lip[node_of[r]] = lip[node_of[r]].max(level - OUTFLOW_CUT_M);
         }
     }
     for k in (0..count).rev() {
@@ -432,7 +449,6 @@ fn trace(
         }
     }
 
-    let mut bed = vec![0.0f32; count];
     let mut slope = vec![0.0f32; count];
     let mut half_width = vec![0.0f32; count];
     let mut depth = vec![0.0f32; count];
@@ -463,23 +479,6 @@ fn trace(
         depth[k] = channel_depth;
         half_width[k] = (0.5 * width).max(0.75 * cell);
         floor[k] = (0.5 * width + size * flat[k] * 45.0 * km2.powf(0.4)).max(half_width[k] + cell);
-
-        let mut level = z[i] - depth[k];
-        if d != NONE {
-            // Tributaries grade down to the river that they join.
-            level = level.min((bed[d] + 0.06 * distance).max(z[i] - 2.0 * depth[k]));
-        }
-        if z[i] >= lip[k] {
-            level = level.max(lip[k]);
-        }
-        if lakes[r] != DRY {
-            level = level.max(z[i].min(lakes[r] - 1.0));
-        }
-        level = level.max(z[i].min(water - 2.0));
-        if d != NONE {
-            level = level.max(bed[d] + 0.001 * distance);
-        }
-        bed[k] = level;
     }
 
     // Eight flow directions draw staircases: relax each course.
@@ -543,7 +542,7 @@ fn trace(
                 } else {
                     nodes[k]
                 };
-                inside && lakes[j] == DRY && z[j] <= z_here + 1.5
+                inside && lakes[j] == DRY && z[j] <= z_here + 1.5 && z[j] >= z_here - 1.0
             })
             .unwrap_or(Vec2::ZERO);
     }
@@ -552,6 +551,52 @@ fn trace(
     }
     for (point, shift) in course.iter_mut().zip(&offset) {
         *point += *shift;
+    }
+
+    // The beds, from the mouths up.
+    let mut bed = vec![0.0f32; count];
+    // What holds a bed up, whatever its banks ask for.
+    let mut least = vec![f32::MIN; count];
+    for k in 0..count {
+        let (i, d) = (nodes[k], down[k]);
+        let r = flow.receiver[i] as usize;
+        let distance = (position(i) - position(r)).length().max(1.0) * cell;
+        let mut level = z[i] - depth[k];
+        if d != NONE {
+            // Tributaries grade down to the river that they join.
+            level = level.min((bed[d] + 0.06 * distance).max(z[i] - 2.0 * depth[k]));
+        }
+        if z[i] >= lip[k] {
+            least[k] = lip[k];
+        }
+        if lakes[r] != DRY {
+            least[k] = least[k].max(z[i].min(lakes[r] - 1.0));
+        }
+        least[k] = least[k].max(z[i].min(water - 2.0));
+        level = level.max(least[k]);
+        if d != NONE {
+            level = level.max(bed[d] + 0.001 * distance);
+        }
+        bed[k] = level;
+    }
+    // A bed stands a whole channel under the lower of its banks, or its water
+    // would stand above the ground beside it. From the sources down, as no bed
+    // may stand above one that drains into it.
+    for k in (0..count).rev() {
+        let d = down[k];
+        let above = if up[k] == NONE { k } else { up[k] };
+        let below = if d == NONE { k } else { d };
+        let across = (course[below] - course[above]).perp().normalize_or_zero();
+        let bank = (half_width[k] + cell) / cell;
+        let lowest = [-1.0, -0.5, 0.0, 0.5, 1.0]
+            .into_iter()
+            .map(|side| bilinear(z, n, course[k] + across * (side * bank)))
+            .fold(f32::MAX, f32::min);
+        let dug = (lowest - depth[k]).max(z[nodes[k]] - MAX_DIG * depth[k]);
+        bed[k] = bed[k].min(dug.max(least[k]));
+        if d != NONE {
+            bed[d] = bed[d].min(bed[k].max(least[d]));
+        }
     }
 
     (0..count)
@@ -656,7 +701,8 @@ fn carve(
                                 let fade = 1.0 - smoothstep(reach.floor, extent, distance);
                                 target = target.max(before[i] - cap * fade);
                             }
-                            z[local] = z[local].min(target.max(before[i].min(guard[i])));
+                            let kept = guard[i] - if channel { OUTFLOW_CUT_M } else { 0.0 };
+                            z[local] = z[local].min(target.max(before[i].min(kept)));
                             if distance <= reach.floor && guard[i] != f32::MAX {
                                 let share = 1.0 - 0.6 * distance / reach.floor;
                                 alluvium[local] = alluvium[local].max(0.7 * depth * share);
