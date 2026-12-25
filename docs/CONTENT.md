@@ -1,6 +1,6 @@
 # The content folder
 
-The assets of a project are files of one folder, `content/`, which Git can keep and a text editor can change. The Asset Library shows that folder, its folders included. The reading and writing are in `src/content.rs` and `src/text_file.rs`, the cache of what is made from it in `src/cache.rs` (no Direct3D).
+The assets of a project are files of one folder, `content/`, which a text editor can change. Git ignores it: the assets are never committed to this repository, so they need a backup of their own. The Asset Library shows that folder, its folders included. The reading and writing are in `src/content.rs` and `src/text_file.rs`, the cache of what is made from it in `src/cache.rs` (no Direct3D).
 
 ## Where it is
 
