@@ -212,7 +212,7 @@ mod tests {
             80.0,
             80.0,
         );
-        frame.configure_scenery(&camera, 2048);
+        frame.configure_scenery(2048);
         let ahead = |distance: f32| camera.eye + camera.forward() * distance;
         let at = |bits, distance: f32| ModelInstance {
             model: id(bits),

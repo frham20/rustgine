@@ -3,7 +3,7 @@
 //! scene, and another for the test patch while the biome editor shows it.
 
 use super::{
-    far_shadows, guides,
+    guides,
     layout::{
         BUFFER_COUNT, CLOUD_SHADOW_RTV, CLOUD_SHADOW_SIZE, CLOUD_SHADOW_SRV, OVERLAY_SRV,
         PREVIEW_DSV, PREVIEW_RTV, SAMPLE_STATE, VIEW_RTV,
@@ -13,6 +13,7 @@ use super::{
     presenter::Display,
     road_marks::MarkBuffer,
     scene::RenderScene,
+    shadow_cache,
     shared::Shared,
     targets::{create_cloud_target, create_shadow, Targets},
 };
@@ -54,10 +55,9 @@ pub(super) struct World {
     pub(super) cloud_drift: Drift,
     /// How many lights that mattered the last frame left out.
     pub(super) lights_skipped: usize,
-    pub(super) scenery_shadows_valid: bool,
     /// Whether the scene keeps the depth of its ground, for the marks of the roads.
     pub(super) keeps_ground: bool,
-    pub(super) far_shadows: far_shadows::FarShadows,
+    pub(super) shadows: shadow_cache::ShadowCache,
     pub(super) map_sync: MapSync,
     pub(super) scene: RenderScene,
     /// The image that the editor shows in a panel.
@@ -138,9 +138,8 @@ impl World {
             cloud_shadow,
             cloud_drift: Drift::default(),
             lights_skipped: 0,
-            scenery_shadows_valid: false,
             keeps_ground: false,
-            far_shadows: far_shadows::FarShadows::new(),
+            shadows: shadow_cache::ShadowCache::new(),
             map_sync: MapSync::new(device)?,
             scene,
             view: None,
@@ -224,8 +223,7 @@ impl World {
     /// Takes the size of the shadow map. The GPU must be idle.
     pub(super) unsafe fn resize_shadow(&mut self, gpu: &Shared, size: u32) -> Result<()> {
         self.shadow = create_shadow(&gpu.device, &self.dsv, &self.srv, size, SHADOW_CASCADES)?;
-        self.scenery_shadows_valid = false;
-        self.far_shadows.redraw();
+        self.shadows.redraw();
         Ok(())
     }
 }

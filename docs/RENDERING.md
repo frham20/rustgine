@@ -19,7 +19,7 @@
 | 2 | Forest culling (compute): `count_forest`, `scan_forest`, `scatter_forest` for each tree of the biome, a level for each tree of the forest, then `parts_forest`, a draw for each material of each level | `Landscape::prepare_forest_draws` | `forest_cull.hlsl` | views unchanged | `forest_draws` |
 | 3 | Trees settle on the ground as it is drawn | `Landscape::anchor_trees` | `forest_anchor.hlsl` | neither the ground nor the place of the camera changed | `anchor` |
 | 4 | Grass generation (compute) | `Grass::prepare` | `grass_generate.hlsl` | grass off | `grass_gen` |
-| 5 | Shadow cascades (4) | `shadow_pass` | `terrain_vs`, `land_vs`, `model_tree_vs`, `model_vs`, `model_scattered_vs` | Sun below horizon, wireframe only, or nothing changed | `shadows` |
+| 5 | Shadow cascades (4) | `shadow_pass` | `terrain_vs`, `land_vs`, `model_tree_vs`, `model_vs`, `model_scattered_vs` | Sun below horizon, wireframe only, or every cascade is kept | `shadows` |
 | 6 | Cloud shadow map, 256² `R8` | `cloud_shadow_pass` | `cloud_shadow_ps` | Sun below horizon, shadow samples 0 | `shadows` |
 | 7 | G-buffer: terrain, roads, ranges, trees, models | `scene_pass` → `RenderScene::draw_surfaces` | `terrain_ps`, `road_ps`, `land_ps`, `model_tree_ps`, `model_ps`, `model_cutout_ps` (the models of a biome, conifers included, are drawn with the forest) | | `surfaces` |
 | 8 | G-buffer: grass | `Grass::draw` | `grass.hlsl` | grass off | `grass` |
@@ -142,7 +142,7 @@ A mismatch compiles and runs: it shows as a wrong picture or a device removal.
 
 ## Shadows
 
-Four cascades of radius 120, 650, 3 200 and 18 000 m around the camera (`Frame::configure_scenery`), snapped to texels in a fixed light basis, 3×3 PCF, blended over the last 14 %. They are redrawn only when casters or views change (`scenery_shadows_valid`); **a new source of change in casters must clear that flag.** While the camera moves, the two far cascades are drawn on alternate frames and keep their last matrix (`renderer/far_shadows.rs`).
+Four cascades of radius 120, 650, 3 200 and 18 000 m around the camera (`Frame::configure_scenery`), snapped to texels in a fixed light basis, 3×3 PCF, blended over the last 14 %. A cascade is kept, with the matrix that drew it, while the camera stays within 2 % of its radius of where it was drawn: the margin of its box (`renderer/shadow_cache.rs`). Past that it is drawn again, at most one cascade a frame unless the camera jumps, so the first is drawn every 2.4 m and the last every 360 m; turning draws nothing. Once the view has stopped for six frames, the cascades drawn from elsewhere are drawn again, one a frame. All of them are drawn when what casts the shadows changes: the models of the scene, the ground after an edit or a change of its detail, the forest, the Sun or the size of the map; **a new source of change in casters must call `ShadowCache::redraw`.** What lags behind a moving camera is only the detail of the casters, the level of the trees and of the ground, which follows the camera. `RG_SHADOWS_EVERY_FRAME` keeps nothing.
 
 ## Lights of the entities
 

@@ -192,6 +192,12 @@ pub struct Lod {
 }
 
 impl Lod {
+    /// Whether the two differ only by where the camera is.
+    pub fn same_setup(&self, other: &Self) -> bool {
+        (self.cells, self.step_m, self.top, self.reach_m)
+            == (other.cells, other.step_m, other.top, other.reach_m)
+    }
+
     /// The least reach of a level, in quads of its own.
     ///
     /// Two patches that touch are then at most a level apart, and their common edge is

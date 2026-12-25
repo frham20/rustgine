@@ -577,15 +577,31 @@ impl Frame {
         self.water_tint = [r, g, b, if open { 2.0 } else { drawn as u32 as f32 }];
     }
 
-    pub fn configure_scenery(&mut self, camera: &Camera, shadow_size: u32) {
+    /// The space in which the shadows are drawn: it looks along the light.
+    fn light_basis(&self) -> Mat4 {
+        let sun = Vec3::from_array([self.sun[0], self.sun[1], self.sun[2]]);
+        let up = if sun.y.abs() > 0.99 { Vec3::Z } else { Vec3::Y };
+        Mat4::look_to_rh(Vec3::ZERO, -sun, up)
+    }
+
+    /// The camera in that space: the cascades are boxes around it.
+    pub fn light_center(&self) -> Vec3 {
+        let [x, y, z, _] = self.camera;
+        self.light_basis().transform_point3(Vec3::new(x, y, z))
+    }
+
+    /// The outer radius of each shadow cascade, in metres.
+    pub fn shadow_ranges(&self) -> [f32; SHADOW_CASCADES] {
+        self.shadow_ranges
+    }
+
+    pub fn configure_scenery(&mut self, shadow_size: u32) {
         // Beyond the last cascade the ground is lit as if nothing shaded it. The
         // haze has taken over by then: it hides all but 3 % of the ground at
         // this distance, even in clear valley air.
         self.shadow_ranges = [120.0, 650.0, 3_200.0, SHADOW_RANGE_M];
-        let sun = Vec3::from_array([self.sun[0], self.sun[1], self.sun[2]]);
-        let up = if sun.y.abs() > 0.99 { Vec3::Z } else { Vec3::Y };
-        let basis = Mat4::look_to_rh(Vec3::ZERO, -sun, up);
-        let center = basis.transform_point3(camera.eye);
+        let basis = self.light_basis();
+        let center = self.light_center();
         for (matrix, radius) in self.light_projection.iter_mut().zip(self.shadow_ranges) {
             // Snap in a fixed light basis so camera motion and rotation keep texels stable.
             let extent = radius * 1.02;

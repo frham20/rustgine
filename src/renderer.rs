@@ -1,5 +1,4 @@
 mod cloud_noise;
-mod far_shadows;
 mod ground;
 mod guides;
 mod icon_atlas;
@@ -17,6 +16,7 @@ mod sampled_texture;
 mod scene;
 mod scene_view;
 mod scenery;
+mod shadow_cache;
 mod shared;
 mod targets;
 mod terrain_textures;

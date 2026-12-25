@@ -30,7 +30,7 @@ The code is `editor/measure.rs`. `RG_MEASURE=1` with a release build: the editor
 | `RG_DETAIL` | Terrain detail, in cells (256 to 768) |
 | `RG_FLY_SHOT=frame:path` | Picture of one frame of the fly-through |
 | `RG_FILE=path`, `RG_KEEP` | Time save and load of the map as `.map.toml` and `.heights`; keep the files |
-| `RG_SHADOWS_EVERY_FRAME` | No alternate far cascades (works without `RG_MEASURE`) |
+| `RG_SHADOWS_EVERY_FRAME` | Every shadow cascade drawn at every frame, none kept (works without `RG_MEASURE`) |
 
 A generated map has no tree, as every new map: its biome is empty. The measurement gives it the Pine preset of the tree editor (`BiomeTree::new`, the heights 11 to 26 m that forests have always had), so that there is a forest to cull and draw; `RG_LOAD` keeps the biome of the file.
 
@@ -158,7 +158,7 @@ GPU bound everywhere. The terrain G-buffer is the largest pass (about 2 ms of sh
 
 ## Done, so do not redo
 
-Parallel shader compilation; kept upload buffer per slot; water passes skipped when no water is in view; far cascades on alternate frames; `[branch]` around cliff, gravel, grit and fold work in the ground material.
+Parallel shader compilation; kept upload buffer per slot; water passes skipped when no water is in view; shadow cascades kept while the camera stays in their margin; `[branch]` around cliff, gravel, grit and fold work in the ground material.
 
 ## Tried and dropped
 
@@ -176,5 +176,4 @@ Parallel shader compilation; kept upload buffer per slot; water passes skipped w
 | Lead | Estimate | Cost |
 |---|---|---|
 | Parallel drainage flood (tiles and merge) | up to 2 s of 5 s of a 16 km generation | changes generated maps: needs the owner's agreement |
-| Alternate far cascades during edits too | 0.5 ms while sculpting | shadows of the edited ground lag |
 | Rest of the ground shader (about 1.3 ms) | maybe 0.3 ms | many small items, each to verify visually |

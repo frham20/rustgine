@@ -160,6 +160,12 @@ impl Terrain {
         self.shown = None;
     }
 
+    /// Whether the next frame, at the levels of `lod`, has a ground that is not the one
+    /// of the last in more than its levels having moved with the camera.
+    pub fn renewed(&self, lod: &Lod) -> bool {
+        self.shown.is_none_or(|shown| !shown.same_setup(lod))
+    }
+
     /// Whether `map` has the size, water and relief that are on screen.
     pub fn shows(&self, map: &TerrainMap) -> bool {
         self.map.cells == map.cells
