@@ -20,7 +20,7 @@ A map (`Name.map.toml` and `Name.heights`, [TERRAIN](TERRAIN.md#map-files-editor
 
 * The end of the name says the kind, so a folder holds assets of any kind together.
 * The name of an asset is that of its file, and is unique among its kind across all folders, whatever the letter case. The second file of a name is not listed, and the library says so.
-* Materials, textures and models have an identity of 16 hexadecimal digits, which is what the others refer to: they can be renamed and moved, inside the editor or outside it. Trees and biomes have none; the library knows them by name.
+* Trees, materials, textures and models have an identity of 16 hexadecimal digits, which is what the others refer to: they can be renamed and moved, inside the editor or outside it. Biomes have none; the library knows them by name.
 * Files and folders whose name starts with a dot are left out.
 
 ## Text files (`text_file.rs`)
@@ -34,7 +34,7 @@ They are TOML, starting with `version = 1`.
 
 ## Changes made outside the editor (`editor/watch.rs`)
 
-The editor looks at the content folder every 300 ms, on a thread of its own, and takes a change in once the folder holds still. A material, a texture or a model whose file changed is loaded again, and shows in the scene and the previews. The tree and the biome that are open follow their files, unless they have edits that are not saved: saving those writes them over the file.
+The editor looks at the content folder every 300 ms, on a thread of its own, and takes a change in once the folder holds still. A material, a texture or a model whose file changed is loaded again, and shows in the scene and the previews. The tree and the biome that are open follow their files, unless they have edits that are not saved: saving those writes them over the file. The biomes and the map follow the trees that they name.
 
 A file with a mistake is named under **Files with problems** in the Asset Library, with its line, and what it held before stays on screen.
 

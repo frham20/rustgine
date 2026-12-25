@@ -6,9 +6,10 @@ use super::file_name::{file_name, free_path, same_name};
 use crate::{
     biomes::{self, biome::Biome},
     content,
+    ecs::id::TreeId,
     trees::{self, file::Tree},
 };
-use std::{fs, io, marker::PhantomData, path::Path, path::PathBuf};
+use std::{fs, io, path::Path, path::PathBuf};
 
 /// The longest name, which a biome also keeps for each of its trees.
 const MAX_NAME_BYTES: usize = biomes::biome::MAX_NAME_BYTES;
@@ -24,6 +25,11 @@ pub trait Saved: Clone + PartialEq {
     fn save(&self, path: &Path) -> io::Result<()>;
     /// The same under another name, for a kind that holds its name.
     fn named(self, name: &str) -> Self;
+    /// The identity of the asset of a file, for a kind whose assets have one. A file
+    /// without one, or with one that is `taken`, gets a new one.
+    fn identify(_path: &Path, _taken: impl Fn(u64) -> bool) -> Option<u64> {
+        None
+    }
 }
 
 impl Saved for Tree {
@@ -40,6 +46,10 @@ impl Saved for Tree {
 
     fn named(self, _: &str) -> Self {
         self
+    }
+
+    fn identify(path: &Path, taken: impl Fn(u64) -> bool) -> Option<u64> {
+        trees::file::identify(path, |id| taken(id.bits())).map(TreeId::bits)
     }
 }
 
@@ -78,8 +88,9 @@ pub struct AssetFolder<T> {
     /// What is wrong with files: one that another has the name of is not listed, and
     /// one that cannot be read cannot be opened.
     ignored: Vec<String>,
+    /// The assets that have an identity, with it, as their files hold them.
+    identified: Vec<(u64, String, T)>,
     open: Option<Open<T>>,
-    kind: PhantomData<T>,
 }
 
 impl<T: Saved> AssetFolder<T> {
@@ -89,8 +100,8 @@ impl<T: Saved> AssetFolder<T> {
             names: Vec::new(),
             paths: Vec::new(),
             ignored: Vec::new(),
+            identified: Vec::new(),
             open: None,
-            kind: PhantomData,
         };
         assets.scan();
         assets
@@ -111,6 +122,7 @@ impl<T: Saved> AssetFolder<T> {
         self.names.clear();
         self.paths.clear();
         self.ignored.clear();
+        self.identified.clear();
         for (name, path) in files {
             if self.find(&name).is_some() {
                 let kind = T::KIND;
@@ -118,12 +130,50 @@ impl<T: Saved> AssetFolder<T> {
                 self.ignored.push(why);
             } else {
                 // It stays in the list, to be fixed.
-                if let Err(error) = T::load(&path) {
-                    self.ignored.push(format!("{name}: {error}"));
+                match T::load(&path) {
+                    Ok(asset) => {
+                        let taken = |id| self.identified.iter().any(|(other, ..)| *other == id);
+                        if let Some(id) = T::identify(&path, taken) {
+                            self.identified.push((id, name.clone(), asset));
+                        }
+                    }
+                    Err(error) => self.ignored.push(format!("{name}: {error}")),
                 }
                 self.names.push(name);
                 self.paths.push(path);
             }
+        }
+    }
+
+    /// The asset with this identity, as its file holds it.
+    pub fn identified(&self, id: u64) -> Option<&T> {
+        let mut assets = self.identified.iter();
+        assets
+            .find(|(other, ..)| *other == id)
+            .map(|(.., asset)| asset)
+    }
+
+    /// The identity of the asset of this name, and the asset as its file holds it.
+    pub fn saved(&self, name: &str) -> Option<(u64, &T)> {
+        let mut assets = self.identified.iter();
+        assets
+            .find(|(_, other, _)| other == name)
+            .map(|(id, _, asset)| (*id, asset))
+    }
+
+    /// The identity of the first asset that `matches`.
+    pub fn identity_of_one(&self, matches: impl Fn(&T) -> bool) -> Option<u64> {
+        let mut assets = self.identified.iter();
+        assets
+            .find(|(.., asset)| matches(asset))
+            .map(|(id, ..)| *id)
+    }
+
+    /// Changes what is held of the file of the open asset, for a change that the program
+    /// makes to the asset itself not to count as an edit.
+    pub fn amend(&mut self, change: impl FnOnce(&mut T)) {
+        if let Some(open) = &mut self.open {
+            change(&mut open.saved);
         }
     }
 

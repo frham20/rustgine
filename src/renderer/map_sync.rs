@@ -443,8 +443,16 @@ impl Stage<'_> {
                 .scene
                 .scenery
                 .set_distances(biome.trees.iter().map(BiomeTree::lod));
+            // The canopy of the ground goes with the first conifer and the last.
+            let terrain = &mut self.world.scene.terrain;
+            let canopy_changes = terrain.map().biome.has_conifer() != biome.has_conifer();
             // The forest is sown again when the biome changes how it is sown.
-            let resown = self.world.scene.terrain.set_biome(biome);
+            let resown = terrain.set_biome(biome);
+            if canopy_changes && terrain.map().forest {
+                self.record_now(|device, list, staging, scene, _| {
+                    scene.refresh_landforms(device, list, staging)
+                })?;
+            }
             if resown {
                 let area = Area::around(Vec2::ZERO, self.world.scene.terrain.map().side_m());
                 self.submit(|device, list, staging, scene| {
