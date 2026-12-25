@@ -20,15 +20,19 @@ CPU only, no Direct3D.
 | `trees` | At most 8 `BiomeTree`, conifers and models together; with none, the forest sows nothing | |
 | `BiomeTree::name` | The name that the tree or the model had in the library | |
 | `BiomeTree::share` | Chance of the tree relative to the others | 0 to 100 (100) |
-| `TreeKind::Conifer` | A copy of its `ConiferParams`, the distances of its levels of detail, and `height_min_m`, `height_max_m`, the heights that the forest sows, in metres | 3 to 60 (11, 26) |
+| `TreeKind::Conifer` | The `TreeId` of a tree of the library (`Source`), its `ConiferParams` and the distances of its levels of detail as the library has them, and `height_min_m`, `height_max_m`, the heights that the forest sows, in metres | 3 to 60 (11, 26) |
 | `TreeKind::Model` | The `ModelId` of a model of the library, and `scale_min`, `scale_max`, the scales that the forest sows, next to the size of the model | 0.05 to 20 (0.8, 1.2) |
 | `GrassLook` | Density 0 to 500 % (100), height 10 to 300 % (100), colour | |
 
-`Biome::default()` has no tree, so no forest, and the default grass. It is what the editor starts with and what a new or generated map has, and a map that holds it writes nothing for it. The only conifers that exist are those that the tree editor makes: `BiomeTree::new(name, params)` gives one the heights 11 to 26 m, a share of 100 and the default distances of its levels of detail, and a tree gets into a biome from the Tree panel (**Use on the map**), from the Biome panel (a tree of the library), by being dragged into the scene, or from a biome file.
+`Biome::default()` has no tree, so no forest, and the default grass. It is what the editor starts with and what a new or generated map has, and a map that holds it writes nothing for it. The only conifers that exist are those that the tree editor makes: a tree of the library that a biome takes in gets heights of 0.7 to 1.3 times its own, and it gets into a biome from the Tree panel (**Use on the map**), from the Biome panel (a tree of the library), by being dragged into the scene, or from a biome file.
 
 A model comes from the Biome panel (**Add a model**, or dragged onto it); `BiomeTree::model(name, id)` gives it a share and the scales 0.8 to 1.2.
 
-A biome holds a copy of its conifers, not a name to look up, so they do not depend on the library of the machine that reads the file. A model is only named, by its identity: renaming it or importing it again keeps it, and a machine whose library lacks it grows nothing in its place (the panel says **Missing model**).
+A biome only names its trees and models, by their identities: renaming one keeps it, and a machine whose library lacks it grows nothing in its place (the panel says **Missing tree** or **Missing model**). The name, the share and the range of sizes are those of the biome; everything else is that of the asset, so saving a tree changes every biome and map that has it.
+
+`Biome::resolve` gives the conifers what their trees are in the library (`EditorState::follow_trees`, before the renderer is told of the biome and when a biome is opened or taken). Only the saved tree counts, not the edits of the one that is open.
+
+A conifer can also hold its own parameters (`Source::Own`): one of a file written before the trees had identities. If a tree of the library has the same parameters it is taken to be that tree. Saving the biome or the map (`EditorState::referred`) makes it name its tree, adding to the library a tree for each shape that the library lacks, and saying so.
 
 How far the grass is drawn (enabled, draw distance, the end of each level of detail) is not part of a biome: it is a quality setting of the renderer ([FEATURES](FEATURES.md)).
 
@@ -54,7 +58,7 @@ A conifer of the forest is a model too ([TREES](TREES.md#on-the-map)), and every
 
 The panels of the Asset Library while a biome is open (`ui/library.rs`, `shell/docks.rs`; the state is in `editor/biome_editor.rs`):
 
-* **Biome** (`ui/biome_panel.rs`): forest density; **Add a tree** (a copy of a tree of the library, with heights of 0.7 to 1.3 times its own) and **Add a model** (a model of the library, with scales of 0.8 to 1.2), either of which can also be dragged onto the panel and gets the average share of the others; the list of trees and models with the chance of each (its share over the total) and, for the selected one, name, share, the two heights (with a button that reads the saved tree of the same name again) or the two scales, and a button that removes it; the grass (density, height, colour); and the group **On the map**.
+* **Biome** (`ui/biome_panel.rs`): forest density; **Add a tree** (a tree of the library, with heights of 0.7 to 1.3 times its own) and **Add a model** (a model of the library, with scales of 0.8 to 1.2), either of which can also be dragged onto the panel and gets the average share of the others; the list of trees and models with the chance of each (its share over the total) and, for the selected one, name, share, the two heights or the two scales, and a button that removes it; the grass (density, height, colour); and the group **On the map**.
 * **Biome preview** (`ui/biome_preview.rs`): the scene drawn by the renderer, with its sky, its light and its grass, seen from a camera of its own that flies like the one over the map (right button, WASD, Q/E, wheel for the speed) or, with the middle button, Shift + middle button and the wheel, moves around the middle of the patch as the [Orbit camera](EDITOR.md#camera-and-viewport) of the scene does (Home puts it back, the three rendering modes of the Viewport).
 
 The biomes are the `Name.biome.toml` files of the [content folder](CONTENT.md) (`editor/asset_folder.rs`). The name of a biome is that of its file.
@@ -69,7 +73,7 @@ The preview needs a map to draw: the renderer has a second world for it, the pat
 
 ## Files
 
-`.biome.toml` (`biomes/file.rs`) is [TOML](CONTENT.md#text-files-text_filers): `version = 1`, the keys of `Biome::visit` and `Biome::visit_lod`, then a `[[trees]]` table per tree, with `name`, `model` (the identity, for those that are models, whose other keys are `share`, `scale_min` and `scale_max`) and the keys of a [tree file](TREES.md#saved-trees). A missing value is the default one (for the parameters of a tree, the default of the tree editor), and a number out of its range is clamped. The `.rgbiome` files of older versions are still read. `RG_BIOME=file` gives the first map of the editor that biome.
+`.biome.toml` (`biomes/file.rs`) is [TOML](CONTENT.md#text-files-text_filers): `version = 1`, the keys of `Biome::visit` and `Biome::visit_lod`, then a `[[trees]]` table per tree, with `name`, `share` and either `tree` (the identity of a [tree of the library](TREES.md#saved-trees), with `height_min` and `height_max`) or `model` (that of a model, with `scale_min` and `scale_max`). A table with neither is a conifer that holds its parameters and distances itself, with the keys of a tree file, as biomes did before; it is read, and written only for a tree that could not be added to the library. A missing value is the default one, and a number out of its range is clamped. The `.rgbiome` files of older versions are still read. `RG_BIOME=file` gives the first map of the editor that biome.
 
 In a `.map.toml` the biome is `[biome]`. Inside an old `.rgterrain` it is flag 128 ([TERRAIN](TERRAIN.md), file format); the distances of the levels of detail of its trees are flag 2048, at the end of the same section, written only if one tree has other than the default distances; its models are flag 16384, in the same section (`biomes::binary`).
 

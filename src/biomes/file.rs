@@ -1,6 +1,6 @@
-//! `.biome.toml`: a biome as text. It holds the whole parameters of each conifer, not a
-//! name to look up, so they do not depend on the library that it was made from. A model is
-//! named by its identity. The name of the biome is that of its file.
+//! `.biome.toml`: a biome as text. It names each tree and each model of the library by its
+//! identity, and holds only how the biome sows it. The name of the biome is that of its
+//! file.
 //!
 //! ```toml
 //! version = 1
@@ -9,9 +9,9 @@
 //!
 //! [[trees]]
 //! name = "Pine"
+//! tree = "5be0447ac1d2903f"
 //! share = 60.0
 //! height_min = 11.0
-//! lod0_end_m = 45.0
 //!
 //! [[trees]]
 //! name = "Rock"
@@ -19,14 +19,17 @@
 //! scale_min = 0.8
 //! ```
 //!
-//! A value that the file lacks is that of the default biome (for a tree, the default
-//! parameters of the tree editor), and a number out of its range comes back into it.
+//! A value that the file lacks is that of the default biome, and a number out of its range
+//! comes back into it.
+//!
+//! A conifer without a `tree` holds its parameters and distances itself, as the biomes
+//! did before the trees had identities: the editor makes it a tree of the library.
 //!
 //! `.rgbiome`, the `key=value` lines that a biome was before, is still read.
 
-use super::biome::{clean_name, Biome, BiomeTree, MAX_TREES};
+use super::biome::{clean_name, Biome, BiomeTree, Source, TreeKind, MAX_TREES};
 use crate::{
-    ecs::id::ModelId,
+    ecs::id::{ModelId, TreeId},
     text_file::{self, Reader},
     trees::params::{ConiferParams, Field},
 };
@@ -36,11 +39,27 @@ use toml_edit::{ArrayOfTables, DocumentMut, Item, Table};
 pub const SUFFIX: &str = ".biome.toml";
 pub const OLD_EXTENSION: &str = "rgbiome";
 const VERSION: u32 = 1;
+/// The keys of the numbers of a conifer that a biome holds when it names its tree. The
+/// others are those of the tree.
+const SOWING: [&str; 3] = ["share", "height_min", "height_max"];
 
 /// The key of a number of a tree, `tree.N.key`, as the tree and the key.
 fn of_tree(key: &str) -> Option<(usize, &str)> {
     let (at, key) = key.strip_prefix("tree.")?.split_once('.')?;
     Some((at.parse().ok()?, key))
+}
+
+/// The tree of the library that an entry names.
+fn reference(tree: &BiomeTree) -> Option<TreeId> {
+    match tree.kind {
+        TreeKind::Conifer { source, .. } => source.id(),
+        TreeKind::Model { .. } => None,
+    }
+}
+
+/// Whether the file of a biome holds the number `key` of an entry.
+fn held(reference: Option<TreeId>, key: &str) -> bool {
+    reference.is_none() || SOWING.contains(&key)
 }
 
 /// A biome as the keys of a text: those of its own file, and of the biome of a map.
@@ -55,12 +74,17 @@ pub fn document(biome: &Biome) -> DocumentMut {
             if let Some(id) = tree.model_id() {
                 table["model"] = text_file::identity(id.bits());
             }
+            if let Some(id) = reference(tree) {
+                table["tree"] = text_file::identity(id.bits());
+            }
             table
         })
         .collect();
     let mut copy = biome.clone();
+    let references: Vec<_> = biome.trees.iter().map(reference).collect();
     let mut write = |key: &str, field: Field| match of_tree(key) {
-        Some((at, key)) => trees[at][key] = text_file::field(&field),
+        Some((at, key)) if held(references[at], key) => trees[at][key] = text_file::field(&field),
+        Some(_) => {}
         None => out[key] = text_file::field(&field),
     };
     copy.visit(&mut write);
@@ -84,14 +108,24 @@ pub fn decode(mut file: Reader) -> Result<Biome, String> {
         let name = clean_name(name);
         let tree = match table.identity("model")?.and_then(ModelId::from_bits) {
             Some(id) => BiomeTree::model(&name, id),
-            None => BiomeTree::new(&name, ConiferParams::default()),
+            None => {
+                let mut tree = BiomeTree::new(&name, ConiferParams::default());
+                if let TreeKind::Conifer { source, .. } = &mut tree.kind {
+                    if let Some(id) = table.identity("tree")?.and_then(TreeId::from_bits) {
+                        *source = Source::Library(id);
+                    }
+                }
+                tree
+            }
         };
         biome.trees.push(tree);
     }
+    let references: Vec<_> = biome.trees.iter().map(reference).collect();
     let mut failed = Ok(());
     let mut read = |key: &str, field: Field| {
         failed = std::mem::replace(&mut failed, Ok(())).and_then(|()| match of_tree(key) {
-            Some((at, key)) => tables[at].field(key, field),
+            Some((at, key)) if held(references[at], key) => tables[at].field(key, field),
+            Some(_) => Ok(()),
             None => file.field(key, field),
         });
     };
@@ -182,7 +216,6 @@ pub fn save(biome: &Biome, path: &Path) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::biomes::biome::TreeKind;
     use crate::trees::lod::LodDistances;
 
     /// What a biome writes reads back as the same biome.
@@ -202,6 +235,7 @@ mod tests {
         biome.trees.push(BiomeTree {
             name: "Spruce".into(),
             kind: TreeKind::Conifer {
+                source: Source::Own,
                 params: crate::trees::params::ConiferParams::SPRUCE,
                 lod: crate::trees::lod::LodDistances {
                     ends_m: [30.0, 80.0, 200.0, 1800.0],
@@ -224,6 +258,31 @@ mod tests {
         let mut read = decode(Reader::new(&text_file::parse(&text, VERSION).unwrap())).unwrap();
         read.name.clone_from(&biome.name);
         assert_eq!(read, biome, "{text}");
+    }
+
+    /// A tree of the library is only named: its shape and distances are not written,
+    /// and a file that gives both is refused.
+    #[test]
+    fn a_referenced_tree_is_only_named() {
+        let mut biome = Biome::default();
+        let mut tree = BiomeTree::new("Spruce", ConiferParams::default());
+        if let TreeKind::Conifer {
+            source,
+            height_max_m,
+            ..
+        } = &mut tree.kind
+        {
+            *source = Source::Library(TreeId::random());
+            *height_max_m = 19.5;
+        }
+        biome.trees.push(tree);
+        let text = document(&biome).to_string();
+        assert!(!text.contains("seed") && !text.contains("lod0"), "{text}");
+        let mut read = decode(Reader::new(&text_file::parse(&text, VERSION).unwrap())).unwrap();
+        read.name.clone_from(&biome.name);
+        assert_eq!(read, biome, "{text}");
+        let both = format!("{text}seed = 3\n");
+        assert!(decode(Reader::new(&text_file::parse(&both, VERSION).unwrap())).is_err());
     }
 
     /// An old file that names two trees and sets some of their numbers reads as that

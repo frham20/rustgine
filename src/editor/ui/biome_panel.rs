@@ -28,7 +28,7 @@ pub fn draw(ui: &Ui, state: &mut EditorState, error: &mut Option<String>) {
             general(ui, column, state);
         }
         if section(ui, "Trees and models", true) {
-            added = trees(ui, column, state, error);
+            added = trees(ui, column, state);
         }
         if section(ui, "Grass", true) {
             grass(ui, column, &mut state.biomes.edited.grass);
@@ -72,7 +72,7 @@ fn add(state: &mut EditorState, asset: &Asset) -> Result<(), String> {
         biome.trees.iter().map(|tree| tree.share).sum::<f32>() / biome.trees.len() as f32
     };
     let added = match asset {
-        Asset::Tree(name) => tree_for(biome, name, state.current_tree(name)?, share)?,
+        Asset::Tree(name) => tree_for(biome, name, state.saved_tree(name)?, share)?,
         Asset::Model(id) => model_for(biome, &state.asset_name(asset), *id, share)?,
         Asset::Biome(_) | Asset::Material(_) | Asset::Texture(_) => return Ok(()),
     };
@@ -83,12 +83,7 @@ fn add(state: &mut EditorState, asset: &Asset) -> Result<(), String> {
 }
 
 /// Returns what is to be added.
-fn trees(
-    ui: &Ui,
-    column: f32,
-    state: &mut EditorState,
-    error: &mut Option<String>,
-) -> Option<Drag> {
+fn trees(ui: &Ui, column: f32, state: &mut EditorState) -> Option<Drag> {
     let names = state.tree_editor.library.names();
     let choices: Vec<_> = names.iter().map(|name| (name.as_str(), "")).collect();
     let picked = {
@@ -97,8 +92,8 @@ fn trees(
     };
     tooltip(
         ui,
-        "Adds a copy of a tree of the library. A tree that is dragged onto the panel does the \
-         same.",
+        "Adds a tree of the library, which the biome grows as it is saved there. A tree \
+         that is dragged onto the panel does the same.",
     );
     let mut added = picked.map(|index| Drag::Asset(Asset::Tree(names[index].clone())));
     let models = state.models.entries();
@@ -129,17 +124,21 @@ fn trees(
         } else {
             0.0
         };
-        let missing = tree
+        let missing = if tree
             .model_id()
-            .is_some_and(|id| state.models.name(id).is_none());
+            .is_some_and(|id| state.models.name(id).is_none())
+        {
+            Some("Missing model")
+        } else {
+            tree.is_missing().then_some("Missing tree")
+        };
         let actions = ui.line(
             i,
             Line {
                 name: tree.name.clone(),
-                detail: if missing {
-                    "Missing model".into()
-                } else {
-                    format!("{percent:.0} %")
+                detail: match missing {
+                    Some(missing) => missing.into(),
+                    None => format!("{percent:.0} %"),
                 },
                 selected: i == editor.selected,
                 takes: Takes::Flora,
@@ -166,40 +165,25 @@ fn trees(
         "How common it is next to the others of the biome. The percentage in the list is \
          its chance. 0 never grows it.",
     );
+    let gone = tree.is_missing();
     match &mut tree.kind {
         TreeKind::Conifer {
-            params,
-            lod,
             height_min_m,
             height_max_m,
+            ..
         } => {
+            if gone {
+                ui.text_wrapped(
+                    "The library no longer has this tree: the forest grows nothing of it. \
+                     Remove it from the biome, or add another.",
+                );
+            }
             label(ui, column, "Min height");
             height_slider(ui, "##tree_min", height_min_m);
             label(ui, column, "Max height");
             height_slider(ui, "##tree_max", height_max_m);
             *height_max_m = height_max_m.max(*height_min_m);
             tooltip(ui, "The forest grows the tree at a height between the two.");
-            // The tree of the library that has the name of this one.
-            let library = &state.tree_editor.library;
-            let again = library.find(&tree.name).is_some();
-            let reread = {
-                let _none = ui.disabled(!again);
-                ui.wide_button("Read it from the library again")
-            };
-            tooltip(
-                ui,
-                "The biome keeps a copy of its trees. This takes the saved tree of the same \
-                 name again.",
-            );
-            if reread {
-                match library.read(&tree.name) {
-                    Ok(saved) => {
-                        *params = saved.params;
-                        *lod = saved.lod;
-                    }
-                    Err(message) => *error = Some(message),
-                }
-            }
         }
         TreeKind::Model {
             id,

@@ -224,6 +224,8 @@ impl Follow {
         shell: &mut Shell,
         renderer: &mut Renderer,
     ) -> AppResult<bool> {
+        // A map that was opened or an undo can bring back trees as they were.
+        state.follow_trees();
         match std::mem::take(&mut state.change) {
             MapChange::None => {}
             MapChange::Region(rect) => renderer.map().update_map_region(&state.map, rect)?,
@@ -299,6 +301,7 @@ pub unsafe fn run(host: Host, renderer: &mut Renderer) -> AppResult<()> {
             Err(error) => eprintln!("RG_BIOME: {error}"),
         }
     }
+    state.follow_trees();
     renderer.map().load_map(&state.map)?;
     // The settings and the measurements that are read below can change it.
     let first_sky = state.map.atmosphere;

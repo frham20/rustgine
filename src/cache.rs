@@ -4,7 +4,10 @@
 //! folder can be deleted at any time. CPU only, no Direct3D.
 
 use crate::{
-    biomes::{self, biome::TreeKind},
+    biomes::{
+        self,
+        biome::{Source, TreeKind},
+    },
     content,
     ecs::id::ModelId,
     models::{
@@ -298,7 +301,7 @@ pub fn cook_all(content: &Path, cache: &Path) -> Report {
             Err(error) => report.failed.push(format!("{}: {error}", path.display())),
         }
     }
-    // The conifers of the trees and of the biomes.
+    // The conifers of the trees, and those that a biome holds itself.
     let mut conifers = Vec::new();
     for (_, path) in content::files(content, trees::file::SUFFIX) {
         match trees::file::load(&path) {
@@ -309,8 +312,12 @@ pub fn cook_all(content: &Path, cache: &Path) -> Report {
     for (_, path) in content::files(content, biomes::file::SUFFIX) {
         match biomes::file::load(&path) {
             Ok(biome) => conifers.extend(biome.trees.iter().filter_map(|tree| match tree.kind {
-                TreeKind::Conifer { params, .. } => Some(params),
-                TreeKind::Model { .. } => None,
+                TreeKind::Conifer {
+                    source: Source::Own,
+                    params,
+                    ..
+                } => Some(params),
+                TreeKind::Conifer { .. } | TreeKind::Model { .. } => None,
             })),
             Err(error) => report.failed.push(format!("{}: {error}", path.display())),
         }

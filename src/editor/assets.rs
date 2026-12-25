@@ -3,13 +3,14 @@
 //! imported, the textures also with the materials of a model.
 
 use super::{
+    asset_folder::AssetFolder,
     asset_tree::{move_path, FolderId},
     ui::{Workspace, WORKSPACES},
     EditorState,
 };
 use crate::{
-    biomes::biome::{Biome, BiomeTree, TreeKind, MAX_TREES},
-    ecs::id::{MaterialId, ModelId, TextureId},
+    biomes::biome::{Biome, BiomeTree, Source, TreeKind, MAX_TREES},
+    ecs::id::{MaterialId, ModelId, TextureId, TreeId},
     trees::{
         file::Tree,
         params::{MAX_HEIGHT_M, MIN_HEIGHT_M},
@@ -146,6 +147,7 @@ impl EditorState {
             Asset::Biome(name) => {
                 self.biomes.edited = self.biomes.library.open(name)?;
                 self.biomes.selected = 0;
+                self.follow_trees();
             }
             Asset::Model(id) => self.models.select(*id),
             Asset::Material(id) => self.materials.select(*id),
@@ -161,7 +163,10 @@ impl EditorState {
                 let tree = self.tree_editor.tree();
                 self.tree_editor.library.save(&tree)
             }
-            Workspace::Biomes => self.biomes.library.save(&self.biomes.edited),
+            Workspace::Biomes => {
+                self.biomes.edited = self.referred(self.biomes.edited.clone());
+                self.biomes.library.save(&self.biomes.edited)
+            }
             Workspace::Scene | Workspace::Models | Workspace::Materials | Workspace::Textures => {
                 Ok(())
             }
@@ -180,6 +185,7 @@ impl EditorState {
 
     /// The same for a biome.
     pub fn write_biome(&mut self, name: &str, biome: Biome) -> Result<(), String> {
+        let biome = self.referred(biome);
         self.biomes.library.replace(name, &biome)?;
         if self.biomes.library.opened() == Some(name) {
             self.biomes.edited = biome;
@@ -214,6 +220,7 @@ impl EditorState {
             }
             Asset::Biome(name) => {
                 let biome = self.current_biome(name)?;
+                let biome = self.referred(biome);
                 Asset::Biome(self.biomes.library.add(name, biome)?)
             }
             Asset::Model(id) => Asset::Model(self.models.duplicate(*id)?),
@@ -349,6 +356,7 @@ impl EditorState {
                 self.biomes.edited = biome;
             }
         }
+        self.follow_trees();
     }
 
     /// Reads the content folder and every file that is drawn again.
@@ -370,12 +378,92 @@ impl EditorState {
         editor.library.read(name)
     }
 
-    /// The same for a biome.
+    /// The same for a biome, with its trees as the library has them.
     pub fn current_biome(&self, name: &str) -> Result<Biome, String> {
-        if self.biomes.library.opened() == Some(name) {
-            return Ok(self.biomes.edited.clone());
+        let mut biome = if self.biomes.library.opened() == Some(name) {
+            self.biomes.edited.clone()
+        } else {
+            self.biomes.library.read(name)?
+        };
+        resolve(&self.tree_editor.library, &mut biome);
+        Ok(biome)
+    }
+
+    /// The identity of a tree of the library and the tree as it is saved, which is what
+    /// a biome grows.
+    pub fn saved_tree(&self, name: &str) -> Result<(TreeId, Tree), String> {
+        let saved = self.tree_editor.library.saved(name);
+        saved
+            .and_then(|(id, tree)| Some((TreeId::from_bits(id)?, *tree)))
+            .ok_or_else(|| format!("The file of the tree {name} cannot be read or written."))
+    }
+
+    /// Gives the trees of the biomes in memory what their trees are in the library, and
+    /// says which trees of the map have just gone from it.
+    pub fn follow_trees(&mut self) {
+        let library = &self.tree_editor.library;
+        let gone = resolve(library, &mut self.map.biome);
+        resolve(library, &mut self.biomes.edited);
+        self.biomes.library.amend(|biome| {
+            resolve(library, biome);
+        });
+        if !gone.is_empty() {
+            self.files.report(format!(
+                "The library no longer has these trees of the map, so the forest grows \
+                 nothing of them: {}.",
+                gone.join(", ")
+            ));
         }
-        self.biomes.library.read(name)
+    }
+
+    /// `biome` with each tree that it holds itself made a tree of the library, so that
+    /// its file only names it. One that the library has no tree of the shape of is added
+    /// to it, and one that cannot be added stays in the biome.
+    pub fn referred(&mut self, mut biome: Biome) -> Biome {
+        resolve(&self.tree_editor.library, &mut biome);
+        let mut added = Vec::new();
+        let mut failed = None;
+        for entry in &mut biome.trees {
+            let TreeKind::Conifer {
+                source,
+                params,
+                lod,
+                ..
+            } = &mut entry.kind
+            else {
+                continue;
+            };
+            if *source != Source::Own {
+                continue;
+            }
+            // One that an earlier entry has just added serves the next one.
+            let same = |tree: &Tree| tree.params == params.clamped();
+            if self.tree_editor.library.identity_of_one(same).is_none() {
+                let tree = Tree {
+                    params: params.clamped(),
+                    lod: *lod,
+                };
+                match self.tree_editor.library.add(&entry.name, tree) {
+                    Ok(name) => added.push(name),
+                    Err(error) => failed = Some(error),
+                }
+            }
+            let found = self.tree_editor.library.identity_of_one(same);
+            if let Some(id) = found.and_then(TreeId::from_bits) {
+                *source = Source::Library(id);
+            }
+        }
+        if let Some(error) = failed {
+            self.files.report(error);
+        } else if !added.is_empty() {
+            self.files.report(format!(
+                "The library had no tree of the shape of some trees of the biome {}. They \
+                 were added to it: {}.",
+                biome.name,
+                added.join(", ")
+            ));
+        }
+        biome
     }
 
     /// The asset of the biome of the map: the one of its name, or else a new one that
@@ -385,6 +473,8 @@ impl EditorState {
         if let Some(name) = self.biomes.library.find(&biome.name) {
             return Ok(Asset::Biome(name.to_owned()));
         }
+        self.map.biome = self.referred(self.map.biome.clone());
+        let biome = &self.map.biome;
         let name = self.biomes.library.add(&biome.name, biome.clone())?;
         Ok(Asset::Biome(name))
     }
@@ -399,14 +489,31 @@ impl EditorState {
     }
 }
 
+/// Gives each conifer of `biome` what its tree is in `library`: see `Biome::resolve`.
+fn resolve(library: &AssetFolder<Tree>, biome: &mut Biome) -> Vec<String> {
+    biome.resolve(
+        |id| library.identified(id.bits()).copied(),
+        |params| {
+            let same = |tree: &Tree| tree.params == params.clamped();
+            library.identity_of_one(same).and_then(TreeId::from_bits)
+        },
+    )
+}
+
 /// A tree of the library as `biome` takes it in: under a name that none of its trees has,
 /// and at about the height that it has in the library. Without a share, the forest never
 /// grows it.
-pub fn tree_for(biome: &Biome, name: &str, tree: Tree, share: f32) -> Result<BiomeTree, String> {
+pub fn tree_for(
+    biome: &Biome,
+    name: &str,
+    (id, tree): (TreeId, Tree),
+    share: f32,
+) -> Result<BiomeTree, String> {
     let height = tree.params.clamped().height_m;
     Ok(BiomeTree {
         name: name_in(biome, name)?,
         kind: TreeKind::Conifer {
+            source: Source::Library(id),
             params: tree.params,
             lod: tree.lod,
             height_min_m: (height * 0.7).clamp(MIN_HEIGHT_M, MAX_HEIGHT_M),

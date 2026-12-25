@@ -162,6 +162,9 @@ impl Mcp {
                 arguments,
                 reply,
             } = call;
+            // The call before this one can have changed a tree, or brought a map in, and
+            // no frame has been drawn since.
+            context.state.follow_trees();
             match dispatch(&mut context, &tool, &arguments) {
                 // A client that has given up is not an error.
                 Ok(Outcome::Done(done)) => drop(reply.send(done)),

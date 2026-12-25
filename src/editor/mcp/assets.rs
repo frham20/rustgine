@@ -188,7 +188,7 @@ fn tree_value(tree: Tree) -> Value {
 }
 
 fn biome_value(state: &EditorState, biome: &Biome) -> Value {
-    let trees: Vec<Value> = biome
+    let mut trees: Vec<Value> = biome
         .trees
         .iter()
         .map(|tree| match &tree.kind {
@@ -217,6 +217,12 @@ fn biome_value(state: &EditorState, biome: &Biome) -> Value {
             }),
         })
         .collect();
+    for (value, tree) in trees.iter_mut().zip(&biome.trees) {
+        // Its tree was deleted from the library, so the forest grows nothing of it.
+        if tree.is_missing() {
+            value["missing"] = json!(true);
+        }
+    }
     json!({
         "name": biome.name,
         "forest_density": rounded(biome.forest_density),
@@ -381,6 +387,30 @@ fn model_value(state: &EditorState, asset: &Asset) -> Result<Value, String> {
         "warnings": model.warnings,
         "used_by": model_users(state, id),
     }))
+}
+
+/// The biomes and the map that grow a tree of the library.
+fn tree_users(state: &EditorState, name: &str) -> Vec<String> {
+    let Ok((id, _)) = state.saved_tree(name) else {
+        return Vec::new();
+    };
+    let grows = |biome: &Biome| {
+        biome.trees.iter().any(
+            |tree| matches!(tree.kind, TreeKind::Conifer { source, .. } if source.id() == Some(id)),
+        )
+    };
+    let mut users: Vec<String> = state
+        .biomes
+        .library
+        .names()
+        .iter()
+        .filter(|biome| (state.current_biome(biome)).is_ok_and(|biome| grows(&biome)))
+        .map(|biome| format!("biome {biome}"))
+        .collect();
+    if grows(&state.map.biome) {
+        users.push("the biome of the map".into());
+    }
+    users
 }
 
 /// All that `get_asset` says of an asset.
@@ -738,7 +768,8 @@ pub fn delete(context: &mut Context, args: Args) -> Answer {
             Asset::Texture(id) => state.materials.users(id),
             Asset::Material(id) => state.models.users(id),
             Asset::Model(id) => model_users(state, id),
-            Asset::Tree(_) | Asset::Biome(_) => Vec::new(),
+            Asset::Tree(ref name) => tree_users(state, name),
+            Asset::Biome(_) => Vec::new(),
         };
         if !users.is_empty() {
             return Err(format!(
@@ -1000,7 +1031,7 @@ fn edit_biome(state: &EditorState, biome: &mut Biome, args: Args) -> Result<(), 
                 let Asset::Tree(name) = find(state, "tree", name)? else {
                     return Err("It is not a tree.".into());
                 };
-                tree_for(biome, &name, state.current_tree(&name)?, 100.0)?
+                tree_for(biome, &name, state.saved_tree(&name)?, 100.0)?
             }
             (None, Some(name)) => {
                 let asset = find(state, "model", name)?;
