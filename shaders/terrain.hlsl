@@ -91,8 +91,12 @@ GBuffer terrainSurface(float3 world, float3 n) {
     float dry = dryGround(world.y);
     bool ownMeadow = layerOwn(LAYER_MEADOW), ownFloor = layerOwn(LAYER_FOREST_FLOOR);
     bool ownEarth = layerOwn(LAYER_EARTH), ownRock = layerOwn(LAYER_ROCK);
+    // What was painted as scree or snow lies over the rest (geologySurface), and the
+    // materials under it make up the whole of what they give, not their share alone:
+    // or a half-painted place would be darker than both.
+    float laid = max(1 - ground.deposits.x - ground.deposits.y, 1e-3);
     // A rock of the map's own is laid by the geology, over all of its share.
-    float others = ownRock ? max(1 - material.rock, 1e-3) : 1;
+    float others = ownRock ? max(laid - material.rock, 1e-3) : laid;
 
     // The layers that keep the look of the program, then those that wear their own.
     float3 base = 0, own = 0;
@@ -172,12 +176,12 @@ GBuffer terrainSurface(float3 world, float3 n) {
     // or painted keeps its own look, which the mips of its pictures average.
     float range = distance(camera.xyz, world);
     float chosenShare = ownShare + (ownRock ? material.rock : 0);
-    base = lerp(base, distantHillside(world, n, footprint) * saturate(1 - chosenShare),
+    base = lerp(base, distantHillside(world, n, footprint) * saturate(laid - chosenShare),
                 0.94 * smoothstep(140, 750, range) * (1 - paintedShare));
     ground.color = (base + own) / others;
     ground.roughness = roughness / others;
     ground.gradient /= others;
-    ground.rock = material.rock;
+    ground.rock = material.rock / laid;
     GeologySurface geology = geologySurface(world, n, ground, paint);
     return materialSample(geology.color, geology.normal, 0, geology.roughness, MATERIAL_MATTE_GROUND);
 }

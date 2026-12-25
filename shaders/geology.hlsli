@@ -65,12 +65,23 @@ GeologySurface geologySurface(float3 p, float3 n, GroundCover ground, GroundPain
     float4 x = float4(1,0,0,p.x), y = float4(0,1,0,p.y), z = float4(0,0,1,p.z);
     float4 massField = geologyNoise(x * 0.0043, z * 0.0043, dx, dy);
     float mass = massField.w;
+    // The share of the materials under the painted scree and snow that the paint leaves
+    // to the ground.
+    float keptBelow = ground.keep / max(1 - ground.deposits.x - ground.deposits.y, 1e-3);
     // A material of the map covers all of the rock; the look of the program lets some of
     // the ground of the slope show through.
     float cliff = max(ground.rock * (ownRock ? 1.0 : 0.8),
-                      ground.keep * smoothstep(0.51, 0.79, steepness + 0.27 * timberline + 0.07 * (mass - 0.5)));
+                      saturate(keptBelow) * smoothstep(0.51, 0.79, steepness + 0.27 * timberline + 0.07 * (mass - 0.5)));
     float4 land = landformsAt(p.xz, dx.xz, dy.xz);
-    float2 deposit = depositsAt(p, n, land.rg, max(length(dx.xz),length(dy.xz))) * ground.keep + ground.deposits;
+    float2 deposit = depositsAt(p, n, land.rg, max(length(dx.xz),length(dy.xz)));
+    if (ground.keep < 1 || any(ground.deposits > 0)) {
+        // Where the brush painted, scree and snow are shares of the whole ground: what
+        // the ground places, in what the paint leaves to it, and what was painted. Snow
+        // lies over scree below, so the scree takes its share of what the snow leaves.
+        float snowShare = deposit.y * ground.keep + ground.deposits.y;
+        float screeShare = deposit.x * (1 - deposit.y) * ground.keep + ground.deposits.x;
+        deposit = float2(saturate(screeShare / max(1 - snowShare, 1e-3)), saturate(snowShare));
+    }
 
     // Only what a pixel shows is worked out: the rock for a cliff, the gravel for
     // a scree or a shingle, the snow for a snow field. A weight of exactly 0 takes
