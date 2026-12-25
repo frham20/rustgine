@@ -19,6 +19,7 @@ mod texture_view;
 mod tools;
 mod tree_editor;
 mod ui;
+mod watch;
 
 pub use shell::{capture, run};
 
@@ -157,6 +158,8 @@ pub struct EditorState {
     pub folders: asset_tree::AssetTree,
     /// What the import of the old libraries could not bring into the content folder.
     pub content_problems: Vec<String>,
+    /// Tells when another program has changed the content folder.
+    pub watch: watch::Watch,
     /// Where the model that is being imported goes, if not at the top of the library.
     pub import_into: Option<asset_tree::FolderId>,
     /// How the Asset Library looks at the chosen material, on its sphere.
@@ -210,6 +213,7 @@ impl EditorState {
             textures: texture_library::TextureLibrary::open(root.clone()),
             texture_view: Default::default(),
             texture_into: None,
+            watch: watch::Watch::new(root.clone()),
             folders: asset_tree::AssetTree::open(root),
             content_problems,
             import_into: None,

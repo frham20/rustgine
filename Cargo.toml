@@ -30,6 +30,7 @@ gpui-kit = { version = "=1.1.0", default-features = false, features = ["gpui-pre
 raw-window-handle = "0.6"
 serde_json = "1"
 toml_edit = "0.25"
+blake3 = "1"
 
 # One word differs from the published crate: the interface is the topmost layer of
 # the window, so that the scene can be under it.

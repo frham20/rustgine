@@ -4,3 +4,5 @@
 /content/**/*.rgmodel
 /content.importing/
 *.partial
+# What is made from the content, when it is asked for.
+/.cache/

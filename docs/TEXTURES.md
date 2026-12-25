@@ -29,7 +29,7 @@ Direct3D takes blocks only for a texture whose sides are multiples of 4: another
 
 With its levels, a texture of 2048 x 2048 takes 2.8 MB of video memory in BC1 or BC4, 5.6 MB in BC5 or BC7 and 22 MB without compression.
 
-**When it is compressed** (`textures/cook.rs`). The files keep the picture and the settings only. The loading thread of the models decodes it, makes the levels and compresses them each time the texture is loaded, with the ISPC kernels of the crate `intel_tex_2`, on all the cores; BC7 uses its fastest settings. A texture of 2048 x 1024 takes about 0.3 s in BC7 on four cores, and less in the other formats.
+**When it is compressed** (`textures/cook.rs`). The files keep the picture and the settings only. The first time the texture is loaded, the loading thread of the models decodes the picture, makes the levels and compresses them, with the ISPC kernels of the crate `intel_tex_2`, on all the cores; BC7 uses its fastest settings. A texture of 2048 x 1024 takes about 0.3 s in BC7 on four cores, and less in the other formats. The result goes to the [cache](CONTENT.md#the-cache-cachers), from which the next loads read it.
 
 ## Files `Name.texture.toml` and its picture (`textures/file.rs`)
 

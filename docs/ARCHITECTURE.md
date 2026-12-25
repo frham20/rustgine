@@ -2,7 +2,7 @@
 
 One executable, two modes: the **editor** (default) and the **runtime** (`--runtime`, a fly-through of the default map). Both draw with the same `Renderer`. x64 Windows, Direct3D 12, one direct queue, no engine framework.
 
-Dependencies (`Cargo.toml`): `windows`, `glam`, `rayon`, `gpui-kit` (the interface of the editor, pinned; it needs Rust 1.100 and `fxc.exe`), `raw-window-handle` and `serde_json` (its window and its saved layouts), `png` (the icon atlas and the pictures of the models), `toml_edit` (the text files of the content, written with their comments kept), `intel_tex_2` (the block compression of the [textures](TEXTURES.md); ISPC kernels that come built), `openusd`, `openusd-schemas` and `zune-jpeg` (the import of [models](MODELS.md)), `meshopt` (their missing levels of detail; it compiles C++, so the build needs the compiler of the Visual Studio Build Tools). Feature `alloc-stats` counts allocations.
+Dependencies (`Cargo.toml`): `windows`, `glam`, `rayon`, `gpui-kit` (the interface of the editor, pinned; it needs Rust 1.100 and `fxc.exe`), `raw-window-handle` and `serde_json` (its window and its saved layouts), `png` (the icon atlas and the pictures of the models), `toml_edit` (the text files of the content, written with their comments kept), `blake3` (the names of the entries of the cache; it compiles assembly with the Build Tools too), `intel_tex_2` (the block compression of the [textures](TEXTURES.md); ISPC kernels that come built), `openusd`, `openusd-schemas` and `zune-jpeg` (the import of [models](MODELS.md)), `meshopt` (their missing levels of detail; it compiles C++, so the build needs the compiler of the Visual Studio Build Tools). Feature `alloc-stats` counts allocations.
 
 ## Source layout
 
@@ -36,11 +36,12 @@ Dependencies (`Cargo.toml`): `windows`, `glam`, `rayon`, `gpui-kit` (the interfa
 | `src/materials.rs`, `src/materials/` | The PBR materials of the library and the `.material.toml` file ([MATERIALS](MATERIALS.md)) (no Direct3D) |
 | `src/textures.rs`, `src/textures/` | The textures of the library, their mip levels and compression, the `.texture.toml` file ([TEXTURES](TEXTURES.md)) (no Direct3D) |
 | `src/content.rs`, `src/text_file.rs` | The [content folder](CONTENT.md) and its TOML files (no Direct3D) |
+| `src/cache.rs` | The [cache](CONTENT.md#the-cache-cachers) of what is made from the content for the GPU (no Direct3D) |
 | `shaders/` | HLSL, compiled by `build.rs` with DXC and embedded |
 | `assets/` | Terrain tiles (DDS, see [assets/terrain/README.md](../assets/terrain/README.md)), cloud noise, icon atlas |
 | `tools/` | Python scripts that bake the cloud noise and the rock detail slopes |
 
-**Dependency rule:** the editor depends on the engine, never the reverse. `src/terrain/map.rs`, `generator/`, `trees.rs`, `vista.rs`, `water.rs`, `surroundings.rs`, `floor.rs`, everything in `src/trees/`, `src/roads/` and everything in `src/biomes/`, `src/ecs/`, `src/models/`, `src/materials/`, `src/textures/`, `src/vehicle/`, `src/airplane/`, `src/atmosphere.rs`, `src/content.rs` and `src/text_file.rs` use no Direct3D. Nor does `src/logic/`, which only asks `renderer::Models` about the models that it moves.
+**Dependency rule:** the editor depends on the engine, never the reverse. `src/terrain/map.rs`, `generator/`, `trees.rs`, `vista.rs`, `water.rs`, `surroundings.rs`, `floor.rs`, everything in `src/trees/`, `src/roads/` and everything in `src/biomes/`, `src/ecs/`, `src/models/`, `src/materials/`, `src/textures/`, `src/vehicle/`, `src/airplane/`, `src/atmosphere.rs`, `src/content.rs`, `src/text_file.rs` and `src/cache.rs` use no Direct3D. Nor does `src/logic/`, which only asks `renderer::Models` about the models that it moves.
 
 ## Startup (`main.rs`)
 

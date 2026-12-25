@@ -3,13 +3,15 @@
 //! shared, so that two materials of the same texture take its memory once.
 
 use crate::{
+    cache,
     ecs::id::TextureId,
     gpu::{texture, Descriptors},
     renderer::sampled_texture::upload_mips,
-    textures::{self, cook::Cooked, Format, TextureFiles},
+    textures::{cook::Cooked, Format, TextureFiles},
 };
 use std::{
     collections::HashMap,
+    path::PathBuf,
     sync::{Arc, Weak},
 };
 use windows::{
@@ -42,10 +44,20 @@ pub(super) struct TextureUpload {
 
 /// The textures that the loading thread made and that something still holds, each with
 /// the revision of its file.
-#[derive(Default)]
-pub(super) struct TextureCache(HashMap<TextureId, (u64, Weak<GpuTexture>)>);
+pub(super) struct TextureCache {
+    held: HashMap<TextureId, (u64, Weak<GpuTexture>)>,
+    /// The folder of the cache of cooked textures.
+    cooked: Option<PathBuf>,
+}
 
 impl TextureCache {
+    pub fn new(cooked: Option<PathBuf>) -> Self {
+        Self {
+            held: HashMap::new(),
+            cooked,
+        }
+    }
+
     /// The texture `id` of the library, made now if nothing holds it. `uploads` gets
     /// the commands that fill one that is made.
     pub unsafe fn fetch(
@@ -57,19 +69,17 @@ impl TextureCache {
     ) -> std::result::Result<Arc<GpuTexture>, String> {
         let file = files.get(&id).ok_or("A texture is not in the library.")?;
         let held = self
-            .0
+            .held
             .get(&id)
             .and_then(|(revision, held)| held.upgrade().filter(|_| *revision == file.revision));
         if let Some(held) = held {
             return Ok(held);
         }
         let failed = |error| format!("{}: {error}", file.path.display());
-        let cooked = textures::file::load(&file.path)
-            .and_then(|(_, texture)| textures::cook::cook(&texture))
-            .map_err(failed)?;
+        let (cooked, _) = cache::texture(&file.path, self.cooked.as_deref()).map_err(failed)?;
         let upload = upload(device, &cooked).map_err(|error| failed(error.to_string()))?;
         let made = upload.texture.clone();
-        self.0.insert(id, (file.revision, Arc::downgrade(&made)));
+        self.held.insert(id, (file.revision, Arc::downgrade(&made)));
         uploads.push(upload);
         Ok(made)
     }

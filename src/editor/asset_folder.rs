@@ -75,7 +75,8 @@ pub struct AssetFolder<T> {
     names: Vec<String>,
     /// The file of each, in the same order.
     paths: Vec<PathBuf>,
-    /// The files that are not listed: another has their name.
+    /// What is wrong with files: one that another has the name of is not listed, and
+    /// one that cannot be read cannot be opened.
     ignored: Vec<String>,
     open: Option<Open<T>>,
     kind: PhantomData<T>,
@@ -116,6 +117,10 @@ impl<T: Saved> AssetFolder<T> {
                 let why = format!("{}: another {kind} has its name.", path.display());
                 self.ignored.push(why);
             } else {
+                // It stays in the list, to be fixed.
+                if let Err(error) = T::load(&path) {
+                    self.ignored.push(format!("{name}: {error}"));
+                }
                 self.names.push(name);
                 self.paths.push(path);
             }

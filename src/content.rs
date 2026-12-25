@@ -5,6 +5,7 @@
 use std::{
     env, fs,
     path::{Path, PathBuf},
+    time::SystemTime,
 };
 
 const FOLDER: &str = "content";
@@ -73,6 +74,34 @@ pub fn files(root: &Path, suffix: &str) -> Vec<(String, PathBuf)> {
     });
     files.sort_by_cached_key(|(name, path)| (name.to_lowercase(), path.clone()));
     files
+}
+
+/// What tells a file from what it was before: when it was written, and its length.
+pub type Stamp = (Option<SystemTime>, u64);
+
+/// The stamp of the file at `path`, that of no file if there is none.
+pub fn stamp(path: &Path) -> Stamp {
+    fs::metadata(path).map_or_else(
+        |_| Stamp::default(),
+        |file| (file.modified().ok(), file.len()),
+    )
+}
+
+/// The files and the folders of the content, each with its stamp, by path. Two that
+/// are the same say that nothing changed in between.
+pub fn snapshot(root: &Path) -> Vec<(PathBuf, Stamp)> {
+    let mut all = Vec::new();
+    walk(root, &mut |path, is_folder| {
+        // A folder is written to when what it holds is, which its files say.
+        let stamp = if is_folder {
+            Stamp::default()
+        } else {
+            stamp(&path)
+        };
+        all.push((path, stamp));
+    });
+    all.sort();
+    all
 }
 
 /// The folders of the content, those that hold others before them.

@@ -133,7 +133,7 @@ impl Loader {
         let (done, answers) = channel();
         let device = device.clone();
         thread::spawn(move || {
-            let mut cache = TextureCache::default();
+            let mut cache = TextureCache::new(crate::cache::root());
             for Request { ticket, source } in work {
                 let of_model = |model: std::result::Result<Model, String>| {
                     model.and_then(|model| {

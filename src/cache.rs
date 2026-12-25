@@ -1,0 +1,184 @@
+//! The cache of the assets in the form that the GPU takes, made from the content when
+//! it is first asked for. An entry is named by the hash of all that it is made from, so
+//! that what changes gets another one and nothing has to be told that it is stale. The
+//! folder can be deleted at any time. CPU only, no Direct3D.
+
+use crate::{
+    content,
+    models::file::{write, Reader, Writer},
+    textures::{self, cook::Cooked, Format},
+};
+use std::{
+    env, fs,
+    path::{Path, PathBuf},
+};
+
+/// What a cache is made for. Another platform would keep its own beside it.
+const PLATFORM: &str = "windows-d3d12";
+const MAGIC: &[u8; 8] = b"RGCOOKED";
+/// Changes when what is cooked from the same texture does.
+const TEXTURE_VERSION: u32 = 1;
+const TEXTURE_EXTENSION: &str = "tex";
+/// The formats, by the number that an entry gives them.
+const FORMATS: [Format; 7] = [
+    Format::Rgba8,
+    Format::R8,
+    Format::Bc1,
+    Format::Bc3,
+    Format::Bc4,
+    Format::Bc5,
+    Format::Bc7,
+];
+
+/// The folder of the cache: `RG_CACHE`, or else `.cache` beside the content folder.
+pub fn root() -> Option<PathBuf> {
+    if let Some(folder) = env::var_os("RG_CACHE") {
+        return Some(folder.into());
+    }
+    let content = content::root()?;
+    Some(content.parent()?.join(".cache").join(PLATFORM))
+}
+
+fn encode(cooked: &Cooked) -> Vec<u8> {
+    let mut out = Writer::default();
+    out.0.extend(MAGIC);
+    let format = FORMATS.iter().position(|&format| format == cooked.format);
+    out.count(format.unwrap_or_default());
+    out.word(u32::from(cooked.srgb));
+    out.word(cooked.size[0]);
+    out.word(cooked.size[1]);
+    out.word(cooked.levels);
+    out.0.extend_from_slice(&cooked.data);
+    out.0
+}
+
+/// What an entry holds, if it is whole.
+fn decode(bytes: &[u8]) -> Result<Cooked, String> {
+    let mut entry = Reader(bytes);
+    if entry.take(MAGIC.len())? != MAGIC {
+        return Err("It is not an entry of the cache.".into());
+    }
+    let format = *FORMATS
+        .get(entry.word()? as usize)
+        .ok_or("Its format is not known.")?;
+    let srgb = entry.word()? != 0;
+    let size = [entry.word()?, entry.word()?];
+    let levels = entry.word()?;
+    if size.contains(&0) || !(1..=32).contains(&levels) {
+        return Err("It is damaged.".into());
+    }
+    // The upload reads as much as the levels take.
+    let bytes: u64 = (0..levels)
+        .map(|level| format.level_bytes(size.map(|side| (side >> level).max(1))))
+        .sum();
+    if entry.0.len() as u64 != bytes {
+        return Err("It is cut short or damaged.".into());
+    }
+    Ok(Cooked {
+        format,
+        srgb,
+        size,
+        levels,
+        data: entry.0.to_vec(),
+    })
+}
+
+/// The texture of the file at `path` as the GPU takes it, from the cache if it is
+/// there, or else made and kept. The flag says whether it had to be made.
+pub fn texture(path: &Path, cache: Option<&Path>) -> Result<(Cooked, bool), String> {
+    let source = textures::file::Source::read(path)?;
+    let entry = cache.map(|cache| {
+        let mut hasher = blake3::Hasher::new();
+        hasher.update(&TEXTURE_VERSION.to_le_bytes());
+        source.hash(&mut hasher);
+        let name = hasher.finalize().to_hex();
+        cache.join(format!("{name}.{TEXTURE_EXTENSION}"))
+    });
+    let held = entry
+        .as_ref()
+        .and_then(|entry| decode(&fs::read(entry).ok()?).ok());
+    if let Some(cooked) = held {
+        return Ok((cooked, false));
+    }
+    let (_, texture) = source.texture()?;
+    let cooked = textures::cook::cook(&texture)?;
+    if let Some(entry) = entry {
+        let kept = entry
+            .parent()
+            .map_or(Ok(()), fs::create_dir_all)
+            .and_then(|()| write(&encode(&cooked), &entry));
+        // It is drawn all the same, and cooked again the next time.
+        if let Err(error) = kept {
+            eprintln!("Could not keep {} in the cache: {error}", path.display());
+        }
+    }
+    Ok((cooked, true))
+}
+
+/// What `cook_all` did.
+#[derive(Default)]
+pub struct Report {
+    /// Cooked now.
+    pub made: u32,
+    /// Already there.
+    pub there: u32,
+    /// The files that could not be cooked, and why.
+    pub failed: Vec<String>,
+}
+
+/// Puts in the cache all that the content needs and it does not hold yet.
+pub fn cook_all(content: &Path, cache: &Path) -> Report {
+    let mut report = Report::default();
+    for (_, path) in content::files(content, textures::file::SUFFIX) {
+        match texture(&path, Some(cache)) {
+            Ok((_, true)) => report.made += 1,
+            Ok((_, false)) => report.there += 1,
+            Err(error) => report.failed.push(format!("{}: {error}", path.display())),
+        }
+    }
+    report
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        ecs::id::TextureId,
+        models::model::Picture,
+        textures::{Kind, Texture},
+    };
+
+    /// A texture is cooked once, again when what it is made from changes, and again
+    /// when its entry is damaged.
+    #[test]
+    fn a_texture_is_cooked_once() {
+        let picture = Picture {
+            size: [8, 8],
+            rgba: (0..8 * 8 * 4).map(|i| (i % 253) as u8).collect(),
+        };
+        let mut texture = Texture::new("a.png", &picture, Kind::Color).unwrap();
+        let id = TextureId::random();
+        let folder = env::temp_dir().join(format!("rustgine-cache-{:x}", id.bits()));
+        let (content, cache) = (folder.join("content"), folder.join("cache"));
+        fs::create_dir_all(&content).unwrap();
+        let path = content.join(format!("A{}", textures::file::SUFFIX));
+        textures::file::save(id, &texture, &path).unwrap();
+
+        let made = cook_all(&content, &cache);
+        assert_eq!((made.made, made.there), (1, 0));
+        let (cooked, made) = super::texture(&path, Some(&cache)).unwrap();
+        assert!(!made);
+        assert_eq!(cooked.data, textures::cook::cook(&texture).unwrap().data);
+
+        texture.mipmaps = false;
+        textures::file::save(id, &texture, &path).unwrap();
+        let (cooked, made) = super::texture(&path, Some(&cache)).unwrap();
+        assert!(made && cooked.levels == 1);
+
+        for entry in fs::read_dir(&cache).unwrap() {
+            fs::write(entry.unwrap().path(), MAGIC).unwrap();
+        }
+        assert!(super::texture(&path, Some(&cache)).unwrap().1);
+        fs::remove_dir_all(folder).unwrap();
+    }
+}

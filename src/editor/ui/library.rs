@@ -448,7 +448,7 @@ fn assets(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
         .concat();
         if !ignored.is_empty() {
             ui.space();
-            ui.text_dim("Not listed");
+            ui.text_dim("Files with problems");
             for file in ignored {
                 ui.text_wrapped(file);
             }

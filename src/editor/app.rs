@@ -401,6 +401,9 @@ pub unsafe fn run(host: Host, renderer: &mut Renderer) -> AppResult<()> {
             if capture.is_none() {
                 shell.animation.advance(f64::from(seconds));
             }
+            if state.watch.changed() {
+                state.reload_content();
+            }
             if let Some(measure) = measure.as_mut() {
                 measure.before(&mut shell, &mut state);
             }

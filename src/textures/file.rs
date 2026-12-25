@@ -161,12 +161,59 @@ pub fn load_header(path: &Path) -> Result<(TextureId, Kind), String> {
     open(path).map(|(settings, _)| (settings.id, settings.kind))
 }
 
+/// What the files of a texture hold, its picture not decoded.
+pub struct Source {
+    settings: Settings,
+    picture: Vec<u8>,
+}
+
+impl Source {
+    pub fn read(path: &Path) -> Result<Self, String> {
+        let (settings, picture) = open(path)?;
+        let picture = fs::read(picture).map_err(|error| error.to_string())?;
+        Ok(Self { settings, picture })
+    }
+
+    /// Adds to `hasher` all that the form of the texture on the GPU is made from.
+    pub fn hash(&self, hasher: &mut blake3::Hasher) {
+        let settings = &self.settings;
+        let compression = match settings.compression {
+            Compression::Uncompressed => "none",
+            compression => format_key(compression).unwrap_or("auto"),
+        };
+        for word in [kind_key(settings.kind), compression] {
+            hasher.update(word.as_bytes());
+            hasher.update(&[0]);
+        }
+        hasher.update(&[u8::from(settings.mipmaps)]);
+        hasher.update(&settings.coverage.to_le_bytes());
+        hasher.update(&self.picture);
+    }
+
+    /// The texture, its picture decoded.
+    pub fn texture(self) -> Result<(TextureId, Texture), String> {
+        let decoded =
+            picture::decode(&self.picture).map_err(|error| format!("Its picture: {error}"))?;
+        let settings = self.settings;
+        let texture = Texture {
+            kind: settings.kind,
+            compression: settings.compression,
+            mipmaps: settings.mipmaps,
+            coverage: settings.coverage,
+            source: settings.source,
+            size: shrunk(decoded.size),
+            has_alpha: has_alpha(&decoded),
+            picture: self.picture.into(),
+        };
+        Ok((settings.id, texture))
+    }
+}
+
 /// The identity of a texture and what `Texture::content` says of it, without its
 /// picture being decoded.
 pub fn load_content(path: &Path) -> Result<(TextureId, u64), String> {
-    let (settings, picture) = open(path)?;
-    let bytes = fs::read(picture).map_err(|error| error.to_string())?;
-    let content = Texture::content_of_parts(settings.kind, settings.coverage, checksum(&bytes));
+    let Source { settings, picture } = Source::read(path)?;
+    let content = Texture::content_of_parts(settings.kind, settings.coverage, checksum(&picture));
     Ok((settings.id, content))
 }
 
@@ -179,20 +226,7 @@ fn shrunk(mut size: [u32; 2]) -> [u32; 2] {
 }
 
 pub fn load(path: &Path) -> Result<(TextureId, Texture), String> {
-    let (settings, picture) = open(path)?;
-    let bytes = fs::read(picture).map_err(|error| error.to_string())?;
-    let decoded = picture::decode(&bytes).map_err(|error| format!("Its picture: {error}"))?;
-    let texture = Texture {
-        kind: settings.kind,
-        compression: settings.compression,
-        mipmaps: settings.mipmaps,
-        coverage: settings.coverage,
-        source: settings.source,
-        size: shrunk(decoded.size),
-        has_alpha: has_alpha(&decoded),
-        picture: bytes.into(),
-    };
-    Ok((settings.id, texture))
+    Source::read(path)?.texture()
 }
 
 /// Writes the text of a texture, over its file if it has one, and its picture if that

@@ -7,7 +7,7 @@ use super::{
     texture_library::{self, TextureLibrary},
 };
 use crate::{
-    content,
+    content::{self, Stamp},
     ecs::id::{MaterialId, TextureId},
     materials::{self, file, Map, Params, Pbr, Slot},
     renderer::Models,
@@ -31,6 +31,8 @@ pub struct Entry {
     /// What `Pbr::content` says of it.
     content: u64,
     path: PathBuf,
+    /// Its file as it was when it was last read or written.
+    stamp: Stamp,
 }
 
 struct Selection {
@@ -107,6 +109,7 @@ impl Deposit {
             name,
             id,
             content,
+            stamp: content::stamp(&path),
             path,
         });
         Ok(id)
@@ -145,13 +148,15 @@ impl MaterialLibrary {
         &self.ignored
     }
 
-    /// Looks for the files again.
+    /// Looks for the files again. A material whose file changed is renewed; one whose
+    /// file can no longer be read stays as it was.
     pub fn scan(&mut self) {
         let root = self.root.as_deref();
         let found = root.map_or_else(Vec::new, |root| content::files(root, file::SUFFIX));
-        self.entries.clear();
+        let before = std::mem::take(&mut self.entries);
         self.ignored.clear();
         for (name, path) in found {
+            let stamp = content::stamp(&path);
             match file::load(&path) {
                 Ok((id, material)) => match self.name(id) {
                     Some(first) => {
@@ -163,21 +168,45 @@ impl MaterialLibrary {
                         id,
                         content: material.content(),
                         path,
+                        stamp,
                     }),
                 },
-                Err(error) => self.ignored.push(format!("{name}: {error}")),
+                Err(error) => {
+                    self.ignored.push(format!("{name}: {error}"));
+                    let kept = before.iter().find(|entry| entry.path == path);
+                    if let Some(kept) = kept.filter(|kept| self.name(kept.id).is_none()) {
+                        self.entries.push(kept.clone());
+                    }
+                }
             }
         }
-        if let Some(id) = self.selection.take().map(|selection| selection.id) {
-            self.select(id);
+        let changed: Vec<MaterialId> = self
+            .entries
+            .iter()
+            .filter(|entry| {
+                before
+                    .iter()
+                    .any(|old| old.id == entry.id && old.stamp != entry.stamp)
+            })
+            .map(|entry| entry.id)
+            .collect();
+        // The chosen one is read again if its file changed or left.
+        if let Some(id) = self.selected() {
+            if changed.contains(&id) || self.name(id).is_none() {
+                self.select(id);
+            }
         }
+        self.renewed.extend(changed);
     }
 
     /// Reads the folder and every file that is drawn again.
     pub fn read_again(&mut self) {
+        self.scan();
         self.renewed
             .extend(self.entries.iter().map(|entry| entry.id));
-        self.scan();
+        if let Some(id) = self.selected() {
+            self.select(id);
+        }
     }
 
     /// The name of a material, `None` if the library does not have it.
@@ -287,6 +316,7 @@ impl MaterialLibrary {
         let content = material.content();
         if let Some(entry) = self.entries.iter_mut().find(|entry| entry.id == id) {
             entry.content = content;
+            entry.stamp = content::stamp(&path);
         }
         self.renewed.push(id);
         Ok(())
@@ -423,5 +453,33 @@ impl MaterialLibrary {
         {
             models.set_params(*id, material.params);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A file changed by another program renews its material, and one that can no
+    /// longer be read leaves the material as it was.
+    #[test]
+    fn a_material_follows_its_file_while_it_can_be_read() {
+        let folder = format!("rustgine-materials-{:x}", MaterialId::random().bits());
+        let root = std::env::temp_dir().join(folder);
+        let mut library = MaterialLibrary::open(Some(root.clone()));
+        let id = library.add().unwrap();
+        let path = library.path(id).unwrap();
+        let text = fs::read_to_string(&path).unwrap();
+
+        fs::write(&path, format!("{text}roughness = \n")).unwrap();
+        library.scan();
+        assert!(library.path(id).is_some() && library.renewed.is_empty());
+        assert_eq!(library.ignored().len(), 1);
+
+        fs::write(&path, format!("{text}# Another length.\n")).unwrap();
+        library.scan();
+        assert_eq!(library.renewed, [id]);
+        assert!(library.ignored().is_empty());
+        fs::remove_dir_all(root).unwrap();
     }
 }

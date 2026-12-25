@@ -7,7 +7,7 @@ use super::{
 };
 use crate::{
     biomes::biome::Biome,
-    content,
+    content::{self, Stamp},
     ecs::id::{MaterialId, ModelId},
     materials::Pbr,
     models::{
@@ -37,6 +37,8 @@ pub struct Entry {
     pub name: String,
     pub id: ModelId,
     path: PathBuf,
+    /// Its file as it was when it was last read or written.
+    stamp: Stamp,
 }
 
 /// What the interface says about a model, read from its file when it is chosen.
@@ -152,14 +154,20 @@ impl ModelLibrary {
     pub fn scan(&mut self) {
         let root = self.root.as_deref();
         let found = root.map_or_else(Vec::new, |root| content::files(root, SUFFIX));
-        self.entries.clear();
+        let before = std::mem::take(&mut self.entries);
         self.ignored.clear();
         // Their files may be sound now.
         self.renewed.extend(self.failures.iter().map(|(id, _)| *id));
         for (name, path) in found {
             match file::load_id(&path) {
                 Ok(id) if self.name(id).is_none() => {
-                    self.entries.push(Entry { name, id, path });
+                    let stamp = content::stamp(&path);
+                    self.entries.push(Entry {
+                        name,
+                        id,
+                        path,
+                        stamp,
+                    });
                 }
                 Ok(id) => {
                     let first = self.name(id).unwrap_or_default();
@@ -168,9 +176,23 @@ impl ModelLibrary {
                 Err(error) => self.ignored.push(format!("{name}: {error}")),
             }
         }
-        if let Some(id) = self.selection.take().map(|selection| selection.id) {
-            self.select(id);
+        let changed: Vec<ModelId> = self
+            .entries
+            .iter()
+            .filter(|entry| {
+                before
+                    .iter()
+                    .any(|old| old.id == entry.id && old.stamp != entry.stamp)
+            })
+            .map(|entry| entry.id)
+            .collect();
+        // The chosen one is read again if its file changed or left.
+        if let Some(id) = self.selected() {
+            if changed.contains(&id) || self.name(id).is_none() {
+                self.select(id);
+            }
         }
+        self.renewed.extend(changed);
     }
 
     /// The name of a model, `None` if the library does not have it.
@@ -224,8 +246,13 @@ impl ModelLibrary {
             return Ok(());
         };
         let path = self.path(*id).ok_or("The model is missing.")?;
+        let id = *id;
         file::save_distances(&facts.distances, &path)
-            .map_err(|error| format!("Could not save {}\n\n{error}", path.display()))
+            .map_err(|error| format!("Could not save {}\n\n{error}", path.display()))?;
+        if let Some(entry) = self.entries.iter_mut().find(|entry| entry.id == id) {
+            entry.stamp = content::stamp(&path);
+        }
+        Ok(())
     }
 
     /// Gives a model another name. The scenes know it by its identity, so they keep it.

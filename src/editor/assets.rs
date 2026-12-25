@@ -300,6 +300,37 @@ impl EditorState {
         self.materials.scan();
     }
 
+    /// Takes in what another program changed in the content folder. The tree and the
+    /// biome that are open follow their files, unless they have edits of their own.
+    pub fn reload_content(&mut self) {
+        let tree = self.tree_editor.tree();
+        let tree_follows = !self.tree_editor.library.is_unsaved(&tree);
+        let biome_follows = !self.biomes.library.is_unsaved(&self.biomes.edited);
+        self.scan_libraries();
+        // One whose file cannot be read stays as it was.
+        let library = &mut self.tree_editor.library;
+        if let Some(name) = library.opened().map(str::to_owned).filter(|_| tree_follows) {
+            if let Ok(tree) = library.open(&name) {
+                self.tree_editor.params = tree.params;
+                self.tree_editor.lod = tree.lod;
+            }
+        }
+        let library = &mut self.biomes.library;
+        if let Some(name) = library
+            .opened()
+            .map(str::to_owned)
+            .filter(|_| biome_follows)
+        {
+            if let Ok(biome) = library.open(&name) {
+                self.biomes.selected = self
+                    .biomes
+                    .selected
+                    .min(biome.trees.len().saturating_sub(1));
+                self.biomes.edited = biome;
+            }
+        }
+    }
+
     /// Reads the content folder and every file that is drawn again.
     pub fn scan_assets(&mut self) {
         self.folders.read();

@@ -5,6 +5,7 @@ mod airplane;
 mod alloc_stats;
 mod atmosphere;
 mod biomes;
+mod cache;
 mod camera;
 mod capture;
 mod cli;
@@ -52,6 +53,9 @@ const CLIENT_SIZE: [i32; 2] = [1280, 720];
 type AppResult<T> = Result<T, Box<dyn std::error::Error>>;
 
 unsafe fn run(options: Options) -> AppResult<()> {
+    if options.cook {
+        return cook();
+    }
     if !options.runtime {
         return match &options.capture {
             Some(path) => editor::capture(&options, path),
@@ -71,6 +75,27 @@ unsafe fn run(options: Options) -> AppResult<()> {
         let _ = ShowWindow(window.handle, SW_SHOW);
     }
     runtime::run(&options, &window, &mut renderer)
+}
+
+/// Fills the cache with all that the content needs, and opens no window.
+fn cook() -> AppResult<()> {
+    let content = content::root().filter(|content| content.is_dir());
+    let content = content.ok_or("There is no content folder.")?;
+    let cache = cache::root().ok_or("There is no folder for the cache.")?;
+    let report = cache::cook_all(&content, &cache);
+    for failure in &report.failed {
+        eprintln!("{failure}");
+    }
+    println!(
+        "{} textures cooked, {} already in {}.",
+        report.made,
+        report.there,
+        cache.display()
+    );
+    match report.failed.len() {
+        0 => Ok(()),
+        failed => Err(format!("{failed} could not be cooked.").into()),
+    }
 }
 
 fn main() {

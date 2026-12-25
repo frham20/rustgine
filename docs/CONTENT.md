@@ -1,6 +1,6 @@
 # The content folder
 
-The assets of a project are files of one folder, `content/`, which Git can keep and a text editor can change. The Asset Library shows that folder, its folders included. The reading and writing are in `src/content.rs` and `src/text_file.rs` (no Direct3D).
+The assets of a project are files of one folder, `content/`, which Git can keep and a text editor can change. The Asset Library shows that folder, its folders included. The reading and writing are in `src/content.rs` and `src/text_file.rs`, the cache of what is made from it in `src/cache.rs` (no Direct3D).
 
 ## Where it is
 
@@ -31,7 +31,22 @@ They are TOML, starting with `version = 1`.
 * The editor writes over a file by changing only the values that differ, so comments and layout stay. In a list such as the `[[trees]]` of a biome, a comment stays at its place in the list, not with the tree that moves.
 * A file with a mistake is not written over.
 
-**Read the files again** (Asset Library) takes in what was changed outside the editor. A tree or a biome that is open keeps what the editor holds until it is opened again.
+## Changes made outside the editor (`editor/watch.rs`)
+
+The editor looks at the content folder every 300 ms, on a thread of its own, and takes a change in once the folder holds still. A material, a texture or a model whose file changed is loaded again, and shows in the scene and the previews. The tree and the biome that are open follow their files, unless they have edits that are not saved: saving those writes them over the file.
+
+A file with a mistake is named under **Files with problems** in the Asset Library, with its line, and what it held before stays on screen.
+
+**Read the files again** loads every material and texture anew, changed or not.
+
+## The cache (`cache.rs`)
+
+What the GPU takes is made from the content the first time that it is asked for, on the loading thread, and kept in `.cache/windows-d3d12/` beside the content folder (or in `RG_CACHE`). Git leaves it out.
+
+* An entry is named by the BLAKE3 hash of all that it is made from. For a texture: the bytes of the picture, the type, the compression, the mipmaps, the cutout coverage and `TEXTURE_VERSION`, which changes with the cooking. What changes gets another entry, and nothing has to be told that the old one is stale.
+* A damaged entry is made again. The folder can be deleted at any time; nothing removes the entries that are no longer used.
+* Textures are in it so far. The models still cook as they are imported, and the text files of materials, trees and biomes are read as they are.
+* `rustgine --cook` fills it with all that the content needs, without opening a window, and says how many textures it cooked and how many were there. A release build has no console: redirect its output to see it (`rustgine --cook | Out-Host` in PowerShell).
 
 ## The libraries of older versions (`editor/content_import.rs`)
 

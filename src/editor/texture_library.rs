@@ -4,7 +4,7 @@
 
 use super::file_name::{file_name, fit_name, free_path, same_name};
 use crate::{
-    content,
+    content::{self, Stamp},
     ecs::id::TextureId,
     textures::{self, file, Kind, Texture, TextureFile, TextureFiles},
 };
@@ -26,6 +26,17 @@ pub struct Entry {
     pub id: TextureId,
     pub kind: Kind,
     path: PathBuf,
+    /// Its two files as they were when they were last read or written.
+    stamp: Stamps,
+}
+
+/// The stamps of the text of a texture and of its picture.
+type Stamps = [Stamp; 2];
+
+fn stamps(path: &Path) -> Stamps {
+    let picture = file::picture_path(path);
+    let picture = picture.map_or_else(Stamp::default, |picture| content::stamp(&picture));
+    [content::stamp(path), picture]
 }
 
 struct Selection {
@@ -120,6 +131,7 @@ impl Deposit {
             name,
             id,
             kind: texture.kind,
+            stamp: stamps(&path),
             path,
         });
         Ok(id)
@@ -157,49 +169,64 @@ impl TextureLibrary {
         &self.files
     }
 
-    /// Looks for the files again.
+    /// Looks for the files again. A texture whose files changed gets a new revision;
+    /// one whose files can no longer be read stays as it was.
     pub fn scan(&mut self) {
         let root = self.root.as_deref();
         let found = root.map_or_else(Vec::new, |root| content::files(root, file::SUFFIX));
-        self.entries.clear();
+        let before = std::mem::take(&mut self.entries);
         self.ignored.clear();
         let mut files = TextureFiles::new();
         for (name, path) in found {
-            match file::load_header(&path) {
-                Ok((id, kind)) => match self.name(id) {
-                    Some(first) => {
-                        let ignored = format!("{name}: a copy of {first}.");
-                        self.ignored.push(ignored);
-                    }
-                    None => {
-                        // A file that was there keeps its revision.
-                        let revision = match self.files.get(&id) {
-                            Some(known) => known.revision,
-                            None => {
-                                self.revision += 1;
-                                self.revision
-                            }
-                        };
-                        let file = TextureFile {
-                            path: path.clone(),
-                            revision,
-                        };
-                        files.insert(id, file);
-                        self.entries.push(Entry {
-                            name,
-                            id,
-                            kind,
-                            path,
-                        });
-                    }
+            let entry = match file::load_header(&path) {
+                Ok((id, kind)) => Entry {
+                    name,
+                    id,
+                    kind,
+                    stamp: stamps(&path),
+                    path,
                 },
-                Err(error) => self.ignored.push(format!("{name}: {error}")),
+                Err(error) => {
+                    self.ignored.push(format!("{name}: {error}"));
+                    let kept = before.iter().find(|entry| entry.path == path);
+                    match kept {
+                        Some(kept) => kept.clone(),
+                        None => continue,
+                    }
+                }
+            };
+            if let Some(first) = self.name(entry.id) {
+                let ignored = format!("{}: a copy of {first}.", entry.name);
+                self.ignored.push(ignored);
+                continue;
+            }
+            // Files that did not change keep their revision.
+            let same = before
+                .iter()
+                .any(|old| old.id == entry.id && old.stamp == entry.stamp);
+            let known = self.files.get(&entry.id).filter(|_| same);
+            let revision = match known {
+                Some(known) => known.revision,
+                None => {
+                    self.revision += 1;
+                    self.revision
+                }
+            };
+            let file = TextureFile {
+                path: entry.path.clone(),
+                revision,
+            };
+            files.insert(entry.id, file);
+            self.entries.push(entry);
+        }
+        // The chosen one is read again if its files changed or left.
+        if let Some(id) = self.selected() {
+            let revision = files.get(&id).map(|file| file.revision);
+            if revision != self.files.get(&id).map(|file| file.revision) {
+                self.select(id);
             }
         }
         self.files = Arc::new(files);
-        if let Some(id) = self.selection.take().map(|selection| selection.id) {
-            self.select(id);
-        }
     }
 
     /// Reads the folder and every file that is drawn again.
@@ -279,6 +306,7 @@ impl TextureLibrary {
         let kind = texture.kind;
         if let Some(entry) = self.entries.iter_mut().find(|entry| entry.id == id) {
             entry.kind = kind;
+            entry.stamp = stamps(&path);
         }
         self.revision += 1;
         if let Some(file) = Arc::make_mut(&mut self.files).get_mut(&id) {
