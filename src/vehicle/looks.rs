@@ -156,6 +156,7 @@ pub fn instances(vehicle: &Vehicle) -> Vec<ModelInstance> {
         world,
         cast_shadows: true,
         pose: None,
+        moving: true,
     };
     let body = vehicle.matrix();
     let mut parts = vec![shown(PARTS.body, body)];

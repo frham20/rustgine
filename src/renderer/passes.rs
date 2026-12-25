@@ -5,8 +5,8 @@ use super::{
         BLOOM_RTV, BLOOM_SRV, CLOUD_NOISE_SRV, CLOUD_RTV, CLOUD_SHADOW_RTV, CLOUD_SHADOW_SIZE,
         CLOUD_SHADOW_SRV, CLOUD_SRV, COLOR_COPY_SRV, COLOR_RTV, COLOR_SRV, DEPTH_DSV,
         DETAIL_SLOPES_SRV, GBUFFER_RTV, GBUFFER_SRV, GOD_RAYS_DIVISOR, GOD_RAYS_RTV, GOD_RAYS_SRV,
-        GROUND_PAINT_SRV, GROUND_PICTURES, GROUND_PICTURES_SRV, LANDFORMS_SRV, SAMPLE_STATE,
-        SHADOW_DSV, SHADOW_SRV, TERRAIN_TEXTURES_SRV, WATER_RTV, WATER_SRV,
+        GROUND_PAINT_SRV, GROUND_PICTURES, GROUND_PICTURES_SRV, LANDFORMS_SRV, MOVING_SHADOW_DSV,
+        SAMPLE_STATE, SHADOW_DSV, SHADOW_SRV, TERRAIN_TEXTURES_SRV, WATER_RTV, WATER_SRV,
     },
     presenter::Display,
     scenery,
@@ -25,7 +25,7 @@ use crate::{
         LANDFORMS_ROOT, PASS_CONSTANT_ROOT, TERRAIN_TEXTURES_ROOT, WATER_CLOUDS_ROOT,
         WATER_SURFACE_ROOT,
     },
-    scene::{Animation, Frame, ModelInstance, SceneLight, SHADOW_CASCADES},
+    scene::{Animation, Frame, ModelInstance, SceneLight, MOVING_SHADOW_SIZE, SHADOW_CASCADES},
     terrain::vista::VistaKind,
     AppResult,
 };
@@ -53,6 +53,30 @@ impl World {
         transition(
             list,
             &self.shadow,
+            D3D12_RESOURCE_STATE_DEPTH_WRITE,
+            SAMPLE_STATE,
+        );
+    }
+
+    /// Draws the shadows of the models that move into their own map.
+    unsafe fn moving_shadow_pass(&self, gpu: &Shared) {
+        let list = &gpu.list;
+        transition(
+            list,
+            &self.moving_shadow,
+            SAMPLE_STATE,
+            D3D12_RESOURCE_STATE_DEPTH_WRITE,
+        );
+        gpu.viewport(MOVING_SHADOW_SIZE, MOVING_SHADOW_SIZE);
+        let depth = self.dsv.cpu(MOVING_SHADOW_DSV);
+        list.OMSetRenderTargets(0, None, false, Some(&depth));
+        list.ClearDepthStencilView(depth, D3D12_CLEAR_FLAG_DEPTH, SHADOW_DEPTH_CLEAR, 0, &[]);
+        // Its projection follows those of the cascades.
+        list.SetGraphicsRoot32BitConstant(CASCADE_ROOT, SHADOW_CASCADES as u32, 0);
+        self.scene.models.shadows(list, &self.srv, SHADOW_CASCADES);
+        transition(
+            list,
+            &self.moving_shadow,
             D3D12_RESOURCE_STATE_DEPTH_WRITE,
             SAMPLE_STATE,
         );
@@ -446,12 +470,12 @@ impl World {
             &self.scene.models,
         );
         frame.configure_scenery(gpu.shadow_size);
-        // What casts the shadows changed: the models of the scene, the levels of the
+        // What casts the shadows changed: the models that stand still, the levels of the
         // ground after an edit, or the forest. A view that moves changes none of it.
-        let models_changed = self.scene.models.show(models);
+        let shown = self.scene.models.show(models, &frame);
         let renewed = self.scene.terrain.renewed(&lod);
         let forest_renewed = self.scene.scenery.forest_renewed(&self.scene.models);
-        if models_changed || renewed || forest_renewed {
+        if shown.standing || renewed || forest_renewed {
             self.shadows.redraw();
         }
         // No cascade is drawn, so what they hold matches nothing.
@@ -460,6 +484,11 @@ impl World {
             self.shadows.redraw();
         }
         let shadow_plan = self.shadows.plan(&mut frame);
+        // What moves is drawn again when it or its box changed.
+        let layer = shown.layer.filter(|_| shadows);
+        frame.set_moving_shadow(layer.as_ref());
+        let draw_moving = layer.is_some() && (shown.moved || layer != self.moving_drawn);
+        self.moving_drawn = layer;
         if let Some(grass) = &self.scene.grass {
             frame.grass[1..].copy_from_slice(&grass.settings.color_scale());
             frame.grass_off = u32::from(!grass.settings.enabled);
@@ -541,6 +570,9 @@ impl World {
         if shadows {
             if shadow_plan.draw.contains(&true) {
                 self.shadow_pass(gpu, shadow_plan.draw);
+            }
+            if draw_moving {
+                self.moving_shadow_pass(gpu);
             }
             // Down to the horizon: the glitter on the water goes by it too.
             if frame.cloud_quality.shadow_steps > 0 {

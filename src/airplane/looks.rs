@@ -112,6 +112,7 @@ pub fn instances(airplane: &Airplane) -> [ModelInstance; 2] {
         world,
         cast_shadows: true,
         pose: None,
+        moving: true,
     };
     let body = matrix(airplane);
     // Clockwise seen from the cockpit.

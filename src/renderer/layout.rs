@@ -24,11 +24,15 @@ pub(super) const GOD_RAYS_DIVISOR: u32 = 4;
 pub(super) const CLOUD_SHADOW_SIZE: u32 = 256;
 pub(super) const DEPTH_DSV: usize = 0;
 pub(super) const SHADOW_DSV: usize = 1;
-/// The multisampled depth of the previews, after the shadow cascades.
-pub(super) const PREVIEW_DSV: usize = SHADOW_DSV + SHADOW_CASCADES;
+/// The shadow map of what moves, after the cascades.
+pub(super) const MOVING_SHADOW_DSV: usize = SHADOW_DSV + SHADOW_CASCADES;
+/// The multisampled depth of the previews.
+pub(super) const PREVIEW_DSV: usize = MOVING_SHADOW_DSV + 1;
 pub(super) const COLOR_SRV: usize = 0;
 pub(super) const SHADOW_SRV: usize = 1;
-pub(super) const GBUFFER_SRV: usize = SHADOW_SRV + 1;
+/// The shadow map of what moves, bound with the cascades as one table.
+pub(super) const MOVING_SHADOW_SRV: usize = SHADOW_SRV + 1;
+pub(super) const GBUFFER_SRV: usize = MOVING_SHADOW_SRV + 1;
 pub(super) const DEPTH_SRV: usize = GBUFFER_SRV + GBUFFER_FORMATS.len();
 pub(super) const TERRAIN_TEXTURES_SRV: usize = DEPTH_SRV + 1;
 pub(super) const CLOUD_NOISE_SRV: usize = TERRAIN_TEXTURES_SRV + 1;

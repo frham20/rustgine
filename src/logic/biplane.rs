@@ -284,6 +284,7 @@ fn show(context: &mut Context, flying: &Flying, turn: f32) {
                     let bones = context.models.bones(model)?;
                     rig::pose(bones, fit, &flying.airplane)
                 }),
+                moving: true,
             });
         }
     }

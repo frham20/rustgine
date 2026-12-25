@@ -171,6 +171,7 @@ impl Rig {
             world: self.place(vehicle),
             cast_shadows,
             pose,
+            moving: true,
         }
     }
 

@@ -5,22 +5,23 @@
 use super::{
     guides,
     layout::{
-        BUFFER_COUNT, CLOUD_SHADOW_RTV, CLOUD_SHADOW_SIZE, CLOUD_SHADOW_SRV, OVERLAY_SRV,
-        PREVIEW_DSV, PREVIEW_RTV, SAMPLE_STATE, VIEW_RTV,
+        BUFFER_COUNT, CLOUD_SHADOW_RTV, CLOUD_SHADOW_SIZE, CLOUD_SHADOW_SRV, MOVING_SHADOW_DSV,
+        MOVING_SHADOW_SRV, OVERLAY_SRV, PREVIEW_DSV, PREVIEW_RTV, SAMPLE_STATE, VIEW_RTV,
     },
     map_sync::MapSync,
+    models::MovingShadow,
     overlay,
     presenter::Display,
     road_marks::MarkBuffer,
     scene::RenderScene,
     shadow_cache,
     shared::Shared,
-    targets::{create_cloud_target, create_shadow, Targets},
+    targets::{create_cloud_target, create_depth_views, create_shadow, Targets},
 };
 use crate::{
     clouds::Drift,
     gpu::*,
-    scene::{Frame, SHADOW_CASCADES},
+    scene::{Frame, MOVING_SHADOW_SIZE, SHADOW_CASCADES},
     terrain::map::TerrainMap,
 };
 use std::mem::size_of;
@@ -51,6 +52,9 @@ pub(super) struct World {
     pub(super) slots: Vec<WorldSlot>,
     pub(super) targets: Option<Targets>,
     pub(super) shadow: ID3D12Resource,
+    /// The shadow map of what moves, and the box that it was last drawn with.
+    pub(super) moving_shadow: ID3D12Resource,
+    pub(super) moving_drawn: Option<MovingShadow>,
     pub(super) cloud_shadow: ID3D12Resource,
     pub(super) cloud_drift: Drift,
     /// How many lights that mattered the last frame left out.
@@ -117,6 +121,24 @@ impl World {
             });
         }
         let shadow = create_shadow(device, &dsv, &srv, gpu.shadow_size, SHADOW_CASCADES)?;
+        let moving_shadow = resource(
+            device,
+            D3D12_HEAP_TYPE_DEFAULT,
+            &texture(
+                MOVING_SHADOW_SIZE,
+                MOVING_SHADOW_SIZE,
+                DXGI_FORMAT_R32_TYPELESS,
+                D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL,
+            ),
+            SAMPLE_STATE,
+            Some(&depth_clear(SHADOW_DEPTH_CLEAR)),
+        )?;
+        create_depth_views(
+            device,
+            &moving_shadow,
+            dsv.cpu(MOVING_SHADOW_DSV),
+            srv.cpu(MOVING_SHADOW_SRV),
+        );
         let cloud_shadow = resource(
             device,
             D3D12_HEAP_TYPE_DEFAULT,
@@ -135,6 +157,8 @@ impl World {
             slots,
             targets: None,
             shadow,
+            moving_shadow,
+            moving_drawn: None,
             cloud_shadow,
             cloud_drift: Drift::default(),
             lights_skipped: 0,

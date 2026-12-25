@@ -162,7 +162,6 @@ pub unsafe fn serialize_signature(
 unsafe fn signature(device: &ID3D12Device) -> Result<ID3D12RootSignature> {
     let ranges = [
         (0, 1),
-        (1, 1),
         (9, 3),
         (12, 1),
         (15, 1),
@@ -190,6 +189,23 @@ unsafe fn signature(device: &ID3D12Device) -> Result<ID3D12RootSignature> {
             },
         },
     };
+    // The shadow cascades, then the shadow map of what moves.
+    let shadows = [(1, 0), (20, 1)].map(|(register, offset)| D3D12_DESCRIPTOR_RANGE {
+        RangeType: D3D12_DESCRIPTOR_RANGE_TYPE_SRV,
+        NumDescriptors: 1,
+        BaseShaderRegister: register,
+        OffsetInDescriptorsFromTableStart: offset,
+        ..Default::default()
+    });
+    let shadow_table = D3D12_ROOT_PARAMETER {
+        Anonymous: D3D12_ROOT_PARAMETER_0 {
+            DescriptorTable: D3D12_ROOT_DESCRIPTOR_TABLE {
+                NumDescriptorRanges: shadows.len() as u32,
+                pDescriptorRanges: shadows.as_ptr(),
+            },
+        },
+        ..table(0)
+    };
     let mut params = vec![
         root_descriptor(D3D12_ROOT_PARAMETER_TYPE_CBV, 0),
         D3D12_ROOT_PARAMETER {
@@ -204,15 +220,15 @@ unsafe fn signature(device: &ID3D12Device) -> Result<ID3D12RootSignature> {
             },
         },
         table(0),
-        table(1),
+        shadow_table,
         root_descriptor(D3D12_ROOT_PARAMETER_TYPE_SRV, 2),
     ];
     params.push(root_descriptor(D3D12_ROOT_PARAMETER_TYPE_SRV, 7));
     params.push(terrain_surface_table());
     debug_assert_eq!(params.len() as u32, TERRAIN_SURFACE_ROOT + 1);
-    params.push(table(2));
+    params.push(table(1));
     debug_assert_eq!(params.len() as u32, TERRAIN_TEXTURES_ROOT);
-    params.push(table(3));
+    params.push(table(2));
     debug_assert_eq!(params.len() as u32, INSTANCE_BASE_ROOT);
     params.push(D3D12_ROOT_PARAMETER {
         ParameterType: D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS,
@@ -238,18 +254,18 @@ unsafe fn signature(device: &ID3D12Device) -> Result<ID3D12RootSignature> {
             },
         },
     });
-    params.push(table(4));
+    params.push(table(3));
     params.push(D3D12_ROOT_PARAMETER {
         ShaderVisibility: D3D12_SHADER_VISIBILITY_ALL,
-        ..table(5)
+        ..table(4)
     });
+    params.push(table(5));
     params.push(table(6));
     params.push(table(7));
-    params.push(table(8));
     debug_assert_eq!(params.len() as u32, WATER_CLOUDS_ROOT + 1);
     params.push(root_descriptor(D3D12_ROOT_PARAMETER_TYPE_SRV, 14));
     debug_assert_eq!(params.len() as u32, TREE_LIST_ROOT + 1);
-    params.push(table(9));
+    params.push(table(8));
     debug_assert_eq!(params.len() as u32, MODEL_PICTURES_ROOT + 1);
     // The vertex shader of the conifers reads the material too.
     params.push(D3D12_ROOT_PARAMETER {
@@ -264,11 +280,11 @@ unsafe fn signature(device: &ID3D12Device) -> Result<ID3D12RootSignature> {
         },
     });
     debug_assert_eq!(params.len() as u32, MODEL_MATERIAL_ROOT + 1);
-    params.push(table(10));
+    params.push(table(9));
     debug_assert_eq!(params.len() as u32, GROUND_PICTURES_ROOT + 1);
     params.push(D3D12_ROOT_PARAMETER {
         ShaderVisibility: D3D12_SHADER_VISIBILITY_ALL,
-        ..table(11)
+        ..table(10)
     });
     debug_assert_eq!(params.len() as u32, GROUND_PAINT_ROOT + 1);
     let shadow_sampler = D3D12_STATIC_SAMPLER_DESC {

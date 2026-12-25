@@ -154,7 +154,18 @@ The CPU time of a frame is about 0.7 ms with the library closed, as it was befor
 
 ## Where the time goes
 
-GPU bound everywhere. The terrain G-buffer is the largest pass (about 2 ms of shading, 0.5 ms of geometry at 5 km). A lake in view adds 0.45 ms of reflection. Shadows cost 0.8 to 1.3 ms while the camera moves and 0.08 ms when it is still. A stroke redraws the shadows. The beams of sunlight add 0.25 to 0.45 ms at 16 km (`lighting` interval), at a quarter of the scene's size with 32 samples.
+GPU bound everywhere. The terrain G-buffer is the largest pass (about 2 ms of shading, 0.5 ms of geometry at 5 km). A lake in view adds 0.45 ms of reflection. Shadows cost little while the view is still, and a stroke redraws them; in a forest they cost most while something in them moves (below). The beams of sunlight add 0.25 to 0.45 ms at 16 km (`lighting` interval), at a quarter of the scene's size with 32 samples.
+
+Shadows kept while the view or a vehicle moves (release, RTX 3080, an 8 km map with 371 455 firs, a view of 1746 × 1346, 4 096 shadow maps; GPU ms, mean / 95th percentile, then the `shadows` mean). "Before" drew the scenery cascades again at every frame where the camera moved or a model changed:
+
+| Case | Before | `shadows` | After | `shadows` |
+|---|---|---|---|---|
+| Play, the Jeep at rest | 15.2 / 17.1 | 9.3 | 5.9 / 6.0 | 0.00 |
+| Play, the Jeep driving | 20.2 to 21.5 / 20.7 to 22.6 | 14.5 | 6.8 to 7.0 / 11.6 to 12.2 | 0.42 |
+| Camera alone at 18 m/s | 16.3 / 16.9 | 10.0 | 6.9 / 11.0 | 0.48 |
+| Camera alone at 300 m/s | 19.4 / 21.8 | 12.9 | 12.4 / 14.7 | 5.6 |
+
+The frames that draw a cascade again are the slow ones of the 95th percentile. At 18 m/s about one frame in nine draws one, at 300 m/s every frame does. The map of what moves adds 4 MB of video memory.
 
 ## Done, so do not redo
 

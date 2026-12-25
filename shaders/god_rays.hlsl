@@ -35,6 +35,9 @@ float airSunlight(float3 world, float range) {
         float2 uv = p.xy * float2(0.5, -0.5) + 0.5;
         if (all(uv >= 0) && all(uv <= 1) && p.z > 0 && p.z < 1)
             lit = shadowDepth.SampleCmpLevelZero(shadowSampler, float3(uv, slice), p.z - 0.000015);
+        float3 place;
+        if (movingPlace(world, place))
+            lit = min(lit, movingShadowDepth.SampleCmpLevelZero(shadowSampler, place.xy, place.z));
     }
     // The shadows of the clouds keep a fifth of the light, which the air does not.
     if (lit > 0) lit *= saturate((cloudVisibility(world) - 0.2) * 1.25);

@@ -11,8 +11,8 @@ use crate::{
 use glam::{Mat4, Vec3};
 use std::ops::Range;
 
-/// The camera, then the shadow cascades.
-const VIEWS: usize = 1 + SHADOW_CASCADES;
+/// The camera, the shadow cascades, then the layer of what moves.
+const VIEWS: usize = 2 + SHADOW_CASCADES;
 
 /// What a model is to the culling.
 #[derive(Clone, Copy)]
@@ -47,6 +47,7 @@ struct Placed<'a> {
     center: Vec3,
     radius: f32,
     cast_shadows: bool,
+    moving: bool,
     world: Mat4,
     /// What the bones do to it, if they do anything.
     pose: Option<&'a [Mat4]>,
@@ -62,7 +63,8 @@ pub(super) struct Batches {
 
 impl Batches {
     /// The batches of the frame. `shape` gives what is known of a model, nothing if it
-    /// cannot be drawn. Only the cascades of `drawn` get theirs.
+    /// cannot be drawn. Only the cascades of `drawn` get theirs, and they get the
+    /// copies that stand still; the layer of what moves gets the others.
     pub fn new(
         instances: &[ModelInstance],
         shape: impl Fn(ModelId) -> Option<Shape>,
@@ -108,12 +110,17 @@ impl Batches {
             let texel = 2.0 / light.row(0).truncate().length() / shadow_size as f32;
             batches.gather(1 + cascade, &copies, |copy| {
                 copy.cast_shadows
+                    && !copy.moving
                     && 2.0 * copy.radius >= texel
                     && planes
                         .iter()
                         .all(|plane| plane.dot(copy.center.extend(1.0)) >= -copy.radius)
             });
         }
+        // Its box was fitted to them.
+        batches.gather(1 + SHADOW_CASCADES, &copies, |copy| {
+            copy.cast_shadows && copy.moving
+        });
         batches
     }
 
@@ -152,13 +159,9 @@ impl Placed<'_> {
     }
 }
 
-/// The copy of an instance, at the level of its distance; `None` past the last one.
-fn place<'a>(instance: &'a ModelInstance, shape: &Shape, eye: Vec3) -> Option<Placed<'a>> {
+/// The ball around a copy of a model, in the world.
+pub(super) fn ball(instance: &ModelInstance, shape: &Shape) -> (Vec3, f32) {
     let world = instance.world;
-    let center = world.transform_point3(shape.center);
-    let level = shape
-        .distances
-        .level_at(center.distance(eye), shape.levels)?;
     let axes = [world.x_axis, world.y_axis, world.z_axis].map(|axis| axis.truncate());
     // No direction is stretched more than this, and by the longest axis alone when they
     // are square to each other.
@@ -167,13 +170,23 @@ fn place<'a>(instance: &'a ModelInstance, shape: &Shape, eye: Vec3) -> Option<Pl
         .map(|a| axes.iter().map(|b| a.dot(*b).abs()).sum::<f32>())
         .fold(0.0, f32::max)
         .sqrt();
+    (world.transform_point3(shape.center), shape.radius * stretch)
+}
+
+/// The copy of an instance, at the level of its distance; `None` past the last one.
+fn place<'a>(instance: &'a ModelInstance, shape: &Shape, eye: Vec3) -> Option<Placed<'a>> {
+    let (center, radius) = ball(instance, shape);
+    let level = shape
+        .distances
+        .level_at(center.distance(eye), shape.levels)?;
     Some(Placed {
         model: instance.model,
         level,
         center,
-        radius: shape.radius * stretch,
+        radius,
         cast_shadows: instance.cast_shadows,
-        world,
+        moving: instance.moving,
+        world: instance.world,
         // A pose made for the bones that the file had before cannot be used.
         pose: (instance.pose.as_deref())
             .filter(|pose| shape.bones > 0 && pose.len() == shape.bones + 1),
@@ -219,6 +232,7 @@ mod tests {
             world: Mat4::from_translation(ahead(distance)),
             cast_shadows: bits != 2,
             pose: None,
+            moving: false,
         };
         let instances = [
             at(1, 50.0),

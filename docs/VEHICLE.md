@@ -83,4 +83,4 @@ The others follow their parent. The model is turned so that its front wheels are
 - One kind of ground: mud, snow and asphalt grip the same. Trees and entities are not solid.
 - No low range, no lockers, no sound. Water only slows the vehicle.
 - A vehicle on its roof stays there: Escape, then Play, starts again.
-- The sun shadows of the plants and the models are drawn again at each frame while the Jeep moves.
+- The sun shadows of the Jeep are drawn apart from those of what stands still ([Shadows](RENDERING.md#shadows)), so driving does not draw the forest again at each frame.

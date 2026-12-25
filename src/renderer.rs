@@ -24,7 +24,7 @@ mod world;
 
 pub use self::guides::{layout as guide_layout, Guide};
 pub use self::icon_atlas::{decode as icon_pixels, SIZE as ICON_ATLAS_SIZE};
-pub use self::models::Models;
+pub use self::models::{Models, MovingShadow};
 pub use self::preview::{Channels, ModelPreview, Preview, TexturePreview, TreePreview};
 pub use self::road_marks::{DeckPoint, RoadMark, Stroke};
 pub use self::scene_view::{EditorFrame, SceneView};
