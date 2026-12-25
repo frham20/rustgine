@@ -88,7 +88,8 @@ pub struct AssetFolder<T> {
     /// What is wrong with files: one that another has the name of is not listed, and
     /// one that cannot be read cannot be opened.
     ignored: Vec<String>,
-    /// The assets that have an identity, with it, as their files hold them.
+    /// The assets that have an identity, with it, as their files hold them, or held
+    /// them before they got a mistake.
     identified: Vec<(u64, String, T)>,
     open: Option<Open<T>>,
 }
@@ -122,7 +123,7 @@ impl<T: Saved> AssetFolder<T> {
         self.names.clear();
         self.paths.clear();
         self.ignored.clear();
-        self.identified.clear();
+        let mut held = std::mem::take(&mut self.identified);
         for (name, path) in files {
             if self.find(&name).is_some() {
                 let kind = T::KIND;
@@ -137,7 +138,13 @@ impl<T: Saved> AssetFolder<T> {
                             self.identified.push((id, name.clone(), asset));
                         }
                     }
-                    Err(error) => self.ignored.push(format!("{name}: {error}")),
+                    Err(error) => {
+                        // What it held before stays, until the file reads again.
+                        if let Some(at) = held.iter().position(|(_, other, _)| *other == name) {
+                            self.identified.push(held.swap_remove(at));
+                        }
+                        self.ignored.push(format!("{name}: {error}"));
+                    }
                 }
                 self.names.push(name);
                 self.paths.push(path);
@@ -334,6 +341,20 @@ mod tests {
         biomes.delete("Tundra").unwrap();
         assert_eq!(biomes.opened(), None);
         assert_eq!(biomes.names(), ["taiga 2"]);
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    /// A tree file that gets a mistake is still the tree that it held.
+    #[test]
+    fn a_broken_tree_file_keeps_its_tree() {
+        let folder = env::temp_dir().join(format!("rustgine-held-{}", std::process::id()));
+        let mut trees = AssetFolder::<Tree>::new(Some(folder.clone()));
+        let name = trees.add("Pine", Tree::default()).unwrap();
+        let (id, tree) = trees.saved(&name).map(|(id, tree)| (id, *tree)).unwrap();
+        fs::write(trees.path_of(&name).unwrap(), "version = 1\nseed = = 3\n").unwrap();
+        trees.scan();
+        assert_eq!(trees.identified(id), Some(&tree));
+        assert_eq!(trees.ignored().len(), 1);
         fs::remove_dir_all(folder).unwrap();
     }
 }

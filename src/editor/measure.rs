@@ -427,6 +427,7 @@ impl Measure {
             let road = state.map.roads.network().roads().get(index as usize);
             state.roads.select(road.map(|road| road.id));
         }
+        state.follow_trees();
         let t = Instant::now();
         renderer.map().load_map(&state.map)?;
         println!("LOAD_MAP ms={:.0}", t.elapsed().as_secs_f64() * 1000.0);
