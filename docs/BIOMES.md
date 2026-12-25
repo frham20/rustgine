@@ -40,10 +40,10 @@ Models share the grid of the forest (one candidate every 7.8 m) and its rules: t
 
 ## Models in the forest
 
-A grove of a model is culled by the same compute passes as a grove of conifers (`forest_cull.hlsl`), from instances that hold a scale where those of a conifer hold a height. What differs:
+A conifer of the forest is a model too ([TREES](TREES.md#on-the-map)), and every grove is culled by the same compute passes (`forest_cull.hlsl`) and drawn by the same code (`Models::draw_scattered`). The instances of a model of the library hold a scale where those of a conifer hold a height. What differs for a model of the library:
 
 * Its levels, up to four, and their distances are those of the model in the library ([MODELS](MODELS.md)); past the distance where it is hidden it is not drawn. A distance is measured to the middle of the copy, whatever its scale.
-* The culling takes the space of a copy from the box of the model (`Models::scattered`), and `parts_forest` fills one draw command for each material of each level (`Grove::part_commands`), drawn by `model_scattered_vs` with the pipelines and the materials of the models (`Models::draw_scattered`).
+* The culling takes the space of a copy from the box of the model (`Models::scattered`); `parts_forest` fills one draw command for each material of each level (`Grove::commands`), drawn by `model_scattered_vs` with the pipelines and the materials of the models.
 * A copy stands on its origin, as an entity does, and is turned around the vertical by a hash of where it stands. Conifers go 35 cm into the ground; models do not, and they are not tilted with the slope.
 * The models of the biome are loaded like those of the entities (`ModelLibrary::serve`), by the world of the map and by that of the test patch, which each have their own. A grove shows once its model is loaded.
 * The ground takes the colour of the canopy from afar only when the biome has a conifer.

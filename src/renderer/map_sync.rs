@@ -5,12 +5,13 @@
 use super::{
     scene::{LandformMaps, RenderScene},
     scenery::{Follow, Grown},
-    world::Stage,
+    world::{Stage, World},
 };
 use crate::{
     biomes::biome::{Biome, BiomeTree, TreeKind, MAX_TREES},
     cache,
-    gpu::{buffer, transition, upload},
+    gpu::{buffer, transition, upload, Descriptors},
+    models::model::Model,
     roads::shape::Shape,
     terrain::{
         landforms::LandformPatch,
@@ -21,10 +22,7 @@ use crate::{
         water::{Relief, Water},
         Changes,
     },
-    trees::{
-        map_mesh::MapTrees,
-        params::{ConiferParams, Field},
-    },
+    trees::params::{ConiferParams, Field},
 };
 use glam::Vec2;
 use rayon::prelude::*;
@@ -87,8 +85,8 @@ fn conifers(biome: &Biome) -> impl Iterator<Item = ConiferParams> + '_ {
 /// threads while the frames go on.
 #[derive(Default)]
 pub(super) struct Growth {
-    grown: HashMap<TreeKey, Arc<MapTrees>>,
-    job: Option<JoinHandle<Vec<(TreeKey, MapTrees)>>>,
+    grown: HashMap<TreeKey, Arc<Model>>,
+    job: Option<JoinHandle<Vec<(TreeKey, Model)>>>,
 }
 
 impl Growth {
@@ -219,7 +217,9 @@ impl Stage<'_> {
         self.world.map_sync.changes = Changes::default();
         // A job for the previous map is left to finish by itself.
         self.world.map_sync.water = None;
-        self.record_now(|device, list, staging, scene| scene.load_map(device, list, staging, map))?;
+        self.record_now(|device, list, staging, scene, _| {
+            scene.load_map(device, list, staging, map)
+        })?;
         self.start_water(Changes::default(), Some(map.natural()));
         Ok(())
     }
@@ -351,8 +351,11 @@ impl Stage<'_> {
         }
         self.gpu.growth.ready(biome, true);
         let grown = self.gpu.growth.trees_of(biome);
-        self.record_now(|device, list, staging, scene| {
-            scene.scenery.set_trees(device, list, staging, &grown)
+        self.record_now(|device, list, staging, scene, heap| {
+            let models = &mut scene.models;
+            scene
+                .scenery
+                .set_trees(device, list, staging, &grown, models, heap)
         })?;
         self.world
             .scene
@@ -386,10 +389,13 @@ impl Stage<'_> {
             return Ok(true);
         }
         let grown = self.gpu.growth.trees_of(biome);
-        // The pictures of the needles are replaced under their descriptors, so the
-        // GPU has to be idle.
-        self.record_now(|device, list, staging, scene| {
-            scene.scenery.set_trees(device, list, staging, &grown)?;
+        // The buffers of the forest and the landform maps are replaced, so the GPU has to be
+        // idle.
+        self.record_now(|device, list, staging, scene, heap| {
+            let models = &mut scene.models;
+            scene
+                .scenery
+                .set_trees(device, list, staging, &grown, models, heap)?;
             scene
                 .scenery
                 .set_distances(biome.trees.iter().map(BiomeTree::lod));
@@ -484,11 +490,12 @@ impl Stage<'_> {
             &ID3D12GraphicsCommandList,
             &mut Vec<ID3D12Resource>,
             &mut RenderScene,
+            &Descriptors,
         ) -> Result<()>,
     ) -> Result<()> {
-        let scene = &mut self.world.scene;
+        let World { scene, srv, .. } = &mut *self.world;
         self.gpu
-            .run_now(|gpu, staging| record(&gpu.device, &gpu.list, staging, scene))?;
+            .run_now(|gpu, staging| record(&gpu.device, &gpu.list, staging, scene, srv))?;
         self.world.scenery_shadows_valid = false;
         self.world.far_shadows.redraw();
         Ok(())

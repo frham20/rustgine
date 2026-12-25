@@ -38,24 +38,21 @@ pub const DETAIL_SLOPES_ROOT: u32 = 14;
 pub const WATER_SURFACE_ROOT: u32 = 15;
 /// The sky's clouds, for the water that is seen through them.
 pub const WATER_CLOUDS_ROOT: u32 = 16;
-/// The pictures that the cards of the forest are cut from: a spray of needles
-/// (`t20`) and the tree seen from the side (`t21`).
-pub const TREE_PICTURES_ROOT: u32 = 17;
 /// The indices of the trees that the culling kept for the draw, `t14`.
-pub const TREE_LIST_ROOT: u32 = 18;
+pub const TREE_LIST_ROOT: u32 = 17;
 /// The pictures of the material of a model: its colour (`t22`), its normals (`t23`),
 /// its roughness (`t24`) and its metal (`t25`).
-pub const MODEL_PICTURES_ROOT: u32 = 19;
+pub const MODEL_PICTURES_ROOT: u32 = 18;
 /// The rest of the material of a model, `b4`: `MODEL_CONSTANTS` numbers.
-pub const MODEL_MATERIAL_ROOT: u32 = 20;
-pub const MODEL_CONSTANTS: u32 = 10;
+pub const MODEL_MATERIAL_ROOT: u32 = 19;
+pub const MODEL_CONSTANTS: u32 = 11;
 /// The root constant of the passes that have no cascade to name: the size of a
 /// bloom level, or the number of levels that the output adds.
 pub const PASS_CONSTANT_ROOT: u32 = 1;
 /// The root constants of the forest's culling: the number of stands and of trees, the distances
-/// at which the levels of a tree end, the indices of the five levels and the space that a tree
-/// takes, as `ForestCull` in `forest_cull.hlsl`.
-pub const FOREST_CONSTANTS: u32 = 16;
+/// at which the levels of a tree end and the space that a tree takes, as `ForestCull` in
+/// `forest_cull.hlsl`.
+pub const FOREST_CONSTANTS: u32 = 11;
 
 pub const INDEXED_INSTANCE_STRIDE: u32 =
     (size_of::<u32>() + size_of::<D3D12_DRAW_INDEXED_ARGUMENTS>()) as u32;
@@ -166,7 +163,6 @@ unsafe fn signature(device: &ID3D12Device) -> Result<ID3D12RootSignature> {
         (17, 1),
         (18, 1),
         (19, 1),
-        (20, 2),
         (22, 4),
     ]
     .map(|(register, count)| D3D12_DESCRIPTOR_RANGE {
@@ -242,15 +238,14 @@ unsafe fn signature(device: &ID3D12Device) -> Result<ID3D12RootSignature> {
     params.push(table(7));
     params.push(table(8));
     debug_assert_eq!(params.len() as u32, WATER_CLOUDS_ROOT + 1);
-    params.push(table(9));
-    debug_assert_eq!(params.len() as u32, TREE_PICTURES_ROOT + 1);
     params.push(root_descriptor(D3D12_ROOT_PARAMETER_TYPE_SRV, 14));
     debug_assert_eq!(params.len() as u32, TREE_LIST_ROOT + 1);
-    params.push(table(10));
+    params.push(table(9));
     debug_assert_eq!(params.len() as u32, MODEL_PICTURES_ROOT + 1);
+    // The vertex shader of the conifers reads the material too.
     params.push(D3D12_ROOT_PARAMETER {
         ParameterType: D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS,
-        ShaderVisibility: D3D12_SHADER_VISIBILITY_PIXEL,
+        ShaderVisibility: D3D12_SHADER_VISIBILITY_ALL,
         Anonymous: D3D12_ROOT_PARAMETER_0 {
             Constants: D3D12_ROOT_CONSTANTS {
                 ShaderRegister: 4,
@@ -424,6 +419,9 @@ pub enum ModelFaces {
     TwoSided,
     /// Two-sided, and cut out by the alpha of the picture of the colour.
     Cutout,
+    /// A part of a conifer: two-sided, placed and shaded by shaders of its own, which cut
+    /// it out if it has a picture. Only the forest draws it.
+    Tree,
 }
 
 impl ModelFaces {
@@ -447,10 +445,14 @@ struct ModelPipeline {
     shadow: ID3D12PipelineState,
 }
 
-/// The pipelines of the models, in the order of `ModelFaces::ALL`, for each
-/// `ModelMotion`.
+/// The pipelines of the models.
 #[derive(Clone)]
-pub struct ModelPipelines([Vec<ModelPipeline>; 3]);
+pub struct ModelPipelines {
+    /// In the order of `ModelFaces::ALL`, for each `ModelMotion`.
+    surfaces: [Vec<ModelPipeline>; 3],
+    /// That of `ModelFaces::Tree`, whose copies the forest scatters.
+    tree: ModelPipeline,
+}
 
 impl ModelPipelines {
     pub fn surface(
@@ -459,11 +461,18 @@ impl ModelPipelines {
         motion: ModelMotion,
         pass: SurfacePass,
     ) -> &ID3D12PipelineState {
-        self.0[motion as usize][faces as usize].surface.get(pass)
+        self.get(faces, motion).surface.get(pass)
     }
 
     pub fn shadow(&self, faces: ModelFaces, motion: ModelMotion) -> &ID3D12PipelineState {
-        &self.0[motion as usize][faces as usize].shadow
+        &self.get(faces, motion).shadow
+    }
+
+    fn get(&self, faces: ModelFaces, motion: ModelMotion) -> &ModelPipeline {
+        match faces {
+            ModelFaces::Tree => &self.tree,
+            _ => &self.surfaces[motion as usize][faces as usize],
+        }
     }
 }
 
@@ -478,13 +487,11 @@ pub struct SceneryPipelines {
     pub count_forest: ID3D12PipelineState,
     pub scan_forest: ID3D12PipelineState,
     pub scatter_forest: ID3D12PipelineState,
-    /// Fills the draw commands of the materials of a grove of a model.
+    /// Fills the draw commands of the materials of the model of a grove.
     pub parts_forest: ID3D12PipelineState,
     pub forest_draw: ID3D12CommandSignature,
     pub land: SurfacePipelines,
     pub lake: SurfacePipelines,
-    pub forest: SurfacePipelines,
-    pub forest_shadow: ID3D12PipelineState,
     pub range_shadow: ID3D12PipelineState,
     pub cloud_shadow: ID3D12PipelineState,
 }
@@ -589,14 +596,12 @@ impl Pipelines {
                 ..Default::default()
             }
         });
-        // The trees of the forest also carry the coordinates of a picture, as the models
-        // do, how much light reaches them and a colour.
-        let tree_layout = [
+        // The vertex of a model: the normal and the coordinates of a picture follow the
+        // position.
+        let model_layout = [
             (s!("POSITION"), 0, DXGI_FORMAT_R32G32B32_FLOAT),
             (s!("NORMAL"), 12, DXGI_FORMAT_R32G32B32_FLOAT),
             (s!("TEXCOORD"), 24, DXGI_FORMAT_R32G32_FLOAT),
-            (s!("OCCLUSION"), 32, DXGI_FORMAT_R32_FLOAT),
-            (s!("COLOR"), 36, DXGI_FORMAT_R32G32B32_FLOAT),
         ]
         .map(|(semantic, offset, format)| D3D12_INPUT_ELEMENT_DESC {
             SemanticName: semantic,
@@ -820,21 +825,6 @@ impl Pipelines {
                     RasterFaces::Front,
                     SurfaceTarget::Water,
                 )?,
-                // The trunk shares its draw with thin foliage. Both the crown and
-                // the folded billboard silhouettes need two-sided rasterization.
-                forest: SurfacePipelines::new(
-                    states(true, false, SCENE_FORMAT, RasterFaces::TwoSided),
-                    SurfaceTarget::GBuffer,
-                    shader!("forest_ps"),
-                    |desc, pixel| with_layout(desc, shader!("forest_vs"), pixel, &tree_layout),
-                )?,
-                // The cards of needles cut their shadows out of the picture.
-                forest_shadow: with_layout(
-                    states(true, true, DXGI_FORMAT_UNKNOWN, RasterFaces::TwoSided),
-                    shader!("forest_vs"),
-                    shader!("forest_shadow_ps"),
-                    &tree_layout,
-                )?,
                 range_shadow: graphics(
                     states(true, true, DXGI_FORMAT_UNKNOWN, RasterFaces::Front),
                     shader!("land_vs"),
@@ -852,16 +842,17 @@ impl Pipelines {
         // The roads carry what their surface is instead of the coordinates of a picture, then
         // the section that they are lifted with.
         let road_layout = [
-            tree_layout[0],
-            tree_layout[1],
+            model_layout[0],
+            model_layout[1],
             D3D12_INPUT_ELEMENT_DESC {
                 Format: DXGI_FORMAT_R32G32B32_FLOAT,
-                ..tree_layout[2]
+                ..model_layout[2]
             },
             D3D12_INPUT_ELEMENT_DESC {
                 SemanticName: s!("SECTION"),
                 Format: DXGI_FORMAT_R32_UINT,
-                ..tree_layout[4]
+                AlignedByteOffset: 36,
+                ..model_layout[0]
             },
         ];
         let roads = SurfacePipelines::new(
@@ -871,20 +862,27 @@ impl Pipelines {
             |desc, pixel| with_layout(desc, shader!("road_vs"), pixel, &road_layout),
         )?;
         let models = {
-            // What moves the vertices comes from a buffer of its own.
-            let skin = |semantic, offset, format| D3D12_INPUT_ELEMENT_DESC {
+            // What moves the vertices, or shades those of a conifer, comes from a buffer
+            // of its own.
+            let second = |semantic, offset, format| D3D12_INPUT_ELEMENT_DESC {
                 SemanticName: semantic,
                 Format: format,
                 InputSlot: 1,
                 AlignedByteOffset: offset,
-                ..tree_layout[0]
+                ..model_layout[0]
             };
             let layout = [
-                tree_layout[0],
-                tree_layout[1],
-                tree_layout[2],
-                skin(s!("BONES"), 0, DXGI_FORMAT_R8G8B8A8_UINT),
-                skin(s!("WEIGHTS"), 4, DXGI_FORMAT_R8G8B8A8_UNORM),
+                model_layout[0],
+                model_layout[1],
+                model_layout[2],
+                second(s!("BONES"), 0, DXGI_FORMAT_R8G8B8A8_UINT),
+                second(s!("WEIGHTS"), 4, DXGI_FORMAT_R8G8B8A8_UNORM),
+            ];
+            let tree_layout = [
+                model_layout[0],
+                model_layout[1],
+                model_layout[2],
+                second(s!("OCCLUSION"), 0, DXGI_FORMAT_R32_FLOAT),
             ];
             let states = |shadow: bool, faces: ModelFaces| {
                 let format = if shadow {
@@ -899,18 +897,8 @@ impl Pipelines {
                 }
                 desc
             };
-            let pipeline = |faces, motion| {
-                let (vertex, layout) = match motion {
-                    ModelMotion::Rest => (shader!("model_vs"), &layout[..3]),
-                    ModelMotion::Posed => (shader!("model_posed_vs"), &layout[..]),
-                    ModelMotion::Scattered => (shader!("model_scattered_vs"), &layout[..3]),
-                };
-                let (pixel, shadow_pixel) = if faces == ModelFaces::Cutout {
-                    (shader!("model_cutout_ps"), shader!("model_shadow_ps"))
-                } else {
-                    (shader!("model_ps"), Default::default())
-                };
-                Ok(ModelPipeline {
+            let build = |faces, vertex, (pixel, shadow_pixel), layout: &[_]| {
+                Ok::<_, windows::core::Error>(ModelPipeline {
                     surface: SurfacePipelines::new(
                         states(false, faces),
                         SurfaceTarget::GBuffer,
@@ -920,16 +908,37 @@ impl Pipelines {
                     shadow: with_layout(states(true, faces), vertex, shadow_pixel, layout)?,
                 })
             };
+            let pipeline = |faces, motion| {
+                let (vertex, layout) = match motion {
+                    ModelMotion::Rest => (shader!("model_vs"), &layout[..3]),
+                    ModelMotion::Posed => (shader!("model_posed_vs"), &layout[..]),
+                    ModelMotion::Scattered => (shader!("model_scattered_vs"), &layout[..3]),
+                };
+                let pixels = if faces == ModelFaces::Cutout {
+                    (shader!("model_cutout_ps"), shader!("model_shadow_ps"))
+                } else {
+                    (shader!("model_ps"), Default::default())
+                };
+                build(faces, vertex, pixels, layout)
+            };
             let all = |motion| -> Result<Vec<_>> {
                 (ModelFaces::ALL.into_iter())
                     .map(|faces| pipeline(faces, motion))
                     .collect()
             };
-            ModelPipelines([
-                all(ModelMotion::Rest)?,
-                all(ModelMotion::Posed)?,
-                all(ModelMotion::Scattered)?,
-            ])
+            ModelPipelines {
+                surfaces: [
+                    all(ModelMotion::Rest)?,
+                    all(ModelMotion::Posed)?,
+                    all(ModelMotion::Scattered)?,
+                ],
+                tree: build(
+                    ModelFaces::Tree,
+                    shader!("model_tree_vs"),
+                    (shader!("model_tree_ps"), shader!("model_tree_shadow_ps")),
+                    &tree_layout,
+                )?,
+            }
         };
         let scene_pipelines = ScenePipelines {
             models,

@@ -47,6 +47,9 @@ pub(super) struct GpuLevel {
     pub indices: ID3D12Resource,
     pub index_count: u32,
     pub parts: Vec<Part>,
+    /// The shade of each vertex, of a conifer.
+    pub shades: Option<ID3D12Resource>,
+    pub shade_bytes: u32,
 }
 
 /// A model on the GPU.
@@ -69,6 +72,8 @@ pub(super) struct GpuModel {
     pub _pictures: Vec<ID3D12Resource>,
     /// A view of each picture, which the shaders cannot see.
     pub views: Descriptors,
+    /// Of a conifer of the forest, the height that it was grown at.
+    pub tree_height_m: Option<f32>,
 }
 
 /// Recorded commands that fill a model, with all that they read.
@@ -214,6 +219,23 @@ unsafe fn upload(device: &ID3D12Device, model: Model) -> Result<Upload> {
     let list: ID3D12GraphicsCommandList =
         device.CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, &allocator, None)?;
     let mut staging = Vec::new();
+    let model = record(device, &list, &mut staging, model)?;
+    list.Close()?;
+    Ok(Upload {
+        model,
+        list,
+        allocator,
+        staging,
+    })
+}
+
+/// Records on `list` the commands that fill a model, which read what goes to `staging`.
+pub(super) unsafe fn record(
+    device: &ID3D12Device,
+    list: &ID3D12GraphicsCommandList,
+    staging: &mut Vec<ID3D12Resource>,
+    model: Model,
+) -> Result<GpuModel> {
     let solid = Solid::new(&model.levels);
     let mut parts: Vec<[u32; 3]> = (0..)
         .zip(&model.levels)
@@ -238,7 +260,7 @@ unsafe fn upload(device: &ID3D12Device, model: Model) -> Result<Upload> {
     let levels = model
         .levels
         .into_iter()
-        .map(|level| upload_level(device, &list, &mut staging, level))
+        .map(|level| upload_level(device, list, staging, level))
         .collect::<Result<_>>()?;
     let views = Descriptors::waiting(device, model.pictures.len().max(1) as u32)?;
     let mut pictures = Vec::with_capacity(model.pictures.len());
@@ -254,36 +276,24 @@ unsafe fn upload(device: &ID3D12Device, model: Model) -> Result<Upload> {
             .collect();
         for (desc, levels) in ready {
             let view = views.cpu(pictures.len());
-            pictures.push(upload_mips(
-                device,
-                &list,
-                view,
-                &mut staging,
-                &desc,
-                &[&levels],
-            )?);
+            pictures.push(upload_mips(device, list, view, staging, &desc, &[&levels])?);
         }
     }
-    list.Close()?;
-    Ok(Upload {
-        model: GpuModel {
-            min: model.min,
-            max: model.max,
-            center: (model.min + model.max) * 0.5,
-            radius: (model.max - model.min).length() * 0.5,
-            distances: model.distances,
-            bones: model.bones,
-            solid,
-            levels,
-            part_table,
-            part_count,
-            materials: model.materials,
-            _pictures: pictures,
-            views,
-        },
-        list,
-        allocator,
-        staging,
+    Ok(GpuModel {
+        min: model.min,
+        max: model.max,
+        center: (model.min + model.max) * 0.5,
+        radius: (model.max - model.min).length() * 0.5,
+        distances: model.distances,
+        bones: model.bones,
+        solid,
+        levels,
+        part_table,
+        part_count,
+        materials: model.materials,
+        _pictures: pictures,
+        views,
+        tree_height_m: model.tree_height_m,
     })
 }
 
@@ -332,6 +342,18 @@ unsafe fn upload_level(
         )?,
         index_count: level.indices.len() as u32,
         parts: level.parts,
+        shade_bytes: (level.shades.len() * size_of::<f32>()) as u32,
+        shades: if level.shades.is_empty() {
+            None
+        } else {
+            Some(upload_to_gpu(
+                device,
+                list,
+                &level.shades,
+                D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER,
+                staging,
+            )?)
+        },
     })
 }
 

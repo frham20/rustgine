@@ -8,7 +8,7 @@
 pub mod billboard;
 pub mod file;
 pub mod lod;
-pub mod map_mesh;
+pub mod map_model;
 pub mod model;
 pub mod params;
 pub mod texture;

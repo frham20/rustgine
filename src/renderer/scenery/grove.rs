@@ -34,11 +34,9 @@ pub(super) struct Grove {
     pub(super) counts: ID3D12Resource,
     /// The trees to draw: a list for each view, with the trees of each level one after the other.
     pub(super) lists: ID3D12Resource,
-    /// The draw of each level of each view.
+    /// The draw of each part of the model in each view, with room for as many parts as a model
+    /// can have.
     pub(super) commands: ID3D12Resource,
-    /// For a model, the draw of each of its parts in each view, which `commands` cannot
-    /// hold, with room for as many parts as a model can have.
-    pub(super) part_commands: Option<ID3D12Resource>,
     /// The largest of the heights of the trees, or of the scales of the copies of a model.
     pub(super) largest: f32,
     /// Whether culling has filled the lists and the commands, which then wait to be read by the
@@ -53,7 +51,6 @@ impl Grove {
         staging: &mut Vec<ID3D12Resource>,
         map: &TerrainMap,
         forest: Vec<Tile>,
-        model: bool,
     ) -> Result<Self> {
         let mut trees: Vec<[f32; 4]> = forest
             .iter()
@@ -75,20 +72,15 @@ impl Grove {
             staging,
         )?;
         let buffers = stand_buffers(device, list, staging, stands, tree_count)?;
-        let part_commands = model
-            .then(|| {
-                buffer_with_flags(
-                    device,
-                    (MAX_PARTS * FOREST_VIEW_COUNT) as u64 * u64::from(INDEXED_INSTANCE_STRIDE),
-                    D3D12_HEAP_TYPE_DEFAULT,
-                    D3D12_RESOURCE_STATE_COMMON,
-                    D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
-                )
-            })
-            .transpose()?;
+        let commands = buffer_with_flags(
+            device,
+            (MAX_PARTS * FOREST_VIEW_COUNT) as u64 * u64::from(INDEXED_INSTANCE_STRIDE),
+            D3D12_HEAP_TYPE_DEFAULT,
+            D3D12_RESOURCE_STATE_COMMON,
+            D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
+        )?;
         Ok(Self {
             largest: largest_of(&forest),
-            part_commands,
             forest,
             instances,
             tree_count,
@@ -96,7 +88,7 @@ impl Grove {
             stand_count,
             counts: buffers.counts,
             lists: buffers.lists,
-            commands: buffers.commands,
+            commands,
             culled: false,
         })
     }
@@ -186,7 +178,6 @@ impl Grove {
         staging.push(std::mem::replace(&mut self.stands, buffers.stands));
         staging.push(std::mem::replace(&mut self.counts, buffers.counts));
         staging.push(std::mem::replace(&mut self.lists, buffers.lists));
-        staging.push(std::mem::replace(&mut self.commands, buffers.commands));
         self.culled = false;
         Ok(())
     }

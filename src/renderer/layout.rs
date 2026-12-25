@@ -2,7 +2,7 @@
 //! register tables of the shaders follow the same order.
 
 use super::preview::TEXTURE_COUNT;
-use crate::{biomes::biome::MAX_TREES, gpu::GBUFFER_FORMATS, scene::SHADOW_CASCADES};
+use crate::{gpu::GBUFFER_FORMATS, scene::SHADOW_CASCADES};
 use windows::Win32::Graphics::Direct3D12::*;
 
 pub(super) const BUFFER_COUNT: usize = 2;
@@ -49,16 +49,11 @@ pub(super) const GOD_RAYS_SRV: usize = BLOOM_SRV + BLOOM_LEVELS;
 pub(super) const GROUND_DEPTH_SRV: usize = GOD_RAYS_SRV + 1;
 /// The pictures that the tree preview wraps on its tree, `TEXTURE_COUNT` of them.
 pub(super) const TREE_SRV: usize = GROUND_DEPTH_SRV + 1;
-/// The pictures that the trees of the forest wear, a pair for each tree of the
-/// biome: the picture of a spray of needles, then the picture of the tree seen
-/// from the side, which its crossed cards wear. The pair of a tree is bound as one
-/// table.
-pub(super) const FOREST_PICTURES_SRV: usize = TREE_SRV + TEXTURE_COUNT;
 /// The pictures that the models wear, `PICTURES_PER_MATERIAL` for each material that
 /// has any: its colour, its normals, its roughness and its metal, bound as one table. The
 /// preview of a texture takes a table of them too. The first
 /// ones hold nothing, for the materials without pictures.
-pub(super) const MODEL_PICTURES_SRV: usize = FOREST_PICTURES_SRV + 2 * MAX_TREES;
+pub(super) const MODEL_PICTURES_SRV: usize = TREE_SRV + TEXTURE_COUNT;
 pub(super) const PICTURES_PER_MATERIAL: usize = 4;
 /// How many materials with pictures there can be at once, all models together.
 pub(super) const MODEL_MATERIALS: usize = 4096;

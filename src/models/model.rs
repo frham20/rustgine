@@ -5,6 +5,10 @@ use glam::{Mat4, Vec3};
 
 /// The most levels of detail of a model.
 pub const MAX_LEVELS: usize = 4;
+/// The levels of a conifer that the program grew: the three levels of detail of the tree,
+/// two crossed cards that wear a picture of it, and a single triangle for a tree that is a
+/// few pixels wide.
+pub const TREE_LEVELS: usize = 5;
 /// The most triangles that a level may have, and the most materials and pictures
 /// of a model: a file that goes past them is refused rather than fill the memory.
 pub const MAX_TRIANGLES: usize = 5_000_000;
@@ -98,12 +102,42 @@ pub struct Level {
     pub skins: Vec<Skin>,
     pub indices: Vec<u32>,
     pub parts: Vec<Part>,
+    /// How much light reaches each vertex of a conifer, 1 in the open and less deep in
+    /// the crown; one for each vertex, or none at all in any other model.
+    pub shades: Vec<f32>,
 }
 
 impl Level {
     pub fn triangles(&self) -> usize {
         self.indices.len() / 3
     }
+}
+
+/// What a material is to the shaders: a surface like any other, or a part of a conifer
+/// that the program grew, which the forest turns, widens and tints tree by tree, and
+/// blends with its canopy from afar.
+#[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
+pub enum Shading {
+    #[default]
+    Surface,
+    Bark,
+    /// The cards of needles, cut out of the picture of a spray and dimmed by their shade.
+    Needles,
+    /// The two crossed cards, which wear a picture of the whole tree.
+    Cards,
+    /// The far triangle, which turns to the camera.
+    Facing,
+}
+
+impl Shading {
+    /// Each by the number that a file and the shaders give it.
+    pub const ALL: [Self; 5] = [
+        Self::Surface,
+        Self::Bark,
+        Self::Needles,
+        Self::Cards,
+        Self::Facing,
+    ];
 }
 
 /// How a surface of a model looks: a material of the library that it refers to, or else
@@ -128,6 +162,7 @@ pub struct Material {
     pub normal_map: Option<u32>,
     /// The roughness in the green, the metal in the blue.
     pub surface_map: Option<u32>,
+    pub shading: Shading,
 }
 
 impl Default for Material {
@@ -144,6 +179,7 @@ impl Default for Material {
             color_map: None,
             normal_map: None,
             surface_map: None,
+            shading: Shading::Surface,
         }
     }
 }
@@ -244,6 +280,9 @@ pub struct Model {
     pub levels: Vec<Level>,
     pub materials: Vec<Material>,
     pub pictures: Vec<Picture>,
+    /// Of a conifer that the program grew: the height that it was grown at, in metres, by
+    /// which the forest scales it to the heights that it sows.
+    pub tree_height_m: Option<f32>,
 }
 
 impl Model {

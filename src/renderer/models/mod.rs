@@ -1,5 +1,6 @@
-//! The models of the entities: loads them from their files, and draws the copies
-//! that the scene has of each, one batch for each level of detail and material.
+//! The models of the entities and of the forest: loads them from their files, and draws
+//! the copies that the scene has of each, one batch for each level of detail and
+//! material, or those that the forest scatters and culls on the GPU.
 
 mod batches;
 mod loading;
@@ -8,7 +9,7 @@ mod textures;
 
 use self::{
     batches::{Batch, Batches, Placement, Shape},
-    loading::{Answer, GpuModel, Loaded, Loader, Source, Upload},
+    loading::{record, Answer, GpuModel, Loaded, Loader, Source, Upload},
     materials::{MaterialEntry, ReadyMaterial, ShownEntry},
     textures::GpuTexture,
 };
@@ -18,7 +19,7 @@ use crate::{
     ecs::id::{MaterialId, ModelId},
     gpu::{buffer, transition, upload, Descriptors, SRV},
     materials::Params,
-    models::model::{Bone, Distances, Material, Model, Part, Skin, Vertex},
+    models::model::{Bone, Distances, Material, Model, Part, Shading, Skin, Vertex},
     pipeline::{
         ModelFaces, ModelMotion, ModelPipelines, SurfacePass, INDEXED_INSTANCE_STRIDE,
         INSTANCE_BASE_ROOT, MODEL_CONSTANTS, MODEL_MATERIAL_ROOT, MODEL_PICTURES_ROOT,
@@ -44,6 +45,8 @@ const GREEN_DOWN: u32 = 16;
 /// Where the two bits of the channel that each is read from start.
 const ROUGHNESS_CHANNEL: u32 = 8;
 const METAL_CHANNEL: u32 = 10;
+/// Where the three bits of the shading of a part of a conifer start.
+const SHADING: u32 = 12;
 
 /// The root parameter of the placements, `t2`.
 const PLACEMENTS_ROOT: u32 = 4;
@@ -60,6 +63,8 @@ struct MaterialConstants {
     bits: u32,
     normal_strength: f32,
     tiling: [f32; 2],
+    /// Of a conifer, the height that it was grown at, in metres.
+    tree_height: f32,
 }
 const _: () = assert!(size_of::<MaterialConstants>() == 4 * MODEL_CONSTANTS as usize);
 
@@ -404,7 +409,8 @@ impl Models {
                 |material| self.worn(ready, material, None),
                 (level, ModelMotion::Scattered),
                 [MODEL_PICTURES_ROOT, MODEL_MATERIAL_ROOT],
-                |faces| pass.is_some() || faces == ModelFaces::Cutout,
+                // The shadow of a part of a conifer turns and widens as it does.
+                |faces| pass.is_some() || matches!(faces, ModelFaces::Cutout | ModelFaces::Tree),
                 &mut set,
                 &|faces, motion| match pass {
                     Some(pass) => self.pipes.surface(faces, motion, pass),
@@ -474,6 +480,47 @@ impl Models {
         queue.ExecuteCommandLists(&[Some(list.cast()?)]);
         self.retired[i].commands.push((list, allocator));
         self.retired[i].resources.extend(staging);
+        Ok(self.make_ready(device, heap, ticket, model))
+    }
+
+    /// Takes in at once a model that the program made and keeps, a conifer of the forest:
+    /// the commands of `list` fill it, and it can be drawn after them.
+    pub(super) unsafe fn put(
+        &mut self,
+        device: &ID3D12Device,
+        list: &ID3D12GraphicsCommandList,
+        staging: &mut Vec<ID3D12Resource>,
+        heap: &Descriptors,
+        model: Model,
+    ) -> Result<()> {
+        let id = model.id;
+        let gpu = record(device, list, staging, model)?;
+        self.next_ticket += 1;
+        let ready = self.make_ready(device, heap, self.next_ticket, gpu);
+        let entry = self.entries.entry(id).or_default();
+        entry.ticket = ready.ticket;
+        entry.waiting = false;
+        entry.made = true;
+        self.dropped.extend(entry.ready.replace(ready));
+        self.changed = true;
+        Ok(())
+    }
+
+    /// Lets go of a model that `put` took in.
+    pub(super) fn remove(&mut self, id: ModelId) {
+        let ready = self.entries.remove(&id).and_then(|entry| entry.ready);
+        self.changed |= ready.is_some();
+        self.dropped.extend(ready);
+    }
+
+    /// Gives the materials of a model their tables.
+    unsafe fn make_ready(
+        &mut self,
+        device: &ID3D12Device,
+        heap: &Descriptors,
+        ticket: u64,
+        model: GpuModel,
+    ) -> Ready {
         let mut looks = Vec::with_capacity(model.materials.len());
         for material in &model.materials {
             // The surface is both the roughness and the metal.
@@ -507,13 +554,13 @@ impl Models {
                 );
                 0
             };
-            looks.push(Look::new(material, slot));
+            looks.push(Look::new(material, model.tree_height_m, slot));
         }
-        Ok(Ready {
+        Ready {
             gpu: model,
             looks,
             ticket,
-        })
+        }
     }
 
     /// Chooses what the frame draws of each model, and records the upload of the
@@ -726,6 +773,16 @@ impl Ready {
                 }]),
             );
         }
+        if let Some(shades) = &level.shades {
+            list.IASetVertexBuffers(
+                1,
+                Some(&[D3D12_VERTEX_BUFFER_VIEW {
+                    BufferLocation: shades.GetGPUVirtualAddress(),
+                    SizeInBytes: level.shade_bytes,
+                    StrideInBytes: size_of::<f32>() as u32,
+                }]),
+            );
+        }
         list.IASetIndexBuffer(Some(&D3D12_INDEX_BUFFER_VIEW {
             BufferLocation: level.indices.GetGPUVirtualAddress(),
             SizeInBytes: level.index_count * 4,
@@ -755,8 +812,8 @@ impl Ready {
 }
 
 impl Look {
-    /// Of a material that a model holds itself.
-    fn new(material: &Material, slot: usize) -> Self {
+    /// Of a material that a model holds itself. `tree_height_m` is that of a conifer.
+    fn new(material: &Material, tree_height_m: Option<f32>, slot: usize) -> Self {
         let worn = [
             material.color_map,
             material.normal_map,
@@ -773,7 +830,13 @@ impl Look {
             ..Params::default()
         };
         // Its surface has the roughness in the green and the metal in the blue.
-        Self::of_library(&params, worn, [1, 2], slot)
+        let mut look = Self::of_library(&params, worn, [1, 2], slot);
+        if material.shading != Shading::Surface {
+            look.faces = ModelFaces::Tree;
+            look.constants.bits |= (material.shading as u32) << SHADING;
+            look.constants.tree_height = tree_height_m.unwrap_or(1.0);
+        }
+        look
     }
 
     /// Of numbers, with the colour, normal, roughness and metal textures of the table
@@ -807,6 +870,7 @@ impl Look {
                 bits,
                 normal_strength: 0.0,
                 tiling: [1.0; 2],
+                tree_height: 0.0,
             },
         };
         look.apply(params);
@@ -831,6 +895,7 @@ impl Look {
             bits: bits | if params.flip_green { GREEN_DOWN } else { 0 },
             normal_strength: params.normal_strength,
             tiling: params.tiling,
+            tree_height: 0.0,
         };
     }
 }

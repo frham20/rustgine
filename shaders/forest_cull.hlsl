@@ -7,13 +7,14 @@
 //   scan_forest    one group for each view and level: the counts of the stands become the
 //                  places where each stand starts in the list of the level;
 //   scatter_forest like the first, which it repeats, but writes the index of each tree into the
-//                  list of its level, in the order of the stands and of the trees. It also fills
-//                  the draw command of each level.
+//                  list of its level, in the order of the stands and of the trees;
+//   parts_forest   one group for each part of the model and view: fills the draw command of a
+//                  material of a level.
 // The list of a view is one run of `treeCount` indices, the levels one after the other, so that a
 // tree is in at most one level and the list always has the room.
 //
-// A grove of a model of the library is culled the same way: its levels are the four first ones, and
-// a fourth pass, parts_forest, fills a draw command for each material of each level.
+// The levels of a conifer are the three levels of detail of the tree, two crossed cards and a
+// triangle; a model of the library has at most four, which end as its own file says.
 struct Stand {
     float3 center;
     uint first;
@@ -31,15 +32,12 @@ RWStructuredBuffer<uint> counts : register(u0);
 RWStructuredBuffer<uint> treeList : register(u1);
 RWByteAddressBuffer draws : register(u2);
 // The distances at which the levels of the tree give way to the next, the tree's own: the
-// ends of LOD 0 and LOD 1, then those of LOD 2 and of the cards. The indices of each level of
-// detail, nearest first: the three meshes of the tree, the crossed cards, the triangle.
+// ends of LOD 0 and LOD 1, then those of LOD 2 and of the cards.
 cbuffer ForestCull : register(b1) {
     uint standCount;
     uint treeCount;
     float2 nearEnds;
     float2 farEnds;
-    uint2 farIndices;
-    uint3 meshIndices;
     // What a tree takes of space, for each unit of the last number of its instance: half its width
     // and half its height, and how far above its foot its middle is.
     float halfWidth;
@@ -51,14 +49,14 @@ cbuffer ForestCull : register(b1) {
     float standReach;
 }
 
-// One command for each view and level: a vertex root constant, the place of the list of the level
+// One command for each part and view: a vertex root constant, the place of the list of the level
 // in the list of the view, followed by D3D12_DRAW_INDEXED_ARGUMENTS.
 static const uint COMMAND_BYTES = 24;
 static const uint THREADS = 64;
 static const uint SCAN_THREADS = 256;
 static const uint FIRST_SHADOW_VIEW = 1;
 static const uint VIEWS = 5;
-// A tree is CULLED, or the number of its level plus one: the mesh levels 0 to 2, the cards, the triangle.
+// A tree is CULLED, or the number of its level plus one.
 static const uint CULLED = 0;
 static const uint LODS = 5;
 static const uint CARDS_LOD = 3;
@@ -191,12 +189,6 @@ void scatter_forest(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
     if (lane < LODS) {
         uint start = view * treeCount;
         for (uint before = 0; before < lane; ++before) start += counts[sumIndex(view, before)];
-        if (standIndex == 0) {
-            uint indices = lane < CARDS_LOD ? meshIndices[lane] : farIndices[lane - CARDS_LOD];
-            uint command = (view * LODS + lane) * COMMAND_BYTES;
-            draws.Store4(command, uint4(start, indices, counts[sumIndex(view, lane)], 0));
-            draws.Store2(command + 16, uint2(0, 0));
-        }
         levelCounts[lane] = start + counts[countsIndex(view, lane, standIndex)];
     }
     GroupMemoryBarrierWithGroupSync();

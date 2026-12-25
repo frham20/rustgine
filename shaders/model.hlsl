@@ -1,6 +1,8 @@
 #include "lighting.hlsli"
 #include "gbuffer.hlsli"
 #include "bump.hlsli"
+// The colour of the canopy that the ground wears, which the trees take from afar.
+#include "terrain_materials.hlsli"
 
 // As `Vertex` in src/models/model.rs.
 struct ModelVertex { float3 p : POSITION; float3 n : NORMAL; float2 uv : TEXCOORD; };
@@ -40,6 +42,7 @@ cbuffer ModelMaterial : register(b4) {
     uint modelBits;
     float materialNormalStrength;
     float2 materialTiling; // How many times the pictures repeat.
+    float materialTreeHeight; // Of a conifer, the height that it was grown at, in metres.
 }
 static const uint HAS_COLOR = 1;
 static const uint HAS_NORMAL = 2;
@@ -133,4 +136,89 @@ GBuffer model_cutout_ps(ModelSurface input, bool front : SV_IsFrontFace) {
 
 void model_shadow_ps(ModelSurface input) {
     clip(colorTexel(input).a - materialCutoff);
+}
+
+// The parts of a conifer that the program grew: `Shading` in src/models/model.rs, in the bits of
+// `modelBits` from SHADING up. Its bark, its cards of needles, the two crossed cards that wear a
+// picture of the whole tree, and the far triangle that turns to the camera.
+static const uint SHADING = 12;
+static const uint BARK = 1;
+static const uint NEEDLES = 2;
+static const uint CARDS = 3;
+static const uint FACING = 4;
+
+struct TreeSurface {
+    float4 position : SV_Position;
+    float3 normal : NORMAL;
+    // The colour of the part, or what a card of needles is dimmed by. The crossed cards have how
+    // far they blend with the canopy, then their tint.
+    float3 base : COLOR;
+    float2 uv : TEXCOORD;
+};
+
+// The copies of a conifer: `scattered` holds where the foot of each stands and its height. `shade`
+// is how much light reaches the vertex inside the crown.
+TreeSurface model_tree_vs(ModelVertex v, float shade : OCCLUSION, uint instance : SV_InstanceID) {
+    float4 tree = scattered[modelList[firstModel + instance]];
+    uint shading = modelBits >> SHADING;
+    float seed = frac(tree.w * 13.198);
+    float2 forward;
+    if (shading == FACING) {
+        float2 facing = modelPass == 1 ? sun.xz : camera.xz - tree.xz;
+        forward = normalize(facing + float2(0.00001, 0));
+    } else {
+        // The other parts stand as the tree does, so that a change of level does not turn it.
+        float angle = seed * 6.283185;
+        forward = float2(sin(angle), cos(angle));
+    }
+    float2 right = float2(forward.y, -forward.x);
+    // The place on the tree in heights of the tree.
+    float3 p = v.p / materialTreeHeight;
+    float width = 0.86 + 0.36 * frac(seed * 73.17);
+    if (shading == NEEDLES) width *= 1 + 0.13 * sin(26 * p.y + 31 * seed);
+    float3 world = tree.xyz;
+    world.xz += tree.w * width * (right * p.x + forward * p.z);
+    world.y += tree.w * p.y;
+    float2 radial = right * v.n.x + forward * v.n.z;
+    float3 n = normalize(float3(radial.x, v.n.y, radial.y));
+    float3 color = materialColor * lerp(0.9, 1.1, seed);
+    if (shading == FACING) color *= lerp(0.7, 1.2, saturate(p.y));
+    // A tree that is a few pixels wide takes the colour of the canopy that the ground wears.
+    float cover = 0;
+    if (shading >= CARDS) {
+        float crownPixels = 0.37 * width * tree.w * terrainParams.z / max(1, distance(camera.xyz, tree.xyz));
+        cover = canopyBlend(crownPixels);
+        color = lerp(color, CANOPY_COLOR, cover);
+        n = normalize(lerp(n, float3(0,1,0), 0.85 * cover));
+    }
+    // The picture gives the colour of a card of needles; the shade inside the crown dims it (the
+    // same shade that src/trees/billboard.rs bakes into the crossed cards). The crossed cards
+    // leave the blend with the canopy to the pixel shader.
+    if (shading == NEEDLES) color = materialColor * lerp(0.45, 1.15, shade) * lerp(0.9, 1.1, seed);
+    if (shading == CARDS) color = float3(cover, lerp(0.9, 1.1, seed), 0);
+    TreeSurface o;
+    o.position = modelPass == 1 ? mul(lightProjection[shadowSlice], float4(world, 1)) : projectView(world);
+    o.normal = n;
+    o.base = color;
+    o.uv = v.uv;
+    return o;
+}
+
+// The bark and the far triangle have no picture: the others are cut out of theirs. The sample is
+// taken outside the branches, which need the derivatives of the coordinates.
+GBuffer model_tree_ps(TreeSurface input) {
+    float4 texel = modelColor.Sample(wrapSampler, input.uv);
+    float3 base = input.base;
+    if (modelBits & HAS_COLOR) {
+        clip(texel.a - materialCutoff);
+        base = (modelBits >> SHADING) == CARDS ? lerp(texel.rgb * base.y, CANOPY_COLOR, base.x)
+                                              : base * texel.rgb;
+    }
+    // Seen from either side, a card keeps the normal of the crown.
+    return materialSample(base, normalize(input.normal), 0, materialRoughness, MATERIAL_MATTE_GROUND);
+}
+
+void model_tree_shadow_ps(TreeSurface input) {
+    float4 texel = modelColor.Sample(wrapSampler, input.uv);
+    if (modelBits & HAS_COLOR) clip(texel.a - materialCutoff);
 }

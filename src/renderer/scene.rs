@@ -1,12 +1,11 @@
 use super::{
-    layout::{FOREST_PICTURES_SRV, LANDFORMS_SRV, TERRAIN_SURFACE_SRV},
+    layout::{LANDFORMS_SRV, TERRAIN_SURFACE_SRV},
     models::Models,
     roads::Roads,
     sampled_texture,
-    scenery::{Landscape, PictureSlot},
+    scenery::Landscape,
 };
 use crate::{
-    biomes::biome::MAX_TREES,
     gpu::{texture, Descriptors},
     grass::Grass,
     pipeline::{ScenePipelines, SurfacePass, TerrainGraphics},
@@ -106,10 +105,7 @@ impl RenderScene {
         )?;
         let around = Surroundings::new(terrain.map());
         let landform_srv = heap.cpu(LANDFORMS_SRV);
-        let pictures: [PictureSlot; MAX_TREES] = std::array::from_fn(|tree| {
-            let first = FOREST_PICTURES_SRV + 2 * tree;
-            ([heap.cpu(first), heap.cpu(first + 1)], heap.gpu(first))
-        });
+        let mut models = Models::new(device, heap, pipelines.models);
         // Its water, if it has any, comes once it has been worked out.
         let scenery = Landscape::new(
             device,
@@ -118,7 +114,8 @@ impl RenderScene {
             &terrain,
             &around,
             pipelines.scenery,
-            pictures,
+            &mut models,
+            heap,
         )?;
         let landforms =
             upload_landforms(device, list, staging, &terrain, &around, None, landform_srv)?;
@@ -142,7 +139,7 @@ impl RenderScene {
         Ok(Self {
             scenery,
             roads: Roads::new(device, pipelines.roads)?,
-            models: Models::new(device, heap, pipelines.models),
+            models,
             water: None,
             terrain,
             grass,

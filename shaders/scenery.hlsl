@@ -5,39 +5,21 @@
 #include "geology.hlsli"
 
 struct Vertex { float3 p : POSITION; float3 n : NORMAL; };
-// The vertex of a tree of the forest. A needle card has the coordinates that cut it out of the
-// picture of a spray; every other vertex has a negative `uv` and a colour of its own.
-struct TreeVertex { float3 p : POSITION; float3 n : NORMAL; float2 uv : TEXCOORD; float occlusion : OCCLUSION; float3 color : COLOR; };
 struct Surface {
     float4 position : SV_Position;
     float3 world : WORLD;
     float3 normal : NORMAL;
     float3 base : COLOR;
-    // The place on a card of needles, negative elsewhere.
-    float2 uv : TEXCOORD;
 };
 
-// The albedo and the coverage of a spray of needles.
-Texture2D<float4> needleCards : register(t20);
-// The tree seen from the side: the picture of its crossed cards.
-Texture2D<float4> billboardCards : register(t21);
-static const float NEEDLE_COVERAGE = 0.5;
-
-cbuffer SceneryDraw : register(b1) { uint drawFlags; } // Low bits: camera, shadow. Higher bits: level of detail, 0 for the mesh.
-StructuredBuffer<float4> trees : register(t2);
-// The trees to draw: where the list of the level starts in the one of the view, which the culling fills
-// with the indices of the trees that it keeps at this level.
-StructuredBuffer<uint> treeList : register(t14);
-cbuffer ForestDraw : register(b2) { uint firstTree; }
+cbuffer SceneryDraw : register(b1) { uint drawFlags; } // 0 for the camera, 1 for the shadows.
 
 Surface projectSurface(float3 world, float3 normal, float3 base) {
     Surface o;
     o.world = world;
     o.normal = normal;
     o.base = base;
-    o.uv = float2(-1, -1);
-    uint pass = drawFlags & 3;
-    o.position = pass == 1 ? mul(lightProjection[shadowSlice], float4(world, 1)) : projectView(world);
+    o.position = drawFlags == 1 ? mul(lightProjection[shadowSlice], float4(world, 1)) : projectView(world);
     return o;
 }
 
@@ -70,77 +52,6 @@ GeologySurface mountainSurface(Surface input) {
 GBuffer land_ps(Surface input) {
     GeologySurface s = mountainSurface(input);
     return materialSample(s.color, s.normal, 0, s.roughness, MATERIAL_MATTE_GROUND);
-}
-
-// The levels of a tree, as in `drawFlags >> 2`: the three levels of detail of the tree, two
-// crossed cards that wear a picture of it, and one triangle that always faces the camera.
-static const uint CARDS_LOD = 3;
-static const uint FACING_LOD = 4;
-
-Surface forest_vs(TreeVertex v, uint instance : SV_InstanceID) {
-    float4 tree = trees[treeList[firstTree + instance]];
-    float seed = frac(tree.w * 13.198);
-    bool bark = dot(v.n, v.n) > 2;
-    uint lod = drawFlags >> 2;
-    float2 forward;
-    if (lod == FACING_LOD) {
-        float2 facing = (drawFlags & 3) == 1 ? sun.xz : camera.xz - tree.xz;
-        forward = normalize(facing + float2(0.00001, 0));
-    } else {
-        // The other levels stand as the tree does, so that a change of level does not turn it.
-        float angle = seed * 6.283185;
-        forward = float2(sin(angle), cos(angle));
-    }
-    float2 right = float2(forward.y, -forward.x);
-    float width = 0.86 + 0.36 * frac(seed * 73.17);
-    if (lod < CARDS_LOD && !bark) width *= 1 + 0.13 * sin(26 * v.p.y + 31 * seed);
-    float3 world = tree.xyz;
-    world.xz += tree.w * width * (right * v.p.x + forward * v.p.z);
-    world.y += tree.w * v.p.y;
-    float2 radial = right * v.n.x + forward * v.n.z;
-    float3 n = normalize(float3(radial.x, v.n.y, radial.y));
-    float3 color = v.color * lerp(0.9, 1.1, seed);
-    if (lod == FACING_LOD) color *= lerp(0.7, 1.2, saturate(v.p.y));
-    // A tree that is a few pixels wide takes the colour of the canopy that the ground wears.
-    float cover = 0;
-    if (lod >= CARDS_LOD) {
-        float crownPixels = 0.37 * width * tree.w * terrainParams.z / max(1, distance(camera.xyz, tree.xyz));
-        cover = canopyBlend(crownPixels);
-        color = lerp(color, CANOPY_COLOR, cover);
-        n = normalize(lerp(n, float3(0,1,0), 0.85 * cover));
-    }
-    if (v.uv.x >= 0) {
-        // The picture gives the colour of a card; the shade inside the crown dims it (the same shade
-        // that src/trees/billboard.rs bakes into the crossed cards). The
-        // crossed cards leave the blend with the canopy to the pixel shader.
-        color = lod < CARDS_LOD ? float3(1, 1, 1) * lerp(0.45, 1.15, v.occlusion) * lerp(0.9, 1.1, seed)
-                                : float3(cover, lerp(0.9, 1.1, seed), 0);
-    }
-    Surface o = projectSurface(world, n, color);
-    o.uv = v.uv;
-    return o;
-}
-
-// The samples are taken outside the branches, which need the derivatives of the coordinates; only
-// a card is cut out of them.
-GBuffer forest_ps(Surface input) {
-    float4 needles = needleCards.Sample(terrainSampler, input.uv);
-    float4 board = billboardCards.Sample(terrainSampler, input.uv);
-    bool crossed = (drawFlags >> 2) == CARDS_LOD;
-    float4 texel = crossed ? board : needles;
-    float3 base = input.base;
-    if (input.uv.x >= 0) {
-        clip(texel.a - NEEDLE_COVERAGE);
-        base = crossed ? lerp(texel.rgb * base.y, CANOPY_COLOR, base.x) : base * texel.rgb;
-    }
-    return materialSample(base, normalize(input.normal), 0, 0.94, MATERIAL_MATTE_GROUND);
-}
-
-void forest_shadow_ps(Surface input) {
-    float4 needles = needleCards.Sample(terrainSampler, input.uv);
-    float4 board = billboardCards.Sample(terrainSampler, input.uv);
-    float4 texel = (drawFlags >> 2) == CARDS_LOD ? board : needles;
-    if (input.uv.x >= 0) clip(texel.a - NEEDLE_COVERAGE);
 }
 
 // The normal stores the depth of the bed, then 0 for the water plane, 1 for a

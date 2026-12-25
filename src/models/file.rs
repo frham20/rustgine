@@ -6,24 +6,28 @@
 //! - the distances: three `f32` where the levels end, then where the model is no
 //!   longer drawn (0 for never);
 //! - the box, six `f32`;
+//! - the height that a conifer was grown at, an `f32` (0 for a model that is not one);
 //! - a `u32` count of materials, and each: its name, the colour, metal, roughness
 //!   and cutoff as `f32`, a `u32` for double-sided, its three pictures as `u32`
-//!   (all ones for none), and the material of the library that it refers to as a
-//!   `u64` (0 for none);
+//!   (all ones for none), the material of the library that it refers to as a
+//!   `u64` (0 for none) and its shading as a `u32`;
 //! - a `u32` count of bones, and each: its name, its parent as a `u32` (all ones for
 //!   none) and its place at rest, a matrix of sixteen `f32`, a column after the other;
 //! - a `u32` count of levels, and each: its counts of vertices, indices and parts,
-//!   the vertices (eight `f32`), the indices, the parts (three `u32`) and, if there
-//!   are bones, what moves each vertex (four bones, then four weights, as bytes);
+//!   the vertices (eight `f32`), the indices, the parts (three `u32`), if there
+//!   are bones what moves each vertex (four bones, then four weights, as bytes), and
+//!   a `u32` count of shades, that of the vertices or 0, with an `f32` each;
 //! - a `u32` count of pictures, and each: its length in bytes, then a PNG.
 //!
 //! A text is its length in bytes as a `u32`, then UTF-8. Version 1 has no bones, not even
-//! their count, and versions 1 and 2 no materials of the library; both are still read.
+//! their count, versions 1 and 2 no materials of the library, and versions 1 to 3 no
+//! height of a conifer, no shading and no shades; all are still read.
 
 use super::{
     model::{
-        Bone, Distances, Level, Material, Model, Part, Picture, Skin, Vertex, MAX_BONES,
+        Bone, Distances, Level, Material, Model, Part, Picture, Shading, Skin, Vertex, MAX_BONES,
         MAX_LEVELS, MAX_MATERIALS, MAX_PICTURES, MAX_PICTURE_SIDE, MAX_TRIANGLES, MAX_WARNINGS,
+        TREE_LEVELS,
     },
     picture,
 };
@@ -38,11 +42,13 @@ use std::{
 
 pub const EXTENSION: &str = "rgmodel";
 const MAGIC: [u8; 8] = *b"RGMODEL\0";
-const VERSION: u32 = 3;
+const VERSION: u32 = 4;
 /// The first version with bones.
 const BONES_VERSION: u32 = 2;
 /// The first version whose materials can be those of the library.
 const LINKS_VERSION: u32 = 3;
+/// The first version that holds conifers: their height, shading and shades.
+const TREES_VERSION: u32 = 4;
 const HEADER_BYTES: usize = 36;
 const NO_PICTURE: u32 = u32::MAX;
 const NO_PARENT: u32 = u32::MAX;
@@ -95,6 +101,7 @@ fn encode(model: &Model) -> Result<Vec<u8>, String> {
     write_distances(&mut out, &model.distances);
     out.floats(&model.min.to_array());
     out.floats(&model.max.to_array());
+    out.floats(&[model.tree_height_m.unwrap_or(0.0)]);
     out.count(model.materials.len());
     for material in &model.materials {
         out.text(&material.name);
@@ -109,6 +116,7 @@ fn encode(model: &Model) -> Result<Vec<u8>, String> {
             out.word(map.unwrap_or(NO_PICTURE));
         }
         out.long(material.link.map_or(0, MaterialId::bits));
+        out.word(material.shading as u32);
     }
     out.count(model.bones.len());
     for bone in &model.bones {
@@ -138,6 +146,8 @@ fn encode(model: &Model) -> Result<Vec<u8>, String> {
             out.0.extend(skin.bones);
             out.0.extend(skin.weights);
         }
+        out.count(level.shades.len());
+        out.floats(&level.shades);
     }
     let packed: Vec<Vec<u8>> = model
         .pictures
@@ -229,7 +239,12 @@ impl<'a> Reader<'a> {
     }
 }
 
-fn read_level(reader: &mut Reader, materials: usize, bones: usize) -> Result<Level, String> {
+fn read_level(
+    reader: &mut Reader,
+    version: u32,
+    materials: usize,
+    bones: usize,
+) -> Result<Level, String> {
     let vertex_count = reader.count(3 * MAX_TRIANGLES)?;
     let index_count = reader.count(3 * MAX_TRIANGLES)?;
     let part_count = reader.count(MAX_MATERIALS)?;
@@ -266,7 +281,15 @@ fn read_level(reader: &mut Reader, materials: usize, bones: usize) -> Result<Lev
     } else {
         Vec::new()
     };
+    let shade_count = if version >= TREES_VERSION {
+        reader.count(vertex_count)?
+    } else {
+        0
+    };
+    let shades: Vec<f32> = reader.words(shade_count)?.map(f32::from_bits).collect();
     let sound = numbers.iter().all(|value| value.is_finite())
+        && shades.iter().all(|shade| shade.is_finite())
+        && (shades.is_empty() || shades.len() == vertex_count)
         && indices.iter().all(|&index| (index as usize) < vertex_count)
         && parts.iter().all(|part| {
             (part.material as usize) < materials
@@ -284,6 +307,7 @@ fn read_level(reader: &mut Reader, materials: usize, bones: usize) -> Result<Lev
         skins,
         indices,
         parts,
+        shades,
     })
 }
 
@@ -337,6 +361,14 @@ fn read_materials(reader: &mut Reader, version: u32) -> Result<Vec<Material>, St
         } else {
             None
         };
+        let shading = if version >= TREES_VERSION {
+            let number = reader.word()? as usize;
+            *Shading::ALL
+                .get(number)
+                .ok_or("Its shading is not known.")?
+        } else {
+            Shading::Surface
+        };
         materials.push(Material {
             name,
             link,
@@ -348,6 +380,7 @@ fn read_materials(reader: &mut Reader, version: u32) -> Result<Vec<Material>, St
             color_map,
             normal_map,
             surface_map,
+            shading,
         });
     }
     Ok(materials)
@@ -364,6 +397,12 @@ fn decode(bytes: &[u8]) -> Result<Model, String> {
     }
     .ordered();
     let (min, max) = (Vec3::from(reader.floats()?), Vec3::from(reader.floats()?));
+    let tree_height_m = if version >= TREES_VERSION {
+        let [height] = reader.floats()?;
+        (height > 0.0).then_some(height)
+    } else {
+        None
+    };
     let materials = read_materials(&mut reader, version)?;
     let mut bones: Vec<Bone> = Vec::new();
     if version >= BONES_VERSION {
@@ -378,8 +417,15 @@ fn decode(bytes: &[u8]) -> Result<Model, String> {
         }
     }
     let mut levels = Vec::new();
-    for _ in 0..reader.count(MAX_LEVELS)? {
-        levels.push(read_level(&mut reader, materials.len(), bones.len())?);
+    // A conifer has more levels than a model of the library.
+    let most = if tree_height_m.is_some() {
+        TREE_LEVELS
+    } else {
+        MAX_LEVELS
+    };
+    for _ in 0..reader.count(most)? {
+        let level = read_level(&mut reader, version, materials.len(), bones.len())?;
+        levels.push(level);
     }
     let mut packed = Vec::new();
     for _ in 0..reader.count(MAX_PICTURES)? {
@@ -413,6 +459,7 @@ fn decode(bytes: &[u8]) -> Result<Model, String> {
         levels,
         materials,
         pictures,
+        tree_height_m,
     })
 }
 
@@ -457,9 +504,11 @@ mod tests {
             levels: vec![Level::default()],
             materials: vec![Material {
                 link: Some(MaterialId::random()),
+                shading: Shading::Needles,
                 ..Material::default()
             }],
             pictures: Vec::new(),
+            tree_height_m: Some(12.0),
         };
         let name = format!("{:x}.{EXTENSION}", model.id.bits());
         let path = std::env::temp_dir().join(name);

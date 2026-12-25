@@ -52,60 +52,6 @@ impl Texture {
     }
 }
 
-/// The albedo and the coverage of a spray of needles of the given tone, as the
-/// forest wears them.
-pub fn needle_albedo(tone: f32) -> Texture {
-    needle_spray(tone).color
-}
-
-impl Texture {
-    /// The picture and the smaller ones that follow it, each half as wide and as
-    /// high, down to `levels`, all in one buffer. The picture is cut out by its
-    /// coverage: the coverage of every level is scaled so that as many texels as
-    /// in the picture pass the cut at one half, or the foliage would thin out
-    /// with distance.
-    pub fn cutout_mips(&self, levels: usize) -> Vec<u8> {
-        let covered = |rgba: &[u8]| {
-            rgba.as_chunks::<4>()
-                .0
-                .iter()
-                .filter(|t| t[3] >= 128)
-                .count()
-        };
-        let share = covered(&self.rgba) as f32 / (self.rgba.len() / 4) as f32;
-        let mut data = self.rgba.clone();
-        let [mut width, mut height] = self.size.map(|side| side as usize);
-        let mut start = 0;
-        // Where each level after the picture starts, and its texels.
-        let mut ranges = Vec::new();
-        for _ in 1..levels {
-            let (next_width, next_height) = ((width / 2).max(1), (height / 2).max(1));
-            let next_start = data.len();
-            for y in 0..next_height {
-                for x in 0..next_width {
-                    let mut sums = [0u32; 4];
-                    for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
-                        let (sx, sy) = ((2 * x + dx).min(width - 1), (2 * y + dy).min(height - 1));
-                        let at = start + 4 * (sy * width + sx);
-                        for (sum, &channel) in sums.iter_mut().zip(&data[at..at + 4]) {
-                            *sum += u32::from(channel);
-                        }
-                    }
-                    data.extend(sums.map(|sum| ((sum + 2) / 4) as u8));
-                }
-            }
-            ranges.push((next_start, next_width * next_height));
-            (width, height, start) = (next_width, next_height, next_start);
-        }
-        // Each level is scaled after all of them were made, so that the scales
-        // do not add up.
-        for (start, texels) in ranges {
-            keep_coverage(&mut data[start..start + 4 * texels], share, 128.0);
-        }
-        data
-    }
-}
-
 /// Scales the alpha of the texels, up at most, until about `share` of them pass a
 /// cut at `cut` (of 255).
 pub fn keep_coverage(level: &mut [u8], share: f32, cut: f32) {
