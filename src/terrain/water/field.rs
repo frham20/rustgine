@@ -28,6 +28,11 @@ const FILM_M: f32 = 0.01;
 /// What a river may stand above the ground across from it, for the steps of its
 /// own fall that the samples do not tell apart.
 const LAP_M: f32 = 0.02;
+/// How steeply a river may climb back upstream from where a bank holds it down.
+const RECOVERY: f32 = 0.05;
+/// A step to what is this close to straight down the current, as the cosine of
+/// the angle, follows it.
+const UPSTREAM_COS: f32 = 0.5;
 
 /// Blocks of samples over the map, those that hold something.
 struct Blocks<T> {
@@ -300,9 +305,12 @@ fn flood(relief: &Relief, cells: &mut Blocks<Cell>, lakes: &Lakes, reaches: &[Re
     }
 }
 
-/// Brings the water down until none of it stands above the ground beside it, but
-/// for its own fall to what is downstream: it would run off there. The lowest first, so that each sample
-/// is held by those that are done, and by the dry ground around it.
+/// Brings the water down until none of it stands above the dry ground beside it,
+/// but for its own fall to what is downstream: it would run off there. The lowest
+/// first, so that each sample is held by those that are done, and by the dry ground
+/// around it. Up the current, a river also keeps the difference that its courses gave
+/// two samples of water, and recovers a little, or one low bank would empty it for
+/// hundreds of metres.
 fn contain(relief: &Relief, cells: &mut Blocks<Cell>) {
     let n = cells.samples;
     let ground = |p: IVec2| relief.fine[p.y as usize * n + p.x as usize];
@@ -316,6 +324,8 @@ fn contain(relief: &Relief, cells: &mut Blocks<Cell>) {
             cell.fall.dot(step.as_vec2()).max(0.0) + LAP_M
         }
     };
+    let asked: Vec<f32> = cells.values.iter().map(|cell| cell.level).collect();
+    let rise = RECOVERY * relief.fine_step();
     let mut queue = BinaryHeap::new();
     let side = cells.side;
     for (block, &slot) in cells.slots.iter().enumerate() {
@@ -356,6 +366,7 @@ fn contain(relief: &Relief, cells: &mut Blocks<Cell>) {
         from.level = from.level.min(level);
         let (lake, from_level) = (from.kind == LAKE, from.level);
         let holds = from_level.max(ground(p)).max(relief.water_level);
+        let wet = from_level > ground(p) + FILM_M;
         for step in JOINED {
             let q = p + step;
             if !inside(q) {
@@ -370,10 +381,24 @@ fn contain(relief: &Relief, cells: &mut Blocks<Cell>) {
             // A river that has fallen away from a lake does not drain it, but the
             // ground that it leaves dry holds it as any other.
             let held = if cell.kind == LAKE && !lake {
-                if from_level > ground(p) + FILM_M {
+                if wet {
                     continue;
                 }
                 ground(p).max(relief.water_level)
+            } else if cell.kind != LAKE && wet {
+                let own = above(cell, -step);
+                let along = cell
+                    .fall
+                    .normalize_or_zero()
+                    .dot(-step.as_vec2().normalize());
+                holds
+                    + if along > UPSTREAM_COS {
+                        let j = cells.index(q.x as usize, q.y as usize);
+                        let given = j.map_or(0.0, |j| asked[j]) - asked[i];
+                        own.max(given + LAP_M) + rise
+                    } else {
+                        own
+                    }
             } else {
                 holds + above(cell, -step)
             };
