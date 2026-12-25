@@ -12,6 +12,7 @@ pub mod entity_panel;
 pub mod file_menu;
 pub mod form;
 pub mod generator_panel;
+pub mod ground_panel;
 pub mod hdr_panel;
 pub mod icons;
 pub mod library;
@@ -115,6 +116,8 @@ pub enum SceneItem {
     /// The roads of the map, a child of the terrain: all of them, or the one that
     /// `EditorState::roads` has selected.
     Roads = 5,
+    /// The layers of the ground and their paint, a child of the terrain.
+    Ground = 6,
 }
 
 /// The state of the window around the map: its panels and the camera.

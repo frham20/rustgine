@@ -193,6 +193,14 @@ pub fn draw(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
         );
         if open {
             row(
+                SceneItem::Ground,
+                1,
+                "Ground",
+                "The layers of the ground: their materials, where they lie, and the brushes \
+                 that paint them.",
+                None,
+            );
+            row(
                 SceneItem::Biomes,
                 1,
                 "Biomes",

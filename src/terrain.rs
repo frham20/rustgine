@@ -1,9 +1,11 @@
 pub mod floor;
 pub mod generator;
+pub mod ground;
 pub mod landforms;
 pub mod map;
 pub mod math;
 mod noise;
+pub mod paint;
 pub mod quadtree;
 mod resample;
 mod surface;
@@ -24,7 +26,9 @@ use crate::{
     scene::{Frame, SHADOW_CASCADES},
 };
 use glam::Vec3;
+use ground::Ground;
 use map::{DirtyRect, TerrainMap};
+use paint::Paint;
 use quadtree::{Lod, Pyramid, PATCH_TRIANGLES};
 use std::sync::Arc;
 use surface::{row_pitch, Surface};
@@ -101,6 +105,8 @@ impl Terrain {
                 trees: Default::default(),
                 biome: map.biome.clone(),
                 roads: RoadLayer::shown(map.roads.shape()),
+                ground: map.ground.clone(),
+                paint: Default::default(),
                 ..*map
             },
             shown: None,
@@ -141,6 +147,8 @@ impl Terrain {
         self.set_roads(map.roads.shape());
         self.map.biome.clone_from(&map.biome);
         self.map.rivers = map.rivers;
+        self.map.ground.clone_from(&map.ground);
+        self.map.paint.clone_from(&map.paint);
         self.constants = constants(map);
         self.restart();
         Ok(())
@@ -162,6 +170,8 @@ impl Terrain {
             && self.map.rivers == map.rivers
             && self.map.heights == map.heights
             && self.map.trees == map.trees
+            && self.map.ground == map.ground
+            && self.map.paint == map.paint
     }
 
     /// Follows an edit of the trees placed by hand. The scenery has to scatter
@@ -181,6 +191,19 @@ impl Terrain {
         let changed = !self.map.biome.sows_like(biome);
         self.map.biome.clone_from(biome);
         changed
+    }
+
+    /// Follows a change of the layers of the ground. Returns whether it changed where
+    /// the paint keeps the forest off.
+    pub fn set_ground(&mut self, ground: &Ground) -> bool {
+        let changed = !self.map.paint.is_empty() && self.map.ground.treeless() != ground.treeless();
+        self.map.ground.clone_from(ground);
+        changed
+    }
+
+    /// Follows an edit of the paint within `rect`, in its texels.
+    pub fn set_paint(&mut self, paint: &Paint, rect: DirtyRect) {
+        self.map.paint.follow(paint, rect);
     }
 
     /// Follows a change of the vista, which does not touch the samples.

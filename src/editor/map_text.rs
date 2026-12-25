@@ -1,5 +1,6 @@
-//! `.map.toml`: a map as text, and its heights in the `.heights` file beside it
-//! (`heights`). What the text holds is what `.rgterrain` holds.
+//! `.map.toml`: a map as text, its heights in the `.heights` file beside it
+//! (`heights`), and the paint of its ground, if it has any, in a `.paint` file
+//! (`paint_file`). What the text holds is what `.rgterrain` holds, and the ground.
 //!
 //! ```toml
 //! version = 1
@@ -28,6 +29,21 @@
 //!     [0.0, 0.0, 25.0],     # x, z, radius
 //! ]
 //!
+//! [ground]                  # none on a map whose ground was not changed
+//! paint = true              # read the `.paint` file
+//!
+//! [ground.rules]            # the keys of `ground::RULES` that were changed
+//! cliff_slope_deg = 40.0
+//!
+//! [ground.rock]             # an automatic layer that was changed
+//! material = "4be1c07a99d2305f"
+//! repeat_m = 6.0
+//! tint = [1.0, 0.9, 0.8]
+//!
+//! [[ground.painted]]        # the keys of a layer, its slot and its name
+//! slot = 0
+//! name = "Sand"
+//!
 //! [[road_points]]
 //! id = 1
 //! x = 10.0
@@ -47,13 +63,13 @@
 //! kind = "point"
 //! ```
 
-use super::{heights, map_file};
+use super::{heights, map_file, paint_file};
 use crate::{
     atmosphere::Atmosphere,
     biomes::{self, biome::clean_name, biome::Biome},
     ecs::{
         component::{Camera, Light, LightKind, Logic, Model, Value},
-        id::{EntityId, ModelId},
+        id::{EntityId, MaterialId, ModelId},
         transform::Transform,
         world::World,
     },
@@ -61,7 +77,9 @@ use crate::{
     roads::network::{Height, Point, PointId, Road, RoadId, RoadNetwork, Style, Surface, HEIGHT_M},
     terrain::{
         generator::hydrology::RiverParams,
+        ground::{Ground, Layer, PaintLayer, AUTOMATIC, PAINT_LAYERS, RULES},
         map::TerrainMap,
+        paint::Paint,
         trees::{ErasedDisc, PlacedTree, TreeLayer, ANY_SPECIES},
         vista::{VistaKind, VistaParams},
     },
@@ -76,6 +94,7 @@ use toml_edit::{ArrayOfTables, DocumentMut, Item, Table};
 
 pub const SUFFIX: &str = ".map.toml";
 const HEIGHTS_EXTENSION: &str = "heights";
+const PAINT_EXTENSION: &str = "paint";
 const VERSION: u32 = 1;
 
 /// The text of the map that `path` names: `path` itself if it is one, or the file of
@@ -103,8 +122,17 @@ pub fn path_for(path: &Path) -> PathBuf {
 
 /// The file of the heights of the map whose text is at `path`.
 pub fn heights_path(path: &Path) -> PathBuf {
+    beside(path, HEIGHTS_EXTENSION)
+}
+
+/// The file of the paint of its ground.
+fn paint_path(path: &Path) -> PathBuf {
+    beside(path, PAINT_EXTENSION)
+}
+
+fn beside(path: &Path, extension: &str) -> PathBuf {
     let name = crate::content::name_of(path, SUFFIX).unwrap_or("map");
-    path.with_file_name(format!("{name}.{HEIGHTS_EXTENSION}"))
+    path.with_file_name(format!("{name}.{extension}"))
 }
 
 /// The word of a choice in a file, from what the interface calls it.
@@ -176,6 +204,115 @@ fn planted_table(trees: &TreeLayer) -> Table {
             .map(|disc| vec![disc.center.x, disc.center.y, disc.radius]),
     );
     table
+}
+
+fn layer_table(layer: &Layer, default: &Layer, table: &mut Table) {
+    if let Some(material) = layer.material {
+        table["material"] = text_file::identity(material.bits());
+    }
+    if layer.repeat_m != default.repeat_m {
+        table["repeat_m"] = text_file::number(layer.repeat_m);
+    }
+    if layer.tint != default.tint {
+        table["tint"] = text_file::numbers(&layer.tint);
+    }
+    if layer.grass != default.grass {
+        table["grass"] = text_file::flag(layer.grass);
+    }
+    if layer.trees != default.trees {
+        table["trees"] = text_file::flag(layer.trees);
+    }
+}
+
+/// The ground of a map and whether it has paint, unless it is as a new map has it.
+fn ground_table(map: &TerrainMap) -> Option<Table> {
+    let ground = &map.ground;
+    let painted = map.paint.covers_ground();
+    if *ground == Ground::default() && !painted {
+        return None;
+    }
+    let mut table = Table::new();
+    if painted {
+        table["paint"] = text_file::flag(true);
+    }
+    let mut rules = Table::new();
+    for (rule, value) in RULES.iter().zip(ground.rules.0) {
+        if value != rule.default {
+            rules[rule.key] = text_file::number(value);
+        }
+    }
+    if !rules.is_empty() {
+        table["rules"] = Item::Table(rules);
+    }
+    for (index, (layer, automatic)) in ground.automatic.iter().zip(&AUTOMATIC).enumerate() {
+        let default = Layer::automatic(index);
+        if *layer != default {
+            let mut own = Table::new();
+            layer_table(layer, &default, &mut own);
+            table[automatic.key] = Item::Table(own);
+        }
+    }
+    let paint_layers: ArrayOfTables = (ground.painted.iter().enumerate())
+        .filter_map(|(slot, layer)| {
+            let layer = layer.as_ref()?;
+            let mut own = Table::new();
+            own["slot"] = text_file::integer(slot as u32);
+            own["name"] = text_file::text(&layer.name);
+            layer_table(&layer.look, &PaintLayer::new(String::new()).look, &mut own);
+            Some(own)
+        })
+        .collect();
+    if !paint_layers.is_empty() {
+        table["painted"] = Item::ArrayOfTables(paint_layers);
+    }
+    Some(table)
+}
+
+fn read_layer(table: &mut Reader, layer: &mut Layer) -> Result<(), String> {
+    layer.material = table.identity("material")?.and_then(MaterialId::from_bits);
+    table.number("repeat_m", &mut layer.repeat_m)?;
+    table.numbers("tint", &mut layer.tint)?;
+    table.flag("grass", &mut layer.grass)?;
+    table.flag("trees", &mut layer.trees)?;
+    *layer = layer.clamped();
+    Ok(())
+}
+
+/// The ground of a map, and whether it has paint.
+fn read_ground(file: &mut Reader) -> Result<(Ground, bool), String> {
+    let mut ground = Ground::default();
+    let mut paint = false;
+    let Some(mut table) = file.table("ground")? else {
+        return Ok((ground, paint));
+    };
+    table.flag("paint", &mut paint)?;
+    if let Some(mut rules) = table.table("rules")? {
+        for (rule, value) in RULES.iter().zip(&mut ground.rules.0) {
+            rules.number(rule.key, value)?;
+        }
+        rules.finish()?;
+        ground.rules = ground.rules.clamped();
+    }
+    for (layer, automatic) in ground.automatic.iter_mut().zip(&AUTOMATIC) {
+        if let Some(mut own) = table.table(automatic.key)? {
+            read_layer(&mut own, layer)?;
+            own.finish()?;
+        }
+    }
+    for mut own in table.tables("painted")? {
+        let mut slot = PAINT_LAYERS as u32;
+        own.count("slot", &mut slot)?;
+        let name = own.text("name")?.unwrap_or("Paint").to_owned();
+        let mut layer = PaintLayer::new(name);
+        read_layer(&mut own, &mut layer.look)?;
+        let place = (ground.painted.get_mut(slot as usize))
+            .filter(|place| place.is_none())
+            .ok_or_else(|| own.wrong("slot", "a free one from 0 to 9"))?;
+        own.finish()?;
+        *place = Some(layer);
+    }
+    table.finish()?;
+    Ok((ground, paint))
 }
 
 fn road_tables(roads: &RoadNetwork) -> (ArrayOfTables, ArrayOfTables) {
@@ -296,6 +433,9 @@ fn document(map: &TerrainMap, entities: &World) -> DocumentMut {
     }
     if !map.trees.is_empty() {
         out["planted"] = Item::Table(planted_table(&map.trees));
+    }
+    if let Some(table) = ground_table(map) {
+        out["ground"] = Item::Table(table);
     }
     let (points, roads) = road_tables(map.roads.network());
     out["road_points"] = Item::ArrayOfTables(points);
@@ -527,9 +667,16 @@ fn read_entity(world: &mut World, mut table: Reader) -> Result<(), String> {
     table.finish()
 }
 
-/// The map of a text and its entities, without the heights, which are those of the
-/// relief without the roads.
-fn decode(document: &DocumentMut) -> Result<(TerrainMap, RoadNetwork, World), String> {
+/// What the text of a map holds, without the heights, which are those of the relief
+/// without the roads, and without the paint.
+struct Decoded {
+    map: TerrainMap,
+    roads: RoadNetwork,
+    entities: World,
+    painted: bool,
+}
+
+fn decode(document: &DocumentMut) -> Result<Decoded, String> {
     let mut file = Reader::new(document);
     let mut terrain = file.table("terrain")?.ok_or("It has no `[terrain]`.")?;
     let mut cells = 0;
@@ -552,6 +699,7 @@ fn decode(document: &DocumentMut) -> Result<(TerrainMap, RoadNetwork, World), St
     let atmosphere = read_atmosphere(&mut file)?;
     let trees = read_planted(&mut file)?;
     let roads = read_roads(&mut file)?;
+    let (ground, painted) = read_ground(&mut file)?;
     let mut entities = World::default();
     for table in file.tables("entities")? {
         read_entity(&mut entities, table)?;
@@ -569,8 +717,15 @@ fn decode(document: &DocumentMut) -> Result<(TerrainMap, RoadNetwork, World), St
         biome,
         atmosphere,
         roads: Default::default(),
+        ground,
+        paint: Paint::default(),
     };
-    Ok((map, roads, entities))
+    Ok(Decoded {
+        map,
+        roads,
+        entities,
+        painted,
+    })
 }
 
 fn invalid(message: String) -> io::Error {
@@ -585,19 +740,78 @@ pub fn save(map: &TerrainMap, entities: &World, path: &Path) -> io::Result<()> {
     write(
         &heights::encode(map.natural(), map.cells),
         &heights_path(path),
-    )
+    )?;
+    let paint = paint_path(path);
+    if map.paint.covers_ground() {
+        return write(&paint_file::encode(&map.paint), &paint);
+    }
+    // One that was saved over the same map before would not be read, but says
+    // otherwise.
+    match fs::remove_file(&paint) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+        _ => Ok(()),
+    }
 }
 
 pub fn load(path: &Path) -> io::Result<(TerrainMap, World)> {
     let text = text_file::read(path, VERSION).map_err(invalid)?;
-    let (mut map, roads, entities) = decode(&text).map_err(invalid)?;
+    let Decoded {
+        mut map,
+        roads,
+        entities,
+        painted,
+    } = decode(&text).map_err(invalid)?;
     // Before as much room as the map asks for is made.
     map_file::check_grid(map.cells, map.step_m, map.water_level)?;
-    let file = heights_path(path);
-    let bytes = fs::read(&file)
-        .map_err(|error| io::Error::new(error.kind(), format!("{}: {error}", file.display())))?;
-    map.heights = heights::decode(&bytes, map.cells).map_err(invalid)?;
+    let read = |file: PathBuf| {
+        fs::read(&file)
+            .map_err(|error| io::Error::new(error.kind(), format!("{}: {error}", file.display())))
+    };
+    map.heights = heights::decode(&read(heights_path(path))?, map.cells).map_err(invalid)?;
+    if painted {
+        map.paint = paint_file::decode(&read(paint_path(path))?).map_err(invalid)?;
+    }
     map.set_roads(roads);
     map_file::check(&map, &entities)?;
     Ok((map, entities))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        ecs::id::MaterialId,
+        terrain::{ground::EARTH, map::DirtyRect},
+    };
+
+    /// The layers, their rules and their paint come back as they were saved, and a map
+    /// whose ground was not changed says nothing of it.
+    #[test]
+    fn the_ground_and_its_paint_are_saved_and_read_back() {
+        let folder = std::env::temp_dir().join(format!("rustgine-ground-{}", std::process::id()));
+        fs::create_dir_all(&folder).unwrap();
+        let path = folder.join("ground.map.toml");
+        let mut map = TerrainMap::flat(64.0, 1.0);
+        save(&map, &World::default(), &path).unwrap();
+        assert!(!fs::read_to_string(&path).unwrap().contains("[ground"));
+
+        map.ground.automatic[EARTH].material = Some(MaterialId::random());
+        map.ground.automatic[EARTH].repeat_m = 3.5;
+        map.ground.rules.0[2] = 0.25;
+        let mut track = PaintLayer::new("Track".to_owned());
+        track.look.tint = [0.5, 0.25, 0.125];
+        track.look.grass = true;
+        map.ground.painted[3] = Some(track);
+        map.paint = Paint::blank(map.side_m());
+        let rect = DirtyRect {
+            min: glam::UVec2::new(3, 5),
+            max: glam::UVec2::new(5, 6),
+        };
+        map.paint.write(rect, &[[9, 255], [2, 128]]);
+        save(&map, &World::default(), &path).unwrap();
+        let (read, _) = load(&path).unwrap();
+        assert!(read.ground == map.ground);
+        assert!(read.paint == map.paint);
+        fs::remove_dir_all(&folder).unwrap();
+    }
 }

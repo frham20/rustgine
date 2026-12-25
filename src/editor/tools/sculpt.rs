@@ -4,6 +4,7 @@ use super::{
     brush::{self, BrushTool},
     gizmo,
     history::History,
+    paint_tool::{self, Mode},
     pick::pick,
     tree_tool,
 };
@@ -34,6 +35,7 @@ pub fn update(sketch: &Sketch, state: &mut EditorState) {
         state.history.commit_entities(&state.entities);
         if !held {
             state.history.commit_roads(&state.map);
+            state.history.commit_ground(&state.map);
         }
     }
     shortcuts(sketch, state);
@@ -53,6 +55,10 @@ pub fn update(sketch: &Sketch, state: &mut EditorState) {
     let center = Vec2::new(hit.x, hit.z);
     if state.trees.is_active() {
         tree_tool::update(sketch, state, &view, center);
+        return;
+    }
+    if state.ground.mode != Mode::Off {
+        paint_tool::update(sketch, state, &view, center);
         return;
     }
     if view.pressed && !state.history.is_editing() {
@@ -131,8 +137,15 @@ pub(in crate::editor) fn travel(
     if let Some(area) = state.history.take_tree_change() {
         state.mark_trees(area);
     }
-    // The renderer follows the biome of the map by itself, every frame.
-    if state.history.take_biome_change() || state.history.take_entities_change() {
+    if let Some(rect) = state.history.take_paint_change() {
+        state.mark_paint(rect);
+    }
+    // The renderer follows the biome of the map and the layers of its ground by itself,
+    // every frame.
+    if state.history.take_biome_change()
+        || state.history.take_entities_change()
+        || state.history.take_ground_change()
+    {
         state.unsaved = true;
     }
 }

@@ -227,6 +227,8 @@ impl Follow {
             MapChange::None => {}
             MapChange::Region(rect) => renderer.map().update_map_region(&state.map, rect)?,
             MapChange::Replaced => {
+                // It comes with its paint.
+                state.paint_change = None;
                 renderer.map().load_map(&state.map)?;
                 // The camera only moves for a map of another size.
                 if state.map.side_m() != self.side_m {
@@ -236,6 +238,10 @@ impl Follow {
             }
         }
         renderer.map().update_roads(state.map.roads.shape())?;
+        renderer.map().update_ground(&state.map.ground)?;
+        if let Some(rect) = state.paint_change.take() {
+            renderer.map().update_paint(&state.map.paint, rect)?;
+        }
         // What lies beyond the edge follows its settings once they stop moving.
         if state.map.vista != self.vista.0 {
             self.vista = (state.map.vista, Instant::now());
@@ -523,7 +529,7 @@ pub unsafe fn run(host: Host, renderer: &mut Renderer) -> AppResult<()> {
                 .flatten();
             state
                 .materials
-                .serve(of_map, of_patch, worn, &state.textures);
+                .serve(of_map, of_patch, &state.map.ground, worn, &state.textures);
             // The texture that the preview shows, which only the scene's side draws.
             let looked_at = (kind == Workspace::Textures && shows_preview)
                 .then(|| state.textures.selected())

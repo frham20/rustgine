@@ -13,8 +13,10 @@ use crate::{
     gpu::{buffer, transition, upload},
     roads::shape::Shape,
     terrain::{
+        ground::Ground,
         landforms::LandformPatch,
         map::{DirtyRect, TerrainMap},
+        paint::Paint,
         surroundings::Surroundings,
         trees::{Area, TreeLayer},
         vista::VistaParams,
@@ -323,6 +325,72 @@ impl Stage<'_> {
         self.submit(|device, list, staging, scene| scene.update_trees(device, list, staging, area))
     }
 
+    /// Gives the ground on screen the layers of the map. This is cheap while they are
+    /// those on screen: call it every frame.
+    pub unsafe fn update_ground(&mut self, ground: &Ground) -> Result<()> {
+        if self.world.scene.terrain.map().ground == *ground {
+            return Ok(());
+        }
+        // Where the paint keeps the forest off changes with the trees of its layers.
+        if self.world.scene.terrain.set_ground(ground) {
+            let side = self.world.scene.terrain.map().side_m();
+            self.resow(Area::around(Vec2::ZERO, side))?;
+            let all = DirtyRect::all(self.world.scene.terrain.map());
+            self.submit(|device, list, staging, scene| {
+                scene.update_canopy(device, list, staging, all)
+            })?;
+        }
+        Ok(())
+    }
+
+    /// Shows an edit of the paint of the ground, within `rect` in its texels.
+    pub unsafe fn update_paint(&mut self, paint: &Paint, rect: DirtyRect) -> Result<()> {
+        if rect.is_empty() {
+            return Ok(());
+        }
+        self.world.scene.terrain.set_paint(paint, rect);
+        if self.world.scene.ground.holds(paint) {
+            self.submit(|device, list, staging, scene| {
+                let paint = &scene.terrain.map().paint;
+                scene
+                    .ground
+                    .update_paint(device, list, staging, paint, rect)
+            })?;
+        } else {
+            // The first paint of a map: its texture is made with the GPU idle.
+            self.record_now(|device, list, staging, scene| {
+                scene.load_paint(device, list, staging)
+            })?;
+        }
+        // The forest and its canopy keep off the painted ground.
+        let map = self.world.scene.terrain.map();
+        if !map.forest {
+            return Ok(());
+        }
+        let texel = map.side_m() / paint.side() as f32;
+        let corner = Vec2::splat(-0.5 * map.side_m());
+        let (low, high) = (
+            corner + rect.min.as_vec2() * texel,
+            corner + rect.max.as_vec2() * texel,
+        );
+        let last = glam::UVec2::splat(map.samples());
+        let sample = |p: Vec2| ((p - corner) / map.step_m).max(Vec2::ZERO);
+        let samples = DirtyRect {
+            min: sample(low).floor().as_uvec2().min(last),
+            max: (sample(high).ceil().as_uvec2() + 1).min(last),
+        };
+        let reach = 0.5 * (high - low).max_element();
+        self.resow(Area::around(0.5 * (low + high), reach))?;
+        self.submit(|device, list, staging, scene| {
+            scene.update_canopy(device, list, staging, samples)
+        })
+    }
+
+    /// Sows the forest again within `area`.
+    unsafe fn resow(&mut self, area: Area) -> Result<()> {
+        self.submit(|device, list, staging, scene| scene.update_trees(device, list, staging, area))
+    }
+
     /// Draws the forest and the grass as the biome of the map has them. This is
     /// cheap while the biome is the one on screen: call it every frame. Trees that
     /// are new to the forest are grown on other threads, and the forest shows
@@ -551,6 +619,24 @@ impl RenderScene {
         // Anchors the trees and redraws the shadows.
         self.terrain.restart();
         Ok(())
+    }
+
+    /// Records the refresh of the canopy of the landform maps under `rect`, in samples
+    /// of the map.
+    unsafe fn update_canopy(
+        &mut self,
+        device: &ID3D12Device,
+        list: &ID3D12GraphicsCommandList,
+        staging: &mut Vec<ID3D12Resource>,
+        rect: DirtyRect,
+    ) -> Result<()> {
+        let map = self.terrain.map();
+        let around = Surroundings::new(map);
+        let patches =
+            self.landforms
+                .source
+                .update(map, &around, self.water.as_ref(), &[rect], false);
+        patch_landforms(device, list, staging, &mut self.landforms, &patches)
     }
 
     /// Records the refresh of what derives from the areas of `changes`.

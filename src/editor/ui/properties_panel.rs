@@ -4,7 +4,7 @@
 use super::{
     atmosphere_group, biome_group, biome_panel, entity_panel,
     form::{Panel, Ui},
-    generator_panel,
+    generator_panel, ground_panel,
     panels::{infos, planting_tools, resolution, sculpt_tools, section, value_column},
     road_panel, SceneItem, Shell,
 };
@@ -14,6 +14,7 @@ pub fn draw(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
     ui.panel(Panel::Properties, || match shell.selection {
         SceneItem::Atmosphere => atmosphere(ui, state),
         SceneItem::Terrain => terrain(ui, state),
+        SceneItem::Ground => ground_panel::draw(ui, state, shell),
         SceneItem::Biomes => biomes(ui, state, shell),
         SceneItem::Roads => road_panel::draw(ui, state, shell),
         SceneItem::Entity => entity_panel::draw(ui, state, shell),

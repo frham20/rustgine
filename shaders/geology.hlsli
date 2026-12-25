@@ -1,6 +1,7 @@
 Texture2DArray<float4> terrainTiles : register(t12);
 Texture2DArray<float2> rockSlopes : register(t17);
 SamplerState terrainSampler : register(s1);
+#include "ground_layers.hlsli"
 
 float3 triplanarRock(uint layer, float repeat, float3 p, float3 dx, float3 dy, float3 weights) {
     p /= repeat;
@@ -42,20 +43,34 @@ struct GeologySurface {
     float roughness;
 };
 
-GeologySurface geologySurface(float3 p, float3 n, float3 groundColor, float groundRoughness, float rock) {
+// What the materials of the ground give to its geology.
+struct GroundCover {
+    float3 color;     // Of the meadow, the forest floor, the earth and the rock that shows,
+    float roughness;  // their roughness,
+    float3 gradient;  // and the relief of those that wear their own materials.
+    float rock;       // The share of rock among them.
+    float keep;       // The share of what the ground places that the paint leaves to it.
+    float2 deposits;  // Scree and snow that were painted.
+};
+
+GeologySurface geologySurface(float3 p, float3 n, GroundCover ground, GroundPaint paint) {
     float3 dx = ddx(p), dy = ddy(p);
     float footprint = max(length(dx), length(dy));
-    float3 w = pow(abs(n), 4);
-    w /= dot(w, 1.0.xxx);
+    float3 w = planeShares(n);
+    bool ownRock = layerOwn(LAYER_ROCK), ownScree = layerOwn(LAYER_SCREE), ownSnow = layerOwn(LAYER_SNOW);
     float altitude = p.y - lakeLevel;
     float timberline = smoothstep(365, 575, altitude);
     float slope = length(n.xz);
+    float steepness = slope * groundRules[1].y;
     float4 x = float4(1,0,0,p.x), y = float4(0,1,0,p.y), z = float4(0,0,1,p.z);
     float4 massField = geologyNoise(x * 0.0043, z * 0.0043, dx, dy);
     float mass = massField.w;
-    float cliff = max(rock * 0.8, smoothstep(0.51, 0.79, slope + 0.27 * timberline + 0.07 * (mass - 0.5)));
+    // A material of the map covers all of the rock; the look of the program lets some of
+    // the ground of the slope show through.
+    float cliff = max(ground.rock * (ownRock ? 1.0 : 0.8),
+                      ground.keep * smoothstep(0.51, 0.79, steepness + 0.27 * timberline + 0.07 * (mass - 0.5)));
     float4 land = landformsAt(p.xz, dx.xz, dy.xz);
-    float2 deposit = depositsAt(p, n, land.rg, max(length(dx.xz),length(dy.xz)));
+    float2 deposit = depositsAt(p, n, land.rg, max(length(dx.xz),length(dy.xz))) * ground.keep + ground.deposits;
 
     // Only what a pixel shows is worked out: the rock for a cliff, the gravel for
     // a scree or a shingle, the snow for a snow field. A weight of exactly 0 takes
@@ -68,7 +83,14 @@ GeologySurface geologySurface(float3 p, float3 n, float3 groundColor, float grou
     [branch] if (cliff > 0 || deposit.y > 0) foldField = geologyNoise(strike * 0.014, bed * 0.014, dx, dy);
     float fold = foldField.w;
     float3 stone = 0, rockGradient = 0;
-    [branch] if (cliff > 0) {
+    float rockRoughness = 0.78;
+    [branch] if (cliff > 0 && ownRock) {
+        LayerSample own = layerTriplanar(LAYER_ROCK, p, dx, dy, w);
+        // The broad masses of the rock, which one repeating picture does not have.
+        stone = own.color * lerp(0.82, 1.18, mass);
+        rockRoughness = own.roughness;
+        rockGradient = own.gradient;
+    } else if (cliff > 0) {
         float4 beds = geologyNoise(strike * 0.012 + 1.3*foldField, bed * 0.051 + 2.6*foldField, dx, dy);
         float4 joint = geologyNoise((strike + 0.34*y)*0.035 + foldField*1.9, (bed - 0.15*strike)*0.009 + massField*1.9, dx, dy);
         float edge = saturate((abs(joint.w - 0.48) - 0.018) / 0.112);
@@ -98,26 +120,68 @@ GeologySurface geologySurface(float3 p, float3 n, float3 groundColor, float grou
     // Shingle along rivers and lakes, broken up at its edges and dark when wet.
     float patches = filteredMottling(p.xz * 0.09, footprint * 0.09);
     float shingle = smoothstep(0.04, 0.50, land.a * (0.45 + 1.1 * patches))
-                  * (1 - smoothstep(0.55, 0.85, slope)) * (1 - deposit.y);
-    float3 gravel = 0;
-    [branch] if (deposit.x > 0 || shingle > 0) {
+                  * (1 - smoothstep(0.55, 0.85, slope)) * (1 - deposit.y) * ground.keep;
+    float3 gravel = 0, gravelGradient = 0;
+    float gravelRoughness = 0.94, shingleRoughness = 0.85;
+    [branch] if ((deposit.x > 0 || shingle > 0) && ownScree) {
+        LayerSample own = layerFlat(LAYER_SCREE, p.xz, dx.xz, dy.xz);
+        gravel = own.color;
+        gravelGradient = own.gradient;
+        gravelRoughness = shingleRoughness = own.roughness;
+    } else if (deposit.x > 0 || shingle > 0) {
         gravel = terrainTiles.SampleGrad(terrainSampler, float3(p.xz / 3.2, 15), dx.xz / 3.2, dy.xz / 3.2).rgb;
         float fan = geologyNoise(strike * 0.022, bed * 0.006, dx, dy).w;
         gravel *= lerp(float3(0.75,0.77,0.80), float3(1.18,1.11,0.98), fan);
+        float2 grit = 0;
+        [branch] if (deposit.x > 0) grit = rockSlopes.SampleGrad(terrainSampler, float3(p.xz / 3.2,2), dx.xz / 3.2, dy.xz / 3.2);
+        gravelGradient = float3(grit.x,0,grit.y);
     }
     float3 snow = lerp(float3(0.69,0.76,0.82), float3(0.90,0.92,0.92), 0.65 * fold + 0.35 * mass);
+    float3 snowGradient = 0;
+    float snowRoughness = 0.72;
+    [branch] if (deposit.y > 0 && ownSnow) {
+        LayerSample own = layerFlat(LAYER_SNOW, p.xz, dx.xz, dy.xz);
+        snow = own.color;
+        snowGradient = own.gradient;
+        snowRoughness = own.roughness;
+    }
     GeologySurface s;
-    s.color = lerp(lerp(lerp(groundColor, stone, cliff), gravel, deposit.x), snow, deposit.y);
-    s.roughness = lerp(lerp(lerp(groundRoughness, 0.78, cliff), 0.94, deposit.x), 0.72, deposit.y);
+    s.color = lerp(lerp(lerp(ground.color, stone, cliff), gravel, deposit.x), snow, deposit.y);
+    s.roughness = lerp(lerp(lerp(ground.roughness, rockRoughness, cliff), gravelRoughness, deposit.x),
+                       snowRoughness, deposit.y);
 
-    float2 grit = 0;
-    [branch] if (deposit.x > 0) grit = rockSlopes.SampleGrad(terrainSampler, float3(p.xz / 3.2,2), dx.xz / 3.2, dy.xz / 3.2);
-    float3 gradient = lerp(cliff * rockGradient, float3(grit.x,0,grit.y), deposit.x) * (1 - deposit.y);
+    float3 gradient = lerp(cliff * rockGradient, gravelGradient, deposit.x) * (1 - deposit.y);
+    gradient += ground.gradient * ((1 - cliff) * (1 - deposit.x) * (1 - deposit.y))
+              + snowGradient * deposit.y;
     gradient -= n * dot(n,gradient);
     gradient /= max(1.0, length(gradient) / 1.35);
     s.normal = normalize(n - gradient);
     s.color = lerp(s.color, gravel * (1.0 - 0.4 * smoothstep(0.55, 1.0, land.a)), shingle);
-    s.roughness = lerp(s.roughness, 0.85, shingle);
+    s.roughness = lerp(s.roughness, shingleRoughness, shingle);
+    // The paint layers go over all that the ground places.
+    [branch] if (paint.extra > 0) {
+        LayerSample over = (LayerSample)0;
+        float total = 0;
+        float distanceBlend = smoothstep(8.0, 38.0, distance(camera.xyz, p));
+        float3 canopyColor = tintMeadow(meadowCanopyColor(meadowVariation(p.xz, footprint)), grassParams.yzw);
+        for (uint k = 0; k < 4; ++k) {
+            float weight = paint.weights[k];
+            if (weight <= 0) continue;
+            uint layer = paint.layers[k];
+            LayerSample one = layerTriplanar(layer, p, dx, dy, w);
+            // Where grass grows on it, it takes the green of the blades as they thin.
+            if (grassOff == 0 && layerGrass(layer)) one.color = lerp(one.color, canopyColor, 0.58 * distanceBlend);
+            over.color += weight * one.color;
+            over.roughness += weight * one.roughness;
+            over.gradient += weight * one.gradient;
+            total += weight;
+        }
+        over.gradient /= total;
+        over.gradient -= n * dot(n, over.gradient);
+        s.color = lerp(s.color, over.color / total, paint.extra);
+        s.roughness = lerp(s.roughness, over.roughness / total, paint.extra);
+        s.normal = normalize(lerp(s.normal, normalize(n - over.gradient), paint.extra));
+    }
     // Replace the mottled gaps between subpixel crowns with mean stand cover.
     float crownPixels = 6.5 * terrainParams.z / max(1, distance(camera.xyz, p));
     float canopy = land.b * canopyBlend(crownPixels) * (1 - deposit.y) * dryGround(p.y);

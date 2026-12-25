@@ -6,6 +6,7 @@ pub mod gizmo;
 pub mod history;
 pub mod markers;
 pub mod model_pick;
+pub mod paint_tool;
 pub mod pick;
 pub mod road_tool;
 pub mod sculpt;

@@ -123,6 +123,7 @@ pub(super) fn scatter_tile(
     let spacing = tile_size / TILE_CELLS as f32;
     let (tx, tz) = (tile % tiles, tile / tiles);
     let origin = Vec2::new(tx as f32, tz as f32) * tile_size - map.side_m() * 0.5;
+    let treeless = map.ground.treeless();
     let kinds = &map.biome.trees;
     let mut groves: Vec<Tile> = kinds
         .iter()
@@ -160,7 +161,9 @@ pub(super) fn scatter_tile(
             if rand(7) >= density {
                 continue;
             }
-            if map.roads.shape().cover.clears(p) {
+            if map.roads.shape().cover.clears(p)
+                || map.paint.keeps_trees_off(map.side_m(), treeless, p)
+            {
                 continue;
             }
             let Some(species) = map.biome.pick(rand(13)) else {

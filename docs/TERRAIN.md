@@ -36,7 +36,7 @@ Include `terrain_surface.hlsli`, from any stage:
 
 They need the frame constants (`b0`) and the table of the heights (`t3`) and the normals (`t4`); `groundSurface` also needs the sampler `s3`. In the graphics pipelines both are bound for the whole frame, for every stage (`TERRAIN_SURFACE_ROOT`, by `Terrain::bind`). A compute root signature takes `terrain_surface_table()` as a parameter and `Terrain::bind_compute` sets it. Within one quad of a border between two levels, the drawn triangles may differ from `groundHeight` by a hundredth of the height that slides.
 
-`GBuffer terrainSurface(float3 world, float3 n)` in `terrain.hlsl` gives the ground at a place with a unit normal: its materials, relief and colour. It is for the pixel shader of anything that must look like the ground. Call it outside any branch, as it takes derivatives. It also needs what `terrain_ps` has: the tiles (`t12`), the rock slopes (`t17`) and the landforms (`t16`).
+`GBuffer terrainSurface(float3 world, float3 n)` in `terrain.hlsl` gives the ground at a place with a unit normal: its materials, relief and colour. It is for the pixel shader of anything that must look like the ground. Call it outside any branch, as it takes derivatives. It also needs what `terrain_ps` has: the tiles (`t12`), the rock slopes (`t17`), the landforms (`t16`), and the materials and the paint of the layers of the ground (`t32` to `t80`).
 
 ## Beyond the edge (`vista.rs`, `surroundings.rs`, `renderer/scenery/meshes.rs`)
 
@@ -68,6 +68,16 @@ Blades are generated on the GPU every frame around the camera: four LOD grids (c
 
 Two RGBA8 maps with mips (inner: the map; outer: `outer_span`), channels shelter, scree sources, forest density, water. The terrain shader chooses meadow, soil, mineral and rock from them, height and slope; snow and talus come from `depositsAt`. Tiles are 16 sRGB BC1 textures plus three slope textures for rock relief.
 
+### Layers (`terrain/ground.rs`, `renderer/ground.rs`, `ground_layers.hlsli`)
+
+`TerrainMap::ground` (`Ground`) names six layers that the ground places by itself (meadow, forest floor, earth and gravel, rock, scree and pebbles, snow) and up to ten that only the brush places. A layer has a material of the library or none (the look above), the metres that a repeat of it covers, a tint, and whether grass and trees grow where it is painted. `Ground::rules` holds the ten numbers of `RULES`, which move the placement: the amounts of meadow and forest floor, how moist the ground is, the slopes of earth, rock and scree, the heights of the shore, of the scree and of the snow, and the steepest slope that keeps snow. The defaults give back the formulas of the shader as they were: `Rules::constants` sends each as a shift or a scale of them.
+
+With a material, a layer takes its colour, normals and roughness (`layer(Picture)`, two shifted copies blended by noise to hide the repeat; rock and painted layers from three sides). Far off it is the mean colour of its pictures. A map whose layers have no material draws as before. A material that the library no longer has leaves the layer as it was. The metal and the cut out of a material are not used.
+
+### Paint (`terrain/paint.rs`, `ground_paint.hlsli`, `editor/tools/paint_tool.rs`)
+
+`TerrainMap::paint` keeps for each texel a layer and how much of the ground it covers. It is a square over the map, 1 m a texel, up to 4 096 (about 4 m on a map of 16 km), blank until the first stroke. It goes to the GPU as `R8G8_UINT` with mips, and only the region that a stroke changed is uploaded. The paint takes the place of the automatic materials by its coverage; grass grows where the layer lets it, and the automatic forest (not the trees placed by hand) leaves the ground where a layer keeps it off (`Paint::keeps_trees_off`, `forest.rs`, `landforms.rs`).
+
 ## Generator (`terrain/generator/`)
 
 `generate(&GeneratorParams, &Progress) -> Option<TerrainMap>` (None when cancelled). Same parameters, same map, whatever the thread count.
@@ -84,7 +94,7 @@ A dense map is first made on the grid of `flow_factor`, where the three first st
 
 ## Map files (`editor/map_text.rs`, `editor/heights.rs`)
 
-A map is saved as two files: `Name.map.toml`, a text ([rules](CONTENT.md#text-files-text_filers)), and `Name.heights` beside it, which is binary.
+A map is saved as two files: `Name.map.toml`, a text ([rules](CONTENT.md#text-files-text_filers)), and `Name.heights` beside it, which is binary, and a third, `Name.paint`, when its ground is painted.
 
 | In the text | What it holds |
 |---|---|
@@ -93,10 +103,16 @@ A map is saved as two files: `Name.map.toml`, a text ([rules](CONTENT.md#text-fi
 | `[vista]` | `kind` (`mountains`, `hills`, `flat` or `water`), `seed` and the other numbers of `VistaParams` |
 | `[biome]` | `name` and the keys of a [`.biome.toml`](BIOMES.md#files). Absent for the default one |
 | `[atmosphere]` | The keys of `Atmosphere::visit`. Absent for the default one |
+| `[ground]` | `paint`, set when the ground is painted. Absent when the ground is as a new map has it |
+| `[ground.rules]` | The rules of `RULES` that are not at their default, by key |
+| `[ground.meadow]` and the like | `material` (the identity of a material, 16 hexadecimal digits), `repeat_m`, `tint`, `grass`, `trees`, for the layers `meadow`, `forest_floor`, `earth`, `rock`, `scree`, `snow`; only what differs from the default |
+| `[[ground.painted]]` | The paint layers: `slot` (0 to 9), `name`, and the keys of a layer |
 | `[planted]` | `trees`, a list of `[x, z, height]` with the index of the tree in the biome after it if one was picked, and `erased`, a list of `[x, z, radius]` |
 | `[[road_points]]` | `id`, `x`, `z`, and `height` for one that is not on the ground |
 | `[[roads]]` | `id`, `name`, `width_m`, `shoulder_m`, `slope`, `surface` (`asphalt`, `gravel` or `dirt`), `points` |
 | `[[entities]]` | Parents before children: `id`, `parent`, `name`, `position`, `rotation` (a quaternion, x y z w), `scale`, `folder`, and the tables `camera`, `light`, `model` and `logic` |
+
+`Name.paint` is the layer of each texel and then its coverage, each in deflate, with a version, the side and a checksum (`editor/paint_file.rs`). A save that has no paint removes one that is beside the map.
 
 The heights are those of the relief without the roads, which are laid when it is read. `.heights` keeps them to 1/1024 m, so a map that was generated moves by less than 0.5 mm the first time that it is saved, and not after. Each height is written as what it differs by from the plane through its neighbours, in deflate, by runs of 128 rows, with a version, the number of cells and a checksum. A large map can give a file over the 100 MB that GitHub accepts; such a file needs Git LFS.
 

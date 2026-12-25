@@ -1,5 +1,6 @@
 use super::{
-    layout::{FOREST_PICTURES_SRV, LANDFORMS_SRV, TERRAIN_SURFACE_SRV},
+    ground::GroundLayers,
+    layout::{FOREST_PICTURES_SRV, GROUND_PAINT_SRV, LANDFORMS_SRV, TERRAIN_SURFACE_SRV},
     models::Models,
     roads::Roads,
     sampled_texture,
@@ -72,6 +73,10 @@ pub(super) struct RenderScene {
     pub(super) roads: Roads,
     /// The models of the entities.
     pub(super) models: Models,
+    /// The pictures of the materials of the ground, and its paint.
+    pub(super) ground: GroundLayers,
+    /// The view of the paint.
+    paint_srv: D3D12_CPU_DESCRIPTOR_HANDLE,
     /// The lakes and rivers of the terrain, if it has any.
     pub(super) water: Option<Water>,
     terrain_graphics: TerrainGraphics,
@@ -104,6 +109,9 @@ impl RenderScene {
             },
             map,
         )?;
+        let paint_srv = heap.cpu(GROUND_PAINT_SRV);
+        let mut ground = GroundLayers::new(device, heap);
+        ground.load_paint(device, list, staging, paint_srv, &terrain.map().paint)?;
         let around = Surroundings::new(terrain.map());
         let landform_srv = heap.cpu(LANDFORMS_SRV);
         let pictures: [PictureSlot; MAX_TREES] = std::array::from_fn(|tree| {
@@ -143,6 +151,8 @@ impl RenderScene {
             scenery,
             roads: Roads::new(device, pipelines.roads)?,
             models: Models::new(device, heap, pipelines.models),
+            ground,
+            paint_srv,
             water: None,
             terrain,
             grass,
@@ -162,6 +172,7 @@ impl RenderScene {
         map: &TerrainMap,
     ) -> Result<()> {
         self.terrain.rebuild(device, list, staging, map)?;
+        self.load_paint(device, list, staging)?;
         // Its water comes once it has been worked out, see `settle_map`.
         self.water = None;
         let water = None;
@@ -178,6 +189,18 @@ impl RenderScene {
             self.landform_srv,
         )?;
         Ok(())
+    }
+
+    /// Records the paint of the map on screen as a texture. The GPU must be idle.
+    pub(super) unsafe fn load_paint(
+        &mut self,
+        device: &ID3D12Device,
+        list: &ID3D12GraphicsCommandList,
+        staging: &mut Vec<ID3D12Resource>,
+    ) -> Result<()> {
+        let paint = &self.terrain.map().paint;
+        self.ground
+            .load_paint(device, list, staging, self.paint_srv, paint)
     }
 
     /// Records the landform maps again, for a map whose biome has gained its first tree or lost

@@ -38,28 +38,32 @@ float canopyBlend(float crownPixels) { return 1 - smoothstep(0.8, 4.0, crownPixe
 
 // Weights of loose talus and lingering snow. Use the unperturbed ground normal.
 float2 depositsAt(float3 world, float3 n, float2 terrain, float footprint) {
-    if (world.y < lakeLevel + 220) return 0;
+    float screeShift = groundRules[1].z, screeSlope = groundRules[1].w;
+    float snowShift = groundRules[2].x, snowSlope = groundRules[2].y;
+    if (world.y < lakeLevel + min(220 + screeShift, 430 + snowShift)) return 0;
     float shelter = terrain.x, source = terrain.y;
     float slope = length(n.xz);
     float altitude = world.y - lakeLevel;
     float patch = 0.65 * filteredMottling(world.xz * 0.011, footprint * 0.011)
                 + 0.35 * filteredMottling(world.xz * 0.048 + 13, footprint * 0.048);
-    float scree = smoothstep(220, 510, altitude) * source * smoothstep(0.13, 0.38, slope)
-                * (1 - smoothstep(0.62, 0.84, slope)) * smoothstep(0.08, 0.70, shelter + patch * 0.37);
+    float scree = smoothstep(220 + screeShift, 510 + screeShift, altitude) * source
+                * smoothstep(0.13, 0.38, slope) * (1 - smoothstep(0.62 + screeSlope, 0.84 + screeSlope, slope))
+                * smoothstep(0.08, 0.70, shelter + patch * 0.37);
     float lee = saturate(0.45 + dot(n.xz, float2(0.20, -0.98)) * 0.85);
-    float cold = smoothstep(430, 715, altitude);
+    float cold = smoothstep(430 + snowShift, 715 + snowShift, altitude);
     float retention = 0.59 * shelter + 0.22 * lee + 0.29 * patch + 0.15 * cold;
-    float snow = cold * (1 - smoothstep(0.57, 0.86, slope)) * smoothstep(0.63, 0.77, retention);
+    float snow = cold * (1 - smoothstep(0.57 + snowSlope, 0.86 + snowSlope, slope))
+               * smoothstep(0.63, 0.77, retention);
     return float2(scree, snow);
 }
 
 // Ground under the water has no plants, only sand, gravel and rock. This is the
 // share of the ground that is dry enough for them, from the waterline of the
-// map up: none until 0.3 m above it, all of it from 4.5 m, so that a bank of
-// wet sand and pebbles borders the water.
+// map up: none until 0.3 m above it, all of it from the height of the shore, 4.5 m
+// unless the map says otherwise, so that a bank of wet sand and pebbles borders
+// the water.
 static const float SHORE_WET_M = 0.3;
-static const float SHORE_DRY_M = 4.5;
-float dryGround(float y) { return smoothstep(lakeLevel + SHORE_WET_M, lakeLevel + SHORE_DRY_M, y); }
+float dryGround(float y) { return smoothstep(lakeLevel + SHORE_WET_M, lakeLevel + groundRules[1].x, y); }
 // What a bed looks like from afar, once its sand and gravel are too small to see.
 static const float3 SUBMERGED_GROUND = float3(0.24, 0.215, 0.165);
 
@@ -114,7 +118,7 @@ float3 distantHillside(float3 world, float3 n, float footprint) {
     float timber = 1 - smoothstep(lakeLevel + 350, lakeLevel + 510, world.y);
     float grain = filteredMottling(xz * 0.004, footprint * 0.004);
     float3 rock = lerp(float3(0.15,0.155,0.145), float3(0.31,0.30,0.255), grain);
-    float bare = smoothstep(0.32, 0.78, length(n.xz) + 0.45 * (1 - timber));
+    float bare = smoothstep(0.32, 0.78, length(n.xz) * groundRules[1].y + 0.45 * (1 - timber));
     float3 hillside = lerp(float3(0.086, 0.141, 0.042), rock, bare);
     hillside = lerp(hillside, float3(0.030,0.068,0.039), timber * (1 - bare) * 0.86);
     hillside = lerp(SUBMERGED_GROUND, hillside, dryGround(world.y));
@@ -136,12 +140,25 @@ TerrainMaterials terrainMaterials(float3 world, float3 normal, float footprint) 
         + 0.24 * (1.0 - saturate(2.5 * material.slope)) + 0.42 * (drainage - 0.5) - 0.20 * aspect);
 
     // Soil and bedrock come through on exposed slopes. Sheltered lowlands collect organic matter.
-    material.rock = smoothstep(0.24, 0.39, material.slope + 0.16 * (groundCover - 0.5) + 0.07 * upland);
+    material.rock = smoothstep(0.24, 0.39,
+        material.slope * groundRules[1].y + 0.16 * (groundCover - 0.5) + 0.07 * upland);
     material.mineral = (1.0 - material.rock) * smoothstep(0.40, 0.69,
-        1.17 * material.slope + 0.38 * groundCover + 0.16 * upland - 0.18 * material.moisture);
-    material.organic = (1.0 - material.rock - material.mineral) * smoothstep(0.62, 0.93, material.moisture)
+        1.17 * material.slope * groundRules[0].w + 0.38 * groundCover + 0.16 * upland - 0.18 * material.moisture);
+    float wetter = groundRules[0].z;
+    material.organic = (1.0 - material.rock - material.mineral)
+                     * smoothstep(0.62 + wetter, 0.93 + wetter, material.moisture)
                      * smoothstep(0.24, 0.82, groundCover);
     material.meadow = 1.0 - material.rock - material.mineral - material.organic;
+    // The amounts that the map asks of the forest floor, then of the meadow.
+    float organic = min(material.organic * groundRules[0].y, material.organic + material.meadow);
+    material.meadow += material.organic - organic;
+    material.organic = organic;
+    float bared = material.meadow * saturate(1 - groundRules[0].x);
+    float gained = saturate(groundRules[0].x - 1);
+    material.meadow += gained * (material.organic + material.mineral) - bared;
+    material.mineral += bared;
+    material.organic *= 1 - gained;
+    material.mineral *= 1 - gained;
     // Plants and moss give way to sand and gravel at the water.
     float dry = dryGround(world.y);
     material.mineral += (material.meadow + material.organic) * (1 - dry);
