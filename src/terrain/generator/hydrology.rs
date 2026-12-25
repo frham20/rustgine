@@ -257,9 +257,30 @@ pub fn route(
         return;
     }
     if rivers.size > 0.0 {
-        let reaches = trace(&flow, &map.heights, &lakes, rivers, n, cell, water);
+        let mut reaches = trace(&flow, &map.heights, &lakes, rivers, n, cell, water);
         let guard = guard_lakes(&lakes, n);
-        carve(&mut map.heights, sediment, &reaches, &guard, n, cell);
+        sink(&mut reaches, &map.heights, n, cell);
+        carve(
+            &mut map.heights,
+            sediment,
+            &reaches,
+            &guard,
+            n,
+            cell,
+            Cut::Valleys,
+        );
+        // The floor of a large valley may now lie under the bed of a stream that
+        // crosses it: cut that stream its channel again.
+        sink(&mut reaches, &map.heights, n, cell);
+        carve(
+            &mut map.heights,
+            sediment,
+            &reaches,
+            &guard,
+            n,
+            cell,
+            Cut::Channels,
+        );
     }
     if !advance(0.55) {
         return;
@@ -358,6 +379,10 @@ struct Reach {
     depth: f32,
     /// Half the width of the flat floor of the valley.
     floor: f32,
+    /// The reach that this one runs into, if any.
+    down: Option<usize>,
+    /// What holds the bed up at its start, whatever its banks ask for.
+    least: f32,
 }
 
 impl Reach {
@@ -579,26 +604,6 @@ fn trace(
         }
         bed[k] = level;
     }
-    // A bed stands a whole channel under the lower of its banks, or its water
-    // would stand above the ground beside it. From the sources down, as no bed
-    // may stand above one that drains into it.
-    for k in (0..count).rev() {
-        let d = down[k];
-        let above = if up[k] == NONE { k } else { up[k] };
-        let below = if d == NONE { k } else { d };
-        let across = (course[below] - course[above]).perp().normalize_or_zero();
-        let bank = (half_width[k] + cell) / cell;
-        let lowest = [-1.0, -0.5, 0.0, 0.5, 1.0]
-            .into_iter()
-            .map(|side| bilinear(z, n, course[k] + across * (side * bank)))
-            .fold(f32::MAX, f32::min);
-        let dug = (lowest - depth[k]).max(z[nodes[k]] - MAX_DIG * depth[k]);
-        bed[k] = bed[k].min(dug.max(least[k]));
-        if d != NONE {
-            bed[d] = bed[d].min(bed[k].max(least[d]));
-        }
-    }
-
     (0..count)
         .map(|k| {
             let (i, d) = (nodes[k], down[k]);
@@ -616,9 +621,47 @@ fn trace(
                 half_width: half_width[k],
                 depth: depth[k],
                 floor: floor[k],
+                down: (d != NONE).then_some(d),
+                least: least[k],
             }
         })
         .collect()
+}
+
+/// Brings each bed a whole channel under the lower of its banks in `z`, or its
+/// water would stand above the ground beside it. From the sources down, as no
+/// bed may stand above one that drains into it. `reaches` are downstream first.
+fn sink(reaches: &mut [Reach], z: &[f32], n: usize, cell: f32) {
+    for k in (0..reaches.len()).rev() {
+        let reach = &reaches[k];
+        let across = (reach.to - reach.from).perp().normalize_or_zero();
+        let bank = (reach.half_width + cell) / cell;
+        let lowest = [-1.0, -0.5, 0.0, 0.5, 1.0]
+            .into_iter()
+            .map(|side| bilinear(z, n, reach.from + across * (side * bank)))
+            .fold(f32::MAX, f32::min);
+        let dug = (lowest - reach.depth).max(bilinear(z, n, reach.from) - MAX_DIG * reach.depth);
+        let bed = reach.bed_from.min(dug.max(reach.least));
+        let down = reach.down;
+        reaches[k].bed_from = bed;
+        if let Some(d) = down {
+            reaches[d].bed_from = reaches[d].bed_from.min(bed.max(reaches[d].least));
+        }
+    }
+    for k in 0..reaches.len() {
+        reaches[k].bed_to = match reaches[k].down {
+            Some(d) => reaches[d].bed_from,
+            None => reaches[k].bed_from,
+        };
+    }
+}
+
+/// How much of a valley to cut.
+#[derive(Clone, Copy, PartialEq)]
+enum Cut {
+    Valleys,
+    /// The channels alone, without banks, floors or sides.
+    Channels,
 }
 
 /// Cuts every channel with its flat floor and sides, and lays alluvium on the
@@ -631,13 +674,18 @@ fn carve(
     guard: &[f32],
     n: usize,
     cell: f32,
+    cut: Cut,
 ) {
     const TILE: usize = 32;
     /// Rise per metre of the valley sides beyond the floor.
     const SIDE: f32 = 0.45;
     let tiles = n.div_ceil(TILE);
+    let extent = |reach: &Reach| match cut {
+        Cut::Valleys => reach.extent(cell),
+        Cut::Channels => reach.half_width,
+    };
     let bounds = |reach: &Reach| {
-        let margin = Vec2::splat(reach.extent(cell) / cell);
+        let margin = Vec2::splat(extent(reach) / cell);
         let last = Vec2::splat((n - 1) as f32);
         let low = (reach.from.min(reach.to) - margin).clamp(Vec2::ZERO, last);
         let high = (reach.from.max(reach.to) + margin).clamp(Vec2::ZERO, last);
@@ -667,7 +715,7 @@ fn carve(
                 for &id in &bins[tz * tiles + tx] {
                     let reach = &reaches[id];
                     let (low, high) = bounds(reach);
-                    let (cap, extent) = (reach.cap(), reach.extent(cell));
+                    let (cap, extent) = (reach.cap(), extent(reach));
                     let along = reach.to - reach.from;
                     let length = along.length_squared().max(1e-6);
                     let columns = (low.x as usize).max(tx * TILE)
@@ -679,7 +727,7 @@ fn carve(
                             let p = Vec2::new(x as f32, row as f32);
                             let t = ((p - reach.from).dot(along) / length).clamp(0.0, 1.0);
                             let distance = (p - reach.from - along * t).length() * cell;
-                            if distance >= extent {
+                            if distance > extent {
                                 continue;
                             }
                             let bed = reach.bed_from + (reach.bed_to - reach.bed_from) * t;
@@ -703,7 +751,10 @@ fn carve(
                             }
                             let kept = guard[i] - if channel { OUTFLOW_CUT_M } else { 0.0 };
                             z[local] = z[local].min(target.max(before[i].min(kept)));
-                            if distance <= reach.floor && guard[i] != f32::MAX {
+                            if cut == Cut::Valleys
+                                && distance <= reach.floor
+                                && guard[i] != f32::MAX
+                            {
                                 let share = 1.0 - 0.6 * distance / reach.floor;
                                 alluvium[local] = alluvium[local].max(0.7 * depth * share);
                             }
