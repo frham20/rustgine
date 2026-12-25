@@ -60,12 +60,13 @@ impl Warnings {
     }
 }
 
-/// Imports the model in the file at `path` as the model `id`.
-pub fn import(path: &Path, id: ModelId) -> Result<Model, String> {
+/// Imports the model in the file at `path` as the model `id`. The flag says whether that
+/// file holds all of it: one that takes meshes from other files cannot be kept alone.
+pub fn import(path: &Path, id: ModelId) -> Result<(Model, bool), String> {
     read(path, id).map_err(|error| error.to_string())
 }
 
-fn read(path: &Path, id: ModelId) -> Outcome<Model> {
+fn read(path: &Path, id: ModelId) -> Outcome<(Model, bool)> {
     let source = path.to_str().ok_or("The path is not valid Unicode.")?;
     let stage = usd::Stage::builder()
         .schema_registry(openusd_schemas::schema_registry())
@@ -155,7 +156,12 @@ fn read(path: &Path, id: ModelId) -> Outcome<Model> {
             levels.push(level);
         }
     }
-    Ok(Model {
+    // The layers that were opened: that of the file, and that of the session if any.
+    let alone = reader.stage.layer_count() <= 1 + usize::from(reader.stage.has_session_layer())
+        || path
+            .extension()
+            .is_some_and(|extension| extension.eq_ignore_ascii_case("usdz"));
+    let model = Model {
         id,
         source: source.to_owned(),
         warnings: reader.warnings.0,
@@ -166,7 +172,8 @@ fn read(path: &Path, id: ModelId) -> Outcome<Model> {
         levels,
         materials,
         pictures,
-    })
+    };
+    Ok((model, alone))
 }
 
 /// A variant set that holds levels of detail, its variants the finest first.
@@ -798,7 +805,8 @@ mod tests {
         let base = std::env::temp_dir().join(format!("rustgine-{}", std::process::id()));
         let (source, saved) = (base.with_extension("usda"), base.with_extension("rgmodel"));
         std::fs::write(&source, text).unwrap();
-        let model = import(&source, ModelId::random()).unwrap();
+        let (model, alone) = import(&source, ModelId::random()).unwrap();
+        assert!(alone);
         file::save(&model, &saved).unwrap();
         let back = file::load(&saved);
         let _ = std::fs::remove_file(&source);

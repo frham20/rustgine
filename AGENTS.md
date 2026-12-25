@@ -50,7 +50,7 @@ The map of the source is in [Source layout](docs/ARCHITECTURE.md#source-layout).
 - `src/vehicle.rs`, `src/vehicle/`: the Jeep that Play drives (no Direct3D).
 - `src/airplane.rs`, `src/airplane/`: the biplane that Play flies (no Direct3D).
 - `src/content.rs`, `src/text_file.rs`, `src/cache.rs`: the content folder, its TOML files and the cache of what is made from them (no Direct3D).
-- `src/models/`: the models of the entities, their `.rgmodel` files and their import from USD (no Direct3D).
+- `src/models/`: the models of the entities, their files and their import from USD (no Direct3D).
 - `src/materials/`: the PBR materials of the library and their `.material.toml` files (no Direct3D).
 - `shaders/`: HLSL, compiled by DXC in `build.rs` with warnings as errors and embedded in the executable.
 - `tools/`: scripts that bake assets. `docs/`: architecture, rendering, terrain, editor, features, recipes, performance, known issues.

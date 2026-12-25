@@ -257,7 +257,7 @@ def SkelRoot "Root" {
         let base = std::env::temp_dir().join(format!("rustgine-bones-{}", std::process::id()));
         let (source, saved) = (base.with_extension("usda"), base.with_extension("rgmodel"));
         std::fs::write(&source, text).unwrap();
-        let model = import(&source, ModelId::random()).unwrap();
+        let (model, _) = import(&source, ModelId::random()).unwrap();
         file::save(&model, &saved).unwrap();
         let back = file::load(&saved);
         let _ = std::fs::remove_file(&source);

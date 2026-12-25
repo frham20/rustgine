@@ -7,7 +7,6 @@ use crate::{
     gpu::{self, buffer, texture, upload_to_gpu, Descriptors},
     materials::{self, Params, Pbr, SLOTS},
     models::{
-        file,
         hit::Solid,
         model::{
             Bone, Distances, Level, Material, Model, Part, Picture, Skin, Vertex, MAX_LEVELS,
@@ -133,7 +132,8 @@ impl Loader {
         let (done, answers) = channel();
         let device = device.clone();
         thread::spawn(move || {
-            let mut cache = TextureCache::new(crate::cache::root());
+            let cooked = crate::cache::root();
+            let mut cache = TextureCache::new(cooked.clone());
             for Request { ticket, source } in work {
                 let of_model = |model: std::result::Result<Model, String>| {
                     model.and_then(|model| {
@@ -142,7 +142,10 @@ impl Loader {
                 };
                 let mut textures = Vec::new();
                 let loaded = match source {
-                    Source::File(id, path) => Loaded::Model(id, of_model(file::load(&path))),
+                    Source::File(id, path) => {
+                        let model = crate::cache::model(&path, cooked.as_deref());
+                        Loaded::Model(id, of_model(model.map(|(model, _)| model)))
+                    }
                     Source::Made(model) => Loaded::Model(model.id, of_model(Ok(*model))),
                     Source::Material(id, path, files) => Loaded::Material(
                         id,

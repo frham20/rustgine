@@ -5,7 +5,13 @@
 
 use crate::{
     content,
-    models::file::{write, Reader, Writer},
+    models::{
+        self,
+        file::{write, Reader, Writer},
+        model::Model,
+        settings::{self, Settings},
+        usd,
+    },
     textures::{self, cook::Cooked, Format},
 };
 use std::{
@@ -19,6 +25,8 @@ const MAGIC: &[u8; 8] = b"RGCOOKED";
 /// Changes when what is cooked from the same texture does.
 const TEXTURE_VERSION: u32 = 1;
 const TEXTURE_EXTENSION: &str = "tex";
+/// Changes when what is imported from the same file does.
+const MODEL_VERSION: u32 = 1;
 /// The formats, by the number that an entry gives them.
 const FORMATS: [Format; 7] = [
     Format::Rgba8,
@@ -115,6 +123,91 @@ pub fn texture(path: &Path, cache: Option<&Path>) -> Result<(Cooked, bool), Stri
     Ok((cooked, true))
 }
 
+/// Where the model of a USD file is kept: by all that it is made from. The materials of
+/// the library that a model wears take the place of its own, pictures included, which
+/// is why their names count.
+fn model_entry(cache: &Path, source: &[u8], settings: &Settings) -> PathBuf {
+    let mut worn: Vec<&str> = settings
+        .materials
+        .iter()
+        .filter(|worn| worn.material.is_some())
+        .map(|worn| worn.name.as_str())
+        .collect();
+    worn.sort_unstable();
+    let mut hasher = blake3::Hasher::new();
+    hasher.update(&MODEL_VERSION.to_le_bytes());
+    for name in worn {
+        hasher.update(name.as_bytes());
+        hasher.update(&[0]);
+    }
+    hasher.update(&[0]);
+    hasher.update(source);
+    let name = hasher.finalize().to_hex();
+    cache.join(format!("{name}.{}", models::file::EXTENSION))
+}
+
+/// Puts the model that was made of `source` in the cache, for the settings that it
+/// has. The materials of the library are already in it.
+pub fn keep_model(source: &Path, model: &Model, cache: Option<&Path>) {
+    let Some(cache) = cache else {
+        return;
+    };
+    let kept = fs::read(source).and_then(|bytes| {
+        let entry = model_entry(cache, &bytes, &Settings::of(model));
+        fs::create_dir_all(cache)?;
+        models::file::save(model, &entry)
+    });
+    if let Err(error) = kept {
+        eprintln!("Could not keep {} in the cache: {error}", source.display());
+    }
+}
+
+/// The model of the `.model.toml` at `path`, its geometry from the cache if it is
+/// there, or else made and kept. The flag says whether it had to be made.
+pub fn model(path: &Path, cache: Option<&Path>) -> Result<(Model, bool), String> {
+    let settings = settings::load(path)?;
+    let source = settings::source_path(path).ok_or("The file of its geometry is missing.")?;
+    let is_cooked = source
+        .extension()
+        .is_some_and(|extension| extension.eq_ignore_ascii_case(models::file::EXTENSION));
+    // It is in the form of the cache already.
+    if is_cooked {
+        let mut model = models::file::load(&source)?;
+        settings.apply(&mut model);
+        return Ok((model, false));
+    }
+    let bytes = fs::read(&source).map_err(|error| error.to_string())?;
+    let entry = cache.map(|cache| model_entry(cache, &bytes, &settings));
+    let held = entry
+        .as_ref()
+        .and_then(|entry| models::file::load(entry).ok());
+    let made = held.is_none();
+    let mut model = match held {
+        Some(model) => model,
+        None => {
+            let (mut model, _) = usd::import(&source, settings.id)?;
+            // The pictures of the materials that the library has are not kept.
+            settings.link(&mut model);
+            if let Some(entry) = entry {
+                let kept = entry
+                    .parent()
+                    .map_or(Ok(()), fs::create_dir_all)
+                    .and_then(|()| models::file::save(&model, &entry));
+                if let Err(error) = kept {
+                    eprintln!("Could not keep {} in the cache: {error}", path.display());
+                }
+            }
+            model
+        }
+    };
+    // The entry may be that of another model of the same file.
+    settings.apply(&mut model);
+    // What it is shown to come from is the file of the content.
+    let name = source.file_name().unwrap_or_default();
+    model.source = name.to_string_lossy().into_owned();
+    Ok((model, made))
+}
+
 /// What `cook_all` did.
 #[derive(Default)]
 pub struct Report {
@@ -131,6 +224,13 @@ pub fn cook_all(content: &Path, cache: &Path) -> Report {
     let mut report = Report::default();
     for (_, path) in content::files(content, textures::file::SUFFIX) {
         match texture(&path, Some(cache)) {
+            Ok((_, true)) => report.made += 1,
+            Ok((_, false)) => report.there += 1,
+            Err(error) => report.failed.push(format!("{}: {error}", path.display())),
+        }
+    }
+    for (_, path) in content::files(content, settings::SUFFIX) {
+        match model(&path, Some(cache)) {
             Ok((_, true)) => report.made += 1,
             Ok((_, false)) => report.there += 1,
             Err(error) => report.failed.push(format!("{}: {error}", path.display())),

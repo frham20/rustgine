@@ -1,6 +1,6 @@
 # Models
 
-A model is a mesh with materials, levels of detail and maybe a skeleton, made in another program and brought in from a USD file. Its materials are those of the library ([MATERIALS](MATERIALS.md)). The library keeps the models as `.rgmodel` files of the [content folder](CONTENT.md); an entity shows one with its `Model` component ([ENTITIES](ENTITIES.md)). The data, the file and the import are in `src/models/` (no Direct3D).
+A model is a mesh with materials, levels of detail and maybe a skeleton, made in another program and brought in from a USD file. Its materials are those of the library ([MATERIALS](MATERIALS.md)). The library keeps each one as a `.model.toml` file beside its USD file, in the [content folder](CONTENT.md); an entity shows one with its `Model` component ([ENTITIES](ENTITIES.md)). The data, the file and the import are in `src/models/` (no Direct3D).
 
 ## The data (`models/model.rs`)
 
@@ -43,7 +43,7 @@ A mesh that belongs to no level is in all of them, and a group with fewer levels
 
 **Levels that are made** (`models/simplify.rs`, with [meshoptimizer](https://github.com/zeux/meshoptimizer) through the crate `meshopt`), when the file gives one level of at least 300 triangles. They are made from the finest, each to stay within a pixel of it (0.7 mrad, a screen of 1440 lines) at the distance where it begins: 20, 50 and 120 radii. A level that does not save 30 % of the one before is left out. Each material is simplified alone; small pieces go once they are smaller than the error. A material that is cut out or two-sided and made of many small pieces, such as leaves, is thinned instead: one piece in 2, 5 and 9 is left, enlarged inwards to cover as much within the same outline. The remarks say how many levels were made; **Import again** makes them for a model that was imported before. A head of 252 000 triangles gets 875, 396 and 181, in about a second.
 
-**Materials** go to the library ([MATERIALS](MATERIALS.md#library-editormaterial_libraryrs)) and their pictures with them, as [textures](TEXTURES.md); the model keeps the identities of the materials and no picture. **Import again** keeps the material that a name referred to before, with what was changed in it or chosen for it, as long as the library has it; delete the material first to get what the file says.
+**Materials** go to the library ([MATERIALS](MATERIALS.md#library-editormaterial_libraryrs)) and their pictures with them, as [textures](TEXTURES.md); the text of the model keeps the identities of the materials, and its cooked form no picture. **Import again** keeps the material that a name referred to before, with what was changed in it or chosen for it, as long as the library has it; delete the material first to get what the file says.
 
 A model that holds its materials itself, imported before there was a library of materials or made by the program, is drawn with those. **Import again** puts them in the library.
 
@@ -62,15 +62,34 @@ The editor gives the renderer, each frame, the copies that the entities show: `S
 
 `RG_MODEL=name,count,spacing_m` puts copies of a model of the library on a grid, to look at it or to measure ([PERFORMANCE](PERFORMANCE.md)).
 
+## File `Name.model.toml` (`models/settings.rs`)
+
+[TOML](CONTENT.md#text-files-text_filers) beside the file of the geometry, which has the same name: `Name.usdz`, `.usdc`, `.usda`, `.usd` or `.rgmodel`, the first that is there.
+
+```toml
+version = 1
+id = "4be1c07a99d2305f"
+levels_end_m = [45.0, 110.0, 240.0]
+hide_m = 900.0            # 0 for a model that is never hidden
+
+[[materials]]             # one per material of the source, in its order
+name = "Paint"            # its name in the source
+material = "9f3a61c2d07b4e18"  # Red paint
+```
+
+A distance that the file lacks is the one that the size of the model gives. A material without `material` is drawn with what the source gives it. A material of the source that the text does not name, as after it was exported again with one more, is drawn so too until **Import again**.
+
+The geometry is cooked from the source into the [cache](CONTENT.md#the-cache-cachers) as an `.rgmodel` when it is first asked for. Writing over the USD file in the content folder, as by exporting to it, cooks it again and shows on its own.
+
 ## File `.rgmodel` (`models/file.rs`, version 3, little-endian)
 
-Magic `RGMODEL\0`, `u32` version, `u64` identity, `u64` length and FNV-1a checksum (over words of 8 bytes) of the rest; then the source, the remarks, the distances, the box, the materials, the bones, the levels and the pictures as PNG. The head of the file gives the layout. Version 3 adds to each material the identity of the material of the library. Version 1, without bones, and version 2 are still read: **Import again** brings the bones of a model that was imported with version 1, and moves its materials to the library. The library reads only the first 36 bytes to list a model. `save_distances` changes the distances and the checksum, and leaves the pictures packed. `load` checks the length, the checksum, the counts, the indices and that every number is finite; `save` writes a temporary file and renames it.
+Magic `RGMODEL\0`, `u32` version, `u64` identity, `u64` length and FNV-1a checksum (over words of 8 bytes) of the rest; then the source, the remarks, the distances, the box, the materials, the bones, the levels and the pictures as PNG. The head of the file gives the layout. Version 3 adds to each material the identity of the material of the library. It is the form of a cooked model, and the source of a model that has no USD file to keep. Version 1, without bones, and version 2 are still read. `load` checks the length, the checksum, the counts, the indices and that every number is finite; `save` writes a temporary file and renames it.
 
 ## Library (`editor/model_library.rs`)
 
-One file per model, in the [content folder](CONTENT.md); Git leaves them out. The name of a model is the name of its file, and may change; its identity does not, and is what the scenes keep. A file that is damaged, or that has the identity of another (a copy made in Explorer), is not listed, and the library says so.
+Two files per model, in the [content folder](CONTENT.md). The name of a model is that of its files, and may change; its identity does not, and is what the scenes keep. A text that is damaged, or that has the identity of another (a copy made in Explorer), is not listed, and the library says so.
 
-An import runs on a thread of its own (`ModelLibrary::import`), and `model_panel::perform` takes in the result between frames. A name that is taken gets a number: `Rock`, `Rock 2`. A copy gets an identity of its own (`ModelLibrary::duplicate`). **Import again** reads the USD file at the path that the model remembers, and keeps the identity, the name and the distances.
+An import runs on a thread of its own (`ModelLibrary::import`), and `model_panel::perform` takes in the result between frames. It copies the USD file into the content folder under the name of the model. A file that takes meshes from other files (sublayers or references) cannot be kept alone: what was imported is kept as an `.rgmodel` instead, and a remark says so. A name that is taken gets a number: `Rock`, `Rock 2`. A copy gets an identity of its own (`ModelLibrary::duplicate`). **Import again** reads the file that the model was imported from, whose path this machine keeps in the cache, or else the one of the content, and keeps the identity, the name and the distances.
 
 ## In the Asset Library (`editor/ui/model_panel.rs`, `editor/ui/model_preview.rs`)
 

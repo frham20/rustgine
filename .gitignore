@@ -1,7 +1,5 @@
 /target/
 /.tooling/
-# Model files stay out of Git until their geometry goes to the cache.
-/content/**/*.rgmodel
 /content.importing/
 *.partial
 # What is made from the content, when it is asked for.

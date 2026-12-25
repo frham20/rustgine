@@ -416,16 +416,6 @@ fn decode(bytes: &[u8]) -> Result<Model, String> {
     })
 }
 
-/// The materials of the model in a file, without its meshes and its pictures.
-pub fn load_materials(path: &Path) -> Result<Vec<Material>, String> {
-    let bytes = fs::read(path).map_err(|error| error.to_string())?;
-    let (version, _, mut reader) = open(&bytes)?;
-    read_origin(&mut reader)?;
-    // The distances and the box.
-    reader.take(10 * size_of::<f32>())?;
-    read_materials(&mut reader, version)
-}
-
 pub fn load(path: &Path) -> Result<Model, String> {
     decode(&fs::read(path).map_err(|error| error.to_string())?)
 }
@@ -443,20 +433,6 @@ pub fn save(model: &Model, path: &Path) -> io::Result<()> {
     write(&encode(model).map_err(io::Error::other)?, path)
 }
 
-/// Puts other distances in a file, and leaves the rest of it as it is.
-pub fn save_distances(distances: &Distances, path: &Path) -> Result<(), String> {
-    let mut bytes = fs::read(path).map_err(|error| error.to_string())?;
-    let (version, id, mut reader) = open(&bytes)?;
-    read_origin(&mut reader)?;
-    let at = bytes.len() - reader.0.len();
-    let mut out = Writer::default();
-    write_distances(&mut out, distances);
-    bytes[at..at + out.0.len()].copy_from_slice(&out.0);
-    let header = header(version, id, &bytes[HEADER_BYTES..]);
-    bytes[..HEADER_BYTES].copy_from_slice(&header);
-    write(&bytes, path).map_err(|error| error.to_string())
-}
-
 /// Writes beside the file first, so that a failure does not lose the old one.
 pub(crate) fn write(bytes: &[u8], path: &Path) -> io::Result<()> {
     let partial = path.with_extension("partial");
@@ -469,8 +445,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn distances_are_saved_alone() {
-        let mut model = Model {
+    fn a_model_is_saved_and_read_back() {
+        let model = Model {
             id: ModelId::random(),
             source: "C:/models/rock.usdz".into(),
             warnings: vec!["Two lights left out.".into()],
@@ -488,15 +464,8 @@ mod tests {
         let name = format!("{:x}.{EXTENSION}", model.id.bits());
         let path = std::env::temp_dir().join(name);
         save(&model, &path).unwrap();
-        model.distances = Distances {
-            ends_m: [3.0, 4.0, 5.0],
-            hide_m: None,
-        };
-        save_distances(&model.distances, &path).unwrap();
         let read = load(&path);
-        let materials = load_materials(&path);
         fs::remove_file(&path).unwrap();
-        assert_eq!(materials.unwrap(), model.materials);
         assert_eq!(read.unwrap(), model);
     }
 }

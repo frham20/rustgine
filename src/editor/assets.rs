@@ -246,7 +246,7 @@ impl EditorState {
         let file = match asset {
             Asset::Tree(name) => self.tree_editor.library.path_of(name).map(PathBuf::from),
             Asset::Biome(name) => self.biomes.library.path_of(name).map(PathBuf::from),
-            Asset::Model(id) => self.models.path(*id),
+            Asset::Model(id) => return self.models.files_of(*id),
             Asset::Material(id) => self.materials.path(*id),
             Asset::Texture(id) => return self.textures.files_of(*id),
         };

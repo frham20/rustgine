@@ -7,6 +7,7 @@ pub mod file;
 pub mod hit;
 pub mod model;
 pub mod picture;
+pub mod settings;
 pub mod shapes;
 mod simplify;
 mod triangulate;

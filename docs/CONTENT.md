@@ -14,13 +14,13 @@ The assets of a project are files of one folder, `content/`, which Git can keep 
 | Biome | `Name.biome.toml` | [BIOMES](BIOMES.md#files) |
 | Material | `Name.material.toml` | [MATERIALS](MATERIALS.md#file-namematerialtoml-materialsfilers) |
 | Texture | `Name.texture.toml`, and `Name.png` or `Name.jpg` | [TEXTURES](TEXTURES.md#files-nametexturetoml-and-its-picture-texturesfilers) |
-| Model | `Name.rgmodel` (binary) | [MODELS](MODELS.md#file-rgmodel-modelsfilers-version-3-little-endian) |
+| Model | `Name.model.toml`, and `Name.usdz`, `.usdc`, `.usda`, `.usd` or `.rgmodel` | [MODELS](MODELS.md#file-namemodeltoml-modelssettingsrs) |
 
 * The end of the name says the kind, so a folder holds assets of any kind together.
 * The name of an asset is that of its file, and is unique among its kind across all folders, whatever the letter case. The second file of a name is not listed, and the library says so.
 * Materials, textures and models have an identity of 16 hexadecimal digits, which is what the others refer to: they can be renamed and moved, inside the editor or outside it. Trees and biomes have none; the library knows them by name.
 * Files and folders whose name starts with a dot are left out.
-* `.gitignore` leaves the models out of Git: their geometry is large and is made from a USD file.
+* GitHub refuses a file over 100 MB, which a large USD file can be.
 
 ## Text files (`text_file.rs`)
 
@@ -45,11 +45,14 @@ What the GPU takes is made from the content the first time that it is asked for,
 
 * An entry is named by the BLAKE3 hash of all that it is made from. For a texture: the bytes of the picture, the type, the compression, the mipmaps, the cutout coverage and `TEXTURE_VERSION`, which changes with the cooking. What changes gets another entry, and nothing has to be told that the old one is stale.
 * A damaged entry is made again. The folder can be deleted at any time; nothing removes the entries that are no longer used.
-* Textures are in it so far. The models still cook as they are imported, and the text files of materials, trees and biomes are read as they are.
-* `rustgine --cook` fills it with all that the content needs, without opening a window, and says how many textures it cooked and how many were there. A release build has no console: redirect its output to see it (`rustgine --cook | Out-Host` in PowerShell).
+* For a model: the bytes of its USD file, the names of the materials that the library gives it (their pictures are left out) and `MODEL_VERSION`, which changes with the importer. A model whose source is an `.rgmodel` is in that form already.
+* Textures and models are in it. The text files of materials, trees and biomes are small and are read as they are.
+* `rustgine --cook` fills it with all that the content needs, without opening a window, and says how many textures and models it cooked and how many were there. A release build has no console: redirect its output to see it (`rustgine --cook | Out-Host` in PowerShell).
 
 ## The libraries of older versions (`editor/content_import.rs`)
 
 Older versions kept each kind in a folder of `%APPDATA%\Rustgine` (or what `RG_TREES`, `RG_BIOMES`, `RG_MODELS`, `RG_MATERIALS`, `RG_TEXTURES` and `RG_FOLDERS` name), with the folders of the library in `library.rgfolders`.
 
 The editor brings them into the content folder when it starts and there is no content folder. It builds `content.importing` and renames it once it is whole. Identities are kept, the folders of the library become folders on disk, and materials that held their pictures get textures made from them. Nothing of the old files is changed or removed. What could not be brought is said in the Asset Library. To bring them again, delete the content folder.
+
+A model was one `.rgmodel` file before it had a text. When the editor starts, each one of the content folder that has none gets a `.model.toml` (`adopt_models`). If the USD file that it came from is still there and gives the same model (the same triangles in the finest level and the same materials), that file is copied beside the text and the `.rgmodel` is removed. Else the `.rgmodel` stays as the source of the model, and the Asset Library says why. The files in `%APPDATA%` are not touched.

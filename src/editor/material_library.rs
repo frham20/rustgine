@@ -80,6 +80,12 @@ fn is_named_after(name: &str, base: &str) -> bool {
 }
 
 impl Deposit {
+    /// The name of a material, to say it in a file that refers to it.
+    pub fn name(&self, id: MaterialId) -> Option<String> {
+        let entry = self.entries.iter().find(|entry| entry.id == id)?;
+        Some(entry.name.clone())
+    }
+
     pub fn has(&self, id: MaterialId) -> bool {
         self.entries.iter().any(|entry| entry.id == id)
     }

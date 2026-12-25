@@ -87,7 +87,7 @@ fn cook() -> AppResult<()> {
         eprintln!("{failure}");
     }
     println!(
-        "{} textures cooked, {} already in {}.",
+        "{} textures and models cooked, {} already in {}.",
         report.made,
         report.there,
         cache.display()

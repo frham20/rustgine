@@ -1,18 +1,21 @@
-//! The library of models: one `.rgmodel` file each, in the content folder, and the
-//! import that adds to it, which works on a thread of its own.
+//! The library of models: one `.model.toml` file each, beside the file of its
+//! geometry, in the content folder, and the import that adds to it, which works on a
+//! thread of its own.
 
 use super::{
     file_name::{file_name, free_path, same_name},
-    material_library::Deposit,
+    material_library::{Deposit, MaterialLibrary},
 };
 use crate::{
     biomes::biome::Biome,
+    cache,
     content::{self, Stamp},
     ecs::id::{MaterialId, ModelId},
     materials::Pbr,
     models::{
         file,
-        model::{Distances, Material, Model},
+        model::{Distances, Model},
+        settings::{self, Settings, Worn},
         usd,
     },
     renderer::Models,
@@ -26,19 +29,27 @@ use std::{
     thread::{self, JoinHandle},
 };
 
-/// What the name of a file of a model ends with.
-pub const SUFFIX: &str = ".rgmodel";
 /// The import follows the nesting of a file, which can be deep.
 const WORKER_STACK_BYTES: usize = 16 << 20;
 
 /// A model of the library.
+#[derive(Clone)]
 pub struct Entry {
     /// The name of the file, without its extension.
     pub name: String,
     pub id: ModelId,
     path: PathBuf,
-    /// Its file as it was when it was last read or written.
-    stamp: Stamp,
+    /// Its two files as they were when they were last read or written.
+    stamp: Stamps,
+}
+
+/// The stamps of the text of a model and of the file of its geometry.
+type Stamps = [Stamp; 2];
+
+fn stamps(path: &Path) -> Stamps {
+    let source = settings::source_path(path);
+    let source = source.map_or_else(Stamp::default, |source| content::stamp(&source));
+    [content::stamp(path), source]
 }
 
 /// What the interface says about a model, read from its file when it is chosen.
@@ -99,6 +110,8 @@ struct Job {
 pub struct ModelLibrary {
     /// The content folder.
     root: Option<PathBuf>,
+    /// The folder of the cache.
+    cache: Option<PathBuf>,
     /// By name.
     entries: Vec<Entry>,
     /// The files of the folder that are not listed: damaged, or copies of another.
@@ -126,6 +139,7 @@ impl ModelLibrary {
     pub fn open(root: Option<PathBuf>) -> Self {
         let mut library = Self {
             root,
+            cache: cache::root(),
             entries: Vec::new(),
             ignored: Vec::new(),
             selection: None,
@@ -150,30 +164,43 @@ impl ModelLibrary {
         &self.ignored
     }
 
-    /// Looks for the files again.
+    /// Looks for the files again. A model whose files changed is renewed; one whose
+    /// text can no longer be read stays as it was.
     pub fn scan(&mut self) {
         let root = self.root.as_deref();
-        let found = root.map_or_else(Vec::new, |root| content::files(root, SUFFIX));
+        let found = root.map_or_else(Vec::new, |root| content::files(root, settings::SUFFIX));
         let before = std::mem::take(&mut self.entries);
         self.ignored.clear();
         // Their files may be sound now.
         self.renewed.extend(self.failures.iter().map(|(id, _)| *id));
         for (name, path) in found {
-            match file::load_id(&path) {
-                Ok(id) if self.name(id).is_none() => {
-                    let stamp = content::stamp(&path);
-                    self.entries.push(Entry {
-                        name,
-                        id,
-                        path,
-                        stamp,
-                    });
+            let read =
+                settings::load(&path).and_then(|settings| match settings::source_path(&path) {
+                    Some(_) => Ok(settings.id),
+                    None => Err("The file of its geometry is missing.".into()),
+                });
+            let entry = match read {
+                Ok(id) => Entry {
+                    name,
+                    id,
+                    stamp: stamps(&path),
+                    path,
+                },
+                Err(error) => {
+                    self.ignored.push(format!("{name}: {error}"));
+                    let kept = before.iter().find(|entry| entry.path == path);
+                    match kept {
+                        Some(kept) => kept.clone(),
+                        None => continue,
+                    }
                 }
-                Ok(id) => {
-                    let first = self.name(id).unwrap_or_default();
-                    self.ignored.push(format!("{name}: a copy of {first}."));
+            };
+            match self.name(entry.id) {
+                Some(first) => {
+                    let ignored = format!("{}: a copy of {first}.", entry.name);
+                    self.ignored.push(ignored);
                 }
-                Err(error) => self.ignored.push(format!("{name}: {error}")),
+                None => self.entries.push(entry),
             }
         }
         let changed: Vec<ModelId> = self
@@ -186,7 +213,7 @@ impl ModelLibrary {
             })
             .map(|entry| entry.id)
             .collect();
-        // The chosen one is read again if its file changed or left.
+        // The chosen one is read again if its files changed or left.
         if let Some(id) = self.selected() {
             if changed.contains(&id) || self.name(id).is_none() {
                 self.select(id);
@@ -221,7 +248,8 @@ impl ModelLibrary {
     pub fn facts(&mut self) -> Option<Result<&Facts, &str>> {
         let path = self.path(self.selected()?)?;
         let selection = self.selection.as_mut()?;
-        let read = || file::load(&path).map(Facts::from);
+        let cache = self.cache.as_deref();
+        let read = || cache::model(&path, cache).map(|(model, _)| Facts::from(model));
         let facts = selection.facts.get_or_insert_with(read);
         Some(facts.as_ref().map_err(|error| error.as_str()))
     }
@@ -245,12 +273,15 @@ impl ModelLibrary {
         else {
             return Ok(());
         };
-        let path = self.path(*id).ok_or("The model is missing.")?;
-        let id = *id;
-        file::save_distances(&facts.distances, &path)
-            .map_err(|error| format!("Could not save {}\n\n{error}", path.display()))?;
+        let (id, distances) = (*id, facts.distances);
+        let path = self.path(id).ok_or("The model is missing.")?;
+        let mut settings = settings::load(&path)?;
+        settings.levels_end_m = Some(distances.ends_m);
+        settings.hide_m = Some(distances.hide_m.unwrap_or(0.0));
+        // The materials do not change, so the comments that name them stay.
+        write_settings(&settings, &path, &|_| None)?;
         if let Some(entry) = self.entries.iter_mut().find(|entry| entry.id == id) {
-            entry.stamp = content::stamp(&path);
+            entry.stamp = stamps(&path);
         }
         Ok(())
     }
@@ -263,17 +294,24 @@ impl ModelLibrary {
         if name == current {
             return Ok(());
         }
-        let new = old.with_file_name(format!("{name}{SUFFIX}"));
+        let new = old.with_file_name(format!("{name}{}", settings::SUFFIX));
+        let cased = same_name(name, current);
         let taken = self
             .entries
             .iter()
             .any(|entry| entry.id != id && same_name(&entry.name, name));
+        let is_there = || new.exists() || settings::source_path(&new).is_some();
         // Windows takes a change of letter case alone for the same file.
-        if taken || (new.exists() && !same_name(name, current)) {
+        if taken || (!cased && is_there()) {
             return Err(format!("There is already a model named {name}."));
         }
-        fs::rename(&old, &new)
-            .map_err(|error| format!("Could not rename {}\n\n{error}", old.display()))?;
+        let failed = |error| format!("Could not rename {}\n\n{error}", old.display());
+        // The file of its geometry has its name.
+        if let Some(source) = settings::source_path(&old) {
+            let extension = source.extension().unwrap_or_default().to_string_lossy();
+            fs::rename(&source, settings::beside(&new, &extension)).map_err(failed)?;
+        }
+        fs::rename(&old, &new).map_err(failed)?;
         self.scan();
         Ok(())
     }
@@ -283,59 +321,101 @@ impl ModelLibrary {
         let from = self.path(id).ok_or("The model is missing.")?;
         let name = self.name(id).unwrap_or_default().to_owned();
         let to = self.new_path(&name)?;
-        let mut model = file::load(&from)
-            .map_err(|error| format!("Could not open {}\n\n{error}", from.display()))?;
-        model.id = ModelId::random();
-        file::save(&model, &to)
-            .map_err(|error| format!("Could not save {}\n\n{error}", to.display()))?;
+        let mut settings = settings::load(&from)?;
+        settings.id = ModelId::random();
+        let source = settings::source_path(&from).ok_or("The file of its geometry is missing.")?;
+        let extension = source.extension().unwrap_or_default().to_string_lossy();
+        let failed = |error| format!("Could not copy {}\n\n{error}", from.display());
+        fs::copy(&source, settings::beside(&to, &extension)).map_err(failed)?;
+        // The text is copied for its comments, then given its identity.
+        fs::copy(&from, &to).map_err(failed)?;
+        write_settings(&settings, &to, &|_| None)?;
         self.scan();
-        Ok(model.id)
+        Ok(settings.id)
     }
 
-    /// The file of a new model of that name, or of the first free one after it, at the
+    /// The text of a new model of that name, or of the first free one after it, at the
     /// top of the content.
     fn new_path(&self, name: &str) -> Result<PathBuf, String> {
         let folder = self.root.as_ref().ok_or("There is no folder for models.")?;
         let taken = |name: &str| {
+            let text = folder.join(format!("{name}{}", settings::SUFFIX));
             self.entries
                 .iter()
                 .any(|entry| same_name(&entry.name, name))
+                || settings::source_path(&text).is_some()
         };
-        free_path(folder, name, SUFFIX, taken).map(|(_, path)| path)
+        free_path(folder, name, settings::SUFFIX, taken).map(|(_, path)| path)
     }
 
-    /// Deletes the file of a model.
+    /// The files of a model, its text first.
+    pub fn files_of(&self, id: ModelId) -> Vec<PathBuf> {
+        let Some(path) = self.path(id) else {
+            return Vec::new();
+        };
+        let source = settings::source_path(&path);
+        [Some(path), source].into_iter().flatten().collect()
+    }
+
+    /// Deletes the files of a model.
     pub fn delete(&mut self, id: ModelId) -> Result<(), String> {
-        let path = self.path(id).ok_or("The model is missing.")?;
-        fs::remove_file(&path)
-            .map_err(|error| format!("Could not delete {}\n\n{error}", path.display()))?;
+        self.path(id).ok_or("The model is missing.")?;
+        for file in self.files_of(id) {
+            fs::remove_file(&file)
+                .map_err(|error| format!("Could not delete {}\n\n{error}", file.display()))?;
+        }
         self.scan();
         Ok(())
     }
 
     /// Has the material at `index` of the chosen model be a material of the library.
-    pub fn assign(&mut self, index: usize, material: MaterialId) -> Result<(), String> {
+    pub fn assign(
+        &mut self,
+        index: usize,
+        material: MaterialId,
+        materials: &MaterialLibrary,
+    ) -> Result<(), String> {
         let id = self.selected().ok_or("No model is chosen.")?;
         if self.is_busy(id) {
             return Err("The model is being imported.".into());
         }
         let path = self.path(id).ok_or("The model is missing.")?;
-        let mut model = file::load(&path)
-            .map_err(|error| format!("Could not open {}\n\n{error}", path.display()))?;
-        model.link(index, material);
-        file::save(&model, &path)
-            .map_err(|error| format!("Could not save {}\n\n{error}", path.display()))?;
-        self.select(id);
-        self.renewed.push(id);
+        let names: Vec<String> = match self.facts() {
+            Some(Ok(facts)) => facts
+                .materials
+                .iter()
+                .map(|(name, _)| name.clone())
+                .collect(),
+            _ => return Err("The model cannot be read.".into()),
+        };
+        let mut settings = settings::load(&path)?;
+        // One entry for each material of the source, in its order.
+        settings.materials = names
+            .into_iter()
+            .enumerate()
+            .map(|(at, name)| {
+                let known = settings.materials.iter().find(|worn| worn.name == name);
+                let material = if at == index {
+                    Some(material)
+                } else {
+                    known.and_then(|worn| worn.material)
+                };
+                Worn { name, material }
+            })
+            .collect();
+        let name_of = |id| materials.name(id).map(str::to_owned);
+        write_settings(&settings, &path, &name_of)?;
+        self.scan();
         Ok(())
     }
 
     /// The names of the models that refer to a material of the library.
     pub fn users(&self, material: MaterialId) -> Vec<String> {
         let refers = |entry: &&Entry| {
-            self.path(entry.id)
-                .and_then(|path| file::load_materials(&path).ok())
-                .is_some_and(|all| all.iter().any(|m| m.link == Some(material)))
+            settings::load(&entry.path).is_ok_and(|settings| {
+                let mut worn = settings.materials.iter();
+                worn.any(|worn| worn.material == Some(material))
+            })
         };
         self.entries
             .iter()
@@ -362,17 +442,35 @@ impl ModelLibrary {
             .map_err(|error| format!("Could not make {}\n\n{error}", folder.display()))?;
         let stem = source.file_stem().unwrap_or_default().to_string_lossy();
         let target = self.new_path(&stem)?;
-        self.start(source.to_owned(), target, ModelId::random(), None, deposit)
+        self.start(source.to_owned(), target, ModelId::random(), deposit)
     }
 
-    /// Reads the USD file of the chosen model again. It keeps its identity, its
-    /// name and its distances, and the materials of the library that it refers to.
+    /// Reads the USD file of the chosen model again: the one that it was imported
+    /// from, if it is still there, or else the one of the content. It keeps its
+    /// identity, its name and its distances, and the materials of the library that it
+    /// refers to.
     pub fn import_again(&mut self, deposit: Deposit) -> Result<(), String> {
         let id = self.selected().ok_or("No model is chosen.")?;
         let path = self.path(id).ok_or("The model is missing.")?;
-        let facts = self.facts().ok_or("The model is missing.")??;
-        let (source, distances) = (PathBuf::from(&facts.source), facts.distances);
-        self.start(source, path, id, Some(distances), deposit)
+        let origin = self
+            .origin_file(id)
+            .and_then(|file| fs::read_to_string(file).ok())
+            .map(PathBuf::from)
+            .filter(|origin| origin.is_file());
+        let source = origin
+            .or_else(|| {
+                let source = settings::source_path(&path)?;
+                let extension = source.extension()?.to_str()?;
+                usd::EXTENSIONS.contains(&extension).then_some(source)
+            })
+            .ok_or("There is no USD file of this model to read again.")?;
+        self.start(source, path, id, deposit)
+    }
+
+    /// Where this machine keeps the path that a model was imported from.
+    fn origin_file(&self, id: ModelId) -> Option<PathBuf> {
+        let cache = self.cache.as_ref()?;
+        Some(cache.join(format!("{:016x}.origin", id.bits())))
     }
 
     fn start(
@@ -380,21 +478,62 @@ impl ModelLibrary {
         source: PathBuf,
         target: PathBuf,
         id: ModelId,
-        distances: Option<Distances>,
         mut deposit: Deposit,
     ) -> Result<(), String> {
         let file = source.file_name().unwrap_or_default().to_string_lossy();
         let file = file.into_owned();
+        let cache = self.cache.clone();
+        let origin = self.origin_file(id);
         let work = move || {
-            let mut model = usd::import(&source, id)
+            let (mut model, alone) = usd::import(&source, id)
                 .map_err(|error| format!("Could not import {}\n\n{error}", source.display()))?;
-            model.distances = distances.unwrap_or(model.distances);
             // What the model referred to before an import again, if it did.
-            let before = file::load_materials(&target).unwrap_or_default();
-            let name = target.file_stem().unwrap_or_default().to_string_lossy();
-            share_materials(&mut model, &name, before, &mut deposit)?;
-            file::save(&model, &target)
-                .map_err(|error| format!("Could not save {}\n\n{error}", target.display()))
+            let before = settings::load(&target).ok();
+            let worn = before.as_ref().map(|before| before.materials.clone());
+            let name = content::name_of(&target, settings::SUFFIX).unwrap_or("model");
+            share_materials(&mut model, name, worn.unwrap_or_default(), &mut deposit)?;
+            let failed = |error| format!("Could not save {}\n\n{error}", target.display());
+            // The file of its geometry is kept beside its text.
+            let kept = if alone {
+                let extension = source.extension().unwrap_or_default().to_string_lossy();
+                settings::beside(&target, &extension.to_ascii_lowercase())
+            } else {
+                model.warnings.push(
+                    "The file takes meshes from other files, so only what was imported \
+                     is kept. A .usdz file can be kept as it is."
+                        .into(),
+                );
+                settings::beside(&target, file::EXTENSION)
+            };
+            for extension in settings::SOURCES {
+                let other = settings::beside(&target, extension);
+                if other != kept && other != source && other.is_file() {
+                    fs::remove_file(other).map_err(failed)?;
+                }
+            }
+            if !alone {
+                file::save(&model, &kept).map_err(failed)?;
+            } else if kept != source {
+                fs::copy(&source, &kept).map_err(failed)?;
+                if let Some(origin) = origin {
+                    // Only so that Import again finds it: nothing else depends on it.
+                    let written = origin
+                        .parent()
+                        .map_or(Ok(()), fs::create_dir_all)
+                        .and_then(|()| fs::write(&origin, source.as_os_str().as_encoded_bytes()));
+                    if let Err(error) = written {
+                        eprintln!("Could not remember where {name} came from: {error}");
+                    }
+                }
+            }
+            if alone {
+                cache::keep_model(&kept, &model, cache.as_deref());
+            }
+            if let Some(before) = before {
+                before.space(&mut model);
+            }
+            let name_of = |id| deposit.name(id);
+            write_settings(&Settings::of(&model), &target, &name_of)
         };
         let worker = thread::Builder::new()
             .name("model import".into())
@@ -481,6 +620,15 @@ impl ModelLibrary {
     }
 }
 
+fn write_settings(
+    settings: &Settings,
+    path: &Path,
+    name_of: &dyn Fn(MaterialId) -> Option<String>,
+) -> Result<(), String> {
+    settings::save(settings, path, name_of)
+        .map_err(|error| format!("Could not save {}\n\n{error}", path.display()))
+}
+
 /// Has each material of an imported model be a material of the library: the one that
 /// the model called the same before, if the library still has it, so that what was
 /// changed in it stays, or else one that holds what the file says. `name` is the one of
@@ -488,16 +636,16 @@ impl ModelLibrary {
 fn share_materials(
     model: &mut Model,
     name: &str,
-    mut before: Vec<Material>,
+    mut before: Vec<Worn>,
     deposit: &mut Deposit,
 ) -> Result<(), String> {
-    let unnamed = Material::default().name;
+    let unnamed = crate::models::model::Material::default().name;
     let mut links = Vec::with_capacity(model.materials.len());
     for material in &model.materials {
         let kept = before
             .iter()
             .position(|old| old.name == material.name)
-            .and_then(|at| before.remove(at).link)
+            .and_then(|at| before.remove(at).material)
             .filter(|&id| deposit.has(id));
         let link = match kept {
             Some(id) => id,

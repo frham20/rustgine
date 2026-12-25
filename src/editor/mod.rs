@@ -185,10 +185,12 @@ impl EditorState {
         let root = content::root();
         // The first time, the libraries of an older version come into it.
         let content_problems = root.as_deref().map_or_else(Vec::new, |root| {
-            content_import::import(&content_import::Old::of_user(), root)
+            let mut problems = content_import::import(&content_import::Old::of_user(), root);
+            problems.extend(content_import::adopt_models(root));
+            problems
         });
         for problem in &content_problems {
-            eprintln!("Not brought into the content folder: {problem}");
+            eprintln!("Content folder: {problem}");
         }
         Self {
             // The vista panel shows the vista of the map that is open.

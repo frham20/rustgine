@@ -249,7 +249,7 @@ pub fn perform(hwnd: HWND, state: &mut EditorState) -> Result<(), String> {
         result = result.and(models.save_distances());
     }
     if let Some((index, material)) = models.assign_asked.take() {
-        result = result.and(models.assign(index, material));
+        result = result.and(models.assign(index, material, materials));
     }
     if std::mem::take(&mut models.again_asked) {
         let deposit = materials.deposit(&state.textures);

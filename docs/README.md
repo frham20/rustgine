@@ -12,7 +12,7 @@ Written for whoever changes the engine next. The rules of work (language, tests,
 | [BIOMES.md](BIOMES.md) | The biome of a map: its trees and the look of its grass, `.biome.toml` |
 | [TREES.md](TREES.md) | The tree editor: the generator, levels of detail, `.usdz` export, saved trees, the preview |
 | [ENTITIES.md](ENTITIES.md) | Entities of a scene: identity, names, hierarchy, transform, camera, light and model components |
-| [MODELS.md](MODELS.md) | Models: the USD import, levels of detail and materials, `.rgmodel`, the library |
+| [MODELS.md](MODELS.md) | Models: the USD import, levels of detail and materials, its files, the library |
 | [MATERIALS.md](MATERIALS.md) | The PBR materials of the library, `.material.toml`, their panel and their preview |
 | [TEXTURES.md](TEXTURES.md) | The textures of the library: types, mip levels, compression, `.texture.toml`, their panel and their preview |
 | [LOGIC.md](LOGIC.md) | Game logic: the logics of the entities, their parameters, how to write one |
