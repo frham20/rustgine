@@ -30,6 +30,10 @@ Metres, kilograms, seconds, newtons, radians. In the space of the body the origi
 
 The ground is `Floor::drawn`: the triangles that are drawn near the camera, and the roads. The pose that is drawn is between the last two steps. A frame of 60 a second costs under 0.1 ms.
 
+## At rest
+
+The springs and the tires never quite stop: left alone, the body keeps moving by a tenth of a millimetre, which is enough to have everything that looks at it done again at each frame. After a second within 2 mm and 0.1° of one place, with no key that drives it, the steering and the pedals released, and no hub or wheel moving, the vehicle sleeps: no step is made and it stays the same to the last bit. It wakes for W, S, A or D, when the handbrake is pulled or let go, when its tuning or the water level changes, or when the ground under a hub moves by more than a millimetre. A slope that it rolls down moves it farther than that in a second, so it does not fall asleep on one.
+
 ## What it can do
 
 Nothing helps the vehicle that a real one does not have. On level ground it is close to what the press measured (0.73 g sideways and about 42 m to stop from 100 km/h, for a four-door with this engine on road tires; about 7.5 s from 0 to 60 mph for the Rubicon):
@@ -49,7 +53,7 @@ W accelerates, S brakes, A and D steer, Space is the handbrake, which locks the 
 
 ## Camera
 
-The mouse turns it around the vehicle, 7 m away. After 1.5 s without the mouse it comes back behind a vehicle that goes forward at more than 7 km/h. It stays 1.83 m above the ground and 0.5 m above the water.
+The mouse turns it around the vehicle, 7 m away. After 1.5 s without the mouse it comes back behind a vehicle that goes forward at more than 7 km/h. It stays 1.83 m above the ground and 0.5 m above the water. It follows the height of the vehicle with a little delay, which ends once they are within a millimetre, so that the view of a vehicle at rest is still.
 
 ## Looks
 
