@@ -188,8 +188,8 @@ impl EditorState {
         // The first time, the libraries of an older version come into it.
         let content_problems = root.as_deref().map_or_else(Vec::new, |root| {
             let mut problems = content_import::import(&content_import::Old::of_user(), root);
-            let cache = crate::cache::root();
-            problems.extend(content_import::adopt_models(root, cache.as_deref()));
+            let origins = model_library::origins();
+            problems.extend(content_import::adopt_models(root, origins.as_deref()));
             problems
         });
         for problem in &content_problems {

@@ -4,10 +4,11 @@
 
 use super::{
     file_name::{fit_name, free_path, same_name},
+    model_library::remember_origin,
     texture_library::{Deposit, TextureLibrary},
 };
 use crate::{
-    biomes, cache, content,
+    biomes, content,
     ecs::id::TextureId,
     materials::{self, Map, Pbr, Slot, SLOTS},
     models::{
@@ -313,8 +314,8 @@ fn keep_usd(model: &models::model::Model, text: &Path) -> Result<(), String> {
 
 /// Gives each `.rgmodel` of the content that has no text its `.model.toml`, and keeps
 /// its USD file in its place when that one gives the same model. Where that file was is
-/// remembered in `cache`. Returns what to say of those that stay as they were.
-pub fn adopt_models(root: &Path, cache: Option<&Path>) -> Vec<String> {
+/// remembered in `origins`. Returns what to say of those that stay as they were.
+pub fn adopt_models(root: &Path, origins: Option<&Path>) -> Vec<String> {
     let suffix = format!(".{}", models::file::EXTENSION);
     let materials: HashMap<_, String> = content::files(root, materials::file::SUFFIX)
         .into_iter()
@@ -334,8 +335,8 @@ pub fn adopt_models(root: &Path, cache: Option<&Path>) -> Vec<String> {
                 .map_err(|error| error.to_string())?;
             match kept {
                 Ok(()) => {
-                    if let Some(cache) = cache {
-                        cache::remember_origin(cache, model.id, Path::new(&model.source));
+                    if let Some(folder) = origins {
+                        remember_origin(folder, model.id, Path::new(&model.source));
                     }
                     fs::remove_file(&path).map_err(|error| error.to_string())
                 }
@@ -356,6 +357,7 @@ pub fn adopt_models(root: &Path, cache: Option<&Path>) -> Vec<String> {
 mod tests {
     use super::*;
     use crate::{
+        cache,
         ecs::id::{MaterialId, ModelId},
         models::{
             file::{checksum, Writer},
@@ -486,13 +488,12 @@ def Mesh "Tri"
         model.source = art.join("gone.usda").to_string_lossy().into_owned();
         models::file::save(&model, &root.join("Alone.rgmodel")).unwrap();
 
-        let notes = adopt_models(&root, Some(&at.join("cache")));
+        let notes = adopt_models(&root, Some(&at.join("origins")));
         assert_eq!(notes.len(), 1, "{notes:?}");
         assert!(root.join("Kept.usda").is_file() && !root.join("Kept.rgmodel").exists());
         // Import again reads the file that it came from, not its copy.
-        let origins = fs::read_dir(at.join("cache")).unwrap().flatten();
+        let origins = fs::read_dir(at.join("origins")).unwrap().flatten();
         let origins: Vec<String> = origins
-            .filter(|file| file.path().extension().is_some_and(|end| end == "origin"))
             .map(|file| fs::read_to_string(file.path()).unwrap())
             .collect();
         assert_eq!(origins, [usd_file.to_string_lossy()]);
@@ -505,7 +506,7 @@ def Mesh "Tri"
         }
         // Once they have their text, there is nothing more to do.
         assert_eq!(
-            adopt_models(&root, Some(&at.join("cache"))),
+            adopt_models(&root, Some(&at.join("origins"))),
             Vec::<String>::new()
         );
         fs::remove_dir_all(at).unwrap();

@@ -6,7 +6,6 @@
 use crate::{
     biomes::{self, biome::TreeKind},
     content,
-    ecs::id::ModelId,
     models::{
         self,
         file::{write, Reader, Writer},
@@ -58,28 +57,6 @@ pub fn root() -> Option<PathBuf> {
     }
     let content = content::root()?;
     Some(content.parent()?.join(".cache").join(PLATFORM))
-}
-
-/// Where this machine keeps the path that a model was imported from, which the text of
-/// the model does not say: it would be that of one machine.
-pub fn origin_file(cache: &Path, id: ModelId) -> PathBuf {
-    cache.join(format!("{:016x}.origin", id.bits()))
-}
-
-/// Keeps where a model came from, for Import again. Nothing else depends on it.
-pub fn remember_origin(cache: &Path, id: ModelId, source: &Path) {
-    let written = fs::create_dir_all(cache).and_then(|()| {
-        fs::write(
-            origin_file(cache, id),
-            source.as_os_str().as_encoded_bytes(),
-        )
-    });
-    if let Err(error) = written {
-        eprintln!(
-            "Could not remember where {} is from: {error}",
-            source.display()
-        );
-    }
 }
 
 fn encode(cooked: &Cooked) -> Vec<u8> {

@@ -24,7 +24,7 @@ use crate::{
 use glam::Vec3;
 use std::{
     collections::HashSet,
-    fs, io,
+    env, fs, io,
     path::{Path, PathBuf},
     thread::{self, JoinHandle},
 };
@@ -107,11 +107,41 @@ struct Job {
     worker: JoinHandle<Result<(), String>>,
 }
 
+/// Where this machine keeps the path that each model was imported from, which the text
+/// of a model does not say: it would be that of one machine. It is in the configuration
+/// folder of the user, as it cannot be made again and the cache can be deleted.
+pub fn origins() -> Option<PathBuf> {
+    let base = env::var_os("APPDATA")?;
+    Some(PathBuf::from(base).join("Rustgine").join("origins"))
+}
+
+fn origin_file(folder: &Path, id: ModelId) -> PathBuf {
+    folder.join(format!("{:016x}.txt", id.bits()))
+}
+
+/// Keeps where a model came from, for Import again. Nothing else depends on it.
+pub fn remember_origin(folder: &Path, id: ModelId, source: &Path) {
+    let written = fs::create_dir_all(folder).and_then(|()| {
+        fs::write(
+            origin_file(folder, id),
+            source.as_os_str().as_encoded_bytes(),
+        )
+    });
+    if let Err(error) = written {
+        eprintln!(
+            "Could not remember where {} is from: {error}",
+            source.display()
+        );
+    }
+}
+
 pub struct ModelLibrary {
     /// The content folder.
     root: Option<PathBuf>,
     /// The folder of the cache.
     cache: Option<PathBuf>,
+    /// Where the paths that the models were imported from are kept (`origins`).
+    origins: Option<PathBuf>,
     /// By name.
     entries: Vec<Entry>,
     /// The files of the folder that are not listed: damaged, or copies of another.
@@ -140,6 +170,7 @@ impl ModelLibrary {
         let mut library = Self {
             root,
             cache: cache::root(),
+            origins: origins(),
             entries: Vec::new(),
             ignored: Vec::new(),
             selection: None,
@@ -452,8 +483,8 @@ impl ModelLibrary {
     pub fn import_again(&mut self, deposit: Deposit) -> Result<(), String> {
         let id = self.selected().ok_or("No model is chosen.")?;
         let path = self.path(id).ok_or("The model is missing.")?;
-        let origin = (self.cache.as_deref())
-            .and_then(|cache| fs::read_to_string(cache::origin_file(cache, id)).ok())
+        let origin = (self.origins.as_deref())
+            .and_then(|folder| fs::read_to_string(origin_file(folder, id)).ok())
             .map(PathBuf::from)
             .filter(|origin| origin.is_file());
         let source = origin
@@ -476,6 +507,7 @@ impl ModelLibrary {
         let file = source.file_name().unwrap_or_default().to_string_lossy();
         let file = file.into_owned();
         let cache = self.cache.clone();
+        let origins = self.origins.clone();
         let work = move || {
             // What the model referred to before an import again, if it did.
             let before = settings::load(&target).ok();
@@ -508,8 +540,8 @@ impl ModelLibrary {
                 file::save(&model, &kept).map_err(failed)?;
             } else if kept != source {
                 fs::copy(&source, &kept).map_err(failed)?;
-                if let Some(cache) = cache.as_deref() {
-                    cache::remember_origin(cache, id, &source);
+                if let Some(folder) = origins.as_deref() {
+                    remember_origin(folder, id, &source);
                 }
             }
             if alone {
