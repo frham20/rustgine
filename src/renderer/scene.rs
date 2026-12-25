@@ -247,11 +247,13 @@ impl RenderScene {
         heap: &Descriptors,
         pass: SurfacePass,
     ) {
-        self.scenery.surfaces(list, pass, &self.models, heap);
+        self.scenery
+            .surfaces(list, pass, (&self.models, heap), &self.terrain);
         self.models.surfaces(list, heap, pass);
     }
 
     pub(super) unsafe fn draw_water(&self, list: &ID3D12GraphicsCommandList) {
-        self.scenery.water(list, SurfacePass::Geometry);
+        self.scenery
+            .water(list, SurfacePass::Geometry, &self.terrain);
     }
 }

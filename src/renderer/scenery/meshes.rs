@@ -1,5 +1,4 @@
-//! The meshes of the scenery: the lake, the inland water and the ranges around
-//! the map.
+//! The meshes of the scenery: the sea and the ranges around the map.
 
 use crate::{
     gpu::upload_to_gpu,
@@ -8,13 +7,11 @@ use crate::{
         map::{DirtyRect, TerrainMap},
         surroundings::Surroundings,
         vista::VistaKind,
-        water::{Water, DRY, LAKE},
         Changes,
     },
 };
 use glam::{UVec2, Vec2, Vec3};
 use rayon::prelude::*;
-use std::f32::consts::SQRT_2;
 use windows::{
     core::Result,
     Win32::Graphics::{Direct3D12::*, Dxgi::Common::DXGI_FORMAT_R32_UINT},
@@ -319,79 +316,6 @@ fn add_open_water(lake: &mut Mesh, around: &Surroundings, water_level: f32, side
         }
         inner = Some((start, sides));
     }
-}
-
-// The lakes above the water level and the rivers, over the samples of the water that
-// carry some. Each vertex stores the depth of the bed, 1 for a lake or 2 to 3 for a
-// river and its foam.
-pub(super) fn inland_mesh(map: &TerrainMap, water: &Water) -> Mesh {
-    let n = water.samples;
-    let sample = |i: usize| [i % n, i / n].map(|v| v as u32 * water.factor);
-    let ground = |i: usize| {
-        let [x, z] = sample(i);
-        map.height(x, z)
-    };
-    // No cell that a road touches has a wet corner, or its water would lie on the deck.
-    let roads = &map.roads.shape().cover;
-    let on_road = |i: usize| {
-        let [x, z] = sample(i);
-        roads.is_near(
-            map.position(x, z),
-            SQRT_2 * map.step_m * water.factor as f32,
-        )
-    };
-    let wet = |i: usize| water.level[i] > ground(i).max(map.water_level) + 0.02 && !on_road(i);
-    let cells: Vec<usize> = (0..n - 1)
-        .into_par_iter()
-        .flat_map_iter(|row| {
-            (row * n..row * n + n - 1)
-                .filter(move |&i| [i, i + 1, i + n, i + n + 1].into_iter().any(wet))
-        })
-        .collect();
-    // A dry corner takes the level of the water beside it, which its bank hides,
-    // and stays under the ground where the bank is lower.
-    let vertex = |i: usize| {
-        let (x, row) = (i % n, i / n);
-        let source = if wet(i) {
-            Some(i)
-        } else {
-            (row.saturating_sub(1)..=(row + 1).min(n - 1))
-                .flat_map(|j| (x.saturating_sub(1)..=(x + 1).min(n - 1)).map(move |x| j * n + x))
-                .filter(|&j| wet(j))
-                .max_by(|&a, &b| water.level[a].total_cmp(&water.level[b]))
-        };
-        let (mut y, mut kind) = source.map_or((DRY, 0), |j| (water.level[j], water.kind[j]));
-        if !wet(i) {
-            y = y.min(ground(i) - 0.3);
-        }
-        kind = kind.max(LAKE);
-        let body = if kind == LAKE {
-            1.0
-        } else {
-            2.0 + f32::from(kind - LAKE - 1) / 253.0
-        };
-        let [x, z] = sample(i);
-        let p = map.position(x, z);
-        Vertex {
-            position: [p.x, y, p.y],
-            normal: [y - ground(i), body, 0.0],
-        }
-    };
-    let mut mesh = Mesh::default();
-    let mut ids = vec![u32::MAX; n * n];
-    let mut samples = Vec::new();
-    for i in cells {
-        let [a, b, c, d] = [i, i + n, i + n + 1, i + 1].map(|i| {
-            if ids[i] == u32::MAX {
-                ids[i] = samples.len() as u32;
-                samples.push(i);
-            }
-            ids[i]
-        });
-        mesh.quad(a, b, c, d);
-    }
-    mesh.vertices = samples.into_par_iter().map(vertex).collect();
-    mesh
 }
 
 // Rings around the map, from just inside its edge to the horizon. The second

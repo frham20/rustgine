@@ -420,6 +420,11 @@ impl Surface {
             return;
         }
         list.SetGraphicsRootShaderResourceView(patches, buffer.GetGPUVirtualAddress() + offset);
+        self.draw_instances(list, count);
+    }
+
+    /// Draws `count` instances of the triangles of a patch.
+    pub unsafe fn draw_instances(&self, list: &ID3D12GraphicsCommandList, count: u32) {
         list.IASetIndexBuffer(Some(&D3D12_INDEX_BUFFER_VIEW {
             BufferLocation: self.indices.GetGPUVirtualAddress(),
             SizeInBytes: 2 * INDEX_COUNT,

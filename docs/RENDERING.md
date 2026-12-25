@@ -23,7 +23,7 @@
 | 6 | Cloud shadow map, 256² `R8` | `cloud_shadow_pass` | `cloud_shadow_ps` | Sun below horizon, shadow samples 0 | `shadows` |
 | 7 | G-buffer: terrain, roads, ranges, trees, models | `scene_pass` → `RenderScene::draw_surfaces` | `terrain_ps`, `road_ps`, `land_ps`, `model_tree_ps`, `model_ps`, `model_cutout_ps` (the models of a biome, conifers included, are drawn with the forest) | | `surfaces` |
 | 8 | G-buffer: grass | `Grass::draw` | `grass.hlsl` | grass off | `grass` |
-| 9 | Water surface target | `water_surface_pass` | `lake_vs`, `lake_ps` | no water in view (`see_water`) | `clouds` |
+| 9 | Water surface target: the sea, then the lakes and rivers on the patches of the quadtree ([TERRAIN](TERRAIN.md#water-waterrs-water-inlandhlsl)) | `water_surface_pass` | `lake_vs`, `inland_vs`, `lake_ps` | no water in view (`see_water`) | `clouds` |
 | 10 | Clouds at reduced resolution | `cloud_pass` | `clouds_ps` | clouds off | `clouds` |
 | 11 | Deferred lighting and sky; the Sun and the entities' lights are in `shadeSurface` | `lighting_pass` | `deferred_ps` | wireframe only (the lights: none sent, or the effect off) | `lighting` |
 | 12 | Water colour | `water_pass` (copies the scene first) | `water_ps` | no water in view | `lighting` |
@@ -82,8 +82,8 @@ Main graphics root signature (`pipeline.rs`, `signature`):
 | 1 | `PASS_CONSTANT_ROOT` | one constant `b1` (projection, draw flags, bloom level size or count, cloud shadow size) |
 | 2 | | table `t0` (scene colour, cloud layer, bloom source) |
 | 3 | | table `t1` shadow array |
-| 4 | `GRASS_PATCHES_ROOT`, `ROAD_SECTIONS_ROOT` | root SRV `t2` (grass patches, tree instances, places of the models or sections of the roads) |
-| 5 | `TERRAIN_PATCHES_ROOT` | root SRV `t7`: the patches of the ground of the view being drawn |
+| 4 | `GRASS_PATCHES_ROOT`, `ROAD_SECTIONS_ROOT`, `WATER_VERTICES_ROOT` | root SRV `t2` (grass patches, tree instances, places of the models, sections of the roads or vertices of the lakes and rivers) |
+| 5 | `TERRAIN_PATCHES_ROOT` | root SRV `t7`: the patches of the ground of the view being drawn, or those of its water |
 | 6 | `TERRAIN_SURFACE_ROOT` | table `t3`, `t4`: the heights and the normals of the ground, for every stage, bound for the whole frame |
 | 7 | | table `t9`–`t11` G-buffer and depth |
 | 8 | `TERRAIN_TEXTURES_ROOT` | table `t12` terrain tiles **or** cloud noise (rebound by the cloud passes) |

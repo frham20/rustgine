@@ -81,6 +81,7 @@ fn main() {
         ("parts_forest", "cs_6_0"),
         ("lake_vs", "vs_6_0"),
         ("lake_ps", "ps_6_0"),
+        ("inland_vs", "vs_6_0"),
         ("overlay_vs", "vs_6_0"),
         ("overlay_ps", "ps_6_0"),
         ("preview_sky_vs", "vs_6_0"),
@@ -109,6 +110,8 @@ fn main() {
             "shaders/water.hlsl"
         } else if entry.ends_with("_forest") {
             "shaders/forest_cull.hlsl"
+        } else if entry == "inland_vs" {
+            "shaders/inland.hlsl"
         } else if entry.starts_with("road_") {
             "shaders/road.hlsl"
         } else if entry == "anchor_trees" {

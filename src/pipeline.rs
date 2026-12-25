@@ -29,6 +29,8 @@ pub const TERRAIN_SURFACE_ROOT: u32 = 6;
 pub const TERRAIN_TEXTURES_ROOT: u32 = 8;
 pub const ROAD_SECTIONS_ROOT: u32 = 4;
 pub const GRASS_PATCHES_ROOT: u32 = 4;
+/// The vertices of the lakes and rivers, `t2`.
+pub const WATER_VERTICES_ROOT: u32 = 4;
 pub const INSTANCE_BASE_ROOT: u32 = 9;
 pub const GRASS_STATS_ROOT: u32 = 10;
 pub const CASCADE_ROOT: u32 = 11;
@@ -506,6 +508,8 @@ pub struct SceneryPipelines {
     pub forest_draw: ID3D12CommandSignature,
     pub land: SurfacePipelines,
     pub lake: SurfacePipelines,
+    /// The lakes and rivers above the water level, shaded as the sea.
+    pub inland: SurfacePipelines,
     pub range_shadow: ID3D12PipelineState,
     pub cloud_shadow: ID3D12PipelineState,
 }
@@ -838,6 +842,12 @@ impl Pipelines {
                     shader!("lake_ps"),
                     RasterFaces::Front,
                     SurfaceTarget::Water,
+                )?,
+                inland: SurfacePipelines::new(
+                    states(true, false, SCENE_FORMAT, RasterFaces::Front),
+                    SurfaceTarget::Water,
+                    shader!("lake_ps"),
+                    |desc, pixel| graphics(desc, shader!("inland_vs"), pixel, false),
                 )?,
                 range_shadow: graphics(
                     states(true, true, DXGI_FORMAT_UNKNOWN, RasterFaces::Front),

@@ -1,15 +1,24 @@
 //! The water above the water level of a generated map: the lakes in its hollows
 //! and the rivers along its runoff. It follows from the current heights and the
 //! river settings alone, so that an edit cannot leave water behind.
+//!
+//! Where the water goes is worked out on the grid of `flow_factor`; its surface
+//! is laid on the samples of the map, where it never stands above the ground
+//! beside it (`field`), and drawn by the patches of the quadtree (`patches`).
+
+mod field;
+pub mod patches;
+mod rivers;
 
 use super::{
     generator::{
         erosion::{Hollows, LAKE_AREA_M2},
-        hydrology::{drainage, RiverParams},
+        hydrology::{drainage, Drainage, RiverParams},
     },
     map::{flow_factor, DirtyRect, TerrainMap},
 };
-use glam::Vec2;
+use field::Field;
+use glam::{UVec2, Vec2};
 use rayon::prelude::*;
 
 /// The level of a sample that carries no water.
@@ -19,18 +28,24 @@ pub const LAKE: u8 = 1;
 /// Shallower hollows hold no lake, nor do those under a tenth of the smallest
 /// lake of the generator, so that brush strokes do not leave puddles.
 const LAKE_DEPTH_M: f32 = 1.0;
-/// Rows that one task paints.
-const BAND: usize = 32;
+/// A lake that no river leaves stands this far under the level it would spill at.
+const LAKE_FREEBOARD_M: f32 = 0.2;
+/// The most that a lake stands over the ground that its river leaves it on.
+const OUTLET_DEPTH_M: f32 = 0.4;
 
-/// The relief that the water runs over: that of a map, or of one sample in a few of a
-/// dense one.
+/// The relief that the water runs over: that of a map, and of one sample in a few
+/// of a dense one.
 pub struct Relief {
-    /// How many cells of the map one of its cells spans.
+    /// How many cells of the map one cell of the coarse grid spans.
     factor: u32,
-    /// Samples per side, and the distance between them.
+    /// Samples per side of the coarse grid, and the distance between them.
     samples: usize,
     step_m: f32,
-    heights: Vec<f32>,
+    /// The heights on the coarse grid. Empty where it is the grid of the map.
+    coarse: Vec<f32>,
+    /// Those of the samples of the map.
+    fine: Vec<f32>,
+    fine_samples: usize,
     water_level: f32,
 }
 
@@ -40,179 +55,136 @@ impl Relief {
         let factor = flow_factor(map.cells, map.step_m);
         let samples = (map.cells / factor) as usize + 1;
         let (row, step) = (map.samples() as usize, factor as usize);
+        let coarse = match factor {
+            1 => Vec::new(),
+            _ => (0..samples * samples)
+                .into_par_iter()
+                .map(|i| heights[i / samples * step * row + i % samples * step])
+                .collect(),
+        };
         Self {
             factor,
             samples,
             step_m: map.step_m * factor as f32,
-            heights: (0..samples * samples)
-                .into_par_iter()
-                .map(|i| heights[i / samples * step * row + i % samples * step])
-                .collect(),
+            coarse,
+            fine: heights.to_vec(),
+            fine_samples: row,
             water_level: map.water_level,
         }
     }
+
+    fn coarse(&self) -> &[f32] {
+        match self.factor {
+            1 => &self.fine,
+            _ => &self.coarse,
+        }
+    }
+
+    /// The distance between samples of the map.
+    fn fine_step(&self) -> f32 {
+        self.step_m / self.factor as f32
+    }
+
+    /// The bilinear height at a place given in cells of the map.
+    fn height(&self, p: Vec2) -> f32 {
+        let n = self.fine_samples;
+        let p = p.clamp(Vec2::ZERO, Vec2::splat((n - 1) as f32));
+        let (x, z) = ((p.x as usize).min(n - 2), (p.y as usize).min(n - 2));
+        let (u, v) = (p.x - x as f32, p.y - z as f32);
+        let at = |i: usize| self.fine[i];
+        let near = at(z * n + x) + u * (at(z * n + x + 1) - at(z * n + x));
+        let far = at((z + 1) * n + x) + u * (at((z + 1) * n + x + 1) - at((z + 1) * n + x));
+        near + v * (far - near)
+    }
 }
 
-/// The water over the samples of a `Relief`.
+/// The water of a map.
 pub struct Water {
     /// See `Relief`.
     pub factor: u32,
     pub samples: usize,
     step_m: f32,
-    /// The elevation of the surface over each sample. Where it lies under the
-    /// ground, or is `DRY`, there is no water.
-    pub level: Vec<f32>,
-    /// 0, `LAKE`, or 2 and above for a river.
-    pub kind: Vec<u8>,
-    /// How much of each sample is water, gravel bank or wet floor, which keeps
-    /// trees and grass away.
+    /// How much of each sample of the coarse grid is water, gravel bank or wet
+    /// floor, which keeps trees and grass away.
     pub cover: Vec<u8>,
+    /// The surface over the samples of the map.
+    field: Field,
 }
 
-/// A short straight stretch of river. Positions are in samples.
-struct Reach {
-    from: Vec2,
-    to: Vec2,
-    level_from: f32,
-    level_to: f32,
-    /// Half the width of the water and of the valley floor, and the depth of the
-    /// channel, in metres.
-    half_width: f32,
-    floor: f32,
-    depth: f32,
-    /// How strongly wet the floor beyond the banks is.
-    flat: f32,
-    kind: u8,
+/// The hollows that hold a lake, on the coarse grid.
+struct Lakes {
+    /// The level of the lake over each sample, or `DRY`.
+    level: Vec<f32>,
 }
 
-impl Water {
-    pub fn new(relief: Relief, rivers: &RiverParams) -> Self {
+impl Lakes {
+    fn find(relief: &Relief, rivers: &RiverParams, flow: &Drainage, area: &[f32]) -> Self {
         let (n, cell) = (relief.samples, relief.step_m);
-        let z = &relief.heights;
-        let flow = drainage(z, n as u32);
-        let mut water = Self {
-            factor: relief.factor,
-            samples: n,
-            step_m: cell,
-            level: vec![DRY; z.len()],
-            kind: vec![0; z.len()],
-            cover: vec![0; z.len()],
-        };
-
-        let hollows = Hollows::find(&flow, z, n);
-        let mut shores = Vec::new();
+        let z = relief.coarse();
+        let mut level = vec![DRY; z.len()];
+        let hollows = Hollows::find(flow, z, n);
         for hollow in 0..hollows.count() {
             let members = hollows.members(hollow);
             let surface = flow.filled[members[0]];
-            let area = members.len() as f32 * cell * cell;
             if surface <= relief.water_level + 0.05
-                || area < 0.1 * LAKE_AREA_M2
+                || members.len() as f32 * cell * cell < 0.1 * LAKE_AREA_M2
                 || !members.iter().any(|&i| surface - z[i] >= LAKE_DEPTH_M)
             {
                 continue;
             }
+            // What leaves the hollow by its largest way out.
+            let inside: std::collections::HashSet<usize> = members.iter().copied().collect();
+            let outflow = members
+                .iter()
+                .map(|&i| flow.receiver[i] as usize)
+                .filter(|r| !inside.contains(r))
+                .map(|r| area[r] * cell * cell)
+                .fold(0.0f32, f32::max);
+            // A river leaves over the sill with some depth, or the lake would
+            // end short of it.
+            let lift = if rivers.size > 0.0 && outflow >= rivers.source_m2() {
+                (0.5 * rivers.channel(outflow).1).min(OUTLET_DEPTH_M)
+            } else {
+                -LAKE_FREEBOARD_M
+            };
             for &i in members {
-                water.level[i] = surface;
-                water.kind[i] = LAKE;
-                water.cover[i] = 255;
+                level[i] = flow.filled[i] + lift;
             }
-            shores.extend_from_slice(members);
         }
-        // A strip of shingle around every lake.
-        for (ring, cover) in [230, 120].into_iter().enumerate() {
-            let mut next = Vec::new();
-            for &i in &shores {
-                let (x, row) = (i % n, i / n);
-                for (nx, nz) in [
-                    (x.wrapping_sub(1), row),
-                    (x + 1, row),
-                    (x, row.wrapping_sub(1)),
-                    (x, row + 1),
-                ] {
-                    let j = nz.wrapping_mul(n).wrapping_add(nx);
-                    if nx < n && nz < n && water.cover[j] == 0 {
-                        water.cover[j] = cover;
-                        // Lets the surface of the lake reach under its bank.
-                        if ring == 0 {
-                            water.level[j] = water.level[i];
-                            water.kind[j] = LAKE;
-                        }
-                        next.push(j);
-                    }
-                }
-            }
-            shores = next;
-        }
+        Self { level }
+    }
+}
 
-        if rivers.size > 0.0 {
-            let reaches = trace(&relief, rivers, &flow, &water);
-            water.paint(z, cell, &reaches);
+impl Water {
+    pub fn new(relief: Relief, rivers: &RiverParams) -> Self {
+        let n = relief.samples;
+        let flow = drainage(relief.coarse(), n as u32);
+        let area = flow.accumulate();
+        let lakes = Lakes::find(&relief, rivers, &flow, &area);
+        let reaches = if rivers.size > 0.0 {
+            rivers::trace(&relief, rivers, &flow, &area, &lakes)
+        } else {
+            Vec::new()
+        };
+        let mut cover = shores(&lakes, n);
+        rivers::cover(&mut cover, &relief, &reaches);
+        Self {
+            factor: relief.factor,
+            samples: n,
+            step_m: relief.step_m,
+            cover,
+            field: Field::new(&relief, &lakes, &reaches),
         }
-        water
     }
 
-    /// Lays the rivers over the samples that they cover.
-    fn paint(&mut self, z: &[f32], cell: f32, reaches: &[Reach]) {
-        let n = self.samples;
-        let bounds = |reach: &Reach| {
-            let radius = (reach.floor.max(reach.half_width) + 2.0 * cell) / cell;
-            let last = Vec2::splat((n - 1) as f32);
-            let low = (reach.from.min(reach.to) - radius).clamp(Vec2::ZERO, last);
-            let high = (reach.from.max(reach.to) + radius).clamp(Vec2::ZERO, last);
-            (low.ceil().as_uvec2(), high.floor().as_uvec2())
-        };
-        let mut bins = vec![Vec::new(); n.div_ceil(BAND)];
-        for reach in reaches {
-            let (low, high) = bounds(reach);
-            let (first, last) = (low.y as usize / BAND, high.y as usize / BAND);
-            for bin in &mut bins[first..=last] {
-                bin.push(reach);
-            }
-        }
-        self.level
-            .par_chunks_mut(n * BAND)
-            .zip(self.kind.par_chunks_mut(n * BAND))
-            .zip(self.cover.par_chunks_mut(n * BAND))
-            .zip(&bins)
-            .enumerate()
-            .for_each(|(band, (((level, kind), cover), reaches))| {
-                let first = band * BAND;
-                let rows = level.len() / n;
-                // How far outside the nearest channel each sample is.
-                let mut nearest = vec![f32::MAX; level.len()];
-                for reach in reaches {
-                    let (low, high) = bounds(reach);
-                    let along = reach.to - reach.from;
-                    let length = along.length_squared().max(1e-6);
-                    let half = reach.half_width.max(0.5 * cell);
-                    let bank = (0.8 * reach.half_width).max(1.5 * cell);
-                    for row in (low.y as usize).max(first)..=(high.y as usize).min(first + rows - 1)
-                    {
-                        for x in low.x as usize..=high.x as usize {
-                            let p = Vec2::new(x as f32, row as f32);
-                            let t = ((p - reach.from).dot(along) / length).clamp(0.0, 1.0);
-                            let distance = (p - reach.from - along * t).length() * cell;
-                            let (i, local) = (row * n + x, (row - first) * n + x);
-                            let beyond = distance - half;
-                            let gravel = 1.0 - (beyond / bank).clamp(0.0, 1.0);
-                            let floor = (1.0 - distance / reach.floor).max(0.0);
-                            // Patches of shingle over flat valley floors.
-                            let wet = gravel.max(0.3 * reach.flat * (floor / 0.3).min(1.0));
-                            cover[local] = cover[local].max((255.0 * wet) as u8);
-                            if beyond > 0.0 || beyond >= nearest[local] || kind[local] == LAKE {
-                                continue;
-                            }
-                            nearest[local] = beyond;
-                            let surface =
-                                reach.level_from + (reach.level_to - reach.level_from) * t;
-                            // Water never stands higher than its channel is deep,
-                            // as beside a bed that runs along a slope.
-                            level[local] = surface.min(z[i] + reach.depth);
-                            kind[local] = reach.kind;
-                        }
-                    }
-                }
-            });
+    /// The level and the kind of the water over a sample of the map, if any.
+    pub fn at(&self, x: u32, z: u32) -> Option<(f32, u8)> {
+        self.field.at(x as usize, z as usize)
+    }
+
+    /// The blocks of `TILE` samples a side of the map that hold water.
+    pub fn wet_tiles(&self) -> impl Iterator<Item = UVec2> + '_ {
+        self.field.wet_tiles()
     }
 
     /// Whether the water or its banks differ enough within `rect` from `before`,
@@ -257,115 +229,86 @@ impl Water {
     }
 }
 
-/// The river courses along the runoff, as the generator carves them.
-fn trace(
-    relief: &Relief,
-    rivers: &RiverParams,
-    flow: &super::generator::hydrology::Drainage,
-    water: &Water,
-) -> Vec<Reach> {
-    const NONE: u32 = u32::MAX;
-    let (n, cell, sea) = (relief.samples, relief.step_m, relief.water_level);
-    let z = &relief.heights;
-    let area = flow.accumulate();
-    let catchment = |i: usize| area[i] * cell * cell;
-    let source = rivers.source_m2();
-    let position = |i: usize| Vec2::new((i % n) as f32, (i / n) as f32);
-
-    // Downstream first, like the drainage order.
-    let nodes: Vec<usize> = flow
-        .order
-        .iter()
-        .map(|&i| i as usize)
-        .filter(|&i| catchment(i) >= source && water.kind[i] != LAKE && z[i] >= sea - 2.0)
+/// The cover of the lakes: their water, and a strip of shingle around each.
+fn shores(lakes: &Lakes, n: usize) -> Vec<u8> {
+    let mut cover = vec![0; lakes.level.len()];
+    let mut shores: Vec<usize> = (0..cover.len())
+        .filter(|&i| lakes.level[i] != DRY)
         .collect();
-    let count = nodes.len();
-    let mut node_of = vec![NONE; z.len()];
-    for (k, &i) in nodes.iter().enumerate() {
-        node_of[i] = k as u32;
+    for &i in &shores {
+        cover[i] = 255;
     }
-    let down: Vec<u32> = nodes
-        .iter()
-        .map(|&i| {
-            let r = flow.receiver[i] as usize;
-            if r == i {
-                NONE
-            } else {
-                node_of[r]
+    for share in [230, 120] {
+        let mut next = Vec::new();
+        for &i in &shores {
+            let (x, row) = (i % n, i / n);
+            for (nx, nz) in [
+                (x.wrapping_sub(1), row),
+                (x + 1, row),
+                (x, row.wrapping_sub(1)),
+                (x, row + 1),
+            ] {
+                let j = nz.wrapping_mul(n).wrapping_add(nx);
+                if nx < n && nz < n && cover[j] == 0 {
+                    cover[j] = share;
+                    next.push(j);
+                }
             }
-        })
-        .collect();
-    // The main stream above each node.
-    let mut up = vec![NONE; count];
-    for k in 0..count {
-        let d = down[k] as usize;
-        if down[k] != NONE && (up[d] == NONE || area[nodes[k]] > area[nodes[up[d] as usize]]) {
-            up[d] = k as u32;
         }
+        shores = next;
     }
+    cover
+}
 
-    let channels: Vec<(f32, f32)> = nodes
-        .iter()
-        .map(|&i| rivers.channel(catchment(i)))
-        .collect();
-    // Half full, and no higher than the lake or the river that feeds it.
-    let mut level: Vec<f32> = nodes
-        .iter()
-        .zip(&channels)
-        .map(|(&i, &(_, depth))| z[i] + 0.5 * depth)
-        .collect();
-    for (i, &kind) in water.kind.iter().enumerate() {
-        let r = flow.receiver[i] as usize;
-        if kind == LAKE && node_of[r] != NONE && water.level[i] > z[i] {
-            let k = node_of[r] as usize;
-            level[k] = level[k].min(water.level[i].max(z[r] + 0.1));
-        }
-    }
-    for k in (0..count).rev() {
-        if up[k] != NONE {
-            level[k] = level[k].min(level[up[k] as usize].max(z[nodes[k]] + 0.15));
-        }
-    }
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use glam::IVec2;
 
-    // Eight flow directions draw staircases: relax each course.
-    let mut course: Vec<Vec2> = nodes.iter().map(|&i| position(i)).collect();
-    for _ in 0..4 {
-        course = (0..count)
-            .map(|k| match (up[k], down[k]) {
-                (NONE, _) | (_, NONE) => course[k],
-                (u, d) => 0.25 * (course[u as usize] + course[d as usize]) + 0.5 * course[k],
-            })
-            .collect();
-    }
-
-    (0..count)
-        .map(|k| {
-            let (i, d) = (nodes[k], down[k] as usize);
-            let r = flow.receiver[i] as usize;
-            let (width, depth) = channels[k];
-            let (to, level_to) = if down[k] != NONE {
-                (course[d], level[d])
-            } else if water.kind[r] == LAKE {
-                (position(r), water.level[r])
-            } else {
-                (position(r), level[k].min((z[r] + 0.5 * depth).max(sea)))
-            };
-            let run = (position(i) - position(r)).length().max(1.0) * cell;
-            let slope = (z[i] - z[r]).max(0.0) / run;
-            let foam = ((slope - 0.08) / 0.4).clamp(0.0, 1.0);
-            let flat = 1.0 - (slope / 0.08).clamp(0.0, 1.0);
-            let km2 = catchment(i) / 1e6;
-            Reach {
-                from: course[k],
-                to,
-                level_from: level[k],
-                level_to,
-                half_width: 0.5 * width,
-                floor: 0.5 * width + rivers.size.min(3.0) * flat * 45.0 * km2.powf(0.4),
-                depth,
-                flat,
-                kind: LAKE + 1 + (foam * 253.0) as u8,
+    /// A valley that falls toward +Z, with a dam across it that holds a lake, and a
+    /// pit beside it that a groove lets the river into: no water stands above the
+    /// ground beside it, on the samples of the map, where the ground is drawn.
+    #[test]
+    fn water_stands_under_its_banks() {
+        let map = TerrainMap::from_fn(1000.0, 4.0, 10.0, |p| {
+            let bed = 100.0 - 0.05 * p.y;
+            let mut height = bed + 0.12 * p.x.abs();
+            if (p.y - 260.0).abs() < 10.0 {
+                height += 5.0;
             }
-        })
-        .collect()
+            if (p.x - 40.0).abs() < 24.0 && (p.y + 40.0).abs() < 24.0 {
+                height -= 9.0;
+            } else if (0.0..40.0).contains(&p.x) && (p.y + 40.0).abs() < 5.0 {
+                height = height.min(bed + 0.1);
+            }
+            height
+        });
+        let water = Water::new(Relief::new(&map, &map.heights), &RiverParams::default());
+        let (mut lake, mut upstream) = (0, 0);
+        let samples = map.samples() as i32;
+        for z in 0..samples {
+            for x in 0..samples {
+                let Some((level, kind)) = water.at(x as u32, z as u32) else {
+                    continue;
+                };
+                lake += u32::from(kind == LAKE);
+                upstream += u32::from(kind != LAKE && z < samples / 3);
+                // A river falls a little from one sample to the next, a lake not.
+                let fall = if kind == LAKE { 0.0 } else { 0.05 * map.step_m };
+                for (dx, dz) in [(-1, 0), (1, 0), (0, -1), (0, 1), (-1, -1), (1, 1)] {
+                    let q = IVec2::new(x + dx, z + dz);
+                    if q.min_element() < 0 || q.max_element() >= samples {
+                        continue;
+                    }
+                    let (qx, qz) = (q.x as u32, q.y as u32);
+                    if water.at(qx, qz).is_none() {
+                        let over = level - map.height(qx, qz);
+                        assert!(over <= fall + 0.05, "{over} m above the bank at {qx}, {qz}");
+                    }
+                }
+            }
+        }
+        assert!(lake > 50, "{lake} samples of lake");
+        assert!(upstream > 20, "{upstream} samples of river");
+    }
 }

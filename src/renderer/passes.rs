@@ -430,7 +430,10 @@ impl World {
         frame.set_clouds(&gpu.clouds, drift);
         let open = self.scene.terrain.map().vista.kind == VistaKind::Water;
         let sight = frame.sight();
-        self.scene.scenery.see_water(open, &sight);
+        let camera_view = frame.camera_view();
+        self.scene
+            .scenery
+            .see_water(&gpu.device, i, open, &sight, (&lod, &camera_view))?;
         self.scene
             .roads
             .see(&sight, glam::Vec3::from_slice(&frame.camera[..3]));

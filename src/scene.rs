@@ -529,17 +529,19 @@ impl Frame {
 
     /// What sees the ground: the camera, then the shadow cascades that `cascades` picks.
     /// Only the camera sees the Earth round.
+    /// What the camera sees of the ground.
+    pub fn camera_view(&self) -> View {
+        let eye = Vec3::from_array([self.camera[0], self.camera[1], self.camera[2]]);
+        View::new(&self.view_projection, eye, self.depth_projection[2])
+    }
+
     pub fn ground_views(
         &self,
         cascades: [bool; SHADOW_CASCADES],
     ) -> [Option<View>; 1 + SHADOW_CASCADES] {
         let eye = Vec3::from_array([self.camera[0], self.camera[1], self.camera[2]]);
         std::array::from_fn(|view| match view.checked_sub(1) {
-            None => Some(View::new(
-                &self.view_projection,
-                eye,
-                self.depth_projection[2],
-            )),
+            None => Some(self.camera_view()),
             Some(cascade) => {
                 cascades[cascade].then(|| View::new(&self.light_projection[cascade], eye, 0.0))
             }

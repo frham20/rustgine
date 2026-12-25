@@ -26,7 +26,9 @@ Remove an entry in the commit that fixes it.
 ## Technical debt
 
 * Values shared by Rust and HLSL are kept equal by comments only (table in [RENDERING.md](RENDERING.md)); generating an HLSL header from `build.rs` would remove the risk.
-* The drainage flood is sequential, so water is followed on at most 2 048 cells per side: a dam or a ditch narrower than a cell of that grid (up to 8 m on the largest maps) may not change a river.
+* The drainage flood is sequential, so water is followed on at most 2 048 cells per side: a dam or a ditch narrower than a cell of that grid (up to 8 m on the largest maps) may not change where a river goes. Its level is on the samples of the map.
+* Rivers and lakes meet the ground as it is drawn, so far off, where the ground is coarser than a river is wide, the river shows in pieces.
+* A river whose channel is not dug below the ground on both sides, as after smoothing it with a brush, is narrowed or dry there.
 * Long functions: `Pipelines::new`, `hydrology::trace`, `Renderer::new`, `editor::app::run` (its loop), `persist::visit`, `draw_editor`.
 * `RG_*` variables are read in several places rather than from one struct.
 * The generator mixes `u32` and `usize` indices. It never works on more than 2 048 cells per side (`flow_factor`); check before raising that.

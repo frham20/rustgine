@@ -272,6 +272,12 @@ impl Terrain {
         self.surface.draw(list, view, TERRAIN_PATCHES_ROOT);
     }
 
+    /// Draws `count` instances of the triangles of a patch, for what lies on the
+    /// squares of the ground and takes its levels: the water.
+    pub unsafe fn draw_instances(&self, list: &ID3D12GraphicsCommandList, count: u32) {
+        self.surface.draw_instances(list, count);
+    }
+
     /// How many triangles the camera has of the ground in the last frame.
     pub fn triangles(&self) -> u32 {
         self.surface.patch_count(0) * PATCH_TRIANGLES

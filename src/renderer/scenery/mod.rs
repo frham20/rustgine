@@ -3,13 +3,13 @@
 
 mod forest;
 mod grove;
+mod inland;
 mod meshes;
 
 use self::forest::{forest_grid, scatter_tile, tiles_under, Tile, TileTrees};
 use self::grove::Grove;
-use self::meshes::{
-    inland_mesh, lake_mesh, on_edge, outer_ranges, water_changed, water_spills, GpuMesh,
-};
+use self::inland::{Inland, InlandPatches};
+use self::meshes::{lake_mesh, on_edge, outer_ranges, water_changed, water_spills, GpuMesh};
 use super::models::{Models, Scattered};
 use crate::{
     biomes::biome::{Biome, TreeKind},
@@ -20,8 +20,12 @@ use crate::{
     pipeline::{SceneryPipelines, SurfacePass, FOREST_CONSTANTS, TREE_LIST_ROOT},
     scene::{Frame, SHADOW_CASCADES},
     terrain::{
-        map::TerrainMap, surroundings::Surroundings, trees::Area, water::Water, Changes,
-        Projection, Terrain,
+        map::TerrainMap,
+        quadtree::{Lod, View},
+        surroundings::Surroundings,
+        trees::Area,
+        water::Water,
+        Changes, Projection, Terrain,
     },
     trees::{lod::LodDistances, params::ConiferParams},
 };
@@ -66,7 +70,7 @@ struct Scenery {
     /// The water goes on past the edge of the map.
     lake_spills: bool,
     /// The lakes and rivers above the water level.
-    inland: Option<GpuMesh>,
+    inland: Option<Inland>,
     ranges: GpuMesh,
     /// The trees of the forest, a grove for each tree of the biome.
     groves: Vec<Grove>,
@@ -128,12 +132,11 @@ unsafe fn upload_inland(
     staging: &mut Vec<ID3D12Resource>,
     map: &TerrainMap,
     water: Option<&Water>,
-) -> Result<Option<GpuMesh>> {
-    water
-        .map(|water| inland_mesh(map, water))
-        .filter(|mesh| !mesh.indices.is_empty())
-        .map(|mesh| GpuMesh::upload(mesh, device, list, staging))
-        .transpose()
+) -> Result<Option<Inland>> {
+    match water {
+        Some(water) => Inland::upload(device, list, staging, map, water),
+        None => Ok(None),
+    }
 }
 
 impl Scenery {
@@ -179,7 +182,7 @@ impl Scenery {
         if water.is_some() {
             let inland = upload_inland(device, list, staging, map, water)?;
             if let Some(old) = std::mem::replace(&mut self.inland, inland) {
-                staging.extend([old.vertices, old.indices]);
+                staging.push(old.vertices);
             }
         }
         if water_changed(map, water_level, self.lake_spills, changes) {
@@ -409,6 +412,8 @@ pub(super) struct Landscape {
     last_view: Option<ForestView>,
     /// Whether any water may be on screen in the frame that is recorded.
     water_visible: bool,
+    /// The patches of lakes and rivers that it draws.
+    inland_patches: InlandPatches,
 }
 
 impl Landscape {
@@ -456,6 +461,7 @@ impl Landscape {
             pipes,
             last_view: None,
             water_visible: false,
+            inland_patches: InlandPatches::default(),
         };
         landscape.set_trees(device, list, staging, &grown, models, heap)?;
         Ok(landscape)
@@ -758,43 +764,61 @@ impl Landscape {
         self.water_visible
     }
 
-    /// Decides for the frame that is recorded whether the water passes run.
-    /// `open` is a sea to the horizon, which is always in view. Otherwise the
-    /// water is in view if a box around a part of a lake or the rivers
-    /// touches the view, as `sees_box` tells.
-    pub(super) fn see_water(&mut self, open: bool, sight: &crate::scene::Sight) {
-        self.water_visible = [&self.scenery.lake, &self.scenery.inland]
-            .into_iter()
-            .flatten()
-            .any(|water| open || water.bounds.iter().any(|&(lo, hi)| sight.sees_box(lo, hi)));
+    /// Decides for the frame that is recorded whether the water passes run, and
+    /// chooses the patches of its lakes and rivers, with the levels of the ground.
+    /// `open` is a sea to the horizon, which is always in view. Otherwise the sea
+    /// is in view if a box around a part of it touches the view, as `sees_box`
+    /// tells.
+    pub(super) unsafe fn see_water(
+        &mut self,
+        device: &ID3D12Device,
+        slot: usize,
+        open: bool,
+        sight: &crate::scene::Sight,
+        (lod, view): (&Lod, &View),
+    ) -> Result<()> {
+        self.inland_patches
+            .show(device, slot, self.scenery.inland.as_ref(), lod, view)?;
+        let sea = self.scenery.lake.as_ref();
+        self.water_visible = !self.inland_patches.is_empty()
+            || sea.is_some_and(|sea| {
+                open || sea.bounds.iter().any(|&(lo, hi)| sight.sees_box(lo, hi))
+            });
+        Ok(())
     }
 
     pub(super) unsafe fn surfaces(
         &self,
         list: &ID3D12GraphicsCommandList,
         pass: SurfacePass,
-        models: &Models,
-        heap: &Descriptors,
+        (models, heap): (&Models, &Descriptors),
+        terrain: &Terrain,
     ) {
         list.SetGraphicsRoot32BitConstant(1, 0, 0);
         list.SetPipelineState(self.pipes.land.get(pass));
         self.scenery.ranges.draw(list);
         // The geometry pass draws the water apart, over the scene that it lets through.
         if !matches!(pass, SurfacePass::Geometry) {
-            self.water(list, pass);
+            self.water(list, pass, terrain);
         }
         self.draw_trees(list, CAMERA_VIEW, Some(pass), (models, heap));
     }
 
-    /// Draws the lakes and the rivers.
-    pub(super) unsafe fn water(&self, list: &ID3D12GraphicsCommandList, pass: SurfacePass) {
+    /// Draws the sea, then the lakes and the rivers.
+    pub(super) unsafe fn water(
+        &self,
+        list: &ID3D12GraphicsCommandList,
+        pass: SurfacePass,
+        terrain: &Terrain,
+    ) {
         list.SetGraphicsRoot32BitConstant(1, 0, 0);
-        for water in [&self.scenery.lake, &self.scenery.inland]
-            .into_iter()
-            .flatten()
-        {
+        if let Some(sea) = &self.scenery.lake {
             list.SetPipelineState(self.pipes.lake.get(pass));
-            water.draw(list);
+            sea.draw(list);
+        }
+        if let Some(inland) = &self.scenery.inland {
+            list.SetPipelineState(self.pipes.inland.get(pass));
+            self.inland_patches.draw(list, inland, terrain);
         }
     }
 

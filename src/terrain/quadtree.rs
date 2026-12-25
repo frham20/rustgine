@@ -31,6 +31,19 @@ fn join(a: [f32; 2], b: [f32; 2]) -> [f32; 2] {
 
 const NOTHING: [f32; 2] = [f32::MAX, f32::MIN];
 
+/// What a patch as `terrain_vs` reads it keeps of its square, without its sides.
+const SQUARE_BITS: u32 = 0x00ff_ffff;
+
+/// A square of the tree: its column and row among those of its level.
+pub fn square_key(level: u32, x: u32, z: u32) -> u32 {
+    x | z << 10 | level << 20
+}
+
+/// The square of a patch.
+pub fn square_of(patch: u32) -> u32 {
+    patch & SQUARE_BITS
+}
+
 /// The heights under a square of level 0, borders included.
 fn leaf(map: &TerrainMap, x: u32, z: u32) -> [f32; 2] {
     let (x, z) = (x * PATCH_CELLS, z * PATCH_CELLS);
@@ -243,7 +256,7 @@ impl Lod {
             self.is_coarser(level, Some(x), Some(z + 1)),
         ];
         let coarser = (0..4).map(|side| u32::from(sides[side]) << side);
-        x | z << 10 | level << 20 | coarser.sum::<u32>() << 24
+        square_key(level, x, z) | coarser.sum::<u32>() << 24
     }
 }
 
@@ -295,6 +308,46 @@ pub fn select<const N: usize>(
         &mut patches,
     );
     patches
+}
+
+/// The patches that a view draws of what only lies on some squares, as the water:
+/// those of the ground, with the same levels, where `range` gives the lowest and
+/// highest of it in a square and what the square covers. It is what `select` does
+/// with other heights.
+pub fn select_within(
+    lod: &Lod,
+    view: &View,
+    range: &impl Fn(u32) -> Option<[f32; 2]>,
+    patches: &mut impl FnMut(u32),
+) {
+    within(lod, view, [lod.top, 0, 0], range, patches);
+}
+
+fn within(
+    lod: &Lod,
+    view: &View,
+    [level, x, z]: [u32; 3],
+    range: &impl Fn(u32) -> Option<[f32; 2]>,
+    patches: &mut impl FnMut(u32),
+) {
+    let size = PATCH_CELLS << level;
+    if x * size >= lod.cells || z * size >= lod.cells {
+        return;
+    }
+    let Some(heights) = range(square_key(level, x, z)) else {
+        return;
+    };
+    if !view.sees(lod.corners(level, x, z), heights) {
+        return;
+    }
+    if lod.splits(level, x, z) {
+        for (i, j) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+            let square = [level - 1, 2 * x + i, 2 * z + j];
+            within(lod, view, square, range, patches);
+        }
+        return;
+    }
+    patches(lod.pack(level, x, z));
 }
 
 /// Adds the patches of a square for the views of the bit field `seen`, which are those
