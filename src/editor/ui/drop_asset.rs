@@ -102,16 +102,16 @@ fn plant(state: &mut EditorState, name: &str, at: Vec2) -> Result<(), String> {
     if state.map.trees.placed.len() >= MAX_PLACED {
         return Err(format!("A map has at most {MAX_PLACED} planted trees."));
     }
-    let tree = state.current_tree(name)?;
+    let (id, tree) = state.saved_tree(name)?;
     let height = tree.params.clamped().height_m;
     let mut biome = state.map.biome.clone();
     let known = biome.trees.iter().position(
-        |kept| matches!(kept.kind, TreeKind::Conifer { params, .. } if params == tree.params),
+        |kept| matches!(kept.kind, TreeKind::Conifer { source, .. } if source.id() == Some(id)),
     );
     let species = match known {
         Some(species) => species,
         None => {
-            biome.trees.push(tree_for(&biome, name, tree, 0.0)?);
+            biome.trees.push(tree_for(&biome, name, (id, tree), 0.0)?);
             biome.trees.len() - 1
         }
     };

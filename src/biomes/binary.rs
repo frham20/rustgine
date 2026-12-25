@@ -177,7 +177,7 @@ pub fn decode(bytes: &[u8], lods: bool, models: bool) -> Result<Biome, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::biomes::biome::TreeKind;
+    use crate::biomes::biome::{Source, TreeKind};
 
     /// A biome comes back from its words, and a section of the wrong length is
     /// refused.
@@ -195,6 +195,7 @@ mod tests {
         biome.trees.push(BiomeTree {
             name: "Spruce".into(),
             kind: TreeKind::Conifer {
+                source: Source::Own,
                 params: ConiferParams::SPRUCE,
                 lod: LodDistances {
                     ends_m: [20.0, 60.0, 120.0, 900.0],

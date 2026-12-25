@@ -100,8 +100,8 @@ fn seed_of(tree: &PlacedTree) -> u32 {
 /// stands when its species is not one of the biome.
 fn species_of(map: &TerrainMap, tree: &PlacedTree) -> Option<usize> {
     let species = usize::from(tree.species);
-    if species < map.biome.trees.len() {
-        return Some(species);
+    if let Some(kind) = map.biome.trees.get(species) {
+        return (!kind.is_missing()).then_some(species);
     }
     map.biome
         .pick((mix(seed_of(tree) ^ 17) >> 8) as f32 / 16_777_216.0)

@@ -127,3 +127,24 @@ impl TextureId {
         self.0.get()
     }
 }
+
+/// Tells a tree of the library apart from every other. The biomes and the maps keep it,
+/// so the file of a tree can be renamed.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Debug)]
+pub struct TreeId(NonZeroU64);
+
+impl TreeId {
+    /// A new identity.
+    pub fn random() -> Self {
+        Self(random_bits())
+    }
+
+    /// The identity with these bits; `None` for zero, which means no tree.
+    pub fn from_bits(bits: u64) -> Option<Self> {
+        NonZeroU64::new(bits).map(Self)
+    }
+
+    pub fn bits(self) -> u64 {
+        self.0.get()
+    }
+}

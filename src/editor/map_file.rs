@@ -764,7 +764,7 @@ fn invalid(message: impl Into<String>) -> Error {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::biomes::biome::TreeKind;
+    use crate::biomes::biome::{Source, TreeKind};
     use crate::trees::lod::LodDistances;
     use std::fs;
 
@@ -832,6 +832,7 @@ mod tests {
         map.biome.trees.push(BiomeTree {
             name: "Spruce".into(),
             kind: TreeKind::Conifer {
+                source: Source::Own,
                 params: ConiferParams::SPRUCE,
                 lod: LodDistances {
                     ends_m: [20.0, 60.0, 120.0, 900.0],
