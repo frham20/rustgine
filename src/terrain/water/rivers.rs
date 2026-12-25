@@ -173,6 +173,15 @@ pub(super) fn trace(
         level[k] = at;
     }
 
+    // How fast the ground falls from each node to the next.
+    let steepness: Vec<f32> = nodes
+        .iter()
+        .map(|&i| {
+            let r = flow.receiver[i] as usize;
+            (z[i] - z[r]).max(0.0) / ((position(i) - position(r)).length() * fine).max(1.0)
+        })
+        .collect();
+
     (0..count)
         .map(|k| {
             let (i, d) = (nodes[k], down[k]);
@@ -187,10 +196,12 @@ pub(super) fn trace(
             };
             let run = ((to - course[k]).length() * fine).max(cell);
             let fall = (level[k] - level_to).abs();
-            let slope =
-                (z[i] - z[r]).max(0.0) / ((position(i) - position(r)).length() * fine).max(1.0);
-            let foam = ((slope - 0.08) / 0.4).clamp(0.0, 1.0);
-            let flat = 1.0 - (slope / 0.08).clamp(0.0, 1.0);
+            // A bed may fall in steps and pools: the foam follows the slope over the
+            // node and its neighbours, or it would show in stripes.
+            let near = |other: usize| steepness[if other == NONE { k } else { other }];
+            let broad = 0.25 * (near(up[k]) + near(d)) + 0.5 * steepness[k];
+            let foam = ((broad - 0.08) / 0.4).clamp(0.0, 1.0);
+            let flat = 1.0 - (steepness[k] / 0.08).clamp(0.0, 1.0);
             let km2 = catchment(i) / 1e6;
             Reach {
                 from: course[k],
