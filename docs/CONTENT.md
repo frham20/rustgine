@@ -1,6 +1,6 @@
 # The content folder
 
-The assets of a project are files of one folder, `content/`, which Git can keep and a text editor can change. The Asset Library shows that folder, its folders included. The reading and writing are in `src/content.rs` and `src/text_file.rs`, the cache of what is made from it in `src/cache.rs` (no Direct3D).
+The assets of a project are files of one folder, `content/`, which a text editor can change. Git ignores it: it holds the assets of the owner, not the sources of the program, and is never committed, so Git keeps no copy of it. The Asset Library shows that folder, its folders included. The reading and writing are in `src/content.rs` and `src/text_file.rs`, the cache of what is made from it in `src/cache.rs` (no Direct3D).
 
 ## Where it is
 
@@ -22,7 +22,6 @@ A map (`Name.map.toml` and `Name.heights`, [TERRAIN](TERRAIN.md#map-files-editor
 * The name of an asset is that of its file, and is unique among its kind across all folders, whatever the letter case. The second file of a name is not listed, and the library says so.
 * Materials, textures and models have an identity of 16 hexadecimal digits, which is what the others refer to: they can be renamed and moved, inside the editor or outside it. Trees and biomes have none; the library knows them by name.
 * Files and folders whose name starts with a dot are left out.
-* GitHub refuses a file over 100 MB, which a large USD file can be.
 
 ## Text files (`text_file.rs`)
 
