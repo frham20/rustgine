@@ -1,8 +1,8 @@
 /target/
 /.tooling/
+# The assets of the owner: never in Git.
+/content/
 /content.importing/
 *.partial
-# The assets of the project, which are never committed.
-/content/
 # What is made from the content, when it is asked for.
 /.cache/

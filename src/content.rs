@@ -1,5 +1,6 @@
-//! The content folder: the assets of a project as files, in the folders that the user
-//! makes. The end of the name of a file says what it holds. CPU only, no Direct3D.
+//! The content folder: the assets of the owner as files, which Git ignores, in the
+//! folders that the user makes. The end of the name of a file says what it holds. CPU
+//! only, no Direct3D.
 
 use std::{
     env, fs,
