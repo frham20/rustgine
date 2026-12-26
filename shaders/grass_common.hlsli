@@ -6,9 +6,14 @@ struct Patch {
     float bladeCount;
     float fade;
     float widthScale;
+    uint firstBlade; // The first blade of a mesh group's patch; bladeCount ends it.
 };
 
 static const uint MAX_BLADES = 32;
+// The blades of one mesh shader group, a part of a patch of MAX_BLADES. Groups with a
+// small output are drawn far faster: the same blades in groups of 32 take three times as
+// long.
+static const uint MESH_BLADES = 8;
 static const uint TRIANGLES_PER_BLADE = 6;
 static const uint MESH_GROUPS_X = 1024;
 

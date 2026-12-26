@@ -1,4 +1,4 @@
-use super::{GrassGround, GrassSettings, LODS, LOD_COUNT, MAX_BLADES};
+use super::{GrassGround, GrassSettings, LODS, LOD_COUNT, MAX_BLADES, MESH_BLADES};
 use crate::{
     gpu::{buffer, buffer_with_flags, transition, uav_barrier, upload, COPY_SOURCE, SRV, UAV},
     pipeline::{root_descriptor, serialize_signature, shader, terrain_surface_table},
@@ -7,7 +7,7 @@ use std::mem::ManuallyDrop;
 use windows::{core::Result, Win32::Graphics::Direct3D12::*};
 
 const GROUP_WIDTH: u32 = 32;
-const PATCH_BYTES: u64 = 32;
+const PATCH_BYTES: u64 = 36;
 const CANDIDATE_BYTES: u64 = PATCH_BYTES + 8;
 pub(super) const ARGUMENT_OFFSET: u64 = 8;
 // Header, indexed commands (one root constant each), bucket totals and bucket offsets.
@@ -43,6 +43,8 @@ impl GrassWork {
         let mut group_ends = [0; LOD_COUNT];
         // Round up density here to bound floating-point blade counts in the shader.
         let density_ceiling = settings.look.density_percent.div_ceil(100);
+        // The blades of one patch: what a mesh group or an instance draws.
+        let patch_blades = if mesh { MESH_BLADES } else { MAX_BLADES };
         if settings.enabled && density_ceiling != 0 {
             for (level, lod) in LODS.iter().enumerate() {
                 // Include both the half-cell camera rounding and the half-cell patch jitter.
@@ -57,14 +59,16 @@ impl GrassWork {
 
                 let multiplier = if level == 0 || full_density { 1 } else { 2 };
                 let dense = density_ceiling * multiplier;
+                // A near cell has up to 32 blades at 100 % density.
+                let batches = (32 * dense).div_ceil(patch_blades);
                 if full_density {
-                    patch_capacity += cells * dense;
+                    patch_capacity += cells * batches;
                 } else {
                     // Beyond 48 m there are at most two base blades per cell.
                     let near_side = (2 * (48.0 / lod.spacing).ceil() as u32 + 3).min(side);
                     let near_cells = near_side * near_side;
-                    let far = (2 * dense).div_ceil(MAX_BLADES);
-                    patch_capacity += near_cells * dense + (cells - near_cells) * far;
+                    let far = (2 * dense).div_ceil(patch_blades);
+                    patch_capacity += near_cells * batches + (cells - near_cells) * far;
                 }
             }
         }

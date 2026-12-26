@@ -116,6 +116,8 @@ impl fmt::Display for GrassPath {
 }
 
 const MAX_BLADES: u32 = 32;
+/// The blades of one mesh shader group (`MESH_BLADES` in `grass_common.hlsli`).
+const MESH_BLADES: u32 = 8;
 const VERTICES_PER_BLADE: u16 = 8;
 const INDICES_PER_BLADE: u32 = 18;
 

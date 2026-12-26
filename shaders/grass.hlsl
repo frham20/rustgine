@@ -286,27 +286,27 @@ GrassVertex grass_vs(uint vertex : SV_VertexID, uint instance : SV_InstanceID) {
     return clipped;
 }
 
-groupshared Blade blades[MAX_BLADES];
+groupshared Blade blades[MESH_BLADES];
 groupshared uint acceptedMask;
 
 [numthreads(GROUP_SIZE, 1, 1)]
 [outputtopology("triangle")]
 void grass_ms(uint3 group : SV_GroupID, uint lane : SV_GroupIndex,
-              out vertices GrassVertex vertices[MAX_BLADES * VERTICES_PER_BLADE],
-              out indices uint3 triangles[MAX_BLADES * TRIANGLES_PER_BLADE]) {
+              out vertices GrassVertex vertices[MESH_BLADES * VERTICES_PER_BLADE],
+              out indices uint3 triangles[MESH_BLADES * TRIANGLES_PER_BLADE]) {
     uint patchIndex = group.y * MESH_GROUPS_X + group.x;
     Patch patch = (Patch)0;
     if (patchIndex < grassDrawData.Load(0)) {
         patch = patches[patchIndex];
     }
-    uint candidates = uint(ceil(patch.bladeCount));
+    uint candidates = uint(ceil(patch.bladeCount)) - patch.firstBlade;
     if (lane == 0) acceptedMask = 0;
     GroupMemoryBarrierWithGroupSync();
 
     Blade blade;
     bool accepted = false;
     if (lane < candidates) {
-        accepted = growBlade(patch, lane, blade);
+        accepted = growBlade(patch, patch.firstBlade + lane, blade);
         if (accepted) InterlockedOr(acceptedMask, 1u << lane);
     }
     GroupMemoryBarrierWithGroupSync();

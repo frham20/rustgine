@@ -38,6 +38,7 @@ static const uint INDEXED_STRIDE = 24; // One root constant and the five indexed
 static const uint TOTALS_OFFSET = ARGS_OFFSET + MAX_BLADES * INDEXED_STRIDE;
 static const uint BUCKETS_OFFSET = TOTALS_OFFSET + MAX_BLADES * 4;
 static const uint REJECTED = 0xffffffff;
+static const uint MAX_MESH_GROUPS = 1 << 22; // Of one DispatchMesh.
 
 float transitionStart(uint level) {
     float previous = level == 0 ? 0.0 : lodEnds[level - 1];
@@ -128,7 +129,9 @@ void grass_classify(uint group : SV_GroupID, uint lane : SV_GroupIndex) {
     Patch patch = classifyCell(group, lane);
     uint full = uint(patch.bladeCount) / MAX_BLADES;
     uint tail = uint(ceil(patch.bladeCount - full * MAX_BLADES));
-    uint batches = full + uint(tail != 0);
+    // The mesh path draws a patch in groups of MESH_BLADES, the instanced path in patches.
+    uint batches = meshPath != 0 ? uint(ceil(patch.bladeCount / MESH_BLADES))
+        : full + uint(tail != 0);
     Candidate candidate;
     candidate.patch = patch;
     candidate.fullOffset = REJECTED;
@@ -218,7 +221,7 @@ void grass_scan(uint channel : SV_GroupID, uint lane : SV_GroupIndex) {
 [numthreads(1, 1, 1)]
 void grass_commands() {
     if (meshPath != 0) {
-        uint count = min(drawData.Load(TOTALS_OFFSET), patchCapacity);
+        uint count = min(drawData.Load(TOTALS_OFFSET), min(patchCapacity, MAX_MESH_GROUPS));
         drawData.Store2(0, uint2(count, drawData.Load(TOTALS_OFFSET + 4)));
         drawData.Store3(ARGS_OFFSET, uint3(min(count, MESH_GROUPS_X),
             (count + MESH_GROUPS_X - 1) / MESH_GROUPS_X, 1));
@@ -237,9 +240,12 @@ void grass_commands() {
     drawData.Store2(0, uint2(base, blades));
 }
 
-void emitBatch(Patch patch, uint offset, uint batch, float blades) {
+// The blades `first` to `end` of the batch `batch` of a cell. A batch has its own seed, so
+// the parts of one share it and grow the blades that it would grow whole.
+void emitBatch(Patch patch, uint offset, uint batch, uint first, float end) {
     if (offset >= patchCapacity) return;
-    patch.bladeCount = blades;
+    patch.firstBlade = first;
+    patch.bladeCount = end;
     patch.seed += batch * 0x9e3779b9u;
     visiblePatches[offset] = patch;
 }
@@ -250,22 +256,30 @@ void grass_scatter(uint group : SV_GroupID, uint lane : SV_GroupIndex) {
     uint local = candidates[index].fullOffset;
     if (local == REJECTED) return;
     Candidate candidate = candidates[index];
+    if (meshPath != 0) {
+        float total = candidate.patch.bladeCount;
+        uint parts = uint(ceil(total / MESH_BLADES));
+        for (uint i = 0; i < parts; ++i) {
+            uint batch = i * MESH_BLADES / MAX_BLADES, first = i * MESH_BLADES % MAX_BLADES;
+            float end = min(total - float(batch * MAX_BLADES), float(first + MESH_BLADES));
+            emitBatch(candidate.patch, groupOffsets[group] + local + i, batch, first, end);
+        }
+        return;
+    }
     uint full = uint(candidate.patch.bladeCount) / MAX_BLADES;
     float tail = candidate.patch.bladeCount - full * MAX_BLADES;
     uint fullBase = groupOffsets[group] + local;
     uint tailIndex = fullBase + full;
-    if (meshPath == 0) {
-        uint fullBucket = MAX_BLADES - 1;
-        if (full != 0) {
-            fullBase = drawData.Load(BUCKETS_OFFSET + 4 * fullBucket)
-                + groupOffsets[fullBucket * groupCount + group] + local;
-        }
-        if (tail > 0.0) {
-            uint bucket = uint(ceil(tail)) - 1;
-            tailIndex = drawData.Load(BUCKETS_OFFSET + 4 * bucket)
-                + groupOffsets[bucket * groupCount + group] + candidate.tailOffset;
-        }
+    uint fullBucket = MAX_BLADES - 1;
+    if (full != 0) {
+        fullBase = drawData.Load(BUCKETS_OFFSET + 4 * fullBucket)
+            + groupOffsets[fullBucket * groupCount + group] + local;
     }
-    for (uint i = 0; i < full; ++i) emitBatch(candidate.patch, fullBase + i, i, MAX_BLADES);
-    if (tail > 0.0) emitBatch(candidate.patch, tailIndex, full, tail);
+    if (tail > 0.0) {
+        uint bucket = uint(ceil(tail)) - 1;
+        tailIndex = drawData.Load(BUCKETS_OFFSET + 4 * bucket)
+            + groupOffsets[bucket * groupCount + group] + candidate.tailOffset;
+    }
+    for (uint i = 0; i < full; ++i) emitBatch(candidate.patch, fullBase + i, i, 0, MAX_BLADES);
+    if (tail > 0.0) emitBatch(candidate.patch, tailIndex, full, 0, tail);
 }

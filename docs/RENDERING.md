@@ -126,7 +126,7 @@ Static samplers: `s0` shadow comparison, `s1` anisotropic wrap, `s2` linear wrap
 
 Other root signatures: normals of the ground (`NormalPass` in `terrain/surface.rs`, with a heap of its own, when the relief changes), forest compute (`Pipelines::new`: `forest_root` for the anchoring, which reads the ground through `terrain_surface_table`, `cull_root` for the culling, which reads the stands, the trees and the parts of a model, and writes the counts, the lists and the commands), grass compute (`grass/compute.rs`), overlay (`renderer/overlay.rs`), previews (`renderer/preview.rs`: constants `b0`, constants `b1` with whether needles are drawn, the material of a model or the view of a texture, table `t0`–`t3` with the cards, the bark colour and the bark normal, the pictures of that material, or that texture; static samplers `s0` linear clamp, `s1` anisotropic wrap).
 
-Surface pipelines come in three variants (`SurfacePipelines`: geometry, depth, wireframe). Grass uses mesh shaders when supported, else instancing (`--grass-path`).
+Surface pipelines come in three variants (`SurfacePipelines`: geometry, depth, wireframe). Grass uses mesh shaders when supported, else instancing (`--grass-path`). The generation cuts a cell of grass into patches of up to `MAX_BLADES` (32) blades for instancing, and the mesh path cuts those into groups of `MESH_BLADES` (8), which grow the same blades: a group of 64 vertices is drawn three times faster than one of 256 (RTX 3080).
 
 ## Shaders and the build
 
@@ -148,7 +148,7 @@ HLSL trap: `condition ? f() : g()` evaluates both sides. Put costly work under `
 | Quads of a patch 32, bits of a patch | `terrain/quadtree.rs` `PATCH_CELLS`, `Lod::pack` | `terrain_surface.hlsli`, `terrain_vs` |
 | Choice of the levels, and where they slide (0.7) | `terrain/quadtree.rs` `Lod::splits`, `MIN_DETAIL` | `terrain_surface.hlsli` `groundLevel`, `MORPH_START` |
 | Threads of the normals 8 × 8 | `terrain/surface.rs` `GROUP` | `terrain_normals.hlsl` |
-| Grass blades and groups | `grass.rs` `MAX_BLADES`, `grass/compute.rs` `GROUP_WIDTH` | `grass_common.hlsli`, `grass_generate.hlsl` |
+| Grass blades and groups | `grass.rs` `MAX_BLADES`, `MESH_BLADES`, `grass/compute.rs` `GROUP_WIDTH` | `grass_common.hlsli`, `grass_generate.hlsl` |
 | Grass plants: their number, rows, shapes and flags | `scene.rs` `GrassSpecies`, `renderer/grass_looks.rs` | `grass.hlsl`, `grassSpecies` in `lighting.hlsli` |
 | Grass wind period | `scene.rs` `WIND_PERIOD` | `grass.hlsl` (0.65 rad/s) |
 | Levels of the forest 5 and their order | `models/model.rs` `TREE_LEVELS`, `trees/map_model.rs`, `renderer/scenery/mod.rs` `LODS_PER_VIEW` and the eleven root constants of `Cull::constants` (`FOREST_CONSTANTS`: the stand count and the tree count, the four distances at which the tree's levels end, the space that a tree takes, where the billboards stop casting shadows and the reach past the stands) | `forest_cull.hlsl` `LODS`, `ForestCull` |
