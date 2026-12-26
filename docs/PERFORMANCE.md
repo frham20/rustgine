@@ -183,6 +183,8 @@ Shadows kept while the view or a vehicle moves (release, RTX 3080, an 8 km map w
 
 The frames that draw a cascade again are the slow ones of the 95th percentile. At 18 m/s about one frame in nine draws one, at 300 m/s every frame does. The map of what moves adds 4 MB of video memory.
 
+A moving camera has the boxes drawn ahead of it (grande-vallée seen from the road, 8 km, the owner's settings, `shadows` mean of a straight flight, ms, without and with): at 18 m/s of the measurement, whose step is one sixtieth of a second a frame, 0.29 and 0.19; at 60, 0.87 and 0.55; at 160, 2.30 and 2.09; at 300, 3.35 and 3.03. Nearly all of a redraw is the trees of the first cascade.
+
 ## Done, so do not redo
 
 Parallel shader compilation; kept upload buffer per slot; water passes skipped when no water is in view; shadow cascades kept while the camera stays in their margin; `[branch]` around cliff, gravel, grit and fold work in the ground material.

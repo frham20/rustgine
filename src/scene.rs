@@ -19,6 +19,8 @@ const WIND_PERIOD: f64 = TAU / 0.65;
 /// Outer radius of the farthest shadow cascade.
 const SHADOW_RANGE_M: f32 = 18_000.0;
 pub const SHADOW_CASCADES: usize = 4;
+/// The half side of the box of a cascade, in its radii.
+pub const SHADOW_BOX: f32 = 1.02;
 /// Texels a side of the shadow map of what moves (`renderer/models/moving.rs`).
 pub const MOVING_SHADOW_SIZE: u32 = 1024;
 /// How many lights the lighting pass takes in one frame. Kept equal by hand to
@@ -727,7 +729,7 @@ impl Frame {
         let center = self.light_center();
         for (matrix, radius) in self.light_projection.iter_mut().zip(self.shadow_ranges) {
             // Snap in a fixed light basis so camera motion and rotation keep texels stable.
-            let extent = radius * 1.02;
+            let extent = radius * SHADOW_BOX;
             let texel = 2.0 * extent / shadow_size as f32;
             let x = (center.x / texel).round() * texel;
             let y = (center.y / texel).round() * texel;

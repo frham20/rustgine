@@ -594,7 +594,7 @@ impl World {
         if !shadows {
             self.shadows.redraw();
         }
-        let shadow_plan = self.shadows.plan(&mut frame);
+        let shadow_plan = self.shadows.plan(&mut frame, gpu.shadow_size);
         // What moves is drawn again when it or its box changed.
         let layer = shown.layer.filter(|_| shadows);
         frame.set_moving_shadow(layer.as_ref());
