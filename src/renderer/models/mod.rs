@@ -16,7 +16,10 @@ use self::{
     materials::{MaterialEntry, ReadyMaterial, ShownEntry},
     textures::GpuTexture,
 };
-pub(super) use self::{loading::MAX_PARTS, materials::ShownTexture};
+pub(super) use self::{
+    loading::{picture_levels, MAX_PARTS},
+    materials::ShownTexture,
+};
 use super::layout::{BUFFER_COUNT, MODEL_MATERIALS, MODEL_PICTURES_SRV, PICTURES_PER_MATERIAL};
 use crate::{
     ecs::id::{MaterialId, ModelId},
@@ -571,9 +574,10 @@ impl Models {
         staging: &mut Vec<ID3D12Resource>,
         heap: &Descriptors,
         model: Model,
+        levels: Vec<Vec<u8>>,
     ) -> Result<()> {
         let id = model.id;
-        let gpu = record(device, list, staging, model)?;
+        let gpu = record(device, list, staging, model, Some(levels))?;
         self.next_ticket += 1;
         let ready = self.make_ready(device, heap, self.next_ticket, gpu);
         let entry = self.entries.entry(id).or_default();

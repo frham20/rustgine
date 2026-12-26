@@ -74,6 +74,7 @@ use crate::terrain::{
 };
 use crate::trees::params::{ConiferParams, Field};
 use glam::Vec2;
+use rayon::prelude::*;
 use std::{
     fs::File,
     io::{Error, ErrorKind, Read, Result, Seek, SeekFrom},
@@ -734,7 +735,11 @@ pub(super) fn check_grid(cells: u32, step_m: f32, water_level: f32) -> Result<us
 }
 
 fn check_finite(values: &[f32]) -> Result<()> {
-    if values.iter().all(|value| value.is_finite()) {
+    // The relief of a large map has tens of millions of them.
+    if values
+        .par_chunks(1 << 16)
+        .all(|run| run.iter().all(|value| value.is_finite()))
+    {
         Ok(())
     } else {
         Err(invalid("the map contains a value that is not a number"))

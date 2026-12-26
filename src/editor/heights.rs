@@ -55,19 +55,32 @@ fn pack(heights: &[f32], side: usize) -> Vec<u8> {
     compress_to_vec(&planes, LEVEL)
 }
 
-/// The heights of a run of `count`.
-fn unpack(bytes: &[u8], side: usize, count: usize) -> Result<Vec<f32>, String> {
+/// Fills `heights` with those of a run of rows.
+fn unpack(bytes: &[u8], side: usize, heights: &mut [f32]) -> Result<(), String> {
+    let count = heights.len();
     let planes = decompress_to_vec_with_limit(bytes, 4 * count)
         .ok()
         .filter(|planes| planes.len() == 4 * count)
         .ok_or("The heights are damaged.")?;
-    let mut values = vec![0; count];
-    for at in 0..count {
-        let word = u32::from_le_bytes([0, 1, 2, 3].map(|byte| planes[byte * count + at]));
-        let difference = (word >> 1) as i32 ^ -((word & 1) as i32);
-        values[at] = expected(&values, side, at).wrapping_add(difference);
+    let (first, rest) = planes.split_at(count);
+    let (second, rest) = rest.split_at(count);
+    let (third, fourth) = rest.split_at(count);
+    // The row above, then each row in turn. What `expected` gives comes to this: a
+    // height differs from the one above it by the sum of the differences of its row
+    // up to it.
+    let mut values = vec![0i32; side];
+    for (row, out) in heights.chunks_mut(side).enumerate() {
+        let start = row * side;
+        let mut sum = 0i32;
+        for (x, (value, height)) in values.iter_mut().zip(out).enumerate() {
+            let at = start + x;
+            let word = u32::from_le_bytes([first[at], second[at], third[at], fourth[at]]);
+            sum = sum.wrapping_add((word >> 1) as i32 ^ -((word & 1) as i32));
+            *value = value.wrapping_add(sum);
+            *height = *value as f32 / PARTS;
+        }
     }
-    Ok(values.into_iter().map(|v| v as f32 / PARTS).collect())
+    Ok(())
 }
 
 /// The file of the heights of a map of `cells` a side.
@@ -110,18 +123,20 @@ pub fn decode(bytes: &[u8], cells: u32) -> Result<Vec<f32>, String> {
     }
     let side = cells as usize + 1;
     let mut runs = Vec::new();
-    for first in (0..side).step_by(ROWS) {
+    for _ in (0..side).step_by(ROWS) {
         let length = file.word()? as usize;
-        runs.push((file.take(length)?, side * ROWS.min(side - first)));
+        runs.push(file.take(length)?);
     }
     if !file.0.is_empty() {
         return Err(damaged.into());
     }
-    let runs: Vec<Vec<f32>> = runs
-        .into_par_iter()
-        .map(|(run, count)| unpack(run, side, count))
-        .collect::<Result<_, _>>()?;
-    Ok(runs.concat())
+    // Written where they stay: a large map has hundreds of megabytes of them.
+    let mut heights = vec![0.0; side * side];
+    heights
+        .par_chunks_mut(side * ROWS)
+        .zip(runs)
+        .try_for_each(|(out, run)| unpack(run, side, out))?;
+    Ok(heights)
 }
 
 #[cfg(test)]

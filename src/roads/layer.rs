@@ -10,6 +10,7 @@ use super::{
 };
 use crate::terrain::map::{DirtyRect, TerrainMap};
 use glam::Vec2;
+use rayon::prelude::*;
 use std::sync::Arc;
 
 #[derive(Clone, Default)]
@@ -86,7 +87,9 @@ impl TerrainMap {
                 self.roads.network = network;
                 return DirtyRect::EMPTY;
             }
-            self.roads.natural.clone_from(&self.heights);
+            // The roads are carved into a copy, made here on all the threads.
+            self.roads.natural = Arc::clone(&self.heights);
+            self.heights = Arc::new(self.heights.par_iter().copied().collect());
         }
         self.roads.network = network;
         let changed = self.lay_roads(DirtyRect::EMPTY);

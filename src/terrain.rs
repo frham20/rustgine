@@ -30,6 +30,7 @@ use ground::Ground;
 use map::{DirtyRect, TerrainMap};
 use paint::Paint;
 use quadtree::{Lod, Pyramid, PATCH_TRIANGLES};
+use rayon::prelude::*;
 use std::sync::Arc;
 use surface::{row_pitch, Surface};
 use windows::{
@@ -144,7 +145,7 @@ impl Terrain {
         self.map.vista = map.vista;
         // A copy of its own: were they shared, the first stroke of the brush would
         // copy them all over again.
-        self.map.heights = Arc::new(map.heights.to_vec());
+        self.map.heights = Arc::new(map.heights.par_iter().copied().collect());
         self.map.trees.clone_from(&map.trees);
         self.set_roads(map.roads.shape());
         self.map.biome.clone_from(&map.biome);

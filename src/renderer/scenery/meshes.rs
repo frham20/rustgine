@@ -233,6 +233,7 @@ pub(in crate::renderer) fn lake_mesh(
             .collect(),
         indices: Vec::new(),
     };
+    let vertices = &lake.vertices;
     // A narrow channel can run between the corners of a cell.
     let wet_inside = |x: u32, z: u32| {
         let (lo, hi) = (position(x, z), position(x + 1, z + 1));
@@ -246,20 +247,23 @@ pub(in crate::renderer) fn lake_mesh(
                     .any(|i| map.height(i.min(map.cells), j.min(map.cells)) < water_level)
             })
     };
-    for z in 1..lines {
-        for x in 1..lines {
-            let i = z * lines + x;
-            let a = i - lines - 1;
-            let b = i - lines;
-            // Allow dry margin for the active terrain LOD to define the shoreline.
-            if [a, b, i - 1, i]
-                .iter()
-                .any(|&j| lake.vertices[j as usize].normal[0] > -WATER_DRY_MARGIN)
-                || wet_inside(x - 1, z - 1)
-            {
-                lake.quad(a, i - 1, i, b);
-            }
-        }
+    // Found on all the threads: under a large sea, each cell is read over.
+    let wet: Vec<u32> = (1..lines)
+        .into_par_iter()
+        .flat_map_iter(|z| {
+            (1..lines).filter_map(move |x| {
+                let i = z * lines + x;
+                // Allow dry margin for the active terrain LOD to define the shoreline.
+                let wet = [i - lines - 1, i - lines, i - 1, i]
+                    .iter()
+                    .any(|&j| vertices[j as usize].normal[0] > -WATER_DRY_MARGIN)
+                    || wet_inside(x - 1, z - 1);
+                wet.then_some(i)
+            })
+        })
+        .collect();
+    for i in wet {
+        lake.quad(i - lines - 1, i - 1, i, i - lines);
     }
     if open {
         add_open_water(&mut lake, around, water_level, side, cells);

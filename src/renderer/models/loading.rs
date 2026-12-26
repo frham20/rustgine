@@ -219,7 +219,7 @@ unsafe fn upload(device: &ID3D12Device, model: Model) -> Result<Upload> {
     let list: ID3D12GraphicsCommandList =
         device.CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, &allocator, None)?;
     let mut staging = Vec::new();
-    let model = record(device, &list, &mut staging, model)?;
+    let model = record(device, &list, &mut staging, model, None)?;
     list.Close()?;
     Ok(Upload {
         model,
@@ -229,12 +229,24 @@ unsafe fn upload(device: &ID3D12Device, model: Model) -> Result<Upload> {
     })
 }
 
+/// The mip levels of the pictures of `model`, for `record`. They are most of the work
+/// of taking a model in, and any thread can make them.
+pub(in crate::renderer) fn picture_levels(model: &Model) -> Vec<Vec<u8>> {
+    model
+        .pictures
+        .par_iter()
+        .enumerate()
+        .map(|(i, picture)| with_levels(picture, content(i, &model.materials)))
+        .collect()
+}
+
 /// Records on `list` the commands that fill a model, which read what goes to `staging`.
 pub(super) unsafe fn record(
     device: &ID3D12Device,
     list: &ID3D12GraphicsCommandList,
     staging: &mut Vec<ID3D12Resource>,
     model: Model,
+    made: Option<Vec<Vec<u8>>>,
 ) -> Result<GpuModel> {
     let solid = Solid::new(&model.levels);
     let mut parts: Vec<[u32; 3]> = (0..)
@@ -264,17 +276,20 @@ pub(super) unsafe fn record(
         .collect::<Result<_>>()?;
     let views = Descriptors::waiting(device, model.pictures.len().max(1) as u32)?;
     let mut pictures = Vec::with_capacity(model.pictures.len());
+    let mut made = made.map(Vec::into_iter);
+    // A few at a time, not to hold the levels of all the pictures of a large model.
     for some in model.pictures.chunks(PICTURES_AT_ONCE) {
         let first = pictures.len();
-        let ready: Vec<(D3D12_RESOURCE_DESC, Vec<u8>)> = some
-            .par_iter()
-            .enumerate()
-            .map(|(i, picture)| {
-                let content = content(first + i, &model.materials);
-                (description(picture, content), with_levels(picture, content))
-            })
-            .collect();
-        for (desc, levels) in ready {
+        let ready: Vec<Vec<u8>> = match &mut made {
+            Some(made) => made.by_ref().take(some.len()).collect(),
+            None => some
+                .par_iter()
+                .enumerate()
+                .map(|(i, picture)| with_levels(picture, content(first + i, &model.materials)))
+                .collect(),
+        };
+        for (picture, levels) in some.iter().zip(ready) {
+            let desc = description(picture, content(pictures.len(), &model.materials));
             let view = views.cpu(pictures.len());
             pictures.push(upload_mips(device, list, view, staging, &desc, &[&levels])?);
         }

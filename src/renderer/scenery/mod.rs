@@ -11,7 +11,7 @@ use self::grove::Grove;
 use self::inland::{Inland, InlandPatches};
 pub(super) use self::meshes::{lake_mesh, on_edge, water_changed, water_spills, Mesh};
 use self::meshes::{outer_ranges, GpuMesh};
-use super::models::{Models, Scattered};
+use super::models::{picture_levels, Models, Scattered};
 use crate::{
     biomes::biome::{Biome, TreeKind},
     cache,
@@ -521,12 +521,29 @@ impl Landscape {
         models: &mut Models,
         heap: &Descriptors,
     ) -> Result<()> {
+        // The mip levels of the trees that are new, of all of them at once: they are
+        // most of the work of taking them in.
+        let mut new: Vec<&Model> = Vec::new();
+        for grown in grown {
+            if let Grown::Conifer(_, model) = grown {
+                if !models.drawable(model.id) && new.iter().all(|other| other.id != model.id) {
+                    new.push(model);
+                }
+            }
+        }
+        let mut levels: Vec<_> = new
+            .par_iter()
+            .map(|model| (model.id, picture_levels(model)))
+            .collect();
         let mut sets = Vec::with_capacity(grown.len());
         for grown in grown {
             sets.push(match grown {
                 Grown::Conifer(params, model) => {
                     if !models.drawable(model.id) {
-                        models.put(device, list, staging, heap, Model::clone(model))?;
+                        let at = levels.iter().position(|(id, _)| *id == model.id);
+                        let (_, levels) =
+                            levels.swap_remove(at.expect("the levels of a new tree were made"));
+                        models.put(device, list, staging, heap, Model::clone(model), levels)?;
                     }
                     Species::Conifer(*params, model.id)
                 }
