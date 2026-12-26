@@ -1,6 +1,6 @@
 # Biomes
 
-A biome is what a map grows: a list of trees, each with its share of the forest and its range of sizes, and the look of the grass, with the plants that grow among it. A "tree" of a biome is either a conifer of the tree editor or **any model of the library** (a rock, a bush, a house): the forest sows, plants and culls both alike. A map holds one, `TerrainMap::biome`. The forest and the grass are drawn from it. It is edited in the [Asset Library](EDITOR.md#asset-library-uilibraryrs), which shows it on a test patch, and dragged from there into the scene; it can also come from a file (Properties panel, Biomes element, **Open biome...**), the Tree panel can make its one tree, and the Biomes element also edits its grass on the map.
+A biome is what a map grows: a list of trees, each with its share of the forest and its range of sizes, and the look of the grass, with the plants that grow among it. A "tree" of a biome is either a conifer of the tree editor or **any model of the library** (a rock, a bush, a house): the forest sows, plants and culls both alike. A map holds one, `TerrainMap::biome`. The forest and the grass are drawn from it. It is edited in the [Asset Library](EDITOR.md#asset-library-uilibraryrs), which shows it on a test patch, and dragged from there into the scene; it can also come from a file (Properties panel, Biomes element, **Open biome...**), and the Tree panel can make its one tree. The grass of a biome is edited only in the Asset Library.
 
 ## Data (`src/biomes/`)
 
@@ -71,7 +71,7 @@ The preview needs a map to draw: the renderer has a second world for it, the pat
 
 ## Grass
 
-`GrassSettings::look` is the `GrassLook` of the biome of the map; `Stage::update_biome` sets it each frame. The Grass group of the Properties panel (Biomes element) edits it on the map (density, height, colour, material and plants) and marks the map as unsaved; the Settings panel keeps the quality of the grass. Old `settings.ini` values (`grass_density_percent`, `grass_height_percent`, `grass_color`) are no longer read.
+`GrassSettings::look` is the `GrassLook` of the biome of the map; `Stage::update_biome` sets it each frame. It is edited in the **Grass** group of the Biome panel of the Asset Library (density, height, colour, material and plants); the scene has no control of its own. A map holds a copy of its biome, so what a map saved of its grass stays until it is given a biome again: **Edit the biome of the map**, then **Use on the map**, changes it. The Settings panel keeps the quality of the grass. Old `settings.ini` values (`grass_density_percent`, `grass_height_percent`, `grass_color`) are no longer read.
 
 ### Plants and materials
 

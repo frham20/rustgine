@@ -2,10 +2,10 @@
 //! of, and the tools that edit it.
 
 use super::{
-    atmosphere_group, biome_group, biome_panel, entity_panel,
+    atmosphere_group, biome_group, entity_panel,
     form::{Panel, Ui},
     generator_panel, ground_panel,
-    panels::{infos, planting_tools, resolution, sculpt_tools, section, value_column},
+    panels::{infos, planting_tools, resolution, sculpt_tools, section},
     road_panel, SceneItem, Shell,
 };
 use crate::editor::EditorState;
@@ -67,14 +67,5 @@ fn biomes(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
             "Opens the biome of this name, on a test patch, or adds this one to the library if it \
              has none.",
         );
-    }
-    if section(ui, "Grass", true) {
-        let before = state.map.biome.grass;
-        let column = value_column(ui, &["Grass density", "Atlas columns"]);
-        let look = &mut state.map.biome.grass;
-        biome_panel::grass(ui, column, look, state.materials.entries());
-        if state.map.biome.grass != before {
-            state.unsaved = true;
-        }
     }
 }

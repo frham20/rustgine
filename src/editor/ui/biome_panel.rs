@@ -240,7 +240,7 @@ fn scale_slider(ui: &Ui, id: &str, value: &mut f32) {
     );
 }
 
-pub(super) fn grass(ui: &Ui, column: f32, look: &mut GrassLook, materials: &[MaterialEntry]) {
+fn grass(ui: &Ui, column: f32, look: &mut GrassLook, materials: &[MaterialEntry]) {
     label(ui, column, "Grass density");
     ui.count(
         "##grass_density",
