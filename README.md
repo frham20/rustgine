@@ -58,7 +58,7 @@ starts a fly-through of the default map.
 Reference Picture
 <img width="2000" height="1333" alt="image" src="https://github.com/user-attachments/assets/da6bef1e-d3a3-4caf-91e2-b3c139e2949e" />
 Result (Opus 5.6 Medium, Blender MCP + Free for use textures)
-<img width="2229" height="1268" alt="Rustgine  _  Terrain editor 12_25_2026 7_57_24 PM" src="https://github.com/user-attachments/assets/2bb92707-d4b6-408f-919a-adf747c61868" />
+<img width="2560" height="1417" alt="Rustgine  _  Terrain editor 12_25_2026 10_59_26 PM" src="https://github.com/user-attachments/assets/5e228de0-d159-4fcb-ac6d-2a6c88ec97d1" />
 
 ## Screenshots
 <img width="2560" height="1417" alt="Rustgine  _  Terrain editor 12_25_2026 10_46_22 PM" src="https://github.com/user-attachments/assets/bd0e6ffe-8239-42eb-a24f-38481e09eba6" />
