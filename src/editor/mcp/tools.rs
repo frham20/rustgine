@@ -448,7 +448,11 @@ pub fn list_all() -> Value {
                 "load": text("Library biome that the map takes, before the other changes."),
                 "forest_density": number("0 to 2."),
                 "grass": object(
-                    "density_percent (0-500), height_percent (10-300), color ([r, g, b]).",
+                    "density_percent (0-500), height_percent (10-300), color ([r, g, b]), \
+                     material (name of a material of the blades, \"\" for none), atlas \
+                     ([columns, rows] of variants in its pictures), plants (at most 4, replacing \
+                     all: shape \"blade\", \"leaf\" or \"flower\", share_percent, cover_percent, \
+                     patch_m, height_m, width_m, color, heart, material, atlas).",
                 ),
                 "add": list(object("A tree or a model."), tree_of_biome),
                 "change": list(

@@ -15,6 +15,7 @@ cbuffer GrassGenerate : register(b1) {
     uint fullDensity;
     uint groupCount;
     uint patchCapacity;
+    float plantReach; // How far the tallest plant reaches from its root.
 };
 
 struct Candidate {
@@ -76,7 +77,7 @@ Patch classifyCell(uint group, uint lane) {
     if (any(edge > terrainParams.x * terrainGrid.x * 0.5) || dot(delta, delta) >= limit * limit) return patch;
 
     float3 center = float3(xz.x, approximateHeight(xz), xz.y);
-    float reach = radius + 1.05 * max(heightScale, 1.0);
+    float reach = radius + max(1.05 * max(heightScale, 1.0), plantReach);
     [unroll] for (uint plane = 0; plane < 6; ++plane) {
         if (dot(terrainFrustum[plane], float4(center, 1)) < -reach) return patch;
     }

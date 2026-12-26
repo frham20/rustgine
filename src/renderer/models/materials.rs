@@ -72,6 +72,8 @@ pub(in crate::renderer) struct GroundMaterial {
     pub tiling: [f32; 2],
     /// The flags of `ModelMaterial` for those three pictures.
     pub bits: u32,
+    /// The alpha under which the colour is cut out.
+    pub cutoff: f32,
 }
 
 /// What the preview needs to draw the texture that it shows.
@@ -182,6 +184,7 @@ impl Models {
             tiling: constants.tiling,
             // Without a table, the flags of its pictures are not set.
             bits: constants.bits,
+            cutoff: constants.cutoff,
         })
     }
 

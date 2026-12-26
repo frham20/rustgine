@@ -1,12 +1,14 @@
 //! The passes that the renderer records into a frame.
 
 use super::{
+    grass_looks,
     layout::{
         BLOOM_RTV, BLOOM_SRV, CLOUD_NOISE_SRV, CLOUD_RTV, CLOUD_SHADOW_RTV, CLOUD_SHADOW_SIZE,
         CLOUD_SHADOW_SRV, CLOUD_SRV, COLOR_COPY_SRV, COLOR_RTV, COLOR_SRV, DEPTH_DSV,
         DETAIL_SLOPES_SRV, GBUFFER_RTV, GBUFFER_SRV, GOD_RAYS_DIVISOR, GOD_RAYS_RTV, GOD_RAYS_SRV,
-        GROUND_PAINT_SRV, GROUND_PICTURES, GROUND_PICTURES_SRV, LANDFORMS_SRV, MOVING_SHADOW_DSV,
-        SAMPLE_STATE, SHADOW_DSV, SHADOW_SRV, TERRAIN_TEXTURES_SRV, WATER_RTV, WATER_SRV,
+        GRASS_PICTURES, GRASS_PICTURES_SRV, GROUND_PAINT_SRV, GROUND_PICTURES, GROUND_PICTURES_SRV,
+        LANDFORMS_SRV, MOVING_SHADOW_DSV, SAMPLE_STATE, SHADOW_DSV, SHADOW_SRV,
+        TERRAIN_TEXTURES_SRV, WATER_RTV, WATER_SRV,
     },
     presenter::Display,
     scenery,
@@ -21,9 +23,9 @@ use crate::{
     gpu::*,
     grass::GrassGround,
     pipeline::{
-        SurfacePass, CASCADE_ROOT, CLOUD_SHADOW_ROOT, GROUND_PAINT_ROOT, GROUND_PICTURES_ROOT,
-        LANDFORMS_ROOT, PASS_CONSTANT_ROOT, TERRAIN_TEXTURES_ROOT, WATER_CLOUDS_ROOT,
-        WATER_SURFACE_ROOT,
+        SurfacePass, CASCADE_ROOT, CLOUD_SHADOW_ROOT, GRASS_PICTURES_ROOT, GROUND_PAINT_ROOT,
+        GROUND_PICTURES_ROOT, LANDFORMS_ROOT, PASS_CONSTANT_ROOT, TERRAIN_TEXTURES_ROOT,
+        WATER_CLOUDS_ROOT, WATER_SURFACE_ROOT,
     },
     scene::{Animation, Frame, ModelInstance, SceneLight, MOVING_SHADOW_SIZE, SHADOW_CASCADES},
     terrain::vista::VistaKind,
@@ -492,6 +494,13 @@ impl World {
         if let Some(grass) = &self.scene.grass {
             frame.grass[1..].copy_from_slice(&grass.settings.color_scale());
             frame.grass_off = u32::from(!grass.settings.enabled);
+            frame.grass_species = grass_looks::prepare(
+                &gpu.device,
+                &self.srv,
+                i,
+                &grass.settings.look,
+                &self.scene.models,
+            );
         }
         upload(&slot.constants, slice::from_ref(&frame))?;
         let list = &gpu.list;
@@ -564,6 +573,10 @@ impl World {
             self.srv.gpu(GROUND_PICTURES_SRV + i * GROUND_PICTURES),
         );
         list.SetGraphicsRootDescriptorTable(GROUND_PAINT_ROOT, self.srv.gpu(GROUND_PAINT_SRV));
+        list.SetGraphicsRootDescriptorTable(
+            GRASS_PICTURES_ROOT,
+            self.srv.gpu(GRASS_PICTURES_SRV + i * GRASS_PICTURES),
+        );
         self.scene.terrain.bind(list);
         list.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
         let targets = self.targets.as_ref().unwrap();

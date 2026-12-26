@@ -19,6 +19,9 @@
 //! scale_min = 0.8
 //! ```
 //!
+//! The plants of the grass are `[[grass_plants]]` tables, and the materials of the grass and
+//! of its plants are named by their identities (`grass_material`, `material`).
+//!
 //! A value that the file lacks is that of the default biome, and a number out of its range
 //! comes back into it.
 //!
@@ -27,9 +30,11 @@
 //!
 //! `.rgbiome`, the `key=value` lines that a biome was before, is still read.
 
-use super::biome::{clean_name, Biome, BiomeTree, Source, TreeKind, MAX_TREES};
+use super::biome::{
+    clean_name, Biome, BiomeTree, Plant, PlantShape, Skin, Source, TreeKind, MAX_PLANTS, MAX_TREES,
+};
 use crate::{
-    ecs::id::{ModelId, TreeId},
+    ecs::id::{MaterialId, ModelId, TreeId},
     text_file::{self, Reader},
     trees::params::{ConiferParams, Field},
 };
@@ -91,7 +96,72 @@ pub fn document(biome: &Biome) -> DocumentMut {
     copy.visit_lod(&mut write);
     let trees: ArrayOfTables = trees.into_iter().collect();
     out["trees"] = Item::ArrayOfTables(trees);
+    let grass = &biome.grass;
+    write_skin(out.as_table_mut(), "grass_", grass.skin);
+    let plants: ArrayOfTables = grass.plants.iter().flatten().map(plant_table).collect();
+    if !plants.is_empty() {
+        out["grass_plants"] = Item::ArrayOfTables(plants);
+    }
     out
+}
+
+/// The keys of a skin, after `prefix`. A plain one writes nothing.
+fn write_skin(table: &mut Table, prefix: &str, skin: Skin) {
+    if let Some(id) = skin.material {
+        table[&format!("{prefix}material")] = text_file::identity(id.bits());
+    }
+    for (key, mut cells) in [("columns", skin.columns), ("rows", skin.rows)] {
+        if cells != 1 {
+            table[&format!("{prefix}{key}")] =
+                text_file::field(&Field::Count(&mut cells, 1, u32::MAX));
+        }
+    }
+}
+
+fn read_skin(table: &mut Reader, prefix: &str) -> Result<Skin, String> {
+    let mut skin = Skin::PLAIN;
+    skin.material = table
+        .identity(&format!("{prefix}material"))?
+        .and_then(MaterialId::from_bits);
+    table.count(&format!("{prefix}columns"), &mut skin.columns)?;
+    table.count(&format!("{prefix}rows"), &mut skin.rows)?;
+    Ok(skin)
+}
+
+fn plant_table(plant: &Plant) -> Table {
+    let mut table = Table::new();
+    table["shape"] = text_file::text(plant.shape.key());
+    for (key, mut value) in [
+        ("share", plant.share_percent),
+        ("cover", plant.cover_percent),
+    ] {
+        table[key] = text_file::field(&Field::Count(&mut value, 0, 100));
+    }
+    table["patch_m"] = text_file::number(plant.patch_m);
+    table["height_m"] = text_file::number(plant.height_m);
+    table["width_m"] = text_file::number(plant.width_m);
+    table["color"] = text_file::numbers(&plant.color);
+    table["heart"] = text_file::numbers(&plant.heart);
+    write_skin(&mut table, "", plant.skin);
+    table
+}
+
+fn read_plant(mut table: Reader) -> Result<Plant, String> {
+    let shape = table
+        .text("shape")?
+        .and_then(PlantShape::from_key)
+        .ok_or_else(|| table.wrong("shape", "\"blade\", \"leaf\" or \"flower\""))?;
+    let mut plant = Plant::new(shape);
+    table.count("share", &mut plant.share_percent)?;
+    table.count("cover", &mut plant.cover_percent)?;
+    table.number("patch_m", &mut plant.patch_m)?;
+    table.number("height_m", &mut plant.height_m)?;
+    table.number("width_m", &mut plant.width_m)?;
+    table.numbers("color", &mut plant.color)?;
+    table.numbers("heart", &mut plant.heart)?;
+    plant.skin = read_skin(&mut table, "")?;
+    table.finish()?;
+    Ok(plant)
 }
 
 /// The biome of the keys that `file` reads, without its name.
@@ -134,6 +204,16 @@ pub fn decode(mut file: Reader) -> Result<Biome, String> {
     failed?;
     for table in tables {
         table.finish()?;
+    }
+    biome.grass.skin = read_skin(&mut file, "grass_")?;
+    let plants = file.tables("grass_plants")?;
+    if plants.len() > MAX_PLANTS {
+        return Err(format!(
+            "It has more than {MAX_PLANTS} plants in its grass."
+        ));
+    }
+    for (place, table) in biome.grass.plants.iter_mut().zip(plants) {
+        *place = Some(read_plant(table)?);
     }
     file.finish()?;
     Ok(biome.clamped())
@@ -232,6 +312,17 @@ mod tests {
         ));
         biome.grass.color = [0.1, 0.55, 0.3];
         biome.grass.density_percent = 240;
+        biome.grass.skin.material = MaterialId::from_bits(0x1234);
+        biome.grass.plants[0] = Some(Plant {
+            share_percent: 25,
+            skin: Skin {
+                material: MaterialId::from_bits(0x5678),
+                columns: 4,
+                rows: 2,
+            },
+            ..Plant::new(PlantShape::Flower)
+        });
+        biome.grass.plants[1] = Some(Plant::new(PlantShape::Leaf));
         biome.trees.push(BiomeTree {
             name: "Spruce".into(),
             kind: TreeKind::Conifer {

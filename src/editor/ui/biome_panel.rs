@@ -5,11 +5,14 @@ use super::form::{Drag, Line, Panel, Scale, Takes, Ui};
 use super::panels::{label, section, slider, tooltip, value_column};
 use crate::{
     biomes::biome::{
-        Biome, GrassLook, TreeKind, MAX_DENSITY_PERCENT, MAX_FOREST_DENSITY, MAX_HEIGHT_PERCENT,
-        MAX_SCALE, MAX_SHARE, MIN_HEIGHT_PERCENT, MIN_SCALE,
+        Biome, GrassLook, Plant, PlantShape, Skin, TreeKind, MAX_ATLAS_CELLS, MAX_DENSITY_PERCENT,
+        MAX_FOREST_DENSITY, MAX_HEIGHT_PERCENT, MAX_PATCH_M, MAX_PLANT_HEIGHT_M, MAX_PLANT_WIDTH_M,
+        MAX_SCALE, MAX_SHARE, MIN_HEIGHT_PERCENT, MIN_PATCH_M, MIN_PLANT_HEIGHT_M,
+        MIN_PLANT_WIDTH_M, MIN_SCALE,
     },
     editor::{
         assets::{model_for, tree_for, Asset},
+        material_library::Entry as MaterialEntry,
         EditorState,
     },
     trees::params::{MAX_HEIGHT_M, MIN_HEIGHT_M},
@@ -23,7 +26,7 @@ pub fn draw(ui: &Ui, state: &mut EditorState, error: &mut Option<String>) {
             return;
         }
         let mut added = None;
-        let column = value_column(ui, &["Forest density", "Grass height"]);
+        let column = value_column(ui, &["Forest density", "Atlas columns"]);
         if section(ui, "Biome", true) {
             general(ui, column, state);
         }
@@ -31,7 +34,8 @@ pub fn draw(ui: &Ui, state: &mut EditorState, error: &mut Option<String>) {
             added = trees(ui, column, state);
         }
         if section(ui, "Grass", true) {
-            grass(ui, column, &mut state.biomes.edited.grass);
+            let look = &mut state.biomes.edited.grass;
+            grass(ui, column, look, state.materials.entries());
         }
         if section(ui, "On the map", true) {
             on_the_map(ui, state);
@@ -236,7 +240,7 @@ fn scale_slider(ui: &Ui, id: &str, value: &mut f32) {
     );
 }
 
-pub(super) fn grass(ui: &Ui, column: f32, look: &mut GrassLook) {
+pub(super) fn grass(ui: &Ui, column: f32, look: &mut GrassLook, materials: &[MaterialEntry]) {
     label(ui, column, "Grass density");
     ui.count(
         "##grass_density",
@@ -257,6 +261,151 @@ pub(super) fn grass(ui: &Ui, column: f32, look: &mut GrassLook) {
         ui,
         "How far the grass is drawn is a quality setting of the renderer, in Settings.",
     );
+    skin(ui, column, "##grass", &mut look.skin, materials);
+    for (place, plant) in look.plants.iter_mut().enumerate() {
+        ui.space();
+        plant_controls(ui, column, place, plant, materials);
+    }
+}
+
+/// The material that the blades or a plant wear, and the cells of its atlas.
+fn skin(ui: &Ui, column: f32, id: &str, skin: &mut Skin, materials: &[MaterialEntry]) {
+    let mut names = vec!["None"];
+    names.extend(materials.iter().map(|entry| entry.name.as_str()));
+    let mut current = match skin.material {
+        None => 0,
+        Some(worn) => match materials.iter().position(|entry| entry.id == worn) {
+            Some(at) => at + 1,
+            None => {
+                names.push("Missing material");
+                names.len() - 1
+            }
+        },
+    };
+    label(ui, column, "Material");
+    if ui.combo(&format!("{id}_material"), &mut current, &names) && current <= materials.len() {
+        skin.material = current.checked_sub(1).map(|at| materials[at].id);
+    }
+    tooltip(
+        ui,
+        "A material of the library: its colour, whose alpha cuts the shape out, its \
+         normals and its roughness.",
+    );
+    if skin.material.is_none() {
+        return;
+    }
+    label(ui, column, "Atlas columns");
+    ui.count(
+        &format!("{id}_columns"),
+        [1, MAX_ATLAS_CELLS],
+        "%u",
+        &mut skin.columns,
+    );
+    tooltip(
+        ui,
+        "The pictures of the material can be a grid of variants: each blade takes one.",
+    );
+    label(ui, column, "Atlas rows");
+    ui.count(
+        &format!("{id}_rows"),
+        [1, MAX_ATLAS_CELLS],
+        "%u",
+        &mut skin.rows,
+    );
+}
+
+/// One of the plants among the grass: none, or a shape and its numbers.
+fn plant_controls(
+    ui: &Ui,
+    column: f32,
+    place: usize,
+    plant: &mut Option<Plant>,
+    materials: &[MaterialEntry],
+) {
+    let id = format!("##plant{place}");
+    let shapes = ["None", "Blade", "Leaf", "Flower"];
+    let mut current = plant.map_or(0, |plant| {
+        1 + PlantShape::ALL
+            .iter()
+            .position(|&shape| shape == plant.shape)
+            .unwrap_or_default()
+    });
+    label(ui, column, &format!("Plant {}", place + 1));
+    if ui.combo(&format!("{id}_shape"), &mut current, &shapes) {
+        *plant = current.checked_sub(1).map(|at| {
+            let fresh = Plant::new(PlantShape::ALL[at]);
+            // Another shape keeps what the plant wears.
+            plant.map_or(fresh, |old| Plant {
+                skin: old.skin,
+                ..fresh
+            })
+        });
+    }
+    tooltip(
+        ui,
+        "A plant that grows in patches in place of some of the blades of grass.",
+    );
+    let Some(plant) = plant else {
+        return;
+    };
+    label(ui, column, "Share");
+    ui.count(
+        &format!("{id}_share"),
+        [0, 100],
+        "%u%%",
+        &mut plant.share_percent,
+    );
+    tooltip(
+        ui,
+        "The share of the blades that it takes within its patches.",
+    );
+    label(ui, column, "Patch cover");
+    ui.count(
+        &format!("{id}_cover"),
+        [0, 100],
+        "%u%%",
+        &mut plant.cover_percent,
+    );
+    tooltip(ui, "About how much of the ground its patches cover.");
+    label(ui, column, "Patch size");
+    slider(
+        ui,
+        &format!("{id}_patch"),
+        MIN_PATCH_M,
+        MAX_PATCH_M,
+        "%.1f m",
+        &mut plant.patch_m,
+    );
+    label(ui, column, "Height");
+    slider(
+        ui,
+        &format!("{id}_height"),
+        MIN_PLANT_HEIGHT_M,
+        MAX_PLANT_HEIGHT_M,
+        "%.2f m",
+        &mut plant.height_m,
+    );
+    label(ui, column, "Width");
+    slider(
+        ui,
+        &format!("{id}_width"),
+        MIN_PLANT_WIDTH_M,
+        MAX_PLANT_WIDTH_M,
+        "%.3f m",
+        &mut plant.width_m,
+    );
+    tooltip(
+        ui,
+        "The width of a blade or of a leaf, or the diameter of the head of a flower.",
+    );
+    label(ui, column, "Color");
+    ui.color(&format!("{id}_color"), &mut plant.color);
+    tooltip(ui, "The colour of the plant while it wears no material.");
+    if plant.shape == PlantShape::Flower {
+        label(ui, column, "Heart color");
+        ui.color(&format!("{id}_heart"), &mut plant.heart);
+    }
+    skin(ui, column, &id, &mut plant.skin, materials);
 }
 
 /// The biome of the map, and the two ways between it and the biome being edited.

@@ -7,6 +7,7 @@ use super::{
     texture_library::{self, TextureLibrary},
 };
 use crate::{
+    biomes::biome::GrassLook,
     content::{self, Stamp},
     ecs::id::{MaterialId, TextureId},
     materials::{self, file, Map, Params, Pbr, Slot},
@@ -413,14 +414,15 @@ impl MaterialLibrary {
     }
 
     /// Has the renderer load the materials that its models refer to, those of the layers
-    /// of the ground and the one that the preview shows, with their textures, and let go
-    /// of the others; the same for the models of the test patch of the biome editor,
-    /// while there is one. Call it every frame, after the models.
+    /// of the ground, of the grass and the one that the preview shows, with their textures,
+    /// and let go of the others; the same for the models and the grass of the test patch of
+    /// the biome editor, while there is one. Call it every frame, after the models.
     pub fn serve(
         &mut self,
         models: &mut Models,
-        patch: Option<&mut Models>,
+        patch: Option<(&mut Models, &GrassLook)>,
         ground: &Ground,
+        grass: &GrassLook,
         previewed: Option<MaterialId>,
         textures: &TextureLibrary,
     ) {
@@ -429,11 +431,12 @@ impl MaterialLibrary {
         }
         let renewed = std::mem::take(&mut self.renewed);
         models.use_textures(textures.files());
-        self.load(models, ground.materials().chain(previewed), &renewed);
-        if let Some(patch) = patch {
+        let others = ground.materials().chain(grass.materials());
+        self.load(models, others.chain(previewed), &renewed);
+        if let Some((patch, grass)) = patch {
             patch.use_textures(textures.files());
             // The patch has the ground of a new map.
-            self.load(patch, std::iter::empty(), &renewed);
+            self.load(patch, grass.materials(), &renewed);
         }
     }
 

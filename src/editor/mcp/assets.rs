@@ -9,7 +9,9 @@ use super::{
     Answer, Context, Outcome, Pending,
 };
 use crate::{
-    biomes::biome::{Biome, TreeKind},
+    biomes::biome::{
+        Biome, GrassLook, Plant, PlantShape, Skin, TreeKind, MAX_ATLAS_CELLS, MAX_PLANTS,
+    },
     cache,
     ecs::{
         component::Model as ModelComponent,
@@ -244,9 +246,95 @@ fn biome_value(state: &EditorState, biome: &Biome) -> Value {
             "density_percent": biome.grass.density_percent,
             "height_percent": biome.grass.height_percent,
             "color": biome.grass.color.map(rounded),
+            "material": material_name(state, biome.grass.skin),
+            "atlas": [biome.grass.skin.columns, biome.grass.skin.rows],
+            "plants": plants_value(state, &biome.grass),
         },
         "trees": trees,
     })
+}
+
+fn material_name(state: &EditorState, skin: Skin) -> Option<String> {
+    let id = skin.material?;
+    Some(
+        state
+            .materials
+            .name(id)
+            .unwrap_or("Missing material")
+            .to_owned(),
+    )
+}
+
+fn plants_value(state: &EditorState, grass: &GrassLook) -> Value {
+    let plants = grass.plants.iter().flatten().map(|plant| {
+        json!({
+            "shape": plant.shape.key(),
+            "share_percent": plant.share_percent,
+            "cover_percent": plant.cover_percent,
+            "patch_m": rounded(plant.patch_m),
+            "height_m": rounded(plant.height_m),
+            "width_m": rounded(plant.width_m),
+            "color": plant.color.map(rounded),
+            "heart": plant.heart.map(rounded),
+            "material": material_name(state, plant.skin),
+            "atlas": [plant.skin.columns, plant.skin.rows],
+        })
+    });
+    plants.collect()
+}
+
+/// Takes the `material` and `atlas` of `args` into `skin`. An empty name is no material.
+fn edit_skin(state: &EditorState, skin: &mut Skin, args: Args) -> Result<(), String> {
+    if let Some(name) = args.text("material")? {
+        skin.material = if name.is_empty() {
+            None
+        } else {
+            let entries = state.materials.entries();
+            let found = entries.iter().find(|entry| same_name(&entry.name, name));
+            let found = found.ok_or_else(|| format!("There is no material named {name}."))?;
+            Some(found.id)
+        };
+    }
+    let atlas = args.list("atlas")?;
+    if !atlas.is_empty() {
+        let cells: Option<Vec<u64>> = atlas.iter().map(Value::as_u64).collect();
+        let Some(&[columns, rows]) = cells.as_deref() else {
+            return Err("`atlas` is [columns, rows].".into());
+        };
+        skin.columns = u32::try_from(columns).unwrap_or(MAX_ATLAS_CELLS);
+        skin.rows = u32::try_from(rows).unwrap_or(MAX_ATLAS_CELLS);
+    }
+    Ok(())
+}
+
+/// The plant that an entry of `plants` describes.
+fn plant_of(state: &EditorState, args: Args) -> Result<Plant, String> {
+    args.only(&[
+        "shape",
+        "share_percent",
+        "cover_percent",
+        "patch_m",
+        "height_m",
+        "width_m",
+        "color",
+        "heart",
+        "material",
+        "atlas",
+    ])?;
+    let shape = args
+        .text("shape")?
+        .and_then(PlantShape::from_key)
+        .ok_or("`shape` of a plant is \"blade\", \"leaf\" or \"flower\".")?;
+    let mut plant = Plant::new(shape);
+    plant.share_percent = args.count("share_percent")?.unwrap_or(plant.share_percent);
+    plant.cover_percent = args.count("cover_percent")?.unwrap_or(plant.cover_percent);
+    plant.patch_m = args.number("patch_m")?.unwrap_or(plant.patch_m);
+    plant.height_m = args.number("height_m")?.unwrap_or(plant.height_m);
+    plant.width_m = args.number("width_m")?.unwrap_or(plant.width_m);
+    plant.color = args.color("color")?.unwrap_or(plant.color);
+    plant.heart = args.color("heart")?.unwrap_or(plant.heart);
+    edit_skin(state, &mut plant.skin, args)?;
+    Ok(plant)
 }
 
 fn channel_name(channel: u8) -> &'static str {
@@ -1013,7 +1101,14 @@ fn edit_biome(state: &EditorState, biome: &mut Biome, args: Args) -> Result<(), 
         .number("forest_density")?
         .unwrap_or(biome.forest_density);
     if let Some(grass) = args.object("grass")? {
-        grass.only(&["density_percent", "height_percent", "color"])?;
+        grass.only(&[
+            "density_percent",
+            "height_percent",
+            "color",
+            "material",
+            "atlas",
+            "plants",
+        ])?;
         let look = &mut biome.grass;
         look.density_percent = grass
             .count("density_percent")?
@@ -1022,6 +1117,17 @@ fn edit_biome(state: &EditorState, biome: &mut Biome, args: Args) -> Result<(), 
             .count("height_percent")?
             .unwrap_or(look.height_percent);
         look.color = grass.color("color")?.unwrap_or(look.color);
+        edit_skin(state, &mut look.skin, grass)?;
+        if grass.has("plants") {
+            let plants = grass.list("plants")?;
+            if plants.len() > MAX_PLANTS {
+                return Err(format!("The grass holds at most {MAX_PLANTS} plants."));
+            }
+            look.plants = [None; MAX_PLANTS];
+            for (place, plant) in look.plants.iter_mut().zip(plants) {
+                *place = Some(plant_of(state, Args::new(plant)?)?);
+            }
+        }
     }
     let at = |biome: &Biome, name: &str| {
         biome

@@ -47,6 +47,11 @@ cbuffer Frame : register(b0) {
     uint groundOwn;       // Bit of each layer that wears its own look.
     uint groundGrass;     // Bit of each layer that grass grows on.
     uint groundPaintSide; // Texels per side of the paint, zero without any.
+    // The blades of grass, then the plants among them, five rows each, as `GrassSpecies` in
+    // scene.rs: the shape, share, cover and patch size; the height, width and the cells of the
+    // atlas across and down; the colour and the roughness; the colour of the heart of a
+    // flower and the strength of the relief; the flags of the material and its cutout.
+    float4 grassSpecies[25];
 };
 cbuffer ShadowPass : register(b3) { uint shadowSlice; }
 

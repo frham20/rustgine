@@ -196,7 +196,7 @@ impl PaintTexture {
 }
 
 /// A view that reads zeros, for a slot without a picture.
-unsafe fn write_nothing(
+pub(super) unsafe fn write_nothing(
     device: &ID3D12Device,
     format: DXGI_FORMAT,
     srv: D3D12_CPU_DESCRIPTOR_HANDLE,

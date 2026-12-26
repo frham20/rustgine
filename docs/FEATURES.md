@@ -52,7 +52,7 @@ Transparent with depth colour, refraction (IOR 1.33), screen-space reflection wi
 
 ## Grass — `GrassSettings` (`grass.rs`)
 
-Enabled (on), draw distance 5 to 1 000 m (1 000), LOD ends (96, 224, 640, 1 000 m): quality settings, saved with the editor's settings. RG: `RG_OFF=grass`. What the grass looks like (density 0 to 500 % (100), height 10 to 300 % (100), colour) is `GrassSettings::look`, the `GrassLook` of the biome of the map: see [BIOMES](BIOMES.md).
+Enabled (on), draw distance 5 to 1 000 m (1 000), LOD ends (96, 224, 640, 1 000 m): quality settings, saved with the editor's settings. RG: `RG_OFF=grass`. What the grass looks like (density 0 to 500 % (100), height 10 to 300 % (100), colour, a material, and up to 4 plants in patches) is `GrassSettings::look`, the `GrassLook` of the biome of the map: see [BIOMES](BIOMES.md).
 
 ## God rays — `GodRaySettings` (`scene.rs`), `god_rays.hlsl`
 

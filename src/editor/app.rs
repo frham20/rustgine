@@ -552,9 +552,14 @@ pub unsafe fn run(host: Host, renderer: &mut Renderer) -> AppResult<()> {
             let worn = (kind == Workspace::Materials && shows_preview)
                 .then(|| state.materials.selected())
                 .flatten();
-            state
-                .materials
-                .serve(of_map, of_patch, &state.map.ground, worn, &state.textures);
+            state.materials.serve(
+                of_map,
+                of_patch.map(|of_patch| (of_patch, &state.biomes.edited.grass)),
+                &state.map.ground,
+                &state.map.biome.grass,
+                worn,
+                &state.textures,
+            );
             // The texture that the preview shows, which only the scene's side draws.
             let looked_at = (kind == Workspace::Textures && shows_preview)
                 .then(|| state.textures.selected())

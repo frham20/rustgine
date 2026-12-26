@@ -1,4 +1,5 @@
 use crate::{
+    biomes::biome::MAX_PLANTS,
     camera::{frustum_planes, Camera},
     clouds::CloudSettings,
     ecs::id::ModelId,
@@ -359,6 +360,8 @@ pub struct Frame {
     /// -2 for a point.
     lights: [[f32; 4]; 3 * MAX_LIGHTS],
     pub ground: GroundConstants,
+    /// The blades of grass, then the plants among them.
+    pub grass_species: [GrassSpecies; GRASS_SPECIES],
 }
 
 /// `groundRules` to `groundPaintSide` of `lighting.hlsli`.
@@ -393,6 +396,26 @@ impl GroundConstants {
             _padding: 0,
         }
     }
+}
+
+/// The blades of grass and each plant that can grow among them.
+pub const GRASS_SPECIES: usize = 1 + MAX_PLANTS;
+
+/// What `grassSpecies` in lighting.hlsli holds of one of them. Zeros are the plain blades.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct GrassSpecies {
+    /// The shape as `SHAPE_*` in grass.hlsl, the share and the cover in `0..=1`, and the
+    /// size of its patches in metres.
+    pub patches: [f32; 4],
+    /// The height and width in metres, and the columns and rows of the atlas.
+    pub size: [f32; 4],
+    /// Linear, and the roughness.
+    pub color: [f32; 4],
+    /// The linear colour of the heart of a flower, and the strength of the relief.
+    pub heart: [f32; 4],
+    /// The flags of the material, as bits, and the alpha under which it is cut out.
+    pub material: [f32; 4],
 }
 
 impl Frame {
@@ -451,6 +474,7 @@ impl Frame {
             lights: [[0.0; 4]; 3 * MAX_LIGHTS],
             // The ground of a new map, until the frame takes that of the map on screen.
             ground: GroundConstants::new(&Ground::default()),
+            grass_species: Default::default(),
         }
     }
 

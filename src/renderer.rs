@@ -1,5 +1,6 @@
 mod cloud_noise;
 mod grab;
+mod grass_looks;
 mod ground;
 mod guides;
 mod icon_atlas;

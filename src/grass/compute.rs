@@ -31,7 +31,7 @@ pub(super) struct GrassWork {
     full_density: u32,
     groups: u32,
     patch_capacity: u32,
-    _padding: u32,
+    plant_reach: f32,
 }
 
 impl GrassWork {
@@ -81,7 +81,14 @@ impl GrassWork {
             full_density: u32::from(full_density),
             groups,
             patch_capacity,
-            _padding: 0,
+            // A plant is up to a quarter taller than its height, and leans and spreads.
+            plant_reach: settings
+                .look
+                .plants
+                .iter()
+                .flatten()
+                .map(|plant| 1.3 * plant.height_m + 2.5 * plant.width_m)
+                .fold(0.0, f32::max),
         }
     }
 

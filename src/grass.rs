@@ -189,14 +189,16 @@ impl GrassSettings {
     }
 
     pub fn color_scale(&self) -> [f32; 3] {
-        let linear = |s: f32| {
-            if s <= 0.04045 {
-                s / 12.92
-            } else {
-                ((s + 0.055) / 1.055).powf(2.4)
-            }
-        };
         std::array::from_fn(|i| linear(self.look.color[i]) / linear(DEFAULT_GRASS_COLOR[i]))
+    }
+}
+
+/// A channel of an sRGB colour as linear light.
+pub fn linear(s: f32) -> f32 {
+    if s <= 0.04045 {
+        s / 12.92
+    } else {
+        ((s + 0.055) / 1.055).powf(2.4)
     }
 }
 

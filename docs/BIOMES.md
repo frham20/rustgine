@@ -1,6 +1,6 @@
 # Biomes
 
-A biome is what a map grows: a list of trees, each with its share of the forest and its range of sizes, and the look of the grass. A "tree" of a biome is either a conifer of the tree editor or **any model of the library** (a rock, a bush, a house): the forest sows, plants and culls both alike. A map holds one, `TerrainMap::biome`. The forest and the grass are drawn from it. It is edited in the [Asset Library](EDITOR.md#asset-library-uilibraryrs), which shows it on a test patch, and dragged from there into the scene; it can also come from a file (Properties panel, Biomes element, **Open biome...**), the Tree panel can make its one tree, and the Biomes element also edits its grass on the map.
+A biome is what a map grows: a list of trees, each with its share of the forest and its range of sizes, and the look of the grass, with the plants that grow among it. A "tree" of a biome is either a conifer of the tree editor or **any model of the library** (a rock, a bush, a house): the forest sows, plants and culls both alike. A map holds one, `TerrainMap::biome`. The forest and the grass are drawn from it. It is edited in the [Asset Library](EDITOR.md#asset-library-uilibraryrs), which shows it on a test patch, and dragged from there into the scene; it can also come from a file (Properties panel, Biomes element, **Open biome...**), the Tree panel can make its one tree, and the Biomes element also edits its grass on the map.
 
 ## Data (`src/biomes/`)
 
@@ -8,7 +8,7 @@ CPU only, no Direct3D.
 
 | File | Holds |
 |---|---|
-| `biome.rs` | `Biome`, `BiomeTree`, `TreeKind`, `GrassLook`, their ranges, `Biome::visit` (the only list of the numbers: key and range) and `clamped` |
+| `biome.rs` | `Biome`, `BiomeTree`, `TreeKind`, `GrassLook`, `Plant`, `Skin`, their ranges, `Biome::visit` (the list of the numbers of the forest and the grass: key and range) and `clamped` |
 | `binary.rs` | The biome as words inside old `.rgterrain` files ([TERRAIN](TERRAIN.md), file format) |
 | `file.rs` | The `.biome.toml` file: `load` and `save` |
 | `preview.rs` | The test patch of the biome editor: its ground and its forest, with a clearing of 16 m where the camera starts |
@@ -22,7 +22,9 @@ CPU only, no Direct3D.
 | `BiomeTree::share` | Chance of the tree relative to the others | 0 to 100 (100) |
 | `TreeKind::Conifer` | The `TreeId` of a tree of the library (`Source`), its `ConiferParams` and the distances of its levels of detail as the library has them, and `height_min_m`, `height_max_m`, the heights that the forest sows, in metres | 3 to 60 (11, 26) |
 | `TreeKind::Model` | The `ModelId` of a model of the library, and `scale_min`, `scale_max`, the scales that the forest sows, next to the size of the model | 0.05 to 20 (0.8, 1.2) |
-| `GrassLook` | Density 0 to 500 % (100), height 10 to 300 % (100), colour | |
+| `GrassLook` | Density 0 to 500 % (100), height 10 to 300 % (100), colour, the `Skin` of the blades and at most 4 `Plant`s | |
+| `Plant` | Shape (`blade`, `leaf`, `flower`), share of the blades in its patches and cover of the patches (0 to 100 %), patch size 0.5 to 30 m, height 0.03 to 1.5 m, width 0.005 to 0.6 m, colour, colour of the heart of a flower, `Skin` | |
+| `Skin` | A material of the library (none by default) and the columns and rows of its atlas, 1 to 8 (1) | |
 
 `Biome::default()` has no tree, so no forest, and the default grass. It is what the editor starts with and what a new or generated map has, and a map that holds it writes nothing for it. The only conifers that exist are those that the tree editor makes: a tree of the library that a biome takes in gets heights of 0.7 to 1.3 times its own, and it gets into a biome from the Tree panel (**Use on the map**), from the Biome panel (a tree of the library), by being dragged into the scene, or from a biome file.
 
@@ -69,11 +71,21 @@ The preview needs a map to draw: the renderer has a second world for it, the pat
 
 ## Grass
 
-`GrassSettings::look` is the `GrassLook` of the biome of the map; `Stage::update_biome` sets it each frame. The Grass group of the Properties panel (Biomes element) edits it on the map (density, height, colour) and marks the map as unsaved; the Settings panel keeps the quality of the grass. Old `settings.ini` values (`grass_density_percent`, `grass_height_percent`, `grass_color`) are no longer read.
+`GrassSettings::look` is the `GrassLook` of the biome of the map; `Stage::update_biome` sets it each frame. The Grass group of the Properties panel (Biomes element) edits it on the map (density, height, colour, material and plants) and marks the map as unsaved; the Settings panel keeps the quality of the grass. Old `settings.ini` values (`grass_density_percent`, `grass_height_percent`, `grass_color`) are no longer read.
+
+### Plants and materials
+
+A plant takes some of the blades of grass: there is no other geometry and no other pass, and a biome without plants or material draws as before. Blades go by pairs. The first of a pair picks, where it stands, which plant takes both (`speciesAt` in `grass.hlsl`): each plant has patches, where a gradient noise of its own, at its patch size, is under a threshold set by its cover, and takes its share of the pairs there. A `blade` is the ribbon of the grass with its own height and width; a `leaf` leaves the ground sideways as a pointed oval; a `flower` is a thin stem (the first of the pair) and an octagon on top of it (the second), which without a material is cut into eight petals around its heart.
+
+A `Skin` gives the blades of grass or a plant a material of the library ([MATERIALS](MATERIALS.md)): its colour, whose alpha cuts the shape out (below the cutoff of the material, or one half if it is zero), its normals, its roughness and its numbers. The metal and the tiling are not used. A plant `blade` or `leaf` with a colour picture is a rectangle, so that the picture alone gives the shape; the blades of grass keep their tapered shape. Of a flower only the head wears it. The picture runs from the root (bottom) to the tip (top); that of a head is seen from above. With more than one column or row the pictures are an **atlas**: each blade takes one cell. Leave an empty margin around the pictures of the cells, which the smaller levels of the texture would otherwise mix. The pictures of the textures need their cutout coverage set ([TEXTURES](TEXTURES.md)) to keep their outline from afar.
+
+The plants of the MCP `edit_biome` are its `grass.plants`, and the material `grass.material` or that of a plant, by name.
+
+The limits: the engine has no anti-aliasing, so cut-out edges can shimmer; plants cast no shadows, as the grass; the ground does not take the colour of the patches from afar, so flowers fade out with the grass; with a grass density of 0 nothing grows; `--runtime` has no library, so it draws plain colours.
 
 ## Files
 
-`.biome.toml` (`biomes/file.rs`) is [TOML](CONTENT.md#text-files-text_filers): `version = 1`, the keys of `Biome::visit` and `Biome::visit_lod`, then a `[[trees]]` table per tree, with `name`, `share` and either `tree` (the identity of a [tree of the library](TREES.md#saved-trees), with `height_min` and `height_max`) or `model` (that of a model, with `scale_min` and `scale_max`). A table with neither is a conifer that holds its parameters and distances itself, with the keys of a tree file, as biomes did before; it is read, and written only for a tree that could not be added to the library. A missing value is the default one, and a number out of its range is clamped. The `.rgbiome` files of older versions are still read. `RG_BIOME=file` gives the first map of the editor that biome.
+`.biome.toml` (`biomes/file.rs`) is [TOML](CONTENT.md#text-files-text_filers): `version = 1`, the keys of `Biome::visit` and `Biome::visit_lod`, then a `[[trees]]` table per tree, with `name`, `share` and either `tree` (the identity of a [tree of the library](TREES.md#saved-trees), with `height_min` and `height_max`) or `model` (that of a model, with `scale_min` and `scale_max`). The plants are `[[grass_plants]]` tables, and `grass_material`, `grass_columns` and `grass_rows` are the skin of the blades (`material`, `columns`, `rows` in a plant). A `[[trees]]` table with neither is a conifer that holds its parameters and distances itself, with the keys of a tree file, as biomes did before; it is read, and written only for a tree that could not be added to the library. A missing value is the default one, and a number out of its range is clamped. The `.rgbiome` files of older versions are still read. `RG_BIOME=file` gives the first map of the editor that biome.
 
 In a `.map.toml` the biome is `[biome]`. Inside an old `.rgterrain` it is flag 128 ([TERRAIN](TERRAIN.md), file format); the distances of the levels of detail of its trees are flag 2048, at the end of the same section, written only if one tree has other than the default distances; its models are flag 16384, in the same section (`biomes::binary`).
 

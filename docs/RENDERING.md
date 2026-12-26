@@ -97,6 +97,7 @@ Main graphics root signature (`pipeline.rs`, `signature`):
 | 19 | `MODEL_MATERIAL_ROOT` | eleven constants `b4`: the rest of that material, and for a conifer the height that it was grown at |
 | 20 | `GROUND_PICTURES_ROOT` | table `t32` to `t79`: the colours, normals and roughness of the materials of the 16 layers of the ground, a table for each frame slot |
 | 21 | `GROUND_PAINT_ROOT` | table `t80`: the paint of the ground, for every stage |
+| 22 | `GRASS_PICTURES_ROOT` | table `t81` to `t95`: the colours, normals and roughness of the materials of the blades of grass and of the 4 plants, a table for each frame slot |
 
 Static samplers: `s0` shadow comparison, `s1` anisotropic wrap, `s2` linear wrap (clouds), `s3` anisotropic clamp (landforms, normals of the ground, bloom).
 
@@ -125,6 +126,7 @@ HLSL trap: `condition ? f() : g()` evaluates both sides. Put costly work under `
 | Choice of the levels, and where they slide (0.7) | `terrain/quadtree.rs` `Lod::splits`, `MIN_DETAIL` | `terrain_surface.hlsli` `groundLevel`, `MORPH_START` |
 | Threads of the normals 8 × 8 | `terrain/surface.rs` `GROUP` | `terrain_normals.hlsl` |
 | Grass blades and groups | `grass.rs` `MAX_BLADES`, `grass/compute.rs` `GROUP_WIDTH` | `grass_common.hlsli`, `grass_generate.hlsl` |
+| Grass plants: their number, rows, shapes and flags | `scene.rs` `GrassSpecies`, `renderer/grass_looks.rs` | `grass.hlsl`, `grassSpecies` in `lighting.hlsli` |
 | Grass wind period | `scene.rs` `WIND_PERIOD` | `grass.hlsl` (0.65 rad/s) |
 | Levels of the forest 5 and their order | `models/model.rs` `TREE_LEVELS`, `trees/map_model.rs`, `renderer/scenery/mod.rs` `LODS_PER_VIEW` and the eleven root constants of `Cull::constants` (`FOREST_CONSTANTS`: the stand count and the tree count, the four distances at which the tree's levels end, the space that a tree takes, where the billboards stop casting shadows and the reach past the stands) | `forest_cull.hlsl` `LODS`, `ForestCull` |
 | Shading of the parts of a conifer | `models/model.rs` `Shading`, `renderer/models/mod.rs` `SHADING` | `model.hlsl` `SHADING`, `BARK` to `FACING` |

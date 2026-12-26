@@ -1,7 +1,7 @@
 //! The biome of a map and the numbers that describe it.
 
 use crate::{
-    ecs::id::{ModelId, TreeId},
+    ecs::id::{MaterialId, ModelId, TreeId},
     trees::{
         file::Tree,
         lod::LodDistances,
@@ -23,8 +23,126 @@ pub const MAX_HEIGHT_PERCENT: u32 = 300;
 /// The range of the scale of a model of a biome, next to the size that it has.
 pub const MIN_SCALE: f32 = 0.05;
 pub const MAX_SCALE: f32 = 20.0;
+/// The most kinds of plants that grow among the blades of grass.
+pub const MAX_PLANTS: usize = 4;
+/// The most columns or rows of pictures in the atlas of a material of the grass.
+pub const MAX_ATLAS_CELLS: u32 = 8;
+/// The size of the patches that a plant grows in, in metres.
+pub const MIN_PATCH_M: f32 = 0.5;
+pub const MAX_PATCH_M: f32 = 30.0;
+/// The height of a plant, in metres.
+pub const MIN_PLANT_HEIGHT_M: f32 = 0.03;
+pub const MAX_PLANT_HEIGHT_M: f32 = 1.5;
+/// The width of a blade or of a leaf, or the diameter of the head of a flower.
+pub const MIN_PLANT_WIDTH_M: f32 = 0.005;
+pub const MAX_PLANT_WIDTH_M: f32 = 0.6;
 /// The colour that the grass shader is written for.
 pub const DEFAULT_GRASS_COLOR: [f32; 3] = [0.28, 0.38, 0.18];
+
+/// The material that the blades or a plant wear. Its picture can be an atlas: a grid of
+/// variants, of which each blade takes one.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Skin {
+    /// A material of the library, or none for a plain colour.
+    pub material: Option<MaterialId>,
+    pub columns: u32,
+    pub rows: u32,
+}
+
+impl Skin {
+    pub const PLAIN: Self = Self {
+        material: None,
+        columns: 1,
+        rows: 1,
+    };
+
+    fn clamped(mut self) -> Self {
+        self.columns = self.columns.clamp(1, MAX_ATLAS_CELLS);
+        self.rows = self.rows.clamp(1, MAX_ATLAS_CELLS);
+        self
+    }
+}
+
+/// The simple shape that the grass shader makes a plant with.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum PlantShape {
+    /// An upright ribbon, as the grass, or a card when it wears a picture.
+    Blade,
+    /// A broad leaf that leaves the ground sideways.
+    Leaf,
+    /// A thin stem with a flat head.
+    Flower,
+}
+
+impl PlantShape {
+    pub const ALL: [Self; 3] = [Self::Blade, Self::Leaf, Self::Flower];
+
+    /// What files and tools call it.
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Blade => "blade",
+            Self::Leaf => "leaf",
+            Self::Flower => "flower",
+        }
+    }
+
+    pub fn from_key(key: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|shape| shape.key() == key)
+    }
+}
+
+/// A plant that grows among the blades of grass, in patches, in place of some of them.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Plant {
+    pub shape: PlantShape,
+    /// The share of the blades that it takes within its patches.
+    pub share_percent: u32,
+    /// About how much of the ground its patches cover.
+    pub cover_percent: u32,
+    pub patch_m: f32,
+    pub height_m: f32,
+    pub width_m: f32,
+    /// Without a material. sRGB, as the colour of the grass.
+    pub color: [f32; 3],
+    /// The middle of the head of a flower without a material.
+    pub heart: [f32; 3],
+    /// What the plant wears; of a flower, its head.
+    pub skin: Skin,
+}
+
+impl Plant {
+    /// A plant of this shape, as the editor adds it.
+    pub fn new(shape: PlantShape) -> Self {
+        let (share_percent, cover_percent, patch_m, height_m, width_m, color) = match shape {
+            PlantShape::Blade => (60, 35, 6.0, 0.65, 0.025, [0.42, 0.47, 0.22]),
+            PlantShape::Leaf => (40, 30, 3.0, 0.08, 0.09, [0.24, 0.42, 0.16]),
+            PlantShape::Flower => (12, 30, 4.0, 0.42, 0.075, [0.95, 0.94, 0.88]),
+        };
+        Self {
+            shape,
+            share_percent,
+            cover_percent,
+            patch_m,
+            height_m,
+            width_m,
+            color,
+            heart: [0.93, 0.68, 0.08],
+            skin: Skin::PLAIN,
+        }
+    }
+
+    pub fn clamped(mut self) -> Self {
+        self.share_percent = self.share_percent.min(100);
+        self.cover_percent = self.cover_percent.min(100);
+        self.patch_m = self.patch_m.clamp(MIN_PATCH_M, MAX_PATCH_M);
+        self.height_m = self.height_m.clamp(MIN_PLANT_HEIGHT_M, MAX_PLANT_HEIGHT_M);
+        self.width_m = self.width_m.clamp(MIN_PLANT_WIDTH_M, MAX_PLANT_WIDTH_M);
+        self.color = self.color.map(|c| c.clamp(0.0, 1.0));
+        self.heart = self.heart.map(|c| c.clamp(0.0, 1.0));
+        self.skin = self.skin.clamped();
+        self
+    }
+}
 
 /// How the grass looks. How far it is drawn is a quality setting of the
 /// renderer, not part of a biome.
@@ -33,6 +151,20 @@ pub struct GrassLook {
     pub density_percent: u32,
     pub height_percent: u32,
     pub color: [f32; 3],
+    /// What the blades of grass wear.
+    pub skin: Skin,
+    /// The plants among the blades; an empty place grows none.
+    pub plants: [Option<Plant>; MAX_PLANTS],
+}
+
+impl GrassLook {
+    /// The materials that the blades and the plants wear.
+    pub fn materials(&self) -> impl Iterator<Item = MaterialId> + '_ {
+        let plants = self.plants.iter().flatten().map(|plant| plant.skin);
+        std::iter::once(self.skin)
+            .chain(plants)
+            .filter_map(|skin| skin.material)
+    }
 }
 
 impl Default for GrassLook {
@@ -41,6 +173,8 @@ impl Default for GrassLook {
             density_percent: 100,
             height_percent: 100,
             color: DEFAULT_GRASS_COLOR,
+            skin: Skin::PLAIN,
+            plants: [None; MAX_PLANTS],
         }
     }
 }
@@ -387,6 +521,10 @@ impl Biome {
             Field::Number(value, min, max) => *value = value.clamp(min, max),
             Field::Count(value, min, max) => *value = (*value).clamp(min, max),
         });
+        self.grass.skin = self.grass.skin.clamped();
+        for plant in self.grass.plants.iter_mut() {
+            *plant = plant.map(Plant::clamped);
+        }
         self.name = clean_name(&self.name);
         for tree in &mut self.trees {
             tree.name = clean_name(&tree.name);

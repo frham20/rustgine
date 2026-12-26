@@ -1,4 +1,5 @@
 use super::{
+    grass_looks,
     ground::GroundLayers,
     layout::{GROUND_PAINT_SRV, LANDFORMS_SRV, TERRAIN_SURFACE_SRV},
     models::Models,
@@ -109,6 +110,7 @@ impl RenderScene {
             map,
         )?;
         let paint_srv = heap.cpu(GROUND_PAINT_SRV);
+        grass_looks::clear(device, heap);
         let mut ground = GroundLayers::new(device, heap);
         ground.load_paint(device, list, staging, paint_srv, &terrain.map().paint)?;
         let around = Surroundings::new(terrain.map());

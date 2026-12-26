@@ -2,7 +2,11 @@
 //! register tables of the shaders follow the same order.
 
 use super::preview::TEXTURE_COUNT;
-use crate::{gpu::GBUFFER_FORMATS, scene::SHADOW_CASCADES, terrain::ground::LAYERS};
+use crate::{
+    gpu::GBUFFER_FORMATS,
+    scene::{GRASS_SPECIES, SHADOW_CASCADES},
+    terrain::ground::LAYERS,
+};
 use windows::Win32::Graphics::Direct3D12::*;
 
 pub(super) const BUFFER_COUNT: usize = 2;
@@ -68,6 +72,10 @@ pub(super) const GROUND_PICTURES_SRV: usize =
 pub(super) const GROUND_PICTURES: usize = 3 * LAYERS;
 /// The paint of the ground.
 pub(super) const GROUND_PAINT_SRV: usize = GROUND_PICTURES_SRV + GROUND_PICTURES * BUFFER_COUNT;
-pub(super) const OVERLAY_SRV: usize = GROUND_PAINT_SRV + 1;
+/// The pictures of the materials of the grass and of its plants, a table for each frame
+/// slot: the colours of all of them, then their normals, then their roughness.
+pub(super) const GRASS_PICTURES_SRV: usize = GROUND_PAINT_SRV + 1;
+pub(super) const GRASS_PICTURES: usize = 3 * GRASS_SPECIES;
+pub(super) const OVERLAY_SRV: usize = GRASS_PICTURES_SRV + GRASS_PICTURES * BUFFER_COUNT;
 
 pub(super) const SAMPLE_STATE: D3D12_RESOURCE_STATES = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;

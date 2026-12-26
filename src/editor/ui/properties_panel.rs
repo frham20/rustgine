@@ -70,8 +70,9 @@ fn biomes(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
     }
     if section(ui, "Grass", true) {
         let before = state.map.biome.grass;
-        let column = value_column(ui, &["Grass density"]);
-        biome_panel::grass(ui, column, &mut state.map.biome.grass);
+        let column = value_column(ui, &["Grass density", "Atlas columns"]);
+        let look = &mut state.map.biome.grass;
+        biome_panel::grass(ui, column, look, state.materials.entries());
         if state.map.biome.grass != before {
             state.unsaved = true;
         }
