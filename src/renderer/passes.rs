@@ -347,10 +347,11 @@ impl World {
         targets: &Targets,
         frame_index: usize,
         mode: RenderMode,
-        beams: bool,
-        reuse_clouds: bool,
+        frame: &Frame,
         timer: Option<&SceneTimer>,
     ) {
+        // Below the horizon, the Sun draws no beams.
+        let beams = frame.god_rays.samples > 0 && frame.sun[1] > 0.015;
         let list = &gpu.list;
         transition(
             list,
@@ -426,7 +427,7 @@ impl World {
                 SAMPLE_STATE,
             );
             if gpu.effects.clouds {
-                self.cloud_pass(gpu, targets, reuse_clouds);
+                self.cloud_pass(gpu, targets, frame.reuses_clouds());
             }
         }
         if let Some(timer) = timer {
@@ -580,7 +581,8 @@ impl World {
         frame.configure_scenery(gpu.shadow_size);
         let marches = gpu.effects.clouds && mode != RenderMode::WireframeOnly;
         let past = self.cloud_past.filter(|_| marches);
-        self.cloud_past = Some(frame.reuse_clouds(past)).filter(|_| marches);
+        let next_past = frame.reuse_clouds(past);
+        self.cloud_past = marches.then_some(next_past);
         // What casts the shadows changed: the models that stand still, the levels of the
         // ground after an edit, or the forest. A view that moves changes none of it.
         let shown = self.scene.models.show(models, &frame);
@@ -713,10 +715,7 @@ impl World {
         if let Some(timer) = timer {
             timer.mark(list, GpuMark::ShadowsReady);
         }
-        // Below the horizon, the Sun draws no beams.
-        let beams = frame.god_rays.samples > 0 && frame.sun[1] > 0.015;
-        let reuse = frame.reuses_clouds();
-        self.scene_pass(gpu, targets, i, mode, beams, reuse, timer);
+        self.scene_pass(gpu, targets, i, mode, &frame, timer);
         let picture = targets.picture;
         if self.upscaling.is_some() {
             self.upscale(gpu, i, &frame, camera, gpu.upscale.sharpness)?;
