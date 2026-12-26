@@ -2,7 +2,7 @@ use crate::{
     ecs::{component::Camera as EntityCamera, id::EntityId, world::World},
     terrain::floor::Floor,
 };
-use glam::{Mat3, Mat4, Vec2, Vec3, Vec4};
+use glam::{Mat3, Mat4, Quat, Vec2, Vec3, Vec4};
 use std::f32::consts::TAU;
 
 /// The turn of a camera, in radians, for each pixel that the mouse moves.
@@ -55,6 +55,8 @@ pub struct Camera {
     pub speed_kmh: f32,
     pub yaw: f32,
     pub pitch: f32,
+    /// The turn about the view, right side down, which only the cockpit of Play uses.
+    pub roll: f32,
     pub lens: Lens,
 }
 
@@ -66,6 +68,7 @@ impl Camera {
             eye: Vec3::new(0.0, ground + 40.0, 0.35 * side),
             yaw: 0.0,
             pitch: -0.06,
+            roll: 0.0,
             speed_kmh: 50.0,
             lens: Lens::EDITOR,
         }
@@ -79,6 +82,7 @@ impl Camera {
         let mut seen = *self;
         seen.eye = world.world_matrix(id)?.w_axis.truncate();
         seen.look_along(world.world_rotation(id)? * Vec3::NEG_Z);
+        seen.roll = 0.0;
         seen.lens = Lens {
             fov_deg: lens.fov_deg,
             near_m: lens.near_m,
@@ -154,7 +158,12 @@ impl Camera {
     }
 
     pub fn view(&self) -> Mat4 {
-        Mat4::look_to_rh(self.eye, self.forward(), Vec3::Y)
+        let forward = self.forward();
+        let up = match self.roll {
+            0.0 => Vec3::Y,
+            roll => Quat::from_axis_angle(forward, roll) * Vec3::Y,
+        };
+        Mat4::look_to_rh(self.eye, forward, up)
     }
 
     pub fn update(&mut self, movement: Vec2, mouse: Vec2, seconds: f32, boost: bool) {

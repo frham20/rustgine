@@ -14,6 +14,7 @@ pub mod spec;
 pub use aero::Surfaces;
 pub use pilot::{Controls, Pilot};
 
+use crate::linear::solve;
 use aero::{Engine, Flow};
 use glam::{Quat, Vec2, Vec3};
 
@@ -81,33 +82,6 @@ fn density(y: f32) -> f32 {
 fn gyroscope(engine: &Engine, effects: f32) -> Vec3 {
     let speed = engine.rpm * std::f32::consts::PI / 30.0;
     Vec3::NEG_Z * (effects * spec::PROP_INERTIA * speed)
-}
-
-/// Solves `matrix * x = right` by elimination, or gives nothing if it cannot.
-fn solve(mut matrix: [[f32; 6]; 6], mut right: [f32; 6]) -> Option<[f32; 6]> {
-    for column in 0..6 {
-        let pivot = (column..6)
-            .max_by(|&a, &b| matrix[a][column].abs().total_cmp(&matrix[b][column].abs()))?;
-        matrix.swap(column, pivot);
-        right.swap(column, pivot);
-        if matrix[column][column].abs() < 1.0e-6 {
-            return None;
-        }
-        for row in column + 1..6 {
-            let factor = matrix[row][column] / matrix[column][column];
-            let above = matrix[column];
-            for (value, above) in matrix[row].iter_mut().zip(above).skip(column) {
-                *value -= factor * above;
-            }
-            right[row] -= factor * right[column];
-        }
-    }
-    let mut x = [0.0; 6];
-    for row in (0..6).rev() {
-        let known: f32 = (row + 1..6).map(|i| matrix[row][i] * x[i]).sum();
-        x[row] = (right[row] - known) / matrix[row][row];
-    }
-    Some(x)
 }
 
 /// What still accelerates and turns the airplane in level flight with these angles and

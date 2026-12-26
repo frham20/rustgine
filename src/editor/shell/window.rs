@@ -98,14 +98,23 @@ unsafe extern "system" fn hooked(
             }
         }
         // The game covers the view, which then hears of no button going down: the middle
-        // one, which it uses, is taken here. Its release reaches the view if the game ends
-        // while it is held.
+        // and right ones, which it uses, are taken here. Their release reaches the view
+        // if the game ends while they are held.
         WM_MBUTTONDOWN | WM_MBUTTONDBLCLK if link.playing.load(Relaxed) => {
             link.buttons.fetch_or(MIDDLE, Relaxed);
             link.input(WM_MBUTTONDOWN, 0, l.0);
         }
-        WM_MBUTTONUP if link.playing.load(Relaxed) => {
-            if link.buttons.fetch_and(!MIDDLE, Relaxed) & MIDDLE != 0 {
+        WM_RBUTTONDOWN | WM_RBUTTONDBLCLK if link.playing.load(Relaxed) => {
+            link.buttons.fetch_or(RIGHT, Relaxed);
+            link.input(WM_RBUTTONDOWN, 0, l.0);
+        }
+        WM_MBUTTONUP | WM_RBUTTONUP if link.playing.load(Relaxed) => {
+            let button = if message == WM_RBUTTONUP {
+                RIGHT
+            } else {
+                MIDDLE
+            };
+            if link.buttons.fetch_and(!button, Relaxed) & button != 0 {
                 link.input(message, 0, l.0);
             }
         }

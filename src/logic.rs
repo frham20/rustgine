@@ -4,6 +4,7 @@
 //! `logic/` and list it in `LOGICS`, where the editor finds it.
 
 mod biplane;
+mod huey;
 mod jeep;
 mod session;
 mod spin;
@@ -121,6 +122,12 @@ pub const LOGICS: &[Registration] = &[
         help: "A Super Stearman 450 that flies. The model of the entity gives it its looks, \
                and the entity goes with it.",
         new: boxed::<biplane::Biplane>,
+    },
+    Registration {
+        name: "Huey",
+        help: "A Bell UH-1H helicopter. The model of the entity gives it its looks, and the \
+               entity goes with it.",
+        new: boxed::<huey::Huey>,
     },
     Registration {
         name: "Spin",

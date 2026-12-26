@@ -37,6 +37,7 @@ pub fn stop(state: &mut EditorState, shell: &mut Shell) {
         game.stop(&mut state.entities);
     }
     shell.camera.lens = Lens::EDITOR;
+    shell.camera.roll = 0.0;
     shell.stop_play = false;
 }
 

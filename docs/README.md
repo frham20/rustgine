@@ -18,6 +18,7 @@ Written for whoever changes the engine next. The rules of work (language, tests,
 | [LOGIC.md](LOGIC.md) | Game logic: the logics of the entities, their parameters, how to write one |
 | [VEHICLE.md](VEHICLE.md) | The Jeep of Play: suspension, tires, drivetrain, camera, the bones of the model of the player, placeholder |
 | [AIRPLANE.md](AIRPLANE.md) | The biplane of Play: controls, flight model, start and crash, the model of the entity |
+| [HELICOPTER.md](HELICOPTER.md) | The Huey of Play: controls, the pilot's help, flight model, crashes, the model of the entity |
 | [MCP.md](MCP.md) | The MCP server: connecting Claude Code to the editor, its tools and what they do to it |
 | [EDITOR.md](EDITOR.md) | Controls, panels, the Asset Library, tools, undo, Play mode, settings file, command line |
 | [FEATURES.md](FEATURES.md) | Every feature, where its code is and what its settings are |
@@ -42,6 +43,7 @@ Where to start for a change:
 | A logic of the game | LOGIC | `src/logic.rs`, `src/logic/` |
 | The Jeep or its driving | VEHICLE | `src/vehicle.rs`, `src/vehicle/` |
 | The biplane or its flight | AIRPLANE | `src/airplane.rs`, `src/airplane/` |
+| The Huey or its flight | HELICOPTER | `src/helicopter.rs`, `src/helicopter/` |
 | The flora of a map | BIOMES | `src/biomes/`, `src/renderer/scenery/forest.rs` |
 | A file of an asset | CONTENT | `src/content.rs`, `src/text_file.rs` |
 | A file or a saved setting | EDITOR, TERRAIN | `src/editor/persist.rs`, `src/editor/map_file.rs` |

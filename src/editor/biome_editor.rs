@@ -47,6 +47,7 @@ impl BiomeEditor {
             ),
             yaw: 0.0,
             pitch: 0.06,
+            roll: 0.0,
             speed_kmh: 25.0,
             lens: Lens::EDITOR,
         }
