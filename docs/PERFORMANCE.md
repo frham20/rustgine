@@ -187,7 +187,14 @@ A moving camera has the boxes drawn ahead of it (grande-vallée seen from the ro
 
 ## Done, so do not redo
 
-Parallel shader compilation; kept upload buffer per slot; water passes skipped when no water is in view; shadow cascades kept while the camera stays in their margin; `[branch]` around cliff, gravel, grit and fold work in the ground material.
+Parallel shader compilation; kept upload buffer per slot; water passes skipped when no water is in view; shadow cascades kept while the camera stays in their margin; `[branch]` around cliff, gravel, grit and fold work in the ground material. Also: the ground drawn after what stands on it; one cloud texel in four marched and the others reused; the haze at the horizon read from a table; grass in mesh groups of 8 blades; water-following work off the frame thread; large maps opened faster; shadow textures sampled without the upscaling bias.
+
+Grande-vallée with the owner's settings (RTX 3080, a view of 2381 × 1846), mean GPU ms, before (4229f59) and after these, still high / still low / flight at 300 m/s:
+
+| Camera | Before | After |
+|---|---|---|
+| Framing the map | 7.6 / 9.1 / 10.0 | 5.7 / 6.0 / 6.9 |
+| Above the road (`RG_CAM=169,1996,93.5,0,-0.02`) | 11.2 / 11.2 / 15.1 | 7.0 / 7.0 / 10.3 |
 
 ## Tried and dropped
 
