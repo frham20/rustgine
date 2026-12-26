@@ -1,4 +1,5 @@
 #include "preview.hlsli"
+#include "billboard.hlsli"
 
 // The tree of the tree editor, lit by one Sun, the edges of its triangles, or its
 // skeleton.
@@ -42,6 +43,15 @@ TreeSurface tree_vs(TreeVertex vertex) {
     surface.occlusion = vertex.occlusion;
     surface.world = vertex.position;
     return surface;
+}
+
+// The billboard of the tree, turned to the camera of the preview as the forest turns it
+// to its own (`billboard.hlsli`).
+TreeSurface tree_billboard_vs(TreeVertex vertex) {
+    float3 toViewer = eye - billboardMiddle(vertex.position, vertex.normal, vertex.uv);
+    Billboard corner = billboard(vertex.position, vertex.normal, vertex.uv, toViewer);
+    TreeVertex made = { corner.position, corner.normal, corner.uv, vertex.occlusion };
+    return tree_vs(made);
 }
 
 // The colour of the foliage at `uv`, cut out where the card is clear.

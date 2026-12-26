@@ -1,5 +1,6 @@
 #include "preview.hlsli"
 #include "bump.hlsli"
+#include "billboard.hlsli"
 
 // A model of the library, lit by one Sun and the sky, or the edges of its triangles.
 // It is brought to a size that suits the camera, the ground and the haze.
@@ -51,6 +52,15 @@ ModelSurface model_preview_vs(ModelVertex vertex) {
     surface.uv = vertex.uv;
     surface.fromEye = place - eye;
     return surface;
+}
+
+// The billboard of the model, turned to the camera of the preview.
+ModelSurface model_preview_billboard_vs(ModelVertex vertex) {
+    float3 middle = billboardMiddle(vertex.position, vertex.normal, vertex.uv);
+    float3 toViewer = eye / fit + origin - middle;
+    Billboard corner = billboard(vertex.position, vertex.normal, vertex.uv, toViewer);
+    ModelVertex made = { corner.position, corner.normal, corner.uv };
+    return model_preview_vs(made);
 }
 
 float3 baseColor(float2 uv) {

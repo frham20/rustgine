@@ -5,7 +5,7 @@
 use super::params::Field;
 
 /// The levels that a distance ends: the full mesh (LOD 0), the reduced one, the
-/// low one and the crossed cards. The triangle that follows goes on to the end.
+/// low one and the billboard. The triangle that follows goes on to the end.
 pub const LEVEL_NAMES: [&str; 4] = ["LOD 0", "LOD 1", "LOD 2", "Billboard"];
 /// The keys of the files, in the order of the levels.
 const KEYS: [&str; 4] = ["lod0_end_m", "lod1_end_m", "lod2_end_m", "billboard_end_m"];

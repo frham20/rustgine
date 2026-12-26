@@ -13,7 +13,7 @@
 // The list of a view is one run of `treeCount` indices, the levels one after the other, so that a
 // tree is in at most one level and the list always has the room.
 //
-// The levels of a conifer are the three levels of detail of the tree, two crossed cards and a
+// The levels of a conifer are the three levels of detail of the tree, a billboard and a
 // triangle; a model of the library has at most four, which end as its own file says.
 struct Stand {
     float3 center;

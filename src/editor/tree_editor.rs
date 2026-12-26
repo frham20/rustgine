@@ -6,9 +6,9 @@ use super::asset_folder::AssetFolder;
 use crate::{
     renderer::TreePreview,
     trees::{
-        billboard::billboard,
         file::Tree,
         lod::LodDistances,
+        map_model::billboard_view,
         model::{generate, Detail, TreeMesh},
         params::ConiferParams,
         texture::{Materials, Texture},
@@ -56,7 +56,7 @@ pub struct TreeEditor {
     mesh: TreeMesh,
     materials: Materials,
     materials_key: [f32; 3],
-    /// The picture on the cards while the billboard is shown.
+    /// The atlas of the billboard while the billboard is shown.
     billboard: Option<Texture>,
     /// Changes with the mesh, so that the renderer knows to take it again.
     serial: u64,
@@ -146,8 +146,8 @@ impl TreeEditor {
         };
         let mesh = generate(&self.params, detail);
         (self.mesh, self.billboard) = if self.shown == Shown::Billboard {
-            let card = billboard(&mesh, &self.materials);
-            (card.mesh, Some(card.color))
+            let (quad, atlas) = billboard_view(&mesh, &self.materials);
+            (quad, Some(atlas))
         } else {
             (mesh, None)
         };
@@ -164,6 +164,7 @@ impl TreeEditor {
                 .billboard
                 .as_ref()
                 .unwrap_or(&self.materials.needles.color),
+            billboard: self.billboard.is_some(),
             bark: &self.materials.bark,
             camera: self.camera,
             view: self.view,

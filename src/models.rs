@@ -5,8 +5,10 @@
 
 pub mod file;
 pub mod hit;
+pub mod impostor;
 pub mod model;
 pub mod picture;
+pub(crate) mod raster;
 pub mod settings;
 pub mod shapes;
 mod simplify;

@@ -15,7 +15,7 @@ use crate::{
         EditorState,
     },
     models::{
-        model::{Distances, MAX_DISTANCE_M},
+        model::{Distances, MAX_DISTANCE_M, MAX_LEVELS},
         usd,
     },
 };
@@ -49,7 +49,7 @@ pub fn draw(
             }
             None => return,
         };
-        let changed = sections(ui, facts, busy);
+        let (changed, billboard) = sections(ui, facts, busy);
         let asked = material_rows(ui, facts, materials, busy);
         if let Some(Asked::Open(material)) = asked {
             open = Some(material);
@@ -58,6 +58,9 @@ pub fn draw(
         }
         if let Some(changed) = changed {
             library.set_distances(changed);
+        }
+        if billboard.is_some() {
+            library.billboard_asked = billboard;
         }
         // Once the slider is let go.
         library.save_asked |= library.distances_changed && ui.held.get().is_none();
@@ -137,22 +140,30 @@ fn material_rows(ui: &Ui, facts: &Facts, library: &MaterialLibrary, busy: bool) 
     asked
 }
 
-/// The groups of the Model window. Returns the distances if they were changed; they
-/// are held while `busy`, as an import is about to write them.
-fn sections(ui: &Ui, facts: &Facts, busy: bool) -> Option<Distances> {
+/// The groups of the Model window. Returns the distances if they were changed, and
+/// the level that is asked to be a billboard; both are held while `busy`, as an import
+/// is about to write them.
+fn sections(ui: &Ui, facts: &Facts, busy: bool) -> (Option<Distances>, Option<Option<u32>>) {
     let column = value_column(ui, &["Hide when far"]);
     let row = |name: &str, value: String| {
         label(ui, column, name);
         ui.text_wrapped(value);
     };
     let mut changed = None;
+    let mut billboard = None;
     if section(ui, "Levels of detail##model_levels", true) {
         for (index, [vertices, triangles]) in facts.levels.iter().enumerate() {
             row(
                 &format!("LOD {index}"),
-                format!("{triangles} triangles, {vertices} vertices"),
+                if facts.billboard == Some(index) {
+                    "Billboard".into()
+                } else {
+                    format!("{triangles} triangles, {vertices} vertices")
+                },
             );
         }
+        let _busy = ui.disabled(busy);
+        billboard = billboard_row(ui, column, facts);
     }
     if section(ui, "Distances##model_distances", true) {
         let _busy = ui.disabled(busy);
@@ -185,7 +196,25 @@ fn sections(ui: &Ui, facts: &Facts, busy: bool) -> Option<Distances> {
             ui.text_wrapped(warning);
         }
     }
-    changed
+    (changed, billboard)
+}
+
+/// Which level is a billboard. Returns the choice if it changed.
+fn billboard_row(ui: &Ui, column: f32, facts: &Facts) -> Option<Option<u32>> {
+    let choices: Vec<String> = std::iter::once("None".to_owned())
+        .chain((1..MAX_LEVELS).map(|level| format!("LOD {level}")))
+        .collect();
+    let choices: Vec<&str> = choices.iter().map(String::as_str).collect();
+    let mut current = facts.billboard.unwrap_or(0);
+    label(ui, column, "Billboard");
+    let changed = ui.combo("##model_billboard", &mut current, &choices);
+    tooltip(
+        ui,
+        "The level that is one quad turned to the camera, which wears views of the finest \
+         level. It takes the place of that level and of those after it. A model with fewer \
+         levels gets it after its last one.",
+    );
+    changed.then(|| (current > 0).then_some(current as u32))
 }
 
 /// Where each level but the last ends, and where the model is no longer drawn.
@@ -251,6 +280,9 @@ pub fn perform(hwnd: HWND, state: &mut EditorState) -> Result<(), String> {
     let materials = &mut state.materials;
     if std::mem::take(&mut models.save_asked) {
         result = result.and(models.save_distances());
+    }
+    if let Some(level) = models.billboard_asked.take() {
+        result = result.and(models.set_billboard(level));
     }
     if let Some((index, material)) = models.assign_asked.take() {
         result = result.and(models.assign(index, material, materials));

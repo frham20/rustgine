@@ -1,13 +1,14 @@
 //! `.model.toml`: a model as text. Its geometry comes from the file of the same name
 //! beside it, a USD file, or an `.rgmodel` when there is no USD file to keep. The text
 //! says what the library adds to it: its identity, how far each level of detail is
-//! drawn, and the materials of the library that it wears.
+//! drawn, which level is a billboard, and the materials of the library that it wears.
 //!
 //! ```toml
 //! version = 1
 //! id = "4be1c07a99d2305f"
 //! levels_end_m = [45.0, 110.0, 240.0]
 //! hide_m = 900.0            # 0 for a model that is never hidden
+//! billboard_lod = 2         # LOD 2 is a billboard; left out without one
 //!
 //! [[materials]]
 //! name = "Paint"            # its name in the source file
@@ -16,7 +17,7 @@
 //!
 //! A distance that the file lacks is the one that the size of the model gives.
 
-use super::model::Model;
+use super::model::{Model, MAX_LEVELS};
 use crate::{
     ecs::id::{MaterialId, ModelId},
     text_file::{self, Reader},
@@ -46,6 +47,9 @@ pub struct Settings {
     pub levels_end_m: Option<[f32; 3]>,
     /// 0 for never.
     pub hide_m: Option<f32>,
+    /// The level that is a billboard made of the finest one, in place of it and of
+    /// those after it: 1 to `MAX_LEVELS - 1`.
+    pub billboard_lod: Option<u32>,
     /// In the order of the source.
     pub materials: Vec<Worn>,
 }
@@ -57,9 +61,10 @@ impl Settings {
             id: model.id,
             levels_end_m: Some(model.distances.ends_m),
             hide_m: Some(model.distances.hide_m.unwrap_or(0.0)),
+            // A model does not say which of its levels was asked for.
+            billboard_lod: None,
             materials: model
-                .materials
-                .iter()
+                .own_materials()
                 .map(|material| Worn {
                     name: material.name.clone(),
                     material: material.link,
@@ -121,6 +126,9 @@ fn document(settings: &Settings, name_of: &dyn Fn(MaterialId) -> Option<String>)
     if let Some(hide) = settings.hide_m {
         out["hide_m"] = text_file::number(hide);
     }
+    if let Some(level) = settings.billboard_lod {
+        out["billboard_lod"] = text_file::integer(level);
+    }
     let materials: ArrayOfTables = settings
         .materials
         .iter()
@@ -151,6 +159,8 @@ fn decode(document: &DocumentMut) -> Result<Settings, String> {
     file.numbers("levels_end_m", &mut ends)?;
     let mut hide = f32::NAN;
     file.number("hide_m", &mut hide)?;
+    let mut billboard = 0;
+    file.count("billboard_lod", &mut billboard)?;
     let mut materials = Vec::new();
     for mut table in file.tables("materials")? {
         let name = table
@@ -167,6 +177,8 @@ fn decode(document: &DocumentMut) -> Result<Settings, String> {
         // A number that was read is finite.
         levels_end_m: ends[0].is_finite().then_some(ends),
         hide_m: hide.is_finite().then_some(hide),
+        // The finest level is never a billboard.
+        billboard_lod: (billboard > 0).then_some(billboard.min(MAX_LEVELS as u32 - 1)),
         materials,
     })
 }
@@ -214,6 +226,7 @@ mod tests {
             id: ModelId::random(),
             levels_end_m: Some([10.0, 20.0, 30.0]),
             hide_m: Some(0.0),
+            billboard_lod: Some(2),
             materials: vec![
                 Worn {
                     name: "Paint".into(),
@@ -232,5 +245,6 @@ mod tests {
         let bare = format!("version = 1\nid = \"{:016x}\"\n", settings.id.bits());
         let read = decode(&text_file::parse(&bare, VERSION).unwrap()).unwrap();
         assert_eq!((read.levels_end_m, read.hide_m), (None, None));
+        assert_eq!(read.billboard_lod, None);
     }
 }

@@ -183,6 +183,13 @@ fn asset_values() -> Vec<(&'static str, Value)> {
             number("Model: distance past which it is not drawn; 0 for never."),
         ),
         (
+            "billboard_lod",
+            number(
+                "Model: level of detail, 1 to 3, that is a billboard turned to the camera with \
+                 views of the finest level; 0 for none.",
+            ),
+        ),
+        (
             "materials",
             object(
                 "Model: library material of its materials, {\"name in the model\": \

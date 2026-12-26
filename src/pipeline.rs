@@ -454,6 +454,9 @@ pub enum ModelFaces {
     /// A part of a conifer: two-sided, placed and shaded by shaders of its own, which cut
     /// it out if it has a picture. Only the forest draws it.
     Tree,
+    /// The billboard of any other model: its quad turns to the camera, or in shadows to
+    /// the Sun, and is cut out by the alpha of its atlas.
+    Billboard,
 }
 
 impl ModelFaces {
@@ -484,6 +487,9 @@ pub struct ModelPipelines {
     surfaces: [Vec<ModelPipeline>; 3],
     /// That of `ModelFaces::Tree`, whose copies the forest scatters.
     tree: ModelPipeline,
+    /// That of `ModelFaces::Billboard`: for copies that stand by their matrix, then for
+    /// those that the forest scatters. Bones do not move a billboard.
+    billboards: [ModelPipeline; 2],
 }
 
 impl ModelPipelines {
@@ -503,6 +509,9 @@ impl ModelPipelines {
     fn get(&self, faces: ModelFaces, motion: ModelMotion) -> &ModelPipeline {
         match faces {
             ModelFaces::Tree => &self.tree,
+            ModelFaces::Billboard => {
+                &self.billboards[usize::from(motion == ModelMotion::Scattered)]
+            }
             _ => &self.surfaces[motion as usize][faces as usize],
         }
     }
@@ -966,7 +975,19 @@ impl Pipelines {
                     .map(|faces| pipeline(faces, motion))
                     .collect()
             };
+            let billboard = |vertex| {
+                build(
+                    ModelFaces::Billboard,
+                    vertex,
+                    (shader!("model_billboard_ps"), shader!("model_shadow_ps")),
+                    &layout[..3],
+                )
+            };
             ModelPipelines {
+                billboards: [
+                    billboard(shader!("model_billboard_vs"))?,
+                    billboard(shader!("model_billboard_scattered_vs"))?,
+                ],
                 surfaces: [
                     all(ModelMotion::Rest)?,
                     all(ModelMotion::Posed)?,

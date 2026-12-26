@@ -1,6 +1,7 @@
 #include "lighting.hlsli"
 #include "gbuffer.hlsli"
 #include "bump.hlsli"
+#include "billboard.hlsli"
 // The colour of the canopy that the ground wears, which the trees take from afar.
 #include "terrain_materials.hlsli"
 
@@ -72,7 +73,8 @@ ModelSurface model_vs(ModelVertex v, uint instance : SV_InstanceID) {
     return placed(v, placements[modelList[firstModel + instance]]);
 }
 
-ModelSurface model_scattered_vs(ModelVertex v, uint instance : SV_InstanceID) {
+// Where the forest has a copy of a model of the library.
+Placement scatteredPlacement(uint instance) {
     float4 copy = scattered[modelList[firstModel + instance]];
     // Its turn follows from where it stands on the map plane, which does not change.
     uint2 bits = asuint(copy.xz);
@@ -83,7 +85,37 @@ ModelSurface model_scattered_vs(ModelVertex v, uint instance : SV_InstanceID) {
     s *= copy.w;
     c *= copy.w;
     Placement at = { float4(c, 0, s, copy.x), float4(0, copy.w, 0, copy.y), float4(-s, 0, c, copy.z) };
-    return placed(v, at);
+    return at;
+}
+
+ModelSurface model_scattered_vs(ModelVertex v, uint instance : SV_InstanceID) {
+    return placed(v, scatteredPlacement(instance));
+}
+
+// The billboard of a copy: the quad of its level, turned in the space of the model to the
+// camera, or in the shadow pass to the Sun.
+ModelSurface turned(ModelVertex v, Placement at) {
+    float4 middle = float4(billboardMiddle(v.p, v.n, v.uv), 1);
+    float3 world = float3(dot(at.x, middle), dot(at.y, middle), dot(at.z, middle));
+    float3 toViewer = modelPass == 1 ? sun.xyz : camera.xyz - world;
+    // Back to the space of the model: the inverse of the matrix is made of the cross products
+    // of its rows, for a factor that is never negative.
+    float3 a = cross(at.y.xyz, at.z.xyz), b = cross(at.z.xyz, at.x.xyz), c = cross(at.x.xyz, at.y.xyz);
+    float3 local = a * toViewer.x + b * toViewer.y + c * toViewer.z;
+    Billboard corner = billboard(v.p, v.n, v.uv, local);
+    // In the shadow map it stands behind the model as the Sun sees it, which leaves the
+    // shadow where it is and keeps the quad that the camera sees out of it.
+    if (modelPass == 1) corner.position -= local * (v.n.x / max(length(local), 1e-30));
+    ModelVertex made = { corner.position, corner.normal, corner.uv };
+    return placed(made, at);
+}
+
+ModelSurface model_billboard_vs(ModelVertex v, uint instance : SV_InstanceID) {
+    return turned(v, placements[modelList[firstModel + instance]]);
+}
+
+ModelSurface model_billboard_scattered_vs(ModelVertex v, uint instance : SV_InstanceID) {
+    return turned(v, scatteredPlacement(instance));
 }
 
 // `bones` and `weights` are as `Skin` in src/models/model.rs.
@@ -138,20 +170,28 @@ void model_shadow_ps(ModelSurface input) {
     clip(colorTexel(input).a - materialCutoff);
 }
 
+// A billboard wears colours alone, and keeps its round normal from either side.
+GBuffer model_billboard_ps(ModelSurface input) {
+    float4 texel = colorTexel(input);
+    clip(texel.a - materialCutoff);
+    return materialSample(materialColor * texel.rgb, normalize(input.normal), 0,
+                          materialRoughness, MATERIAL_STANDARD);
+}
+
 // The parts of a conifer that the program grew: `Shading` in src/models/model.rs, in the bits of
-// `modelBits` from SHADING up. Its bark, its cards of needles, the two crossed cards that wear a
-// picture of the whole tree, and the far triangle that turns to the camera.
+// `modelBits` from SHADING up. Its bark, its cards of needles, the billboard that wears views of
+// the whole tree, and the far triangle that turns to the camera.
 static const uint SHADING = 12;
 static const uint BARK = 1;
 static const uint NEEDLES = 2;
-static const uint CARDS = 3;
+static const uint BILLBOARD = 3;
 static const uint FACING = 4;
 
 struct TreeSurface {
     float4 position : SV_Position;
     float3 normal : NORMAL;
-    // The colour of the part, or what a card of needles is dimmed by. The crossed cards have how
-    // far they blend with the canopy, then their tint.
+    // The colour of the part, or what a card of needles is dimmed by. The billboard has how far
+    // it blends with the canopy, then its tint.
     float3 base : COLOR;
     float2 uv : TEXCOORD;
 };
@@ -172,35 +212,51 @@ TreeSurface model_tree_vs(ModelVertex v, float shade : OCCLUSION, uint instance 
         forward = float2(sin(angle), cos(angle));
     }
     float2 right = float2(forward.y, -forward.x);
-    // The place on the tree in heights of the tree.
-    float3 p = v.p / materialTreeHeight;
     float width = 0.86 + 0.36 * frac(seed * 73.17);
+    float3 place = v.p, normal = v.n;
+    float2 uv = v.uv;
+    if (shading == BILLBOARD) {
+        float3 middle = billboardMiddle(v.p, v.n, v.uv) / materialTreeHeight;
+        float3 world = tree.xyz + float3(0, tree.w * middle.y, 0);
+        world.xz += tree.w * width * (right * middle.x + forward * middle.z);
+        float3 toViewer = modelPass == 1 ? sun.xyz : camera.xyz - world;
+        // In the space of the model, which the tree is wider or narrower than.
+        float3 local = float3(dot(toViewer.xz, right) / width, toViewer.y, dot(toViewer.xz, forward) / width);
+        Billboard corner = billboard(v.p, v.n, v.uv, local);
+        // As `turned` does for the other models.
+        if (modelPass == 1) corner.position -= local * (v.n.x / max(length(local), 1e-30));
+        place = corner.position;
+        normal = corner.normal;
+        uv = corner.uv;
+    }
+    // The place on the tree in heights of the tree.
+    float3 p = place / materialTreeHeight;
     if (shading == NEEDLES) width *= 1 + 0.13 * sin(26 * p.y + 31 * seed);
     float3 world = tree.xyz;
     world.xz += tree.w * width * (right * p.x + forward * p.z);
     world.y += tree.w * p.y;
-    float2 radial = right * v.n.x + forward * v.n.z;
-    float3 n = normalize(float3(radial.x, v.n.y, radial.y));
+    float2 radial = right * normal.x + forward * normal.z;
+    float3 n = normalize(float3(radial.x, normal.y, radial.y));
     float3 color = materialColor * lerp(0.9, 1.1, seed);
     if (shading == FACING) color *= lerp(0.7, 1.2, saturate(p.y));
     // A tree that is a few pixels wide takes the colour of the canopy that the ground wears.
     float cover = 0;
-    if (shading >= CARDS) {
+    if (shading >= BILLBOARD) {
         float crownPixels = 0.37 * width * tree.w * terrainParams.z / max(1, distance(camera.xyz, tree.xyz));
         cover = canopyBlend(crownPixels);
         color = lerp(color, CANOPY_COLOR, cover);
         n = normalize(lerp(n, float3(0,1,0), 0.85 * cover));
     }
     // The picture gives the colour of a card of needles; the shade inside the crown dims it (the
-    // same shade that src/trees/billboard.rs bakes into the crossed cards). The crossed cards
-    // leave the blend with the canopy to the pixel shader.
+    // same shade that src/models/impostor.rs bakes into the views of the billboard). The
+    // billboard leaves the blend with the canopy to the pixel shader.
     if (shading == NEEDLES) color = materialColor * lerp(0.45, 1.15, shade) * lerp(0.9, 1.1, seed);
-    if (shading == CARDS) color = float3(cover, lerp(0.9, 1.1, seed), 0);
+    if (shading == BILLBOARD) color = float3(cover, lerp(0.9, 1.1, seed), 0);
     TreeSurface o;
     o.position = modelPass == 1 ? mul(lightProjection[shadowSlice], float4(world, 1)) : projectView(world);
     o.normal = n;
     o.base = color;
-    o.uv = v.uv;
+    o.uv = uv;
     return o;
 }
 
@@ -211,7 +267,7 @@ GBuffer model_tree_ps(TreeSurface input) {
     float3 base = input.base;
     if (modelBits & HAS_COLOR) {
         clip(texel.a - materialCutoff);
-        base = (modelBits >> SHADING) == CARDS ? lerp(texel.rgb * base.y, CANOPY_COLOR, base.x)
+        base = (modelBits >> SHADING) == BILLBOARD ? lerp(texel.rgb * base.y, CANOPY_COLOR, base.x)
                                               : base * texel.rgb;
     }
     // Seen from either side, a card keeps the normal of the crown.

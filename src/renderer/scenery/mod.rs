@@ -47,7 +47,7 @@ const FOREST_VIEW_COUNT: usize = FIRST_SHADOW_VIEW + SHADOW_CASCADES;
 const LODS_PER_VIEW: usize = TREE_LEVELS;
 
 // Past its distance a tree is drawn as a single triangle. Its crown is then a few
-// pixels wide on screen, or a few texels wide in a shadow map: in shadows the cards
+// pixels wide on screen, or a few texels wide in a shadow map: in shadows the billboards
 // end at this distance if the tree's own are farther.
 const CARDS_SHADOW_END_M: f32 = 700.0;
 /// How deep the foot of a conifer goes into the ground, which hides where its trunk ends.

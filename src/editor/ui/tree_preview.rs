@@ -46,10 +46,17 @@ pub fn draw(sketch: &Sketch, editor: &mut TreeEditor, pane: &mut Pane) {
         editor.frame();
     }
     let mesh = editor.mesh();
+    let drawn = if editor.shown == Shown::Billboard {
+        "a billboard".into()
+    } else {
+        format!(
+            "{} triangles, {} needle cards",
+            mesh.triangle_count(),
+            mesh.card_count()
+        )
+    };
     let facts = format!(
-        "{} triangles, {} needle cards   |   {:.1} m high, {:.1} m wide",
-        mesh.triangle_count(),
-        mesh.card_count(),
+        "{drawn}   |   {:.1} m high, {:.1} m wide",
         mesh.max.y,
         mesh.crown_diameter(),
     );

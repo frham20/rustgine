@@ -52,9 +52,13 @@ pub fn draw(sketch: &Sketch, state: &mut EditorState, models: &Models, pane: &mu
     };
     let bottom = if models.drawable(id) {
         format!(
-            "LOD {}   |   {} triangles   |   shown from {:.0} m {}",
+            "LOD {}   |   {}   |   shown from {:.0} m {}",
             view.level,
-            facts.levels[view.level][1],
+            if facts.billboard == Some(view.level) {
+                "billboard".into()
+            } else {
+                format!("{} triangles", facts.levels[view.level][1])
+            },
             from.unwrap_or(0.0),
             until.map_or("on".into(), |until| format!("to {until:.0} m")),
         )

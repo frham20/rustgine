@@ -6,8 +6,8 @@ use glam::{Mat4, Vec3};
 /// The most levels of detail of a model.
 pub const MAX_LEVELS: usize = 4;
 /// The levels of a conifer that the program grew: the three levels of detail of the tree,
-/// two crossed cards that wear a picture of it, and a single triangle for a tree that is a
-/// few pixels wide.
+/// a billboard that wears views of it, and a single triangle for a tree that is a few
+/// pixels wide.
 pub const TREE_LEVELS: usize = 5;
 /// The most triangles that a level may have, and the most materials and pictures
 /// of a model: a file that goes past them is refused rather than fill the memory.
@@ -123,8 +123,10 @@ pub enum Shading {
     Bark,
     /// The cards of needles, cut out of the picture of a spray and dimmed by their shade.
     Needles,
-    /// The two crossed cards, which wear a picture of the whole tree.
-    Cards,
+    /// The billboard of a conifer or of any other model: a quad that turns to the
+    /// camera and wears the view of the whole model that the camera has
+    /// (`models/impostor.rs`).
+    Billboard,
     /// The far triangle, which turns to the camera.
     Facing,
 }
@@ -135,7 +137,7 @@ impl Shading {
         Self::Surface,
         Self::Bark,
         Self::Needles,
-        Self::Cards,
+        Self::Billboard,
         Self::Facing,
     ];
 }
@@ -286,6 +288,22 @@ pub struct Model {
 }
 
 impl Model {
+    /// The materials that the model was made with: all but that of its billboard.
+    pub fn own_materials(&self) -> impl Iterator<Item = &Material> {
+        let made = |material: &&Material| material.shading != Shading::Billboard;
+        self.materials.iter().filter(made)
+    }
+
+    /// The level that is a billboard, if one is.
+    pub fn billboard_level(&self) -> Option<usize> {
+        self.levels.iter().position(|level| {
+            level.parts.iter().any(|part| {
+                let material = self.materials.get(part.material as usize);
+                material.is_some_and(|material| material.shading == Shading::Billboard)
+            })
+        })
+    }
+
     /// Has the material at `index` be a material of the library. What the model held of
     /// it is dropped, with the pictures that nothing else wears.
     pub fn link(&mut self, index: usize, material: MaterialId) {

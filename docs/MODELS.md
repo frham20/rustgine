@@ -13,6 +13,8 @@ A model is a mesh with materials, levels of detail and maybe a skeleton, made in
 | `Material` | the name that the file gives it, and the identity of a material of the library. Without one, what the model holds itself: linear colour, metal, roughness, alpha cutoff (0 cuts nothing), two-sided, and up to three pictures: colour with alpha (sRGB), normal (green up), surface (roughness in the green, metal in the blue) |
 | `Distances` | where levels 0, 1 and 2 give way to the next, and where the model is no longer drawn (or never) |
 
+A level can be a [billboard](#billboards-modelsimpostorrs): its `Material` has the `Shading` `Billboard` and wears an atlas.
+
 There are no tangents: the basis of a normal map comes from the derivatives of the position and the texture coordinates in the pixel shader (`bumped`, `model.hlsl`).
 
 A new model of radius r (half the diagonal of its box) gets 20 r, 50 r and 120 r for its levels and is not drawn past 400 r, where it is about five pixels high on a screen of 1080 lines. `Distances::ordered` keeps each distance at least as far as the one before; `fitted` does so for the levels that the model has, when they are edited.
@@ -49,6 +51,15 @@ A model that holds its materials itself, imported before there was a library of 
 
 Left out, with a remark that the Model window shows: shapes that are not meshes (spheres, curves, points), copies placed by a `PointInstancer`, the animations of a skeleton and blend shapes, emission, partial transparency (cut out at half, or opaque if it is a constant), the transform of a texture, pictures in tiles (UDIM), other shaders (MaterialX), files that are missing. A subdivision surface is not subdivided. The wrap mode of textures is ignored: they repeat.
 
+## Billboards (`models/impostor.rs`)
+
+A level of a model can be a billboard: one quad (2 triangles) that the vertex shader turns to the camera, and that wears the view of the model nearest to the one the camera has, out of an atlas. Choose it with **Billboard** in the Model panel (or `billboard_lod` in the text or the MCP `edit_asset`): the level chosen, 1 to 3, and those after it give way to the billboard, and the distance where the level before ends is where it begins. A model with fewer levels gets it after its last one. The conifers of the trees always have one as their level 3 ([TREES](TREES.md#on-the-map)).
+
+* **Atlas:** 2048 × 1024, colours and coverage only (no normals), 16 sides of the model (every 22.5°) × 4 heights (0°, 30°, 60° and straight above), one cell of 128 × 256 each. It is drawn on the CPU from level 0, by orthographic views fitted to the upright cylinder around the model, 2 × 2 samples a pixel, with the colour, the tiling and the cutout of each material (those of the library included). With its smaller levels it takes about 11 MB of video memory.
+* **Cache:** the atlas of a model of the library is a `.billboard.png` file of the [cache](CONTENT.md#the-cache-cachers), named by the finest level and by the colours and pictures of its materials. It is not an asset. A material that changes while the model is loaded shows in the billboard once the model is read again (**Billboard** set again, or a restart).
+* **Drawing** (`billboard.hlsli`): the view is chosen in the space of the model, so a turned or tipped copy shows the right side. The quad stands at the middle of the cylinder, perpendicular to the direction of the camera; in the shadow pass it turns to the Sun and moves behind the model, which leaves its shadow in place. It is lit with a round normal, matte. Bones do not move it, and it does not wear a material that is put on the whole model. Below the horizon of the model the level views are used.
+* **Limits:** no blend between views; the shape is flat, so it intersects the ground and other objects as a plane does.
+
 ## Drawing (`renderer/models/`, `shaders/model.hlsl`)
 
 The editor gives the renderer, each frame, the copies that the entities show: `SceneView::models`, a list of `ModelInstance` (model, matrix, whether it casts shadows, pose, whether a game may move it) made by `view_panel::scene_models`. `ModelLibrary::serve` asks for the files of the models that the scene shows (`Models::load`), lets go of the others (`Models::keep`), and asks again after a new import; the old model is drawn until the new one is there. The model of the preview is served the same way. `Models::add` takes a model that the program made, with no file (the Jeep of Play): it stays. Distances that are being edited go straight to the loaded model (`Models::set_distances`). The forest of a biome draws the models that the biome names, on the map and on the test patch, without instances from the editor ([BIOMES](BIOMES.md#models-in-the-forest)). `--runtime` has neither entities nor biome models.
@@ -58,7 +69,7 @@ The editor gives the renderer, each frame, the copies that the entities show: `S
 * **Batches.** The copies that a view sees are sorted by model, level and whether they have a pose. Each group is one `DrawIndexedInstanced` for each material of the level, whatever the number of copies. The matrices and the lists of the views go up once a frame in one buffer.
 * **Bones.** `ModelInstance::pose` has a matrix for the model and one for each bone, which take them from rest to where they are, in the space of the model. The copy then has as many places in a row in the buffer, and `model_posed_vs` blends those that the `Skin` of the vertex names. The skins are in a vertex buffer of their own, so a copy without a pose costs the same as a model without bones: it is drawn at rest, by `model_vs`. A pose made for another number of bones is ignored. The culling and the clicks take the model at rest. Only Play makes a pose ([VEHICLE](VEHICLE.md#looks)).
 * **Materials of the library** (`materials.rs`). The models that are loaded say which they refer to; `MaterialLibrary::serve` has them loaded once, whatever the number of models, and lets go of the others. Until one is there, and if the library no longer has it, the part is drawn with what the model holds, which is plain grey once it refers to a material. The numbers of the material that is being edited go straight to it (`Models::set_params`).
-* **Materials.** `materialSample` with the standard class: the light of the land and the plants, plus a reflection of the sky and the ground that the roughness dims (`shadeSurface`); metal shows only that reflection, the Sun and the entities' lights, not the scene around it. Three pipelines (`ModelFaces`), and three more for the posed copies: from outside, two-sided, cut out; only the last has a pixel shader for its shadow. A cut-out material is always two-sided. The materials of the library wear [textures](TEXTURES.md#compression), compressed in video memory. The pictures that a model holds itself are 8 bits a channel, uncompressed: one of 2048 x 2048 takes 22 MB with its levels. There is room for 4 095 materials with pictures at once.
+* **Materials.** `materialSample` with the standard class: the light of the land and the plants, plus a reflection of the sky and the ground that the roughness dims (`shadeSurface`); metal shows only that reflection, the Sun and the entities' lights, not the scene around it. Three pipelines (`ModelFaces`), and three more for the posed copies: from outside, two-sided, cut out; only the last has a pixel shader for its shadow. A billboard has its own. A cut-out material is always two-sided. The materials of the library wear [textures](TEXTURES.md#compression), compressed in video memory. The pictures that a model holds itself are 8 bits a channel, uncompressed: one of 2048 x 2048 takes 22 MB with its levels. There is room for 4 095 materials with pictures at once.
 
 `RG_MODEL=name,count,spacing_m` puts copies of a model of the library on a grid, to look at it or to measure ([PERFORMANCE](PERFORMANCE.md)).
 
@@ -71,6 +82,7 @@ version = 1
 id = "4be1c07a99d2305f"
 levels_end_m = [45.0, 110.0, 240.0]
 hide_m = 900.0            # 0 for a model that is never hidden
+billboard_lod = 2         # LOD 2 is a billboard; left out without one
 
 [[materials]]             # one per material of the source, in its order
 name = "Paint"            # its name in the source
@@ -97,8 +109,8 @@ The window and its tree of assets are described in [EDITOR](EDITOR.md#asset-libr
 
 | Panel | What it does |
 |---|---|
-| Model preview (centre) | The chosen model, one level at a time: **Lit** or **Wireframe**, **LOD 0** to **LOD 3**, **Ground**, **Turntable**, **Frame the model**. Middle button to turn, Shift + middle button to slide, wheel to go closer, F to frame |
-| Model (right) | The triangles of each level; **Distances**: where each level but the last ends, whether the model is hidden when far and past which distance (1 m to 100 km), **Defaults**; source, size, the names of the **Bones**, the remarks of the import; **Materials**: for each, the material of the library that it wears, which can be changed, and **Edit** to open it; and **Import again** |
+| Model preview (centre) | The chosen model, one level at a time: **Lit** or **Wireframe**, **LOD 0** to **LOD 3** (a billboard turns to the camera of the preview), **Ground**, **Turntable**, **Frame the model**. Middle button to turn, Shift + middle button to slide, wheel to go closer, F to frame |
+| Model (right) | The triangles of each level; **Distances**: where each level but the last ends, whether the model is hidden when far and past which distance (1 m to 100 km), **Defaults**; **Billboard**, the level that is one; source, size, the names of the **Bones**, the remarks of the import; **Materials**: for each, the material of the library that it wears, which can be changed, and **Edit** to open it; and **Import again** |
 
 A distance is measured from the camera to the middle of the model, whatever the scale of the entity. The scene follows a slider at once; the file is written when it is let go. A model that is being imported again cannot be edited, renamed or deleted meanwhile. None of this is in the undo history, which belongs to the map.
 

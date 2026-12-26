@@ -34,8 +34,10 @@ pub struct TreePreview<'a> {
     /// Changes with the mesh.
     pub serial: u64,
     /// The picture on the cards of the foliage: the spray of needles, or the
-    /// two views of a billboard.
+    /// atlas of a billboard.
     pub cards: &'a Texture,
+    /// Whether the mesh is the billboard of the tree, which turns to the camera.
+    pub billboard: bool,
     pub bark: &'a Maps,
     pub camera: OrbitCamera,
     pub view: ViewSettings,
@@ -65,11 +67,14 @@ struct GpuMesh {
     bark: u32,
     needles: u32,
     segment_count: u32,
+    billboard: bool,
 }
 
 pub(super) struct TreePreviewer {
     tree: ID3D12PipelineState,
     wireframe: ID3D12PipelineState,
+    billboard: ID3D12PipelineState,
+    billboard_wireframe: ID3D12PipelineState,
     lines: ID3D12PipelineState,
     mesh: Option<GpuMesh>,
 }
@@ -109,6 +114,24 @@ impl TreePreviewer {
             Depth::Wireframe,
             D3D12_CULL_MODE_NONE,
         )?;
+        let billboard = pipeline(
+            device,
+            root,
+            shader!("tree_billboard_vs"),
+            shader!("tree_ps"),
+            &tree_layout,
+            Depth::Written,
+            D3D12_CULL_MODE_NONE,
+        )?;
+        let billboard_wireframe = pipeline(
+            device,
+            root,
+            shader!("tree_billboard_vs"),
+            shader!("tree_wire_ps"),
+            &tree_layout,
+            Depth::Wireframe,
+            D3D12_CULL_MODE_NONE,
+        )?;
         let lines = pipeline(
             device,
             root,
@@ -121,6 +144,8 @@ impl TreePreviewer {
         Ok(Self {
             tree,
             wireframe,
+            billboard,
+            billboard_wireframe,
             lines,
             mesh: None,
         })
@@ -172,8 +197,13 @@ impl TreePreviewer {
         }
         list.IASetVertexBuffers(0, Some(&[mesh.vertex_view]));
         list.IASetIndexBuffer(Some(&mesh.index_view));
-        let wireframe = (preview.view.mode == ViewMode::Wireframe).then_some(&self.wireframe);
-        for pipeline in [Some(&self.tree), wireframe].into_iter().flatten() {
+        let [lit, edges] = if mesh.billboard {
+            [&self.billboard, &self.billboard_wireframe]
+        } else {
+            [&self.tree, &self.wireframe]
+        };
+        let wireframe = (preview.view.mode == ViewMode::Wireframe).then_some(edges);
+        for pipeline in [Some(lit), wireframe].into_iter().flatten() {
             list.SetPipelineState(pipeline);
             list.SetGraphicsRoot32BitConstant(DRAW_ROOT, 0, 0);
             list.DrawIndexedInstanced(mesh.bark, 1, 0, 0, 0);
@@ -282,6 +312,7 @@ unsafe fn upload_tree(
         bark: mesh.needle_start as u32,
         needles: (mesh.indices.len() - mesh.needle_start) as u32,
         segment_count: segments.len() as u32,
+        billboard: preview.billboard,
         _buffers: [vertices, indices, segment_buffer],
     })
 }

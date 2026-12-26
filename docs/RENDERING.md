@@ -126,7 +126,7 @@ HLSL trap: `condition ? f() : g()` evaluates both sides. Put costly work under `
 | Threads of the normals 8 × 8 | `terrain/surface.rs` `GROUP` | `terrain_normals.hlsl` |
 | Grass blades and groups | `grass.rs` `MAX_BLADES`, `grass/compute.rs` `GROUP_WIDTH` | `grass_common.hlsli`, `grass_generate.hlsl` |
 | Grass wind period | `scene.rs` `WIND_PERIOD` | `grass.hlsl` (0.65 rad/s) |
-| Levels of the forest 5 and their order | `models/model.rs` `TREE_LEVELS`, `trees/map_model.rs`, `renderer/scenery/mod.rs` `LODS_PER_VIEW` and the eleven root constants of `Cull::constants` (`FOREST_CONSTANTS`: the stand count and the tree count, the four distances at which the tree's levels end, the space that a tree takes, where the cards stop casting shadows and the reach past the stands) | `forest_cull.hlsl` `LODS`, `ForestCull` |
+| Levels of the forest 5 and their order | `models/model.rs` `TREE_LEVELS`, `trees/map_model.rs`, `renderer/scenery/mod.rs` `LODS_PER_VIEW` and the eleven root constants of `Cull::constants` (`FOREST_CONSTANTS`: the stand count and the tree count, the four distances at which the tree's levels end, the space that a tree takes, where the billboards stop casting shadows and the reach past the stands) | `forest_cull.hlsl` `LODS`, `ForestCull` |
 | Shading of the parts of a conifer | `models/model.rs` `Shading`, `renderer/models/mod.rs` `SHADING` | `model.hlsl` `SHADING`, `BARK` to `FACING` |
 | Material, places and vertices of the models | `renderer/models/mod.rs` `MaterialConstants` and the bits above it, `batches.rs` `Placement`, `models/model.rs` `Vertex` and `Skin` | `model.hlsl`; the material in `model_preview.hlsl` too |
 | Vertices of the roads | `roads/mesh.rs` `RoadVertex`, `pipeline.rs` `road_layout` | `road.hlsl` `Vertex` |

@@ -1,9 +1,15 @@
-//! The farthest level of detail of a tree: two crossed cards that wear pictures
-//! of it, one seen along `z` and one along `x`, side by side in one texture.
+//! The farthest level of detail of an exported tree: two crossed cards that wear
+//! pictures of it, one seen along `z` and one along `x`, side by side in one texture.
+//! A `.usdz` file cannot say that a quad turns to the camera, as the billboard of the
+//! forest does (`models/impostor.rs`).
 
 use super::{
     model::{TreeMesh, Vertex},
     texture::{srgb_byte, srgb_linear, Materials, Texture},
+};
+use crate::models::{
+    impostor::{SHADE_DEEP, SHADE_OPEN},
+    raster::Canvas,
 };
 use glam::{Vec2, Vec3};
 
@@ -11,10 +17,6 @@ use glam::{Vec2, Vec3};
 const VIEW: [usize; 2] = [512, 1024];
 /// The samples across and along each pixel of a picture.
 const SAMPLES: usize = 2;
-/// The shade of a needle at the deepest point of the crown (`occlusion` 0) and in the open
-/// (`occlusion` 1); the same numbers as the needle cards in `model_tree_vs`.
-const SHADE_DEEP: f32 = 0.45;
-const SHADE_OPEN: f32 = 1.15;
 
 pub struct Billboard {
     /// The two cards. All of it is foliage (`needle_start` is 0), and it keeps
@@ -22,60 +24,6 @@ pub struct Billboard {
     pub mesh: TreeMesh,
     /// sRGB, with the coverage in the alpha, row 0 at the foot of the tree.
     pub color: Texture,
-}
-
-/// The colour and the depth of the samples of one view.
-struct Canvas {
-    size: [usize; 2],
-    depth: Vec<f32>,
-    /// Linear colour; meaningful where the depth is set.
-    color: Vec<Vec3>,
-}
-
-impl Canvas {
-    fn new(size: [usize; 2]) -> Self {
-        Self {
-            size,
-            depth: vec![f32::MIN; size[0] * size[1]],
-            color: vec![Vec3::ZERO; size[0] * size[1]],
-        }
-    }
-
-    /// Draws one triangle, given its corners in samples with the depth, which is
-    /// greater toward the viewer. `shade` gives the colour at barycentric
-    /// weights, or nothing where the triangle is clear.
-    fn triangle(&mut self, corners: [Vec3; 3], shade: impl Fn([f32; 3]) -> Option<Vec3>) {
-        let [a, b, c] = corners;
-        let area = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
-        if area.abs() < 1e-6 {
-            return;
-        }
-        let low = a.min(b).min(c);
-        let high = a.max(b).max(c);
-        let columns = low.x.max(0.0) as usize..(high.x.ceil().max(0.0) as usize).min(self.size[0]);
-        let rows = low.y.max(0.0) as usize..(high.y.ceil().max(0.0) as usize).min(self.size[1]);
-        for y in rows {
-            for x in columns.clone() {
-                let p = Vec2::new(x as f32 + 0.5, y as f32 + 0.5);
-                let edge = |from: Vec3, to: Vec3| {
-                    ((to.x - from.x) * (p.y - from.y) - (to.y - from.y) * (p.x - from.x)) / area
-                };
-                let weights = [edge(b, c), edge(c, a), edge(a, b)];
-                if weights.iter().any(|&weight| weight < 0.0) {
-                    continue;
-                }
-                let depth = a.z * weights[0] + b.z * weights[1] + c.z * weights[2];
-                let i = y * self.size[0] + x;
-                if depth <= self.depth[i] {
-                    continue;
-                }
-                if let Some(color) = shade(weights) {
-                    self.depth[i] = depth;
-                    self.color[i] = color;
-                }
-            }
-        }
-    }
 }
 
 /// The texel of `texture` at `uv`, repeating outside `0..1` if `wrap`.
@@ -150,21 +98,10 @@ fn resolve(canvas: &Canvas, picture: &mut Texture, left: usize) {
     let stride = picture.size[0] as usize;
     for y in 0..VIEW[1] {
         for x in 0..VIEW[0] {
-            let mut color = Vec3::ZERO;
-            let mut covered = 0;
-            for dy in 0..SAMPLES {
-                for dx in 0..SAMPLES {
-                    let i = (y * SAMPLES + dy) * canvas.size[0] + x * SAMPLES + dx;
-                    if canvas.depth[i] > f32::MIN {
-                        color += canvas.color[i];
-                        covered += 1;
-                    }
-                }
-            }
+            let (color, covered) = canvas.pixel(x, y, SAMPLES);
             if covered == 0 {
                 continue;
             }
-            let color = color / covered as f32;
             // Half of the samples or more keep a pixel under an alpha test.
             let alpha = (covered * 255 / (SAMPLES * SAMPLES)) as u8;
             picture.rgba[4 * (y * stride + left + x)..][..4].copy_from_slice(&[

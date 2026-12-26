@@ -303,8 +303,8 @@ fn distances(ui: &Ui, column: f32, lod: &mut LodDistances) {
                 "The tree is drawn at this level up to this far from the camera, and at \
                  the next one beyond. It keeps its order with the other distances."
             } else {
-                "The crossed cards are drawn up to this far from the camera. Beyond it, the tree is \
-                 a single triangle. In shadows they end by 700 m at most."
+                "The billboard is drawn up to this far from the camera. Beyond it, the tree is \
+                 a single triangle. In shadows it ends by 700 m at most."
             },
         );
     }

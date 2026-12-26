@@ -61,6 +61,8 @@ pub struct Facts {
     pub max: Vec3,
     /// The vertices and the triangles of each level of detail.
     pub levels: Vec<[usize; 2]>,
+    /// The level that is a billboard, if one is.
+    pub billboard: Option<usize>,
     pub distances: Distances,
     /// The name of each material, and the one of the library that it refers to.
     pub materials: Vec<(String, Option<MaterialId>)>,
@@ -79,10 +81,10 @@ impl From<Model> for Facts {
                 .iter()
                 .map(|level| [level.vertices.len(), level.triangles()])
                 .collect(),
+            billboard: model.billboard_level(),
             materials: model
-                .materials
-                .into_iter()
-                .map(|m| (m.name, m.link))
+                .own_materials()
+                .map(|m| (m.name.clone(), m.link))
                 .collect(),
             bones: model.bones.into_iter().map(|b| b.name).collect(),
             pictures: model.pictures.iter().map(|p| p.size).collect(),
@@ -159,6 +161,8 @@ pub struct ModelLibrary {
     /// Asks for a material of the chosen model to be one of the library, between
     /// frames: its place among the materials, and the material.
     pub assign_asked: Option<(usize, MaterialId)>,
+    /// Asks for a level of the chosen model to be a billboard, or none, between frames.
+    pub billboard_asked: Option<Option<u32>>,
     /// The distances of the chosen model are not in its file yet.
     pub distances_changed: bool,
     /// Asks for them to be saved, between frames.
@@ -180,6 +184,7 @@ impl ModelLibrary {
             import_asked: false,
             again_asked: false,
             assign_asked: None,
+            billboard_asked: None,
             distances_changed: false,
             save_asked: false,
         };
@@ -314,6 +319,22 @@ impl ModelLibrary {
         if let Some(entry) = self.entries.iter_mut().find(|entry| entry.id == id) {
             entry.stamp = stamps(&path);
         }
+        Ok(())
+    }
+
+    /// Has the level `level` of the chosen model be a billboard, or none. The model is
+    /// read again, and the renderer takes it in.
+    pub fn set_billboard(&mut self, level: Option<u32>) -> Result<(), String> {
+        let id = self.selected().ok_or("No model is chosen.")?;
+        if self.is_busy(id) {
+            return Err("The model is being imported.".into());
+        }
+        let path = self.path(id).ok_or("The model is missing.")?;
+        let mut settings = settings::load(&path)?;
+        settings.billboard_lod = level;
+        // The materials do not change, so the comments that name them stay.
+        write_settings(&settings, &path, &|_| None)?;
+        self.scan();
         Ok(())
     }
 
@@ -547,11 +568,17 @@ impl ModelLibrary {
             if alone {
                 cache::keep_model(&kept, &model, cache.as_deref());
             }
+            let mut billboard_lod = None;
             if let Some(before) = before {
                 before.space(&mut model);
+                billboard_lod = before.billboard_lod;
             }
             let name_of = |id| deposit.name(id);
-            write_settings(&Settings::of(&model), &target, &name_of)
+            let settings = Settings {
+                billboard_lod,
+                ..Settings::of(&model)
+            };
+            write_settings(&settings, &target, &name_of)
         };
         let worker = thread::Builder::new()
             .name("model import".into())

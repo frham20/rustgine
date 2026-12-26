@@ -1,21 +1,23 @@
 //! The model of a tree for the forest of the map. The forest draws hundreds of
 //! thousands of copies of it, so its meshes are not those of the preview: the tree
-//! is coarser, and its last two levels are not the tree at all but cards that wear a
-//! picture of it, then a single triangle. It is a model like any other, in metres with
+//! is coarser, and its last two levels are not the tree at all but a billboard that
+//! wears views of it, then a single triangle. It is a model like any other, in metres with
 //! its foot at the origin; the shading of its materials says which part of a tree each
 //! one is, and the shades of its vertices how deep in the crown they are.
 
 use super::{
-    billboard::billboard,
     lod::LodDistances,
-    model::{generate, Detail, TreeMesh},
+    model::{self, generate, Detail, TreeMesh},
     params::ConiferParams,
     texture::{srgb_linear, Materials, Texture},
 };
 use crate::{
     ecs::id::ModelId,
-    models::model::{
-        bounds, Distances, Level, Material, Model, Part, Picture, Shading, Vertex, TREE_LEVELS,
+    models::{
+        impostor::{self, Frame, Surface, CELL, CUTOFF, INNER, VIEWS_AROUND},
+        model::{
+            bounds, Distances, Level, Material, Model, Part, Picture, Shading, Vertex, TREE_LEVELS,
+        },
     },
 };
 use glam::{Vec2, Vec3};
@@ -23,18 +25,16 @@ use glam::{Vec2, Vec3};
 /// The materials of the model, in the order of its list, and its pictures.
 const BARK: u32 = 0;
 const NEEDLES: u32 = 1;
-const CARDS: u32 = 2;
+const BILLBOARD: u32 = 2;
 const FAR: u32 = 3;
 const NEEDLE_PICTURE: u32 = 0;
-const CARDS_PICTURE: u32 = 1;
-/// The alpha under which a texel of a picture is cut out.
-const COVERAGE: f32 = 0.5;
+const BILLBOARD_PICTURE: u32 = 1;
 const ROUGHNESS: f32 = 0.94;
 /// Where the far triangle starts, in heights.
 const FAR_BASE: f32 = 0.05;
-/// The shade of the far triangle against the mean colour of the tree: the
-/// picture of the cards has the crown lit from nowhere, and the triangle is
-/// seen from afar through the haze.
+/// The shade of the far triangle against the mean colour of the tree: the views
+/// of the billboard have the crown lit from nowhere, and the triangle is seen
+/// from afar through the haze.
 const FAR_SHADE: f32 = 0.85;
 
 /// The model of the tree that `params` grow, under the identity `id`.
@@ -42,21 +42,24 @@ pub fn map_model(id: ModelId, params: &ConiferParams) -> Model {
     let params = params.clamped();
     let pictures = Materials::new(&params);
     let full = generate(&params, Detail::Full);
-    let board = billboard(&full, &pictures);
+    let finest = whole_tree(&full);
+    let (frame, atlas) = views(&finest, &pictures);
+    let mean = mean_of(kept(&views_from_level(&atlas).rgba));
+    let far = far_tree(&frame, &atlas, params.height_m);
     let levels: [Level; TREE_LEVELS] = [
-        whole_tree(&full),
+        finest,
         whole_tree(&generate(&params, Detail::Reduced)),
         whole_tree(&generate(&params, Detail::Low)),
-        crossed_cards(&board.mesh),
-        far_tree(&board.mesh, &board.color, params.height_m),
+        impostor::quad(&frame, BILLBOARD),
+        far,
     ];
     let (min, max) = bounds(&levels[0]);
     let part = |name: &str, color: Vec3, map: Option<u32>, shading| Material {
         name: name.into(),
         color: color.to_array(),
         roughness: ROUGHNESS,
-        cutoff: if map.is_some() { COVERAGE } else { 0.0 },
-        // The cards and the far triangle are seen from both sides.
+        cutoff: if map.is_some() { CUTOFF } else { 0.0 },
+        // The far triangle is seen from both sides.
         double_sided: true,
         color_map: map,
         shading,
@@ -70,13 +73,9 @@ pub fn map_model(id: ModelId, params: &ConiferParams) -> Model {
             Shading::Bark,
         ),
         part("Needles", Vec3::ONE, Some(NEEDLE_PICTURE), Shading::Needles),
-        part("Cards", Vec3::ONE, Some(CARDS_PICTURE), Shading::Cards),
-        part("Far", far_color(&board.color), None, Shading::Facing),
+        impostor::material(BILLBOARD_PICTURE, ROUGHNESS),
+        part("Far", mean * FAR_SHADE, None, Shading::Facing),
     ];
-    let picture = |texture: Texture| Picture {
-        size: texture.size,
-        rgba: texture.rgba,
-    };
     let [lod0, lod1, lod2, _] = LodDistances::DEFAULT.ends_m;
     Model {
         id,
@@ -92,8 +91,68 @@ pub fn map_model(id: ModelId, params: &ConiferParams) -> Model {
         bones: Vec::new(),
         levels: levels.into(),
         materials,
-        pictures: vec![picture(pictures.needles.color), picture(board.color)],
+        pictures: vec![picture(pictures.needles.color), atlas],
         tree_height_m: Some(params.height_m),
+    }
+}
+
+/// The frame and the atlas of the billboard of a tree whose finest level is `finest`.
+fn views(finest: &Level, pictures: &Materials) -> (Frame, Picture) {
+    let frame = Frame::of(finest);
+    let needles = picture(pictures.needles.color.clone());
+    // In the order of `BARK` and `NEEDLES`: the bark is flat, as the forest draws it.
+    let surfaces = [
+        Surface {
+            color: mean_color(&pictures.bark.color).to_array(),
+            map: None,
+            tiling: [1.0; 2],
+            cutoff: 0.0,
+            shaded: false,
+        },
+        Surface {
+            color: [1.0; 3],
+            map: Some(&needles),
+            tiling: [1.0; 2],
+            cutoff: CUTOFF,
+            shaded: true,
+        },
+    ];
+    let atlas = impostor::atlas(finest, &surfaces, &frame);
+    (frame, atlas)
+}
+
+/// The billboard of a tree grown at full detail, for the preview of the tree editor,
+/// which shows it as the forest does: its quad, and the atlas of its views.
+pub fn billboard_view(full: &TreeMesh, pictures: &Materials) -> (TreeMesh, Texture) {
+    let (frame, atlas) = views(&whole_tree(full), pictures);
+    let quad = impostor::quad(&frame, 0);
+    let vertices = (quad.vertices.iter())
+        .map(|v| model::Vertex {
+            position: v.position.into(),
+            normal: v.normal.into(),
+            uv: v.uv.into(),
+            occlusion: 1.0,
+        })
+        .collect();
+    let mesh = TreeMesh {
+        vertices,
+        indices: quad.indices,
+        needle_start: 0,
+        skeleton: full.skeleton.clone(),
+        min: full.min,
+        max: full.max,
+    };
+    let atlas = Texture {
+        size: atlas.size,
+        rgba: atlas.rgba,
+    };
+    (mesh, atlas)
+}
+
+fn picture(texture: Texture) -> Picture {
+    Picture {
+        size: texture.size,
+        rgba: texture.rgba,
     }
 }
 
@@ -150,35 +209,31 @@ fn whole_tree(tree: &TreeMesh) -> Level {
     level
 }
 
-/// The crossed cards, which wear the picture of the tree.
-fn crossed_cards(board: &TreeMesh) -> Level {
-    let vertices = (board.vertices.iter())
-        .map(|v| vertex(v.position, v.normal, v.uv))
-        .collect();
-    of_mesh(vertices, board.indices.clone(), CARDS)
+/// The views of the atlas that look at the tree level, its first row.
+fn views_from_level(atlas: &Picture) -> Texture {
+    let size = [atlas.size[0], CELL[1] as u32];
+    let bytes = 4 * size[0] as usize * size[1] as usize;
+    Texture {
+        size,
+        rgba: atlas.rgba[..bytes].to_vec(),
+    }
 }
 
-/// The texels of the picture of the cards that are not cut out.
-fn covered(picture: &Texture) -> impl Iterator<Item = &[u8; 4]> {
-    let texels = picture.rgba.as_chunks::<4>().0.iter();
+/// The texels of a picture that are not cut out.
+fn kept(picture: &[u8]) -> impl Iterator<Item = &[u8; 4]> {
+    let texels = picture.as_chunks::<4>().0.iter();
     texels.filter(|texel| texel[3] >= 128)
 }
 
-/// The mean colour of the tree, shaded as the far triangle is.
-fn far_color(picture: &Texture) -> Vec3 {
-    mean_of(covered(picture)) * FAR_SHADE
-}
-
-/// One triangle as wide at its foot as the tree is wide on average, which the picture
-/// of the cards measures.
-fn far_tree(board: &TreeMesh, picture: &Texture, height_m: f32) -> Level {
-    let texels = picture.size[0] as usize * picture.size[1] as usize;
-    let share = covered(picture).count() as f32 / texels.max(1) as f32;
-    let half_width = board.vertices.iter().fold(0.0f32, |widest, v| {
-        widest.max(v.position.x.abs().max(v.position.z.abs()) / height_m)
-    });
-    // The cards are as high as the tree and 2 `half_width` wide.
-    let area = share * 2.0 * half_width;
+/// One triangle as wide at its foot as the tree is wide on average, which the views of
+/// the billboard that look at it level measure.
+fn far_tree(frame: &Frame, atlas: &Picture, height_m: f32) -> Level {
+    let level = views_from_level(atlas);
+    // What a view covers of the part of its cell that the tree is drawn in.
+    let texels = VIEWS_AROUND * INNER[0] * INNER[1];
+    let share = kept(&level.rgba).count() as f32 / texels as f32;
+    // That part is as high as the frame and twice as wide as its radius.
+    let area = share * 2.0 * frame.radius * (frame.top - frame.bottom) / (height_m * height_m);
     let half = (area / (1.0 - FAR_BASE)).clamp(0.05, 0.4);
     // Lit from above, as the canopy is: the triangle turns to the camera, so any slant
     // would be lit or dark by where the sun is against it, and the far trees would go dark

@@ -25,7 +25,10 @@ use crate::{
     },
     materials::{self, Map as TextureMap, Slot, SLOTS},
     mcp::Reply,
-    models::{model::Model, settings},
+    models::{
+        model::{Model, MAX_LEVELS},
+        settings,
+    },
     textures::{self, Compression, Kind, KINDS},
     trees::{
         file::Tree,
@@ -381,8 +384,7 @@ fn model_value(state: &EditorState, asset: &Asset) -> Result<Value, String> {
         .map(|level| json!({ "vertices": level.vertices.len(), "triangles": level.triangles() }))
         .collect();
     let materials: Vec<Value> = model
-        .materials
-        .iter()
+        .own_materials()
         .map(|material| {
             let link = material.link.and_then(|id| state.materials.name(id));
             json!({ "name_in_model": material.name, "library_material": link })
@@ -394,6 +396,7 @@ fn model_value(state: &EditorState, asset: &Asset) -> Result<Value, String> {
         "levels": levels,
         "levels_end_m": model.distances.ends_m.map(rounded),
         "hide_m": rounded(model.distances.hide_m.unwrap_or(0.0)),
+        "billboard_lod": model.billboard_level().unwrap_or(0),
         "materials": materials,
         "warnings": model.warnings,
         "used_by": model_users(state, id),
@@ -475,7 +478,7 @@ const MATERIAL_KEYS: [&str; 10] = [
     "name",
 ];
 const TEXTURE_KEYS: [&str; 4] = ["type", "compression", "mipmaps", "cutout_coverage"];
-const MODEL_KEYS: [&str; 3] = ["levels_end_m", "hide_m", "materials"];
+const MODEL_KEYS: [&str; 4] = ["levels_end_m", "hide_m", "billboard_lod", "materials"];
 
 /// Refuses values that are not those of the kind.
 fn only_of(args: Args, keys: &[&str]) -> Result<(), String> {
@@ -625,11 +628,17 @@ fn edit_model(state: &mut EditorState, asset: &Asset, args: Args) -> Result<(), 
     if let Some(hide) = args.number("hide_m")? {
         settings.hide_m = Some(hide.max(0.0));
     }
+    if let Some(level) = args.number("billboard_lod")? {
+        let most = (MAX_LEVELS - 1) as f32;
+        if level.fract() != 0.0 || !(0.0..=most).contains(&level) {
+            return Err(format!("`billboard_lod` is 0 for none, or 1 to {most}."));
+        }
+        settings.billboard_lod = (level > 0.0).then_some(level as u32);
+    }
     if let Some(given) = args.object("materials")? {
         // One entry for each material of the source, in its order.
         let mut worn: Vec<settings::Worn> = model
-            .materials
-            .iter()
+            .own_materials()
             .map(|material| settings::Worn {
                 name: material.name.clone(),
                 material: material.link,

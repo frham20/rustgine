@@ -53,6 +53,8 @@ pub(super) struct ModelPipes {
     front: ID3D12PipelineState,
     both_sides: ID3D12PipelineState,
     wireframe: ID3D12PipelineState,
+    billboard: ID3D12PipelineState,
+    billboard_wireframe: ID3D12PipelineState,
 }
 
 impl ModelPipes {
@@ -75,7 +77,20 @@ impl ModelPipes {
                 cull,
             )
         };
+        let turned = |pixel, depth| {
+            pipeline(
+                device,
+                root,
+                shader!("model_preview_billboard_vs"),
+                pixel,
+                &layout,
+                depth,
+                D3D12_CULL_MODE_NONE,
+            )
+        };
         Ok(Self {
+            billboard: turned(shader!("model_preview_ps"), Depth::Written)?,
+            billboard_wireframe: turned(shader!("model_preview_wire_ps"), Depth::Wireframe)?,
             front: lit(D3D12_CULL_MODE_BACK)?,
             both_sides: lit(D3D12_CULL_MODE_NONE)?,
             wireframe: pipeline(
@@ -103,9 +118,13 @@ impl ModelPipes {
         models.draw_alone(list, heap, what, roots, |faces| match faces {
             ModelFaces::Front => &self.front,
             ModelFaces::TwoSided | ModelFaces::Cutout | ModelFaces::Tree => &self.both_sides,
+            ModelFaces::Billboard => &self.billboard,
         });
         if preview.view.mode == ViewMode::Wireframe {
-            models.draw_alone(list, heap, what, roots, |_| &self.wireframe);
+            models.draw_alone(list, heap, what, roots, |faces| match faces {
+                ModelFaces::Billboard => &self.billboard_wireframe,
+                _ => &self.wireframe,
+            });
         }
     }
 }

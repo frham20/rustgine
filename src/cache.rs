@@ -9,11 +9,14 @@ use crate::{
         biome::{Source, TreeKind},
     },
     content,
-    ecs::id::ModelId,
+    ecs::id::{MaterialId, ModelId, TextureId},
+    materials::{self, Pbr, Slot},
     models::{
         self,
         file::{write, Reader, Writer},
-        model::Model,
+        impostor::{self, Frame, Surface},
+        model::{Model, Picture, MAX_LEVELS},
+        picture,
         settings::{self, Settings},
         usd,
     },
@@ -25,6 +28,7 @@ use crate::{
     },
 };
 use std::{
+    borrow::Cow,
     env, fs,
     path::{Path, PathBuf},
 };
@@ -38,7 +42,10 @@ const TEXTURE_EXTENSION: &str = "tex";
 /// Changes when what is imported from the same file does.
 const MODEL_VERSION: u32 = 2;
 /// Changes when what is grown from the same parameters does.
-const TREE_VERSION: u32 = 2;
+const TREE_VERSION: u32 = 3;
+/// Changes when the atlas of a billboard is drawn otherwise from the same model.
+const BILLBOARD_VERSION: u32 = 1;
+const BILLBOARD_EXTENSION: &str = "billboard.png";
 /// The formats, by the number that an entry gives them.
 const FORMATS: [Format; 7] = [
     Format::Rgba8,
@@ -179,17 +186,36 @@ pub fn keep_model(source: &Path, model: &Model, cache: Option<&Path>) {
 pub fn model(path: &Path, cache: Option<&Path>) -> Result<(Model, bool), String> {
     let settings = settings::load(path)?;
     let source = settings::source_path(path).ok_or("The file of its geometry is missing.")?;
+    let (mut model, made) = geometry(path, &source, &settings, cache)?;
+    let mut drawn = false;
+    if let Some(level) = settings.billboard_lod {
+        // It takes the place of a level, or comes after the last of a shorter chain.
+        let at = (level as usize).min(model.levels.len()).min(MAX_LEVELS - 1);
+        drawn = billboard(&mut model, at, content::root().as_deref(), cache);
+        // The distances of the levels that it has now.
+        settings.space(&mut model);
+    }
+    Ok((model, made || drawn))
+}
+
+/// The model of `source` with the settings of the text at `path`, without a billboard.
+fn geometry(
+    path: &Path,
+    source: &Path,
+    settings: &Settings,
+    cache: Option<&Path>,
+) -> Result<(Model, bool), String> {
     let is_cooked = source
         .extension()
         .is_some_and(|extension| extension.eq_ignore_ascii_case(models::file::EXTENSION));
     // It is in the form of the cache already.
     if is_cooked {
-        let mut model = models::file::load(&source)?;
+        let mut model = models::file::load(source)?;
         settings.apply(&mut model);
         return Ok((model, false));
     }
-    let bytes = fs::read(&source).map_err(|error| error.to_string())?;
-    let entry = cache.map(|cache| model_entry(cache, &bytes, &settings));
+    let bytes = fs::read(source).map_err(|error| error.to_string())?;
+    let entry = cache.map(|cache| model_entry(cache, &bytes, settings));
     let held = entry
         .as_ref()
         .and_then(|entry| models::file::load(entry).ok());
@@ -197,7 +223,7 @@ pub fn model(path: &Path, cache: Option<&Path>) -> Result<(Model, bool), String>
     let mut model = match held {
         Some(model) => model,
         None => {
-            let (mut model, _) = usd::import(&source, settings.id, settings.replaced())?;
+            let (mut model, _) = usd::import(source, settings.id, settings.replaced())?;
             // The pictures of the materials that the library has are not kept.
             settings.link(&mut model);
             if let Some(entry) = entry {
@@ -218,6 +244,180 @@ pub fn model(path: &Path, cache: Option<&Path>) -> Result<(Model, bool), String>
     let name = source.file_name().unwrap_or_default();
     model.source = name.to_string_lossy().into_owned();
     Ok((model, made))
+}
+
+/// How the triangles of a material of a model look in the views of its billboard.
+struct Worn {
+    color: [f32; 3],
+    tiling: [f32; 2],
+    cutoff: f32,
+    map: Map,
+}
+
+/// Where the colours of a material come from.
+enum Map {
+    None,
+    /// The picture at this place among those of the model.
+    Own(usize),
+    /// A texture of the library, which is only decoded if the atlas has to be drawn.
+    Library(textures::file::Source),
+}
+
+/// The material of the library that `id` names, in the content folder `content`.
+fn library_material(content: &Path, id: MaterialId) -> Option<Pbr> {
+    content::files(content, materials::file::SUFFIX)
+        .into_iter()
+        .filter_map(|(_, path)| materials::file::load(&path).ok())
+        .find_map(|(found, material)| (found == id).then_some(material))
+}
+
+/// The files of the texture of the library that `id` names.
+fn library_texture(content: &Path, id: TextureId) -> Option<textures::file::Source> {
+    let (_, path) = content::files(content, textures::file::SUFFIX)
+        .into_iter()
+        .find(|(_, path)| textures::file::load_header(path).is_ok_and(|(found, _)| found == id))?;
+    textures::file::Source::read(&path).ok()
+}
+
+/// What each material of `model` looks like: the material of the library that it
+/// refers to, or else what the model holds itself.
+fn worn(model: &Model, content: Option<&Path>) -> Vec<Worn> {
+    model
+        .materials
+        .iter()
+        .map(|material| {
+            let linked = material.link.and_then(|id| library_material(content?, id));
+            match linked {
+                Some(linked) => Worn {
+                    color: linked.params.color,
+                    tiling: linked.params.tiling,
+                    cutoff: linked.params.cutoff,
+                    map: linked
+                        .map(Slot::Color)
+                        .and_then(|map| library_texture(content?, map.texture))
+                        .map_or(Map::None, Map::Library),
+                },
+                None => Worn {
+                    color: material.color,
+                    tiling: [1.0; 2],
+                    cutoff: material.cutoff,
+                    map: material
+                        .color_map
+                        .map_or(Map::None, |picture| Map::Own(picture as usize)),
+                },
+            }
+        })
+        .collect()
+}
+
+/// Where the atlas of the billboard of `model` is kept: by all that it is drawn from.
+fn billboard_entry(cache: &Path, model: &Model, worn: &[Worn]) -> PathBuf {
+    let mut hasher = blake3::Hasher::new();
+    hasher.update(&BILLBOARD_VERSION.to_le_bytes());
+    let finest = &model.levels[0];
+    let floats = finest
+        .vertices
+        .iter()
+        .flat_map(|v| v.position.into_iter().chain(v.uv))
+        .chain(finest.shades.iter().copied());
+    for value in floats {
+        hasher.update(&value.to_le_bytes());
+    }
+    let words = finest.indices.iter().copied().chain(
+        finest
+            .parts
+            .iter()
+            .flat_map(|part| [part.material, part.first, part.count]),
+    );
+    for word in words {
+        hasher.update(&word.to_le_bytes());
+    }
+    for worn in worn {
+        let numbers = worn.color.into_iter().chain(worn.tiling);
+        for value in numbers.chain([worn.cutoff]) {
+            hasher.update(&value.to_le_bytes());
+        }
+        match &worn.map {
+            Map::None => {
+                hasher.update(&[0]);
+            }
+            Map::Own(picture) => {
+                hasher.update(&[1]);
+                if let Some(picture) = model.pictures.get(*picture) {
+                    hasher.update(&picture.rgba);
+                }
+            }
+            Map::Library(source) => {
+                hasher.update(&[2]);
+                source.hash(&mut hasher);
+            }
+        }
+    }
+    let name = hasher.finalize().to_hex();
+    cache.join(format!("{name}.{BILLBOARD_EXTENSION}"))
+}
+
+/// Draws the atlas of the billboard of `model` in `frame`.
+fn draw_billboard(model: &Model, worn: Vec<Worn>, frame: &Frame) -> Picture {
+    let (looks, maps): (Vec<_>, Vec<_>) = worn
+        .into_iter()
+        .map(|worn| ((worn.color, worn.tiling, worn.cutoff), worn.map))
+        .unzip();
+    // Those of the library are decoded first, and live as long as the drawing.
+    let maps: Vec<Option<Cow<Picture>>> = maps
+        .into_iter()
+        .map(|map| match map {
+            Map::None => None,
+            Map::Own(picture) => model.pictures.get(picture).map(Cow::Borrowed),
+            Map::Library(source) => source
+                .texture()
+                .and_then(|(_, texture)| picture::decode(&texture.picture))
+                .ok()
+                .map(Cow::Owned),
+        })
+        .collect();
+    let surfaces: Vec<Surface> = looks
+        .into_iter()
+        .zip(&maps)
+        .map(|((color, tiling, cutoff), map)| Surface {
+            color,
+            map: map.as_deref(),
+            tiling,
+            cutoff,
+            shaded: false,
+        })
+        .collect();
+    impostor::atlas(&model.levels[0], &surfaces, frame)
+}
+
+/// Makes the level `at` of `model` its billboard, whose atlas comes from the cache if it
+/// is there, or else is drawn and kept. Returns whether it had to be drawn.
+fn billboard(model: &mut Model, at: usize, content: Option<&Path>, cache: Option<&Path>) -> bool {
+    let frame = Frame::of(&model.levels[0]);
+    let worn = worn(model, content);
+    let entry = cache.map(|cache| billboard_entry(cache, model, &worn));
+    let held = entry
+        .as_ref()
+        .and_then(|entry| picture::decode(&fs::read(entry).ok()?).ok());
+    let drawn = held.is_none();
+    let atlas = held.unwrap_or_else(|| {
+        let atlas = draw_billboard(model, worn, &frame);
+        if let Some(entry) = entry {
+            let kept = entry
+                .parent()
+                .map_or(Ok(()), fs::create_dir_all)
+                .and_then(|()| {
+                    let bytes = picture::encode(&atlas).map_err(std::io::Error::other)?;
+                    write(&bytes, &entry)
+                });
+            if let Err(error) = kept {
+                eprintln!("Could not keep a billboard in the cache: {error}");
+            }
+        }
+        atlas
+    });
+    impostor::replace(model, at, &frame, atlas);
+    drawn
 }
 
 /// The identity of the model of the conifer that `params` grow: of all that it is grown

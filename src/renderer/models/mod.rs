@@ -476,8 +476,15 @@ impl Models {
                 |material| self.worn(ready, material, None),
                 (level, ModelMotion::Scattered),
                 [MODEL_PICTURES_ROOT, MODEL_MATERIAL_ROOT],
-                // The shadow of a part of a conifer turns and widens as it does.
-                |faces| pass.is_some() || matches!(faces, ModelFaces::Cutout | ModelFaces::Tree),
+                // The shadow of a part of a conifer turns and widens as it does, and that of
+                // a billboard is cut out of its atlas.
+                |faces| {
+                    pass.is_some()
+                        || matches!(
+                            faces,
+                            ModelFaces::Cutout | ModelFaces::Tree | ModelFaces::Billboard
+                        )
+                },
                 &mut set,
                 &|faces, motion| match pass {
                     Some(pass) => self.pipes.surface(faces, motion, pass),
@@ -722,7 +729,7 @@ impl Models {
                 (batch.level, motion),
                 [MODEL_PICTURES_ROOT, MODEL_MATERIAL_ROOT],
                 // The shadow of what is not cut out has no pixel shader.
-                |faces| !shadow || faces == ModelFaces::Cutout,
+                |faces| !shadow || matches!(faces, ModelFaces::Cutout | ModelFaces::Billboard),
                 &mut set,
                 &pipeline,
                 |part| list.DrawIndexedInstanced(part.count, copies, part.first, 0, 0),
@@ -733,7 +740,9 @@ impl Models {
     /// What the material at `index` of a model looks like: the material of the library
     /// that it refers to, or `instead`, once it is there, and else what the model holds.
     fn worn<'a>(&'a self, ready: &'a Ready, index: usize, instead: Option<MaterialId>) -> &'a Look {
+        // A billboard keeps its atlas, whatever the model wears.
         instead
+            .filter(|_| ready.gpu.materials[index].shading == Shading::Surface)
             .or(ready.gpu.materials[index].link)
             .and_then(|id| self.materials.get(&id)?.ready.as_ref())
             .map_or(&ready.looks[index], |material| &material.look)
@@ -892,7 +901,11 @@ impl Look {
         // Its surface has the roughness in the green and the metal in the blue.
         let mut look = Self::of_library(&params, worn, [1, 2], slot);
         if material.shading != Shading::Surface {
-            look.faces = ModelFaces::Tree;
+            // A billboard of a model that is not a conifer has shaders of its own.
+            look.faces = match tree_height_m {
+                Some(_) => ModelFaces::Tree,
+                None => ModelFaces::Billboard,
+            };
             look.constants.bits |= (material.shading as u32) << SHADING;
             look.constants.tree_height = tree_height_m.unwrap_or(1.0);
         }
