@@ -62,6 +62,8 @@ Result (Opus 5.6 Medium, Blender MCP + Free for use textures)
 
 ## Screenshots
 <img width="2560" height="1417" alt="Rustgine  _  Terrain editor 12_25_2026 10_46_22 PM" src="https://github.com/user-attachments/assets/bd0e6ffe-8239-42eb-a24f-38481e09eba6" />
+<img width="2560" height="1417" alt="Rustgine  _  Terrain editor 12_25_2026 10_52_55 PM" src="https://github.com/user-attachments/assets/76a701ce-334a-4660-8696-38ebda443034" />
+
 
 ## Old Screenshots
 <img width="2816" height="1578" alt="Rustgine  _  Terrain editor 12_24_2026 10_54_10 AM" src="https://github.com/user-attachments/assets/1596435b-7c85-4aaf-8569-a539dfc39955" />
