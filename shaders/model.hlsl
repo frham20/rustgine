@@ -110,13 +110,21 @@ BillboardSurface turned(ModelVertex v, Placement at) {
     float3 a = cross(at.y.xyz, at.z.xyz), b = cross(at.z.xyz, at.x.xyz), c = cross(at.x.xyz, at.y.xyz);
     float3 local = a * toViewer.x + b * toViewer.y + c * toViewer.z;
     Billboard corner = billboard(v.p, v.n, v.uv, local, BILLBOARD_SOLID);
-    // In the shadow map it stands behind the model as the Sun sees it, which leaves the
-    // shadow where it is and keeps the quad that the camera sees out of it.
-    if (modelPass == 1) corner.position -= local * (v.n.x / max(length(local), 1e-30));
+    // The shadow quad stands toward the Sun from the model by its radius, which leaves the
+    // shadow where it is. Behind, the ground would cut away the foot of that of a wide one.
+    if (modelPass == 1) corner.position += local * (v.n.x / max(length(local), 1e-30));
     ModelVertex made = { corner.position, corner.normal, corner.uv };
     BillboardSurface o;
     o.surface = placed(made, at);
-    o.lift = billboardLift(o.surface.toSurface + camera.xyz - world, sun.xyz);
+    float radius = v.n.x * max(length(at.x.xyz), max(length(at.y.xyz), length(at.z.xyz)));
+    if (modelPass != 1) {
+        // The quad stands at the middle of the model, and the ground would hide the foot of a
+        // wide one: it is brought nearer by the radius, along the lines to the eye, which
+        // leaves the picture as it is.
+        o.surface.toSurface *= max(1 - radius / max(distance(camera.xyz, world), 1e-3), 0.5);
+        o.surface.position = projectView(o.surface.toSurface + camera.xyz);
+    }
+    o.lift = billboardLift(o.surface.toSurface + camera.xyz - world, sun.xyz) + radius;
     return o;
 }
 

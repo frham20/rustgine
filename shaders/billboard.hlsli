@@ -21,11 +21,11 @@ float3 billboardMiddle(float3 position, float3 frame, float2 corner) {
     return float3(position.x - (corner.x * 2 - 1) * frame.x, (frame.y + frame.z) * 0.5, position.z);
 }
 
-// The quad that casts the shadow of a billboard stands behind its model as the Sun sees it, and
-// cuts across the quad that the camera sees. A point of the latter, `fromMiddle` of the middle
-// of the model, looks for its shadow this far toward the Sun (behind, if negative): on a plane
-// that faces the Sun just in front of the middle, where its own shadow does not reach, and
-// which is the same from wherever the camera looks. `toSun` is of length one.
+// The quad that casts the shadow of a billboard cuts across the quad that the camera sees. A
+// point of the latter, `fromMiddle` of the middle of the model, looks for its shadow this far
+// toward the Sun (behind, if negative): on a plane that faces the Sun just in front of the
+// middle, where its own shadow does not reach, and which is the same from wherever the camera
+// looks. `toSun` is of length one. A shadow quad that stands in front of the middle adds how far.
 float billboardLift(float3 fromMiddle, float3 toSun) {
     return 0.5 - dot(fromMiddle, toSun);
 }
