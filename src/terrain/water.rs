@@ -20,6 +20,7 @@ use super::{
 use field::Field;
 use glam::{UVec2, Vec2};
 use rayon::prelude::*;
+use std::sync::Arc;
 
 /// The level of a sample that carries no water.
 pub const DRY: f32 = f32::MIN;
@@ -44,14 +45,14 @@ pub struct Relief {
     /// The heights on the coarse grid. Empty where it is the grid of the map.
     coarse: Vec<f32>,
     /// Those of the samples of the map.
-    fine: Vec<f32>,
+    fine: Arc<Vec<f32>>,
     fine_samples: usize,
     water_level: f32,
 }
 
 impl Relief {
     /// Takes `heights`, which are those of `map` or another relief on its grid.
-    pub fn new(map: &TerrainMap, heights: &[f32]) -> Self {
+    pub fn new(map: &TerrainMap, heights: Arc<Vec<f32>>) -> Self {
         let factor = flow_factor(map.cells, map.step_m);
         let samples = (map.cells / factor) as usize + 1;
         let (row, step) = (map.samples() as usize, factor as usize);
@@ -67,7 +68,7 @@ impl Relief {
             samples,
             step_m: map.step_m * factor as f32,
             coarse,
-            fine: heights.to_vec(),
+            fine: heights,
             fine_samples: row,
             water_level: map.water_level,
         }
@@ -283,7 +284,10 @@ mod tests {
             }
             height
         });
-        let water = Water::new(Relief::new(&map, &map.heights), &RiverParams::default());
+        let water = Water::new(
+            Relief::new(&map, map.heights.clone()),
+            &RiverParams::default(),
+        );
         let (mut lake, mut upstream) = (0, 0);
         let samples = map.samples() as i32;
         for z in 0..samples {

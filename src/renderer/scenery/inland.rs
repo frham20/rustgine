@@ -5,12 +5,8 @@ use crate::{
     gpu::{buffer, upload, upload_to_gpu},
     pipeline::{TERRAIN_PATCHES_ROOT, WATER_VERTICES_ROOT},
     terrain::{
-        map::TerrainMap,
         quadtree::{select_within, square_of, Lod, View},
-        water::{
-            patches::{Patches, Square},
-            Water,
-        },
+        water::patches::{Patches, Square},
         Terrain,
     },
 };
@@ -29,10 +25,8 @@ impl Inland {
         device: &ID3D12Device,
         list: &ID3D12GraphicsCommandList,
         staging: &mut Vec<ID3D12Resource>,
-        map: &TerrainMap,
-        water: &Water,
+        patches: Patches,
     ) -> Result<Option<Self>> {
-        let patches = Patches::new(water, map);
         if patches.vertices.is_empty() {
             return Ok(None);
         }

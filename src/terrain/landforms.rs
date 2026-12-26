@@ -20,6 +20,49 @@ pub fn forest_density(p: Vec2, altitude: f32, slope: f32, water_level: f32) -> f
         * smoothstep(0.17, 0.55, stand)
 }
 
+/// The texels of `rects`, on a map of `side` texels a side, as rectangles that do not
+/// overlap: the runs of each row, joined with those of the row before that they repeat.
+fn union(side: u32, rects: impl Iterator<Item = DirtyRect>) -> Vec<DirtyRect> {
+    let side = side as usize;
+    let mut covered = vec![false; side * side];
+    for rect in rects {
+        for z in rect.min.y as usize..rect.max.y as usize {
+            covered[z * side + rect.min.x as usize..z * side + rect.max.x as usize].fill(true);
+        }
+    }
+    let mut joined: Vec<DirtyRect> = Vec::new();
+    // Those that reach the row before.
+    let mut open: Vec<usize> = Vec::new();
+    for (z, row) in (0..).zip(covered.chunks_exact(side)) {
+        let mut reached = Vec::new();
+        let mut x = 0;
+        while x < side {
+            if !row[x] {
+                x += 1;
+                continue;
+            }
+            let min = x as u32;
+            while x < side && row[x] {
+                x += 1;
+            }
+            let max = x as u32;
+            let above =
+                (open.iter().copied()).find(|&i| joined[i].min.x == min && joined[i].max.x == max);
+            let i = above.unwrap_or_else(|| {
+                joined.push(DirtyRect {
+                    min: UVec2::new(min, z),
+                    max: UVec2::new(max, z),
+                });
+                joined.len() - 1
+            });
+            joined[i].max.y = z + 1;
+            reached.push(i);
+        }
+        open = reached;
+    }
+    joined
+}
+
 // Metres per texel of the inner landform map of a 5 km terrain.
 const INNER_TEXEL_M: f32 = 5_000.0 / 256.0;
 
@@ -32,6 +75,7 @@ pub fn outer_span(side_m: f32) -> f32 {
 /// texels that it can change. Texel centers cover the basin and the outer ranges
 /// independently. Channels record shelter, uphill scree sources, the density
 /// used to scatter trees and the share of water and its banks.
+#[derive(Clone)]
 pub struct Landforms {
     /// Texels per side of both maps.
     pub side: u32,
@@ -237,20 +281,29 @@ impl Landforms {
         let mut patches = Vec::new();
         for (layer, heights) in self.heights.iter_mut().enumerate() {
             let grid = Grid::new(map, self.side, layer);
-            let changed: Vec<DirtyRect> = if edge && !grid.inner {
+            let all = edge && !grid.inner;
+            // The areas of many changes overlap: each texel is computed once.
+            let changed = if all {
                 vec![grid.all()]
             } else {
-                rects
-                    .iter()
-                    .map(|&rect| grid.texels_under(map, rect))
-                    .collect()
+                union(
+                    self.side,
+                    rects.iter().map(|&rect| grid.texels_under(map, rect)),
+                )
             };
             // Every elevation first: the analysis of one area reads its neighbours.
             for &texels in &changed {
                 grid.sample(heights, map, around, texels);
             }
-            patches.extend(changed.into_iter().map(|texels| {
-                let texels = grid.analysis_of(texels);
+            let analysed = if all {
+                changed
+            } else {
+                union(
+                    self.side,
+                    changed.iter().map(|&texels| grid.analysis_of(texels)),
+                )
+            };
+            patches.extend(analysed.into_iter().map(|texels| {
                 let rgba = grid.analyse(heights, around, water, texels);
                 LandformPatch {
                     layer,

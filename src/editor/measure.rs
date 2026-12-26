@@ -391,7 +391,7 @@ impl Measure {
             let t = Instant::now();
             let again = file::load(&path)?.0;
             let load = t.elapsed().as_secs_f64() * 1000.0;
-            let off_m = (again.heights.iter().zip(&map.heights))
+            let off_m = (again.heights.iter().zip(map.heights.iter()))
                 .fold(0.0_f32, |off, (a, b)| off.max((a - b).abs()));
             println!(
                 "FILE save_ms={save:.0} load_ms={load:.0} bytes={bytes} same_cells={} same_vista={} heights_off_mm={:.2} vista={:?}",

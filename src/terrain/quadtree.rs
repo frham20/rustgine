@@ -432,12 +432,13 @@ mod tests {
             let side = cells as f32 * step_m;
             let mut map = TerrainMap::flat(1000.0, 4.0);
             (map.cells, map.step_m) = (cells, step_m);
-            map.heights = (0..map.samples().pow(2))
+            let heights = (0..map.samples().pow(2))
                 .map(|i| {
                     let p = UVec2::new(i % map.samples(), i / map.samples()).as_vec2();
                     300.0 + 90.0 * (p.x * 0.013).sin() * (p.y * 0.017).cos() + (p.x * p.y) % 7.0
                 })
                 .collect();
+            map.heights = std::sync::Arc::new(heights);
             let pyramid = Pyramid::new(&map);
             (0..48usize).into_par_iter().for_each(|place| {
                 let turn = place as f32 * 2.399_963;

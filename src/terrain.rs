@@ -101,7 +101,7 @@ impl Terrain {
             pyramid: Pyramid::new(map),
             constants: constants(map),
             map: TerrainMap {
-                heights: Vec::new(),
+                heights: Default::default(),
                 trees: Default::default(),
                 biome: map.biome.clone(),
                 roads: RoadLayer::shown(map.roads.shape()),
@@ -142,7 +142,9 @@ impl Terrain {
         self.map.water_level = map.water_level;
         self.map.forest = map.forest;
         self.map.vista = map.vista;
-        self.map.heights.clone_from(&map.heights);
+        // A copy of its own: were they shared, the first stroke of the brush would
+        // copy them all over again.
+        self.map.heights = Arc::new(map.heights.to_vec());
         self.map.trees.clone_from(&map.trees);
         self.set_roads(map.roads.shape());
         self.map.biome.clone_from(&map.biome);

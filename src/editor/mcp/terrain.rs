@@ -169,7 +169,7 @@ pub fn generated(context: &mut Context, installed: u32) -> Option<Result<Reply, 
 fn statistics(map: &TerrainMap) -> Value {
     let (mut min, mut max, mut sum) = (f32::MAX, f32::MIN, 0.0_f64);
     let mut under = 0usize;
-    for &height in &map.heights {
+    for &height in map.heights.iter() {
         min = min.min(height);
         max = max.max(height);
         sum += f64::from(height);

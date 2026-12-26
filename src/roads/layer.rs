@@ -17,7 +17,7 @@ pub struct RoadLayer {
     network: RoadNetwork,
     /// The relief without the roads, as long as `TerrainMap::heights`, or empty while there
     /// are none.
-    natural: Vec<f32>,
+    natural: Arc<Vec<f32>>,
     shape: Arc<Shape>,
 }
 
@@ -48,6 +48,11 @@ impl RoadLayer {
 impl TerrainMap {
     /// The relief as it is without roads.
     pub fn natural(&self) -> &[f32] {
+        self.natural_shared()
+    }
+
+    /// `natural`, for a thread that keeps it while the map is edited.
+    pub fn natural_shared(&self) -> &Arc<Vec<f32>> {
         if self.roads.natural.is_empty() {
             &self.heights
         } else {
@@ -87,7 +92,7 @@ impl TerrainMap {
         let changed = self.lay_roads(DirtyRect::EMPTY);
         if self.roads.network.is_empty() {
             // The ground is the natural one again.
-            self.roads.natural = Vec::new();
+            self.roads.natural = Arc::default();
         }
         changed
     }
@@ -199,7 +204,7 @@ mod tests {
         let mut map = plain.clone();
         map.set_roads(roads());
         assert!(map.heights != plain.heights);
-        assert!(map.natural() == plain.heights);
+        assert!(map.natural() == &plain.heights[..]);
         // An edit under a road, then the same relief and roads from nothing.
         let dig = |map: &mut TerrainMap| {
             let rect = DirtyRect {
@@ -209,7 +214,7 @@ mod tests {
             for z in rect.min.y..rect.max.y {
                 for x in rect.min.x..rect.max.x {
                     let i = map.index(x, z);
-                    map.heights[i] -= 6.0;
+                    Arc::make_mut(&mut map.heights)[i] -= 6.0;
                 }
             }
             rect

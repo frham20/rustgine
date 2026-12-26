@@ -17,6 +17,7 @@ use crate::{
         SurfaceViews, Terrain,
     },
 };
+use std::sync::Arc;
 use windows::{
     core::Result,
     Win32::Graphics::{Direct3D12::*, Dxgi::Common::DXGI_FORMAT_R8G8B8A8_UNORM},
@@ -78,7 +79,10 @@ pub(super) struct RenderScene {
     /// The view of the paint.
     paint_srv: D3D12_CPU_DESCRIPTOR_HANDLE,
     /// The lakes and rivers of the terrain, if it has any.
-    pub(super) water: Option<Water>,
+    pub(super) water: Option<Arc<Water>>,
+    /// Counts the times that the meshes of the water or the landform maps were made
+    /// again outside an update that follows the water, which then starts over.
+    pub(super) rebuilds: u64,
     terrain_graphics: TerrainGraphics,
     pub(super) landforms: LandformMaps,
     landform_srv: D3D12_CPU_DESCRIPTOR_HANDLE,
@@ -153,6 +157,7 @@ impl RenderScene {
             ground,
             paint_srv,
             water: None,
+            rebuilds: 0,
             terrain,
             grass,
             terrain_graphics: pipelines.terrain,
@@ -210,6 +215,7 @@ impl RenderScene {
         list: &ID3D12GraphicsCommandList,
         staging: &mut Vec<ID3D12Resource>,
     ) -> Result<()> {
+        self.rebuilds += 1;
         let around = Surroundings::new(self.terrain.map());
         self.landforms = upload_landforms(
             device,
@@ -217,7 +223,7 @@ impl RenderScene {
             staging,
             &self.terrain,
             &around,
-            self.water.as_ref(),
+            self.water.as_deref(),
             self.landform_srv,
         )?;
         Ok(())

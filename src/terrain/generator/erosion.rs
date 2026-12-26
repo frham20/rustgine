@@ -123,7 +123,7 @@ pub fn erode(
     }
 
     // The base relief at every resolution, finest first.
-    let mut base = vec![map.heights.clone()];
+    let mut base = vec![map.heights.to_vec()];
     for level in 0..levels {
         let n = (map.cells >> level) as usize + 1;
         base.push(restrict(&base[level as usize], n));
@@ -201,7 +201,7 @@ pub fn erode(
     clock.stage("erosion fill_pits");
     tracker.advance(samples(0) * 2.0);
 
-    map.heights = field.z;
+    map.heights = std::sync::Arc::new(field.z);
     field.sediment
 }
 

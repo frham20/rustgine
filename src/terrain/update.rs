@@ -156,7 +156,7 @@ impl Terrain {
             found
         };
         let rows = map.index(0, rect.min.y)..map.index(0, rect.max.y);
-        let found: Vec<_> = self.map.heights[rows]
+        let found: Vec<_> = std::sync::Arc::make_mut(&mut self.map.heights)[rows]
             .par_chunks_mut(map.samples() as usize)
             .enumerate()
             .flat_map_iter(|(i, heights)| row(rect.min.y + i as u32, heights))

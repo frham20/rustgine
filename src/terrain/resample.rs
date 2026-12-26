@@ -85,7 +85,11 @@ impl TerrainMap {
         let mut map = Self {
             cells,
             step_m,
-            heights: resample(self.natural(), self.samples() as usize, cells as usize + 1),
+            heights: std::sync::Arc::new(resample(
+                self.natural(),
+                self.samples() as usize,
+                cells as usize + 1,
+            )),
             trees: self.trees.clone(),
             biome: self.biome.clone(),
             roads: RoadLayer::default(),

@@ -9,7 +9,8 @@ mod meshes;
 use self::forest::{forest_grid, scatter_tile, tiles_under, Tile, TileTrees};
 use self::grove::Grove;
 use self::inland::{Inland, InlandPatches};
-use self::meshes::{lake_mesh, on_edge, outer_ranges, water_changed, water_spills, GpuMesh};
+pub(super) use self::meshes::{lake_mesh, on_edge, water_changed, water_spills, Mesh};
+use self::meshes::{outer_ranges, GpuMesh};
 use super::models::{Models, Scattered};
 use crate::{
     biomes::biome::{Biome, TreeKind},
@@ -24,7 +25,7 @@ use crate::{
         quadtree::{Lod, View},
         surroundings::Surroundings,
         trees::Area,
-        water::Water,
+        water::{patches::Patches, Water},
         Changes, Projection, Terrain,
     },
     trees::{lod::LodDistances, params::ConiferParams},
@@ -62,6 +63,16 @@ pub(super) struct Follow<'a> {
     pub changes: &'a Changes,
     /// Those and the areas where the water or its banks changed.
     pub scenery: &'a Changes,
+    /// The meshes of the water, where another thread built them.
+    pub meshes: Option<WaterMeshes>,
+}
+
+/// The meshes of the water of a map, as the CPU builds them.
+pub(super) struct WaterMeshes {
+    pub inland: Patches,
+    /// The sea, where the changes can have moved it, and whether water spills over
+    /// the edge of the map.
+    pub lake: Option<(Mesh, bool)>,
 }
 
 /// The parts of the scenery that follow the map.
@@ -116,11 +127,8 @@ unsafe fn upload_lake(
     device: &ID3D12Device,
     list: &ID3D12GraphicsCommandList,
     staging: &mut Vec<ID3D12Resource>,
-    map: &TerrainMap,
-    around: &Surroundings,
-    water_level: f32,
+    lake: Mesh,
 ) -> Result<Option<GpuMesh>> {
-    let lake = lake_mesh(map, around, water_level);
     (!lake.indices.is_empty())
         .then(|| GpuMesh::upload(lake, device, list, staging))
         .transpose()
@@ -134,7 +142,7 @@ unsafe fn upload_inland(
     water: Option<&Water>,
 ) -> Result<Option<Inland>> {
     match water {
-        Some(water) => Inland::upload(device, list, staging, map, water),
+        Some(water) => Inland::upload(device, list, staging, Patches::new(water, map)),
         None => Ok(None),
     }
 }
@@ -152,7 +160,7 @@ impl Scenery {
         let water_level = terrain.constants().water_level;
         let groves = upload_groves(device, list, staging, map, water_level, water)?;
         Ok(Self {
-            lake: upload_lake(device, list, staging, map, around, water_level)?,
+            lake: upload_lake(device, list, staging, lake_mesh(map, around, water_level))?,
             lake_spills: water_spills(map, water_level),
             inland: upload_inland(device, list, staging, map, water)?,
             ranges: GpuMesh::upload(outer_ranges(map, around), device, list, staging)?,
@@ -169,28 +177,45 @@ impl Scenery {
         staging: &mut Vec<ID3D12Resource>,
         terrain: &Terrain,
         around: &Surroundings,
-        follow: &Follow,
+        follow: Follow,
     ) -> Result<()> {
         let Follow {
             water,
             changes,
             scenery,
-        } = *follow;
+            meshes,
+        } = follow;
         let map = terrain.map();
         let water_level = terrain.constants().water_level;
         self.update_forest(device, list, staging, terrain, water, scenery)?;
-        if water.is_some() {
-            let inland = upload_inland(device, list, staging, map, water)?;
+        let (inland, lake) = match meshes {
+            Some(meshes) => (
+                Some(Inland::upload(device, list, staging, meshes.inland)?),
+                meshes.lake,
+            ),
+            None => (
+                water
+                    .map(|water| upload_inland(device, list, staging, map, Some(water)))
+                    .transpose()?,
+                water_changed(map, water_level, self.lake_spills, changes).then(|| {
+                    (
+                        lake_mesh(map, around, water_level),
+                        water_spills(map, water_level),
+                    )
+                }),
+            ),
+        };
+        if let Some(inland) = inland {
             if let Some(old) = std::mem::replace(&mut self.inland, inland) {
                 staging.push(old.vertices);
             }
         }
-        if water_changed(map, water_level, self.lake_spills, changes) {
-            let lake = upload_lake(device, list, staging, map, around, water_level)?;
+        if let Some((mesh, spills)) = lake {
+            let lake = upload_lake(device, list, staging, mesh)?;
             if let Some(old) = std::mem::replace(&mut self.lake, lake) {
                 staging.extend([old.vertices, old.indices]);
             }
-            self.lake_spills = water_spills(map, water_level);
+            self.lake_spills = spills;
         }
         // The surroundings only depend on the boundary of the map.
         if changes.iter().any(|change| on_edge(map, change.rect)) {
@@ -213,7 +238,7 @@ impl Scenery {
     ) -> Result<()> {
         let map = terrain.map();
         let water_level = terrain.constants().water_level;
-        let lake = upload_lake(device, list, staging, map, around, water_level)?;
+        let lake = upload_lake(device, list, staging, lake_mesh(map, around, water_level))?;
         if let Some(old) = std::mem::replace(&mut self.lake, lake) {
             staging.extend([old.vertices, old.indices]);
         }
@@ -568,7 +593,7 @@ impl Landscape {
         staging: &mut Vec<ID3D12Resource>,
         terrain: &Terrain,
         around: &Surroundings,
-        follow: &Follow,
+        follow: Follow,
     ) -> Result<()> {
         self.scenery
             .update(device, list, staging, terrain, around, follow)?;
@@ -605,6 +630,11 @@ impl Landscape {
             .update_trees(device, list, staging, terrain, water, area)?;
         self.last_view = None;
         Ok(())
+    }
+
+    /// Whether water spills over the edge of the map, as its sea was last drawn.
+    pub(super) fn lake_spills(&self) -> bool {
+        self.scenery.lake_spills
     }
 
     /// Trees and stands of the forest, for the startup report.

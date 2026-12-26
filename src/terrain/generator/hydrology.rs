@@ -7,7 +7,7 @@ use super::{
 use crate::terrain::{map::TerrainMap, math::smoothstep, water::DRY};
 use glam::{UVec2, Vec2};
 use rayon::prelude::*;
-use std::{cmp::Reverse, collections::BinaryHeap, f32::consts::TAU};
+use std::{cmp::Reverse, collections::BinaryHeap, f32::consts::TAU, sync::Arc};
 
 /// Offsets of the eight neighbours of a sample, straight ones first.
 pub(super) const NEIGHBOURS: [(isize, isize); 8] = [
@@ -261,7 +261,7 @@ pub fn route(
         let guard = guard_lakes(&lakes, n);
         sink(&mut reaches, &map.heights, n, cell, Cut::Valleys);
         carve(
-            &mut map.heights,
+            Arc::make_mut(&mut map.heights).as_mut_slice(),
             sediment,
             &reaches,
             &guard,
@@ -273,7 +273,7 @@ pub fn route(
         // crosses it: cut that stream its channel again.
         sink(&mut reaches, &map.heights, n, cell, Cut::Channels);
         carve(
-            &mut map.heights,
+            Arc::make_mut(&mut map.heights).as_mut_slice(),
             sediment,
             &reaches,
             &guard,
@@ -289,7 +289,7 @@ pub fn route(
     // Where a bed is uneven, or a floor now lies under its river, water would
     // stop: fill those places, with a slight fall towards the outlet.
     let flow = drainage(&map.heights, map.samples());
-    let z = &mut map.heights;
+    let z = Arc::make_mut(&mut map.heights);
     for &c in &flow.order {
         let c = c as usize;
         let r = flow.receiver[c] as usize;

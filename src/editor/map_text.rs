@@ -708,7 +708,7 @@ fn decode(document: &DocumentMut) -> Result<Decoded, String> {
     let map = TerrainMap {
         cells,
         step_m,
-        heights: Vec::new(),
+        heights: Default::default(),
         water_level,
         forest,
         rivers,
@@ -767,7 +767,8 @@ pub fn load(path: &Path) -> io::Result<(TerrainMap, World)> {
         fs::read(&file)
             .map_err(|error| io::Error::new(error.kind(), format!("{}: {error}", file.display())))
     };
-    map.heights = heights::decode(&read(heights_path(path))?, map.cells).map_err(invalid)?;
+    let heights = heights::decode(&read(heights_path(path))?, map.cells).map_err(invalid)?;
+    map.heights = std::sync::Arc::new(heights);
     if painted {
         map.paint = paint_file::decode(&read(paint_path(path))?).map_err(invalid)?;
     }

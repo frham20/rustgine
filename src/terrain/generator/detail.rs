@@ -23,13 +23,13 @@ pub fn refine(map: &mut TerrainMap, sediment: &[f32], factor: u32, seed: u32) {
     let n = map.samples() as usize;
     let rough = roughness(map, sediment);
     let coarse_step = map.step_m;
-    map.heights = resample(&map.heights, n, (n - 1) * factor as usize + 1);
+    map.heights = std::sync::Arc::new(resample(&map.heights, n, (n - 1) * factor as usize + 1));
     map.cells *= factor;
     map.step_m /= factor as f32;
 
     let (samples, step_m) = (map.samples() as usize, map.step_m);
     let half = Vec2::splat(0.5 * map.side_m());
-    map.heights
+    std::sync::Arc::make_mut(&mut map.heights)
         .par_chunks_mut(samples)
         .enumerate()
         .for_each(|(z, row)| {
@@ -57,7 +57,7 @@ fn roughness(map: &TerrainMap, sediment: &[f32]) -> Vec<f32> {
     let z = &map.heights;
     let water = map
         .rivers
-        .map(|rivers| Water::new(Relief::new(map, z), &rivers));
+        .map(|rivers| Water::new(Relief::new(map, z.clone()), &rivers));
     (0..z.len())
         .into_par_iter()
         .map(|i| {

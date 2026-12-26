@@ -9,6 +9,7 @@ use super::{
 use crate::{atmosphere::Atmosphere, biomes::biome::Biome, roads::layer::RoadLayer};
 use glam::{UVec2, Vec2};
 use rayon::prelude::*;
+use std::sync::Arc;
 
 pub const MIN_SIDE_M: f32 = 1_000.0;
 pub const MAX_SIDE_M: f32 = 16_000.0;
@@ -38,7 +39,9 @@ pub struct TerrainMap {
     pub step_m: f32,
     /// `(cells + 1)²` elevations in metres, row by row along +Z, each row along +X. The
     /// roads are dug into them: `edit_natural` changes the relief under the roads.
-    pub heights: Vec<f32>,
+    /// Shared, so that a thread can keep those of one moment while the map is edited: a
+    /// write copies them first if one still does (`Arc::make_mut`).
+    pub heights: Arc<Vec<f32>>,
     pub water_level: f32,
     /// The automatic forest grows where the ground allows it. The trees placed by
     /// hand do not depend on it.
@@ -112,7 +115,7 @@ impl TerrainMap {
         let mut map = Self {
             cells,
             step_m,
-            heights: Vec::new(),
+            heights: Arc::default(),
             water_level,
             forest: true,
             rivers: None,
@@ -125,10 +128,11 @@ impl TerrainMap {
             paint: Paint::default(),
         };
         let samples = map.samples();
-        map.heights = (0..samples * samples)
+        let heights = (0..samples * samples)
             .into_par_iter()
             .map(|i| height(map.position(i % samples, i / samples)))
             .collect();
+        map.heights = Arc::new(heights);
         map
     }
 

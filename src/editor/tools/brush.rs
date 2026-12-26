@@ -186,7 +186,8 @@ impl Stamp {
     fn run(&self, map: &mut TerrainMap, edit: impl Fn(UVec2, Vec2, f32, &mut f32) + Sync) {
         let (rect, step, origin) = (self.rect, map.step_m, map.position(0, 0));
         let samples = map.samples() as usize;
-        let rows = &mut map.heights[rect.min.y as usize * samples..rect.max.y as usize * samples];
+        let rows = &mut std::sync::Arc::make_mut(&mut map.heights)
+            [rect.min.y as usize * samples..rect.max.y as usize * samples];
         let edit_row = |(row, heights): (usize, &mut [f32])| {
             let z = rect.min.y + row as u32;
             for x in rect.min.x..rect.max.x {

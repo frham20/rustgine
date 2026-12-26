@@ -18,7 +18,7 @@ use windows::{
 };
 
 #[derive(Default)]
-pub(super) struct Mesh {
+pub(in crate::renderer) struct Mesh {
     vertices: Vec<Vertex>,
     pub(super) indices: Vec<u32>,
 }
@@ -142,7 +142,7 @@ const WATER_CELL: f32 = 5_000.0 / 192.0;
 const WATER_DRY_MARGIN: f32 = 25.0;
 
 // Whether water reaches the boundary of the map, or is all there is beyond it.
-pub(super) fn water_spills(map: &TerrainMap, water_level: f32) -> bool {
+pub(in crate::renderer) fn water_spills(map: &TerrainMap, water_level: f32) -> bool {
     map.vista.kind == VistaKind::Water
         || (0..4 * map.cells).any(|i| {
             let (x, z) = Surroundings::edge_sample(map, i);
@@ -162,13 +162,13 @@ const COARSE_WATER_FROM_M: f32 = 4_000.0;
 // settings allow: the light that it sends back is below one thousandth.
 const SEA_FLOOR_HIDDEN_M: f32 = 1_200.0;
 
-pub(super) fn on_edge(map: &TerrainMap, rect: DirtyRect) -> bool {
+pub(in crate::renderer) fn on_edge(map: &TerrainMap, rect: DirtyRect) -> bool {
     rect.min.min_element() == 0 || rect.max.max_element() == map.samples()
 }
 
 // Whether `changes` can move any part of the water mesh. It only depends on the
 // ground near its cells, and on the edge of the map if the water goes past it.
-pub(super) fn water_changed(
+pub(in crate::renderer) fn water_changed(
     map: &TerrainMap,
     water_level: f32,
     spills: bool,
@@ -194,7 +194,11 @@ pub(super) fn water_changed(
 }
 
 // The water mesh stores signed bed depth in the first auxiliary vertex channel.
-pub(super) fn lake_mesh(map: &TerrainMap, around: &Surroundings, water_level: f32) -> Mesh {
+pub(in crate::renderer) fn lake_mesh(
+    map: &TerrainMap,
+    around: &Surroundings,
+    water_level: f32,
+) -> Mesh {
     let side = map.side_m();
     let spills = water_spills(map, water_level);
     // A sea around the map is not a grid: rings that widen to the horizon

@@ -528,7 +528,7 @@ fn load_binary(path: &Path) -> Result<(TerrainMap, World)> {
     let mut map = TerrainMap {
         cells,
         step_m,
-        heights,
+        heights: std::sync::Arc::new(heights),
         water_level,
         forest: flags & NO_FOREST == 0,
         rivers,
@@ -1071,7 +1071,7 @@ mod tests {
         let _ = fs::remove_file(&path);
         assert!(back.roads.network() == map.roads.network());
         assert!(back.heights == map.heights);
-        assert!(back.natural() == natural);
+        assert!(back.natural() == &natural[..]);
         assert_eq!(back.biome, map.biome);
         assert!(back.atmosphere == map.atmosphere);
         assert!(entities == world);

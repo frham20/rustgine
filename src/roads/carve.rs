@@ -486,8 +486,7 @@ pub fn carve(map: &mut TerrainMap, natural: &[f32], shape: &Shape, tiles: &Tiles
     let grid = Grid::new(map, natural);
     let samples = map.samples();
     let row = samples as usize;
-    let rects = map
-        .heights
+    let rects = std::sync::Arc::make_mut(&mut map.heights)
         .par_chunks_mut(row * TILE as usize)
         .enumerate()
         .map(|(z, band)| {

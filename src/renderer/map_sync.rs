@@ -4,7 +4,7 @@
 
 use super::{
     scene::{LandformMaps, RenderScene},
-    scenery::{Follow, Grown},
+    scenery::{lake_mesh, on_edge, water_changed, water_spills, Follow, Grown, WaterMeshes},
     world::{Stage, World},
 };
 use crate::{
@@ -15,13 +15,13 @@ use crate::{
     roads::shape::Shape,
     terrain::{
         ground::Ground,
-        landforms::LandformPatch,
+        landforms::{LandformPatch, Landforms},
         map::{DirtyRect, TerrainMap},
         paint::Paint,
         surroundings::Surroundings,
         trees::{Area, TreeLayer},
         vista::VistaParams,
-        water::{Relief, Water},
+        water::{patches::Patches, Relief, Water},
         Changes,
     },
     trees::params::{ConiferParams, Field},
@@ -50,12 +50,23 @@ struct Upload {
     staging: Vec<ID3D12Resource>,
 }
 
-/// The water of a map being worked out on another thread, which takes longer on
-/// large maps than a frame.
+/// The water of a map being worked out on another thread, with what follows it on the
+/// CPU: that takes longer on large maps than a frame.
 struct WaterJob {
-    worker: JoinHandle<Water>,
-    /// The areas that the scenery has to follow with the water.
+    worker: JoinHandle<Followed>,
+}
+
+/// What the scenery follows the map with once its water is worked out.
+struct Followed {
+    water: Water,
+    /// The areas of the relief that changed, and those and where the water did.
     changes: Changes,
+    scenery: Changes,
+    meshes: WaterMeshes,
+    landforms: Landforms,
+    patches: Vec<LandformPatch>,
+    /// `RenderScene::rebuilds` when the job started.
+    rebuilds: u64,
 }
 
 /// The trees that are kept grown, with those of the biome on screen.
@@ -222,29 +233,63 @@ impl Stage<'_> {
         self.record_now(|device, list, staging, scene, _| {
             scene.load_map(device, list, staging, map)
         })?;
-        self.start_water(Changes::default(), Some(map.natural()));
+        self.start_water(Changes::default(), Some(map.natural_shared()));
         Ok(())
     }
 
     /// Works out the water of the map on screen, for the scenery to follow with
     /// `changes` once it is ready. A road neither dams a river nor drains a lake: the water
     /// follows `natural`, the relief without the roads, where there are any.
-    fn start_water(&mut self, changes: Changes, natural: Option<&[f32]>) {
-        let map = self.world.scene.terrain.map();
-        let Some(rivers) = map.rivers else {
+    fn start_water(&mut self, changes: Changes, natural: Option<&Arc<Vec<f32>>>) {
+        let scene = &self.world.scene;
+        let Some(rivers) = scene.terrain.map().rivers else {
             return;
         };
-        let relief = Relief::new(map, natural.unwrap_or(&map.heights));
+        // The thread keeps the map of this moment: an edit copies the heights that it
+        // still reads.
+        let map = scene.terrain.map().clone();
+        let water_level = scene.terrain.constants().water_level;
+        let relief = Relief::new(&map, natural.unwrap_or(&map.heights).clone());
+        let before = scene.water.clone();
+        let mut landforms = scene.landforms.source.clone();
+        let spilled = scene.scenery.lake_spills();
+        let rebuilds = scene.rebuilds;
         let worker = thread::spawn(move || {
             let started = Instant::now();
             let water = Water::new(relief, &rivers);
+            // The water follows the whole relief: a stroke can move a river far from
+            // where it was made, and the trees and grass there with it.
+            let mut followed = changes.clone();
+            followed.mark_blocks(&map, |rect| water.differs(before.as_deref(), rect));
+            let around = Surroundings::new(&map);
+            let edge = changes.iter().any(|change| on_edge(&map, change.rect));
+            let rects: Vec<DirtyRect> = followed.iter().map(|change| change.rect).collect();
+            let patches = landforms.update(&map, &around, Some(&water), &rects, edge);
+            let lake = water_changed(&map, water_level, spilled, &changes).then(|| {
+                (
+                    lake_mesh(&map, &around, water_level),
+                    water_spills(&map, water_level),
+                )
+            });
+            let meshes = WaterMeshes {
+                inland: Patches::new(&water, &map),
+                lake,
+            };
             println!(
                 "WATER_JOB ms={:.0}",
                 started.elapsed().as_secs_f64() * 1000.0
             );
-            water
+            Followed {
+                water,
+                changes,
+                scenery: followed,
+                meshes,
+                landforms,
+                patches,
+                rebuilds,
+            }
         });
-        self.world.map_sync.water = Some(WaterJob { worker, changes });
+        self.world.map_sync.water = Some(WaterJob { worker });
     }
 
     /// Refreshes the edited area of the map that is on screen.
@@ -481,9 +526,13 @@ impl Stage<'_> {
             if canopy_changes && scene.terrain.map().forest {
                 scene.refresh_landforms(device, list, staging)?;
             }
-            scene
-                .scenery
-                .resow(device, list, staging, &scene.terrain, scene.water.as_ref())?;
+            scene.scenery.resow(
+                device,
+                list,
+                staging,
+                &scene.terrain,
+                scene.water.as_deref(),
+            )?;
             // Anchors the trees and redraws the shadows.
             scene.terrain.restart();
             Ok(())
@@ -495,7 +544,7 @@ impl Stage<'_> {
     /// Brings the scenery up to date once the edits have paused. Returns whether
     /// it was still behind. `natural` is the relief without the roads, for a map that can
     /// have some.
-    pub unsafe fn settle_map(&mut self, natural: Option<&[f32]>) -> Result<bool> {
+    pub unsafe fn settle_map(&mut self, natural: Option<&Arc<Vec<f32>>>) -> Result<bool> {
         if self
             .world
             .map_sync
@@ -504,9 +553,9 @@ impl Stage<'_> {
             .is_some_and(|job| job.worker.is_finished())
         {
             let job = self.world.map_sync.water.take().expect("a job was found");
-            let water = job.worker.join().expect("the water could not be built");
+            let done = job.worker.join().expect("the water could not be built");
             self.submit(|device, list, staging, scene| {
-                scene.update_scenery(device, list, staging, &job.changes, Some(water))
+                scene.follow_water(device, list, staging, done)
             })?;
         }
         let sync = &self.world.map_sync;
@@ -516,7 +565,7 @@ impl Stage<'_> {
                 self.start_water(changes, natural);
             } else {
                 self.submit(|device, list, staging, scene| {
-                    scene.update_scenery(device, list, staging, &changes, None)
+                    scene.update_scenery(device, list, staging, &changes)
                 })?;
             }
         }
@@ -587,6 +636,7 @@ impl RenderScene {
         staging: &mut Vec<ID3D12Resource>,
         vista: VistaParams,
     ) -> Result<()> {
+        self.rebuilds += 1;
         self.terrain.set_vista(vista);
         let map = self.terrain.map();
         let around = Surroundings::new(map);
@@ -605,10 +655,10 @@ impl RenderScene {
             strip([0, 0], [band, samples]),
             strip([samples - band, 0], [samples, samples]),
         ];
-        let patches = self
-            .landforms
-            .source
-            .update(map, &around, self.water.as_ref(), &rects, true);
+        let patches =
+            self.landforms
+                .source
+                .update(map, &around, self.water.as_deref(), &rects, true);
         patch_landforms(device, list, staging, &mut self.landforms, &patches)?;
         self.terrain.restart();
         Ok(())
@@ -627,7 +677,7 @@ impl RenderScene {
             list,
             staging,
             &self.terrain,
-            self.water.as_ref(),
+            self.water.as_deref(),
             area,
         )?;
         // Anchors the trees and redraws the shadows.
@@ -644,13 +694,60 @@ impl RenderScene {
         staging: &mut Vec<ID3D12Resource>,
         rect: DirtyRect,
     ) -> Result<()> {
+        self.rebuilds += 1;
         let map = self.terrain.map();
         let around = Surroundings::new(map);
         let patches =
             self.landforms
                 .source
-                .update(map, &around, self.water.as_ref(), &[rect], false);
+                .update(map, &around, self.water.as_deref(), &[rect], false);
         patch_landforms(device, list, staging, &mut self.landforms, &patches)
+    }
+
+    /// Records what a thread has worked out of the scenery, with the water.
+    unsafe fn follow_water(
+        &mut self,
+        device: &ID3D12Device,
+        list: &ID3D12GraphicsCommandList,
+        staging: &mut Vec<ID3D12Resource>,
+        done: Followed,
+    ) -> Result<()> {
+        let map = self.terrain.map();
+        let around = Surroundings::new(map);
+        let water = Arc::new(done.water);
+        let mut meshes = done.meshes;
+        let patches = if done.rebuilds == self.rebuilds {
+            self.landforms.source = done.landforms;
+            done.patches
+        } else {
+            // The paint, the biome or the vista have changed since the thread started:
+            // what it built of them is built again.
+            if meshes.lake.is_some() {
+                let water_level = self.terrain.constants().water_level;
+                meshes.lake = Some((
+                    lake_mesh(map, &around, water_level),
+                    water_spills(map, water_level),
+                ));
+            }
+            let rects: Vec<DirtyRect> = done.scenery.iter().map(|change| change.rect).collect();
+            let edge = done.changes.iter().any(|change| on_edge(map, change.rect));
+            self.landforms
+                .source
+                .update(map, &around, Some(&water), &rects, edge)
+        };
+        self.water = Some(water);
+        let follow = Follow {
+            water: self.water.as_deref(),
+            changes: &done.changes,
+            scenery: &done.scenery,
+            meshes: Some(meshes),
+        };
+        self.scenery
+            .update(device, list, staging, &self.terrain, &around, follow)?;
+        patch_landforms(device, list, staging, &mut self.landforms, &patches)?;
+        // Anchors the trees again and redraws the shadows.
+        self.terrain.restart();
+        Ok(())
     }
 
     /// Records the refresh of what derives from the areas of `changes`.
@@ -660,29 +757,22 @@ impl RenderScene {
         list: &ID3D12GraphicsCommandList,
         staging: &mut Vec<ID3D12Resource>,
         changes: &Changes,
-        fresh: Option<Water>,
     ) -> Result<()> {
         let map = self.terrain.map();
         let around = Surroundings::new(map);
         let edge = changes.iter().any(|change| {
             change.rect.min.min_element() == 0 || change.rect.max.max_element() == map.samples()
         });
-        // The water follows the whole relief: a stroke can move a river far from
-        // where it was made, and the trees and grass there with it.
-        let mut scenery = changes.clone();
-        if let Some(water) = fresh {
-            scenery.mark_blocks(map, |rect| water.differs(self.water.as_ref(), rect));
-            self.water = Some(water);
-        }
-        let water = self.water.as_ref();
+        let water = self.water.as_deref();
         let follow = Follow {
             water,
             changes,
-            scenery: &scenery,
+            scenery: changes,
+            meshes: None,
         };
         self.scenery
-            .update(device, list, staging, &self.terrain, &around, &follow)?;
-        let rects: Vec<DirtyRect> = scenery.iter().map(|change| change.rect).collect();
+            .update(device, list, staging, &self.terrain, &around, follow)?;
+        let rects: Vec<DirtyRect> = changes.iter().map(|change| change.rect).collect();
         let patches = self
             .landforms
             .source

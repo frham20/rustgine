@@ -393,7 +393,7 @@ pub fn shape(map: &mut TerrainMap, params: &GeneratorParams, progress: &Progress
     let samples = map.samples();
     let (step_m, origin) = (map.step_m, -0.5 * side);
     let rows = AtomicUsize::new(0);
-    map.heights
+    std::sync::Arc::make_mut(&mut map.heights)
         .par_chunks_mut(samples as usize)
         .enumerate()
         .for_each(|(z, row)| {

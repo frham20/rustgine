@@ -204,7 +204,7 @@ fn write(map: &mut TerrainMap, rect: DirtyRect, values: &[f32]) {
     let width = (rect.max.x - rect.min.x) as usize;
     for (z, row) in (rect.min.y..).zip(values.chunks_exact(width)) {
         let start = map.index(rect.min.x, z);
-        map.heights[start..start + width].copy_from_slice(row);
+        std::sync::Arc::make_mut(&mut map.heights)[start..start + width].copy_from_slice(row);
     }
 }
 
