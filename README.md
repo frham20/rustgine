@@ -54,6 +54,12 @@ starts a fly-through of the default map.
 - [Performance measurements](docs/PERFORMANCE.md)
 - [Known issues](docs/KNOWN_ISSUES.md)
 
+## MCP Server Test
+Reference Picture
+<img width="2000" height="1333" alt="image" src="https://github.com/user-attachments/assets/da6bef1e-d3a3-4caf-91e2-b3c139e2949e" />
+Result (Opus 5.6 Medium, Blender MCP + Free for use textures)
+<img width="2229" height="1268" alt="Rustgine  _  Terrain editor 12_25_2026 7_57_24 PM" src="https://github.com/user-attachments/assets/2bb92707-d4b6-408f-919a-adf747c61868" />
+
 ## Screenshots
 <img width="2816" height="1578" alt="Rustgine  _  Terrain editor 12_24_2026 10_54_10 AM" src="https://github.com/user-attachments/assets/1596435b-7c85-4aaf-8569-a539dfc39955" />
 <img width="2816" height="1578" alt="Rustgine  _  Terrain editor 12_24_2026 12_42_29 AM" src="https://github.com/user-attachments/assets/b7d25aa8-4d11-4ac6-a111-be75b9627508" />
