@@ -5,8 +5,9 @@
 use super::{
     guides,
     layout::{
-        BUFFER_COUNT, CLOUD_DISTANCE_RTV, CLOUD_SHADOW_RTV, CLOUD_SHADOW_SIZE, CLOUD_SHADOW_SRV,
-        MOVING_SHADOW_DSV, MOVING_SHADOW_SRV, OVERLAY_SRV, PICTURE_DSV, SAMPLE_STATE, VIEW_RTV,
+        BUFFER_COUNT, CLOUD_SHADOW_RTV, CLOUD_SHADOW_SIZE, CLOUD_SHADOW_SRV, HORIZON_RTV,
+        HORIZON_SIZE, HORIZON_SRV, MOVING_SHADOW_DSV, MOVING_SHADOW_SRV, OVERLAY_SRV, PICTURE_DSV,
+        SAMPLE_STATE, VIEW_RTV,
     },
     map_sync::MapSync,
     models::MovingShadow,
@@ -61,6 +62,8 @@ pub(super) struct World {
     pub(super) moving_shadow: ID3D12Resource,
     pub(super) moving_drawn: Option<MovingShadow>,
     pub(super) cloud_shadow: ID3D12Resource,
+    /// The air at the horizon, which the lighting reads.
+    pub(super) horizon: ID3D12Resource,
     pub(super) cloud_drift: Drift,
     /// What the last frame drew of the clouds, while the targets still hold it.
     pub(super) cloud_past: Option<CloudPast>,
@@ -107,7 +110,7 @@ impl World {
         let rtv = Descriptors::new(
             device,
             D3D12_DESCRIPTOR_HEAP_TYPE_RTV,
-            CLOUD_DISTANCE_RTV as u32 + 1,
+            HORIZON_RTV as u32 + 1,
         )?;
         let dsv = Descriptors::new(
             device,
@@ -166,6 +169,21 @@ impl World {
         )?;
         device.CreateRenderTargetView(&cloud_shadow, None, rtv.cpu(CLOUD_SHADOW_RTV));
         device.CreateShaderResourceView(&cloud_shadow, None, srv.cpu(CLOUD_SHADOW_SRV));
+        let [width, height] = HORIZON_SIZE;
+        let horizon = resource(
+            device,
+            D3D12_HEAP_TYPE_DEFAULT,
+            &texture(
+                width,
+                height,
+                SCENE_FORMAT,
+                D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET,
+            ),
+            SAMPLE_STATE,
+            None,
+        )?;
+        device.CreateRenderTargetView(&horizon, None, rtv.cpu(HORIZON_RTV));
+        device.CreateShaderResourceView(&horizon, None, srv.cpu(HORIZON_SRV));
         Ok(Self {
             slots,
             targets: None,
@@ -174,6 +192,7 @@ impl World {
             moving_shadow,
             moving_drawn: None,
             cloud_shadow,
+            horizon,
             cloud_drift: Drift::default(),
             cloud_past: None,
             lights_skipped: 0,

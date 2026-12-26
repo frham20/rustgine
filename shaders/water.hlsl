@@ -192,7 +192,7 @@ float4 water_ps(float4 position : SV_Position) : SV_Target {
 
     // The sky is seen through the air between the camera and the water. What the
     // ray hits already carries the haze of the picture.
-    float3 horizon = horizonRadiance(camera.xyz, view);
+    float3 horizon = horizonRadiance(view);
     float3 reflection = aerialColor(camera.xyz, world, skyReflection(camera.xyz, mirror, size), horizon);
     Trace trace = traceReflection(world + n * 0.05, mirror, size, position.xy);
     if (trace.hit) {

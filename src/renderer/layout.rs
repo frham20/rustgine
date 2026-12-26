@@ -28,6 +28,10 @@ pub(super) const MOTION_RTV: usize = PREVIEW_RTV + 1;
 pub(super) const CLOUD_LIMIT_RTV: usize = MOTION_RTV + 1;
 pub(super) const CLOUD_FRESH_RTV: usize = CLOUD_LIMIT_RTV + 1;
 pub(super) const CLOUD_DISTANCE_RTV: usize = CLOUD_FRESH_RTV + 1;
+/// The table of the air at the horizon.
+pub(super) const HORIZON_RTV: usize = CLOUD_DISTANCE_RTV + 1;
+/// Its size, as `HORIZON_TABLE` in `aerial.hlsli`.
+pub(super) const HORIZON_SIZE: [u32; 2] = [128, 64];
 /// The beams of sunlight are marched at this fraction of the scene's size, as
 /// `RAYS_DIVISOR` in `god_rays.hlsl`.
 pub(super) const GOD_RAYS_DIVISOR: u32 = 4;
@@ -89,6 +93,7 @@ pub(super) const UPSCALED_SRV: usize = GRASS_PICTURES_SRV + GRASS_PICTURES * BUF
 /// The clouds of the last frame, how far their march went, then the texels that this one
 /// marched and how far what they see lies, bound as one table.
 pub(super) const CLOUD_PAST_SRV: usize = UPSCALED_SRV + 1;
-pub(super) const OVERLAY_SRV: usize = CLOUD_PAST_SRV + 4;
+pub(super) const HORIZON_SRV: usize = CLOUD_PAST_SRV + 4;
+pub(super) const OVERLAY_SRV: usize = HORIZON_SRV + 1;
 
 pub(super) const SAMPLE_STATE: D3D12_RESOURCE_STATES = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;

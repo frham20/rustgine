@@ -21,6 +21,7 @@
 | 4 | Grass generation (compute) | `Grass::prepare` | `grass_generate.hlsl` | grass off | `grass_gen` |
 | 5 | Shadow cascades (4), then the map of what moves | `shadow_pass`, `moving_shadow_pass` | `terrain_vs`, `land_vs`, `model_tree_vs`, `model_vs`, `model_scattered_vs` | Sun below horizon, wireframe only, or what each map holds is kept | `shadows` |
 | 6 | Cloud shadow map, 256² `R8` | `cloud_shadow_pass` | `cloud_shadow_ps` | Sun below horizon, shadow samples 0 | `shadows` |
+| 6b | Haze at the horizon, a table of 128 × 64 by the angle from the Sun and the height of the view: `horizonRadiance` reads it in passes 10 to 12 instead of marching the air at each pixel | `horizon_pass` | `horizon_table_ps` | wireframe only | `shadows` |
 | 7 | G-buffer: ranges, trees, models | `scene_pass` → `RenderScene::draw_objects` | `land_ps`, `model_tree_ps`, `model_ps`, `model_cutout_ps` (the models of a biome, conifers included, are drawn with the forest) | | `surfaces` |
 | 8 | G-buffer: grass | `Grass::draw` | `grass.hlsl` | grass off | `grass` |
 | 8b | G-buffer: the ground (terrain, then roads), last so that the pixels that trees, models and grass hide are not shaded. While the marks of the roads are shown it is drawn before pass 7, which then needs the depth of the ground alone | `RenderScene::draw_ground` | `terrain_ps`, `road_ps` | | `ground` (`surfaces` when drawn first) |
@@ -83,6 +84,7 @@ The march is bound by its longest rays more than by the number of texels, so a q
 | shadow array | `D32_FLOAT`, 4 layers | 512 to 4096 |
 | shadow map of what moves | `D32_FLOAT` | 1024² (4 MB) |
 | cloud shadow | `R8_UNORM` | 256², 96 m per texel, on the water-level plane |
+| haze at the horizon | `SCENE_FORMAT` | 128 × 64 |
 | view (editor) | swap chain format | viewport |
 
 The *picture* is the window or the view, and the *scene* is what is drawn to make it: the same size, unless it is upscaled.
@@ -118,6 +120,7 @@ Main graphics root signature (`pipeline.rs`, `signature`):
 | 21 | `GROUND_PAINT_ROOT` | table `t80`: the paint of the ground, for every stage |
 | 22 | `GRASS_PICTURES_ROOT` | table `t81` to `t95`: the colours, normals and roughness of the materials of the blades of grass and of the 4 plants, a table for each frame slot |
 | 23 | `CLOUD_HISTORY_ROOT` | table `t26` to `t29`: the clouds of the last frame and how far their march went, the texels marched in this one and how far what they see lies |
+| 24 | `HORIZON_ROOT` | table `t21`: the haze at the horizon |
 
 Static samplers: `s0` shadow comparison, `s1` anisotropic wrap, `s2` linear wrap (clouds), `s3` anisotropic clamp (landforms, normals of the ground, bloom).
 

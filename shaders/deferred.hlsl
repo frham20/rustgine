@@ -46,6 +46,10 @@ float4 cloudsBefore(float2 uv, float2 size, float surface) {
 Texture2D<float4> albedoMetal : register(t9);
 Texture2D<float4> normalRoughMaterial : register(t10);
 
+float4 horizon_table_ps(float4 position : SV_Position) : SV_Target {
+    return float4(horizonAir(camera.xyz, position.xy), 1);
+}
+
 float4 deferred_ps(float4 position : SV_Position) : SV_Target {
     float2 size = float2(terrainParams.w, terrainParams.y);
     float2 uv = position.xy / size;
@@ -69,7 +73,7 @@ float4 deferred_ps(float4 position : SV_Position) : SV_Target {
         // land tends to, so that the two meet without a line.
         float band = exp(-max(direction.y + horizonDip(), 0.0) / 0.035) * saturate(lookSky.z);
         [branch] if (band > 0.01) {
-            sky.radiance = lerp(sky.radiance, horizonRadiance(camera.xyz, direction), band);
+            sky.radiance = lerp(sky.radiance, horizonRadiance(direction), band);
         }
         float2 deck = cloudExtent(atmosphereEye, direction);
         if (deck.y > deck.x) cloud = hazedCloud(atmosphereEye, direction, deck.x, cloud, sky.radiance);
@@ -79,7 +83,7 @@ float4 deferred_ps(float4 position : SV_Position) : SV_Target {
             // Beyond the last water that is drawn, a sea goes on to the horizon,
             // which the haze of the water that is drawn tends to.
             if (waterTint.w > 1.5) {
-                ground = horizonRadiance(camera.xyz, direction);
+                ground = horizonRadiance(direction);
                 float height = camera.y - lakeLevel;
                 if (direction.y < -1e-4 && height > 0) {
                     float3 world = camera.xyz + direction * (height / -direction.y);
@@ -135,7 +139,7 @@ float4 deferred_ps(float4 position : SV_Position) : SV_Target {
     } else {
         color = shadeSurface(world, n, albedo.rgb, metal, rough, matteGround, blades, lift, open);
     }
-    float3 horizon = horizonRadiance(camera.xyz, direction);
+    float3 horizon = horizonRadiance(direction);
     color = aerialColor(camera.xyz, world, color, horizon);
     float3 eye = camera.xyz * 0.001;
     float lowest = cloudFloor();

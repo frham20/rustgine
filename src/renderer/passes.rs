@@ -8,8 +8,8 @@ use super::{
         CLOUD_SHADOW_SRV, CLOUD_SRV, COLOR_COPY_SRV, COLOR_RTV, COLOR_SRV, DEPTH_DSV,
         DETAIL_SLOPES_SRV, GBUFFER_RTV, GBUFFER_SRV, GOD_RAYS_DIVISOR, GOD_RAYS_RTV, GOD_RAYS_SRV,
         GRASS_PICTURES, GRASS_PICTURES_SRV, GROUND_PAINT_SRV, GROUND_PICTURES, GROUND_PICTURES_SRV,
-        LANDFORMS_SRV, MOVING_SHADOW_DSV, SAMPLE_STATE, SHADOW_DSV, SHADOW_SRV,
-        TERRAIN_TEXTURES_SRV, UPSCALED_SRV, WATER_RTV, WATER_SRV,
+        HORIZON_RTV, HORIZON_SIZE, HORIZON_SRV, LANDFORMS_SRV, MOVING_SHADOW_DSV, SAMPLE_STATE,
+        SHADOW_DSV, SHADOW_SRV, TERRAIN_TEXTURES_SRV, UPSCALED_SRV, WATER_RTV, WATER_SRV,
     },
     presenter::Display,
     scenery,
@@ -25,7 +25,7 @@ use crate::{
     grass::GrassGround,
     pipeline::{
         SurfacePass, CASCADE_ROOT, CLOUD_HISTORY_ROOT, CLOUD_SHADOW_ROOT, GRASS_PICTURES_ROOT,
-        GROUND_PAINT_ROOT, GROUND_PICTURES_ROOT, LANDFORMS_ROOT, PASS_CONSTANT_ROOT,
+        GROUND_PAINT_ROOT, GROUND_PICTURES_ROOT, HORIZON_ROOT, LANDFORMS_ROOT, PASS_CONSTANT_ROOT,
         TERRAIN_TEXTURES_ROOT, WATER_CLOUDS_ROOT, WATER_SURFACE_ROOT,
     },
     scene::{Animation, Frame, ModelInstance, SceneLight, MOVING_SHADOW_SIZE, SHADOW_CASCADES},
@@ -192,6 +192,28 @@ impl World {
         transition(
             list,
             &self.cloud_shadow,
+            D3D12_RESOURCE_STATE_RENDER_TARGET,
+            SAMPLE_STATE,
+        );
+    }
+
+    /// Marches the air at the horizon into its table, for the frame.
+    unsafe fn horizon_pass(&self, gpu: &Shared) {
+        let list = &gpu.list;
+        transition(
+            list,
+            &self.horizon,
+            SAMPLE_STATE,
+            D3D12_RESOURCE_STATE_RENDER_TARGET,
+        );
+        let [width, height] = HORIZON_SIZE;
+        gpu.viewport(width, height);
+        list.OMSetRenderTargets(1, Some(&self.rtv.cpu(HORIZON_RTV)), false, None);
+        list.SetPipelineState(&gpu.pipes.horizon_table);
+        list.DrawInstanced(3, 1, 0, 0);
+        transition(
+            list,
+            &self.horizon,
             D3D12_RESOURCE_STATE_RENDER_TARGET,
             SAMPLE_STATE,
         );
@@ -684,6 +706,10 @@ impl World {
             }
         }
         list.SetGraphicsRootDescriptorTable(CLOUD_SHADOW_ROOT, self.srv.gpu(CLOUD_SHADOW_SRV));
+        if mode != RenderMode::WireframeOnly {
+            self.horizon_pass(gpu);
+        }
+        list.SetGraphicsRootDescriptorTable(HORIZON_ROOT, self.srv.gpu(HORIZON_SRV));
         if let Some(timer) = timer {
             timer.mark(list, GpuMark::ShadowsReady);
         }

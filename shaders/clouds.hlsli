@@ -463,7 +463,7 @@ float4 marchSky(float3 eye, float3 dir, float limit, float pixelAngle, out float
                 ? max(nearHaze, 0.85 * (1 - exp(-depth * (0.4 + 0.6 * lookSky.z) / 80)))
                 : aerosolHaze(eye * 1000, (eye + dir * depth) * 1000);
             float extra = saturate((farHaze - nearHaze) / max(1 - nearHaze, 0.001));
-            found.rgb = lerp(found.rgb, horizonRadiance(camera.xyz, dir) * (1 - found.a), extra);
+            found.rgb = lerp(found.rgb, horizonRadiance(dir) * (1 - found.a), extra);
         }
         sum += cloud.a * (1 - found.a) * mean;
         cloud.rgb += cloud.a * found.rgb;

@@ -97,6 +97,7 @@ fn main() {
         ("clouds_reuse_ps", "ps_6_0"),
         ("water_ps", "ps_6_0"),
         ("cloud_shadow_ps", "ps_6_0"),
+        ("horizon_table_ps", "ps_6_0"),
         ("road_vs", "vs_6_0"),
         ("road_ps", "ps_6_0"),
         ("land_vs", "vs_6_0"),
@@ -152,7 +153,10 @@ fn main() {
     // Every entry point is its own run of the compiler, and they do not depend
     // on each other: compile them all at once.
     let compile = |entry: &str, profile: &str| {
-        let source = if entry == "deferred_ps" || entry.starts_with("cloud") {
+        let source = if entry == "deferred_ps"
+            || entry == "horizon_table_ps"
+            || entry.starts_with("cloud")
+        {
             "shaders/deferred.hlsl"
         } else if entry == "water_ps" {
             "shaders/water.hlsl"
