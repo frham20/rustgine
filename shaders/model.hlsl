@@ -192,8 +192,10 @@ GBuffer model_cutout_ps(ModelSurface input, bool front : SV_IsFrontFace) {
     return modelMaterial(input, front, texel);
 }
 
+// A shadow map has its own texels, so the shadows take no `textureDetail`: the finer levels
+// that upscaling asks of the view would only make them dearer.
 void model_shadow_ps(ModelSurface input) {
-    clip(colorTexel(input).a - materialCutoff);
+    clip(modelColor.Sample(wrapSampler, input.uv * materialTiling).a - materialCutoff);
 }
 
 // A billboard takes its normal and what light reaches it from the second picture of its atlas.
@@ -333,6 +335,6 @@ GBuffer model_tree_ps(TreeSurface input) {
 }
 
 void model_tree_shadow_ps(TreeSurface input) {
-    float4 texel = modelColor.SampleBias(wrapSampler, input.uv, textureDetail.y);
+    float4 texel = modelColor.Sample(wrapSampler, input.uv);
     if (modelBits & HAS_COLOR) clip(texel.a - materialCutoff);
 }
