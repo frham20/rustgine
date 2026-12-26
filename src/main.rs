@@ -12,6 +12,7 @@ mod cli;
 mod clouds;
 mod content;
 mod display;
+mod dof;
 mod ecs;
 mod editor;
 mod fps;

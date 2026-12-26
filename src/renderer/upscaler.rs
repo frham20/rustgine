@@ -228,7 +228,7 @@ pub(super) struct Upscaling {
     context: fsr::Context,
     motion: ID3D12Resource,
     /// The scene at the size of the picture, which the bloom and the output read.
-    output: ID3D12Resource,
+    pub(super) output: ID3D12Resource,
     /// The depth at the size of the picture, for the guides, which `PICTURE_DSV` views.
     _depth: ID3D12Resource,
     pub(super) render: [u32; 2],
@@ -237,7 +237,7 @@ pub(super) struct Upscaling {
     frames: u64,
     accumulated: u32,
     /// The jitter of the frame being recorded, in pixels of the scene.
-    jitter: [f32; 2],
+    pub(super) jitter: [f32; 2],
     last: Option<Last>,
 }
 
@@ -275,7 +275,9 @@ impl Upscaling {
                 picture[0],
                 picture[1],
                 SCENE_FORMAT,
-                D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
+                // The depth of field draws over what FSR writes.
+                D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS
+                    | D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET,
             ),
             SAMPLE_STATE,
             None,

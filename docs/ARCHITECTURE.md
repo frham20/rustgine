@@ -26,6 +26,7 @@ Dependencies (`Cargo.toml`): `windows`, `glam`, `rayon`, `gpui-kit` (the interfa
 | `src/airplane.rs`, `src/airplane/` | The biplane of Play: its flight, its camera, its placeholder ([AIRPLANE](AIRPLANE.md)) (no Direct3D) |
 | `src/logic.rs`, `src/logic/` | The game logic that runs the entities while Play does ([LOGIC](LOGIC.md)) |
 | `src/clouds.rs` | Cloud layers, presets, drift |
+| `src/dof.rs` | The settings of the depth of field (no Direct3D; `renderer/dof.rs` draws it) |
 | `src/atmosphere.rs` | The atmosphere of a map (time, Sun, air, lens, clouds, god rays) as data, and its words in old `.rgterrain` files (no Direct3D) |
 | `src/ecs.rs`, `src/ecs/` | The entities of a scene as data: identity, names, hierarchy, transform, camera, light, model and logic components ([ENTITIES](ENTITIES.md)) (no Direct3D) |
 | `src/grass.rs`, `src/grass/compute.rs` | Grass |

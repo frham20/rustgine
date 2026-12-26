@@ -29,7 +29,7 @@ A 16 km map takes about 4.5 to 6.5 ms of GPU time per frame on an RTX 3080.
 - **Play:** drive a Jeep on the map (W, S, A, D, Space for the handbrake), with a suspension for each wheel and the mouse to look around it. An entity called `player` gives it its model, whose bones move.
 - **Fly** a biplane (a Super Stearman 450): give its model the Biplane logic, then W/S for the throttle, A/D for the rudder and the mouse for roll and pitch.
 - **Game logic:** write a logic in Rust, give it to an entity with a Logic component, and tune its parameters in the editor. The Jeep and the biplane are two.
-- **Tune** the atmosphere, clouds, water, grass and display while the scene runs (clouds, grass and god rays can be turned off); the settings are kept between runs.
+- **Tune** the atmosphere, clouds, water, grass and display while the scene runs (clouds, grass and god rays can be turned off), and turn on a depth of field with bokeh; the settings are kept between runs.
 
 ## Quick start
 

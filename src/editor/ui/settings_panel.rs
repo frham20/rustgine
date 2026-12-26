@@ -11,6 +11,10 @@ use super::{
 };
 use crate::{
     camera::Camera,
+    dof::{
+        Aperture, DofQuality, DofSettings, MAX_BLUR, MAX_FOCUS_M, MAX_ROTATION, MAX_SHARP_ZONE,
+        MIN_BLUR, MIN_FOCUS_M,
+    },
     fps::{DEFAULT_FPS_LIMIT, MAX_FPS_LIMIT, MIN_FPS_LIMIT},
     grass::{GrassSettings, MAX_DRAW_DISTANCE, MIN_DRAW_DISTANCE},
     renderer::{Renderer, SHADOW_MAP_SIZES},
@@ -74,6 +78,9 @@ pub fn draw(ui: &Ui, shell: &mut Shell, renderer: &mut Renderer) {
         }
         if section(ui, "Camera", false) {
             camera_settings(ui, camera);
+        }
+        if section(ui, "Depth of field", false) {
+            dof_settings(ui, renderer.dof());
         }
         if section(ui, "Cloud quality", false) {
             cloud_quality_settings(ui, &mut clouds);
@@ -384,6 +391,109 @@ fn camera_settings(ui: &Ui, camera: &mut Camera) {
         "%.0f km/h",
         &mut camera.speed_kmh,
     );
+}
+
+/// The blur of what the lens of the view does not focus on.
+fn dof_settings(ui: &Ui, dof: &mut DofSettings) {
+    let column = value_column(ui, &["Focus distance"]);
+    toggle(ui, column, "Enabled", "##dof_enabled", &mut dof.enabled);
+    tooltip(
+        ui,
+        "Blurs what is nearer or farther than the focus of the view, with the bokeh of a \
+         lens. Off, it costs nothing.",
+    );
+    let disabled = ui.disabled(!dof.enabled);
+    toggle(
+        ui,
+        column,
+        "Autofocus",
+        "##dof_autofocus",
+        &mut dof.autofocus,
+    );
+    tooltip(ui, "The lens focuses on what is in the middle of the view.");
+    {
+        let _manual = ui.disabled(dof.autofocus);
+        label(ui, column, "Focus distance");
+        logarithmic(
+            ui,
+            "##dof_focus",
+            MIN_FOCUS_M,
+            MAX_FOCUS_M,
+            "%.1f m",
+            &mut dof.focus_distance,
+        );
+        tooltip(ui, "What stands this far along the view is sharp.");
+    }
+    label(ui, column, "Sharp zone");
+    slider(
+        ui,
+        "##dof_sharp_zone",
+        0.0,
+        MAX_SHARP_ZONE,
+        "%.0f %%",
+        &mut dof.sharp_zone,
+    );
+    tooltip(
+        ui,
+        "How far from the focus stays sharp, as a share of its distance.",
+    );
+    label(ui, column, "Blur size");
+    slider(
+        ui,
+        "##dof_blur",
+        MIN_BLUR,
+        MAX_BLUR,
+        "%.1f %%",
+        &mut dof.blur,
+    );
+    tooltip(
+        ui,
+        "The radius of the blur of the far distance, and the most of any blur, as a share \
+         of the height of the view.",
+    );
+    label(ui, column, "Aperture");
+    let mut choice = dof.aperture as usize;
+    if ui.combo(
+        "##dof_aperture",
+        &mut choice,
+        &Aperture::ALL.map(Aperture::label),
+    ) {
+        dof.aperture = Aperture::ALL[choice];
+    }
+    tooltip(
+        ui,
+        "The shape of the hole of the lens, which out of focus lights take.",
+    );
+    {
+        let _round = ui.disabled(dof.aperture == Aperture::Round);
+        label(ui, column, "Rotation");
+        slider(
+            ui,
+            "##dof_rotation",
+            0.0,
+            MAX_ROTATION,
+            "%.0f deg",
+            &mut dof.rotation,
+        );
+        tooltip(ui, "Turns the blades of the aperture.");
+    }
+    label(ui, column, "Quality");
+    let mut choice = dof.quality as usize;
+    if ui.combo(
+        "##dof_quality",
+        &mut choice,
+        &DofQuality::ALL.map(DofQuality::label),
+    ) {
+        dof.quality = DofQuality::ALL[choice];
+    }
+    tooltip(
+        ui,
+        "More samples make smoother disks, at a higher GPU cost.",
+    );
+    drop(disabled);
+    if ui.wide_button("Reset depth of field") {
+        *dof = DofSettings::default();
+    }
 }
 
 fn grass_settings(ui: &Ui, grass: &mut GrassSettings) {

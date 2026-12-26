@@ -616,13 +616,22 @@ impl World {
         let picture = targets.picture;
         if self.upscaling.is_some() {
             self.upscale(gpu, i, &frame, camera, gpu.upscale.sharpness)?;
-            // What follows draws the picture: the upscaling took the list's bindings.
+        }
+        // What follows draws the picture, at its size.
+        let constants = match self.upscaling {
+            Some(_) => &self.slots[i].over_constants,
+            None => &self.slots[i].constants,
+        };
+        let constants = constants.GetGPUVirtualAddress();
+        let dof = gpu.dof.enabled && self.depth_of_field && mode == RenderMode::Normal;
+        if dof {
+            self.depth_of_field_passes(gpu, camera.lens.near_m)?;
+        }
+        // Both took the list's bindings.
+        if dof || self.upscaling.is_some() {
             list.SetGraphicsRootSignature(&gpu.pipes.root);
             list.SetDescriptorHeaps(&[Some(self.srv.heap.clone())]);
-            list.SetGraphicsRootConstantBufferView(
-                0,
-                self.slots[i].over_constants.GetGPUVirtualAddress(),
-            );
+            list.SetGraphicsRootConstantBufferView(0, constants);
             list.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
         }
         let targets = self.targets.as_ref().unwrap();

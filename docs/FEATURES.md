@@ -66,6 +66,12 @@ AMD FidelityFX Super Resolution (FSR), in Settings > Rendering: Off (default), N
 
 **Limits.** The sway of the grass and of the trees and the waves of the water have no motion vectors, so FSR may soften or smear them in motion. A model that moves and is far enough to be drawn as a billboard has none either. The wireframe modes are upscaled like the rest.
 
+## Depth of field — `DofSettings` (`dof.rs`), `renderer/dof.rs`, `dof.hlsl`
+
+Enabled (off), autofocus (on), focus distance 0.3 to 5 000 m (20), sharp zone 0 to 80 % of that distance (10), blur size 0.2 to 4 % of the view's height (1.2), aperture round or 5 to 8 blades (6), rotation 0 to 72°, quality 43, 71 or 106 samples (71). Settings › Depth of field, saved as `dof_*`. RG: `RG_DOF=auto` or a distance, then the blur (`12.5,2`); `RG_OFF=dof`.
+
+What is nearer or farther than the focus blurs into the shape of the aperture, which bright points show (bokeh). The blur follows a thin lens relative to the focus: none at the focus, the whole blur size at infinity and, in front, from half the focus distance inwards, so that the effect shows as much at 500 m as at 2 m. The autofocus goes to the median of nine places around the middle of the view, over about a tenth of a second, and keeps its distance while they show the sky (100 m before it has found anything). The water counts at its surface. In the editor view and in Play, not in the test patch of the biome editor, the previews or the wireframe modes. A blurred Sun draws a fainter star. With upscaling on, it runs after FSR, at the size of the picture.
+
 ## Rendering, camera, HDR
 
 Max FPS 30 to 2 000 (60), shadow map 512 to 4096 (2048), terrain detail 256 to 768 cells around the camera drawn whole (256; RG: `RG_DETAIL`), camera speed (from the map size), Fly or Orbit camera in the Viewport ([EDITOR](EDITOR.md#camera-and-viewport)), HDR interface white and scene white 80 to 480 nits, peak 200 to 10 000 nits, with a calibration window (`ui/hdr_panel.rs`). Rendering mode Standard, Wireframe, Wireframe only.

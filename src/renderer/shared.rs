@@ -11,6 +11,7 @@ use super::{
 };
 use crate::{
     clouds::CloudSettings,
+    dof::DofSettings,
     gpu::{Descriptors, Timeline},
     pipeline::{Pipelines, ScenePipelines},
     scene::{CloudQuality, Effects, GodRaySettings, LookSettings, SceneOptions, WaterSettings},
@@ -54,6 +55,7 @@ pub(super) struct Shared {
     pub(super) clouds: CloudSettings,
     pub(super) water: WaterSettings,
     pub(super) look: LookSettings,
+    pub(super) dof: DofSettings,
     pub(super) shadow_size: u32,
     /// How many of its own quads a level of the ground reaches from the camera.
     pub(super) terrain_detail: u32,
@@ -144,6 +146,7 @@ impl Shared {
             clouds: CloudSettings::default(),
             water: WaterSettings::default(),
             look: LookSettings::default(),
+            dof: DofSettings::from_env(),
             shadow_size: DEFAULT_SHADOW_SIZE,
             terrain_detail: Lod::DEFAULT_DETAIL,
             textures,

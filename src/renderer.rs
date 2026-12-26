@@ -1,4 +1,5 @@
 mod cloud_noise;
+mod dof;
 mod fsr;
 mod grab;
 mod grass_looks;
@@ -48,6 +49,7 @@ use crate::{
     capture::{Readback, SceneTimer},
     clouds::CloudSettings,
     display::{choose_device, supports_mesh_shaders, HdrLevels, HdrSettings, Output},
+    dof::DofSettings,
     gpu::*,
     grass::{Grass, GrassSettings},
     interface::Texture,
@@ -185,7 +187,8 @@ impl Renderer {
             icon_atlas::load(&gpu.device, &gpu.list, view, staging)
         })?;
         let preview = Previewer::new(&gpu.device)?;
-        let map = World::new(&mut gpu, srv, &TerrainMap::default())?;
+        let mut map = World::new(&mut gpu, srv, &TerrainMap::default())?;
+        map.depth_of_field = true;
         println!("Grass path: {grass_path}");
         Ok(Self {
             displays,
@@ -355,6 +358,11 @@ impl Renderer {
 
     pub fn look(&mut self) -> &mut LookSettings {
         &mut self.gpu.look
+    }
+
+    /// The depth of field of the view of the map.
+    pub fn dof(&mut self) -> &mut DofSettings {
+        &mut self.gpu.dof
     }
 
     /// Takes the sky of a scene: the place of the Sun, its look, clouds and

@@ -18,7 +18,8 @@ The code is `editor/measure.rs`. `RG_MEASURE=1` with a release build: the editor
 | `RG_CLOUDS` | A preset name, with dashes for spaces |
 | `RG_LOOK` | `sun_size,sun_glow,haze,sky_depth,cloud_cover,bloom,sun_rays,vignette,grain,ray_softness,curvature` (leading values suffice) |
 | `RG_WATER` | `absorption,visibility,refraction,reflect` (all four) |
-| `RG_OFF` | `clouds,god_rays,grass,lights` |
+| `RG_OFF` | `clouds,god_rays,grass,lights,dof` |
+| `RG_DOF` | Turns the depth of field on: `auto` or a focus distance in metres, then the blur in percent of the height (`12.5,2`); works without `RG_MEASURE`, where the saved settings do not replace it |
 | `RG_UPSCALE`, `RG_SHARPNESS` | `off\|native\|quality\|balanced\|performance\|ultra` (`off`), 0 to 1 (0.5): the upscaling; its cost is in the `output` time |
 | `RG_LIGHTS` | `count,range_m,intensity`: point lights in a spiral over the map, 3 m over the ground (0, 250, 50) |
 | `RG_MODEL` | `name,count,spacing_m`: copies of a model of the library on a square grid around the middle of the map (1, 10) |
@@ -62,6 +63,8 @@ Upscaling (FSR 3.1.6, sharpness 0.5), same machine, 2381 × 1846 view, seed 1, H
 | `performance` | 2.60 | 2.61 | 3.14 |
 
 FSR and the bloom at the size of the picture take about 1 to 1.5 ms of it (the `output` time: 0.17 ms without upscaling).
+
+Depth of field (71 samples, blur 1.2 %), same machine, 2381 × 1846 view, High mountains at 5 km: about 0.55 to 0.6 ms of the `output` time, without upscaling and with `RG_UPSCALE=quality` (it runs at the size of the picture either way).
 
 Other views at 5 km: sowing trees 5.0, Play 6.75 (when it filled the window); Water vista 3.15/3.05/3.96 and Hills vista 3.13/3.02/4.11 (high/low/fly).
 

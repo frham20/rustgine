@@ -505,6 +505,7 @@ impl Measure {
                     "clouds" => renderer.effects().clouds = false,
                     "god_rays" => renderer.effects().god_rays = false,
                     "lights" => renderer.effects().lights = false,
+                    "dof" => renderer.dof().enabled = false,
                     "grass" => {
                         if let Some(grass) = renderer.grass_settings() {
                             grass.enabled = false;

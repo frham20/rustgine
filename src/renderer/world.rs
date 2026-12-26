@@ -66,6 +66,8 @@ pub(super) struct World {
     pub(super) lights_skipped: usize,
     /// Whether the scene keeps the depth of its ground, for the marks of the roads.
     pub(super) keeps_ground: bool,
+    /// Whether the depth of field applies to it: to the map, not to the test patch.
+    pub(super) depth_of_field: bool,
     pub(super) shadows: shadow_cache::ShadowCache,
     pub(super) map_sync: MapSync,
     pub(super) scene: RenderScene,
@@ -173,6 +175,7 @@ impl World {
             cloud_drift: Drift::default(),
             lights_skipped: 0,
             keeps_ground: false,
+            depth_of_field: false,
             shadows: shadow_cache::ShadowCache::new(),
             map_sync: MapSync::new(device)?,
             scene,

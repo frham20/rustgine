@@ -21,6 +21,10 @@ use super::{
 };
 use crate::{
     display::{MAX_PEAK_NITS, MAX_WHITE_NITS, MIN_PEAK_NITS, MIN_WHITE_NITS},
+    dof::{
+        Aperture, DofQuality, MAX_BLUR, MAX_FOCUS_M, MAX_ROTATION, MAX_SHARP_ZONE, MIN_BLUR,
+        MIN_FOCUS_M,
+    },
     fps::{MAX_FPS_LIMIT, MIN_FPS_LIMIT},
     grass::{MAX_DRAW_DISTANCE, MIN_DRAW_DISTANCE},
     renderer::{RenderMode, Renderer, SHADOW_MAP_SIZES},
@@ -273,6 +277,34 @@ fn visit(v: &mut dyn Visitor, shell: &mut Shell, state: &mut EditorState, render
     v.uint("cloud_shadow_samples", &mut clouds.shadow_steps, 0, 48);
 
     v.flag("lights_enabled", &mut renderer.effects().lights);
+
+    // Depth of field.
+    let dof = renderer.dof();
+    v.flag("dof_enabled", &mut dof.enabled);
+    v.flag("dof_autofocus", &mut dof.autofocus);
+    v.float(
+        "dof_focus_distance",
+        &mut dof.focus_distance,
+        MIN_FOCUS_M,
+        MAX_FOCUS_M,
+    );
+    v.float("dof_sharp_zone", &mut dof.sharp_zone, 0.0, MAX_SHARP_ZONE);
+    v.float("dof_blur_size", &mut dof.blur, MIN_BLUR, MAX_BLUR);
+    let mut aperture = dof.aperture as u32;
+    v.choice(
+        "dof_aperture",
+        &mut aperture,
+        &Aperture::ALL.map(|aperture| aperture as u32),
+    );
+    dof.aperture = Aperture::ALL[aperture as usize];
+    v.float("dof_rotation", &mut dof.rotation, 0.0, MAX_ROTATION);
+    let mut quality = dof.quality as u32;
+    v.choice(
+        "dof_quality",
+        &mut quality,
+        &DofQuality::ALL.map(|quality| quality as u32),
+    );
+    dof.quality = DofQuality::ALL[quality as usize];
 
     // Grass.
     if let Some(grass) = renderer.grass_settings() {

@@ -1,6 +1,7 @@
 //! The render targets of the scene and the views onto them.
 
 use super::{
+    dof::DofTargets,
     layout::{
         BLOOM_LEVELS, BLOOM_RTV, BLOOM_SRV, CLOUD_RTV, CLOUD_SRV, COLOR_COPY_SRV, COLOR_RTV,
         COLOR_SRV, DEPTH_DSV, DEPTH_SRV, GBUFFER_RTV, GBUFFER_SRV, GOD_RAYS_DIVISOR, GOD_RAYS_RTV,
@@ -29,6 +30,8 @@ pub(super) struct Targets {
     pub(super) depth: ID3D12Resource,
     /// The depth of the land and of the roads alone. Made the first time that it is asked for.
     ground_depth: Option<ID3D12Resource>,
+    /// What the depth of field draws into. Made the first time that it is asked for.
+    pub(super) dof: Option<DofTargets>,
     pub(super) bloom: ID3D12Resource,
     /// The size of each level of the bloom.
     pub(super) bloom_sizes: Vec<[u32; 2]>,
@@ -223,6 +226,7 @@ impl Targets {
             gbuffer,
             depth,
             ground_depth: None,
+            dof: None,
             bloom,
             bloom_sizes,
         })
@@ -336,7 +340,7 @@ pub(super) unsafe fn create_depth_views(
 }
 
 /// The view that the shaders read a depth with.
-unsafe fn create_depth_view(
+pub(super) unsafe fn create_depth_view(
     device: &ID3D12Device,
     resource: &ID3D12Resource,
     srv: D3D12_CPU_DESCRIPTOR_HANDLE,

@@ -431,6 +431,8 @@ pub struct Pipelines {
     pub bloom_down: ID3D12PipelineState,
     /// Adds a blurred level of the bloom onto the larger one above it.
     pub bloom_up: ID3D12PipelineState,
+    /// The passes of the depth of field.
+    pub dof: DofPipelines,
     /// The lines of the editor's guides, drawn over the picture of the view in the
     /// format of an SDR display or of an HDR one.
     pub guides_sdr: ID3D12PipelineState,
@@ -438,6 +440,75 @@ pub struct Pipelines {
     /// The marks of the road tools, drawn after them.
     pub road_marks_sdr: ID3D12PipelineState,
     pub road_marks_hdr: ID3D12PipelineState,
+}
+
+/// The 32-bit constants of the depth of field, as `Dof` in `dof.hlsl`.
+pub const DOF_CONSTANTS: u32 = 15;
+
+/// The passes of the depth of field, with a root signature of their own: the constants,
+/// then the views of the scene, of its depth, of the water and of the focus as one table,
+/// and the picture at half its size as another.
+pub struct DofPipelines {
+    pub root: ID3D12RootSignature,
+    /// Moves the autofocus, one pixel that it blends with what it held.
+    pub focus: ID3D12PipelineState,
+    /// Halves the scene, with the circle of confusion of its pixels.
+    pub prefilter: ID3D12PipelineState,
+    pub gather: ID3D12PipelineState,
+    /// Smooths what was gathered.
+    pub tent: ID3D12PipelineState,
+    /// Lays the blurred picture over the scene.
+    pub composite: ID3D12PipelineState,
+}
+
+unsafe fn dof_signature(device: &ID3D12Device) -> Result<ID3D12RootSignature> {
+    let ranges = [(0, 4), (4, 1)].map(|(register, count)| D3D12_DESCRIPTOR_RANGE {
+        RangeType: D3D12_DESCRIPTOR_RANGE_TYPE_SRV,
+        NumDescriptors: count,
+        BaseShaderRegister: register,
+        ..Default::default()
+    });
+    let constants = D3D12_ROOT_PARAMETER {
+        ParameterType: D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS,
+        ShaderVisibility: D3D12_SHADER_VISIBILITY_PIXEL,
+        Anonymous: D3D12_ROOT_PARAMETER_0 {
+            Constants: D3D12_ROOT_CONSTANTS {
+                ShaderRegister: 0,
+                RegisterSpace: 0,
+                Num32BitValues: DOF_CONSTANTS,
+            },
+        },
+    };
+    let table = |range: &D3D12_DESCRIPTOR_RANGE| D3D12_ROOT_PARAMETER {
+        ParameterType: D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE,
+        ShaderVisibility: D3D12_SHADER_VISIBILITY_PIXEL,
+        Anonymous: D3D12_ROOT_PARAMETER_0 {
+            DescriptorTable: D3D12_ROOT_DESCRIPTOR_TABLE {
+                NumDescriptorRanges: 1,
+                pDescriptorRanges: range,
+            },
+        },
+    };
+    let params = [constants, table(&ranges[0]), table(&ranges[1])];
+    let sampler = D3D12_STATIC_SAMPLER_DESC {
+        Filter: D3D12_FILTER_MIN_MAG_MIP_LINEAR,
+        AddressU: D3D12_TEXTURE_ADDRESS_MODE_CLAMP,
+        AddressV: D3D12_TEXTURE_ADDRESS_MODE_CLAMP,
+        AddressW: D3D12_TEXTURE_ADDRESS_MODE_CLAMP,
+        ComparisonFunc: D3D12_COMPARISON_FUNC_ALWAYS,
+        MaxAnisotropy: 1,
+        MaxLOD: f32::MAX,
+        ShaderVisibility: D3D12_SHADER_VISIBILITY_PIXEL,
+        ..Default::default()
+    };
+    let desc = D3D12_ROOT_SIGNATURE_DESC {
+        NumParameters: params.len() as u32,
+        pParameters: params.as_ptr(),
+        NumStaticSamplers: 1,
+        pStaticSamplers: &sampler,
+        ..Default::default()
+    };
+    serialize_signature(device, &desc)
 }
 
 #[derive(Clone)]
@@ -1070,6 +1141,38 @@ impl Pipelines {
             shader!("water_ps"),
             false,
         )?;
+        let dof_root = dof_signature(device)?;
+        // A pass of the depth of field, laid over its target by its alpha if `over`.
+        let dof_pass = |pixel, format, over: bool| -> Result<ID3D12PipelineState> {
+            let mut desc = states(false, false, format, RasterFaces::TwoSided);
+            if over {
+                let target = &mut desc.BlendState.RenderTarget[0];
+                target.BlendEnable = true.into();
+                target.SrcBlend = D3D12_BLEND_SRC_ALPHA;
+                target.DestBlend = D3D12_BLEND_INV_SRC_ALPHA;
+                target.SrcBlendAlpha = D3D12_BLEND_ZERO;
+                target.DestBlendAlpha = D3D12_BLEND_ONE;
+            }
+            desc.pRootSignature = ManuallyDrop::new(Some(dof_root.clone()));
+            desc.VS = shader!("output_vs");
+            desc.PS = pixel;
+            let result = device.CreateGraphicsPipelineState(&desc);
+            ManuallyDrop::drop(&mut desc.pRootSignature);
+            result
+        };
+        let focus = dof_pass(shader!("dof_focus_ps"), DXGI_FORMAT_R32_FLOAT, true)?;
+        let prefilter = dof_pass(shader!("dof_prefilter_ps"), SCENE_FORMAT, false)?;
+        let gather = dof_pass(shader!("dof_gather_ps"), SCENE_FORMAT, false)?;
+        let tent = dof_pass(shader!("dof_tent_ps"), SCENE_FORMAT, false)?;
+        let composite = dof_pass(shader!("dof_composite_ps"), SCENE_FORMAT, true)?;
+        let dof = DofPipelines {
+            root: dof_root,
+            focus,
+            prefilter,
+            gather,
+            tent,
+            composite,
+        };
         // Lines of the editor's guides: alpha blended, and tested against the depth of
         // the scene, which they write.
         let blended = |depth, format| {
@@ -1117,6 +1220,7 @@ impl Pipelines {
                 water_pass,
                 bloom_down,
                 bloom_up,
+                dof,
             },
             scene_pipelines,
         ))

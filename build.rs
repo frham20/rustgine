@@ -72,6 +72,11 @@ fn main() {
         ("output_ps", "ps_6_0"),
         ("bloom_down_ps", "ps_6_0"),
         ("bloom_up_ps", "ps_6_0"),
+        ("dof_focus_ps", "ps_6_0"),
+        ("dof_prefilter_ps", "ps_6_0"),
+        ("dof_gather_ps", "ps_6_0"),
+        ("dof_tent_ps", "ps_6_0"),
+        ("dof_composite_ps", "ps_6_0"),
         ("grass_vs", "vs_6_0"),
         ("grass_ps", "ps_6_0"),
         ("grass_plain_ps", "ps_6_0"),
@@ -176,6 +181,8 @@ fn main() {
             "shaders/bloom.hlsl"
         } else if entry.starts_with("motion_") || entry == "picture_depth_ps" {
             "shaders/motion.hlsl"
+        } else if entry.starts_with("dof_") {
+            "shaders/dof.hlsl"
         } else if entry.starts_with("guide_") {
             "shaders/guides.hlsl"
         } else if entry.starts_with("overlay_") {
