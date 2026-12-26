@@ -81,7 +81,8 @@ impl ShadowCache {
     /// Decides for the frame, whose cascades `frame` holds, and gives back to
     /// the cascades that are not drawn the matrices of their last drawing.
     pub fn plan(&mut self, frame: &mut Frame) -> Plan {
-        let view = (frame.view_projection, frame.camera);
+        // Without the jitter of the upscaling, which moves nothing.
+        let view = (frame.steady_view_projection, frame.camera);
         self.still = if self.last_view.replace(view) == Some(view) {
             self.still.saturating_add(1)
         } else {

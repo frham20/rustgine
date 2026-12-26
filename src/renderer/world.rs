@@ -5,8 +5,8 @@
 use super::{
     guides,
     layout::{
-        BUFFER_COUNT, CLOUD_SHADOW_RTV, CLOUD_SHADOW_SIZE, CLOUD_SHADOW_SRV, MOVING_SHADOW_DSV,
-        MOVING_SHADOW_SRV, OVERLAY_SRV, PREVIEW_DSV, PREVIEW_RTV, SAMPLE_STATE, VIEW_RTV,
+        BUFFER_COUNT, CLOUD_SHADOW_RTV, CLOUD_SHADOW_SIZE, CLOUD_SHADOW_SRV, MOTION_RTV,
+        MOVING_SHADOW_DSV, MOVING_SHADOW_SRV, OVERLAY_SRV, PICTURE_DSV, SAMPLE_STATE, VIEW_RTV,
     },
     map_sync::MapSync,
     models::MovingShadow,
@@ -17,6 +17,7 @@ use super::{
     shadow_cache,
     shared::Shared,
     targets::{create_cloud_target, create_depth_views, create_shadow, Targets},
+    upscaler::Upscaling,
 };
 use crate::{
     clouds::Drift,
@@ -33,6 +34,8 @@ use windows::{
 /// What one frame in flight writes for a world.
 pub(super) struct WorldSlot {
     pub(super) constants: ID3D12Resource,
+    /// The same for what goes over the picture when the scene is upscaled.
+    pub(super) over_constants: ID3D12Resource,
     /// The lines of the editor's guides, as the view draws them.
     pub(super) guides: ID3D12Resource,
     pub(super) marks: MarkBuffer,
@@ -51,6 +54,8 @@ pub(super) struct World {
     pub(super) srv: Descriptors,
     pub(super) slots: Vec<WorldSlot>,
     pub(super) targets: Option<Targets>,
+    /// The upscaling of the scene, while it is on.
+    pub(super) upscaling: Option<Upscaling>,
     pub(super) shadow: ID3D12Resource,
     /// The shadow map of what moves, and the box that it was last drawn with.
     pub(super) moving_shadow: ID3D12Resource,
@@ -98,24 +103,28 @@ impl World {
         let rtv = Descriptors::new(
             device,
             D3D12_DESCRIPTOR_HEAP_TYPE_RTV,
-            PREVIEW_RTV as u32 + 1,
+            MOTION_RTV as u32 + 1,
         )?;
         let dsv = Descriptors::new(
             device,
             D3D12_DESCRIPTOR_HEAP_TYPE_DSV,
-            PREVIEW_DSV as u32 + 1,
+            PICTURE_DSV as u32 + 1,
         )?;
         let bytes = size_of::<Frame>()
             .next_multiple_of(D3D12_CONSTANT_BUFFER_DATA_PLACEMENT_ALIGNMENT as usize);
         let mut slots = Vec::new();
         for _ in 0..BUFFER_COUNT {
-            slots.push(WorldSlot {
-                constants: buffer(
+            let constants = || {
+                buffer(
                     device,
                     bytes as u64,
                     D3D12_HEAP_TYPE_UPLOAD,
                     D3D12_RESOURCE_STATE_GENERIC_READ,
-                )?,
+                )
+            };
+            slots.push(WorldSlot {
+                constants: constants()?,
+                over_constants: constants()?,
                 guides: guides::vertex_buffer(device)?,
                 marks: MarkBuffer::default(),
             });
@@ -156,6 +165,7 @@ impl World {
         Ok(Self {
             slots,
             targets: None,
+            upscaling: None,
             shadow,
             moving_shadow,
             moving_drawn: None,
@@ -173,26 +183,60 @@ impl World {
         })
     }
 
-    /// Makes the targets of the scene match `size`.
+    /// Makes the targets of the scene, and its upscaling, match a picture of `size`.
     pub(super) unsafe fn fit_targets(&mut self, gpu: &mut Shared, size: [u32; 2]) -> Result<()> {
+        let upscaled = gpu.upscaled_from(size);
+        let render = upscaled.unwrap_or(size);
+        let upscaling = (self.upscaling.as_ref()).map(|upscaling| upscaling.render);
         if self
             .targets
             .as_ref()
-            .is_some_and(|targets| targets.size == size)
+            .is_some_and(|targets| targets.size == render && targets.picture == size)
+            && upscaling == upscaled
         {
             return Ok(());
         }
         // The old ones may still be in use by the GPU.
         gpu.idle()?;
+        self.upscaling = None;
         self.targets = None;
         self.targets = Some(Targets::new(
             &gpu.device,
             &self.rtv,
             &self.dsv,
             &self.srv,
+            render,
             size,
             gpu.cloud_quality.resolution_divisor,
         )?);
+        if let (Some(render), Some(upscaler)) = (upscaled, &gpu.upscaler) {
+            match Upscaling::new(
+                upscaler,
+                &self.rtv,
+                &self.dsv,
+                &self.srv,
+                &gpu.device,
+                render,
+                size,
+            ) {
+                Ok(upscaling) => {
+                    println!(
+                        "FSR {}: {} x {} into {} x {}.",
+                        upscaling.version(),
+                        render[0],
+                        render[1],
+                        size[0],
+                        size[1]
+                    );
+                    self.upscaling = Some(upscaling);
+                }
+                Err(error) => {
+                    // Without it, the scene is drawn at the size of the picture.
+                    gpu.drop_upscaler(error);
+                    return self.fit_targets(gpu, size);
+                }
+            }
+        }
         Ok(())
     }
 

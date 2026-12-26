@@ -31,6 +31,7 @@ mod terrain;
 mod text_file;
 mod textures;
 mod trees;
+mod upscale;
 mod vehicle;
 mod window;
 mod window_input;

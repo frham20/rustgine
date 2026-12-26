@@ -8,7 +8,7 @@ use super::{
         DETAIL_SLOPES_SRV, GBUFFER_RTV, GBUFFER_SRV, GOD_RAYS_DIVISOR, GOD_RAYS_RTV, GOD_RAYS_SRV,
         GRASS_PICTURES, GRASS_PICTURES_SRV, GROUND_PAINT_SRV, GROUND_PICTURES, GROUND_PICTURES_SRV,
         LANDFORMS_SRV, MOVING_SHADOW_DSV, SAMPLE_STATE, SHADOW_DSV, SHADOW_SRV,
-        TERRAIN_TEXTURES_SRV, WATER_RTV, WATER_SRV,
+        TERRAIN_TEXTURES_SRV, UPSCALED_SRV, WATER_RTV, WATER_SRV,
     },
     presenter::Display,
     scenery,
@@ -359,6 +359,14 @@ impl World {
         }
     }
 
+    /// The view of the scene as the picture is made of it: upscaled, or as it was drawn.
+    fn picture_source(&self) -> usize {
+        match self.upscaling {
+            Some(_) => UPSCALED_SRV,
+            None => COLOR_SRV,
+        }
+    }
+
     /// Spreads the bright parts of the scene down a chain of half sizes and
     /// back up, leaving their sum in the first level.
     unsafe fn bloom_pass(&self, gpu: &Shared, targets: &Targets) {
@@ -390,7 +398,7 @@ impl World {
         list.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
         for level in 0..levels {
             let source = match level {
-                0 => COLOR_SRV,
+                0 => self.picture_source(),
                 _ => BLOOM_SRV + level - 1,
             };
             draw(level, source, &gpu.pipes.bloom_down);
@@ -398,7 +406,6 @@ impl World {
         for level in (0..levels - 1).rev() {
             draw(level, BLOOM_SRV + level + 1, &gpu.pipes.bloom_up);
         }
-        gpu.viewport(targets.size[0], targets.size[1]);
     }
 
     /// Records the scene into the scene targets, for `record_output` to tone
@@ -430,6 +437,9 @@ impl World {
             display.levels.scene_white,
             display.levels.peak,
         );
+        if let Some(upscaling) = &mut self.upscaling {
+            upscaling.jitter(&mut frame);
+        }
         let lod = self.scene.terrain.lod(camera.eye, gpu.terrain_detail);
         frame.set_terrain(self.scene.terrain.constants(), &lod);
         frame.fps_hud = fps;
@@ -503,6 +513,10 @@ impl World {
             );
         }
         upload(&slot.constants, slice::from_ref(&frame))?;
+        if let Some(upscaling) = &self.upscaling {
+            let over = frame.over_picture(upscaling.picture);
+            upload(&slot.over_constants, slice::from_ref(&over))?;
+        }
         let list = &gpu.list;
         self.scene.models.prepare(
             &gpu.device,
@@ -599,6 +613,19 @@ impl World {
         // Below the horizon, the Sun draws no beams.
         let beams = frame.god_rays.samples > 0 && frame.sun[1] > 0.015;
         self.scene_pass(gpu, targets, i, mode, beams, timer);
+        let picture = targets.picture;
+        if self.upscaling.is_some() {
+            self.upscale(gpu, i, &frame, camera, gpu.upscale.sharpness)?;
+            // What follows draws the picture: the upscaling took the list's bindings.
+            list.SetGraphicsRootSignature(&gpu.pipes.root);
+            list.SetDescriptorHeaps(&[Some(self.srv.heap.clone())]);
+            list.SetGraphicsRootConstantBufferView(
+                0,
+                self.slots[i].over_constants.GetGPUVirtualAddress(),
+            );
+            list.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        }
+        let targets = self.targets.as_ref().unwrap();
         let bloom = gpu.look.bloom > 0.0 && mode != RenderMode::WireframeOnly;
         if bloom {
             self.bloom_pass(gpu, targets);
@@ -606,7 +633,9 @@ impl World {
         // The output adds the levels that it is told of.
         let levels = if bloom { targets.bloom_sizes.len() } else { 0 };
         list.SetGraphicsRoot32BitConstant(PASS_CONSTANT_ROOT, levels as u32, 0);
-        Ok(terrain_changed || shadow_plan.behind || self.scene.models.loading())
+        gpu.viewport(picture[0], picture[1]);
+        let accumulating = (self.upscaling.as_ref()).is_some_and(|upscaling| !upscaling.settled());
+        Ok(accumulating || terrain_changed || shadow_plan.behind || self.scene.models.loading())
     }
 
     /// Tone maps the recorded scene into a target of its size, in the format of
@@ -620,7 +649,7 @@ impl World {
         let list = &gpu.list;
         list.OMSetRenderTargets(1, Some(&target), false, None);
         list.SetPipelineState(if hdr { &gpu.pipes.hdr } else { &gpu.pipes.sdr });
-        list.SetGraphicsRootDescriptorTable(2, self.srv.gpu(COLOR_SRV));
+        list.SetGraphicsRootDescriptorTable(2, self.srv.gpu(self.picture_source()));
         list.SetGraphicsRootDescriptorTable(WATER_SURFACE_ROOT, self.srv.gpu(BLOOM_SRV));
         list.DrawInstanced(3, 1, 0, 0);
     }

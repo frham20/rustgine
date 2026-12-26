@@ -157,12 +157,16 @@ MarkPixel guide_road_vs(uint corner : SV_VertexID, uint id : SV_InstanceID) {
 bool isBehindLand(MarkPixel input) {
     float2 middle = input.position.xy - input.away.x * input.axes.xy - input.away.y * input.axes.zw;
     // The middle can be off screen: the nearest pixel of the edge then tells.
-    int2 last = int2(viewSize()) - 1;
+    // The depth is that of the scene, which is smaller than the view when it is upscaled.
+    uint2 size;
+    groundDepth.GetDimensions(size.x, size.y);
+    float2 scale = size / viewSize();
+    int2 last = int2(size) - 1;
     // The farthest of the ground around it: seen at a low angle, one pixel is many metres.
     static const int2 AROUND[5] = { int2(0, 0), int2(1, 0), int2(-1, 0), int2(0, 1), int2(0, -1) };
     float ground = 1e9;
     for (uint i = 0; i < 5; ++i) {
-        int2 pixel = clamp(int2(floor(middle)) + AROUND[i], 0, last);
+        int2 pixel = clamp(int2(floor(middle * scale)) + AROUND[i], 0, last);
         ground = min(ground, groundDepth.Load(int3(pixel, 0)));
     }
     // The depth is a constant divided by the distance. The ground beside the road can be a

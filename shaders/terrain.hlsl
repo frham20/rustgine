@@ -47,7 +47,7 @@ float3 sampleTile(uint layer, float2 uv, float2 dx, float2 dy) {
         dx = mul(rotation, dx);
         dy = mul(rotation, dy);
     }
-    return terrainTiles.SampleGrad(terrainSampler, float3(uv, layer), dx, dy).rgb;
+    return terrainTiles.SampleGrad(terrainSampler, float3(uv, layer), dx * textureDetail.x, dy * textureDetail.x).rgb;
 }
 
 float3 sampleFamily(uint firstLayer, float selector, float repeatMeters, float2 xz, float2 dx, float2 dy) {

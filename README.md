@@ -13,6 +13,7 @@ Rustgine is a terrain editor and renderer written in Rust on Direct3D 12, for Wi
 - **Water:** lakes, rivers and sea with reflections, refraction, depth colour, waves, foam and the glitter of the Sun.
 - **Vegetation:** large conifer forests drawn by the GPU, and animated grass.
 - **Finish:** tone mapping, vignette and film grain.
+- **Upscaling:** AMD FSR, from native anti-aliasing to 3x (run `tools/fetch_fsr.ps1` once to get its DLLs).
 
 A 16 km map takes about 4.5 to 6.5 ms of GPU time per frame on an RTX 3080.
 

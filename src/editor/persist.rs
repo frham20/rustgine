@@ -27,6 +27,7 @@ use crate::{
     scene::WaterSettings,
     terrain::quadtree::Lod,
     trees::usd::MAX_VARIATIONS,
+    upscale::{UpscaleMode, MAX_SHARPNESS},
 };
 use std::{
     collections::HashMap,
@@ -228,6 +229,22 @@ fn visit(v: &mut dyn Visitor, shell: &mut Shell, state: &mut EditorState, render
         renderer.terrain_detail(),
         Lod::MIN_DETAIL,
         Lod::MAX_DETAIL,
+    );
+
+    // Upscaling.
+    let upscale = renderer.upscaling();
+    let mut mode = upscale.mode as u32;
+    v.choice(
+        "upscaling",
+        &mut mode,
+        &UpscaleMode::ALL.map(|mode| mode as u32),
+    );
+    upscale.mode = UpscaleMode::ALL[mode as usize];
+    v.float(
+        "upscaling_sharpness",
+        &mut upscale.sharpness,
+        0.0,
+        MAX_SHARPNESS,
     );
 
     // Camera.

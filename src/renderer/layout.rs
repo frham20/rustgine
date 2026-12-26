@@ -22,6 +22,8 @@ pub(super) const GOD_RAYS_RTV: usize = BLOOM_RTV + BLOOM_LEVELS;
 pub(super) const VIEW_RTV: usize = GOD_RAYS_RTV + 1;
 /// The multisampled target of the previews.
 pub(super) const PREVIEW_RTV: usize = VIEW_RTV + 1;
+/// The motion of the scene, for the upscaling.
+pub(super) const MOTION_RTV: usize = PREVIEW_RTV + 1;
 /// The beams of sunlight are marched at this fraction of the scene's size, as
 /// `RAYS_DIVISOR` in `god_rays.hlsl`.
 pub(super) const GOD_RAYS_DIVISOR: u32 = 4;
@@ -32,6 +34,8 @@ pub(super) const SHADOW_DSV: usize = 1;
 pub(super) const MOVING_SHADOW_DSV: usize = SHADOW_DSV + SHADOW_CASCADES;
 /// The multisampled depth of the previews.
 pub(super) const PREVIEW_DSV: usize = MOVING_SHADOW_DSV + 1;
+/// The depth at the size of the picture, when the scene is upscaled.
+pub(super) const PICTURE_DSV: usize = PREVIEW_DSV + 1;
 pub(super) const COLOR_SRV: usize = 0;
 pub(super) const SHADOW_SRV: usize = 1;
 /// The shadow map of what moves, bound with the cascades as one table.
@@ -76,6 +80,8 @@ pub(super) const GROUND_PAINT_SRV: usize = GROUND_PICTURES_SRV + GROUND_PICTURES
 /// slot: the colours of all of them, then their normals, then their roughness.
 pub(super) const GRASS_PICTURES_SRV: usize = GROUND_PAINT_SRV + 1;
 pub(super) const GRASS_PICTURES: usize = 3 * GRASS_SPECIES;
-pub(super) const OVERLAY_SRV: usize = GRASS_PICTURES_SRV + GRASS_PICTURES * BUFFER_COUNT;
+/// The upscaled scene.
+pub(super) const UPSCALED_SRV: usize = GRASS_PICTURES_SRV + GRASS_PICTURES * BUFFER_COUNT;
+pub(super) const OVERLAY_SRV: usize = UPSCALED_SRV + 1;
 
 pub(super) const SAMPLE_STATE: D3D12_RESOURCE_STATES = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;

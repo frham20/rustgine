@@ -1,0 +1,185 @@
+//! The motion of the models, for the upscaling: the copies that moved since the last
+//! frame are drawn again with their places of both frames.
+
+use super::{batches::Placement, Models};
+use crate::{
+    ecs::id::ModelId,
+    gpu::{buffer, upload},
+    pipeline::ModelFaces,
+    renderer::{
+        layout::BUFFER_COUNT,
+        upscaler::{MOVER_ROOT, PLACES_ROOT},
+    },
+    scene::ModelInstance,
+};
+use glam::{Mat4, Vec3};
+use std::{collections::HashMap, mem::size_of_val};
+use windows::{
+    core::Result,
+    Win32::Graphics::{Direct3D12::*, Dxgi::Common::DXGI_FORMAT_R32_UINT},
+};
+
+/// A copy that goes farther than this from one frame to the next is another one that took
+/// its place in the list.
+const JUMP_M: f32 = 10.0;
+
+#[derive(Default)]
+pub(super) struct History {
+    before: Vec<ModelInstance>,
+    places: [Option<ID3D12Resource>; BUFFER_COUNT],
+}
+
+/// A copy that moved: where its places are in the buffer, and what to draw.
+struct Mover {
+    model: ModelId,
+    level: usize,
+    /// The first of its places of this frame; those of the last one follow, `count` later.
+    first: u32,
+    count: u32,
+    posed: bool,
+}
+
+fn rows(place: Mat4) -> Placement {
+    [0, 1, 2].map(|row| place.row(row).to_array())
+}
+
+/// What places a copy: its matrix, or one for itself and one for each bone.
+fn placements(instance: &ModelInstance, bones: usize) -> Vec<Placement> {
+    match instance.pose.as_deref() {
+        Some(pose) if bones > 0 && pose.len() == bones + 1 => pose
+            .iter()
+            .map(|&moved| rows(instance.world * moved))
+            .collect(),
+        _ => vec![rows(instance.world)],
+    }
+}
+
+impl Models {
+    /// Records the motion of the copies that moved since the last call, with `pipelines`
+    /// for those that stand by a matrix and for those that bones move. The root signature
+    /// of `motion.hlsl` and its targets are bound. The scene has its depth.
+    pub(in crate::renderer) unsafe fn draw_motion(
+        &mut self,
+        device: &ID3D12Device,
+        list: &ID3D12GraphicsCommandList,
+        i: usize,
+        eye: Vec3,
+        [rigid, posed]: [&ID3D12PipelineState; 2],
+    ) -> Result<()> {
+        // A copy is told apart by its model and its rank among those of the same model,
+        // which keeps while the scene does.
+        let mut before: HashMap<ModelId, Vec<&ModelInstance>> = HashMap::new();
+        for instance in &self.motion.before {
+            before.entry(instance.model).or_default().push(instance);
+        }
+        let mut rank: HashMap<ModelId, usize> = HashMap::new();
+        let mut places: Vec<Placement> = Vec::new();
+        let mut movers = Vec::new();
+        for now in &self.instances {
+            let at = rank.entry(now.model).or_default();
+            let was = before.get(&now.model).and_then(|same| same.get(*at));
+            *at += 1;
+            let Some(&was) = was else {
+                continue;
+            };
+            let moved = now.world != was.world || now.pose != was.pose;
+            if !moved || now.world.w_axis.distance(was.world.w_axis) > JUMP_M {
+                continue;
+            }
+            let Some(shape) = self.shape(now.model) else {
+                continue;
+            };
+            let center = now.world.transform_point3(shape.center);
+            let Some(level) = shape.distances.level_at(center.distance(eye), shape.levels) else {
+                continue;
+            };
+            let (here, there) = (placements(now, shape.bones), placements(was, shape.bones));
+            if here.len() != there.len() {
+                continue;
+            }
+            movers.push(Mover {
+                model: now.model,
+                level,
+                first: places.len() as u32,
+                count: here.len() as u32,
+                posed: here.len() > 1,
+            });
+            places.extend(here);
+            places.extend(there);
+        }
+        self.motion.before.clear();
+        self.motion.before.extend_from_slice(&self.instances);
+        if movers.is_empty() {
+            return Ok(());
+        }
+        let bytes = size_of_val(places.as_slice()) as u64;
+        let room = &mut self.motion.places[i];
+        if room
+            .as_ref()
+            .is_none_or(|buffer| unsafe { buffer.GetDesc() }.Width < bytes)
+        {
+            // The GPU has done with the last frame that read it.
+            *room = Some(buffer(
+                device,
+                bytes.next_power_of_two().max(64 * 1024),
+                D3D12_HEAP_TYPE_UPLOAD,
+                D3D12_RESOURCE_STATE_GENERIC_READ,
+            )?);
+        }
+        let Some(room) = &self.motion.places[i] else {
+            return Ok(());
+        };
+        upload(room, &places)?;
+        list.SetGraphicsRootShaderResourceView(PLACES_ROOT, room.GetGPUVirtualAddress());
+        for mover in movers {
+            let Some(ready) = self.ready(mover.model) else {
+                continue;
+            };
+            let Some(level) = ready.gpu.levels.get(mover.level) else {
+                continue;
+            };
+            // A billboard is drawn far away, where it moves too little to tell.
+            let billboard = level.parts.iter().any(|part| {
+                let faces = self.worn(ready, part.material as usize, None).faces;
+                matches!(faces, ModelFaces::Billboard | ModelFaces::Tree)
+            });
+            if billboard || (mover.posed && level.skins.is_none()) {
+                continue;
+            }
+            list.IASetVertexBuffers(
+                0,
+                Some(&[D3D12_VERTEX_BUFFER_VIEW {
+                    BufferLocation: level.vertices.GetGPUVirtualAddress(),
+                    SizeInBytes: level.vertex_bytes,
+                    StrideInBytes: size_of::<crate::models::model::Vertex>() as u32,
+                }]),
+            );
+            if let Some(skins) = level.skins.as_ref().filter(|_| mover.posed) {
+                list.IASetVertexBuffers(
+                    1,
+                    Some(&[D3D12_VERTEX_BUFFER_VIEW {
+                        BufferLocation: skins.GetGPUVirtualAddress(),
+                        SizeInBytes: level.skin_bytes,
+                        StrideInBytes: size_of::<crate::models::model::Skin>() as u32,
+                    }]),
+                );
+            }
+            list.IASetIndexBuffer(Some(&D3D12_INDEX_BUFFER_VIEW {
+                BufferLocation: level.indices.GetGPUVirtualAddress(),
+                SizeInBytes: level.index_count * 4,
+                Format: DXGI_FORMAT_R32_UINT,
+            }));
+            list.SetPipelineState(if mover.posed { posed } else { rigid });
+            list.SetGraphicsRoot32BitConstants(
+                MOVER_ROOT,
+                2,
+                [mover.first, mover.count].as_ptr().cast(),
+                0,
+            );
+            for part in &level.parts {
+                list.DrawIndexedInstanced(part.count, 1, part.first, 0, 0);
+            }
+        }
+        Ok(())
+    }
+}

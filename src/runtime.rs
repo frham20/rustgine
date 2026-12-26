@@ -7,6 +7,7 @@ use crate::{
     renderer::{RenderMode, Renderer},
     scene::Animation,
     terrain::floor::Floor,
+    upscale::UpscaleMode,
     window::{visible_size, DisplayCheck, OwnedWindow},
     AppResult,
 };
@@ -41,7 +42,12 @@ pub unsafe fn run(
     let mut mode = RenderMode::default();
     let mut frame = 0;
     // The view stands still from the first frame. By then every shadow cascade is drawn.
-    let capture_frame = 3;
+    // Upscaled, it also takes some frames for the picture to become fine.
+    let capture_frame = if renderer.upscaling().mode == UpscaleMode::Off {
+        3
+    } else {
+        48
+    };
     loop {
         let mut msg = MSG::default();
         while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {

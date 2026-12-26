@@ -5,6 +5,7 @@
 mod batches;
 mod loading;
 mod materials;
+mod motion;
 mod moving;
 mod textures;
 
@@ -170,6 +171,9 @@ pub struct Models {
     /// and the one that the shaders read.
     written: [Option<ID3D12Resource>; BUFFER_COUNT],
     read: Option<ID3D12Resource>,
+    /// The copies as the upscaling last saw them, and the places of those that moved
+    /// since, a buffer for each frame in flight.
+    motion: motion::History,
 }
 
 fn capacity(buffer: &Option<ID3D12Resource>) -> u64 {
@@ -204,6 +208,7 @@ impl Models {
             changed: false,
             batches: Batches::default(),
             written: Default::default(),
+            motion: Default::default(),
             read: None,
         }
     }

@@ -1,4 +1,5 @@
 mod cloud_noise;
+mod fsr;
 mod grab;
 mod grass_looks;
 mod ground;
@@ -22,6 +23,7 @@ mod shadow_cache;
 mod shared;
 mod targets;
 mod terrain_textures;
+mod upscaler;
 mod world;
 
 pub use self::grab::{Grabbed, Pixels};
@@ -52,6 +54,7 @@ use crate::{
     pipeline::Pipelines,
     scene::{Animation, CloudQuality, Effects, LookSettings, SceneOptions, WaterSettings},
     terrain::map::TerrainMap,
+    upscale::UpscaleSettings,
     AppResult,
 };
 use std::{mem::size_of, path::Path, slice};
@@ -388,6 +391,23 @@ impl Renderer {
     /// least is `Lod::MIN_DETAIL`.
     pub fn terrain_detail(&mut self) -> &mut u32 {
         &mut self.gpu.terrain_detail
+    }
+
+    /// The upscaling that the next frames ask for.
+    pub fn upscaling(&mut self) -> &mut UpscaleSettings {
+        &mut self.gpu.upscale
+    }
+
+    /// Why there is no upscaling to be had, if so.
+    pub fn upscaling_missing(&self) -> Option<&str> {
+        (self.gpu.upscaler.is_none()).then_some(self.gpu.upscaler_missing.as_str())
+    }
+
+    /// The version of FSR that upscales the scene and the size at which it is drawn, while
+    /// it is upscaled.
+    pub fn upscaled(&self) -> Option<(&str, [u32; 2])> {
+        let upscaling = self.map.upscaling.as_ref()?;
+        Some((upscaling.version(), upscaling.render))
     }
 
     pub fn shadow_size(&self) -> u32 {

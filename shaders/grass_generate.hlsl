@@ -89,7 +89,9 @@ Patch classifyCell(uint group, uint lane) {
 
     float heightNoise = float(hash(seed ^ 0x7301a2e7u) >> 16) / 65535.0;
     float height = (0.30 + 0.12 * heightNoise) * heightScale;
-    float fade = smoothstep(0.16, 2.0, height * terrainParams.z / max(distanceToPatch, 1.0));
+    // Blades fade by their size in the picture, so that upscaling thins none of them.
+    float pixelScale = terrainParams.z * textureDetail.z;
+    float fade = smoothstep(0.16, 2.0, height * pixelScale / max(distanceToPatch, 1.0));
     if (level == 3 || drawDistance - 3.0 < lodEnds[level]) {
         fade *= 1.0 - smoothstep(drawDistance - 3.0, drawDistance, distanceToPatch);
     }

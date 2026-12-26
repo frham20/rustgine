@@ -645,7 +645,7 @@ impl Landscape {
         models: &Models,
     ) {
         let view = ForestView {
-            camera: frame.view_projection,
+            camera: frame.steady_view_projection,
             lights: frame.light_projection,
             eye: frame.camera,
         };

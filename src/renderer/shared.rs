@@ -5,7 +5,9 @@ use super::{
     cloud_noise,
     layout::{BUFFER_COUNT, CLOUD_NOISE_SRV, DETAIL_SLOPES_SRV, TERRAIN_TEXTURES_SRV},
     map_sync::Growth,
-    terrain_textures, DEFAULT_SHADOW_SIZE,
+    terrain_textures,
+    upscaler::Upscaler,
+    DEFAULT_SHADOW_SIZE,
 };
 use crate::{
     clouds::CloudSettings,
@@ -13,6 +15,7 @@ use crate::{
     pipeline::{Pipelines, ScenePipelines},
     scene::{CloudQuality, Effects, GodRaySettings, LookSettings, SceneOptions, WaterSettings},
     terrain::quadtree::Lod,
+    upscale::{UpscaleMode, UpscaleSettings},
 };
 use windows::{
     core::{Interface, Result},
@@ -54,6 +57,10 @@ pub(super) struct Shared {
     pub(super) shadow_size: u32,
     /// How many of its own quads a level of the ground reaches from the camera.
     pub(super) terrain_detail: u32,
+    pub(super) upscale: UpscaleSettings,
+    /// FSR, unless it could not be had: `upscaler_missing` then says why.
+    pub(super) upscaler: Option<Upscaler>,
+    pub(super) upscaler_missing: String,
     textures: GroundTextures,
 }
 
@@ -110,7 +117,18 @@ impl Shared {
         queue.ExecuteCommandLists(&[Some(list.cast()?)]);
         let uploaded = timeline.signal(&queue)?;
         timeline.wait(uploaded)?;
+        let (upscaler, upscaler_missing) = match Upscaler::new(&device) {
+            Ok(upscaler) => (Some(upscaler), String::new()),
+            Err(error) => (None, error),
+        };
+        let upscale = UpscaleSettings::from_env();
+        if upscale.mode != UpscaleMode::Off && upscaler.is_none() {
+            eprintln!("No upscaling: {upscaler_missing}.");
+        }
         Ok(Self {
+            upscale,
+            upscaler,
+            upscaler_missing,
             device,
             queue,
             list,
@@ -143,6 +161,20 @@ impl Shared {
             self.device
                 .CreateShaderResourceView(texture, None, heap.cpu(slot));
         }
+    }
+
+    /// The size at which the scene of a picture of `picture` pixels is drawn, if it is
+    /// upscaled.
+    pub(super) fn upscaled_from(&self, picture: [u32; 2]) -> Option<[u32; 2]> {
+        (self.upscaler.is_some() && self.upscale.mode != UpscaleMode::Off)
+            .then(|| self.upscale.mode.render_size(picture))
+    }
+
+    /// Goes on without FSR, which failed.
+    pub(super) fn drop_upscaler(&mut self, error: String) {
+        eprintln!("No upscaling: {error}.");
+        self.upscaler = None;
+        self.upscaler_missing = error;
     }
 
     /// Waits until the GPU has nothing left to do.

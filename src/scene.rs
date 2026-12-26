@@ -9,6 +9,7 @@ use crate::{
         quadtree::{Lod, View},
         TerrainConstants,
     },
+    upscale,
 };
 use glam::{Mat4, Vec3};
 use std::{f64::consts::TAU, sync::Arc};
@@ -313,6 +314,7 @@ impl Sight {
 }
 
 #[repr(C)]
+#[derive(Clone, Copy)]
 pub struct Frame {
     pub view_projection: [f32; 16],
     pub light_projection: [[f32; 16]; SHADOW_CASCADES],
@@ -362,6 +364,13 @@ pub struct Frame {
     pub ground: GroundConstants,
     /// The blades of grass, then the plants among them.
     pub grass_species: [GrassSpecies; GRASS_SPECIES],
+    /// How the textures are sampled: the scale of their derivatives, then the bias of
+    /// their mip level (`upscale::texture_detail`). Then the pixels of the picture for one
+    /// of the scene, along a side, and one unused.
+    texture_detail: [f32; 4],
+    /// `view_projection` without the jitter of the upscaling. No shader reads it: it
+    /// tells what stands still, and it draws what goes over the upscaled picture.
+    pub steady_view_projection: [f32; 16],
 }
 
 /// `groundRules` to `groundPaintSide` of `lighting.hlsli`.
@@ -475,7 +484,38 @@ impl Frame {
             // The ground of a new map, until the frame takes that of the map on screen.
             ground: GroundConstants::new(&Ground::default()),
             grass_species: Default::default(),
+            texture_detail: [1.0, 0.0, 1.0, 0.0],
+            steady_view_projection: view_projection.to_cols_array(),
         }
+    }
+
+    /// Shifts the picture of the camera by `offset` pixels of the scene, for the
+    /// upscaling to see another place of each pixel at each frame, and samples the
+    /// textures for a picture of `output` pixels.
+    pub fn jitter(&mut self, offset: [f32; 2], output: [u32; 2]) {
+        let [width, height] = self.size();
+        let ndc = Vec3::new(2.0 * offset[0] / width, -2.0 * offset[1] / height, 0.0);
+        let steady = Mat4::from_cols_array(&self.steady_view_projection);
+        self.view_projection = (Mat4::from_translation(ndc) * steady).to_cols_array();
+        let [scale, bias] = upscale::texture_detail([width as u32, height as u32], output);
+        self.texture_detail = [scale, bias, output[1] as f32 / height, 0.0];
+    }
+
+    /// The frame of what goes over the upscaled picture, of `output` pixels: the same
+    /// view, without the jitter.
+    pub fn over_picture(&self, output: [u32; 2]) -> Self {
+        let mut over = *self;
+        let [width, height] = output.map(|side| side as f32);
+        over.view_projection = self.steady_view_projection;
+        over.terrain_params[2] *= height / self.terrain_params[1];
+        over.terrain_params[1] = height;
+        over.terrain_params[3] = width;
+        over
+    }
+
+    /// The size of the scene, in pixels.
+    pub fn size(&self) -> [f32; 2] {
+        [self.terrain_params[3], self.terrain_params[1]]
     }
 
     /// Takes the lights that matter to this view: those whose reach touches what the

@@ -17,6 +17,8 @@ use windows::{
 pub(super) struct Targets {
     /// Size of the scene, which in the editor is smaller than the window.
     pub(super) size: [u32; 2],
+    /// Size of the picture that is made of it: larger when the scene is upscaled.
+    pub(super) picture: [u32; 2],
     pub(super) clouds: ID3D12Resource,
     /// The beams of sunlight, before they are laid over the scene.
     pub(super) god_rays: ID3D12Resource,
@@ -112,6 +114,7 @@ impl Targets {
         dsv: &Descriptors,
         srv: &Descriptors,
         [width, height]: [u32; 2],
+        picture: [u32; 2],
         cloud_divisor: u32,
     ) -> Result<Self> {
         let clear = D3D12_CLEAR_VALUE {
@@ -208,9 +211,10 @@ impl Targets {
             Some(&depth_clear(CAMERA_DEPTH_CLEAR)),
         )?;
         create_depth_views(device, &depth, dsv.cpu(DEPTH_DSV), srv.cpu(DEPTH_SRV));
-        let (bloom, bloom_sizes) = create_bloom_target(device, rtv, srv, [width, height])?;
+        let (bloom, bloom_sizes) = create_bloom_target(device, rtv, srv, picture)?;
         Ok(Self {
             size: [width, height],
+            picture,
             clouds,
             god_rays,
             color,

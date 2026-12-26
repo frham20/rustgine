@@ -19,6 +19,7 @@ The code is `editor/measure.rs`. `RG_MEASURE=1` with a release build: the editor
 | `RG_LOOK` | `sun_size,sun_glow,haze,sky_depth,cloud_cover,bloom,sun_rays,vignette,grain,ray_softness,curvature` (leading values suffice) |
 | `RG_WATER` | `absorption,visibility,refraction,reflect` (all four) |
 | `RG_OFF` | `clouds,god_rays,grass,lights` |
+| `RG_UPSCALE`, `RG_SHARPNESS` | `off\|native\|quality\|balanced\|performance\|ultra` (`off`), 0 to 1 (0.5): the upscaling; its cost is in the `output` time |
 | `RG_LIGHTS` | `count,range_m,intensity`: point lights in a spiral over the map, 3 m over the ground (0, 250, 50) |
 | `RG_MODEL` | `name,count,spacing_m`: copies of a model of the library on a square grid around the middle of the map (1, 10) |
 | `RG_ROADS=n` | n groups of six roads that meet in every way, 1 km apart |
@@ -49,6 +50,18 @@ i9-12900K, RTX 3080, HDR, maximised window (3D view 2299 × 1837), seed 1, High 
 | Fly-through | 4.35 | 5.25 | 6.44 |
 | Small stroke | 3.36 | 5.34 | 6.47 |
 | Large stroke | | 5.17 | 6.39 |
+
+Upscaling (FSR 3.1.6, sharpness 0.5), same machine, 2381 × 1846 view, seed 1, High mountains at 5 km, `RG_SCENARIOS=still`, mean GPU ms per frame, measured with the grass plants in:
+
+| `RG_UPSCALE` | Still, high view | Still, low view | Fly-through |
+|---|---|---|---|
+| `off` | 4.17 | 3.96 | 4.39 |
+| `native` | 5.60 | 5.35 | 6.02 |
+| `quality` | 3.37 | 3.34 | 3.93 |
+| `balanced` | 2.79 | 2.91 | 3.50 |
+| `performance` | 2.60 | 2.61 | 3.14 |
+
+FSR and the bloom at the size of the picture take about 1 to 1.5 ms of it (the `output` time: 0.17 ms without upscaling).
 
 Other views at 5 km: sowing trees 5.0, Play 6.75 (when it filled the window); Water vista 3.15/3.05/3.96 and Hills vista 3.13/3.02/4.11 (high/low/fly).
 

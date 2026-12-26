@@ -14,13 +14,14 @@ Dependencies (`Cargo.toml`): `windows`, `glam`, `rayon`, `gpui-kit` (the interfa
 | `src/runtime.rs` | The fly-through loop |
 | `src/editor/` | Editor state, loop (`app.rs`), panels (`ui/`), tools (`tools/`), settings (`persist.rs`), files of maps (`map_file.rs`, `map_text.rs`, `heights.rs`), measurement (`measure.rs`) |
 | `src/editor/shell.rs`, `src/editor/shell/` | The windows of the editor, drawn by GPUI: see [below](#the-interface-of-the-editor) |
-| `src/renderer.rs`, `src/renderer/` | `Renderer`: device and what every map shares (`shared.rs`), a map on the GPU (`world.rs`), a window to draw in (`presenter.rs`), frame recording (`passes.rs`, `scene_view.rs`), targets, descriptor slots (`layout.rs`), map updates (`map_sync.rs`), scenery, interface drawing, previews of a tree, of a model and of a texture (`preview.rs`, `preview/`) |
+| `src/renderer.rs`, `src/renderer/` | `Renderer`: device and what every map shares (`shared.rs`), a map on the GPU (`world.rs`), a window to draw in (`presenter.rs`), frame recording (`passes.rs`, `scene_view.rs`), targets, descriptor slots (`layout.rs`), map updates (`map_sync.rs`), upscaling (`upscaler.rs`, and `fsr.rs` for AMD's DLL), scenery, interface drawing, previews of a tree, of a model and of a texture (`preview.rs`, `preview/`) |
 | `src/pipeline.rs` | Main root signature and the graphics pipelines |
 | `src/gpu.rs` | Small D3D12 helpers: resources, barriers, uploads, descriptors, `Timeline`, formats |
 | `src/display.rs` | Adapter choice, HDR/SDR detection and levels |
 | `src/capture.rs` | GPU timestamps and read-back of pictures |
 | `src/scene.rs` | `Frame` constants, `Animation` (the clocks of the wind), the settings structs of the effects |
 | `src/camera.rs`, `src/fps.rs` | Fly camera, frame pacing |
+| `src/upscale.rs` | The choices of the upscaling, its sizes and the jitter of its camera (no Direct3D) |
 | `src/vehicle.rs`, `src/vehicle/` | The Jeep of Play: its physics, its camera, the bones of its model and its placeholder ([VEHICLE](VEHICLE.md)) (no Direct3D) |
 | `src/airplane.rs`, `src/airplane/` | The biplane of Play: its flight, its camera, its placeholder ([AIRPLANE](AIRPLANE.md)) (no Direct3D) |
 | `src/logic.rs`, `src/logic/` | The game logic that runs the entities while Play does ([LOGIC](LOGIC.md)) |
@@ -40,7 +41,7 @@ Dependencies (`Cargo.toml`): `windows`, `glam`, `rayon`, `gpui-kit` (the interfa
 | `src/cache.rs` | The [cache](CONTENT.md#the-cache-cachers) of what is made from the content for the GPU (no Direct3D) |
 | `shaders/` | HLSL, compiled by `build.rs` with DXC and embedded |
 | `assets/` | Terrain tiles (DDS, see [assets/terrain/README.md](../assets/terrain/README.md)), cloud noise, icon atlas |
-| `tools/` | Python scripts that bake the cloud noise and the rock detail slopes |
+| `tools/` | Python scripts that bake the cloud noise and the rock detail slopes; `fetch_fsr.ps1`, which downloads AMD's upscaling DLLs |
 
 **Dependency rule:** the editor depends on the engine, never the reverse. `src/terrain/map.rs`, `generator/`, `trees.rs`, `vista.rs`, `water.rs`, `surroundings.rs`, `floor.rs`, everything in `src/trees/`, `src/roads/` and everything in `src/biomes/`, `src/ecs/`, `src/models/`, `src/materials/`, `src/textures/`, `src/vehicle/`, `src/airplane/`, `src/atmosphere.rs`, `src/content.rs`, `src/text_file.rs` and `src/cache.rs` use no Direct3D. Nor does `src/logic/`, which only asks `renderer::Models` about the models that it moves.
 

@@ -108,13 +108,18 @@ impl World {
         upload(vertices, &corners)?;
         let list = &gpu.list;
         let gain = display.interface_gain();
-        // The view is as large as the scene targets: the depth fits it.
-        debug_assert_eq!(targets.size, view);
+        debug_assert_eq!(targets.picture, view);
+        // The depth must be as large as the view: that of the scene, or when the scene is
+        // upscaled, a copy of it at that size.
+        let constants = self.slots[i].over_constants.GetGPUVirtualAddress();
+        let depth = self
+            .picture_depth(gpu, targets, constants)
+            .unwrap_or_else(|| unsafe { self.dsv.cpu(DEPTH_DSV) });
         list.OMSetRenderTargets(
             1,
             Some(&self.rtv.cpu(super::layout::VIEW_RTV)),
             false,
-            Some(&self.dsv.cpu(DEPTH_DSV)),
+            Some(&depth),
         );
         gpu.viewport(view[0], view[1]);
         list.SetPipelineState(if display.hdr {

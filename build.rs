@@ -33,11 +33,39 @@ fn find_dxc() -> OsString {
         .into()
 }
 
+/// Puts the DLLs of FSR, if `tools/fetch_fsr.ps1` got them, beside the program.
+fn copy_fsr(out: &std::path::Path) {
+    let source = PathBuf::from(".tooling/fsr");
+    println!("cargo:rerun-if-changed={}", source.display());
+    // OUT_DIR is somewhere in target/<profile>/build, at a depth that depends on Cargo.
+    let in_build = |folder: &&std::path::Path| folder.ends_with("build");
+    let Some(target) = out
+        .ancestors()
+        .find(in_build)
+        .and_then(std::path::Path::parent)
+    else {
+        return;
+    };
+    for entry in fs::read_dir(source).into_iter().flatten().flatten() {
+        let name = entry.file_name();
+        if entry.path().extension().is_some_and(|kind| kind == "dll") {
+            // A running program holds its DLLs, which are then already there.
+            if let Err(error) = fs::copy(entry.path(), target.join(&name)) {
+                println!(
+                    "cargo:warning={} was not copied: {error}",
+                    name.to_string_lossy()
+                );
+            }
+        }
+    }
+}
+
 fn main() {
     println!("cargo:rerun-if-env-changed=DXC_PATH");
     println!("cargo:rerun-if-changed=shaders");
     let dxc = find_dxc();
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
+    copy_fsr(&out);
     let entries = [
         ("wireframe_ps", "ps_6_0"),
         ("output_vs", "vs_6_0"),
@@ -108,6 +136,11 @@ fn main() {
         ("guide_ps", "ps_6_0"),
         ("guide_road_vs", "vs_6_0"),
         ("guide_road_ps", "ps_6_0"),
+        ("motion_camera_ps", "ps_6_0"),
+        ("motion_model_vs", "vs_6_0"),
+        ("motion_posed_vs", "vs_6_0"),
+        ("motion_model_ps", "ps_6_0"),
+        ("picture_depth_ps", "ps_6_0"),
     ];
     // Every entry point is its own run of the compiler, and they do not depend
     // on each other: compile them all at once.
@@ -141,6 +174,8 @@ fn main() {
             "shaders/god_rays.hlsl"
         } else if entry.starts_with("bloom_") {
             "shaders/bloom.hlsl"
+        } else if entry.starts_with("motion_") || entry == "picture_depth_ps" {
+            "shaders/motion.hlsl"
         } else if entry.starts_with("guide_") {
             "shaders/guides.hlsl"
         } else if entry.starts_with("overlay_") {

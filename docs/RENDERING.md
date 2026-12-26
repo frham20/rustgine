@@ -29,10 +29,13 @@
 | 12 | Water colour | `water_pass` (copies the scene first) | `water_ps` | no water in view | `lighting` |
 | 13 | Beams of sunlight: march, then lay over the scene | `god_ray_passes` | `god_rays_march_ps`, `god_rays_ps` | god rays off, intensity or samples 0, Sun at the horizon, wireframe only | `lighting` |
 | 14 | Wireframe over the picture | `scene_pass` | `wireframe_ps` | mode Standard | `lighting` |
-| 15 | Bloom down and up (≤ 6 levels) | `bloom_pass` | `bloom.hlsl` | bloom 0 | `output` |
-| 16 | Output: bloom, sun rays, vignette, tone map, grain, FPS HUD | `record_output` | `output_ps` | | `output` |
-| 17 | Guides of the editor: lines of the selected entity's components | `record_guides` | `guide_vs`, `guide_ps` | editor view with guides | `output` |
-| 18 | Lines and dots of the road tools | `record_road_marks` | `guide_road_vs`, `guide_road_ps` | editor view with roads selected | `output` |
+| 15 | Upscaling: the motion of each pixel since the last frame, from the depth, then from the models that moved, then FSR | `World::upscale` | `motion_camera_ps`, `motion_model_vs`, `motion_posed_vs`, `motion_model_ps`, FSR's own | upscaling off | `output` |
+| 16 | Bloom down and up (≤ 6 levels) | `bloom_pass` | `bloom.hlsl` | bloom 0 | `output` |
+| 17 | Output: bloom, sun rays, vignette, tone map, grain, FPS HUD | `record_output` | `output_ps` | | `output` |
+| 18 | Guides of the editor: lines of the selected entity's components | `record_guides` | `guide_vs`, `guide_ps` | editor view with guides | `output` |
+| 19 | Lines and dots of the road tools | `record_road_marks` | `guide_road_vs`, `guide_road_ps` | editor view with roads selected | `output` |
+
+**Upscaling** (`renderer/upscaler.rs`, `renderer/fsr.rs`, `upscale.rs`; `motion.hlsl`). While it is on, passes 1 to 14 draw at the size of the scene (`upscale::UpscaleMode::render_size`) and passes 16 to 19 at the size of the picture. `Upscaling::jitter` shifts the camera of each frame by a part of a pixel of the scene (Halton 2, 3): `Frame::view_projection` holds the shifted matrix and `steady_view_projection` the other one, which tells whether the view stands still (the kept shadow cascades and the forest culling compare it). Textures are sampled as sharp as at the size of the picture, with `Frame::texture_detail`: its first number scales the derivatives of `SampleGrad`, its second biases `SampleBias`; **a new texture of the scene must take one of them**. Its third number is the pixels of the picture for one of the scene: the grass fades its blades by their size in the picture, or upscaling would thin the meadows. The motion of what stands still comes from the depth, and from the water surface where there is water; a model that moved is drawn again over it, with its places and bones of the last frame (`renderer/models/motion.rs`). What goes over the picture reads `over_constants`: the same frame without the shift, at the size of the picture. The guides need a depth of that size, which `picture_depth` writes from the one of the scene. After FSR, which takes the bindings of the command list, only what the passes of the picture need is bound again. A capture and the editor wait until a view that stands still has been accumulated (`SETTLED_AFTER`).
 
 **Guides** (`renderer/guides.rs`, `guides.hlsl`; editor view only). `SceneView::guides` is a list of world-space lines (`Guide`: two points, a colour, a width in pixels), made each frame by `editor/tools/visuals.rs` from the selected entity. After the output has written the picture of the view, one draw puts them over it: each line is a quad of two triangles built in `guide_vs` (a core of the line's width and a dark halo of one pixel on each side, in `guide_ps`), the points are placed with `projectView`, so the Earth's curve is the scene's, and the part of a line nearer than 2 cm to the eye is cut. The test is `GREATER_EQUAL` against the scene's `depth` (still the one of the frame: the lighting pass gives it back in the depth-write state), so terrain, trees, grass and water hide them and the sky does not; the depth is written, so the nearer of two lines hides the other. Alpha blended, and the colours are display-referred sRGB, put at the interface white on an HDR display (`PASS_CONSTANT_ROOT` carries the gain, zero for SDR). One vertex buffer per frame in flight, at most 1 024 lines (`MAX_GUIDES`); nothing is recorded without lines. `draw` (the runtime, Play) records none. The markers and the handles of the tools are not guides: the interface draws them over everything.
 
@@ -62,11 +65,15 @@ What each shader does, briefly:
 | `water`: normal x/z, distance along view, kind | `R32G32B32A32_FLOAT` | scene |
 | `clouds`: premultiplied light, transmittance | RGBA16F | scene / divisor (8, 4, 2, 1) |
 | `god_rays`: lit and whole scattering, distance, mean sunlight | RGBA16F | scene / 4 |
-| `bloom` mips | RGBA16F | half and down |
+| `bloom` mips | RGBA16F | half of the picture and down |
+| `motion` of the upscaling: from a pixel to where it was, in coordinates of the picture | `R16G16_FLOAT` | scene |
+| `output` of the upscaling, and the depth for what goes over it | RGBA16F, `D32_FLOAT` | picture |
 | shadow array | `D32_FLOAT`, 4 layers | 512 to 4096 |
 | shadow map of what moves | `D32_FLOAT` | 1024² (4 MB) |
 | cloud shadow | `R8_UNORM` | 256², 96 m per texel, on the water-level plane |
 | view (editor) | swap chain format | viewport |
+
+The *picture* is the window or the view, and the *scene* is what is drawn to make it: the same size, unless it is upscaled.
 | preview of a tree, a model or a texture: colour and depth at 4 samples, resolved picture (`renderer/preview.rs`) | `R8G8B8A8_UNORM`, `D32_FLOAT` | preview panel |
 
 Material classes (`gbuffer.hlsli`): 1 standard (the models and asphalt), 2 matte ground (the land and the plants). Both take the same light from the Sun, the sky and the ground; the matte one has a weaker highlight and no reflection of the sky. Water kinds: 0 lake or sea, 1 river, 2 to 3 foam. A billboard is either of the two plus 3: it is no metal, and keeps where the metal would be the share of the light from above that reaches it (its atlas holds it, [MODELS](MODELS.md#billboards-modelsimpostorrs)), and where the roughness would be how far toward the Sun its shadow is looked up.

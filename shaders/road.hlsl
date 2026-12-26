@@ -63,7 +63,7 @@ RoadPixel road_vs(Vertex v) {
 // The colour of a tile of the ground, and how light each place is beside the whole.
 float4 roadTile(uint layer, float repeat, float2 xz, float2 dx, float2 dy) {
     const float3 luma = float3(0.2126, 0.7152, 0.0722);
-    float3 color = terrainTiles.SampleGrad(terrainSampler, float3(xz / repeat, layer), dx / repeat, dy / repeat).rgb;
+    float3 color = terrainTiles.SampleGrad(terrainSampler, float3(xz / repeat, layer), dx / repeat * textureDetail.x, dy / repeat * textureDetail.x).rgb;
     float3 mean = terrainTiles.SampleLevel(terrainSampler, float3(0.5, 0.5, layer), 9).rgb;
     return float4(color, dot(color, luma) / max(dot(mean, luma), 0.001));
 }

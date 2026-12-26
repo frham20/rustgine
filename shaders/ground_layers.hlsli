@@ -39,8 +39,8 @@ void layerPictures(uint layer, float2 uv, float2 dx, float2 dy,
     float2 second = uv + frac(sin(float2(3, 7) * (at + 1)));
     float3 one = 1, other = 1;
     if (bits & GROUND_HAS_COLOR) {
-        one = groundColors[NonUniformResourceIndex(layer)].SampleGrad(terrainSampler, first, dx, dy).rgb;
-        other = groundColors[NonUniformResourceIndex(layer)].SampleGrad(terrainSampler, second, dx, dy).rgb;
+        one = groundColors[NonUniformResourceIndex(layer)].SampleGrad(terrainSampler, first, dx * textureDetail.x, dy * textureDetail.x).rgb;
+        other = groundColors[NonUniformResourceIndex(layer)].SampleGrad(terrainSampler, second, dx * textureDetail.x, dy * textureDetail.x).rgb;
     }
     // Where the two differ most, the one that is ahead wins sooner: less of a blur.
     blend = smoothstep(0.2, 0.8, blend - 0.1 * dot(one - other, 1));
@@ -48,14 +48,14 @@ void layerPictures(uint layer, float2 uv, float2 dx, float2 dy,
     if (bits & GROUND_HAS_ROUGHNESS) {
         uint channel = (bits >> GROUND_ROUGHNESS_CHANNEL) & 3;
         float4 texel = lerp(
-            groundRoughness[NonUniformResourceIndex(layer)].SampleGrad(terrainSampler, first, dx, dy),
-            groundRoughness[NonUniformResourceIndex(layer)].SampleGrad(terrainSampler, second, dx, dy), blend);
+            groundRoughness[NonUniformResourceIndex(layer)].SampleGrad(terrainSampler, first, dx * textureDetail.x, dy * textureDetail.x),
+            groundRoughness[NonUniformResourceIndex(layer)].SampleGrad(terrainSampler, second, dx * textureDetail.x, dy * textureDetail.x), blend);
         roughness *= texel[channel];
     }
     if (bits & GROUND_HAS_NORMAL) {
         float2 bump = lerp(
-            groundNormals[NonUniformResourceIndex(layer)].SampleGrad(terrainSampler, first, dx, dy).rg,
-            groundNormals[NonUniformResourceIndex(layer)].SampleGrad(terrainSampler, second, dx, dy).rg,
+            groundNormals[NonUniformResourceIndex(layer)].SampleGrad(terrainSampler, first, dx * textureDetail.x, dy * textureDetail.x).rg,
+            groundNormals[NonUniformResourceIndex(layer)].SampleGrad(terrainSampler, second, dx * textureDetail.x, dy * textureDetail.x).rg,
             blend) * 2 - 1;
         if (bits & GROUND_GREEN_DOWN) bump.y = -bump.y;
         slope = bump * (maps.z / max(sqrt(saturate(1 - dot(bump, bump))), 0.25));

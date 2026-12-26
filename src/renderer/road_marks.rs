@@ -126,10 +126,10 @@ impl World {
             return Ok(());
         }
         let address = self.slots[i].marks.fill(&gpu.device, marks)?;
-        let Targets { size, .. } = self.targets.as_ref().unwrap();
+        let Targets { picture, .. } = self.targets.as_ref().unwrap();
         let list = &gpu.list;
         list.OMSetRenderTargets(1, Some(&self.rtv.cpu(VIEW_RTV)), false, None);
-        gpu.viewport(size[0], size[1]);
+        gpu.viewport(picture[0], picture[1]);
         list.SetPipelineState(if display.hdr {
             &gpu.pipes.road_marks_hdr
         } else {

@@ -52,6 +52,10 @@ cbuffer Frame : register(b0) {
     // atlas across and down; the colour and the roughness; the colour of the heart of a
     // flower and the strength of the relief; the flags of the material and its cutout.
     float4 grassSpecies[25];
+    // The scale of the derivatives that the textures are sampled with, then the bias of
+    // their mip level: sharper when the scene is upscaled. Then the pixels of the picture
+    // for one of the scene, along a side, and one unused.
+    float4 textureDetail;
 };
 cbuffer ShadowPass : register(b3) { uint shadowSlice; }
 

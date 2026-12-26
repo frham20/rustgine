@@ -58,6 +58,14 @@ Enabled (on), draw distance 5 to 1 000 m (1 000), LOD ends (96, 224, 640, 1 000 
 
 Enabled (on), intensity 0 to 3 (1), samples 0 to 96 (32). Beams of sunlight in the haze, up to 14 km: each view ray is marched at a quarter of the scene's size against the shadow cascades and the cloud shadow map, then the air that gets more of the Sun than the clouds let through on average brightens; the air in shadow is never darkened. They work with the Sun out of view. No pass runs with them off or the Sun at the horizon. RG: `RG_OFF=god_rays`.
 
+## Upscaling — `UpscaleSettings` (`upscale.rs`), `renderer/upscaler.rs`, `renderer/fsr.rs`
+
+AMD FidelityFX Super Resolution (FSR), in Settings > Rendering: Off (default), Native AA (1x), Quality (1.5x), Balanced (1.7x), Performance (2x), Ultra performance (3x), and a sharpness from 0 to 1 (0.5). The scene is drawn with that many fewer pixels along each side and FSR builds the picture from it over several frames, which also smooths its edges: the engine has no other anti-aliasing. The sharpness and the mode are kept with the editor's settings. RG: `RG_UPSCALE=off|native|quality|balanced|performance|ultra`, `RG_SHARPNESS`.
+
+**The DLLs of AMD are not in the repository.** `tools/fetch_fsr.ps1` downloads the two signed ones of the FidelityFX SDK 2.4 (58 MB) into `.tooling/fsr/`, and the next build copies them beside the program. Without them the setting is greyed out, with the reason. AMD's DLL chooses the upscaler for the GPU: the analytical FSR 3.1.6 on any recent one, the machine-learning FSR 4 only on a Radeon RX 6000 or later. The panel shows which one runs.
+
+**Limits.** The sway of the grass and of the trees and the waves of the water have no motion vectors, so FSR may soften or smear them in motion. A model that moves and is far enough to be drawn as a billboard has none either. The wireframe modes are upscaled like the rest.
+
 ## Rendering, camera, HDR
 
 Max FPS 30 to 2 000 (60), shadow map 512 to 4096 (2048), terrain detail 256 to 768 cells around the camera drawn whole (256; RG: `RG_DETAIL`), camera speed (from the map size), Fly or Orbit camera in the Viewport ([EDITOR](EDITOR.md#camera-and-viewport)), HDR interface white and scene white 80 to 480 nits, peak 200 to 10 000 nits, with a calibration window (`ui/hdr_panel.rs`). Rendering mode Standard, Wireframe, Wireframe only.

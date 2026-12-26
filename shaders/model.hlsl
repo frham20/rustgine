@@ -165,11 +165,11 @@ GBuffer modelMaterial(ModelSurface input, bool front, float4 texel) {
     if (modelBits & HAS_COLOR) base *= texel.rgb;
     float metal = materialMetal, rough = materialRoughness;
     float2 uv = input.uv * materialTiling;
-    float4 roughTexel = modelRoughness.Sample(wrapSampler, uv);
-    float4 metalTexel = modelMetal.Sample(wrapSampler, uv);
+    float4 roughTexel = modelRoughness.SampleBias(wrapSampler, uv, textureDetail.y);
+    float4 metalTexel = modelMetal.SampleBias(wrapSampler, uv, textureDetail.y);
     if (modelBits & HAS_ROUGHNESS) rough *= roughTexel[(modelBits >> ROUGHNESS_CHANNEL) & 3];
     if (modelBits & HAS_METAL) metal *= metalTexel[(modelBits >> METAL_CHANNEL) & 3];
-    float3 bump = modelNormal.Sample(wrapSampler, uv).rgb;
+    float3 bump = modelNormal.SampleBias(wrapSampler, uv, textureDetail.y).rgb;
     if (modelBits & GREEN_DOWN) bump.g = 1 - bump.g;
     // The basis comes from the coordinates before they repeat, so that another tiling
     // across than down does not lean the relief.
@@ -179,7 +179,7 @@ GBuffer modelMaterial(ModelSurface input, bool front, float4 texel) {
 }
 
 float4 colorTexel(ModelSurface input) {
-    return modelColor.Sample(wrapSampler, input.uv * materialTiling);
+    return modelColor.SampleBias(wrapSampler, input.uv * materialTiling, textureDetail.y);
 }
 
 GBuffer model_ps(ModelSurface input, bool front : SV_IsFrontFace) {
@@ -200,7 +200,7 @@ void model_shadow_ps(ModelSurface input) {
 GBuffer model_billboard_ps(BillboardSurface input) {
     float4 texel = colorTexel(input.surface);
     clip(texel.a - materialCutoff);
-    float4 light = modelNormal.Sample(wrapSampler, input.surface.uv);
+    float4 light = modelNormal.SampleBias(wrapSampler, input.surface.uv, textureDetail.y);
     float3 local = billboardNormal(light.rgb);
     float3 n = float3(dot(input.x, local), dot(input.y, local), dot(input.z, local));
     n /= max(length(n), 1e-30);
@@ -303,7 +303,7 @@ TreeSurface model_tree_vs(ModelVertex v, float shade : OCCLUSION, uint instance 
 // The bark and the far triangle have no picture: the others are cut out of theirs. The sample is
 // taken outside the branches, which need the derivatives of the coordinates.
 GBuffer model_tree_ps(TreeSurface input) {
-    float4 texel = modelColor.Sample(wrapSampler, input.uv);
+    float4 texel = modelColor.SampleBias(wrapSampler, input.uv, textureDetail.y);
     float3 base = input.base;
     float material = MATERIAL_MATTE_GROUND;
     float rough = materialRoughness;
@@ -316,7 +316,7 @@ GBuffer model_tree_ps(TreeSurface input) {
         if ((modelBits >> SHADING) == BILLBOARD) {
             material += MATERIAL_BILLBOARD;
             float cover = input.base.x;
-            float4 light = modelNormal.Sample(wrapSampler, input.uv);
+            float4 light = modelNormal.SampleBias(wrapSampler, input.uv, textureDetail.y);
             float3 local = billboardNormal(light.rgb);
             float2 right = float2(input.forward.y, -input.forward.x);
             float2 radial = right * local.x + input.forward * local.z;
@@ -333,6 +333,6 @@ GBuffer model_tree_ps(TreeSurface input) {
 }
 
 void model_tree_shadow_ps(TreeSurface input) {
-    float4 texel = modelColor.Sample(wrapSampler, input.uv);
+    float4 texel = modelColor.SampleBias(wrapSampler, input.uv, textureDetail.y);
     if (modelBits & HAS_COLOR) clip(texel.a - materialCutoff);
 }

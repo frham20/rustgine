@@ -404,7 +404,7 @@ GBuffer grass_ps(GrassVertex input, bool front : SV_IsFrontFace) {
     float2 cells = max(s.size.zw, 1);
     float2 at = pictureAt(input.uv);
     float2 uv = (float2(cell % uint(cells.x), cell / uint(cells.x)) + saturate(at)) / cells;
-    float2 dx = ddx(at) / cells, dy = ddy(at) / cells;
+    float2 dx = ddx(at) / cells * textureDetail.x, dy = ddy(at) / cells * textureDetail.x;
     float3 picture = 1;
     float rough = 0.96;
     float2 slope = 0;

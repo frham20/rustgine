@@ -7,18 +7,18 @@ float3 triplanarRock(uint layer, float repeat, float3 p, float3 dx, float3 dy, f
     p /= repeat;
     dx /= repeat;
     dy /= repeat;
-    return weights.x * terrainTiles.SampleGrad(terrainSampler, float3(p.zy, layer), dx.zy, dy.zy).rgb
-         + weights.y * terrainTiles.SampleGrad(terrainSampler, float3(p.xz, layer), dx.xz, dy.xz).rgb
-         + weights.z * terrainTiles.SampleGrad(terrainSampler, float3(p.xy, layer), dx.xy, dy.xy).rgb;
+    return weights.x * terrainTiles.SampleGrad(terrainSampler, float3(p.zy, layer), dx.zy * textureDetail.x, dy.zy * textureDetail.x).rgb
+         + weights.y * terrainTiles.SampleGrad(terrainSampler, float3(p.xz, layer), dx.xz * textureDetail.x, dy.xz * textureDetail.x).rgb
+         + weights.z * terrainTiles.SampleGrad(terrainSampler, float3(p.xy, layer), dx.xy * textureDetail.x, dy.xy * textureDetail.x).rgb;
 }
 
 float3 triplanarSlope(uint layer, float repeat, float3 p, float3 dx, float3 dy, float3 w) {
     p /= repeat;
     dx /= repeat;
     dy /= repeat;
-    float2 x = rockSlopes.SampleGrad(terrainSampler, float3(p.zy, layer), dx.zy, dy.zy);
-    float2 y = rockSlopes.SampleGrad(terrainSampler, float3(p.xz, layer), dx.xz, dy.xz);
-    float2 z = rockSlopes.SampleGrad(terrainSampler, float3(p.xy, layer), dx.xy, dy.xy);
+    float2 x = rockSlopes.SampleGrad(terrainSampler, float3(p.zy, layer), dx.zy * textureDetail.x, dy.zy * textureDetail.x);
+    float2 y = rockSlopes.SampleGrad(terrainSampler, float3(p.xz, layer), dx.xz * textureDetail.x, dy.xz * textureDetail.x);
+    float2 z = rockSlopes.SampleGrad(terrainSampler, float3(p.xy, layer), dx.xy * textureDetail.x, dy.xy * textureDetail.x);
     return w.x * float3(0,x.y,x.x) + w.y * float3(y.x,0,y.y) + w.z * float3(z.x,z.y,0);
 }
 
@@ -140,11 +140,11 @@ GeologySurface geologySurface(float3 p, float3 n, GroundCover ground, GroundPain
         gravelGradient = own.gradient;
         gravelRoughness = shingleRoughness = own.roughness;
     } else if (deposit.x > 0 || shingle > 0) {
-        gravel = terrainTiles.SampleGrad(terrainSampler, float3(p.xz / 3.2, 15), dx.xz / 3.2, dy.xz / 3.2).rgb;
+        gravel = terrainTiles.SampleGrad(terrainSampler, float3(p.xz / 3.2, 15), dx.xz / 3.2 * textureDetail.x, dy.xz / 3.2 * textureDetail.x).rgb;
         float fan = geologyNoise(strike * 0.022, bed * 0.006, dx, dy).w;
         gravel *= lerp(float3(0.75,0.77,0.80), float3(1.18,1.11,0.98), fan);
         float2 grit = 0;
-        [branch] if (deposit.x > 0) grit = rockSlopes.SampleGrad(terrainSampler, float3(p.xz / 3.2,2), dx.xz / 3.2, dy.xz / 3.2);
+        [branch] if (deposit.x > 0) grit = rockSlopes.SampleGrad(terrainSampler, float3(p.xz / 3.2,2), dx.xz / 3.2 * textureDetail.x, dy.xz / 3.2 * textureDetail.x);
         gravelGradient = float3(grit.x,0,grit.y);
     }
     float3 snow = lerp(float3(0.69,0.76,0.82), float3(0.90,0.92,0.92), 0.65 * fold + 0.35 * mass);

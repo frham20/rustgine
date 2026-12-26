@@ -16,6 +16,7 @@ use crate::{
     renderer::{Renderer, SHADOW_MAP_SIZES},
     scene::{CloudQuality, WaterSettings},
     terrain::quadtree::Lod,
+    upscale::{UpscaleMode, MAX_SHARPNESS},
 };
 
 /// What the panel keeps between frames. The values themselves live in the
@@ -63,6 +64,7 @@ pub fn draw(ui: &Ui, shell: &mut Shell, renderer: &mut Renderer) {
         if section(ui, "Rendering", true) {
             let detail = renderer.terrain_detail();
             rendering_settings(ui, &mut shadow_size, detail, &mut state.max_fps);
+            upscaling_settings(ui, renderer);
             if state.shadow_resize_failed {
                 ui.text_wrapped("Could not allocate the selected shadow map.");
             }
@@ -324,6 +326,51 @@ fn rendering_settings(ui: &Ui, shadow_size: &mut u32, detail: &mut u32, max_fps:
          double in size each time the distance does. Higher values keep small relief \
          farther away, for more triangles.",
     );
+}
+
+/// The scene drawn with fewer pixels than the picture, which FSR makes from them.
+fn upscaling_settings(ui: &Ui, renderer: &mut Renderer) {
+    let column = value_column(ui, &["Shadow map size"]);
+    let missing = renderer.upscaling_missing().map(str::to_owned);
+    let mut upscale = *renderer.upscaling();
+    {
+        let _disabled = ui.disabled(missing.is_some());
+        label(ui, column, "Upscaling");
+        let mut choice = upscale.mode as usize;
+        if ui.combo(
+            "##upscaling",
+            &mut choice,
+            &UpscaleMode::ALL.map(UpscaleMode::label),
+        ) {
+            upscale.mode = UpscaleMode::ALL[choice];
+        }
+        tooltip(
+            ui,
+            "AMD FidelityFX Super Resolution. The scene is drawn with fewer pixels, and the \
+             picture is built from them over several frames, which also smooths its edges. \
+             Native draws every pixel and only smooths.",
+        );
+        let _sharpness = ui.disabled(upscale.mode == UpscaleMode::Off);
+        label(ui, column, "Sharpness");
+        slider(
+            ui,
+            "##upscaling_sharpness",
+            0.0,
+            MAX_SHARPNESS,
+            "%.2f",
+            &mut upscale.sharpness,
+        );
+        tooltip(
+            ui,
+            "Sharpens the upscaled picture. Zero leaves it as it is.",
+        );
+    }
+    if let Some(reason) = missing {
+        ui.text_wrapped(format!("Upscaling is not available: {reason}."));
+    } else if let Some((version, [width, height])) = renderer.upscaled() {
+        ui.text_dim(format!("FSR {version}, drawn at {width} x {height}"));
+    }
+    *renderer.upscaling() = upscale;
 }
 
 fn camera_settings(ui: &Ui, camera: &mut Camera) {
