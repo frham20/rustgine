@@ -42,9 +42,9 @@ const TEXTURE_EXTENSION: &str = "tex";
 /// Changes when what is imported from the same file does.
 const MODEL_VERSION: u32 = 2;
 /// Changes when what is grown from the same parameters does.
-const TREE_VERSION: u32 = 4;
+const TREE_VERSION: u32 = 5;
 /// Changes when the atlas of a billboard is drawn otherwise from the same model.
-const BILLBOARD_VERSION: u32 = 2;
+const BILLBOARD_VERSION: u32 = 3;
 const BILLBOARD_EXTENSION: &str = "billboard.png";
 /// The formats, by the number that an entry gives them.
 const FORMATS: [Format; 7] = [

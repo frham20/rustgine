@@ -298,11 +298,9 @@ fn view(
         if face.dot(normals.iter().sum()) < 0.0 {
             face = -face;
         }
-        let side = if !surface.shaded && face.dot(toward) < 0.0 {
-            -1.0
-        } else {
-            1.0
-        };
+        // As `inside` in shaders/bump.hlsli: only what the normal has along the face turns
+        // round, so that leaves whose normals follow the crown keep the light from above.
+        let across = (!surface.shaded && face.dot(toward) < 0.0).then(|| face.normalize_or_zero());
         canvas.triangle(at.map(|i| corners[i]), |sample, weights| {
             let mut color = texel(level, surface, at, weights)?;
             if surface.shaded && !level.shades.is_empty() {
@@ -314,7 +312,8 @@ fn view(
                 color *= SHADE_DEEP + (SHADE_OPEN - SHADE_DEEP) * shade;
             }
             let mixed: Vec3 = normals.iter().zip(weights).map(|(n, w)| *n * w).sum();
-            normal[sample] = (mixed * side).normalize_or(Vec3::Y);
+            let seen = across.map_or(mixed, |face| mixed - face * (2.0 * mixed.dot(face)));
+            normal[sample] = seen.normalize_or(Vec3::Y);
             Some(color)
         });
     }
