@@ -21,8 +21,9 @@
 | 4 | Grass generation (compute) | `Grass::prepare` | `grass_generate.hlsl` | grass off | `grass_gen` |
 | 5 | Shadow cascades (4), then the map of what moves | `shadow_pass`, `moving_shadow_pass` | `terrain_vs`, `land_vs`, `model_tree_vs`, `model_vs`, `model_scattered_vs` | Sun below horizon, wireframe only, or what each map holds is kept | `shadows` |
 | 6 | Cloud shadow map, 256² `R8` | `cloud_shadow_pass` | `cloud_shadow_ps` | Sun below horizon, shadow samples 0 | `shadows` |
-| 7 | G-buffer: terrain, roads, ranges, trees, models | `scene_pass` → `RenderScene::draw_surfaces` | `terrain_ps`, `road_ps`, `land_ps`, `model_tree_ps`, `model_ps`, `model_cutout_ps` (the models of a biome, conifers included, are drawn with the forest) | | `surfaces` |
+| 7 | G-buffer: ranges, trees, models | `scene_pass` → `RenderScene::draw_objects` | `land_ps`, `model_tree_ps`, `model_ps`, `model_cutout_ps` (the models of a biome, conifers included, are drawn with the forest) | | `surfaces` |
 | 8 | G-buffer: grass | `Grass::draw` | `grass.hlsl` | grass off | `grass` |
+| 8b | G-buffer: the ground (terrain, then roads), last so that the pixels that trees, models and grass hide are not shaded. While the marks of the roads are shown it is drawn before pass 7, which then needs the depth of the ground alone | `RenderScene::draw_ground` | `terrain_ps`, `road_ps` | | `ground` (`surfaces` when drawn first) |
 | 9 | Water surface target: the sea, then the lakes and rivers on the patches of the quadtree ([TERRAIN](TERRAIN.md#water-waterrs-water-inlandhlsl)) | `water_surface_pass` | `lake_vs`, `inland_vs`, `lake_ps` | no water in view (`see_water`) | `clouds` |
 | 10 | Clouds at reduced resolution | `cloud_pass` | `clouds_ps` | clouds off | `clouds` |
 | 11 | Deferred lighting and sky; the Sun and the entities' lights are in `shadeSurface` | `lighting_pass` | `deferred_ps` | wireframe only (the lights: none sent, or the effect off) | `lighting` |

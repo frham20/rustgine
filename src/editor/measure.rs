@@ -48,7 +48,7 @@ enum Kind {
 }
 
 struct Sample {
-    gpu: [f64; 9],
+    gpu: [f64; 10],
     /// The test patch of the biome editor.
     patch: f64,
     record: f64,
@@ -816,6 +816,7 @@ impl Measure {
             "shadows",
             "surfaces",
             "grass",
+            "ground",
             "clouds",
             "lighting",
             "output",

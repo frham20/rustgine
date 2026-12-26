@@ -22,6 +22,7 @@ pub enum GpuMark {
     ShadowsReady,
     SurfacesReady,
     GeometryReady,
+    GroundReady,
     CloudsReady,
     SceneReady,
     OutputReady,
@@ -70,7 +71,7 @@ impl SceneTimer {
 
     /// The time between each pair of marks, which are in `GpuMark` order. Read
     /// after waiting for the frame's fence.
-    pub unsafe fn detail_milliseconds(&self, ticks_per_second: u64) -> Result<[f64; 9]> {
+    pub unsafe fn detail_milliseconds(&self, ticks_per_second: u64) -> Result<[f64; 10]> {
         let mut mapped = ptr::null_mut();
         self.readback.Map(
             0,

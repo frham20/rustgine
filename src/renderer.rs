@@ -139,7 +139,7 @@ pub struct Renderer {
     _icons: ID3D12Resource,
     /// What draws the previews of the trees and of the models.
     preview: Previewer,
-    pub last_gpu_ms: [f64; 9],
+    pub last_gpu_ms: [f64; 10],
     /// The whole of the test patch in the last frame, if it was drawn.
     pub last_patch_ms: f64,
     pub last_record_ms: f64,
@@ -203,7 +203,7 @@ impl Renderer {
             overlay,
             _icons: icons,
             preview,
-            last_gpu_ms: [0.0; 9],
+            last_gpu_ms: [0.0; 10],
             last_patch_ms: 0.0,
             last_record_ms: 0.0,
             measuring: std::env::var_os("RG_MEASURE").is_some(),
@@ -554,10 +554,11 @@ impl Renderer {
         grass_counts: Option<&ID3D12Resource>,
         mode: RenderMode,
     ) -> Result<()> {
-        let [forest, anchor, grass_generate, shadows, surfaces, grass_ms, clouds, resolve, output] =
+        let [forest, anchor, grass_generate, shadows, surfaces, grass_ms, ground, clouds, resolve, output] =
             timer.detail_milliseconds(self.gpu.queue.GetTimestampFrequency()?)?;
         let prepare = forest + anchor;
-        let scene_ms = prepare + grass_generate + shadows + surfaces + grass_ms + clouds + resolve;
+        let scene_ms =
+            prepare + grass_generate + shadows + surfaces + grass_ms + ground + clouds + resolve;
         let triangles = self.map.scene.terrain.triangles();
         println!("Terrain: {triangles} triangles.");
         let (patches, blades_triangles) = grass_counts
@@ -574,7 +575,7 @@ impl Renderer {
             RenderMode::WireframeOnly => "wireframe",
         };
         println!(", {grass_ms:.3} ms grass geometry.");
-        println!("GPU passes (ms): forest {prepare:.3}, grass generation {grass_generate:.3}, shadows {shadows:.3}, surfaces {surfaces:.3}, grass {grass_ms:.3}, clouds {clouds:.3}, {resolve_label} {resolve:.3}, output {output:.3}, total {:.3}.", scene_ms + output);
+        println!("GPU passes (ms): forest {prepare:.3}, grass generation {grass_generate:.3}, shadows {shadows:.3}, surfaces {surfaces:.3}, grass {grass_ms:.3}, ground {ground:.3}, clouds {clouds:.3}, {resolve_label} {resolve:.3}, output {output:.3}, total {:.3}.", scene_ms + output);
         Ok(())
     }
 

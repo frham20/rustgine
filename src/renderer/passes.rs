@@ -303,8 +303,11 @@ impl World {
             );
             SurfacePass::Geometry
         };
-        self.scene.draw_ground(list, base_pass);
+        // The ground goes last: what stands on it hides much of it, and a hidden pixel is then
+        // not shaded. The marks of the roads need the depth of the ground alone, so while
+        // they are shown it goes first.
         if self.keeps_ground {
+            self.scene.draw_ground(list, base_pass);
             targets.keep_ground(list);
         }
         self.scene.draw_objects(list, &self.srv, base_pass);
@@ -316,6 +319,12 @@ impl World {
         }
         if let Some(timer) = timer {
             timer.mark(list, GpuMark::GeometryReady);
+        }
+        if !self.keeps_ground {
+            self.scene.draw_ground(list, base_pass);
+        }
+        if let Some(timer) = timer {
+            timer.mark(list, GpuMark::GroundReady);
         }
         if mode != RenderMode::WireframeOnly {
             if self.scene.scenery.has_water() {
