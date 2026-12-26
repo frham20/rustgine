@@ -92,9 +92,16 @@ ModelSurface model_scattered_vs(ModelVertex v, uint instance : SV_InstanceID) {
     return placed(v, scatteredPlacement(instance));
 }
 
+// The surface of a billboard: that of a model, which the shadow pass reads, and how far toward
+// the Sun its shadow is looked up (`billboardLift`).
+struct BillboardSurface {
+    ModelSurface surface;
+    float lift : LIFT;
+};
+
 // The billboard of a copy: the quad of its level, turned in the space of the model to the
 // camera, or in the shadow pass to the Sun.
-ModelSurface turned(ModelVertex v, Placement at) {
+BillboardSurface turned(ModelVertex v, Placement at) {
     float4 middle = float4(billboardMiddle(v.p, v.n, v.uv), 1);
     float3 world = float3(dot(at.x, middle), dot(at.y, middle), dot(at.z, middle));
     float3 toViewer = modelPass == 1 ? sun.xyz : camera.xyz - world;
@@ -102,19 +109,22 @@ ModelSurface turned(ModelVertex v, Placement at) {
     // of its rows, for a factor that is never negative.
     float3 a = cross(at.y.xyz, at.z.xyz), b = cross(at.z.xyz, at.x.xyz), c = cross(at.x.xyz, at.y.xyz);
     float3 local = a * toViewer.x + b * toViewer.y + c * toViewer.z;
-    Billboard corner = billboard(v.p, v.n, v.uv, local);
+    Billboard corner = billboard(v.p, v.n, v.uv, local, BILLBOARD_SOLID);
     // In the shadow map it stands behind the model as the Sun sees it, which leaves the
     // shadow where it is and keeps the quad that the camera sees out of it.
     if (modelPass == 1) corner.position -= local * (v.n.x / max(length(local), 1e-30));
     ModelVertex made = { corner.position, corner.normal, corner.uv };
-    return placed(made, at);
+    BillboardSurface o;
+    o.surface = placed(made, at);
+    o.lift = billboardLift(o.surface.toSurface + camera.xyz - world, sun.xyz);
+    return o;
 }
 
-ModelSurface model_billboard_vs(ModelVertex v, uint instance : SV_InstanceID) {
+BillboardSurface model_billboard_vs(ModelVertex v, uint instance : SV_InstanceID) {
     return turned(v, placements[modelList[firstModel + instance]]);
 }
 
-ModelSurface model_billboard_scattered_vs(ModelVertex v, uint instance : SV_InstanceID) {
+BillboardSurface model_billboard_scattered_vs(ModelVertex v, uint instance : SV_InstanceID) {
     return turned(v, scatteredPlacement(instance));
 }
 
@@ -171,11 +181,11 @@ void model_shadow_ps(ModelSurface input) {
 }
 
 // A billboard wears colours alone, and keeps its round normal from either side.
-GBuffer model_billboard_ps(ModelSurface input) {
-    float4 texel = colorTexel(input);
+GBuffer model_billboard_ps(BillboardSurface input) {
+    float4 texel = colorTexel(input.surface);
     clip(texel.a - materialCutoff);
-    return materialSample(materialColor * texel.rgb, normalize(input.normal), 0,
-                          materialRoughness, MATERIAL_STANDARD);
+    return materialSample(materialColor * texel.rgb, normalize(input.surface.normal), 0,
+                          input.lift, MATERIAL_STANDARD + MATERIAL_BILLBOARD);
 }
 
 // The parts of a conifer that the program grew: `Shading` in src/models/model.rs, in the bits of
@@ -186,12 +196,14 @@ static const uint BARK = 1;
 static const uint NEEDLES = 2;
 static const uint BILLBOARD = 3;
 static const uint FACING = 4;
+// The needles of the finer levels shade one another, which the flat billboard cannot.
+static const float BILLBOARD_SHADE = 0.68;
 
 struct TreeSurface {
     float4 position : SV_Position;
     float3 normal : NORMAL;
     // The colour of the part, or what a card of needles is dimmed by. The billboard has how far
-    // it blends with the canopy, then its tint.
+    // it blends with the canopy, then its tint, then its `billboardLift`.
     float3 base : COLOR;
     float2 uv : TEXCOORD;
 };
@@ -215,6 +227,8 @@ TreeSurface model_tree_vs(ModelVertex v, float shade : OCCLUSION, uint instance 
     float width = 0.86 + 0.36 * frac(seed * 73.17);
     float3 place = v.p, normal = v.n;
     float2 uv = v.uv;
+    // The middle of a billboard, on the map.
+    float3 pivot = 0;
     if (shading == BILLBOARD) {
         float3 middle = billboardMiddle(v.p, v.n, v.uv) / materialTreeHeight;
         float3 world = tree.xyz + float3(0, tree.w * middle.y, 0);
@@ -222,12 +236,13 @@ TreeSurface model_tree_vs(ModelVertex v, float shade : OCCLUSION, uint instance 
         float3 toViewer = modelPass == 1 ? sun.xyz : camera.xyz - world;
         // In the space of the model, which the tree is wider or narrower than.
         float3 local = float3(dot(toViewer.xz, right) / width, toViewer.y, dot(toViewer.xz, forward) / width);
-        Billboard corner = billboard(v.p, v.n, v.uv, local);
+        Billboard corner = billboard(v.p, v.n, v.uv, local, BILLBOARD_FOLIAGE);
         // As `turned` does for the other models.
         if (modelPass == 1) corner.position -= local * (v.n.x / max(length(local), 1e-30));
         place = corner.position;
         normal = corner.normal;
         uv = corner.uv;
+        pivot = world;
     }
     // The place on the tree in heights of the tree.
     float3 p = place / materialTreeHeight;
@@ -251,7 +266,10 @@ TreeSurface model_tree_vs(ModelVertex v, float shade : OCCLUSION, uint instance 
     // same shade that src/models/impostor.rs bakes into the views of the billboard). The
     // billboard leaves the blend with the canopy to the pixel shader.
     if (shading == NEEDLES) color = materialColor * lerp(0.45, 1.15, shade) * lerp(0.9, 1.1, seed);
-    if (shading == BILLBOARD) color = float3(cover, lerp(0.9, 1.1, seed), 0);
+    if (shading == BILLBOARD) {
+        float tint = BILLBOARD_SHADE * lerp(0.9, 1.1, seed);
+        color = float3(cover, tint, billboardLift(world - pivot, sun.xyz));
+    }
     TreeSurface o;
     o.position = modelPass == 1 ? mul(lightProjection[shadowSlice], float4(world, 1)) : projectView(world);
     o.normal = n;
@@ -265,13 +283,20 @@ TreeSurface model_tree_vs(ModelVertex v, float shade : OCCLUSION, uint instance 
 GBuffer model_tree_ps(TreeSurface input) {
     float4 texel = modelColor.Sample(wrapSampler, input.uv);
     float3 base = input.base;
+    float material = MATERIAL_MATTE_GROUND;
+    float rough = materialRoughness;
     if (modelBits & HAS_COLOR) {
         clip(texel.a - materialCutoff);
-        base = (modelBits >> SHADING) == BILLBOARD ? lerp(texel.rgb * base.y, CANOPY_COLOR, base.x)
-                                              : base * texel.rgb;
+        if ((modelBits >> SHADING) == BILLBOARD) {
+            material += MATERIAL_BILLBOARD;
+            rough = base.z;
+            base = lerp(texel.rgb * base.y, CANOPY_COLOR, base.x);
+        } else {
+            base *= texel.rgb;
+        }
     }
     // Seen from either side, a card keeps the normal of the crown.
-    return materialSample(base, normalize(input.normal), 0, materialRoughness, MATERIAL_MATTE_GROUND);
+    return materialSample(base, normalize(input.normal), 0, rough, material);
 }
 
 void model_tree_shadow_ps(TreeSurface input) {

@@ -49,7 +49,7 @@ TreeSurface tree_vs(TreeVertex vertex) {
 // to its own (`billboard.hlsli`).
 TreeSurface tree_billboard_vs(TreeVertex vertex) {
     float3 toViewer = eye - billboardMiddle(vertex.position, vertex.normal, vertex.uv);
-    Billboard corner = billboard(vertex.position, vertex.normal, vertex.uv, toViewer);
+    Billboard corner = billboard(vertex.position, vertex.normal, vertex.uv, toViewer, BILLBOARD_FOLIAGE);
     TreeVertex made = { corner.position, corner.normal, corner.uv, vertex.occlusion };
     return tree_vs(made);
 }

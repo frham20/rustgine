@@ -21,6 +21,15 @@ float3 billboardMiddle(float3 position, float3 frame, float2 corner) {
     return float3(position.x - (corner.x * 2 - 1) * frame.x, (frame.y + frame.z) * 0.5, position.z);
 }
 
+// The quad that casts the shadow of a billboard stands behind its model as the Sun sees it, and
+// cuts across the quad that the camera sees. A point of the latter, `fromMiddle` of the middle
+// of the model, looks for its shadow this far toward the Sun (behind, if negative): on a plane
+// that faces the Sun just in front of the middle, where its own shadow does not reach, and
+// which is the same from wherever the camera looks. `toSun` is of length one.
+float billboardLift(float3 fromMiddle, float3 toSun) {
+    return 0.5 - dot(fromMiddle, toSun);
+}
+
 struct Billboard {
     float3 position;
     float2 uv;
@@ -28,9 +37,14 @@ struct Billboard {
     float3 normal;
 };
 
+// How far the round normal leans to the viewer: a solid thing shows the sides that face whoever
+// looks at it, while through the foliage of a conifer the whole crown is seen.
+static const float BILLBOARD_SOLID = 0.5;
+static const float BILLBOARD_FOLIAGE = 0.25;
+
 // The corner of a billboard that is looked at along `toViewer`, which need not be of
-// length one.
-Billboard billboard(float3 position, float3 frame, float2 corner, float3 toViewer) {
+// length one. `lean` is one of the two above.
+Billboard billboard(float3 position, float3 frame, float2 corner, float3 toViewer, float lean) {
     float radius = frame.x, bottom = frame.y, top = frame.z;
     float3 middle = billboardMiddle(position, frame, corner);
     float level = length(toViewer.xz);
@@ -54,6 +68,6 @@ Billboard billboard(float3 position, float3 frame, float2 corner, float3 toViewe
     float row = round(elevation / 1.5707963 * (BILLBOARD_UP - 1));
     float2 cell = (BILLBOARD_MARGIN + corner * (BILLBOARD_CELL - 2 * BILLBOARD_MARGIN)) / BILLBOARD_CELL;
     o.uv = (float2(column, row) + cell) / float2(BILLBOARD_AROUND, BILLBOARD_UP);
-    o.normal = normalize(right * (across * 0.6) + float3(0, 0.6, 0) + toward * 0.5);
+    o.normal = normalize(right * (across * 0.6) + float3(0, 0.6, 0) + toward * lean);
     return o;
 }

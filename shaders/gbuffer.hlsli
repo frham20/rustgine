@@ -8,6 +8,9 @@ static const float MATERIAL_MATTE_GROUND = 2;
 // Matte ground too. What the material has above 2 is the share of the light that is taken as it
 // falls on thin blades: 1 on a blade of grass, down to 0 where the blade fades into the ground.
 static const float MATERIAL_GRASS = 3;
+// A billboard, standard or matte ground, is the class that it stands for plus this. It is matte,
+// and in place of a roughness it has how far toward the Sun its shadow is looked up, in metres.
+static const float MATERIAL_BILLBOARD = 3;
 
 // Octahedral coordinates store a full-sphere normal in two signed channels.
 float2 octFold(float2 xy) {

@@ -58,7 +58,7 @@ ModelSurface model_preview_vs(ModelVertex vertex) {
 ModelSurface model_preview_billboard_vs(ModelVertex vertex) {
     float3 middle = billboardMiddle(vertex.position, vertex.normal, vertex.uv);
     float3 toViewer = eye / fit + origin - middle;
-    Billboard corner = billboard(vertex.position, vertex.normal, vertex.uv, toViewer);
+    Billboard corner = billboard(vertex.position, vertex.normal, vertex.uv, toViewer, BILLBOARD_SOLID);
     ModelVertex made = { corner.position, corner.normal, corner.uv };
     return model_preview_vs(made);
 }

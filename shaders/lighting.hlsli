@@ -252,14 +252,16 @@ float3 entityLights(float3 world, float3 n, float3 v, float3 base, float metal, 
     return sum * 0.65;
 }
 
-float3 shadeSurface(float3 world, float3 n, float3 base, float metal, float rough, bool matteGround, float blades) {
+// `lift` is how far toward the Sun the shadow of `world` is looked up (`billboardLift`).
+float3 shadeSurface(float3 world, float3 n, float3 base, float metal, float rough, bool matteGround, float blades,
+                    float lift) {
     float3 v = normalize(camera.xyz - world);
     float3 l = sun.xyz;
     float irradiance = sun.w * 0.65 * smoothstep(0.0, 0.11, l.y);
     float3 color = 0;
     if (irradiance > 0.0 && dot(n, l) > 0.0) {
         color = surfaceResponse(l, v, n, base, metal, rough, matteGround) * irradiance
-              * float3(1.0, 0.926, 0.82) * visibility(world, n) * cloudVisibility(world);
+              * float3(1.0, 0.926, 0.82) * visibility(world + l * lift, n) * cloudVisibility(world);
     }
     [branch] if (lightCount > 0) {
         color += entityLights(world, n, v, base, metal, rough, matteGround, blades);
