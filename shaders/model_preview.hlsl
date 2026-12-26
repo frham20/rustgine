@@ -58,8 +58,9 @@ ModelSurface model_preview_vs(ModelVertex vertex) {
 ModelSurface model_preview_billboard_vs(ModelVertex vertex) {
     float3 middle = billboardMiddle(vertex.position, vertex.normal, vertex.uv);
     float3 toViewer = eye / fit + origin - middle;
-    Billboard corner = billboard(vertex.position, vertex.normal, vertex.uv, toViewer, BILLBOARD_SOLID);
-    ModelVertex made = { corner.position, corner.normal, corner.uv };
+    Billboard corner = billboard(vertex.position, vertex.normal, vertex.uv, toViewer);
+    // The normal comes from the atlas.
+    ModelVertex made = { corner.position, vertex.normal, corner.uv };
     return model_preview_vs(made);
 }
 
@@ -114,6 +115,17 @@ float4 model_preview_ps(ModelSurface surface, bool front : SV_IsFrontFace) : SV_
 
     float3 matte = base * (1.0 - metal);
     float3 color = LIGHT * (SUNLIGHT * nl * (matte + highlight) + skylight(n) * matte) + around * mirrored;
+    if (mode == MODE_WIREFRAME) color *= WIREFRAME_DIM;
+    return float4(display(color), 1.0);
+}
+
+// As `model_billboard_ps` in model.hlsl: the normal and what light reaches it come from the
+// second picture of the atlas.
+float4 model_preview_billboard_ps(ModelSurface surface) : SV_Target {
+    float3 base = saturate(baseColor(surface.uv));
+    float4 light = normalMap.Sample(anisotropicWrap, surface.uv);
+    float3 n = billboardNormal(light.rgb);
+    float3 color = LIGHT * base * (SUNLIGHT * saturate(dot(n, sun)) * light.a + skylight(n) * lerp(0.6, 1.0, light.a));
     if (mode == MODE_WIREFRAME) color *= WIREFRAME_DIM;
     return float4(display(color), 1.0);
 }

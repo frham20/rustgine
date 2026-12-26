@@ -14,7 +14,7 @@ use super::{
 use crate::{
     ecs::id::ModelId,
     models::{
-        impostor::{self, Frame, Surface, CELL, CUTOFF, INNER, VIEWS_AROUND},
+        impostor::{self, Atlas, Frame, Surface, CELL, CUTOFF, INNER, VIEWS_AROUND},
         model::{
             bounds, Distances, Level, Material, Model, Part, Picture, Shading, Vertex, TREE_LEVELS,
         },
@@ -44,8 +44,8 @@ pub fn map_model(id: ModelId, params: &ConiferParams) -> Model {
     let full = generate(&params, Detail::Full);
     let finest = whole_tree(&full);
     let (frame, atlas) = views(&finest, &pictures);
-    let mean = mean_of(kept(&views_from_level(&atlas).rgba));
-    let far = far_tree(&frame, &atlas, params.height_m);
+    let mean = mean_of(kept(&views_from_level(&atlas.color).rgba));
+    let far = far_tree(&frame, &atlas.color, params.height_m);
     let levels: [Level; TREE_LEVELS] = [
         finest,
         whole_tree(&generate(&params, Detail::Reduced)),
@@ -91,13 +91,13 @@ pub fn map_model(id: ModelId, params: &ConiferParams) -> Model {
         bones: Vec::new(),
         levels: levels.into(),
         materials,
-        pictures: vec![picture(pictures.needles.color), atlas],
+        pictures: vec![picture(pictures.needles.color), atlas.color, atlas.light],
         tree_height_m: Some(params.height_m),
     }
 }
 
 /// The frame and the atlas of the billboard of a tree whose finest level is `finest`.
-fn views(finest: &Level, pictures: &Materials) -> (Frame, Picture) {
+fn views(finest: &Level, pictures: &Materials) -> (Frame, Atlas) {
     let frame = Frame::of(finest);
     let needles = picture(pictures.needles.color.clone());
     // In the order of `BARK` and `NEEDLES`: the bark is flat, as the forest draws it.
@@ -122,8 +122,9 @@ fn views(finest: &Level, pictures: &Materials) -> (Frame, Picture) {
 }
 
 /// The billboard of a tree grown at full detail, for the preview of the tree editor,
-/// which shows it as the forest does: its quad, and the atlas of its views.
-pub fn billboard_view(full: &TreeMesh, pictures: &Materials) -> (TreeMesh, Texture) {
+/// which shows it as the forest does: its quad, and the two pictures of its views, the
+/// colours then the light (`Atlas`).
+pub fn billboard_view(full: &TreeMesh, pictures: &Materials) -> (TreeMesh, [Texture; 2]) {
     let (frame, atlas) = views(&whole_tree(full), pictures);
     let quad = impostor::quad(&frame, 0);
     let vertices = (quad.vertices.iter())
@@ -142,10 +143,10 @@ pub fn billboard_view(full: &TreeMesh, pictures: &Materials) -> (TreeMesh, Textu
         min: full.min,
         max: full.max,
     };
-    let atlas = Texture {
-        size: atlas.size,
-        rgba: atlas.rgba,
-    };
+    let atlas = [atlas.color, atlas.light].map(|picture| Texture {
+        size: picture.size,
+        rgba: picture.rgba,
+    });
     (mesh, atlas)
 }
 

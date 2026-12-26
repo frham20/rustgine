@@ -62,7 +62,7 @@ fn view(
                 near,
             )
         });
-        canvas.triangle(corners, |weights| {
+        canvas.triangle(corners, |_, weights| {
             let mut uv = Vec2::ZERO;
             let mut occlusion = 0.0;
             for (vertex, weight) in vertices.iter().zip(weights) {

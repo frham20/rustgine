@@ -56,8 +56,8 @@ pub struct TreeEditor {
     mesh: TreeMesh,
     materials: Materials,
     materials_key: [f32; 3],
-    /// The atlas of the billboard while the billboard is shown.
-    billboard: Option<Texture>,
+    /// The atlas of the billboard while the billboard is shown: its colours, then its light.
+    billboard: Option<[Texture; 2]>,
     /// Changes with the mesh, so that the renderer knows to take it again.
     serial: u64,
     /// The size of the preview in pixels, once it has been shown.
@@ -163,8 +163,8 @@ impl TreeEditor {
             cards: self
                 .billboard
                 .as_ref()
-                .unwrap_or(&self.materials.needles.color),
-            billboard: self.billboard.is_some(),
+                .map_or(&self.materials.needles.color, |[color, _]| color),
+            light: self.billboard.as_ref().map(|[_, light]| light),
             bark: &self.materials.bark,
             camera: self.camera,
             view: self.view,

@@ -1,7 +1,7 @@
 //! The billboard of a model: one quad that the shaders turn to the camera, which wears
 //! the view of the model that is nearest to the one the camera has of it. The views are
-//! in one picture, an atlas of colours with the coverage in the alpha, drawn here on the
-//! CPU from the finest level. CPU only, no Direct3D.
+//! in two pictures of the same layout (`Atlas`), drawn here on the CPU from the finest
+//! level: the colours, and how each texel takes the light. CPU only, no Direct3D.
 //!
 //! A view looks at the middle of the upright cylinder that holds the model (`Frame`),
 //! along a straight line (no perspective), from one of `VIEWS_AROUND` sides and one of
@@ -16,7 +16,7 @@ use super::{
 use crate::trees::texture::{srgb_byte, srgb_linear, Texture};
 use glam::{Vec2, Vec3};
 use rayon::prelude::*;
-use std::f32::consts::{FRAC_PI_2, TAU};
+use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
 /// The sides that the model is seen from, evenly around it from `+z` toward `+x`.
 pub const VIEWS_AROUND: usize = 16;
@@ -33,6 +33,13 @@ pub const INNER: [usize; 2] = [CELL[0] - 2 * MARGIN, CELL[1] - 2 * MARGIN];
 pub const CUTOFF: f32 = 0.5;
 /// The samples across and down each pixel of a view.
 const SAMPLES: usize = 2;
+/// The directions from above over which the light that reaches a texel is weighed.
+const SKY: usize = 48;
+/// The texels, along the longer side, of the map of what stands in one of them.
+const SKY_TEXELS: usize = 512;
+/// What lies less than this many such texels before a point does not hide it: the
+/// triangle that the point is on, mostly.
+const SKY_BIAS: f32 = 3.0;
 /// The shade of a needle at the deepest point of the crown (`occlusion` 0) and in the
 /// open (`occlusion` 1); the same numbers as the needle cards in `model_tree_vs`.
 pub const SHADE_DEEP: f32 = 0.45;
@@ -97,8 +104,18 @@ pub struct Surface<'a> {
     pub tiling: [f32; 2],
     /// Texels of the picture whose alpha is under this are cut out.
     pub cutoff: f32,
-    /// Whether the shade of the crown of a conifer dims it.
+    /// Whether it is foliage of a conifer: the shade of the crown dims it, and it keeps
+    /// the normal of the crown from either side.
     pub shaded: bool,
+}
+
+/// The pictures of the views, of the same layout.
+pub struct Atlas {
+    /// The colour, sRGB, with the coverage in the alpha.
+    pub color: Picture,
+    /// The normal in the space of the model, from -1..1 to 0..255, and in the alpha the
+    /// share of the light from above that the rest of the model lets through to there.
+    pub light: Picture,
 }
 
 /// The texel of `picture` at `uv`, which repeats.
@@ -110,8 +127,147 @@ fn sample(picture: &Picture, uv: Vec2) -> &[u8] {
     &picture.rgba[4 * (y * width + x)..][..4]
 }
 
-/// Draws the view of `level` from the side `column` and the height `row`.
-fn view(level: &Level, surfaces: &[Surface], frame: &Frame, column: usize, row: usize) -> Canvas {
+/// The colour of the triangle of the corners `at` at the barycentric `weights`, or
+/// nothing where the picture of its material is clear.
+fn texel(level: &Level, surface: &Surface, at: [usize; 3], weights: [f32; 3]) -> Option<Vec3> {
+    let color = Vec3::from(surface.color);
+    let Some(map) = surface.map else {
+        return Some(color);
+    };
+    let mut uv = Vec2::ZERO;
+    for (&i, weight) in at.iter().zip(weights) {
+        uv += Vec2::from(level.vertices[i].uv) * weight;
+    }
+    let texel = sample(map, uv * Vec2::from(surface.tiling));
+    if f32::from(texel[3]) < surface.cutoff * 255.0 {
+        return None;
+    }
+    let texel = [texel[0], texel[1], texel[2]].map(srgb_linear);
+    Some(color * Vec3::from(texel))
+}
+
+/// The triangles of `level`, each with how its material looks and the places of its
+/// corners among the vertices.
+fn triangles<'a>(
+    level: &'a Level,
+    surfaces: &'a [Surface],
+) -> impl Iterator<Item = (&'a Surface<'a>, [usize; 3])> {
+    level.parts.iter().flat_map(move |part| {
+        let run = &level.indices[part.first as usize..][..part.count as usize];
+        let surface = surfaces.get(part.material as usize);
+        surface.into_iter().flat_map(move |surface| {
+            let triangles = run.as_chunks::<3>().0.iter();
+            triangles.map(move |triangle| (surface, triangle.map(|index| index as usize)))
+        })
+    })
+}
+
+/// What stands in the light that comes from one direction: how far toward it the model
+/// reaches over each texel of a plane that faces it.
+struct Shadow {
+    toward: Vec3,
+    right: Vec3,
+    up: Vec3,
+    /// The least of `right` and of `-up` over the model, and the texels of a metre.
+    low: Vec2,
+    scale: f32,
+    size: [usize; 2],
+    depth: Vec<f32>,
+}
+
+impl Shadow {
+    /// Of the model whose vertices are at `points`.
+    fn new(level: &Level, surfaces: &[Surface], points: &[Vec3], toward: Vec3) -> Self {
+        let right = toward.cross(Vec3::Y).normalize();
+        let up = right.cross(toward);
+        let flat = |p: &Vec3| Vec2::new(p.dot(right), -p.dot(up));
+        let (low, high) = points.iter().map(flat).fold(
+            (Vec2::splat(f32::MAX), Vec2::splat(f32::MIN)),
+            |(low, high), p| (low.min(p), high.max(p)),
+        );
+        let extent = (high - low).max(Vec2::ZERO);
+        let scale = (SKY_TEXELS - 1) as f32 / extent.max_element().max(1e-3);
+        let mut canvas = Canvas::new([extent.x, extent.y].map(|e| (e * scale) as usize + 1));
+        let corners: Vec<Vec3> = points
+            .iter()
+            .map(|p| ((flat(p) - low) * scale).extend(p.dot(toward)))
+            .collect();
+        for (surface, at) in triangles(level, surfaces) {
+            canvas.triangle(at.map(|i| corners[i]), |_, weights| {
+                texel(level, surface, at, weights)
+            });
+        }
+        Self {
+            toward,
+            right,
+            up,
+            low,
+            scale,
+            size: canvas.size,
+            depth: canvas.depth,
+        }
+    }
+
+    /// Whether the light reaches `point`, which is on the model.
+    fn reaches(&self, point: Vec3) -> bool {
+        let flat = Vec2::new(point.dot(self.right), -point.dot(self.up));
+        let place = ((flat - self.low) * self.scale).max(Vec2::ZERO);
+        let x = (place.x as usize).min(self.size[0] - 1);
+        let y = (place.y as usize).min(self.size[1] - 1);
+        self.depth[y * self.size[0] + x] <= point.dot(self.toward) + SKY_BIAS / self.scale
+    }
+}
+
+/// The directions from above, spread evenly over the half sphere.
+fn sky() -> impl ParallelIterator<Item = Vec3> {
+    let turn = PI * (3.0 - 5.0f32.sqrt());
+    (0..SKY).into_par_iter().map(move |i| {
+        let y = (i as f32 + 0.5) / SKY as f32;
+        let (sin, cos) = (i as f32 * turn).sin_cos();
+        let level = (1.0 - y * y).sqrt();
+        Vec3::new(sin * level, y, cos * level)
+    })
+}
+
+/// The share of the light from above that reaches `point`, over the directions that
+/// its `normal` faces, each counted as much as it lights it.
+fn lit(shadows: &[Shadow], point: Vec3, normal: Vec3) -> f32 {
+    let (mut through, mut all) = (0.0, 0.0);
+    for shadow in shadows {
+        let facing = normal.dot(shadow.toward);
+        if facing > 0.0 {
+            all += facing;
+            if shadow.reaches(point) {
+                through += facing;
+            }
+        }
+    }
+    // What faces down takes none of it.
+    if all > 0.0 {
+        through / all
+    } else {
+        0.0
+    }
+}
+
+/// One view, its samples and what takes the light at each.
+struct View {
+    canvas: Canvas,
+    normal: Vec<Vec3>,
+    lit: Vec<f32>,
+}
+
+/// Draws the view of `level`, whose vertices are at `points` from the foot of the axis
+/// of `frame`, from the side `column` and the height `row`.
+fn view(
+    level: &Level,
+    surfaces: &[Surface],
+    shadows: &[Shadow],
+    points: &[Vec3],
+    frame: &Frame,
+    column: usize,
+    row: usize,
+) -> View {
     let mut canvas = Canvas::new(INNER.map(|side| side * SAMPLES));
     let [width, height] = canvas.size.map(|side| side as f32);
     let (sin_around, cos_around) = (column as f32 / VIEWS_AROUND as f32 * TAU).sin_cos();
@@ -121,12 +277,9 @@ fn view(level: &Level, surfaces: &[Surface], frame: &Frame, column: usize, row: 
     let toward = Vec3::new(sin_around * cos_up, sin_up, cos_around * cos_up);
     let up = Vec3::new(-sin_around * sin_up, cos_up, -cos_around * sin_up);
     let [low, high] = frame.reach(elevation);
-    let foot = Vec3::new(frame.axis.x, 0.0, frame.axis.y);
-    let corners: Vec<Vec3> = level
-        .vertices
+    let corners: Vec<Vec3> = points
         .iter()
-        .map(|v| {
-            let p = Vec3::from(v.position) - foot;
+        .map(|p| {
             Vec3::new(
                 (p.dot(right) / (2.0 * frame.radius) + 0.5) * width,
                 (high - p.dot(up)) / (high - low) * height,
@@ -134,88 +287,162 @@ fn view(level: &Level, surfaces: &[Surface], frame: &Frame, column: usize, row: 
             )
         })
         .collect();
-    for part in &level.parts {
-        let Some(surface) = surfaces.get(part.material as usize) else {
-            continue;
-        };
-        let run = &level.indices[part.first as usize..][..part.count as usize];
-        for triangle in run.as_chunks::<3>().0 {
-            let at = triangle.map(|index| index as usize);
-            canvas.triangle(at.map(|i| corners[i]), |weights| {
-                let mut color = Vec3::from(surface.color);
-                if let Some(map) = surface.map {
-                    let mut uv = Vec2::ZERO;
-                    for (&i, weight) in at.iter().zip(weights) {
-                        uv += Vec2::from(level.vertices[i].uv) * weight;
-                    }
-                    let texel = sample(map, uv * Vec2::from(surface.tiling));
-                    if f32::from(texel[3]) < surface.cutoff * 255.0 {
-                        return None;
-                    }
-                    color *= Vec3::new(
-                        srgb_linear(texel[0]),
-                        srgb_linear(texel[1]),
-                        srgb_linear(texel[2]),
-                    );
-                }
-                if surface.shaded && !level.shades.is_empty() {
-                    let shade: f32 = at
-                        .iter()
-                        .zip(weights)
-                        .map(|(&i, weight)| level.shades[i] * weight)
-                        .sum();
-                    color *= SHADE_DEEP + (SHADE_OPEN - SHADE_DEEP) * shade;
-                }
-                Some(color)
-            });
+    let mut normal = vec![Vec3::ZERO; canvas.depth.len()];
+    for (surface, at) in triangles(level, surfaces) {
+        let normals = at.map(|i| Vec3::from(level.vertices[i].normal));
+        // Foliage keeps the normal of the crown; of the rest, a back that is seen is
+        // lit as the side that it is. Which side of the triangle is its front follows
+        // from its normals, not from its winding.
+        let [a, b, c] = at.map(|i| points[i]);
+        let mut face = (b - a).cross(c - a);
+        if face.dot(normals.iter().sum()) < 0.0 {
+            face = -face;
         }
-    }
-    canvas
-}
-
-/// The atlas of the views of `level`, a picture of `VIEWS_AROUND` by `VIEWS_UP` cells.
-/// `surfaces` are in the order of the materials that the parts of the level name.
-pub fn atlas(level: &Level, surfaces: &[Surface], frame: &Frame) -> Picture {
-    let size = [VIEWS_AROUND * CELL[0], VIEWS_UP * CELL[1]];
-    let mut atlas = Texture::new(size.map(|side| side as u32));
-    let views: Vec<Vec<u8>> = (0..VIEWS_AROUND * VIEWS_UP)
-        .into_par_iter()
-        .map(|at| {
-            let canvas = view(level, surfaces, frame, at % VIEWS_AROUND, at / VIEWS_AROUND);
-            let mut pixels = vec![0; 4 * INNER[0] * INNER[1]];
-            for y in 0..INNER[1] {
-                for x in 0..INNER[0] {
-                    let (color, covered) = canvas.pixel(x, y, SAMPLES);
-                    if covered == 0 {
-                        continue;
-                    }
-                    // Half of the samples or more keep a pixel under the alpha test.
-                    let samples = SAMPLES * SAMPLES;
-                    let alpha = ((covered * 255 + samples / 2) / samples) as u8;
-                    pixels[4 * (y * INNER[0] + x)..][..4].copy_from_slice(&[
-                        srgb_byte(color.x),
-                        srgb_byte(color.y),
-                        srgb_byte(color.z),
-                        alpha,
-                    ]);
-                }
+        let side = if !surface.shaded && face.dot(toward) < 0.0 {
+            -1.0
+        } else {
+            1.0
+        };
+        canvas.triangle(at.map(|i| corners[i]), |sample, weights| {
+            let mut color = texel(level, surface, at, weights)?;
+            if surface.shaded && !level.shades.is_empty() {
+                let shade: f32 = at
+                    .iter()
+                    .zip(weights)
+                    .map(|(&i, weight)| level.shades[i] * weight)
+                    .sum();
+                color *= SHADE_DEEP + (SHADE_OPEN - SHADE_DEEP) * shade;
             }
-            pixels
+            let mixed: Vec3 = normals.iter().zip(weights).map(|(n, w)| *n * w).sum();
+            normal[sample] = (mixed * side).normalize_or(Vec3::Y);
+            Some(color)
+        });
+    }
+    // Where each sample that was drawn is, and how much light reaches it.
+    let across = canvas.size[0];
+    let lit = (canvas.depth.iter().zip(&normal).enumerate())
+        .map(|(i, (&depth, &normal))| {
+            if depth == f32::MIN {
+                return 0.0;
+            }
+            let x = ((i % across) as f32 + 0.5) / width - 0.5;
+            let y = ((i / across) as f32 + 0.5) / height;
+            let point =
+                right * (x * 2.0 * frame.radius) + up * (high - y * (high - low)) + toward * depth;
+            lit(shadows, point, normal)
         })
         .collect();
-    for (at, pixels) in views.iter().enumerate() {
-        let left = at % VIEWS_AROUND * CELL[0] + MARGIN;
-        let top = at / VIEWS_AROUND * CELL[1] + MARGIN;
-        for (y, line) in pixels.as_chunks::<{ 4 * INNER[0] }>().0.iter().enumerate() {
-            let start = 4 * ((top + y) * size[0] + left);
-            atlas.rgba[start..start + line.len()].copy_from_slice(line);
-        }
+    View {
+        canvas,
+        normal,
+        lit,
     }
+}
+
+impl View {
+    /// The cells of the two pictures of this view, `CELL` pixels each.
+    fn cells(&self) -> [Vec<u8>; 2] {
+        let mut color = vec![0; 4 * CELL[0] * CELL[1]];
+        let mut covered_at = Vec::new();
+        let (mut normals, mut lits, mut count) = (Vec3::ZERO, 0.0, 0);
+        for y in 0..INNER[1] {
+            for x in 0..INNER[0] {
+                let (mean, covered) = self.canvas.pixel(x, y, SAMPLES);
+                if covered == 0 {
+                    continue;
+                }
+                // Half of the samples or more keep a pixel under the alpha test.
+                let samples = SAMPLES * SAMPLES;
+                let alpha = ((covered * 255 + samples / 2) / samples) as u8;
+                let place = (y + MARGIN) * CELL[0] + x + MARGIN;
+                color[4 * place..][..4].copy_from_slice(&[
+                    srgb_byte(mean.x),
+                    srgb_byte(mean.y),
+                    srgb_byte(mean.z),
+                    alpha,
+                ]);
+                let (mut normal, mut lit) = (Vec3::ZERO, 0.0);
+                for i in (0..samples).map(|s| {
+                    (y * SAMPLES + s / SAMPLES) * self.canvas.size[0] + x * SAMPLES + s % SAMPLES
+                }) {
+                    if self.canvas.depth[i] > f32::MIN {
+                        normal += self.normal[i];
+                        lit += self.lit[i];
+                    }
+                }
+                normals += normal;
+                lits += lit;
+                count += covered;
+                covered_at.push((place, normal, lit / covered as f32));
+            }
+        }
+        // The clear texels hold what the others do on average, which the smaller
+        // pictures that are made of the atlas mix them with.
+        let mean = if count > 0 {
+            packed(normals, lits / count as f32)
+        } else {
+            packed(Vec3::Y, 1.0)
+        };
+        let mut light = vec![mean; CELL[0] * CELL[1]];
+        for (place, normal, lit) in covered_at {
+            light[place] = packed(normal, lit);
+        }
+        [color, light.into_flattened()]
+    }
+}
+
+/// A texel of the picture of the light.
+fn packed(normal: Vec3, lit: f32) -> [u8; 4] {
+    let [x, y, z] = (normal.normalize_or(Vec3::Y) * 0.5 + 0.5).to_array();
+    [x, y, z, lit].map(|value| (value * 255.0).round() as u8)
+}
+
+/// The atlas of the views of `level`, pictures of `VIEWS_AROUND` by `VIEWS_UP` cells.
+/// `surfaces` are in the order of the materials that the parts of the level name.
+pub fn atlas(level: &Level, surfaces: &[Surface], frame: &Frame) -> Atlas {
+    let size = [VIEWS_AROUND * CELL[0], VIEWS_UP * CELL[1]];
+    let foot = Vec3::new(frame.axis.x, 0.0, frame.axis.y);
+    let points: Vec<Vec3> = level
+        .vertices
+        .iter()
+        .map(|v| Vec3::from(v.position) - foot)
+        .collect();
+    let shadows: Vec<Shadow> = sky()
+        .map(|toward| Shadow::new(level, surfaces, &points, toward))
+        .collect();
+    let views: Vec<[Vec<u8>; 2]> = (0..VIEWS_AROUND * VIEWS_UP)
+        .into_par_iter()
+        .map(|at| {
+            let (column, row) = (at % VIEWS_AROUND, at / VIEWS_AROUND);
+            view(level, surfaces, &shadows, &points, frame, column, row).cells()
+        })
+        .collect();
+    let [mut color, light] = [0, 1].map(|which| {
+        let mut atlas = Texture::new(size.map(|side| side as u32));
+        for (at, cells) in views.iter().enumerate() {
+            let left = at % VIEWS_AROUND * CELL[0];
+            let top = at / VIEWS_AROUND * CELL[1];
+            for (y, line) in cells[which]
+                .as_chunks::<{ 4 * CELL[0] }>()
+                .0
+                .iter()
+                .enumerate()
+            {
+                let start = 4 * ((top + y) * size[0] + left);
+                atlas.rgba[start..start + line.len()].copy_from_slice(line);
+            }
+        }
+        atlas
+    });
     // The colour of what is clear is read by the filtering at the edges.
-    atlas.bleed();
-    Picture {
+    color.bleed();
+    let picture = |atlas: Texture| Picture {
         size: atlas.size,
         rgba: atlas.rgba,
+    };
+    Atlas {
+        color: picture(color),
+        light: picture(light),
     }
 }
 
@@ -250,7 +477,9 @@ pub fn quad(frame: &Frame, material: u32) -> Level {
     }
 }
 
-/// The material that wears the atlas at the place `picture` of the pictures.
+/// The material that wears the atlas whose colours are at the place `picture` of the
+/// pictures, and whose light is right after. Its normal map is the picture of the
+/// light, which the shaders of a billboard read as `Atlas::light` says.
 pub fn material(picture: u32, roughness: f32) -> Material {
     Material {
         name: MATERIAL_NAME.into(),
@@ -259,6 +488,7 @@ pub fn material(picture: u32, roughness: f32) -> Material {
         cutoff: CUTOFF,
         double_sided: true,
         color_map: Some(picture),
+        normal_map: Some(picture + 1),
         shading: Shading::Billboard,
         ..Material::default()
     }
@@ -266,7 +496,7 @@ pub fn material(picture: u32, roughness: f32) -> Material {
 
 /// Makes the level `at` of `model` the billboard that wears `atlas`, drawn from the
 /// finest level in `frame`: the levels from there on are dropped.
-pub fn replace(model: &mut Model, at: usize, frame: &Frame, atlas: Picture) {
+pub fn replace(model: &mut Model, at: usize, frame: &Frame, atlas: Atlas) {
     // One roughness stands for all: the one of the surfaces, or else that of a matte one.
     let roughness = model
         .materials
@@ -278,7 +508,7 @@ pub fn replace(model: &mut Model, at: usize, frame: &Frame, atlas: Picture) {
     model
         .materials
         .push(material(model.pictures.len() as u32, roughness));
-    model.pictures.push(atlas);
+    model.pictures.extend([atlas.color, atlas.light]);
     let mut level = quad(frame, place);
     if !model.levels.iter().all(|level| level.skins.is_empty()) {
         // The bones do not move a billboard.
@@ -330,8 +560,12 @@ mod tests {
             shaded: false,
         };
         let surfaces = [flat([1.0, 0.0, 0.0]), flat([0.0, 1.0, 0.0])];
-        let atlas = atlas(&level, &surfaces, &frame);
+        let Atlas {
+            color: atlas,
+            light,
+        } = atlas(&level, &surfaces, &frame);
         assert_eq!(atlas.size, [2048, 1024]);
+        assert_eq!(light.size, atlas.size);
         let at = |column: usize, row: usize, x: usize, y: usize| {
             let place = (row * CELL[1] + y) * atlas.size[0] as usize + column * CELL[0] + x;
             <[u8; 4]>::try_from(&atlas.rgba[4 * place..][..4]).unwrap()
@@ -348,5 +582,54 @@ mod tests {
         assert_eq!(at(0, VIEWS_UP - 1, left, middle)[3], 0);
         // The margin stays clear.
         assert_eq!(at(0, 0, 0, middle)[3], 0);
+        // Nothing stands before the square, which faces `+z` from either side of it.
+        let taken = |column: usize, x: usize| {
+            let place = middle * atlas.size[0] as usize + column * CELL[0] + x;
+            <[u8; 4]>::try_from(&light.rgba[4 * place..][..4]).unwrap()
+        };
+        for (column, z) in [(0, 255), (VIEWS_AROUND / 2, 0)] {
+            let [x, y, normal, lit] = taken(column, left);
+            assert_eq!([x, y, normal], [128, 128, z]);
+            // It takes all of the light, but for some of that which grazes it.
+            assert!(lit > 250, "{lit}");
+        }
+    }
+
+    /// A level square hides the one under it from the light, and foliage keeps its
+    /// normal from either side.
+    #[test]
+    fn the_light_of_a_texel_is_dimmed_by_what_stands_above_it() {
+        let mut level = Level::default();
+        for y in [1.0, 2.0] {
+            let first = level.vertices.len() as u32;
+            for [x, z] in [[-1.0, -1.0], [1.0, -1.0], [1.0, 1.0], [-1.0, 1.0]] {
+                level.vertices.push(Vertex {
+                    position: [x, y, z],
+                    normal: [0.0, 1.0, 0.0],
+                    uv: [0.0, 0.0],
+                });
+            }
+            level.indices.extend([0, 1, 2, 0, 2, 3].map(|i| first + i));
+        }
+        level.parts.push(Part {
+            material: 0,
+            first: 0,
+            count: 12,
+        });
+        let surfaces = [Surface {
+            color: [1.0; 3],
+            map: None,
+            tiling: [1.0; 2],
+            cutoff: 0.0,
+            shaded: true,
+        }];
+        let points: Vec<Vec3> = level.vertices.iter().map(|v| v.position.into()).collect();
+        let shadows: Vec<Shadow> = sky()
+            .map(|toward| Shadow::new(&level, &surfaces, &points, toward))
+            .collect();
+        let under = lit(&shadows, Vec3::new(0.0, 1.0, 0.0), Vec3::Y);
+        let over = lit(&shadows, Vec3::new(0.0, 2.0, 0.0), Vec3::Y);
+        assert!(under < 0.5, "{under}");
+        assert!(over > 0.99, "{over}");
     }
 }

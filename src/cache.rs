@@ -14,7 +14,7 @@ use crate::{
     models::{
         self,
         file::{write, Reader, Writer},
-        impostor::{self, Frame, Surface},
+        impostor::{self, Atlas, Frame, Surface},
         model::{Model, Picture, MAX_LEVELS},
         picture,
         settings::{self, Settings},
@@ -42,9 +42,9 @@ const TEXTURE_EXTENSION: &str = "tex";
 /// Changes when what is imported from the same file does.
 const MODEL_VERSION: u32 = 2;
 /// Changes when what is grown from the same parameters does.
-const TREE_VERSION: u32 = 3;
+const TREE_VERSION: u32 = 4;
 /// Changes when the atlas of a billboard is drawn otherwise from the same model.
-const BILLBOARD_VERSION: u32 = 1;
+const BILLBOARD_VERSION: u32 = 2;
 const BILLBOARD_EXTENSION: &str = "billboard.png";
 /// The formats, by the number that an entry gives them.
 const FORMATS: [Format; 7] = [
@@ -358,7 +358,7 @@ fn billboard_entry(cache: &Path, model: &Model, worn: &[Worn]) -> PathBuf {
 }
 
 /// Draws the atlas of the billboard of `model` in `frame`.
-fn draw_billboard(model: &Model, worn: Vec<Worn>, frame: &Frame) -> Picture {
+fn draw_billboard(model: &Model, worn: Vec<Worn>, frame: &Frame) -> Atlas {
     let (looks, maps): (Vec<_>, Vec<_>) = worn
         .into_iter()
         .map(|worn| ((worn.color, worn.tiling, worn.cutoff), worn.map))
@@ -390,6 +390,27 @@ fn draw_billboard(model: &Model, worn: Vec<Worn>, frame: &Frame) -> Picture {
     impostor::atlas(&model.levels[0], &surfaces, frame)
 }
 
+/// The two pictures of an atlas as the cache keeps them, the colours above the light.
+fn stacked(atlas: &Atlas) -> Picture {
+    let [width, height] = atlas.color.size;
+    Picture {
+        size: [width, 2 * height],
+        rgba: [atlas.color.rgba.as_slice(), &atlas.light.rgba].concat(),
+    }
+}
+
+/// The atlas that `stacked` made a picture of.
+fn unstacked(picture: Picture) -> Option<Atlas> {
+    let [width, height] = picture.size;
+    let size = [width, height / 2];
+    let mut color = picture.rgba;
+    let light = color.split_off(color.len() / 2);
+    (height % 2 == 0).then_some(Atlas {
+        color: Picture { size, rgba: color },
+        light: Picture { size, rgba: light },
+    })
+}
+
 /// Makes the level `at` of `model` its billboard, whose atlas comes from the cache if it
 /// is there, or else is drawn and kept. Returns whether it had to be drawn.
 fn billboard(model: &mut Model, at: usize, content: Option<&Path>, cache: Option<&Path>) -> bool {
@@ -398,7 +419,7 @@ fn billboard(model: &mut Model, at: usize, content: Option<&Path>, cache: Option
     let entry = cache.map(|cache| billboard_entry(cache, model, &worn));
     let held = entry
         .as_ref()
-        .and_then(|entry| picture::decode(&fs::read(entry).ok()?).ok());
+        .and_then(|entry| unstacked(picture::decode(&fs::read(entry).ok()?).ok()?));
     let drawn = held.is_none();
     let atlas = held.unwrap_or_else(|| {
         let atlas = draw_billboard(model, worn, &frame);
@@ -407,7 +428,7 @@ fn billboard(model: &mut Model, at: usize, content: Option<&Path>, cache: Option
                 .parent()
                 .map_or(Ok(()), fs::create_dir_all)
                 .and_then(|()| {
-                    let bytes = picture::encode(&atlas).map_err(std::io::Error::other)?;
+                    let bytes = picture::encode(&stacked(&atlas)).map_err(std::io::Error::other)?;
                     write(&bytes, &entry)
                 });
             if let Err(error) = kept {

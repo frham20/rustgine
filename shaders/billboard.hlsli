@@ -30,21 +30,22 @@ float billboardLift(float3 fromMiddle, float3 toSun) {
     return 0.5 - dot(fromMiddle, toSun);
 }
 
+// The atlas has two pictures: the colours, and how each texel takes the light. This is the
+// normal that a texel of the latter holds, in the space of the model; its alpha is the share of
+// the light from above that reaches there through the rest of the model.
+float3 billboardNormal(float3 texel) {
+    // Those of a smaller picture may add up to nothing.
+    return normalize(texel * 2 - 1 + float3(0, 1e-3, 0));
+}
+
 struct Billboard {
     float3 position;
     float2 uv;
-    // Round, as that of the thing whose picture it wears would be.
-    float3 normal;
 };
 
-// How far the round normal leans to the viewer: a solid thing shows the sides that face whoever
-// looks at it, while through the foliage of a conifer the whole crown is seen.
-static const float BILLBOARD_SOLID = 0.5;
-static const float BILLBOARD_FOLIAGE = 0.25;
-
 // The corner of a billboard that is looked at along `toViewer`, which need not be of
-// length one. `lean` is one of the two above.
-Billboard billboard(float3 position, float3 frame, float2 corner, float3 toViewer, float lean) {
+// length one.
+Billboard billboard(float3 position, float3 frame, float2 corner, float3 toViewer) {
     float radius = frame.x, bottom = frame.y, top = frame.z;
     float3 middle = billboardMiddle(position, frame, corner);
     float level = length(toViewer.xz);
@@ -55,7 +56,6 @@ Billboard billboard(float3 position, float3 frame, float2 corner, float3 toViewe
     sincos(elevation, s, c);
     float3 right = float3(side.y, 0, -side.x);
     float3 up = float3(-s * side.x, c, -s * side.y);
-    float3 toward = float3(c * side.x, s, c * side.y);
     // How low and how high the cylinder reaches up the picture, from the foot of its axis.
     float low = bottom * c - radius * s;
     float high = top * c + radius * s;
@@ -68,6 +68,5 @@ Billboard billboard(float3 position, float3 frame, float2 corner, float3 toViewe
     float row = round(elevation / 1.5707963 * (BILLBOARD_UP - 1));
     float2 cell = (BILLBOARD_MARGIN + corner * (BILLBOARD_CELL - 2 * BILLBOARD_MARGIN)) / BILLBOARD_CELL;
     o.uv = (float2(column, row) + cell) / float2(BILLBOARD_AROUND, BILLBOARD_UP);
-    o.normal = normalize(right * (across * 0.6) + float3(0, 0.6, 0) + toward * lean);
     return o;
 }

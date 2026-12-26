@@ -23,7 +23,7 @@ use windows::{
 };
 
 // The pictures of the tree, `t0` to `t2`: the cards, then the colour and the
-// normals of the bark.
+// normals of the bark, or for a billboard the light of its atlas.
 pub(in crate::renderer) const TEXTURE_COUNT: usize = 3;
 
 /// The tree that the preview shows in one frame.
@@ -36,8 +36,9 @@ pub struct TreePreview<'a> {
     /// The picture on the cards of the foliage: the spray of needles, or the
     /// atlas of a billboard.
     pub cards: &'a Texture,
-    /// Whether the mesh is the billboard of the tree, which turns to the camera.
-    pub billboard: bool,
+    /// The second picture of the atlas, how its texels take the light, if the mesh is
+    /// the billboard of the tree, which turns to the camera.
+    pub light: Option<&'a Texture>,
     pub bark: &'a Maps,
     pub camera: OrbitCamera,
     pub view: ViewSettings,
@@ -118,7 +119,7 @@ impl TreePreviewer {
             device,
             root,
             shader!("tree_billboard_vs"),
-            shader!("tree_ps"),
+            shader!("tree_billboard_ps"),
             &tree_layout,
             Depth::Written,
             D3D12_CULL_MODE_NONE,
@@ -259,9 +260,11 @@ unsafe fn upload_tree(
     let cards = upload_picture(device, list, preview.cards, srgb, false, views[0], staging)?;
     let color = &preview.bark.color;
     let bark_color = upload_picture(device, list, color, srgb, true, views[1], staging)?;
-    let normal = &preview.bark.normal;
+    // A billboard has no bark: the light of its atlas takes the place of its normals.
+    let normal = preview.light.unwrap_or(&preview.bark.normal);
     let format = DXGI_FORMAT_R8G8B8A8_UNORM;
-    let bark_normal = upload_picture(device, list, normal, format, true, views[2], staging)?;
+    let mips = preview.light.is_none();
+    let normal = upload_picture(device, list, normal, format, mips, views[2], staging)?;
     let segments: Vec<Segment> = mesh
         .skeleton
         .iter()
@@ -293,7 +296,7 @@ unsafe fn upload_tree(
     };
     Ok(GpuMesh {
         serial: preview.serial,
-        _textures: [cards, bark_color, bark_normal],
+        _textures: [cards, bark_color, normal],
         vertex_view: view(
             &vertices,
             size_of_val(mesh.vertices.as_slice()),
@@ -312,7 +315,7 @@ unsafe fn upload_tree(
         bark: mesh.needle_start as u32,
         needles: (mesh.indices.len() - mesh.needle_start) as u32,
         segment_count: segments.len() as u32,
-        billboard: preview.billboard,
+        billboard: preview.light.is_some(),
         _buffers: [vertices, indices, segment_buffer],
     })
 }

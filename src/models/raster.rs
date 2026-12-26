@@ -21,9 +21,14 @@ impl Canvas {
     }
 
     /// Draws one triangle, given its corners in samples with the depth, which is
-    /// greater toward the viewer. `shade` gives the colour at barycentric
-    /// weights, or nothing where the triangle is clear.
-    pub fn triangle(&mut self, corners: [Vec3; 3], shade: impl Fn([f32; 3]) -> Option<Vec3>) {
+    /// greater toward the viewer. `shade` gives the colour of a sample, by its
+    /// place in `depth` and its barycentric weights, or nothing where the
+    /// triangle is clear.
+    pub fn triangle(
+        &mut self,
+        corners: [Vec3; 3],
+        mut shade: impl FnMut(usize, [f32; 3]) -> Option<Vec3>,
+    ) {
         let [a, b, c] = corners;
         let area = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
         if area.abs() < 1e-6 {
@@ -48,7 +53,7 @@ impl Canvas {
                 if depth <= self.depth[i] {
                     continue;
                 }
-                if let Some(color) = shade(weights) {
+                if let Some(color) = shade(i, weights) {
                     self.depth[i] = depth;
                     self.color[i] = color;
                 }

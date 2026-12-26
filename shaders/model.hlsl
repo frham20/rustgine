@@ -92,11 +92,15 @@ ModelSurface model_scattered_vs(ModelVertex v, uint instance : SV_InstanceID) {
     return placed(v, scatteredPlacement(instance));
 }
 
-// The surface of a billboard: that of a model, which the shadow pass reads, and how far toward
-// the Sun its shadow is looked up (`billboardLift`).
+// The surface of a billboard: that of a model, which the shadow pass reads, how far toward
+// the Sun its shadow is looked up (`billboardLift`), and the rows of the matrix that takes a
+// normal of its model to the world.
 struct BillboardSurface {
     ModelSurface surface;
     float lift : LIFT;
+    nointerpolation float3 x : NORMALX;
+    nointerpolation float3 y : NORMALY;
+    nointerpolation float3 z : NORMALZ;
 };
 
 // The billboard of a copy: the quad of its level, turned in the space of the model to the
@@ -109,11 +113,12 @@ BillboardSurface turned(ModelVertex v, Placement at) {
     // of its rows, for a factor that is never negative.
     float3 a = cross(at.y.xyz, at.z.xyz), b = cross(at.z.xyz, at.x.xyz), c = cross(at.x.xyz, at.y.xyz);
     float3 local = a * toViewer.x + b * toViewer.y + c * toViewer.z;
-    Billboard corner = billboard(v.p, v.n, v.uv, local, BILLBOARD_SOLID);
+    Billboard corner = billboard(v.p, v.n, v.uv, local);
     // The shadow quad stands toward the Sun from the model by its radius, which leaves the
     // shadow where it is. Behind, the ground would cut away the foot of that of a wide one.
     if (modelPass == 1) corner.position += local * (v.n.x / max(length(local), 1e-30));
-    ModelVertex made = { corner.position, corner.normal, corner.uv };
+    // The normal comes from the atlas.
+    ModelVertex made = { corner.position, v.n, corner.uv };
     BillboardSurface o;
     o.surface = placed(made, at);
     float radius = v.n.x * max(length(at.x.xyz), max(length(at.y.xyz), length(at.z.xyz)));
@@ -125,6 +130,9 @@ BillboardSurface turned(ModelVertex v, Placement at) {
         o.surface.position = projectView(o.surface.toSurface + camera.xyz);
     }
     o.lift = billboardLift(o.surface.toSurface + camera.xyz - world, sun.xyz) + radius;
+    o.x = a;
+    o.y = b;
+    o.z = c;
     return o;
 }
 
@@ -188,12 +196,16 @@ void model_shadow_ps(ModelSurface input) {
     clip(colorTexel(input).a - materialCutoff);
 }
 
-// A billboard wears colours alone, and keeps its round normal from either side.
+// A billboard takes its normal and what light reaches it from the second picture of its atlas.
 GBuffer model_billboard_ps(BillboardSurface input) {
     float4 texel = colorTexel(input.surface);
     clip(texel.a - materialCutoff);
-    return materialSample(materialColor * texel.rgb, normalize(input.surface.normal), 0,
-                          input.lift, MATERIAL_STANDARD + MATERIAL_BILLBOARD);
+    float4 light = modelNormal.Sample(wrapSampler, input.surface.uv);
+    float3 local = billboardNormal(light.rgb);
+    float3 n = float3(dot(input.x, local), dot(input.y, local), dot(input.z, local));
+    n /= max(length(n), 1e-30);
+    return materialSample(materialColor * texel.rgb, n, light.a, input.lift,
+                          MATERIAL_STANDARD + MATERIAL_BILLBOARD);
 }
 
 // The parts of a conifer that the program grew: `Shading` in src/models/model.rs, in the bits of
@@ -204,8 +216,6 @@ static const uint BARK = 1;
 static const uint NEEDLES = 2;
 static const uint BILLBOARD = 3;
 static const uint FACING = 4;
-// The needles of the finer levels shade one another, which the flat billboard cannot.
-static const float BILLBOARD_SHADE = 0.68;
 
 struct TreeSurface {
     float4 position : SV_Position;
@@ -214,6 +224,8 @@ struct TreeSurface {
     // it blends with the canopy, then its tint, then its `billboardLift`.
     float3 base : COLOR;
     float2 uv : TEXCOORD;
+    // Where the `+z` of the tree points on the map, `x` then `z`.
+    nointerpolation float2 forward : HEADING;
 };
 
 // The copies of a conifer: `scattered` holds where the foot of each stands and its height. `shade`
@@ -244,11 +256,12 @@ TreeSurface model_tree_vs(ModelVertex v, float shade : OCCLUSION, uint instance 
         float3 toViewer = modelPass == 1 ? sun.xyz : camera.xyz - world;
         // In the space of the model, which the tree is wider or narrower than.
         float3 local = float3(dot(toViewer.xz, right) / width, toViewer.y, dot(toViewer.xz, forward) / width);
-        Billboard corner = billboard(v.p, v.n, v.uv, local, BILLBOARD_FOLIAGE);
+        Billboard corner = billboard(v.p, v.n, v.uv, local);
         // As `turned` does for the other models.
         if (modelPass == 1) corner.position -= local * (v.n.x / max(length(local), 1e-30));
         place = corner.position;
-        normal = corner.normal;
+        // The normal comes from the atlas.
+        normal = float3(0, 1, 0);
         uv = corner.uv;
         pivot = world;
     }
@@ -275,7 +288,7 @@ TreeSurface model_tree_vs(ModelVertex v, float shade : OCCLUSION, uint instance 
     // billboard leaves the blend with the canopy to the pixel shader.
     if (shading == NEEDLES) color = materialColor * lerp(0.45, 1.15, shade) * lerp(0.9, 1.1, seed);
     if (shading == BILLBOARD) {
-        float tint = BILLBOARD_SHADE * lerp(0.9, 1.1, seed);
+        float tint = lerp(0.9, 1.1, seed);
         color = float3(cover, tint, billboardLift(world - pivot, sun.xyz));
     }
     TreeSurface o;
@@ -283,6 +296,7 @@ TreeSurface model_tree_vs(ModelVertex v, float shade : OCCLUSION, uint instance 
     o.normal = n;
     o.base = color;
     o.uv = uv;
+    o.forward = forward;
     return o;
 }
 
@@ -293,18 +307,29 @@ GBuffer model_tree_ps(TreeSurface input) {
     float3 base = input.base;
     float material = MATERIAL_MATTE_GROUND;
     float rough = materialRoughness;
+    // Seen from either side, a card keeps the normal of the crown.
+    float3 n = normalize(input.normal);
+    // The metal of the trees, which is none; a billboard holds there what light reaches it.
+    float metal = 0;
     if (modelBits & HAS_COLOR) {
         clip(texel.a - materialCutoff);
         if ((modelBits >> SHADING) == BILLBOARD) {
             material += MATERIAL_BILLBOARD;
+            float cover = input.base.x;
+            float4 light = modelNormal.Sample(wrapSampler, input.uv);
+            float3 local = billboardNormal(light.rgb);
+            float2 right = float2(input.forward.y, -input.forward.x);
+            float2 radial = right * local.x + input.forward * local.z;
+            n = normalize(float3(radial.x, local.y, radial.y));
+            n = normalize(lerp(n, float3(0, 1, 0), 0.85 * cover));
+            metal = lerp(light.a, 1, cover);
             rough = base.z;
-            base = lerp(texel.rgb * base.y, CANOPY_COLOR, base.x);
+            base = lerp(texel.rgb * base.y, CANOPY_COLOR, cover);
         } else {
             base *= texel.rgb;
         }
     }
-    // Seen from either side, a card keeps the normal of the crown.
-    return materialSample(base, normalize(input.normal), 0, rough, material);
+    return materialSample(base, n, metal, rough, material);
 }
 
 void model_tree_shadow_ps(TreeSurface input) {

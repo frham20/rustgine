@@ -89,7 +89,7 @@ impl ModelPipes {
             )
         };
         Ok(Self {
-            billboard: turned(shader!("model_preview_ps"), Depth::Written)?,
+            billboard: turned(shader!("model_preview_billboard_ps"), Depth::Written)?,
             billboard_wireframe: turned(shader!("model_preview_wire_ps"), Depth::Wireframe)?,
             front: lit(D3D12_CULL_MODE_BACK)?,
             both_sides: lit(D3D12_CULL_MODE_NONE)?,
