@@ -368,9 +368,23 @@ pub struct Frame {
     /// their mip level (`upscale::texture_detail`). Then the pixels of the picture for one
     /// of the scene, along a side, and one unused.
     texture_detail: [f32; 4],
+    /// The camera of the last frame, for its clouds to be found again, then where its
+    /// eye was and which texel of four of the clouds this frame marches, below zero to
+    /// march them all.
+    cloud_previous: [f32; 16],
+    cloud_reuse: [f32; 4],
     /// `view_projection` without the jitter of the upscaling. No shader reads it: it
     /// tells what stands still, and it draws what goes over the upscaled picture.
     pub steady_view_projection: [f32; 16],
+}
+
+/// What a frame leaves to the next one to reuse its clouds.
+#[derive(Clone, Copy)]
+pub struct CloudPast {
+    view_projection: [f32; 16],
+    eye: [f32; 4],
+    /// Which texel of four it marched.
+    phase: u32,
 }
 
 /// `groundRules` to `groundPaintSide` of `lighting.hlsli`.
@@ -485,8 +499,32 @@ impl Frame {
             ground: GroundConstants::new(&Ground::default()),
             grass_species: Default::default(),
             texture_detail: [1.0, 0.0, 1.0, 0.0],
+            cloud_previous: [0.0; 16],
+            cloud_reuse: [0.0, 0.0, 0.0, -1.0],
             steady_view_projection: view_projection.to_cols_array(),
         }
+    }
+
+    /// Has the clouds take three texels in four from the last frame, `past`, or march
+    /// them all without it. Returns what the next frame needs for that. Call it once the
+    /// camera of the frame is set.
+    pub fn reuse_clouds(&mut self, past: Option<CloudPast>) -> CloudPast {
+        let phase = past.map_or(0, |past| (past.phase + 1) % 4);
+        if let Some(past) = past {
+            self.cloud_previous = past.view_projection;
+            let [x, y, z, _] = past.eye;
+            self.cloud_reuse = [x, y, z, phase as f32];
+        }
+        CloudPast {
+            view_projection: self.view_projection,
+            eye: self.camera,
+            phase,
+        }
+    }
+
+    /// Whether the clouds of the frame reuse those of the last one.
+    pub fn reuses_clouds(&self) -> bool {
+        self.cloud_reuse[3] >= 0.0
     }
 
     /// Shifts the picture of the camera by `offset` pixels of the scene, for the

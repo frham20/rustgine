@@ -431,9 +431,11 @@ float3 silverLining(CloudLayer layer, float3 dir, float transmission) {
 }
 
 // Premultiplied in-scattered radiance and remaining transmittance of the sky's
-// layers up to `limit`, the nearer one over the farther one.
-float4 marchSky(float3 eye, float3 dir, float limit, float pixelAngle) {
+// layers up to `limit`, the nearer one over the farther one, and the mean distance
+// of what is seen of them.
+float4 marchSky(float3 eye, float3 dir, float limit, float pixelAngle, out float distance) {
     float4 cloud = float4(0, 0, 0, 1);
+    float sum = 0;
     float2 spans[CLOUD_LAYERS];
     for (uint i = 0; i < CLOUD_LAYERS; ++i) spans[i] = cloudInterval(cloudLayerAt(i), eye, dir, limit);
     bool2 seen = bool2(spans[0].y > spans[0].x, spans[1].y > spans[1].x);
@@ -444,9 +446,9 @@ float4 marchSky(float3 eye, float3 dir, float limit, float pixelAngle) {
         CloudLayer layer = cloudLayerAt(i);
         float4 found;
         float depth = spans[i].x;
+        float mean = 0.5 * (spans[i].x + spans[i].y);
         if (layer.shape == SHAPE_STREAKS) found = shadeStreaks(layer, eye, dir, spans[i], pixelAngle);
         else {
-            float mean;
             found = marchVolume(layer, eye, dir, spans[i], pixelAngle, mean);
             found.rgb += silverLining(layer, dir, found.a);
             // A tower can stand far beyond where the ray enters its layer.
@@ -463,22 +465,138 @@ float4 marchSky(float3 eye, float3 dir, float limit, float pixelAngle) {
             float extra = saturate((farHaze - nearHaze) / max(1 - nearHaze, 0.001));
             found.rgb = lerp(found.rgb, horizonRadiance(camera.xyz, dir) * (1 - found.a), extra);
         }
+        sum += cloud.a * (1 - found.a) * mean;
         cloud.rgb += cloud.a * found.rgb;
         cloud.a *= found.a;
     }
+    distance = sum / max(1 - cloud.a, 0.0001);
     return cloud;
 }
 
-float4 clouds_ps(float4 position : SV_Position) : SV_Target {
-    float2 size = cloudRenderSize(float2(terrainParams.w, terrainParams.y));
-    float3 dir = normalize(cameraRay(position.xy / size));
-    float3 eye = camera.xyz * 0.001;
-    float pixelAngle = terrainParams.y / (size.y * terrainParams.z);
-    // Each texel stops where the pixel at its middle does, so that the land
-    // costs no march of its own.
+// Each texel stops where the pixel at its middle does, so that the land costs no
+// march of its own.
+float texelLimit(int2 texel, float2 size) {
     float2 full = float2(terrainParams.w, terrainParams.y);
-    float limit = marchLimit(min(int2(position.xy / size * full), int2(full) - 1), full);
-    return marchSky(eye, dir, limit, pixelAngle);
+    return marchLimit(min(int2((texel + 0.5) / size * full), int2(full) - 1), full);
+}
+
+// The angle that a texel of the clouds covers.
+float cloudTexelAngle(float2 size) { return terrainParams.y / (size.y * terrainParams.z); }
+
+float4 marchTexel(int2 texel, float2 size, float limit, out float distance) {
+    float3 dir = normalize(cameraRay((texel + 0.5) / size));
+    return marchSky(camera.xyz * 0.001, dir, limit, cloudTexelAngle(size), distance);
+}
+
+// The clouds of the frame, and how far the march of each texel went.
+struct CloudPicture {
+    float4 cloud : SV_Target0;
+    float limit : SV_Target1;
+};
+
+// Marches every texel: the first frame of a view.
+CloudPicture clouds_ps(float4 position : SV_Position) {
+    float2 size = cloudRenderSize(float2(terrainParams.w, terrainParams.y));
+    CloudPicture picture;
+    picture.limit = texelLimit(int2(position.xy), size);
+    float distance;
+    picture.cloud = marchTexel(int2(position.xy), size, picture.limit, distance);
+    return picture;
+}
+
+// The frames after march one texel of each square of four, a different one at each.
+static const int2 CLOUD_ORDER[4] = { int2(0, 0), int2(1, 1), int2(1, 0), int2(0, 1) };
+
+int2 cloudMarched() { return CLOUD_ORDER[uint(cloudReuse.w)]; }
+
+struct FreshClouds {
+    float4 cloud : SV_Target0;
+    float distance : SV_Target1; // Km, to what is seen of them.
+};
+
+FreshClouds clouds_fresh_ps(float4 position : SV_Position) {
+    float2 size = cloudRenderSize(float2(terrainParams.w, terrainParams.y));
+    int2 texel = min(int2(position.xy) * 2 + cloudMarched(), int2(size) - 1);
+    FreshClouds fresh;
+    fresh.cloud = marchTexel(texel, size, texelLimit(texel, size), fresh.distance);
+    return fresh;
+}
+
+Texture2D<float4> cloudPast : register(t26);      // The clouds of the last frame.
+Texture2D<float> cloudPastLimit : register(t27);  // And how far their march went.
+Texture2D<float4> cloudFresh : register(t28);     // The texels that this frame marched.
+Texture2D<float> cloudFreshDistance : register(t29); // And how far what they see lies.
+SamplerState cloudPictureSampler : register(s2);
+
+// The whole picture: the texels that were just marched, and the others as the last frame
+// saw them, found again where the turn and the move of the camera put them.
+CloudPicture clouds_reuse_ps(float4 position : SV_Position) {
+    float2 size = cloudRenderSize(float2(terrainParams.w, terrainParams.y));
+    int2 texel = int2(position.xy);
+    int2 marched = cloudMarched();
+    CloudPicture picture;
+    picture.limit = texelLimit(texel, size);
+    if (all((texel & 1) == marched)) {
+        picture.cloud = cloudFresh.Load(int3(texel >> 1, 0));
+        return picture;
+    }
+    // What was just marched around the texel: the range of what it can show, and how
+    // far that lies, which the most opaque of them tells best.
+    float2 freshSize = ceil(size / 2);
+    int2 near = (texel - marched + 1) >> 1;
+    float4 low = 1e9, high = -1e9;
+    float distance = 0, clearest = 1;
+    [unroll] for (int y = -1; y <= 1; ++y) {
+        [unroll] for (int x = -1; x <= 1; ++x) {
+            int3 at = int3(clamp(near + int2(x, y), 0, int2(freshSize) - 1), 0);
+            float4 fresh = cloudFresh.Load(at);
+            low = min(low, fresh);
+            high = max(high, fresh);
+            if (fresh.a < clearest) {
+                clearest = fresh.a;
+                distance = cloudFreshDistance.Load(at);
+            }
+        }
+    }
+    float3 dir = normalize(cameraRay((texel + 0.5) / size));
+    // Clear sky all around: where the ray enters the layers will do.
+    if (clearest > 0.999) distance = max(cloudExtent(camera.xyz * 0.001, dir).x, 0.3);
+    distance = clamp(distance, 0.05, picture.limit);
+    float4 before = mul(previousViewProjection, float4(camera.xyz + dir * (distance * 1000), 1));
+    float2 past = before.xy / before.w * float2(0.5, -0.5) + 0.5;
+    float4 sum = 0;
+    float total = 0;
+    if (before.w > 0 && all(past >= 0) && all(past <= 1)) {
+        // The four texels around that place, but those whose march the land stopped
+        // elsewhere, which saw something else.
+        float2 at = past * size - 0.5;
+        // A camera that stands still must find each texel again, not a blend that the
+        // rounding leaves of it and its neighbours.
+        at = abs(at - round(at)) < 0.01 ? round(at) : at;
+        float2 share = frac(at);
+        int2 first = int2(floor(at));
+        [unroll] for (int i = 0; i < 4; ++i) {
+            int3 old = int3(clamp(first + int2(i & 1, i >> 1), 0, int2(size) - 1), 0);
+            float limit = cloudPastLimit.Load(old);
+            bool alike = (limit >= 1e8 && picture.limit >= 1e8)
+                || abs(limit - picture.limit) <= 0.1 * picture.limit + 0.05;
+            float weight = ((i & 1) ? share.x : 1 - share.x) * ((i >> 1) ? share.y : 1 - share.y);
+            if (!alike) continue;
+            sum += weight * cloudPast.Load(old);
+            total += weight;
+        }
+    }
+    if (total < 0.05) {
+        float2 at = (texel - marched) * 0.5 + 0.5;
+        picture.cloud = cloudFresh.SampleLevel(cloudPictureSampler, clamp(at, 0.5, freshSize - 0.5) / freshSize, 0);
+        return picture;
+    }
+    picture.cloud = sum / total;
+    // A camera that moves far in a frame can put an old texel a little off: it is then
+    // kept within what was just marched around it.
+    float shift = length(camera.xyz - cloudReuse.xyz) * 0.001 / (distance * cloudTexelAngle(size));
+    picture.cloud = lerp(picture.cloud, clamp(picture.cloud, low, high), saturate(shift - 0.25));
+    return picture;
 }
 
 float cloud_shadow_ps(float4 position : SV_Position) : SV_Target {

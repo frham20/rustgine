@@ -25,7 +25,7 @@
 | 8 | G-buffer: grass | `Grass::draw` | `grass.hlsl` | grass off | `grass` |
 | 8b | G-buffer: the ground (terrain, then roads), last so that the pixels that trees, models and grass hide are not shaded. While the marks of the roads are shown it is drawn before pass 7, which then needs the depth of the ground alone | `RenderScene::draw_ground` | `terrain_ps`, `road_ps` | | `ground` (`surfaces` when drawn first) |
 | 9 | Water surface target: the sea, then the lakes and rivers on the patches of the quadtree ([TERRAIN](TERRAIN.md#water-waterrs-water-inlandhlsl)) | `water_surface_pass` | `lake_vs`, `inland_vs`, `lake_ps` | no water in view (`see_water`) | `clouds` |
-| 10 | Clouds at reduced resolution | `cloud_pass` | `clouds_ps` | clouds off | `clouds` |
+| 10 | Clouds at reduced resolution; after the first frame of a view, one texel in four is marched ([below](#clouds-over-frames)) | `cloud_pass` | `clouds_fresh_ps`, `clouds_reuse_ps` (`clouds_ps` for the first frame) | clouds off | `clouds` |
 | 11 | Deferred lighting and sky; the Sun and the entities' lights are in `shadeSurface` | `lighting_pass` | `deferred_ps` | wireframe only (the lights: none sent, or the effect off) | `lighting` |
 | 12 | Water colour | `water_pass` (copies the scene first) | `water_ps` | no water in view | `lighting` |
 | 13 | Beams of sunlight: march, then lay over the scene | `god_ray_passes` | `god_rays_march_ps`, `god_rays_ps` | god rays off, intensity or samples 0, Sun at the horizon, wireframe only | `lighting` |
@@ -58,6 +58,12 @@ What each shader does, briefly:
 * `terrain_ps`: materials from height, slope and the landform maps (`terrain_materials.hlsli`), the materials of the layers and the paint ([TERRAIN](TERRAIN.md#layers-terraingroundrs-rendererground.rs-ground_layershlsli)), rock detail (`geology.hlsli`), meadow tint shared with the blades.
 * `road_ps` (`road.hlsl`): asphalt, gravel or dirt on the deck, then the shoulder, which goes into the colour that `terrain_ps` gives the ground there ([ROADS](ROADS.md#the-picture-roadsmeshrs-rendererroadsrs)).
 
+### Clouds over frames
+
+The first frame of a view marches every texel of `clouds` (`clouds_ps`). Each frame after it marches one texel of each square of four, a different one at each (`clouds_fresh_ps`, at half the size), then makes the picture (`clouds_reuse_ps`): the marched texels as they are, the others from the copy of the last frame's picture, at the place where that frame saw them (`previousViewProjection`, with the distance that the marched texels around tell). A texel of the last frame whose march the land stopped elsewhere is left out, and the marched ones fill in where none is left. When the camera moves far enough in a frame to misplace an old texel, it is kept within the range of the marched ones around it. A camera that stands still so gets the same picture as a full march; what moves in the sky is up to three frames old.
+
+The march is bound by its longest rays more than by the number of texels, so a quarter of the texels costs about 60 % of them all.
+
 ## Targets (`renderer/targets.rs`)
 
 | Target | Format | Size |
@@ -67,7 +73,8 @@ What each shader does, briefly:
 | G-buffer 1: octahedral normal, roughness, material class | RGBA16F | scene |
 | `depth` | `D32_FLOAT` | scene |
 | `water`: normal x/z, distance along view, kind | `R32G32B32A32_FLOAT` | scene |
-| `clouds`: premultiplied light, transmittance | RGBA16F | scene / divisor (8, 4, 2, 1) |
+| `clouds`: premultiplied light, transmittance; how far the march of each texel went; a copy of both from the last frame | RGBA16F, `R32_FLOAT` | scene / divisor (8, 4, 2, 1) |
+| the clouds marched this frame, and how far what they see lies | RGBA16F, `R16_FLOAT` | half of `clouds` |
 | `god_rays`: lit and whole scattering, distance, mean sunlight | RGBA16F | scene / 4 |
 | `bloom` mips | RGBA16F | half of the picture and down |
 | `motion` of the upscaling: from a pixel to where it was, in coordinates of the picture | `R16G16_FLOAT` | scene |
@@ -110,6 +117,7 @@ Main graphics root signature (`pipeline.rs`, `signature`):
 | 20 | `GROUND_PICTURES_ROOT` | table `t32` to `t79`: the colours, normals and roughness of the materials of the 16 layers of the ground, a table for each frame slot |
 | 21 | `GROUND_PAINT_ROOT` | table `t80`: the paint of the ground, for every stage |
 | 22 | `GRASS_PICTURES_ROOT` | table `t81` to `t95`: the colours, normals and roughness of the materials of the blades of grass and of the 4 plants, a table for each frame slot |
+| 23 | `CLOUD_HISTORY_ROOT` | table `t26` to `t29`: the clouds of the last frame and how far their march went, the texels marched in this one and how far what they see lies |
 
 Static samplers: `s0` shadow comparison, `s1` anisotropic wrap, `s2` linear wrap (clouds), `s3` anisotropic clamp (landforms, normals of the ground, bloom).
 

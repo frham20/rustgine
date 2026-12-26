@@ -3,7 +3,8 @@
 use super::{
     grass_looks,
     layout::{
-        BLOOM_RTV, BLOOM_SRV, CLOUD_NOISE_SRV, CLOUD_RTV, CLOUD_SHADOW_RTV, CLOUD_SHADOW_SIZE,
+        BLOOM_RTV, BLOOM_SRV, CLOUD_DISTANCE_RTV, CLOUD_FRESH_RTV, CLOUD_LIMIT_RTV,
+        CLOUD_NOISE_SRV, CLOUD_PAST_SRV, CLOUD_RTV, CLOUD_SHADOW_RTV, CLOUD_SHADOW_SIZE,
         CLOUD_SHADOW_SRV, CLOUD_SRV, COLOR_COPY_SRV, COLOR_RTV, COLOR_SRV, DEPTH_DSV,
         DETAIL_SLOPES_SRV, GBUFFER_RTV, GBUFFER_SRV, GOD_RAYS_DIVISOR, GOD_RAYS_RTV, GOD_RAYS_SRV,
         GRASS_PICTURES, GRASS_PICTURES_SRV, GROUND_PAINT_SRV, GROUND_PICTURES, GROUND_PICTURES_SRV,
@@ -23,9 +24,9 @@ use crate::{
     gpu::*,
     grass::GrassGround,
     pipeline::{
-        SurfacePass, CASCADE_ROOT, CLOUD_SHADOW_ROOT, GRASS_PICTURES_ROOT, GROUND_PAINT_ROOT,
-        GROUND_PICTURES_ROOT, LANDFORMS_ROOT, PASS_CONSTANT_ROOT, TERRAIN_TEXTURES_ROOT,
-        WATER_CLOUDS_ROOT, WATER_SURFACE_ROOT,
+        SurfacePass, CASCADE_ROOT, CLOUD_HISTORY_ROOT, CLOUD_SHADOW_ROOT, GRASS_PICTURES_ROOT,
+        GROUND_PAINT_ROOT, GROUND_PICTURES_ROOT, LANDFORMS_ROOT, PASS_CONSTANT_ROOT,
+        TERRAIN_TEXTURES_ROOT, WATER_CLOUDS_ROOT, WATER_SURFACE_ROOT,
     },
     scene::{Animation, Frame, ModelInstance, SceneLight, MOVING_SHADOW_SIZE, SHADOW_CASCADES},
     terrain::vista::VistaKind,
@@ -84,30 +85,93 @@ impl World {
         );
     }
 
-    unsafe fn cloud_pass(&self, gpu: &Shared, targets: &Targets) {
+    /// Draws the clouds of the frame. With `reuse`, one texel in four is marched and
+    /// the others come from those of the last frame.
+    unsafe fn cloud_pass(&self, gpu: &Shared, targets: &Targets, reuse: bool) {
         let list = &gpu.list;
-        transition(
-            list,
-            &targets.clouds,
-            SAMPLE_STATE,
-            D3D12_RESOURCE_STATE_RENDER_TARGET,
-        );
-        list.OMSetRenderTargets(1, Some(&self.rtv.cpu(CLOUD_RTV)), false, None);
+        let clouds = &targets.clouds;
         let divisor = gpu.cloud_quality.resolution_divisor;
         let [width, height] = targets.size;
-        gpu.viewport(width.div_ceil(divisor), height.div_ceil(divisor));
+        let size = [width, height].map(|side| side.div_ceil(divisor));
         list.SetGraphicsRootDescriptorTable(TERRAIN_TEXTURES_ROOT, self.srv.gpu(CLOUD_NOISE_SRV));
         // The depth, where the clouds stop when they are seen from above.
         list.SetGraphicsRootDescriptorTable(7, self.srv.gpu(GBUFFER_SRV));
         list.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-        list.SetPipelineState(&gpu.pipes.clouds);
+        if reuse {
+            for (current, past) in [
+                (&clouds.color, &clouds.past),
+                (&clouds.limits, &clouds.past_limits),
+            ] {
+                transition(
+                    list,
+                    current,
+                    SAMPLE_STATE,
+                    D3D12_RESOURCE_STATE_COPY_SOURCE,
+                );
+                transition(list, past, SAMPLE_STATE, D3D12_RESOURCE_STATE_COPY_DEST);
+                list.CopyResource(past, current);
+                transition(
+                    list,
+                    current,
+                    D3D12_RESOURCE_STATE_COPY_SOURCE,
+                    SAMPLE_STATE,
+                );
+                transition(list, past, D3D12_RESOURCE_STATE_COPY_DEST, SAMPLE_STATE);
+            }
+            let marched = [&clouds.fresh, &clouds.fresh_distances];
+            for texture in marched {
+                transition(
+                    list,
+                    texture,
+                    SAMPLE_STATE,
+                    D3D12_RESOURCE_STATE_RENDER_TARGET,
+                );
+            }
+            let targets_of_march = [
+                self.rtv.cpu(CLOUD_FRESH_RTV),
+                self.rtv.cpu(CLOUD_DISTANCE_RTV),
+            ];
+            list.OMSetRenderTargets(2, Some(targets_of_march.as_ptr()), false, None);
+            let [half_width, half_height] = size.map(|side| side.div_ceil(2));
+            gpu.viewport(half_width, half_height);
+            list.SetPipelineState(&gpu.pipes.clouds_fresh);
+            list.DrawInstanced(3, 1, 0, 0);
+            for texture in marched {
+                transition(
+                    list,
+                    texture,
+                    D3D12_RESOURCE_STATE_RENDER_TARGET,
+                    SAMPLE_STATE,
+                );
+            }
+            list.SetGraphicsRootDescriptorTable(CLOUD_HISTORY_ROOT, self.srv.gpu(CLOUD_PAST_SRV));
+        }
+        let pictures = [&clouds.color, &clouds.limits];
+        for picture in pictures {
+            transition(
+                list,
+                picture,
+                SAMPLE_STATE,
+                D3D12_RESOURCE_STATE_RENDER_TARGET,
+            );
+        }
+        let targets_of_picture = [self.rtv.cpu(CLOUD_RTV), self.rtv.cpu(CLOUD_LIMIT_RTV)];
+        list.OMSetRenderTargets(2, Some(targets_of_picture.as_ptr()), false, None);
+        gpu.viewport(size[0], size[1]);
+        list.SetPipelineState(if reuse {
+            &gpu.pipes.clouds_reuse
+        } else {
+            &gpu.pipes.clouds
+        });
         list.DrawInstanced(3, 1, 0, 0);
-        transition(
-            list,
-            &targets.clouds,
-            D3D12_RESOURCE_STATE_RENDER_TARGET,
-            SAMPLE_STATE,
-        );
+        for picture in pictures {
+            transition(
+                list,
+                picture,
+                D3D12_RESOURCE_STATE_RENDER_TARGET,
+                SAMPLE_STATE,
+            );
+        }
         gpu.viewport(width, height);
     }
 
@@ -262,6 +326,7 @@ impl World {
         frame_index: usize,
         mode: RenderMode,
         beams: bool,
+        reuse_clouds: bool,
         timer: Option<&SceneTimer>,
     ) {
         let list = &gpu.list;
@@ -339,7 +404,7 @@ impl World {
                 SAMPLE_STATE,
             );
             if gpu.effects.clouds {
-                self.cloud_pass(gpu, targets);
+                self.cloud_pass(gpu, targets, reuse_clouds);
             }
         }
         if let Some(timer) = timer {
@@ -491,6 +556,9 @@ impl World {
             &self.scene.models,
         );
         frame.configure_scenery(gpu.shadow_size);
+        let marches = gpu.effects.clouds && mode != RenderMode::WireframeOnly;
+        let past = self.cloud_past.filter(|_| marches);
+        self.cloud_past = Some(frame.reuse_clouds(past)).filter(|_| marches);
         // What casts the shadows changed: the models that stand still, the levels of the
         // ground after an edit, or the forest. A view that moves changes none of it.
         let shown = self.scene.models.show(models, &frame);
@@ -621,7 +689,8 @@ impl World {
         }
         // Below the horizon, the Sun draws no beams.
         let beams = frame.god_rays.samples > 0 && frame.sun[1] > 0.015;
-        self.scene_pass(gpu, targets, i, mode, beams, timer);
+        let reuse = frame.reuses_clouds();
+        self.scene_pass(gpu, targets, i, mode, beams, reuse, timer);
         let picture = targets.picture;
         if self.upscaling.is_some() {
             self.upscale(gpu, i, &frame, camera, gpu.upscale.sharpness)?;

@@ -3,9 +3,10 @@
 use super::{
     dof::DofTargets,
     layout::{
-        BLOOM_LEVELS, BLOOM_RTV, BLOOM_SRV, CLOUD_RTV, CLOUD_SRV, COLOR_COPY_SRV, COLOR_RTV,
-        COLOR_SRV, DEPTH_DSV, DEPTH_SRV, GBUFFER_RTV, GBUFFER_SRV, GOD_RAYS_DIVISOR, GOD_RAYS_RTV,
-        GOD_RAYS_SRV, GROUND_DEPTH_SRV, SAMPLE_STATE, SHADOW_DSV, SHADOW_SRV, WATER_RTV, WATER_SRV,
+        BLOOM_LEVELS, BLOOM_RTV, BLOOM_SRV, CLOUD_DISTANCE_RTV, CLOUD_FRESH_RTV, CLOUD_LIMIT_RTV,
+        CLOUD_PAST_SRV, CLOUD_RTV, CLOUD_SRV, COLOR_COPY_SRV, COLOR_RTV, COLOR_SRV, DEPTH_DSV,
+        DEPTH_SRV, GBUFFER_RTV, GBUFFER_SRV, GOD_RAYS_DIVISOR, GOD_RAYS_RTV, GOD_RAYS_SRV,
+        GROUND_DEPTH_SRV, SAMPLE_STATE, SHADOW_DSV, SHADOW_SRV, WATER_RTV, WATER_SRV,
     },
     WIREFRAME_BACKGROUND,
 };
@@ -20,7 +21,7 @@ pub(super) struct Targets {
     pub(super) size: [u32; 2],
     /// Size of the picture that is made of it: larger when the scene is upscaled.
     pub(super) picture: [u32; 2],
-    pub(super) clouds: ID3D12Resource,
+    pub(super) clouds: CloudTargets,
     /// The beams of sunlight, before they are laid over the scene.
     pub(super) god_rays: ID3D12Resource,
     pub(super) color: ID3D12Resource,
@@ -86,27 +87,66 @@ unsafe fn create_bloom_target(
     Ok((bloom, sizes))
 }
 
-pub(super) unsafe fn create_cloud_target(
+/// The clouds of a view, at a fraction of its size, and what lets a frame march one
+/// texel of them in four.
+pub(super) struct CloudTargets {
+    /// What the frame shows, and how far the march of each texel went.
+    pub(super) color: ID3D12Resource,
+    pub(super) limits: ID3D12Resource,
+    /// The same of the last frame.
+    pub(super) past: ID3D12Resource,
+    pub(super) past_limits: ID3D12Resource,
+    /// The texels that the frame marches, at half the size, and how far what they
+    /// see lies.
+    pub(super) fresh: ID3D12Resource,
+    pub(super) fresh_distances: ID3D12Resource,
+}
+
+pub(super) unsafe fn create_cloud_targets(
     device: &ID3D12Device,
     rtv: &Descriptors,
     srv: &Descriptors,
     [width, height]: [u32; 2],
     divisor: u32,
-) -> Result<ID3D12Resource> {
-    let clouds = resource(
-        device,
-        D3D12_HEAP_TYPE_DEFAULT,
-        &texture(
-            width.div_ceil(divisor),
-            height.div_ceil(divisor),
-            SCENE_FORMAT,
-            D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET,
-        ),
-        SAMPLE_STATE,
-        None,
-    )?;
-    device.CreateRenderTargetView(&clouds, None, rtv.cpu(CLOUD_RTV));
-    device.CreateShaderResourceView(&clouds, None, srv.cpu(CLOUD_SRV));
+) -> Result<CloudTargets> {
+    let size = [width, height].map(|side| side.div_ceil(divisor));
+    let target = |[width, height]: [u32; 2], format| {
+        resource(
+            device,
+            D3D12_HEAP_TYPE_DEFAULT,
+            &texture(
+                width,
+                height,
+                format,
+                D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET,
+            ),
+            SAMPLE_STATE,
+            None,
+        )
+    };
+    let clouds = CloudTargets {
+        color: target(size, SCENE_FORMAT)?,
+        limits: target(size, CLOUD_LIMIT_FORMAT)?,
+        past: target(size, SCENE_FORMAT)?,
+        past_limits: target(size, CLOUD_LIMIT_FORMAT)?,
+        fresh: target(size.map(|side| side.div_ceil(2)), SCENE_FORMAT)?,
+        fresh_distances: target(size.map(|side| side.div_ceil(2)), CLOUD_DISTANCE_FORMAT)?,
+    };
+    device.CreateRenderTargetView(&clouds.color, None, rtv.cpu(CLOUD_RTV));
+    device.CreateRenderTargetView(&clouds.limits, None, rtv.cpu(CLOUD_LIMIT_RTV));
+    device.CreateRenderTargetView(&clouds.fresh, None, rtv.cpu(CLOUD_FRESH_RTV));
+    device.CreateRenderTargetView(&clouds.fresh_distances, None, rtv.cpu(CLOUD_DISTANCE_RTV));
+    device.CreateShaderResourceView(&clouds.color, None, srv.cpu(CLOUD_SRV));
+    // The table of `CLOUD_HISTORY_ROOT`.
+    let history = [
+        &clouds.past,
+        &clouds.past_limits,
+        &clouds.fresh,
+        &clouds.fresh_distances,
+    ];
+    for (i, texture) in history.into_iter().enumerate() {
+        device.CreateShaderResourceView(texture, None, srv.cpu(CLOUD_PAST_SRV + i));
+    }
     Ok(clouds)
 }
 
@@ -165,7 +205,7 @@ impl Targets {
         )?;
         device.CreateRenderTargetView(&water, None, rtv.cpu(WATER_RTV));
         device.CreateShaderResourceView(&water, None, srv.cpu(WATER_SRV));
-        let clouds = create_cloud_target(device, rtv, srv, [width, height], cloud_divisor)?;
+        let clouds = create_cloud_targets(device, rtv, srv, [width, height], cloud_divisor)?;
         let god_rays = resource(
             device,
             D3D12_HEAP_TYPE_DEFAULT,

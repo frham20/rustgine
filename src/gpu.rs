@@ -12,6 +12,10 @@ use windows::{
 };
 
 pub const SCENE_FORMAT: DXGI_FORMAT = DXGI_FORMAT_R16G16B16A16_FLOAT;
+/// Of how far the march of each texel of the clouds went.
+pub const CLOUD_LIMIT_FORMAT: DXGI_FORMAT = DXGI_FORMAT_R32_FLOAT;
+/// Of how far what the marched texels see lies, in km.
+pub const CLOUD_DISTANCE_FORMAT: DXGI_FORMAT = DXGI_FORMAT_R16_FLOAT;
 pub const GBUFFER_FORMATS: [DXGI_FORMAT; 2] = [
     DXGI_FORMAT_R8G8B8A8_UNORM_SRGB,
     DXGI_FORMAT_R16G16B16A16_FLOAT,

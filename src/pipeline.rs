@@ -1,5 +1,8 @@
 use crate::{
-    gpu::{DEPTH_FORMAT, GBUFFER_FORMATS, SAMPLE, SCENE_FORMAT, SDR_FORMAT, WATER_FORMAT},
+    gpu::{
+        CLOUD_DISTANCE_FORMAT, CLOUD_LIMIT_FORMAT, DEPTH_FORMAT, GBUFFER_FORMATS, SAMPLE,
+        SCENE_FORMAT, SDR_FORMAT, WATER_FORMAT,
+    },
     grass::{GrassPath, GrassPipeline, GrassShading},
 };
 use std::{
@@ -56,6 +59,9 @@ pub const GROUND_PAINT_ROOT: u32 = 21;
 /// The pictures of the materials of the blades of grass and of the plants among them:
 /// their colours (`t81`), their normals (`t86`) and their roughness (`t91`), 5 of each.
 pub const GRASS_PICTURES_ROOT: u32 = 22;
+/// What lets a frame reuse the clouds of the last one: theirs, how far their march
+/// went, then the texels that this frame marched and how far what they see lies.
+pub const CLOUD_HISTORY_ROOT: u32 = 23;
 /// The root constant of the passes that have no cascade to name: the size of a
 /// bloom level, or the number of levels that the output adds.
 pub const PASS_CONSTANT_ROOT: u32 = 1;
@@ -176,6 +182,7 @@ unsafe fn signature(device: &ID3D12Device) -> Result<ID3D12RootSignature> {
         (32, 48),
         (80, 1),
         (81, 15),
+        (26, 4),
     ]
     .map(|(register, count)| D3D12_DESCRIPTOR_RANGE {
         RangeType: D3D12_DESCRIPTOR_RANGE_TYPE_SRV,
@@ -293,6 +300,8 @@ unsafe fn signature(device: &ID3D12Device) -> Result<ID3D12RootSignature> {
     debug_assert_eq!(params.len() as u32, GROUND_PAINT_ROOT + 1);
     params.push(table(11));
     debug_assert_eq!(params.len() as u32, GRASS_PICTURES_ROOT + 1);
+    params.push(table(12));
+    debug_assert_eq!(params.len() as u32, CLOUD_HISTORY_ROOT + 1);
     let shadow_sampler = D3D12_STATIC_SAMPLER_DESC {
         Filter: D3D12_FILTER_COMPARISON_MIN_MAG_LINEAR_MIP_POINT,
         AddressU: D3D12_TEXTURE_ADDRESS_MODE_BORDER,
@@ -420,7 +429,11 @@ pub struct Pipelines {
     pub sdr: ID3D12PipelineState,
     pub hdr: ID3D12PipelineState,
     pub lighting: ID3D12PipelineState,
+    /// The clouds with every texel marched, then what reuses those of the last frame:
+    /// the march of one texel in four, and the picture made of it.
     pub clouds: ID3D12PipelineState,
+    pub clouds_fresh: ID3D12PipelineState,
+    pub clouds_reuse: ID3D12PipelineState,
     /// Marches the air for the beams of sunlight.
     pub god_rays_march: ID3D12PipelineState,
     /// Lays the beams over the lit scene, which they light or darken.
@@ -1103,10 +1116,29 @@ impl Pipelines {
             shader!("deferred_ps"),
             false,
         )?;
+        // The clouds and how far the march of each texel went.
+        let mut picture = states(false, false, SCENE_FORMAT, RasterFaces::TwoSided);
+        picture.NumRenderTargets = 2;
+        picture.RTVFormats[1] = CLOUD_LIMIT_FORMAT;
         let clouds = graphics(
-            states(false, false, SCENE_FORMAT, RasterFaces::TwoSided),
+            picture.clone(),
             shader!("output_vs"),
             shader!("clouds_ps"),
+            false,
+        )?;
+        let clouds_reuse = graphics(
+            picture,
+            shader!("output_vs"),
+            shader!("clouds_reuse_ps"),
+            false,
+        )?;
+        let mut marched = states(false, false, SCENE_FORMAT, RasterFaces::TwoSided);
+        marched.NumRenderTargets = 2;
+        marched.RTVFormats[1] = CLOUD_DISTANCE_FORMAT;
+        let clouds_fresh = graphics(
+            marched,
+            shader!("output_vs"),
+            shader!("clouds_fresh_ps"),
             false,
         )?;
         let god_rays_march = graphics(
@@ -1215,6 +1247,8 @@ impl Pipelines {
                 hdr,
                 lighting,
                 clouds,
+                clouds_fresh,
+                clouds_reuse,
                 god_rays_march,
                 god_rays,
                 water_pass,

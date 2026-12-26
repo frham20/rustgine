@@ -56,6 +56,11 @@ cbuffer Frame : register(b0) {
     // their mip level: sharper when the scene is upscaled. Then the pixels of the picture
     // for one of the scene, along a side, and one unused.
     float4 textureDetail;
+    // The camera of the last frame, for its clouds to be found again, then where its
+    // eye was and which texel of four of the clouds this frame marches, below zero to
+    // march them all.
+    column_major float4x4 previousViewProjection;
+    float4 cloudReuse;
 };
 cbuffer ShadowPass : register(b3) { uint shadowSlice; }
 

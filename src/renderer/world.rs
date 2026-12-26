@@ -5,7 +5,7 @@
 use super::{
     guides,
     layout::{
-        BUFFER_COUNT, CLOUD_SHADOW_RTV, CLOUD_SHADOW_SIZE, CLOUD_SHADOW_SRV, MOTION_RTV,
+        BUFFER_COUNT, CLOUD_DISTANCE_RTV, CLOUD_SHADOW_RTV, CLOUD_SHADOW_SIZE, CLOUD_SHADOW_SRV,
         MOVING_SHADOW_DSV, MOVING_SHADOW_SRV, OVERLAY_SRV, PICTURE_DSV, SAMPLE_STATE, VIEW_RTV,
     },
     map_sync::MapSync,
@@ -16,13 +16,13 @@ use super::{
     scene::RenderScene,
     shadow_cache,
     shared::Shared,
-    targets::{create_cloud_target, create_depth_views, create_shadow, Targets},
+    targets::{create_cloud_targets, create_depth_views, create_shadow, Targets},
     upscaler::Upscaling,
 };
 use crate::{
     clouds::Drift,
     gpu::*,
-    scene::{Frame, MOVING_SHADOW_SIZE, SHADOW_CASCADES},
+    scene::{CloudPast, Frame, MOVING_SHADOW_SIZE, SHADOW_CASCADES},
     terrain::map::TerrainMap,
 };
 use std::mem::size_of;
@@ -62,6 +62,8 @@ pub(super) struct World {
     pub(super) moving_drawn: Option<MovingShadow>,
     pub(super) cloud_shadow: ID3D12Resource,
     pub(super) cloud_drift: Drift,
+    /// What the last frame drew of the clouds, while the targets still hold it.
+    pub(super) cloud_past: Option<CloudPast>,
     /// How many lights that mattered the last frame left out.
     pub(super) lights_skipped: usize,
     /// Whether the scene keeps the depth of its ground, for the marks of the roads.
@@ -105,7 +107,7 @@ impl World {
         let rtv = Descriptors::new(
             device,
             D3D12_DESCRIPTOR_HEAP_TYPE_RTV,
-            MOTION_RTV as u32 + 1,
+            CLOUD_DISTANCE_RTV as u32 + 1,
         )?;
         let dsv = Descriptors::new(
             device,
@@ -173,6 +175,7 @@ impl World {
             moving_drawn: None,
             cloud_shadow,
             cloud_drift: Drift::default(),
+            cloud_past: None,
             lights_skipped: 0,
             keeps_ground: false,
             depth_of_field: false,
@@ -203,6 +206,7 @@ impl World {
         gpu.idle()?;
         self.upscaling = None;
         self.targets = None;
+        self.cloud_past = None;
         self.targets = Some(Targets::new(
             &gpu.device,
             &self.rtv,
@@ -284,9 +288,10 @@ impl World {
 
     /// Takes the resolution of the clouds. The GPU must be idle.
     pub(super) unsafe fn resize_clouds(&mut self, gpu: &Shared, divisor: u32) -> Result<()> {
+        self.cloud_past = None;
         if let Some(targets) = &mut self.targets {
             targets.clouds =
-                create_cloud_target(&gpu.device, &self.rtv, &self.srv, targets.size, divisor)?;
+                create_cloud_targets(&gpu.device, &self.rtv, &self.srv, targets.size, divisor)?;
         }
         Ok(())
     }
