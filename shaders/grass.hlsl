@@ -219,7 +219,9 @@ struct GrassVertex {
     float bladeHeight : TEXCOORD2;
     nointerpolation float tint : TEXCOORD3;
     nointerpolation float groundBlend : TEXCOORD4;
-    float2 uv : TEXCOORD5; // Across and down the picture of the part, from 0 to 1.
+    // Across and down the picture of the part, and how wide the ribbon is there next to
+    // the part, see `pictureAt`.
+    float3 uv : TEXCOORD5;
     nointerpolation uint kind : TEXCOORD6;
 };
 
@@ -235,7 +237,7 @@ GrassVertex headVertex(Blade blade, uint localIndex) {
     output.bladeHeight = 1;
     output.tint = blade.tint;
     output.groundBlend = blade.groundBlend;
-    output.uv = 0.5 + 0.5 * p;
+    output.uv = float3(p.x, 0.5 + 0.5 * p.y, 1);
     output.kind = blade.kind;
     return output;
 }
@@ -268,7 +270,7 @@ GrassVertex ribbonVertex(Blade blade, uint localIndex) {
     output.bladeHeight = part == PART_LEAF ? t : center.y / blade.tip.y;
     output.tint = blade.tint;
     output.groundBlend = blade.groundBlend;
-    output.uv = float2(0.5 + 0.5 * sideSign, 1.0 - t);
+    output.uv = float3(sideSign * profile, 1.0 - t, profile);
     output.kind = blade.kind;
     return output;
 }
@@ -332,6 +334,13 @@ void grass_ms(uint3 group : SV_GroupID, uint lane : SV_GroupIndex,
     }
 }
 
+// The place on the picture of a part, from 0 to 1. The distance from the middle and the
+// width come apart to the pixel: divided in the vertices, the picture of a tapered ribbon
+// would fold along the diagonal of each of its quads.
+float2 pictureAt(float3 uv) {
+    return float2(0.5 + 0.5 * uv.x / max(uv.z, 1e-4), uv.y);
+}
+
 // The normal `n` bent by the slopes of a normal map, up the picture and along it, from
 // how the place and the coordinates of the picture change across the screen.
 float3 bentByMap(float3 n, float3 world, float2 uv, float2 slope) {
@@ -355,7 +364,34 @@ float3 plainHead(float2 p, Species s, float tint) {
     return s.color.rgb * lerp(0.78, 1.0, saturate(away));
 }
 
+// A blade of grass that wears no material.
+GBuffer plainBlade(GrassVertex input, bool front) {
+    // The normal of the ribbon is on the side from which its triangles turn counterclockwise, which
+    // is the back one for this pipeline. Turn it toward the camera.
+    float3 ribbonNormal = normalize(input.normal) * (front ? -1.0 : 1.0);
+    float3 normal = normalize(lerp(float3(0, 1, 0), ribbonNormal, 0.40 * (1.0 - input.groundBlend)));
+    float mottling = saturate(0.55 + 0.60 * fieldNoise(input.world.xz * 0.45));
+    float variation = saturate(0.68 * mottling + 0.32 * input.tint);
+    float3 base = meadowBladeColor(variation);
+    base *= lerp(0.30, 1.0, pow(saturate(input.bladeHeight), 1.5));
+    if (input.groundBlend > 0.0) {
+        base = lerp(base, meadowCanopyColor(meadowVariation(input.world.xz, 0)), input.groundBlend);
+    }
+    float material = lerp(MATERIAL_GRASS, MATERIAL_MATTE_GROUND, input.groundBlend);
+    return materialSample(tintMeadow(base, grassParams.yzw), normal, 0, 0.96, material);
+}
+
+// The pixels of a grass with neither plants nor material. A shader of its own: one that also
+// holds what those need costs half as much again, even for the blades that skip it.
+GBuffer grass_plain_ps(GrassVertex input, bool front : SV_IsFrontFace) {
+    return plainBlade(input, front);
+}
+
 GBuffer grass_ps(GrassVertex input, bool front : SV_IsFrontFace) {
+    [branch] if ((input.kind & 0xff) == 0
+                 && (asuint(grassSpecies[4].x) & GRASS_HAS_MATERIAL) == 0) {
+        return plainBlade(input, front);
+    }
     uint species = input.kind & 0xff;
     uint part = (input.kind >> 8) & 0xff;
     uint cell = input.kind >> 16;
@@ -366,8 +402,9 @@ GBuffer grass_ps(GrassVertex input, bool front : SV_IsFrontFace) {
 
     // The picture of the cell of the atlas that the blade took.
     float2 cells = max(s.size.zw, 1);
-    float2 uv = (float2(cell % uint(cells.x), cell / uint(cells.x)) + saturate(input.uv)) / cells;
-    float2 dx = ddx(input.uv) / cells, dy = ddy(input.uv) / cells;
+    float2 at = pictureAt(input.uv);
+    float2 uv = (float2(cell % uint(cells.x), cell / uint(cells.x)) + saturate(at)) / cells;
+    float2 dx = ddx(at) / cells, dy = ddy(at) / cells;
     float3 picture = 1;
     float rough = 0.96;
     float2 slope = 0;
@@ -418,13 +455,11 @@ GBuffer grass_ps(GrassVertex input, bool front : SV_IsFrontFace) {
         if (bits & GRASS_HAS_COLOR) {
             base = picture * s.color.rgb;
         } else {
-            base = plainHead((input.uv * 2 - 1), s, input.tint);
+            base = plainHead(at * 2 - 1, s, input.tint);
         }
     } else {
         if (species == 0) {
-            base = (bits & GRASS_HAS_MATERIAL) != 0
-                ? picture * s.color.rgb * lerp(0.85, 1.15, variation)
-                : meadowBladeColor(variation);
+            base = picture * s.color.rgb * lerp(0.85, 1.15, variation);
         } else if (part == PART_STEM) {
             base = meadowBladeColor(variation);
         } else {
@@ -432,7 +467,7 @@ GBuffer grass_ps(GrassVertex input, bool front : SV_IsFrontFace) {
             base = picture * s.color.rgb * lerp(0.75, 1.2, variation);
             // The rib along a plain leaf.
             if (part == PART_LEAF && (bits & GRASS_HAS_COLOR) == 0) {
-                base *= lerp(1.35, 1.0, saturate(abs(input.uv.x - 0.5) * 8));
+                base *= lerp(1.35, 1.0, saturate(abs(at.x - 0.5) * 8));
             }
         }
         base *= part == PART_LEAF ? lerp(0.6, 1.0, along) : lerp(0.30, 1.0, pow(along, 1.5));

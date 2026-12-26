@@ -1,6 +1,6 @@
 use crate::{
     gpu::{DEPTH_FORMAT, GBUFFER_FORMATS, SAMPLE, SCENE_FORMAT, SDR_FORMAT, WATER_FORMAT},
-    grass::{GrassPath, GrassPipeline},
+    grass::{GrassPath, GrassPipeline, GrassShading},
 };
 use std::{
     ffi::c_void,
@@ -773,20 +773,32 @@ impl Pipelines {
                 )?,
             }
         };
-        let grass = match grass_path {
-            GrassPath::Mesh => Some(GrassPipeline::Mesh(SurfacePipelines::new(
-                states(true, false, SCENE_FORMAT, RasterFaces::TwoSided),
-                SurfaceTarget::GBuffer,
-                shader!("grass_ps"),
-                |desc, pixel| mesh_pipeline(device, &root, &desc, pixel),
-            )?)),
-            GrassPath::Instanced => Some(GrassPipeline::Instanced(SurfacePipelines::new(
-                states(true, false, SCENE_FORMAT, RasterFaces::TwoSided),
-                SurfaceTarget::GBuffer,
-                shader!("grass_ps"),
-                |desc, pixel| graphics(desc, shader!("grass_vs"), pixel, false),
-            )?)),
-            GrassPath::Auto | GrassPath::Off => None,
+        let grass = {
+            let pipelines = |pixel, mesh: bool| {
+                SurfacePipelines::new(
+                    states(true, false, SCENE_FORMAT, RasterFaces::TwoSided),
+                    SurfaceTarget::GBuffer,
+                    pixel,
+                    |desc, pixel| {
+                        if mesh {
+                            mesh_pipeline(device, &root, &desc, pixel)
+                        } else {
+                            graphics(desc, shader!("grass_vs"), pixel, false)
+                        }
+                    },
+                )
+            };
+            let shading = |mesh| -> Result<GrassShading> {
+                Ok(GrassShading {
+                    plain: pipelines(shader!("grass_plain_ps"), mesh)?,
+                    full: pipelines(shader!("grass_ps"), mesh)?,
+                })
+            };
+            match grass_path {
+                GrassPath::Mesh => Some(GrassPipeline::Mesh(shading(true)?)),
+                GrassPath::Instanced => Some(GrassPipeline::Instanced(shading(false)?)),
+                GrassPath::Auto | GrassPath::Off => None,
+            }
         };
         let scenery = {
             let constants = |count| D3D12_ROOT_PARAMETER {

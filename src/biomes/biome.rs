@@ -158,6 +158,11 @@ pub struct GrassLook {
 }
 
 impl GrassLook {
+    /// Whether there are only the blades of grass, in their plain colours.
+    pub fn is_plain(&self) -> bool {
+        self.skin.material.is_none() && self.plants.iter().all(Option::is_none)
+    }
+
     /// The materials that the blades and the plants wear.
     pub fn materials(&self) -> impl Iterator<Item = MaterialId> + '_ {
         let plants = self.plants.iter().flatten().map(|plant| plant.skin);

@@ -121,8 +121,16 @@ const INDICES_PER_BLADE: u32 = 18;
 
 #[derive(Clone)]
 pub enum GrassPipeline {
-    Mesh(SurfacePipelines),
-    Instanced(SurfacePipelines),
+    Mesh(GrassShading),
+    Instanced(GrassShading),
+}
+
+/// The pipelines of the grass, by what its look needs of the pixel shader.
+#[derive(Clone)]
+pub struct GrassShading {
+    /// For a look with neither plants nor material, see `GrassLook::is_plain`.
+    pub plain: SurfacePipelines,
+    pub full: SurfacePipelines,
 }
 
 struct IndexedGrass {
@@ -133,7 +141,7 @@ struct IndexedGrass {
 pub struct Grass {
     compute: GrassCompute,
     commands: ID3D12CommandSignature,
-    pipeline: SurfacePipelines,
+    shading: GrassShading,
     indexed: Option<IndexedGrass>,
     full_density: bool,
     pub settings: GrassSettings,
@@ -217,9 +225,9 @@ impl Grass {
         frame_count: usize,
         full_density: bool,
     ) -> Result<Self> {
-        let (pipeline, indexed) = match pipeline {
-            GrassPipeline::Mesh(pipeline) => (pipeline, None),
-            GrassPipeline::Instanced(pipeline) => {
+        let (shading, indexed) = match pipeline {
+            GrassPipeline::Mesh(shading) => (shading, None),
+            GrassPipeline::Instanced(shading) => {
                 let mut indices = Vec::with_capacity((MAX_BLADES * INDICES_PER_BLADE) as usize);
                 for blade in 0..MAX_BLADES as u16 {
                     for row in 0..3 {
@@ -241,7 +249,7 @@ impl Grass {
                     Format: DXGI_FORMAT_R16_UINT,
                 };
                 (
-                    pipeline,
+                    shading,
                     Some(IndexedGrass {
                         _indices: resource,
                         view,
@@ -255,7 +263,7 @@ impl Grass {
         Ok(Self {
             compute: GrassCompute::new(device, frame_count)?,
             commands,
-            pipeline,
+            shading,
             indexed,
             full_density,
             settings: GrassSettings::default(),
@@ -302,7 +310,12 @@ impl Grass {
         let Some(output) = self.compute.output(frame_index) else {
             return;
         };
-        list.SetPipelineState(self.pipeline.get(pass));
+        let pipelines = if self.settings.look.is_plain() {
+            &self.shading.plain
+        } else {
+            &self.shading.full
+        };
+        list.SetPipelineState(pipelines.get(pass));
         list.SetGraphicsRootShaderResourceView(
             GRASS_PATCHES_ROOT,
             output.patches.GetGPUVirtualAddress(),

@@ -46,6 +46,7 @@ fn main() {
         ("bloom_up_ps", "ps_6_0"),
         ("grass_vs", "vs_6_0"),
         ("grass_ps", "ps_6_0"),
+        ("grass_plain_ps", "ps_6_0"),
         ("grass_ms", "ms_6_5"),
         ("grass_classify", "cs_6_0"),
         ("grass_scan", "cs_6_0"),
