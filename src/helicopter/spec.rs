@@ -17,9 +17,6 @@ const DEGREE: f32 = std::f32::consts::PI / 180.0;
 /// Metres in an inch.
 const INCH: f32 = 0.0254;
 
-/// The weight of the report's simulation, 8,700 lb. An empty UH-1H weighs about 2,360 kg
-/// and it may take off at up to 4,310 kg (9,500 lb).
-pub const MASS_KG: f32 = 3_946.0;
 /// About the pitch, yaw and roll axes, and the product of the roll and yaw ones, in kg·m².
 pub const PITCH_INERTIA: f32 = 17_259.0;
 pub const YAW_INERTIA: f32 = 14_639.0;

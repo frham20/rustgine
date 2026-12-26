@@ -11,7 +11,8 @@ use crate::{
         looks, rig, spec, Controls, Crash, Helicopter, Start, Tuning, Under,
     },
     interface::{
-        Input, MouseButton, VK_A, VK_C, VK_D, VK_DOWN, VK_LEFT, VK_RIGHT, VK_S, VK_UP, VK_V, VK_W,
+        Input, MouseButton, VK_A, VK_C, VK_D, VK_DOWN, VK_LEFT, VK_RIGHT, VK_S, VK_SPACE, VK_UP,
+        VK_V, VK_W,
     },
     scene::ModelInstance,
     terrain::{floor::Floor, map::TerrainMap},
@@ -57,8 +58,7 @@ pub struct Huey {
     in_air: bool,
     mass_kg: f32,
     power: f32,
-    hands: bool,
-    feet: bool,
+    assist: bool,
     sensitivity: f32,
     centering: f32,
     inverted: bool,
@@ -77,8 +77,7 @@ impl Default for Huey {
             in_air: false,
             mass_kg: tuning.mass_kg,
             power: tuning.power,
-            hands: controls.hands,
-            feet: controls.feet,
+            assist: controls.assist,
             sensitivity: controls.sensitivity,
             centering: controls.centering,
             inverted: false,
@@ -116,10 +115,10 @@ impl Huey {
             collective: key(VK_W) - key(VK_S),
             pedals: key(VK_D) - key(VK_A),
             stick,
+            stop: input.is_key_down(VK_SPACE),
             sensitivity: self.sensitivity,
             centering: self.centering,
-            hands: self.hands,
-            feet: self.feet,
+            assist: self.assist,
         }
     }
 }
@@ -160,17 +159,12 @@ impl GameLogic for Huey {
             &mut self.power,
         );
         visitor.flag(
-            "Hands hold the attitude",
-            "The mouse tilts the helicopter, and the cyclic holds the attitude that it \
-             left. Off, the mouse is the cyclic itself and the helicopter wanders as a \
-             Huey does.",
-            &mut self.hands,
-        );
-        visitor.flag(
-            "Feet hold the heading",
-            "The pedals cancel the torque and hold the heading, or keep the nose into the \
-             wind at speed. Off, only A and D move them.",
-            &mut self.feet,
+            "Flight assist",
+            "An assisting pilot works the controls: the mouse tilts the helicopter, which \
+             keeps its attitude, W and S climb and descend, the height is held without \
+             them, and A and D turn. Off, the mouse and the keys are the controls \
+             themselves, and the helicopter wanders as a Huey does.",
+            &mut self.assist,
         );
         visitor.number(
             "Mouse sensitivity",
@@ -181,7 +175,7 @@ impl GameLogic for Huey {
         );
         visitor.number(
             "Stick centering",
-            "With the hands off: how fast the stick goes back to where it hovers once the \
+            "Without the flight assist: how fast the stick goes back to where it hovers once the \
              mouse stops. 0 leaves it where it is.",
             [0.0, 6.0],
             "%.1f",
@@ -350,8 +344,9 @@ impl GameLogic for Huey {
         };
         Some(format!(
             "{warning}Collective {:.0} %   Torque {:.0} %   Rotor {:.0} rpm   {:.0} km/h   \
-             {:+.1} m/s   {:.0} m above ground   |   W/S collective   A/D pedals   Mouse or \
-             arrows: pitch and roll   V: look   C: view   Right button: zoom",
+             {:+.1} m/s   {:.0} m above ground   |   W/S climb and descend   A/D turn   \
+             Mouse or arrows: pitch and roll   Space: level and stop   V: look   C: view   \
+             Right button: zoom",
             helicopter.collective() * 100.0,
             helicopter.torque() * 100.0,
             helicopter.rotor_rpm(),

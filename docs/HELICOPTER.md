@@ -18,30 +18,33 @@ Play flies a Bell UH-1H Iroquois, the "Huey". It is the **Huey** [logic](LOGIC.m
 
 ## Controls
 
-The keys are those of the helicopters of Battlefield 6 on a PC, as far as players have published them (EA gives no list).
+The keys are those of the helicopters of Battlefield 6 on a PC, as far as players have published them (EA gives no list). Space is an addition.
 
-| Input | Does |
+| Input | With the flight assist |
 |---|---|
-| W, S | raises and lowers the collective, which stays where it is left |
-| A, D | the pedals: turns the nose left and right |
-| Mouse away, toward you | lowers and raises the nose |
-| Mouse left, right | rolls |
+| W, S | climbs and descends; without them the height is held |
+| A, D | turns left and right, for as long as it is held |
+| Mouse away, toward you | lowers and raises the nose, which stays there |
+| Mouse left, right | rolls, and the bank stays |
 | Arrows | the same as the mouse: Up raises the nose, Down lowers it, Left and Right roll |
-| V or middle button held, mouse | looks around, the stick as if the mouse were left alone |
+| Space held | levels and stops |
+| V or middle button held, mouse | looks around, the helicopter as if the mouse were left alone |
 | C | cockpit or camera behind |
 | Right button held | zooms |
 | Escape | leaves Play |
 
-A start is on the skids with the collective down: hold W for about three seconds to lift off.
+A start is on the skids with the collective down: hold W for about two seconds to lift off, and hold S to land.
 
-## The hands and the feet
+## The flight assist
 
-A real Huey has no stabilization but the bar on its rotor: its pilot corrects all the time. A mouse gives no feel of a stick, so by default the pilot does that part, within the travel of the real controls.
+A real Huey has no stabilization but the bar on its rotor: its pilot corrects all the time. A mouse and four keys give no hold of its controls, so by default (**Flight assist**) an assisting pilot works the collective, the cyclic and the pedals, within their real travel, to do what the player asks.
 
-- **Hands hold the attitude** (yes): the mouse tilts the helicopter (0.12° a pixel, at most 40° of pitch and 60° of roll) and the cyclic holds that attitude. In a hover it starts from the attitude that keeps still, then drifts as the helicopter does: there is no hold of the position or of the height. The collective is not pulled past 100 % of torque.
-- **Feet hold the heading** (yes): the pedals cancel the torque and hold the heading below 36 km/h, and keep the nose into the wind above 80 km/h, so that a bank is a turn.
+- **Attitude.** The mouse tilts the helicopter (0.05° a count, at most 25° of pitch and 60° of roll) and it keeps that attitude. A movement of the mouse and its opposite come back to the same attitude. In a hover it starts from the attitude that keeps still, then drifts as the helicopter does: there is no hold of the position.
+- **Height.** W asks for more climb than the engine gives, so the collective goes to 100 % of torque and no further. S descends at 4 m/s at low speed (faster would fall into the rotor's own wake), 10 m/s at speed, and gently near the ground. Without them, the altitude where the climb stops is held. It does not follow the ground: flying toward a hill takes W.
+- **Turning.** Below 29 km/h A and D turn the helicopter where it is. Above 72 km/h they bank it into the turn, up to 45°, with the nose into the wind, so that it goes on turning. A bank made with the mouse turns it the same way.
+- **Space** raises the nose against the speed, levels, then stays level. Stopping from full speed takes some twenty seconds and gains height.
 
-Turned off, the mouse is the stick itself, which goes back to where it hovers once the mouse stops (**Stick centering**), the pedals are only A and D, and nothing limits the collective.
+Turned off, the mouse is the stick itself, which goes back to where it hovers once the mouse stops (**Stick centering**), W and S move the collective lever, A and D the pedals, nothing limits them, and the helicopter wanders as a Huey does.
 
 The other parameters are the start (at the camera or at the entity, on the ground or in a hover), the gross weight, a factor of the engine power, the mouse (sensitivity, inverted), the turn of the model and the distance of the camera.
 
@@ -64,14 +67,15 @@ It starts again where it started after touching the ground with a skid faster th
 
 ## What it does
 
-At 3,946 kg (8,700 lb) at sea level, from the simulation:
+At 3,000 kg, the default, at sea level, from the simulation. NASA's report is at 3,946 kg (8,700 lb), where it climbs about half as fast.
 
 | | |
 |---|---|
-| Hover | about 77 % of torque, the fuselage some 5° nose up |
-| Climb straight up at 100 % of torque | about 6 m/s |
-| Most in level flight at 100 % of torque | about 235 km/h |
-| Turn in a hover with a pedal key | up to about 60°/s |
+| Hover | about 60 % of torque |
+| Climb straight up at 100 % of torque | about 11 m/s |
+| Most in level flight at 100 % of torque | about 230 km/h |
+| Turn in a hover with A or D | about 60°/s |
+| Turn at 180 km/h with A or D | about 11°/s |
 
 ## Looks
 

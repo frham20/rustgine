@@ -46,6 +46,11 @@ const TIPS: usize = 16;
 /// The rounds of the search for the trim.
 const TRIM_ROUNDS: usize = 24;
 
+/// The weight it flies at unless told otherwise: a Huey with its crew and part of its
+/// fuel, which has the power to climb at once. An empty UH-1H weighs about 2,360 kg and
+/// it may take off at up to 4,310 kg (9,500 lb). The report flies it at 3,946 kg.
+const LIGHT_KG: f32 = 3_000.0;
+
 /// What may be changed of the helicopter.
 #[derive(Clone, Copy)]
 pub struct Tuning {
@@ -57,7 +62,7 @@ pub struct Tuning {
 impl Default for Tuning {
     fn default() -> Self {
         Self {
-            mass_kg: spec::MASS_KG,
+            mass_kg: LIGHT_KG,
             power: 1.0,
         }
     }
@@ -457,6 +462,7 @@ impl Helicopter {
         let (pitch, roll, heading) = attitude_of(rotation);
         let needed = (self.shaft_torque + self.airframe_yaw) / spec::TAIL_ROTOR_BACK_M;
         let torque_pitch = rotor::tail_pitch_for(&flow, omega, needed);
+        let ground = under(Vec2::new(position.x, position.z)).height;
         let felt = Felt {
             pitch,
             roll,
@@ -464,6 +470,9 @@ impl Helicopter {
             rates: flow.rates,
             ahead: flow.velocity.x,
             sideways: flow.velocity.y,
+            altitude: position.y,
+            height: position.y + spec::SKID_BOTTOM_Y - ground,
+            climb: self.velocity.y,
             on_skids: self.lifting / weight,
             torque_pedal: ((torque_pitch - spec::TAIL_PITCH_CENTER) / spec::TAIL_PITCH_PER_INCH)
                 .clamp(spec::PEDAL_STOPS_IN.0, spec::PEDAL_STOPS_IN.1),
@@ -737,34 +746,29 @@ mod tests {
             collective: 1.0,
             ..Controls::default()
         };
-        fly(&mut helicopter, 2.5, |_| pull);
-        fly(&mut helicopter, 6.0, |_| Controls::default());
+        fly(&mut helicopter, 6.0, |_| pull);
         assert!(!helicopter.on_ground());
-        assert!(helicopter.climb() > 3.0, "{}", helicopter.climb());
+        assert!(helicopter.climb() > 6.0, "{}", helicopter.climb());
         assert!(helicopter.torque() < 1.05, "{}", helicopter.torque());
+        // Let go, it stays at the height it has come to.
+        fly(&mut helicopter, 8.0, |_| Controls::default());
+        let height = helicopter.pose().position.y;
+        fly(&mut helicopter, 4.0, |_| Controls::default());
+        let drifted = (helicopter.pose().position.y - height).abs();
+        assert!(drifted < 1.0, "{drifted}");
 
-        let mut last = helicopter.climb();
-        fly(&mut helicopter, 60.0, |helicopter| {
-            let height = helicopter.pose().position.y + spec::SKID_BOTTOM_Y;
-            let wanted = -(height * 0.15).clamp(0.5, 2.5);
-            let gained = (helicopter.climb() - last) / FRAME;
-            last = helicopter.climb();
-            let collective = if helicopter.on_ground() {
-                -1.0
-            } else {
-                ((wanted - helicopter.climb()) * 0.25 - gained * 0.15).clamp(-1.0, 1.0)
-            };
-            Controls {
-                collective,
-                ..Controls::default()
-            }
+        // S lowers it gently enough near the ground to be held until the skids are down.
+        fly(&mut helicopter, 90.0, |_| Controls {
+            collective: -1.0,
+            ..Controls::default()
         });
         assert!(helicopter.on_ground());
         assert!(helicopter.velocity.length() < 0.1);
     }
 
-    /// The mouse pushed away lowers the nose and moved to the right banks right, and the
-    /// right pedal turns right.
+    /// The mouse pushed away lowers the nose and moved to the right banks right, D turns
+    /// right for as long as it is held, at speed too, and a movement of the mouse and its
+    /// opposite leave the helicopter level.
     #[test]
     fn the_controls_do_what_they_say() {
         let moved = |stick: Vec2, pedals: f32| {
@@ -778,9 +782,42 @@ mod tests {
             attitude_of(helicopter.pose().rotation)
         };
         let still = moved(Vec2::ZERO, 0.0);
-        assert!(moved(Vec2::new(0.0, -2.0), 0.0).0 < still.0 - 0.1);
-        assert!(moved(Vec2::new(2.0, 0.0), 0.0).1 > still.1 + 0.1);
+        assert!(moved(Vec2::new(0.0, -4.0), 0.0).0 < still.0 - 0.1);
+        assert!(moved(Vec2::new(4.0, 0.0), 0.0).1 > still.1 + 0.1);
         assert!(moved(Vec2::ZERO, 1.0).2 > still.2 + 0.2);
         assert!(moved(Vec2::ZERO, -1.0).2 < still.2 - 0.2);
+
+        let mut helicopter = at(300.0, true);
+        let push = Controls {
+            stick: Vec2::new(0.0, -4.0),
+            ..Controls::default()
+        };
+        fly(&mut helicopter, 1.0, |_| push);
+        fly(&mut helicopter, 14.0, |_| Controls::default());
+        assert!(helicopter.speed() > 20.0, "{}", helicopter.speed());
+        let mut turned = 0.0;
+        let mut last = helicopter.yaw();
+        fly(&mut helicopter, 30.0, |helicopter| {
+            turned += (helicopter.yaw() - last + std::f32::consts::PI)
+                .rem_euclid(std::f32::consts::TAU)
+                - std::f32::consts::PI;
+            last = helicopter.yaw();
+            Controls {
+                pedals: 1.0,
+                ..Controls::default()
+            }
+        });
+        assert!(turned > std::f32::consts::TAU, "{turned}");
+
+        let mut helicopter = at(100.0, true);
+        for side in [50.0, -50.0] {
+            fly(&mut helicopter, 0.2, |_| Controls {
+                stick: Vec2::new(side, 0.0),
+                ..Controls::default()
+            });
+        }
+        fly(&mut helicopter, 4.0, |_| Controls::default());
+        let roll = attitude_of(helicopter.pose().rotation).1;
+        assert!((roll - still.1).abs() < 0.05, "{roll}");
     }
 }
