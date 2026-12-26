@@ -61,6 +61,9 @@ Result (Opus 5.6 Medium, Blender MCP + Free for use textures)
 <img width="2229" height="1268" alt="Rustgine  _  Terrain editor 12_25_2026 7_57_24 PM" src="https://github.com/user-attachments/assets/2bb92707-d4b6-408f-919a-adf747c61868" />
 
 ## Screenshots
+<img width="2560" height="1417" alt="Rustgine  _  Terrain editor 12_25_2026 10_46_22 PM" src="https://github.com/user-attachments/assets/bd0e6ffe-8239-42eb-a24f-38481e09eba6" />
+
+## Old Screenshots
 <img width="2816" height="1578" alt="Rustgine  _  Terrain editor 12_24_2026 10_54_10 AM" src="https://github.com/user-attachments/assets/1596435b-7c85-4aaf-8569-a539dfc39955" />
 <img width="2816" height="1578" alt="Rustgine  _  Terrain editor 12_24_2026 12_42_29 AM" src="https://github.com/user-attachments/assets/b7d25aa8-4d11-4ac6-a111-be75b9627508" />
 <img width="3840" height="2078" alt="Rustgine  _  Terrain editor 12_23_2026 11_53_18 PM" src="https://github.com/user-attachments/assets/2d93c3a8-c0e0-496c-97fa-e871bafde190" />
@@ -68,9 +71,6 @@ Result (Opus 5.6 Medium, Blender MCP + Free for use textures)
 <img width="2459" height="1430" alt="Rustgine  _  Terrain editor 12_23_2026 9_57_13 PM" src="https://github.com/user-attachments/assets/b0332269-b08d-4ff4-8210-469485273a53" />
 <img width="2722" height="1462" alt="Rustgine  _  Terrain editor 12_23_2026 5_20_13 PM" src="https://github.com/user-attachments/assets/e245e647-b5bc-4c77-b7cb-c13d3cce7c3e" />
 <img width="1699" height="949" alt="Rustgine  _  Terrain editor 12_22_2026 7_31_28 PM" src="https://github.com/user-attachments/assets/71d86331-2d10-4b80-9254-f61b7918bf43" />
-
-
-## Old Screenshots
 <img width="2550" height="1426" alt="Rustgine  _  Terrain editor 12_18_2026 4_24_22 PM" src="https://github.com/user-attachments/assets/bd9869fb-5284-41ed-abb2-0d684439c7f4" />
 <img width="2550" height="1426" alt="Rustgine  _  Terrain editor 12_18_2026 4_23_10 PM" src="https://github.com/user-attachments/assets/a648f3ed-b261-420d-8c14-be7972d957bd" />
 <img width="2637" height="1567" alt="Rustgine  _  Terrain editor 12_16_2026 5_33_00 PM" src="https://github.com/user-attachments/assets/da2e1236-7edc-4df8-b27c-cbbbb6b8b2d8" />
