@@ -5,6 +5,7 @@
 use super::{
     file_name::{file_name, free_path, same_name},
     material_library::{Deposit, MaterialLibrary},
+    persist,
 };
 use crate::{
     biomes::biome::Biome,
@@ -24,7 +25,7 @@ use crate::{
 use glam::Vec3;
 use std::{
     collections::HashSet,
-    env, fs, io,
+    fs, io,
     path::{Path, PathBuf},
     thread::{self, JoinHandle},
 };
@@ -110,11 +111,10 @@ struct Job {
 }
 
 /// Where this machine keeps the path that each model was imported from, which the text
-/// of a model does not say: it would be that of one machine. It is in the configuration
-/// folder of the user, as it cannot be made again and the cache can be deleted.
+/// of a model does not say: it would be that of one machine. It is beside the program,
+/// as it cannot be made again and the cache can be deleted.
 pub fn origins() -> Option<PathBuf> {
-    let base = env::var_os("APPDATA")?;
-    Some(PathBuf::from(base).join("Rustgine").join("origins"))
+    persist::beside_program("origins")
 }
 
 fn origin_file(folder: &Path, id: ModelId) -> PathBuf {

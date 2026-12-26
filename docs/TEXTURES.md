@@ -50,8 +50,6 @@ compression = "bc7"       # bc1, bc3, bc4, bc5 or bc7, one that suits the type
 
 `Texture::content` hashes the type, the coverage and the bytes of the picture: it is how an import knows a texture that the library already has, whatever compression was chosen for it.
 
-The `.rgtexture` files of older versions are only read (`textures/old.rs`) to [bring the old libraries](CONTENT.md#the-libraries-of-older-versions-editorcontent_importrs) into the content folder.
-
 ## Library (`editor/texture_library.rs`)
 
 One text file and one picture per texture. The name of a texture is the name of its files and may change; its identity does not, and is what the materials keep. A damaged file, or a copy of another made outside the editor, is not listed, and the library says so.

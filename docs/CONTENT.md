@@ -53,10 +53,6 @@ What the GPU takes is made from the content the first time that it is asked for,
 * The text files of materials, trees and biomes are small and are read as they are.
 * `rustgine --cook` fills it with all that the content needs, without opening a window, and says how many textures, models and conifers it cooked and how many were there. A release build has no console: redirect its output to see it (`rustgine --cook | Out-Host` in PowerShell).
 
-## The libraries of older versions (`editor/content_import.rs`)
+## Models of an older version (`editor/model_adopt.rs`)
 
-Older versions kept each kind in a folder of `%APPDATA%\Rustgine` (or what `RG_TREES`, `RG_BIOMES`, `RG_MODELS`, `RG_MATERIALS`, `RG_TEXTURES` and `RG_FOLDERS` name), with the folders of the library in `library.rgfolders`.
-
-The editor brings them into the content folder when it starts and there is no content folder. It builds `content.importing` and renames it once it is whole. Identities are kept, the folders of the library become folders on disk, and materials that held their pictures get textures made from them. Nothing of the old files is changed or removed. What could not be brought is said in the Asset Library. To bring them again, delete the content folder.
-
-A model was one `.rgmodel` file before it had a text. When the editor starts, each one of the content folder that has none gets a `.model.toml` (`adopt_models`). If the USD file that it came from is still there and gives the same model (the same triangles in the finest level and the same materials), that file is copied beside the text and the `.rgmodel` is removed; where it was is remembered in `%APPDATA%\Rustgine\origins`, so that **Import again** still reads it on that machine. Else the `.rgmodel` stays as the source of the model, and the Asset Library says why. The old files in `%APPDATA%` are not touched.
+A model was one `.rgmodel` file before it had a text. When the editor starts, each one of the content folder that has none gets a `.model.toml` (`adopt_models`). If the USD file that it came from is still there and gives the same model (the same triangles in the finest level and the same materials), that file is copied beside the text and the `.rgmodel` is removed; where it was is remembered in the `origins` folder beside the executable, so that **Import again** still reads it on that machine. Else the `.rgmodel` stays as the source of the model, and the Asset Library says why.

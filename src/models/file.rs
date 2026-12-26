@@ -34,11 +34,7 @@ use super::{
 use crate::ecs::id::{MaterialId, ModelId};
 use glam::{Mat4, Vec3};
 use rayon::prelude::*;
-use std::{
-    fs::{self, File},
-    io::{self, Read},
-    path::Path,
-};
+use std::{fs, io, path::Path};
 
 pub const EXTENSION: &str = "rgmodel";
 const MAGIC: [u8; 8] = *b"RGMODEL\0";
@@ -465,15 +461,6 @@ fn decode(bytes: &[u8]) -> Result<Model, String> {
 
 pub fn load(path: &Path) -> Result<Model, String> {
     decode(&fs::read(path).map_err(|error| error.to_string())?)
-}
-
-/// The identity of the model in a file, without reading the rest.
-pub fn load_id(path: &Path) -> Result<ModelId, String> {
-    let mut bytes = [0; HEADER_BYTES];
-    File::open(path)
-        .and_then(|mut file| file.read_exact(&mut bytes))
-        .map_err(|error| error.to_string())?;
-    read_header(&bytes).map(|(_, id, ..)| id)
 }
 
 pub fn save(model: &Model, path: &Path) -> io::Result<()> {

@@ -4,7 +4,6 @@
 //! apart by an identity that another name does not change. CPU only, no Direct3D.
 
 pub mod file;
-pub mod old;
 
 use crate::{
     ecs::id::{ModelId, TextureId},

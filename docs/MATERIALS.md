@@ -50,8 +50,6 @@ channel = "g"                  # r, g, b or a
 
 `Pbr::content` hashes the numbers, the identities of the textures and the channels: it is how an import knows a material that the library already has.
 
-The `.rgmaterial` files of older versions are only read (`materials/old.rs`) to [bring the old libraries](CONTENT.md#the-libraries-of-older-versions-editorcontent_importrs) into the content folder.
-
 ## Library (`editor/material_library.rs`)
 
 One file per material. The name of a material is the name of its file and may change; its identity does not, and is what the models keep. A damaged file, or a copy of another made outside the editor, is not listed, and the library says so.

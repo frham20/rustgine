@@ -32,8 +32,8 @@ cargo build --release --locked
 
 - A running `target\release\rustgine.exe` locks the file, so the release build fails. Close only processes that you started; otherwise build with another `--target-dir`, or ask.
 - A debug build (`cargo build --locked`) turns on the D3D12 debug layer and prints its messages.
-- The editor keeps its settings in `%APPDATA%\Rustgine\settings.ini`. Set `RG_SETTINGS=none` (or a path) so that a check neither depends on the owner's settings nor changes them.
-- The editor keeps the assets in `content/` ([docs/CONTENT.md](docs/CONTENT.md)), and fills it from the old libraries when it is not there. Set `RG_CONTENT` to a folder of the check so that it does not change the owner's assets.
+- The editor keeps its settings in `settings.ini` beside the executable. Set `RG_SETTINGS=none` (or a path) so that a check neither depends on the owner's settings nor changes them.
+- The editor keeps the assets in `content/` ([docs/CONTENT.md](docs/CONTENT.md)). Set `RG_CONTENT` to a folder of the check so that it does not change the owner's assets.
 - Pictures: `--capture FILE.ppm` renders in a hidden window and saves one frame. The reference picture of the flat default map is `--runtime --time 0 --capture target/reference.ppm`; compare its pixels with the same capture from a build of `main`.
 - `RG_*` variables choose the map, the view, the time, the sky and the timings: see [Measuring](docs/PERFORMANCE.md#measuring).
 - One GPU: run one window, capture or measurement at a time.

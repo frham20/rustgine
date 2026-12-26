@@ -1,8 +1,8 @@
 //! Keeps the editor's settings between runs.
 //!
-//! One file in the user's configuration folder, `%APPDATA%\Rustgine\settings.ini`,
-//! holds one `key=value` line for each setting, and one for the layout of the panels
-//! of each workspace, as the interface writes it.
+//! One file beside the program, `settings.ini`, holds one `key=value` line for each
+//! setting, and one for the layout of the panels of each workspace, as the interface
+//! writes it.
 //!
 //! `visit` lists the settings. It is the only place that names them: it reads
 //! the file, writes it, and takes the defaults from the same lines. A new setting
@@ -415,6 +415,12 @@ fn visit(v: &mut dyn Visitor, shell: &mut Shell, state: &mut EditorState, render
     }
 }
 
+/// The path of `name` in the folder of the program, where what belongs to this
+/// machine is kept.
+pub fn beside_program(name: &str) -> Option<PathBuf> {
+    Some(std::env::current_exe().ok()?.parent()?.join(name))
+}
+
 /// The settings file of this run: where it is, what it held last, and when it
 /// is due to be written again.
 pub struct Persist {
@@ -453,9 +459,7 @@ impl Persist {
         }
         let path = match choice {
             Some(path) => PathBuf::from(path),
-            None => PathBuf::from(std::env::var_os("APPDATA")?)
-                .join("Rustgine")
-                .join("settings.ini"),
+            None => beside_program("settings.ini")?,
         };
         let saved = read(&path).map(|text| section(&text)).unwrap_or_default();
         Some(Self {

@@ -5,7 +5,6 @@
 
 pub mod cook;
 pub mod file;
-pub mod old;
 
 use crate::{
     ecs::id::TextureId,
@@ -82,19 +81,6 @@ pub enum Compression {
     Bc5,
     Bc7,
     Uncompressed,
-}
-
-impl Compression {
-    /// In the order of the numbers of the file.
-    const ALL: [Self; 7] = [
-        Self::Auto,
-        Self::Bc1,
-        Self::Bc3,
-        Self::Bc4,
-        Self::Bc5,
-        Self::Bc7,
-        Self::Uncompressed,
-    ];
 }
 
 /// How the texels of a texture are stored on the GPU.

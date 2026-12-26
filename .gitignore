@@ -2,7 +2,6 @@
 /.tooling/
 # The assets of the owner: never in Git.
 /content/
-/content.importing/
 *.partial
 # What is made from the content, when it is asked for.
 /.cache/

@@ -54,7 +54,7 @@ The file is written beside its place first, then renamed, so a failure keeps the
 
 ## Saved trees
 
-A tree of the library is one `Name.tree.toml` file of the [content folder](CONTENT.md) (`trees/file.rs`, `editor/asset_folder.rs`): `version = 1`, the `id` that biomes and maps name it by (16 hexadecimal digits; a file without one gets one when the library reads it, and so does a copy of a file, the one that comes later by name), then a key per parameter (those of `ConiferParams::visit`) and one per distance of the levels of detail (`lod0_end_m`, `lod1_end_m`, `lod2_end_m`, `billboard_end_m`). A value that the file lacks is that of the default tree of the editor (the Pine preset) or the default distance; values are clamped to their range and the distances put in order. The `.rgtree` files of older versions are only read to [bring the old libraries](CONTENT.md#the-libraries-of-older-versions-editorcontent_importrs) into the content folder.
+A tree of the library is one `Name.tree.toml` file of the [content folder](CONTENT.md) (`trees/file.rs`, `editor/asset_folder.rs`): `version = 1`, the `id` that biomes and maps name it by (16 hexadecimal digits; a file without one gets one when the library reads it, and so does a copy of a file, the one that comes later by name), then a key per parameter (those of `ConiferParams::visit`) and one per distance of the levels of detail (`lod0_end_m`, `lod1_end_m`, `lod2_end_m`, `billboard_end_m`). A value that the file lacks is that of the default tree of the editor (the Pine preset) or the default distance; values are clamped to their range and the distances put in order.
 
 ## Preview
 

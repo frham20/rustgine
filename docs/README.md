@@ -5,7 +5,7 @@ Written for whoever changes the engine next. The rules of work (language, tests,
 | Page | Read it for |
 |---|---|
 | [ARCHITECTURE.md](ARCHITECTURE.md) | Modules, startup, the two frame loops, how an edit reaches the screen, threads, GPU synchronisation |
-| [CONTENT.md](CONTENT.md) | The content folder: the assets as text files, how they are written, the libraries of older versions |
+| [CONTENT.md](CONTENT.md) | The content folder: the assets as text files, how they are written, models of an older version |
 | [RENDERING.md](RENDERING.md) | Passes of a frame, targets, root signatures and registers, shaders, values shared between Rust and HLSL |
 | [TERRAIN.md](TERRAIN.md) | The map, level of detail, surroundings, water, forest, grass, generator, map files |
 | [ROADS.md](ROADS.md) | Roads: points and curves, the ground under them, the tools, the file |

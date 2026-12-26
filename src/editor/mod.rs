@@ -5,7 +5,6 @@ mod asset_folder;
 mod asset_tree;
 mod assets;
 mod biome_editor;
-mod content_import;
 mod file_name;
 mod heights;
 mod map_file;
@@ -13,6 +12,7 @@ mod map_text;
 mod material_library;
 mod mcp;
 mod measure;
+mod model_adopt;
 mod model_library;
 mod model_view;
 mod paint_file;
@@ -163,7 +163,7 @@ pub struct EditorState {
     pub texture_into: Option<asset_tree::FolderId>,
     /// The folders of the Asset Library.
     pub folders: asset_tree::AssetTree,
-    /// What the import of the old libraries could not bring into the content folder.
+    /// What could not be done to the content folder at start, and why.
     pub content_problems: Vec<String>,
     /// Tells when another program has changed the content folder.
     pub watch: watch::Watch,
@@ -193,11 +193,13 @@ impl EditorState {
     pub fn new() -> Self {
         let map = TerrainMap::default();
         let root = content::root();
-        // The first time, the libraries of an older version come into it.
         let content_problems = root.as_deref().map_or_else(Vec::new, |root| {
-            let mut problems = content_import::import(&content_import::Old::of_user(), root);
+            let mut problems = Vec::new();
+            if let Err(error) = std::fs::create_dir_all(root) {
+                problems.push(format!("{}: {error}", root.display()));
+            }
             let origins = model_library::origins();
-            problems.extend(content_import::adopt_models(root, origins.as_deref()));
+            problems.extend(model_adopt::adopt_models(root, origins.as_deref()));
             problems
         });
         for problem in &content_problems {
