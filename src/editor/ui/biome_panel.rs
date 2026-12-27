@@ -1,5 +1,5 @@
-//! The panel of the biome editor: the biome, its trees and models and their shares,
-//! the grass, and the button that puts the biome on the map.
+//! The panel of the biome editor: the biome, its trees and models and their shares, and
+//! the grass.
 
 use super::form::{Drag, Line, Panel, Scale, Takes, Ui};
 use super::panels::{label, section, slider, tooltip, value_column};
@@ -36,9 +36,6 @@ pub fn draw(ui: &Ui, state: &mut EditorState, error: &mut Option<String>) {
         if section(ui, "Grass", true) {
             let look = &mut state.biomes.edited.grass;
             grass(ui, column, look, state.materials.entries());
-        }
-        if section(ui, "On the map", true) {
-            on_the_map(ui, state);
         }
         added = added.or(ui
             .drop_room("a tree or a model", Takes::Flora, None)
@@ -406,61 +403,4 @@ fn plant_controls(
         ui.color(&format!("{id}_heart"), &mut plant.heart);
     }
     skin(ui, column, &id, &mut plant.skin, materials);
-}
-
-/// The copy that the map keeps of the biome being edited, and the two ways between them.
-fn on_the_map(ui: &Ui, state: &mut EditorState) {
-    let ground = &state.map.ground;
-    let name = &state.biomes.edited.name;
-    let slot = (ground.biomes.iter()).position(|biome| {
-        biome
-            .as_ref()
-            .is_some_and(|biome| biome.name.eq_ignore_ascii_case(name))
-    });
-    let Some((slot, kept)) = slot.and_then(|slot| Some((slot, ground.biomes[slot].clone()?)))
-    else {
-        ui.text_wrapped("No layer of the ground has this biome.");
-        let Some(layer) = ground.layer(state.ground.layer) else {
-            return;
-        };
-        let (slot, button) = (layer.slot, format!("Give it to {}##biome", layer.name));
-        let pressed = ui.wide_button(&button);
-        tooltip(
-            ui,
-            "The grass, the plants and the trees of this biome grow where the layer picked in \
-             the ground is, as one step that Undo takes back. Save the map to keep it.",
-        );
-        if pressed {
-            let biome = state.biomes.edited.clone();
-            if let Err(error) = state.set_layer_biome(slot, Some(biome)) {
-                state.files.report(error);
-            }
-        }
-        return;
-    };
-    ui.text_wrapped("The map has a copy of this biome.");
-    let same = kept == state.biomes.edited;
-    let pressed = {
-        let _same = ui.disabled(same);
-        ui.wide_button("Update the map##biome")
-    };
-    tooltip(
-        ui,
-        "The copy of the map becomes this biome, on every layer that has it, as one step that \
-         Undo takes back. The trees placed by hand keep their trees. Save the map to keep it.",
-    );
-    if pressed {
-        let mut ground = state.map.ground.clone();
-        ground.biomes[slot] = Some(state.biomes.edited.clone());
-        state.edit_ground(ground);
-    }
-    let taken = {
-        let _same = ui.disabled(same);
-        ui.wide_button("Edit the copy of the map")
-    };
-    tooltip(ui, "Copies the biome of the map over this one.");
-    if taken {
-        state.biomes.edited = kept;
-        state.biomes.selected = 0;
-    }
 }

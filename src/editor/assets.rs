@@ -166,7 +166,9 @@ impl EditorState {
             }
             Workspace::Biomes => {
                 self.biomes.edited = self.referred(self.biomes.edited.clone());
-                self.biomes.library.save(&self.biomes.edited)
+                self.biomes.library.save(&self.biomes.edited)?;
+                self.update_map_biome(&self.biomes.edited.clone());
+                Ok(())
             }
             Workspace::Scene | Workspace::Models | Workspace::Materials | Workspace::Textures => {
                 Ok(())
@@ -188,11 +190,25 @@ impl EditorState {
     pub fn write_biome(&mut self, name: &str, biome: Biome) -> Result<(), String> {
         let biome = self.referred(biome);
         self.biomes.library.replace(name, &biome)?;
+        self.update_map_biome(&biome);
         if self.biomes.library.opened() == Some(name) {
             self.biomes.edited = biome;
             self.biomes.clamp_selection();
         }
         Ok(())
+    }
+
+    /// Gives the copy that the map has of the biome of this name what was just saved in
+    /// the library, as an undo step of its own.
+    fn update_map_biome(&mut self, biome: &Biome) {
+        let mut ground = self.map.ground.clone();
+        for kept in ground.biomes.iter_mut().flatten() {
+            if kept.name.eq_ignore_ascii_case(&biome.name) {
+                kept.clone_from(biome);
+            }
+        }
+        self.edit_ground(ground);
+        self.history.commit_ground(&self.map);
     }
 
     /// Adds a new tree, biome or material.

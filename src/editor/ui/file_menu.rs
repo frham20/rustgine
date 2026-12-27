@@ -8,7 +8,6 @@ use super::{
     form::{Scale, Ui},
     panels::{grid, label, spacing, value_column},
 };
-use crate::biomes;
 use crate::editor::{map_file, map_text, tools::history::History, EditorState};
 use crate::interface::{Sketch, VK_N, VK_O, VK_S};
 use crate::terrain::map::{TerrainMap, DEFAULT_SIDE_M, DEFAULT_STEP_M, MAX_SIDE_M, MIN_SIDE_M};
@@ -33,7 +32,6 @@ enum Request {
     },
     Open,
     /// Gives the picked layer of the ground the biome of a biome file.
-    OpenBiome,
     Save,
     SaveAs,
 }
@@ -62,11 +60,6 @@ impl Default for FileMenu {
 }
 
 impl FileMenu {
-    /// Asks for a biome file for the picked layer of the ground.
-    pub fn ask_open_biome(&mut self) {
-        self.request = Some(Request::OpenBiome);
-    }
-
     /// Shows `message` in the dialog of the file errors.
     pub fn report(&mut self, message: String) {
         self.error = Some(message);
@@ -164,7 +157,6 @@ pub fn perform(hwnd: HWND, state: &mut EditorState) {
             Ok(())
         }
         Request::Open => open(hwnd, state),
-        Request::OpenBiome => open_biome(hwnd, state),
         Request::Save => save_open(hwnd, state),
         Request::SaveAs => save_as(hwnd, state),
     };
@@ -221,16 +213,6 @@ fn open(hwnd: HWND, state: &mut EditorState) -> Result<(), String> {
         .map_err(|error| format!("Could not open {}\n\n{error}", path.display()))?;
     replace(state, map, Some(path));
     state.entities = entities;
-    Ok(())
-}
-
-fn open_biome(hwnd: HWND, state: &mut EditorState) -> Result<(), String> {
-    let Some(path) = choose_path(hwnd, Dialog::Open, None, BIOME)? else {
-        return Ok(());
-    };
-    let biome = biomes::file::load(&path)
-        .map_err(|error| format!("Could not open {}\n\n{error}", path.display()))?;
-    state.set_layer_biome(state.ground.layer, Some(biome))?;
     Ok(())
 }
 
@@ -292,7 +274,6 @@ pub(super) enum Dialog {
 /// usual one first.
 const MAPS: (&str, &[&str]) = ("Rustgine map", &["map.toml", map_file::EXTENSION]);
 const NEW_MAP: (&str, &[&str]) = ("Rustgine map", &["map.toml"]);
-const BIOME: (&str, &[&str]) = ("Rustgine biome", &["toml", biomes::file::OLD_EXTENSION]);
 
 /// Shows the Windows file dialog for files of `kind`. Returns `None` if the user
 /// cancelled it.

@@ -429,8 +429,8 @@ fn biome(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
     let picked = ui.combo(&format!("##layer_biome{slot}"), &mut chosen, &names);
     tooltip(
         ui,
-        "The grass, the plants and the trees that grow where the layer is. The map keeps a \
-         copy of each biome: change it in the Asset Library and give it again.",
+        "The grass, the plants and the trees that grow where the layer is. Saving a biome in \
+         the Asset Library changes it on the map too.",
     );
     let kept = layer.biome;
     if let Some(biome) = ground.biome_of(layer) {
@@ -462,10 +462,6 @@ fn biome(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
              it has none.",
         );
     }
-    if ui.wide_button("Open biome...") {
-        state.files.ask_open_biome();
-    }
-    ui.tooltip("Gives the layer the biome of a .biome.toml file.");
     ui.space();
     ui.separator("Trees by hand");
     planting_tools(ui, state);
