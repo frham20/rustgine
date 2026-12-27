@@ -5,7 +5,7 @@ use crate::{
     ecs::id::ModelId,
     renderer::MovingShadow,
     terrain::{
-        ground::{Ground, Look, LAYERS, MAX_BIOMES, RULES},
+        ground::{Ground, Look, LAYERS, MAX_BIOMES, REPEAT_M, RULES},
         quadtree::{Lod, View},
         TerrainConstants,
     },
@@ -394,9 +394,10 @@ pub struct CloudPast {
 /// The vectors that say what one layer of the ground is: `GROUND_VECTORS` of
 /// ground_paint.hlsli.
 pub const GROUND_VECTORS: usize = 5;
-/// The looks past those of the program, as ground_paint.hlsli numbers them.
-const LOOK_COLOR: u32 = 7;
-const LOOK_MATERIAL: u32 = 8;
+/// The looks, as ground_paint.hlsli numbers them.
+const LOOK_CHECKER: u32 = 0;
+const LOOK_COLOR: u32 = 1;
+const LOOK_MATERIAL: u32 = 2;
 /// The roughness of a layer of a plain colour.
 const PLAIN_ROUGHNESS: f32 = 0.95;
 /// What `groundBiomes` says of a layer without a biome.
@@ -407,8 +408,8 @@ const NO_BIOME: u32 = 15;
 #[derive(Clone, Copy)]
 pub struct GroundConstants {
     /// By slot: the colour and roughness of the layer; its repeats per metre, the
-    /// strength of its relief and its flags, or for a look of the program how much
-    /// larger its pictures repeat; the edges of each of the `RULES`; then its amount,
+    /// strength of its relief and its flags, or for a checker how much larger than its
+    /// own its squares are; the edges of each of the `RULES`; then its amount,
     /// two unused and its look.
     pub layers: [[f32; 4]; GROUND_VECTORS * LAYERS],
     /// The slots of the stack, from the bottom up.
@@ -448,25 +449,22 @@ impl GroundConstants {
             let out = &mut constants.layers[GROUND_VECTORS * slot..][..GROUND_VECTORS];
             let [r, g, b] = layer.tint;
             let look = match layer.look {
-                Look::BuiltIn(look) => {
+                Look::Checker => {
                     out[0] = [r, g, b, 0.0];
-                    out[1] = [layer.repeat_m / layer.look.repeat_m(), 0.0, 0.0, 0.0];
-                    look
+                    out[1] = [layer.repeat_m / REPEAT_M, 0.0, 0.0, 0.0];
+                    LOOK_CHECKER
                 }
                 // A material that is not there yet, or not any more, leaves the layer
                 // its checker.
                 Look::Material(_) => {
                     out[0] = [r, g, b, 0.0];
                     out[1] = [1.0, 0.0, 0.0, 0.0];
-                    let Look::BuiltIn(checker) = Look::CHECKER else {
-                        unreachable!("the checker is a look of the program")
-                    };
-                    checker
+                    LOOK_CHECKER
                 }
                 Look::Color => {
                     out[0] = [r, g, b, PLAIN_ROUGHNESS];
                     out[1] = [1.0, 1.0, 0.0, 0.0];
-                    LOOK_COLOR as usize
+                    LOOK_COLOR
                 }
             };
             for (rule, (band, spec)) in layer.rules.iter().zip(&RULES).enumerate() {

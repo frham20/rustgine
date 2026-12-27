@@ -16,61 +16,19 @@ pub const LAYERS: usize = 16;
 /// The slot of the one layer of a new map.
 pub const BASE_SLOT: u8 = 0;
 
-/// A look that the program draws by itself.
-pub struct BuiltIn {
-    pub name: &'static str,
-    pub key: &'static str,
-    /// The size of one repeat of its pictures, in metres.
-    pub repeat_m: f32,
-}
-
-/// The looks of the program, by their numbers in ground_layers.hlsli.
-/// What files and tools call `Look::Color`, as they call the others by their keys.
+/// What files and tools call `Look::Checker` and `Look::Color`.
+pub const CHECKER_LOOK: &str = "checker";
 pub const PLAIN_LOOK: &str = "color";
-pub const BUILT_IN: [BuiltIn; 7] = [
-    BuiltIn {
-        name: "Meadow",
-        key: "meadow",
-        repeat_m: 2.0,
-    },
-    BuiltIn {
-        name: "Forest floor",
-        key: "forest_floor",
-        repeat_m: 1.7,
-    },
-    BuiltIn {
-        name: "Earth and gravel",
-        key: "earth",
-        repeat_m: 1.35,
-    },
-    BuiltIn {
-        name: "Rock",
-        key: "rock",
-        repeat_m: 3.6,
-    },
-    BuiltIn {
-        name: "Scree and pebbles",
-        key: "scree",
-        repeat_m: 3.2,
-    },
-    BuiltIn {
-        name: "Snow",
-        key: "snow",
-        repeat_m: 4.0,
-    },
-    // Squares of one metre, of white and of grey, under the tint of the layer.
-    BuiltIn {
-        name: "Checker",
-        key: "checker",
-        repeat_m: 2.0,
-    },
-];
+/// The keys of the looks of earlier versions, which the program no longer draws.
+pub const REMOVED_LOOKS: [&str; 6] = ["meadow", "forest_floor", "earth", "rock", "scree", "snow"];
 
 /// What a layer looks like.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Look {
-    /// One of `BUILT_IN`.
-    BuiltIn(usize),
+    /// White and grey squares of one metre under the tint of the layer. The look of
+    /// every layer until another is chosen, and of one whose material the library
+    /// lacks.
+    Checker,
     /// Its plain tint.
     Color,
     /// A material of the library, times the tint.
@@ -78,25 +36,16 @@ pub enum Look {
 }
 
 impl Look {
-    /// The look of every layer until another is chosen, and of one whose material the
-    /// library lacks.
-    pub const CHECKER: Self = Self::BuiltIn(6);
-
     /// Whether the layer shows its tint as its colour, and not pictures that the tint
     /// multiplies.
     pub fn is_bare(self) -> bool {
-        matches!(self, Self::CHECKER | Self::Color)
-    }
-
-    /// The size of one repeat until another is chosen, in metres.
-    pub fn repeat_m(self) -> f32 {
-        match self {
-            Self::BuiltIn(look) => BUILT_IN[look].repeat_m,
-            Self::Color | Self::Material(_) => 2.0,
-        }
+        matches!(self, Self::Checker | Self::Color)
     }
 }
 
+/// The metres that one repeat of a look covers until another is chosen: two squares of
+/// the checker, or one picture of a material.
+pub const REPEAT_M: f32 = 2.0;
 /// The least and the most metres that one repeat of a look covers.
 pub const REPEAT_RANGE: [f32; 2] = [0.25, 64.0];
 /// The tint of a new layer: dry sand.
@@ -218,8 +167,8 @@ impl Layer {
         Self {
             slot,
             name: name.to_owned(),
-            look: Look::CHECKER,
-            repeat_m: Look::CHECKER.repeat_m(),
+            look: Look::Checker,
+            repeat_m: REPEAT_M,
             tint,
             biome: None,
             automatic: true,

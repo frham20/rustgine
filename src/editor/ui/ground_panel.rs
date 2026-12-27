@@ -17,21 +17,13 @@ use crate::{
         tools::paint_tool::{Mode, MAX_RADIUS_M, MAX_STRENGTH, MIN_RADIUS_M, MIN_STRENGTH},
         EditorState,
     },
-    terrain::ground::{Ground, Layer, Look, BUILT_IN, LAYERS, REPEAT_RANGE, RULES},
+    terrain::ground::{Ground, Layer, Look, LAYERS, REPEAT_RANGE, RULES},
 };
 
 /// The gamma that the colour of the picker is shown with.
 const GAMMA: f32 = 2.2;
-/// The sRGB colour of each of the `BUILT_IN` looks, seen from afar.
-const SWATCHES: [[f32; 3]; BUILT_IN.len()] = [
-    [0.38, 0.47, 0.20],
-    [0.29, 0.23, 0.15],
-    [0.49, 0.39, 0.29],
-    [0.47, 0.45, 0.43],
-    [0.62, 0.58, 0.52],
-    [0.91, 0.93, 0.95],
-    [0.90, 0.90, 0.90],
-];
+/// The sRGB colour of the checker, seen from afar, before the tint.
+const CHECKER_SWATCH: [f32; 3] = [0.90, 0.90, 0.90];
 /// The height of a button of the brushes, in interface units.
 const TOOL_HEIGHT: f32 = 40.0;
 
@@ -63,7 +55,7 @@ fn layers(ui: &Ui, state: &mut EditorState) {
     let mut picked = None;
     for (place, layer) in ground.layers.iter().enumerate().rev() {
         let worn = match layer.look {
-            Look::BuiltIn(look) => BUILT_IN[look].name,
+            Look::Checker => "Checker",
             Look::Color => "Plain colour",
             Look::Material(id) => state.materials.name(id).unwrap_or("Missing material"),
         };
@@ -85,7 +77,7 @@ fn layers(ui: &Ui, state: &mut EditorState) {
             std::array::from_fn(|c| (base[c] * layer.tint[c].powf(1.0 / GAMMA)).min(1.0))
         };
         let (swatch, picture) = match layer.look {
-            Look::BuiltIn(look) => (Some(tinted(SWATCHES[look])), None),
+            Look::Checker => (Some(tinted(CHECKER_SWATCH)), None),
             Look::Color => (Some(tinted([1.0; 3])), None),
             Look::Material(_) => (None, Some(Picture::Material)),
         };
@@ -445,16 +437,8 @@ fn look_choice(
     column: f32,
 ) {
     let entries = state.materials.entries();
-    let mut looks = vec![Look::CHECKER];
-    let mut names = vec!["Checker".to_owned()];
-    for (look, built_in) in BUILT_IN.iter().enumerate() {
-        if Look::BuiltIn(look) != Look::CHECKER {
-            looks.push(Look::BuiltIn(look));
-            names.push(format!("Built-in: {}", built_in.name));
-        }
-    }
-    looks.push(Look::Color);
-    names.push("Plain colour".to_owned());
+    let mut looks = vec![Look::Checker, Look::Color];
+    let mut names = vec!["Checker".to_owned(), "Plain colour".to_owned()];
     for entry in entries {
         looks.push(Look::Material(entry.id));
         names.push(entry.name.clone());
@@ -469,10 +453,6 @@ fn look_choice(
     let before = chosen;
     let slot = layer.slot;
     if ui.combo(&format!("##layer_look{slot}"), &mut chosen, &names) && chosen != before {
-        // A layer that keeps its repeat takes that of its new look.
-        if layer.repeat_m == layer.look.repeat_m() {
-            layer.repeat_m = looks[chosen].repeat_m();
-        }
         // The tint that colours a checker would darken pictures, which take white.
         let own = layer.default_tint();
         match (layer.look.is_bare(), looks[chosen].is_bare()) {
@@ -484,8 +464,7 @@ fn look_choice(
     }
     tooltip(
         ui,
-        "A checker of the tint, a look that the program draws, a plain colour or a material \
-         of the Asset Library. The metalness and the cut out of a material are not used on the ground.",
+        "A checker of the tint, a plain colour or a material of the Asset Library. The metalness and the cut out of a material are not used on the ground.",
     );
     if known.is_none() {
         ui.text_warning("The layer shows its checker until the material is back.");

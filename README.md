@@ -5,7 +5,7 @@ Rustgine is a terrain editor and renderer written in Rust on Direct3D 12, for Wi
 ## Rendering
 
 - **Deferred, physically based** lighting, in HDR (with a calibration screen) or SDR.
-- **Terrain** tessellated on the GPU with continuous level of detail, on maps of 1 to 16 km, with cliffs, snow, scree and soil.
+- **Terrain** tessellated on the GPU with continuous level of detail, on maps of 1 to 16 km, with up to 16 layers of ground that wear the materials of the Asset Library.
 - **No draw distance:** mountains, hills, plains or a sea surround the map out to the horizon.
 - **Sky and atmosphere:** a Sun that you place by its elevation and azimuth, with glow, bloom and rays, haze, god rays.
 - **Clouds** in two layers at the height you choose, from cumulus to cumulonimbus and cirrus, with moving shadows.

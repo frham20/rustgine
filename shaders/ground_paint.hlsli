@@ -6,15 +6,9 @@
 
 Texture2D<uint2> groundPaintMap : register(t80);
 
-// The looks, as `GroundConstants` of `src/scene.rs` numbers them: those of the program,
-// then a plain colour and a material.
-static const uint LOOK_MEADOW = 0;
-static const uint LOOK_FOREST_FLOOR = 1;
-static const uint LOOK_EARTH = 2;
-static const uint LOOK_ROCK = 3;
-static const uint LOOK_SCREE = 4;
-static const uint LOOK_SNOW = 5;
-static const uint LOOK_CHECKER = 6;
+// The looks, as `GroundConstants` of `src/scene.rs` numbers them. A layer that is
+// neither a checker nor a plain colour wears a material.
+static const uint LOOK_CHECKER = 0;
 
 // The layers, each at its slot, whatever its place in the stack.
 float4 layerData(uint slot, uint at) { return groundLayers[GROUND_VECTORS * slot + at]; }

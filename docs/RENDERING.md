@@ -56,7 +56,7 @@ What each shader does, briefly:
 * `clouds_ps`: each layer is marched with a few samples toward the Sun; `silverLining` then adds, from the ray's transmittance alone, the light that a thin fringe sends on near the Sun.
 * `water_ps`: refraction of the bed, Fresnel, screen-space reflection with the sky as fallback for every ray that touches nothing, clouds, Sun glitter, shore fade, foam, horizon blend.
 * `output_ps`: the only place with tone mapping.
-* `terrain_ps`: the stack of layers of the ground, placed from height, slope and the landform maps, with the paint over it ([TERRAIN](TERRAIN.md#ground-materials-terraingroundrs-renderergroundrs-ground_stackhlsli)), rock detail (`geology.hlsli`), meadow tint shared with the blades.
+* `terrain_ps`: the stack of layers of the ground, placed from height, slope and the landform maps, with the paint over it ([TERRAIN](TERRAIN.md#ground-materials-terraingroundrs-renderergroundrs-ground_stackhlsli)), the checker and the materials (`geology.hlsli`), grass tint shared with the blades.
 * `road_ps` (`road.hlsl`): asphalt, gravel or dirt on the deck, then the shoulder, which goes into the colour that `terrain_ps` gives the ground there ([ROADS](ROADS.md#the-picture-roadsmeshrs-rendererroadsrs)).
 
 ### Clouds over frames
@@ -108,19 +108,19 @@ Main graphics root signature (`pipeline.rs`, `signature`):
 | 5 | `TERRAIN_PATCHES_ROOT` | root SRV `t7`: the patches of the ground of the view being drawn, or those of its water |
 | 6 | `TERRAIN_SURFACE_ROOT` | table `t3`, `t4`: the heights and the normals of the ground, for every stage, bound for the whole frame |
 | 7 | | table `t9`–`t11` G-buffer and depth |
-| 8 | `TERRAIN_TEXTURES_ROOT` | table `t12` terrain tiles **or** cloud noise (rebound by the cloud passes) |
+| 8 | `TERRAIN_TEXTURES_ROOT` | table `t12` pictures of the roads **or** cloud noise (rebound by the cloud passes) |
 | 9 | `INSTANCE_BASE_ROOT` | constant `b2` |
 | 10 | `GRASS_STATS_ROOT` | root SRV `t13` |
 | 11 | `CASCADE_ROOT` | constant `b3` |
-| 12 to 16 | `CLOUD_SHADOW_ROOT`, `LANDFORMS_ROOT`, `DETAIL_SLOPES_ROOT`, `WATER_SURFACE_ROOT`, `WATER_CLOUDS_ROOT` | tables `t15`, `t16`, `t17`, `t18`, `t19` |
-| 17 | `TREE_LIST_ROOT` | root SRV `t14`: the indices of the trees that the culling kept at the level and view being drawn, or of the first place of each copy of the models |
-| 18 | `MODEL_PICTURES_ROOT` | table `t22` to `t25`: the colour, the normals, the roughness and the metal of a model's material |
-| 19 | `MODEL_MATERIAL_ROOT` | eleven constants `b4`: the rest of that material, and for a conifer the height that it was grown at |
-| 20 | `GROUND_PICTURES_ROOT` | table `t32` to `t79`: the colours, normals and roughness of the materials of the 16 layers of the ground, a table for each frame slot |
-| 21 | `GROUND_PAINT_ROOT` | table `t80`: the paint of the ground, for every stage |
-| 22 | `GRASS_PICTURES_ROOT` | table `t81` to `t200`: the colours (from `t81`), normals (`t121`) and roughness (`t161`) of the materials of the blades of grass and of the 4 plants of each of the 8 biomes of the ground, a table for each frame slot |
-| 23 | `CLOUD_HISTORY_ROOT` | table `t26` to `t29`: the clouds of the last frame and how far their march went, the texels marched in this one and how far what they see lies |
-| 24 | `HORIZON_ROOT` | table `t21`: the haze at the horizon |
+| 12 to 15 | `CLOUD_SHADOW_ROOT`, `LANDFORMS_ROOT`, `WATER_SURFACE_ROOT`, `WATER_CLOUDS_ROOT` | tables `t15`, `t16`, `t18`, `t19` |
+| 16 | `TREE_LIST_ROOT` | root SRV `t14`: the indices of the trees that the culling kept at the level and view being drawn, or of the first place of each copy of the models |
+| 17 | `MODEL_PICTURES_ROOT` | table `t22` to `t25`: the colour, the normals, the roughness and the metal of a model's material |
+| 18 | `MODEL_MATERIAL_ROOT` | eleven constants `b4`: the rest of that material, and for a conifer the height that it was grown at |
+| 19 | `GROUND_PICTURES_ROOT` | table `t32` to `t79`: the colours, normals and roughness of the materials of the 16 layers of the ground, a table for each frame slot |
+| 20 | `GROUND_PAINT_ROOT` | table `t80`: the paint of the ground, for every stage |
+| 21 | `GRASS_PICTURES_ROOT` | table `t81` to `t200`: the colours (from `t81`), normals (`t121`) and roughness (`t161`) of the materials of the blades of grass and of the 4 plants of each of the 8 biomes of the ground, a table for each frame slot |
+| 22 | `CLOUD_HISTORY_ROOT` | table `t26` to `t29`: the clouds of the last frame and how far their march went, the texels marched in this one and how far what they see lies |
+| 23 | `HORIZON_ROOT` | table `t21`: the haze at the horizon |
 
 Static samplers: `s0` shadow comparison, `s1` anisotropic wrap, `s2` linear wrap (clouds), `s3` anisotropic clamp (landforms, normals of the ground, bloom).
 

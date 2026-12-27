@@ -39,32 +39,31 @@ pub const GRASS_STATS_ROOT: u32 = 10;
 pub const CASCADE_ROOT: u32 = 11;
 pub const CLOUD_SHADOW_ROOT: u32 = 12;
 pub const LANDFORMS_ROOT: u32 = 13;
-pub const DETAIL_SLOPES_ROOT: u32 = 14;
-pub const WATER_SURFACE_ROOT: u32 = 15;
+pub const WATER_SURFACE_ROOT: u32 = 14;
 /// The sky's clouds, for the water that is seen through them.
-pub const WATER_CLOUDS_ROOT: u32 = 16;
+pub const WATER_CLOUDS_ROOT: u32 = 15;
 /// The indices of the trees that the culling kept for the draw, `t14`.
-pub const TREE_LIST_ROOT: u32 = 17;
+pub const TREE_LIST_ROOT: u32 = 16;
 /// The pictures of the material of a model: its colour (`t22`), its normals (`t23`),
 /// its roughness (`t24`) and its metal (`t25`).
-pub const MODEL_PICTURES_ROOT: u32 = 18;
+pub const MODEL_PICTURES_ROOT: u32 = 17;
 /// The rest of the material of a model, `b4`: `MODEL_CONSTANTS` numbers.
-pub const MODEL_MATERIAL_ROOT: u32 = 19;
+pub const MODEL_MATERIAL_ROOT: u32 = 18;
 pub const MODEL_CONSTANTS: u32 = 11;
 /// The pictures of the materials of the layers of the ground: their colours (`t32`),
 /// their normals (`t48`) and their roughness (`t64`), 16 of each.
-pub const GROUND_PICTURES_ROOT: u32 = 20;
+pub const GROUND_PICTURES_ROOT: u32 = 19;
 /// The paint of the ground (`t80`), for the pixels and for the blades of grass.
-pub const GROUND_PAINT_ROOT: u32 = 21;
+pub const GROUND_PAINT_ROOT: u32 = 20;
 /// The pictures of the materials of the blades of grass and of the plants among them:
 /// their colours (`t81`), their normals (`t121`) and their roughness (`t161`), 5 of
 /// each for each biome.
-pub const GRASS_PICTURES_ROOT: u32 = 22;
+pub const GRASS_PICTURES_ROOT: u32 = 21;
 /// What lets a frame reuse the clouds of the last one: theirs, how far their march
 /// went, then the texels that this frame marched and how far what they see lies.
-pub const CLOUD_HISTORY_ROOT: u32 = 23;
+pub const CLOUD_HISTORY_ROOT: u32 = 22;
 /// The table of the air at the horizon, which the lighting, the water and the clouds read.
-pub const HORIZON_ROOT: u32 = 24;
+pub const HORIZON_ROOT: u32 = 23;
 /// The root constant of the passes that have no cascade to name: the size of a
 /// bloom level, or the number of levels that the output adds.
 pub const PASS_CONSTANT_ROOT: u32 = 1;
@@ -178,7 +177,6 @@ unsafe fn signature(device: &ID3D12Device) -> Result<ID3D12RootSignature> {
         (12, 1),
         (15, 1),
         (16, 1),
-        (17, 1),
         (18, 1),
         (19, 1),
         (22, 4),
@@ -276,11 +274,10 @@ unsafe fn signature(device: &ID3D12Device) -> Result<ID3D12RootSignature> {
     });
     params.push(table(5));
     params.push(table(6));
-    params.push(table(7));
     debug_assert_eq!(params.len() as u32, WATER_CLOUDS_ROOT + 1);
     params.push(root_descriptor(D3D12_ROOT_PARAMETER_TYPE_SRV, 14));
     debug_assert_eq!(params.len() as u32, TREE_LIST_ROOT + 1);
-    params.push(table(8));
+    params.push(table(7));
     debug_assert_eq!(params.len() as u32, MODEL_PICTURES_ROOT + 1);
     // The vertex shader of the conifers reads the material too.
     params.push(D3D12_ROOT_PARAMETER {
@@ -295,18 +292,18 @@ unsafe fn signature(device: &ID3D12Device) -> Result<ID3D12RootSignature> {
         },
     });
     debug_assert_eq!(params.len() as u32, MODEL_MATERIAL_ROOT + 1);
-    params.push(table(9));
+    params.push(table(8));
     debug_assert_eq!(params.len() as u32, GROUND_PICTURES_ROOT + 1);
     params.push(D3D12_ROOT_PARAMETER {
         ShaderVisibility: D3D12_SHADER_VISIBILITY_ALL,
-        ..table(10)
+        ..table(9)
     });
     debug_assert_eq!(params.len() as u32, GROUND_PAINT_ROOT + 1);
-    params.push(table(11));
+    params.push(table(10));
     debug_assert_eq!(params.len() as u32, GRASS_PICTURES_ROOT + 1);
-    params.push(table(12));
+    params.push(table(11));
     debug_assert_eq!(params.len() as u32, CLOUD_HISTORY_ROOT + 1);
-    params.push(table(13));
+    params.push(table(12));
     debug_assert_eq!(params.len() as u32, HORIZON_ROOT + 1);
     let shadow_sampler = D3D12_STATIC_SAMPLER_DESC {
         Filter: D3D12_FILTER_COMPARISON_MIN_MAG_LINEAR_MIP_POINT,
