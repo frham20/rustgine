@@ -227,19 +227,6 @@ pub fn tail_thrust(flow: &Flow, omega: f32, pitch: f32) -> f32 {
     root * root * pitch.signum() * factor - damping
 }
 
-/// The pitch of the tail rotor that gives `thrust`: the reverse of `tail_thrust`.
-pub fn tail_pitch_for(flow: &Flow, omega: f32, thrust: f32) -> f32 {
-    let mut pitch: f32 = 0.15;
-    // The factor of speed depends on the pitch, a little.
-    for _ in 0..3 {
-        let (factor, damping, _) = tail_factors(flow, omega, pitch);
-        let still = (thrust + damping) / factor.max(1.0e-3);
-        let root = still.abs().sqrt() + spec::TAIL_T2;
-        pitch = (root * root - spec::TAIL_T2.powi(2)) / spec::TAIL_T3 * still.signum();
-    }
-    pitch
-}
-
 /// The power that the tail rotor takes from the shaft, at this thrust.
 pub fn tail_power(flow: &Flow, omega: f32, thrust: f32) -> f32 {
     let area = PI * spec::TAIL_ROTOR_RADIUS_M.powi(2);

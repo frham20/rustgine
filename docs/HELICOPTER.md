@@ -22,36 +22,29 @@ A helicopter has three controls, and this is all that moves it:
 
 - the **cyclic** (the stick) leans the rotor, which turns the helicopter in pitch and roll. It does not move it: the lean of the helicopter does. Nose down it speeds up, nose up it slows down, banked it slides to that side in a hover and turns at speed;
 - the **collective** (the lever) is the thrust: up or down in a hover. Leaned, a part of the thrust goes ahead, so that holding the height takes more of it;
-- the **pedals** turn the nose, and nothing else. At speed the helicopter then flies sideways or backward along the same path, until its lean takes it elsewhere.
+- the **pedals** change the thrust of the tail rotor, which holds against the torque of the main one. They turn the nose, the more easily the slower it flies.
 
-From the ground: hold W for two seconds, let go, and lower the nose by 10° to 15°. The speed comes from the nose, and builds for as long as it is down. Bring the nose back near level to keep the speed. To turn, bank with the mouse and pull it a little toward you. To stop, raise the nose, and take the height that this gives back with S. The lever stays where it is left, so the climb is stopped with S and a descent with W, a tap at a time.
+Nothing corrects the player. Each control acts on the others, as on a real one: more collective is more torque, so the nose turns to the right until A holds it; at speed the nose rises until the stick goes further ahead; a turn with the pedals makes it lean. Pushed past what it can do, it rolls over or falls.
+
+From the ground: hold W until it rises, with A held in taps against the turn. Move the stick a little ahead, then most of the way back once the nose is 5° to 10° down. To stop, bring the nose up and lower the lever. A movement of the mouse is a push to start a turn or a tilt, and the opposite one stops it.
 
 ## Controls
 
-Each works one control, the same in a hover and at any speed.
+Each works one control and nothing else, the same in a hover and at any speed.
 
-| Input | With the flight assist |
+| Input | |
 |---|---|
 | W, S | the collective lever: up and down. Let go, it stays there. A tap moves it a little |
-| A, D | the pedals: turn the nose at 70°/s for as long as they are held |
-| Mouse away, toward you | leans the main rotor ahead and back: the nose goes down and up, and stays there |
-| Mouse left, right | leans the main rotor to the side: the helicopter rolls, and the bank stays |
+| A, D | the pedals: pushed for as long as they are held, then back to where they hold a hover |
+| Mouse away, toward you | leans the main rotor ahead and back: the nose goes down and up for as long as it leans |
+| Mouse left, right | leans the main rotor to the side: the helicopter rolls for as long as it leans |
 | Arrows | the same as the mouse: Up raises the nose, Down lowers it, Left and Right roll |
 | V or middle button held, mouse | looks around, the helicopter as if the mouse were left alone |
 | C | cockpit or camera behind |
 | Right button held | zooms |
 | Escape | leaves Play |
 
-## The flight assist
-
-A real Huey has no stabilization but the bar on its rotor: its pilot corrects all the time. A mouse and four keys give no hold of its controls, so by default (**Flight assist**) an assisting pilot works them, within their real travel, to hold what the player asks. It flies nothing by itself: it does not level the wings, hold the height, stop the drift or bank for a turn.
-
-- **Mouse.** 0.05° a count, at most 35° of pitch and 65° of roll, and the helicopter keeps the attitude that it is left with. A movement of the mouse and its opposite come back to where they started.
-- **Pedals.** The nose turns at one rate whatever the speed, as far as the tail rotor can. Let go, it holds its heading under 36 km/h. Over 72 km/h the tail brings the nose back to the path, which a bank bends.
-- **Collective.** The lever only moves with W and S, but for two limits: it stops, and comes back down, where the rotors ask for 100 % of torque, and it does not drop so fast that the rotor carries nothing.
-- **Unloaded rotor.** The nose goes down slower while the rotor carries less than 0.6 times the weight, and not at all under 0.1.
-
-Turned off, the mouse is the stick itself, which goes back to where it hovers once the mouse stops (**Stick centering**), W and S move the collective lever, A and D the pedals, nothing limits them, and the helicopter wanders as a Huey does.
+The stick stays where the mouse leaves it, and the status bar says where that is, from where it holds a hover. **Stick centering** makes it go back there once the mouse stops.
 
 The other parameters are the start (at the camera or at the entity, on the ground or in a hover), the gross weight, a factor of the engine power, the agility (below), the mouse (sensitivity, inverted), the turn of the model and the distance of the camera.
 
@@ -71,9 +64,9 @@ Added to the report, and **estimated**: the inertia of the rotor, the engine and
 **Changed from the real one**, so that it can be flown with a mouse:
 
 - **Agility** (3): its inertia, the delay of its disc and the hold of its stabilizer bar are divided by it. At 1 it answers as slowly as a real Huey.
-- **Its hub is stiffer.** A teetering rotor turns the helicopter only by its thrust. Nearly weightless, a real Huey rolls over by its tail rotor and may lose its mast. Here the disc always turns it as with at least 3.2 times its weight of thrust. With violent movements for minutes it can still be rolled over, more easily at a low agility.
+- **Its hub is stiffer.** A teetering rotor turns the helicopter only by its thrust. Nearly weightless, the stick of a real Huey does nothing, its tail rotor rolls it over and it may lose its mast. Here the disc turns it as with at least its weight of thrust, so that the stick always answers.
 - **Its blades stall softly**, near 3 g at 3,000 kg. The report has no stall.
-- **Its tail rotor stalls in the wind**: past about 6.5 m/s across, more wind changes its thrust little. In the report that grows without end, and at speed the pedals could not turn the nose past the side.
+- **Its tail rotor stalls in the wind**: past about 10 m/s across, more wind changes its thrust little. In the report that grows without end, and at speed the pedals could not turn the nose past the side.
 - The torque leaves out the flapping of the rates of the helicopter, for which the equations of the report are not made: a quick roll drove the rotor to 400 rpm out of nothing.
 
 ## Crashes and warnings
@@ -89,8 +82,9 @@ At 3,000 kg, the default, at sea level, from the simulation. NASA's report is at
 | Hover | about 60 % of torque |
 | Climb straight up at 100 % of torque | about 11 m/s |
 | Most in level flight at 100 % of torque | about 215 km/h |
-| Bank of 30° with a quick movement of the mouse | about 0.7 s |
-| Turn with A or D, in a hover and at 150 km/h | about 70°/s |
+| Stick a tenth of its travel to the right, from a hover | 6° of bank after 1 s, 10° after 2 s |
+| Stick a tenth of its travel ahead, from a hover | 9° nose down after 2 s, 20° after 4 s |
+| Turn with A or D held in a hover | about 50°/s to 80°/s |
 
 ## Looks
 

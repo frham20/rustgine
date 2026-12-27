@@ -66,7 +66,7 @@ pub const TAIL_T2: f32 = 35.7;
 pub const TAIL_T3: f32 = 31_100.0;
 pub const TAIL_T4: f32 = 217.4;
 /// About the most of that speed that still takes thrust from it.
-pub const TAIL_WIND_M_S: f32 = 6.5;
+pub const TAIL_WIND_M_S: f32 = 10.0;
 /// The pitch of its blades with the pedals in the middle, and per metre of pedal, with
 /// its stops: the left pedal gives the most.
 pub const TAIL_PITCH_CENTER: f32 = 0.119;

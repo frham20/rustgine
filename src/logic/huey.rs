@@ -61,7 +61,6 @@ pub struct Huey {
     mass_kg: f32,
     power: f32,
     agility: f32,
-    assist: bool,
     sensitivity: f32,
     centering: f32,
     inverted: bool,
@@ -81,7 +80,6 @@ impl Default for Huey {
             mass_kg: tuning.mass_kg,
             power: tuning.power,
             agility: tuning.agility,
-            assist: controls.assist,
             sensitivity: controls.sensitivity,
             centering: controls.centering,
             inverted: false,
@@ -121,7 +119,6 @@ impl Huey {
             stick,
             sensitivity: self.sensitivity,
             centering: self.centering,
-            assist: self.assist,
         }
     }
 }
@@ -170,25 +167,17 @@ impl GameLogic for Huey {
             "%.1f",
             &mut self.agility,
         );
-        visitor.flag(
-            "Flight assist",
-            "An assisting pilot holds what the controls ask: the helicopter keeps the \
-             attitude that the mouse gives it, and A and D turn it at a steady rate. Off, \
-             the mouse and the keys are the controls themselves, and the helicopter wanders \
-             as a Huey does.",
-            &mut self.assist,
-        );
         visitor.number(
             "Mouse sensitivity",
-            "How much a movement of the mouse tilts the helicopter or moves the stick.",
+            "How far a movement of the mouse moves the stick, which leans the rotor.",
             [0.2, 4.0],
             "%.2f",
             &mut self.sensitivity,
         );
         visitor.number(
             "Stick centering",
-            "Without the flight assist: how fast the stick goes back to where it hovers once the \
-             mouse stops. 0 leaves it where it is.",
+            "How fast the stick goes back to where it holds a hover once the mouse stops. 0 \
+             leaves it where it is.",
             [0.0, 6.0],
             "%.1f",
             &mut self.centering,
@@ -365,8 +354,8 @@ impl GameLogic for Huey {
         };
         Some(format!(
             "{warning}Collective {:.0} %   Torque {:.0} %   Rotor {:.0} rpm   {:.0} km/h   \
-             {:+.1} m/s   {:.0} m above ground   |   W/S collective   A/D pedals   \
-             Mouse or arrows: rotor   V: look   C: view   \
+             {:+.1} m/s   {:.0} m above ground   Stick {:+.0} % right {:+.0} % ahead   |   \
+             W/S collective   A/D pedals   Mouse or arrows: rotor   V: look   C: view   \
              Right button: zoom",
             helicopter.collective() * 100.0,
             helicopter.torque() * 100.0,
@@ -374,6 +363,8 @@ impl GameLogic for Huey {
             helicopter.speed() * KMH,
             helicopter.climb(),
             flying.height,
+            helicopter.stick().x * 100.0,
+            helicopter.stick().y * -100.0,
         ))
     }
 }
