@@ -1,14 +1,15 @@
 //! The logic of the biplane: it flies the airplane of `crate::airplane` with the keys and
-//! the mouse, keeps the camera behind it, and brings the entity and its model along.
+//! the mouse, keeps the camera on it, and brings the entity and its model along.
 
 use super::{Context, GameLogic, Visitor};
 use crate::{
     airplane::{
-        chase::{Chase, DISTANCE_M},
+        chase::{Chase, DISTANCE_M, PILOT_EYE},
         looks, rig, Airplane, Controls, Tuning,
     },
+    camera::Lens,
     ecs::{component::Model, transform::Transform},
-    interface::{Input, MouseButton, VK_A, VK_D, VK_S, VK_W},
+    interface::{Input, MouseButton, VK_A, VK_C, VK_D, VK_S, VK_V, VK_W},
     scene::ModelInstance,
     terrain::{floor::Floor, map::TerrainMap},
 };
@@ -18,8 +19,11 @@ use glam::{Mat4, Quat, Vec2, Vec3};
 const KMH: f32 = 3.6;
 /// How long the status bar says that the airplane hit the ground.
 const CRASH_SECONDS: f32 = 4.0;
+/// The field of view in the cockpit, and what zooming leaves of the field of view.
+const COCKPIT_FOV_DEG: f32 = 72.0;
+const ZOOM: f32 = 0.5;
 
-/// The airplane and the camera behind it, once the game has started.
+/// The airplane and the camera on it, once the game has started.
 struct Flying {
     airplane: Airplane,
     chase: Chase,
@@ -27,6 +31,10 @@ struct Flying {
     scale: Vec3,
     /// The height above the ground.
     height: f32,
+    /// The lens of the camera that the game started with, and how far it is zoomed, from
+    /// 0 to 1.
+    lens: Lens,
+    zoom: f32,
 }
 
 pub struct Biplane {
@@ -159,7 +167,7 @@ impl GameLogic for Biplane {
         );
         visitor.number(
             "Camera distance",
-            "From the camera to the airplane that it follows.",
+            "From the camera behind to the airplane.",
             [8.0, 80.0],
             "%.0f m",
             &mut self.camera_m,
@@ -206,6 +214,8 @@ impl GameLogic for Biplane {
             chase,
             scale,
             height: self.altitude_m,
+            lens: player.camera.lens,
+            zoom: 0.0,
         });
     }
 
@@ -213,29 +223,50 @@ impl GameLogic for Biplane {
         let Some(player) = &context.player else {
             return;
         };
-        // While the middle button is held, the mouse turns the camera around the
-        // airplane, and the stick is as if the mouse were left alone.
-        let looking = player.input.is_mouse_down(MouseButton::Middle);
+        // While V or the middle button is held, the mouse looks around, and the stick
+        // is as if the mouse were left alone.
+        let looking =
+            player.input.is_mouse_down(MouseButton::Middle) || player.input.is_key_down(VK_V);
         let around = looking.then_some(player.look);
         let stick = if looking { Vec2::ZERO } else { player.look };
         let controls = self.controls(player.input, stick);
+        let switch = player.input.is_key_pressed(VK_C);
+        let zooming = player.input.is_mouse_down(MouseButton::Right);
         let Some(flying) = &mut self.flying else {
             return;
         };
         let floor = Floor::new(context.map);
         let ground = surface(&floor, context.map);
+        flying.chase.cockpit ^= switch;
         if flying.airplane.update(context.seconds, controls, &ground) {
+            let cockpit = flying.chase.cockpit;
             flying.chase = Chase::new(&flying.airplane, self.camera_m);
+            flying.chase.cockpit = cockpit;
         }
         let at = flying.airplane.pose().position;
         flying.height = at.y - ground(Vec2::new(at.x, at.z));
         flying
             .chase
             .update(context.seconds, &flying.airplane, around);
+        let target = f32::from(u8::from(zooming));
+        flying.zoom += (target - flying.zoom) * (1.0 - (-12.0 * context.seconds).exp());
+        let turn = self.turn_deg.to_radians();
+        let eye = eye(context, flying.scale, turn).unwrap_or(PILOT_EYE);
         if let Some(player) = &mut context.player {
-            flying.chase.place(player.camera, &flying.airplane, &ground);
+            flying
+                .chase
+                .place(player.camera, &flying.airplane, eye, &ground);
+            let fov = if flying.chase.cockpit {
+                COCKPIT_FOV_DEG
+            } else {
+                flying.lens.fov_deg
+            };
+            player.camera.lens = Lens {
+                fov_deg: fov * (1.0 - (1.0 - ZOOM) * flying.zoom),
+                ..flying.lens
+            };
         }
-        show(context, flying, self.turn_deg.to_radians());
+        show(context, flying, turn);
     }
 
     fn status(&self) -> Option<String> {
@@ -250,13 +281,23 @@ impl GameLogic for Biplane {
         };
         Some(format!(
             "{warning}Throttle {:.0} %   {:.0} rpm   {:.0} km/h   {:.0} m above ground   |   \
-             W/S throttle   A/D rudder   Mouse: stick (roll and pitch)   Middle button: look around",
+             W/S throttle   A/D rudder   Mouse: stick   V: look   C: view   Right button: zoom",
             airplane.throttle() * 100.0,
             airplane.rpm(),
             airplane.speed() * KMH,
             flying.height,
         ))
     }
+}
+
+/// Where the model of the entity has the eyes of its pilot, if it says it and is loaded.
+fn eye(context: &Context, scale: Vec3, turn: f32) -> Option<Vec3> {
+    let model = context.world.get::<Model>(context.entity?)?.model?;
+    let (min, max) = context.models.bounds(model)?;
+    rig::eye(
+        context.models.bones(model)?,
+        looks::fit([min, max], turn, scale),
+    )
 }
 
 /// Brings the entity to where the airplane is, and shows the airplane: the model of the

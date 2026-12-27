@@ -1,7 +1,8 @@
 //! Moves the parts of the model of the airplane that have bones, found by their names:
 //! `propeller` (or `prop`), `aileron`, `elevator`, `rudder` and `tail wheel`. Each turns
 //! about its own place: the model must have its bones on the shaft and on the hinges.
-//! The others follow the bone that they hang from.
+//! The others follow the bone that they hang from. `cockpit camera` does not move: it is
+//! where the eyes of the pilot are.
 
 use super::{spec, Airplane};
 use crate::models::model::{words, Bone};
@@ -34,6 +35,14 @@ fn part(name: &str) -> Option<Part> {
     } else {
         None
     }
+}
+
+/// Where the eyes of the pilot are in the body, if the model says it.
+pub fn eye(bones: &[Bone], fit: Mat4) -> Option<Vec3> {
+    let bone = bones
+        .iter()
+        .find(|bone| words(&bone.name) == ["cockpit", "camera"])?;
+    Some(fit.transform_point3(bone.rest.w_axis.truncate()))
 }
 
 /// How a part at `at` is turned, in the space of the body. An aileron is that of the side

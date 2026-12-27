@@ -1,15 +1,21 @@
-//! The camera behind the airplane: it looks the way that the airplane goes, level with
-//! the horizon, so that the bank and the angle of the nose are seen. The mouse can turn
-//! it around the airplane for a while.
+//! The two views of the airplane. Behind it, the camera looks the way that the airplane
+//! goes, level with the horizon, so that the bank and the angle of the nose are seen. In
+//! the cockpit, it is the eyes of the pilot, which turn with all of the airplane. The mouse
+//! can look around for a while.
 
 use super::Airplane;
 use crate::camera::{Camera, LOOK_SENSITIVITY};
-use glam::{Vec2, Vec3};
+use glam::{Quat, Vec2, Vec3};
 use std::f32::consts::{PI, TAU};
 
 /// From the camera to what it looks at, unless another distance is asked for.
 pub const DISTANCE_M: f32 = 18.0;
-/// What it looks at is this high above the center of mass.
+/// The eyes of the pilot in the body, in the rear cockpit, for a model that does not say
+/// where they are.
+pub const PILOT_EYE: Vec3 = Vec3::new(0.0, 0.95, 1.25);
+/// The farthest that the pilot turns their head.
+const MAX_HEAD_YAW: f32 = 2.6;
+/// What the camera behind looks at is this high above the center of mass.
 const TARGET_M: f32 = 1.5;
 /// How much the camera looks down on the way of the airplane, in radians.
 const TILT: f32 = 0.1;
@@ -26,6 +32,7 @@ const CLEARANCE_M: f32 = 1.5;
 
 pub struct Chase {
     distance: f32,
+    pub cockpit: bool,
     yaw: f32,
     pitch: f32,
     /// How far the mouse has turned it from where it follows: in yaw and in pitch.
@@ -38,22 +45,29 @@ impl Chase {
     pub fn new(airplane: &Airplane, distance: f32) -> Self {
         Self {
             distance,
+            cockpit: false,
             yaw: airplane.yaw(),
             pitch: 0.0,
             around: Vec2::ZERO,
         }
     }
 
-    /// `mouse` is how far the mouse moved, in pixels, while it turns the camera around
-    /// the airplane; without it the camera comes back behind.
+    /// `mouse` is how far the mouse moved, in pixels, while it looks around; without it
+    /// the view comes back ahead.
     pub fn update(&mut self, seconds: f32, airplane: &Airplane, mouse: Option<Vec2>) {
         match mouse {
             Some(mouse) => {
                 let turned = self.around + Vec2::new(mouse.x, -mouse.y) * LOOK_SENSITIVITY;
-                // The short way back is never more than half a turn.
-                self.around.x = (turned.x + PI).rem_euclid(TAU) - PI;
-                self.around.y =
-                    (self.pitch + turned.y).clamp(-MAX_LOOK_PITCH, MAX_LOOK_PITCH) - self.pitch;
+                // In the cockpit the view turns from the airplane, behind it from the
+                // way that the camera follows.
+                let base = if self.cockpit { 0.0 } else { self.pitch };
+                self.around.x = if self.cockpit {
+                    turned.x.clamp(-MAX_HEAD_YAW, MAX_HEAD_YAW)
+                } else {
+                    // The short way back is never more than half a turn.
+                    (turned.x + PI).rem_euclid(TAU) - PI
+                };
+                self.around.y = (base + turned.y).clamp(-MAX_LOOK_PITCH, MAX_LOOK_PITCH) - base;
             }
             None => self.around *= (-RETURN_RATE * seconds).exp(),
         }
@@ -68,9 +82,31 @@ impl Chase {
         self.pitch += (pitch - self.pitch) * ease;
     }
 
-    /// Puts `camera` in its place. `ground` is the height of what is under it.
-    pub fn place(&self, camera: &mut Camera, airplane: &Airplane, ground: impl Fn(Vec2) -> f32) {
-        let target = airplane.pose().position + Vec3::Y * TARGET_M;
+    /// Puts `camera` in its place. `eye` is that of the pilot in the body, and `ground`
+    /// the height of what is under a place.
+    pub fn place(
+        &self,
+        camera: &mut Camera,
+        airplane: &Airplane,
+        eye: Vec3,
+        ground: impl Fn(Vec2) -> f32,
+    ) {
+        let pose = airplane.pose();
+        if self.cockpit {
+            let head = pose.rotation
+                * Quat::from_rotation_y(-self.around.x)
+                * Quat::from_rotation_x(self.around.y);
+            camera.eye = pose.position + pose.rotation * eye;
+            camera.look_along(head * Vec3::NEG_Z);
+            // The turn about the view that keeps the horizon where the pilot sees it.
+            let right = Vec3::new(camera.yaw.cos(), 0.0, camera.yaw.sin());
+            let up = right.cross(camera.forward());
+            let top = head * Vec3::Y;
+            camera.roll = top.dot(right).atan2(top.dot(up));
+            return;
+        }
+        let target = pose.position + Vec3::Y * TARGET_M;
+        camera.roll = 0.0;
         camera.yaw = (self.yaw + self.around.x).rem_euclid(TAU);
         camera.pitch = (self.pitch - TILT + self.around.y).clamp(-MAX_LOOK_PITCH, MAX_LOOK_PITCH);
         camera.eye = target - camera.forward() * self.distance;

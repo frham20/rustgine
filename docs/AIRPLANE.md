@@ -8,7 +8,7 @@ Play flies a Super Stearman 450: a Boeing-Stearman biplane whose engine was chan
 | `airplane/spec.rs` | every number of the airplane, with which ones are published and which are estimates |
 | `airplane/aero.rs` | the surfaces that lift, the fuselage, the engine and its propeller |
 | `airplane/pilot.rs` | the throttle lever, the pedals and the stick that the keys and the mouse move |
-| `airplane/chase.rs` | the camera behind |
+| `airplane/chase.rs` | the camera behind and the view from the cockpit |
 | `airplane/looks.rs` | where the model of the entity goes, and the placeholder |
 | `airplane/rig.rs` | the bones of the model, found and moved |
 
@@ -22,7 +22,9 @@ Play flies a Super Stearman 450: a Boeing-Stearman biplane whose engine was chan
 | A, D | the rudder, to the left and to the right, as long as the key is held |
 | Mouse left, right | rolls with the ailerons |
 | Mouse toward you, away | raises and lowers the nose with the elevator |
-| Middle button held, mouse | turns the camera around the airplane; the stick goes back to the middle as if the mouse were left alone. Released, the camera comes back behind |
+| C | cockpit or camera behind |
+| V or middle button held, mouse | looks around: the camera turns around the airplane, or the pilot turns their head; the stick goes back to the middle as if the mouse were left alone. Released, the view comes back ahead |
+| Right button held | zooms |
 | Escape | leaves Play |
 
 The mouse moves a stick: it stays where it is while the mouse moves, and goes back to the middle once it stops (**Stick centering**). Past 40 m/s the air holds the stick and the pedals back: they go as much less far as it pushes harder, so that a sudden pull does not tear the wing from the air. A push of the stick keeps at least 30 % of its way, which only matters past 263 km/h: without it the trim raises the nose out of any fast dive.
@@ -66,10 +68,11 @@ The model of the entity is placed by its box: its wheels, its nose and its middl
 | Elevator | `elevator` | up with the stick back |
 | Rudder | `rudder` | to the side of the pedal |
 | Tail wheel | `tail wheel` | steers with the rudder |
+| Eyes | `cockpit camera` | nothing: its place is that of the eyes in the cockpit view, which looks ahead whatever way the bone points. Without it they are in the rear cockpit of the real one |
 
 ## Limits
 
 - The main wheels of the model do not turn. A model without bones moves in one piece.
 - No landing, no take-off, no damage, no wind, no sound, no instruments but the status bar.
 - The mass, the inertia and the aerodynamic coefficients are estimates.
-- The camera stays level: it does not roll with the airplane.
+- The camera behind stays level: only the cockpit view rolls with the airplane.
