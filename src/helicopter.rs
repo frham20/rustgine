@@ -17,7 +17,8 @@ use std::f32::consts::{FRAC_PI_2, PI, TAU};
 const STEP: f32 = 1.0 / 240.0;
 /// The most time that a slow frame makes the physics catch up with.
 const MAX_CATCH_UP: f32 = 0.1;
-const GRAVITY_M_S2: f32 = 9.81;
+/// Twice the real one, so that the rotor and its loss are felt at once, as in an arcade.
+const GRAVITY_M_S2: f32 = 20.0;
 const DEGREE: f32 = PI / 180.0;
 
 /// The tilt for each count of the mouse, at sensitivity 1.
@@ -33,31 +34,33 @@ const YAW_SECONDS: f32 = 0.15;
 /// The turn with A or D held, in rad/s.
 const YAW_RATE: f32 = 70.0 * DEGREE;
 /// What the air takes from the speed ahead, back and to the side: a part of it each
-/// second, and a part of it for each m/s of it. Level flight with a nose 30° down is at 45 m/s.
+/// second, and a part of it for each m/s of it. Level flight with a nose 30° down is at 82 m/s.
 const DRAG_AHEAD: f32 = 0.06;
 const DRAG_BACK: f32 = 0.25;
 const DRAG_SIDE: f32 = 0.25;
-const DRAG_SQUARE: f32 = 0.0015;
+const DRAG_SQUARE: f32 = 0.001;
 
 /// The power at which the rotor pushes one weight, which holds a level helicopter. All of
 /// it pushes two.
 const HOLD_POWER: f32 = 0.5;
-/// The climb at full power, level, and the fall with nothing from the rotor, in m/s. The
-/// air holds back a rotor that carries the helicopter far more than one that does not.
-const MOST_CLIMB: f32 = 12.0;
-const MOST_FALL: f32 = 45.0;
+/// The climb at full power, level, the descent that a rotor which carries the helicopter
+/// comes to with all of the weight left over, and the fall with nothing from it, in m/s.
+/// The air holds back a rotor that carries far more than one that does not.
+const MOST_CLIMB: f32 = 25.0;
+const MOST_SINK: f32 = 14.0;
+const MOST_FALL: f32 = 80.0;
 /// How fast W and S move the power as they are pressed, then held, a part of all of it a
 /// second, and how long that takes.
-const POWER_RATES: (f32, f32) = (0.15, 0.4);
-const POWER_SECONDS: f32 = 0.6;
+const POWER_RATES: (f32, f32) = (0.3, 1.2);
+const POWER_SECONDS: f32 = 0.4;
 /// It leaves the ground over this power.
 const LIFT_POWER: f32 = 0.52;
 
 /// What breaks it as it touches the ground: sinking faster than the first, or moving
 /// faster than the second. Sinking faster than the third is felt.
-const BREAKING_M_S: f32 = 6.0;
+const BREAKING_M_S: f32 = 9.0;
 const BREAKING_SLIDE_M_S: f32 = 15.0;
-const HARD_M_S: f32 = 3.5;
+const HARD_M_S: f32 = 5.0;
 /// What the ground takes from a slide, in m/s².
 const FRICTION_M_S2: f32 = 6.0;
 /// Of the skids: four places each, and the tail skid.
@@ -383,7 +386,12 @@ impl Helicopter {
         // A rotor that carries the helicopter settles its climb or its descent quickly.
         // With the power cut or the mast leaned over, little holds it back: it falls.
         let carried = (axis.y * push / GRAVITY_M_S2).clamp(0.0, 1.0).powi(2);
-        let settled = carried / MOST_CLIMB + (1.0 - carried) / MOST_FALL;
+        let most = if self.velocity.y > 0.0 {
+            MOST_CLIMB
+        } else {
+            MOST_SINK
+        };
+        let settled = carried / most + (1.0 - carried) / MOST_FALL;
         let air = self.velocity.y * GRAVITY_M_S2 * settled;
         self.velocity += (axis * push - drag - Vec3::Y * (GRAVITY_M_S2 + air)) * STEP;
     }
@@ -647,13 +655,13 @@ mod tests {
         assert!(leaned(80.0, Some(1.0)).0 < -30.0);
     }
 
-    /// With the power cut it drops: 15 m/s down after two seconds.
+    /// With the power cut it drops: 30 m/s down after two seconds.
     #[test]
     fn it_drops_with_the_power_cut() {
         let mut helicopter = at(500.0, true);
         helicopter.power = 0.0;
         fly(&mut helicopter, 2.0, NONE, Vec2::ZERO);
-        assert!(helicopter.climb() < -14.0, "{}", helicopter.climb());
+        assert!(helicopter.climb() < -25.0, "{}", helicopter.climb());
     }
 
     /// There is no limit to the tilt: it rolls and loops all the way round, and upside

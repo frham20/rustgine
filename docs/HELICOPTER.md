@@ -20,7 +20,7 @@ Each does one thing, the same in a hover and at any speed.
 |---|---|
 | Mouse away, toward you | tilts the nose down and up: it goes ahead, slows, then goes back |
 | Mouse left, right | rolls it: it goes to that side |
-| W, S | the power: up and down, all the way while held |
+| W, S | the power: up and down, all the way in about a second while held |
 | A, D | the tail: turns the helicopter about its mast at 70°/s for as long as they are held |
 | Arrows | the same as the mouse: Up raises the nose, Down lowers it, Left and Right roll |
 | V or middle button held, mouse | looks around, the tilt left as it is |
@@ -31,19 +31,19 @@ Each does one thing, the same in a hover and at any speed.
 ## How it flies
 
 - **Tilt.** A count of the mouse is 0.06°, about the helicopter's own axes, with no limit: it rolls and loops all the way round. Banked, pulling the mouse back turns it. The tilt stays where the mouse leaves it: nothing levels it. Under 1.5° it does not move the helicopter.
-- **Height.** It comes from the power and the tilt together. The rotor pushes along the mast as hard as the power says, times the square of the cosine of the tilt and no less than a quarter of it. What holds the helicopter up is thus the cube of the cosine, far more than the real loss, so that a lean is felt. Level, 50 % holds the height and 100 % climbs at 12 m/s. With the power cut or the mast leaned far over, nothing holds it back and it falls, at up to 45 m/s. Leaning, holding the height takes more power, and with less it sinks:
+- **Height.** It comes from the power and the tilt together. The rotor pushes along the mast as hard as the power says, times the square of the cosine of the tilt and no less than a quarter of it. What holds the helicopter up is thus the cube of the cosine, far more than the real loss, so that a lean is felt. It weighs twice what it would, so that the power and its loss are felt at once. Level, 50 % holds the height and 100 % climbs at 25 m/s. With the power cut or the mast leaned far over, nothing holds it back and it falls: 30 m/s after two seconds, and up to 80 m/s. Leaning, holding the height takes more power, and with less it sinks:
 
   | Tilt | Power that holds the height | Descent at 50 % power |
   |---|---|---|
   | 0° | 50 % | none |
-  | 15° | 55 % | 1.4 m/s |
-  | 30° | 77 % | 7 m/s |
-  | 37° | 100 % | 13 m/s |
-  | 45° | none: it sinks | 22 m/s |
+  | 15° | 55 % | 1.6 m/s |
+  | 30° | 77 % | 9 m/s |
+  | 37° | 100 % | 18 m/s |
+  | 45° | none: it sinks | 32 m/s |
   | 90° | none | a fall |
 
   The status line shows that power for the tilt of the moment. The power stays where it is left, from 0 to 100 % with no stop between.
-- **Speed.** The push of the rotor is all that moves it, with the weight and the air. It goes where the mast leans, and faster with more power. Holding its height with the nose 30° down, about 45 m/s (160 km/h). The air slows it more backward and sideways.
+- **Speed.** The push of the rotor is all that moves it, with the weight and the air. It goes where the mast leans, and faster with more power. Holding its height with the nose 30° down, it passes 200 km/h in about ten seconds and ends near 300 km/h. The air slows it more backward and sideways.
 - **Turning.** A and D turn it about the mast, not about the vertical: banked, they also raise or lower the nose, and the rotor goes on pushing the same way. Turning the nose does not turn the flight by itself: the air against the side of the fuselage brings it round in a few seconds. Rolling alone does not turn it.
 - **Taking off and landing.** Hold W. To land, bring it back level, stop over the place and take a little power away: with 40 % to 48 %, it sinks softly. On the ground the mouse and A and D do nothing.
 
@@ -51,7 +51,7 @@ The other parameters are the start (at the camera or at the entity, on the groun
 
 ## Crashes
 
-It starts again where it started after touching the ground while sinking faster than 6 m/s or moving faster than 54 km/h or tilted more than 40°, striking the ground with the rotor, the tail or the airframe, or reaching the water. Trees and entities are not solid. The status bar says why it crashed, and when it landed hard.
+It starts again where it started after touching the ground while sinking faster than 9 m/s or moving faster than 54 km/h or tilted more than 40°, striking the ground with the rotor, the tail or the airframe, or reaching the water. Trees and entities are not solid. The status bar says why it crashed, and when it landed hard.
 
 ## Looks
 
