@@ -366,9 +366,6 @@ pub fn package(
     };
     for &(name, file, at) in barks {
         let bark = &materials.bark[at];
-        // A file has the upper end of a picture first.
-        let [color, normal, roughness] =
-            [&bark.maps.color, &bark.maps.normal, &bark.roughness].map(Texture::flipped);
         scene.material(
             2,
             &scope,
@@ -377,10 +374,14 @@ pub fn package(
                 (
                     Input::Color { cut_out: false },
                     &format!("{file}_color"),
-                    &color,
+                    &bark.maps.color,
                 ),
-                (Input::Normal, &format!("{file}_normal"), &normal),
-                (Input::Roughness, &format!("{file}_roughness"), &roughness),
+                (Input::Normal, &format!("{file}_normal"), &bark.maps.normal),
+                (
+                    Input::Roughness,
+                    &format!("{file}_roughness"),
+                    &bark.roughness,
+                ),
             ],
             1.0,
         )?;
@@ -504,4 +505,42 @@ fn level_variants(scene: &mut Scene, depth: usize) {
     scene.line(depth + 1, "string lod = \"lod0\"");
     scene.line(depth, "}");
     scene.line(depth, "prepend variantSets = \"lod\"");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{ecs::id::MaterialId, models::picture, trees::params::PRESETS};
+
+    /// The bark of a material stands in its file as the picture of the library does.
+    #[test]
+    fn the_file_of_a_bark_has_the_upper_end_first() {
+        let mut params = PRESETS[0].1;
+        params.trunk_material = MaterialId::from_bits(1);
+        // The lower end first, as a branch takes it.
+        let texture = Texture {
+            size: [1, 2],
+            rgba: vec![20, 0, 0, 255, 10, 0, 0, 255],
+        };
+        let mut bark = Materials::new(&params, [None, None]).bark[TRUNK].clone();
+        bark.maps.color = texture;
+        bark.assigned = true;
+        let package = package(&params, [Some(bark), None], ExportSettings::default());
+        let bytes = package.expect("the tree is packaged").bytes;
+        // The scene names the file too, but no picture follows it there.
+        let name = b"textures/trunk_color.png";
+        let start = bytes
+            .windows(name.len())
+            .enumerate()
+            .filter(|(_, window)| window == name)
+            .find_map(|(at, _)| {
+                let after = &bytes[at + name.len()..];
+                let near = &after[..after.len().min(100)];
+                let png = near.windows(4).position(|window| window == b"\x89PNG")?;
+                Some(at + name.len() + png)
+            })
+            .expect("the colour of the trunk is in the package");
+        let decoded = picture::decode(&bytes[start..]).expect("a PNG");
+        assert_eq!([decoded.rgba[0], decoded.rgba[4]], [10, 20]);
+    }
 }
