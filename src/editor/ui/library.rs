@@ -12,7 +12,7 @@ use super::{
 };
 use crate::{
     camera::Camera,
-    ecs::component::Model,
+    ecs::{component::Model, id::MaterialId},
     editor::{asset_tree::FolderId, assets::Asset, EditorState},
     interface::{Sketch, VK_D, VK_DELETE, VK_F2, VK_HOME, VK_S},
     renderer::{RenderMode, Renderer, SceneView},
@@ -238,7 +238,11 @@ pub fn panels(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
     let library = &mut shell.library;
     match library.workspace {
         Workspace::Scene => {}
-        Workspace::Trees => trees(ui, state),
+        Workspace::Trees => {
+            if let Some(material) = trees(ui, state) {
+                library.open(state, Asset::Material(material));
+            }
+        }
         Workspace::Biomes => {
             view_panel::toolbar(ui, &mut library.render_mode);
             biome_panel::draw(ui, state, &mut library.error);
@@ -275,14 +279,17 @@ pub fn panels(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
     dialogs(ui, state, &mut shell.library);
 }
 
-fn trees(ui: &Ui, state: &mut EditorState) {
+/// The windows of the tree editor. Returns the material that they ask to open.
+fn trees(ui: &Ui, state: &mut EditorState) -> Option<MaterialId> {
     let mut ground = state.map.ground.clone();
-    if tree_panel::parameters(ui, &mut state.tree_editor, &mut ground) {
+    let done = tree_panel::parameters(ui, &mut state.tree_editor, &mut ground, &state.materials);
+    if done.replaced {
         // Taking the tree for the map is one step that Undo takes back.
         state.edit_ground(ground);
     }
     tree_export::draw(ui, &mut state.tree_editor);
     tree_preview::toolbar(ui, &mut state.tree_editor);
+    done.open
 }
 
 /// The view of the open asset, and the keys, once per frame. `patch` says whether the
@@ -613,7 +620,7 @@ impl<'a> Tree<'a> {
                 ),
                 Asset::Material(_) => (
                     Picture::Material,
-                    "Material. The models that refer to it wear it.",
+                    "Material. The models and trees that refer to it wear it.",
                 ),
                 Asset::Texture(_) => (
                     Picture::Texture,
@@ -936,7 +943,7 @@ fn delete_dialog(
     // Every model or material file is read for this, so only once.
     if (library.users.as_ref()).is_none_or(|(counted, _)| *counted != asset) {
         let users = match &asset {
-            Asset::Material(id) => state.models.users(*id).len(),
+            Asset::Material(id) => state.models.users(*id).len() + state.trees_wearing(*id).len(),
             Asset::Texture(id) => state.materials.users(*id).len(),
             _ => 0,
         };
@@ -974,11 +981,12 @@ fn delete_dialog(
             Asset::Material(_) => {
                 if users > 0 {
                     let refer = match users {
-                        1 => "model refers",
-                        _ => "models refer",
+                        1 => "model or tree refers",
+                        _ => "models and trees refer",
                     };
                     ui.text_wrapped(format!(
-                        "{users} {refer} to it, and would be drawn plain grey there."
+                        "{users} {refer} to it: a model would be drawn plain grey there, \
+                         and a tree would grow its own bark."
                     ));
                 }
                 ui.text_dim("The textures that it wears stay in the library.");

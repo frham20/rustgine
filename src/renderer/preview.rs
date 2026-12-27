@@ -14,7 +14,7 @@ pub use self::{
     tree::TreePreview,
 };
 
-pub(super) use self::tree::TEXTURE_COUNT;
+pub(super) use self::tree::{DESCRIPTOR_COUNT as TREE_DESCRIPTOR_COUNT, TEXTURE_COUNT};
 use self::{model::ModelPipes, texture::TexturePipe, tree::TreePreviewer};
 use super::{
     layout::{PICTURES_PER_MATERIAL, PREVIEW_DSV, PREVIEW_RTV, SAMPLE_STATE},

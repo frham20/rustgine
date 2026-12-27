@@ -13,9 +13,15 @@ use crate::{
     materials::{self, file, Map, Params, Pbr, Slot},
     renderer::Models,
     terrain::ground::Ground,
-    textures,
+    textures::{self, TextureFiles},
 };
-use std::{collections::HashSet, fs, path::PathBuf, sync::LazyLock};
+use std::{
+    collections::HashSet,
+    fs,
+    hash::{DefaultHasher, Hash, Hasher},
+    path::PathBuf,
+    sync::LazyLock,
+};
 
 /// The name of a new material.
 const NEW_NAME: &str = "Material";
@@ -32,6 +38,8 @@ pub struct Entry {
     pub id: MaterialId,
     /// What `Pbr::content` says of it.
     content: u64,
+    /// The textures that it wears.
+    textures: Vec<TextureId>,
     path: PathBuf,
     /// Its file as it was when it was last read or written.
     stamp: Stamp,
@@ -117,11 +125,22 @@ impl Deposit {
             name,
             id,
             content,
+            textures: worn(material),
             stamp: content::stamp(&path),
             path,
         });
         Ok(id)
     }
+}
+
+/// The textures that a material wears.
+fn worn(material: &Pbr) -> Vec<TextureId> {
+    material
+        .maps
+        .iter()
+        .flatten()
+        .map(|map| map.texture)
+        .collect()
 }
 
 /// What the texture `id` of the content is called.
@@ -156,6 +175,23 @@ impl MaterialLibrary {
         &self.ignored
     }
 
+    /// A number that changes when what a material looks like does: its numbers, its
+    /// textures or their files. 0 for one that the library does not have.
+    pub fn look(&self, id: MaterialId, textures: &TextureFiles) -> u64 {
+        let Some(entry) = self.entries.iter().find(|entry| entry.id == id) else {
+            return 0;
+        };
+        let mut hasher = DefaultHasher::new();
+        entry.content.hash(&mut hasher);
+        for texture in &entry.textures {
+            textures
+                .get(texture)
+                .map(|file| file.revision)
+                .hash(&mut hasher);
+        }
+        hasher.finish()
+    }
+
     /// Looks for the files again. A material whose file changed is renewed; one whose
     /// file can no longer be read stays as it was.
     pub fn scan(&mut self) {
@@ -175,6 +211,7 @@ impl MaterialLibrary {
                         name,
                         id,
                         content: material.content(),
+                        textures: worn(&material),
                         path,
                         stamp,
                     }),
@@ -321,9 +358,10 @@ impl MaterialLibrary {
             texture_name(&self.root, texture)
         })
         .map_err(|error| format!("Could not save {}\n\n{error}", path.display()))?;
-        let content = material.content();
+        let (content, textures) = (material.content(), worn(material));
         if let Some(entry) = self.entries.iter_mut().find(|entry| entry.id == id) {
             entry.content = content;
+            entry.textures = textures;
             entry.stamp = content::stamp(&path);
         }
         self.renewed.push(id);

@@ -5,6 +5,7 @@
 //! Nothing here touches Direct3D, so the same code feeds the preview (drawn by
 //! `renderer/tree_preview.rs`) and the exported files.
 
+pub mod bark;
 pub mod billboard;
 pub mod file;
 pub mod lod;

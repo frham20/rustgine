@@ -9,7 +9,7 @@ use super::{
 };
 use crate::{
     biomes::biome::{BiomeTree, TreeKind, MAX_TREES},
-    cache,
+    cache, content,
     gpu::{buffer, transition, upload, Descriptors},
     models::model::Model,
     roads::shape::Shape,
@@ -82,7 +82,16 @@ fn tree_key(params: &ConiferParams) -> TreeKey {
         Field::Number(value, ..) => key.push(value.to_bits()),
         Field::Count(value, ..) => key.push(*value),
     });
+    for material in params.materials() {
+        let bits = material.map_or(0, |material| material.bits());
+        key.extend([bits as u32, (bits >> 32) as u32]);
+    }
     key
+}
+
+/// Whether the bark of a tree wears a material of the library, from the key of the tree.
+fn wears_materials(key: &TreeKey) -> bool {
+    key[key.len() - 4..].iter().any(|&word| word != 0)
 }
 
 /// The parameters of the conifers of the biomes of a ground.
@@ -141,10 +150,11 @@ impl Growth {
             return true;
         }
         let grow = move || {
-            let cooked = cache::root();
+            let (content, cooked) = (content::root(), cache::root());
+            let (content, cooked) = (content.as_deref(), cooked.as_deref());
             missing
                 .into_par_iter()
-                .map(|(key, params)| (key, cache::conifer(&params, cooked.as_deref()).0))
+                .map(|(key, params)| (key, cache::conifer(&params, content, cooked).0))
                 .collect::<Vec<_>>()
         };
         if wait {
@@ -173,6 +183,13 @@ impl Growth {
                 TreeKind::Model { id, .. } => Some(Grown::Model(id)),
             })
             .collect()
+    }
+
+    /// Forgets the trees that wear materials of the library, to grow them again with
+    /// what those are now. A job that is at them is left to finish by itself.
+    fn forget_materials(&mut self) {
+        self.grown.retain(|key, _| !wears_materials(key));
+        self.job = None;
     }
 
     /// Forgets the trees that `ground` does not have, once more than a few are
@@ -427,7 +444,8 @@ impl Stage<'_> {
     /// once they are. Returns whether they are still growing, or have just come.
     pub unsafe fn update_ground(&mut self, ground: &Ground) -> Result<bool> {
         self.show_grass(ground);
-        if self.world.scene.terrain.map().ground == *ground {
+        // A material of the bark that changed leaves the same ground with other trees.
+        if self.world.scene.terrain.map().ground == *ground && self.shows_species(ground) {
             return Ok(false);
         }
         if self.shows_species(ground) {
@@ -484,6 +502,14 @@ impl Stage<'_> {
         if let Some(grass) = &mut self.world.scene.grass {
             grass.settings.looks = ground.grass_looks();
         }
+    }
+
+    /// Takes note that a material of the library that a tree may wear has changed, or a
+    /// texture of one: the next `update_ground` grows those trees again, and the forest keeps
+    /// what it shows until they are there.
+    pub fn tree_materials_changed(&mut self) {
+        self.gpu.growth.forget_materials();
+        self.world.scene.scenery.materials_changed();
     }
 
     /// Whether the meshes on screen are those of the trees of `ground`.

@@ -1,6 +1,8 @@
 //! The parameters of a conifer. The same parameters and the same seed always
 //! grow the same tree.
 
+use crate::ecs::id::MaterialId;
+
 /// The height range of a tree, in metres, as for the trees placed on the map.
 pub const MIN_HEIGHT_M: f32 = 3.0;
 pub const MAX_HEIGHT_M: f32 = 60.0;
@@ -55,6 +57,12 @@ pub struct ConiferParams {
     pub bark_tone: f32,
     /// How deep the furrows of the bark are, 0 to 1.
     pub bark_furrows: f32,
+    /// The material of the library that the trunk wears. Without one, its bark is the one
+    /// that `bark_tone` and `bark_furrows` draw. The materials are not numbers of
+    /// `visit`: a tree file names them on their own.
+    pub trunk_material: Option<MaterialId>,
+    /// The same for the wood of the branches.
+    pub branch_material: Option<MaterialId>,
 }
 
 /// One parameter, with the range that the generator handles.
@@ -92,6 +100,8 @@ impl ConiferParams {
         tone: 0.45,
         bark_tone: 0.75,
         bark_furrows: 0.7,
+        trunk_material: None,
+        branch_material: None,
     };
     pub const SPRUCE: Self = Self {
         seed: 7,
@@ -114,6 +124,8 @@ impl ConiferParams {
         tone: 0.3,
         bark_tone: 0.4,
         bark_furrows: 0.45,
+        trunk_material: None,
+        branch_material: None,
     };
     pub const FIR: Self = Self {
         seed: 11,
@@ -136,6 +148,8 @@ impl ConiferParams {
         tone: 0.22,
         bark_tone: 0.15,
         bark_furrows: 0.25,
+        trunk_material: None,
+        branch_material: None,
     };
     pub const LARCH: Self = Self {
         seed: 3,
@@ -158,6 +172,8 @@ impl ConiferParams {
         tone: 0.72,
         bark_tone: 0.65,
         bark_furrows: 0.6,
+        trunk_material: None,
+        branch_material: None,
     };
 
     /// Every parameter, by the name that a tree file gives it, with its
@@ -195,11 +211,23 @@ impl ConiferParams {
         v("bark_furrows", Number(&mut self.bark_furrows, 0.0, 1.0));
     }
 
-    /// The name of the preset that these parameters are, if they are one.
+    /// The materials of the trunk and of the branches.
+    pub fn materials(&self) -> [Option<MaterialId>; 2] {
+        [self.trunk_material, self.branch_material]
+    }
+
+    /// The same tree with the materials of `other`.
+    pub fn wearing(mut self, other: &Self) -> Self {
+        [self.trunk_material, self.branch_material] = other.materials();
+        self
+    }
+
+    /// The name of the preset that these parameters are, if they are one, whatever
+    /// materials they wear.
     pub fn preset_name(&self) -> Option<&'static str> {
         PRESETS
             .iter()
-            .find(|(_, preset)| preset == self)
+            .find(|(_, preset)| preset.wearing(self) == *self)
             .map(|(name, _)| *name)
     }
 

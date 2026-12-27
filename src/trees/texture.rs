@@ -6,7 +6,8 @@
 //! In every picture row 0 is at `v = 0`: the base of a spray, and the lower end
 //! of the bark along its branch.
 
-use super::params::ConiferParams;
+use super::{bark::Bark, params::ConiferParams};
+use crate::ecs::id::MaterialId;
 
 /// The size of the pictures of a spray, in pixels.
 pub const SPRAY_SIZE: [u32; 2] = [128, 256];
@@ -77,6 +78,7 @@ pub fn keep_coverage(level: &mut [u8], share: f32, cut: f32) {
 }
 
 /// The pictures of one material.
+#[derive(Clone)]
 pub struct Maps {
     /// sRGB, with the coverage in the alpha.
     pub color: Texture,
@@ -87,25 +89,39 @@ pub struct Maps {
 /// The materials of a tree.
 pub struct Materials {
     pub needles: Maps,
-    pub bark: Maps,
-    /// Grey, one channel used: how rough the bark is.
-    pub bark_roughness: Texture,
+    /// Of the trunk and of the branches, as `bark::TRUNK` and `bark::BRANCHES`.
+    pub bark: [Bark; 2],
 }
 
 impl Materials {
     /// What decides the pictures: two trees with the same key wear the same.
-    pub fn key(params: &ConiferParams) -> [f32; 3] {
-        [params.tone, params.bark_tone, params.bark_furrows]
+    pub fn key(params: &ConiferParams) -> ([f32; 3], [Option<MaterialId>; 2]) {
+        let numbers = [params.tone, params.bark_tone, params.bark_furrows];
+        (numbers, params.materials())
     }
 
-    pub fn new(params: &ConiferParams) -> Self {
+    /// The pictures of a tree. `assigned` are those of the materials of the library that
+    /// its trunk and its branches wear; the program draws the bark where there is none.
+    pub fn new(params: &ConiferParams, assigned: [Option<Bark>; 2]) -> Self {
         let p = params.clamped();
-        let (bark, bark_roughness) = bark(p.bark_tone, p.bark_furrows);
+        let drawn = || {
+            let (maps, roughness) = bark(p.bark_tone, p.bark_furrows);
+            Bark {
+                maps,
+                roughness,
+                tiling: [1.0; 2],
+                assigned: false,
+            }
+        };
         Self {
             needles: needle_spray(p.tone),
-            bark,
-            bark_roughness,
+            bark: assigned.map(|assigned| assigned.unwrap_or_else(drawn)),
         }
+    }
+
+    /// How many times the pictures of the bark repeat across the coordinates of the mesh.
+    pub fn tiling(&self) -> [[f32; 2]; 2] {
+        self.bark.each_ref().map(|bark| bark.tiling)
     }
 }
 

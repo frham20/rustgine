@@ -4,14 +4,16 @@
 use super::{element, pipeline, Constants, Depth, DRAW_ROOT, TEXTURES_ROOT};
 use crate::{
     gpu::*,
-    pipeline::shader,
-    renderer::{
-        layout::TREE_SRV,
-        sampled_texture::{rgba_mips, upload_mips},
+    models::{
+        model::Picture,
+        picture::{level_count, with_levels, Content},
     },
+    pipeline::shader,
+    renderer::{layout::TREE_SRV, sampled_texture::upload_mips},
     trees::{
+        bark::{Bark, BRANCHES, TRUNK},
         model::{TreeMesh, Vertex},
-        texture::{Maps, Texture},
+        texture::Texture,
         view::{OrbitCamera, ViewMode, ViewSettings},
     },
 };
@@ -25,6 +27,9 @@ use windows::{
 // The pictures of the tree, `t0` to `t2`: the cards, then the colour and the
 // normals of the bark, or for a billboard the light of its atlas.
 pub(in crate::renderer) const TEXTURE_COUNT: usize = 3;
+/// The descriptors of the preview: a table of `TEXTURE_COUNT` for the trunk, and one for
+/// the branches, whose bark may be another.
+pub(in crate::renderer) const DESCRIPTOR_COUNT: usize = 2 * TEXTURE_COUNT;
 
 /// The tree that the preview shows in one frame.
 pub struct TreePreview<'a> {
@@ -39,7 +44,8 @@ pub struct TreePreview<'a> {
     /// The second picture of the atlas, how its texels take the light, if the mesh is
     /// the billboard of the tree, which turns to the camera.
     pub light: Option<&'a Texture>,
-    pub bark: &'a Maps,
+    /// Of the trunk and of the branches.
+    pub bark: &'a [Bark; 2],
     pub camera: OrbitCamera,
     pub view: ViewSettings,
 }
@@ -60,12 +66,13 @@ struct GpuMesh {
     /// The buffers that the views below point into.
     _buffers: [ID3D12Resource; 3],
     /// The pictures behind the descriptors of the preview.
-    _textures: [ID3D12Resource; TEXTURE_COUNT],
+    _textures: [ID3D12Resource; DESCRIPTOR_COUNT - 1],
     vertex_view: D3D12_VERTEX_BUFFER_VIEW,
     index_view: D3D12_INDEX_BUFFER_VIEW,
     segment_view: D3D12_VERTEX_BUFFER_VIEW,
-    /// Indices of the bark, then of the needles.
-    bark: u32,
+    /// Indices of the trunk, of the branches, then of the needles.
+    trunk: u32,
+    branches: u32,
     needles: u32,
     segment_count: u32,
     billboard: bool,
@@ -207,9 +214,14 @@ impl TreePreviewer {
         for pipeline in [Some(lit), wireframe].into_iter().flatten() {
             list.SetPipelineState(pipeline);
             list.SetGraphicsRoot32BitConstant(DRAW_ROOT, 0, 0);
-            list.DrawIndexedInstanced(mesh.bark, 1, 0, 0, 0);
+            list.DrawIndexedInstanced(mesh.trunk, 1, 0, 0, 0);
+            let branches = heap.gpu(TREE_SRV + TEXTURE_COUNT);
+            list.SetGraphicsRootDescriptorTable(TEXTURES_ROOT, branches);
+            list.DrawIndexedInstanced(mesh.branches, 1, mesh.trunk, 0, 0);
+            list.SetGraphicsRootDescriptorTable(TEXTURES_ROOT, heap.gpu(TREE_SRV));
             list.SetGraphicsRoot32BitConstant(DRAW_ROOT, 1, 0);
-            list.DrawIndexedInstanced(mesh.needles, 1, mesh.bark, 0, 0);
+            let needles = mesh.trunk + mesh.branches;
+            list.DrawIndexedInstanced(mesh.needles, 1, needles, 0, 0);
         }
     }
 }
@@ -224,25 +236,29 @@ impl TreePreview<'_> {
     }
 }
 
-/// Records the upload of a picture, with `mips` levels, whose view goes to
-/// `view`.
+/// Records the upload of a picture, whose view goes to `view`. With `content`, the
+/// smaller levels are made for it.
 unsafe fn upload_picture(
     device: &ID3D12Device,
     list: &ID3D12GraphicsCommandList,
     picture: &Texture,
     format: DXGI_FORMAT,
-    mips: bool,
+    content: Option<Content>,
     view: D3D12_CPU_DESCRIPTOR_HANDLE,
     staging: &mut Vec<ID3D12Resource>,
 ) -> Result<ID3D12Resource> {
     let [width, height] = picture.size;
     let mut desc = texture(width, height, format, D3D12_RESOURCE_FLAG_NONE);
-    // Only the square pictures, those of the bark, have smaller levels.
-    let data = if mips {
-        desc.MipLevels = (width.ilog2() + 1) as u16;
-        rgba_mips(picture.rgba.clone(), width as usize, false)
-    } else {
-        picture.rgba.clone()
+    let data = match content {
+        Some(content) => {
+            let picture = Picture {
+                size: picture.size,
+                rgba: picture.rgba.clone(),
+            };
+            desc.MipLevels = level_count(&picture) as u16;
+            with_levels(&picture, content)
+        }
+        None => picture.rgba.clone(),
     };
     upload_mips(device, list, view, staging, &desc, &[&data])
 }
@@ -252,19 +268,37 @@ unsafe fn upload_tree(
     device: &ID3D12Device,
     list: &ID3D12GraphicsCommandList,
     preview: &TreePreview<'_>,
-    views: [D3D12_CPU_DESCRIPTOR_HANDLE; TEXTURE_COUNT],
+    views: [D3D12_CPU_DESCRIPTOR_HANDLE; DESCRIPTOR_COUNT],
     staging: &mut Vec<ID3D12Resource>,
 ) -> Result<GpuMesh> {
     let mesh = preview.mesh;
     let srgb = DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
-    let cards = upload_picture(device, list, preview.cards, srgb, false, views[0], staging)?;
-    let color = &preview.bark.color;
-    let bark_color = upload_picture(device, list, color, srgb, true, views[1], staging)?;
-    // A billboard has no bark: the light of its atlas takes the place of its normals.
-    let normal = preview.light.unwrap_or(&preview.bark.normal);
-    let format = DXGI_FORMAT_R8G8B8A8_UNORM;
-    let mips = preview.light.is_none();
-    let normal = upload_picture(device, list, normal, format, mips, views[2], staging)?;
+    let cards = upload_picture(device, list, preview.cards, srgb, None, views[0], staging)?;
+    // The table of the branches has the cards too, so that none of it is left unset.
+    device.CreateShaderResourceView(&cards, None, views[TEXTURE_COUNT]);
+    let mut bark = Vec::new();
+    for (at, table) in [(TRUNK, 0), (BRANCHES, TEXTURE_COUNT)] {
+        let maps = &preview.bark[at].maps;
+        let content = Some(Content::Color);
+        let color = &maps.color;
+        let view = views[table + 1];
+        bark.push(upload_picture(
+            device, list, color, srgb, content, view, staging,
+        )?);
+        // A billboard has no bark: the light of its atlas takes the place of its normals.
+        let normal = preview.light.unwrap_or(&maps.normal);
+        let format = DXGI_FORMAT_R8G8B8A8_UNORM;
+        let content = preview.light.is_none().then_some(Content::Data);
+        let view = views[table + 2];
+        bark.push(upload_picture(
+            device, list, normal, format, content, view, staging,
+        )?);
+    }
+    let mut pictures = bark.into_iter();
+    let textures = std::array::from_fn(|i| match i {
+        0 => cards.clone(),
+        _ => pictures.next().expect("four pictures of bark"),
+    });
     let segments: Vec<Segment> = mesh
         .skeleton
         .iter()
@@ -296,7 +330,7 @@ unsafe fn upload_tree(
     };
     Ok(GpuMesh {
         serial: preview.serial,
-        _textures: [cards, bark_color, normal],
+        _textures: textures,
         vertex_view: view(
             &vertices,
             size_of_val(mesh.vertices.as_slice()),
@@ -312,7 +346,8 @@ unsafe fn upload_tree(
             size_of_val(segments.as_slice()),
             size_of::<Segment>(),
         ),
-        bark: mesh.needle_start as u32,
+        trunk: mesh.branch_start as u32,
+        branches: (mesh.needle_start - mesh.branch_start) as u32,
         needles: (mesh.indices.len() - mesh.needle_start) as u32,
         segment_count: segments.len() as u32,
         billboard: preview.light.is_some(),

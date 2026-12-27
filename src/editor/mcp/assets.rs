@@ -178,7 +178,7 @@ pub fn list(context: &mut Context, args: Args) -> Answer {
     ))
 }
 
-fn tree_value(tree: Tree) -> Value {
+fn tree_value(state: &EditorState, tree: Tree) -> Value {
     let Tree {
         mut params,
         mut lod,
@@ -193,7 +193,24 @@ fn tree_value(tree: Tree) -> Value {
         distances.insert(key.to_owned(), described(field));
     });
     let presets: Vec<&str> = PRESETS.iter().map(|(name, _)| *name).collect();
-    json!({ "preset": preset, "presets": presets, "params": values, "lod": distances })
+    // The name of the material on each part of the bark, none for the generated one.
+    let [trunk, branches] = params.materials().map(|worn| {
+        worn.map(|id| {
+            state
+                .materials
+                .name(id)
+                .unwrap_or("Missing material")
+                .to_owned()
+        })
+    });
+    json!({
+        "preset": preset,
+        "presets": presets,
+        "params": values,
+        "lod": distances,
+        "trunk_material": trunk,
+        "branch_material": branches,
+    })
 }
 
 /// The name that the tree with this identity has in the library now.
@@ -381,6 +398,7 @@ fn material_value(state: &EditorState, asset: &Asset) -> Result<Value, String> {
         "green_down": p.flip_green,
         "maps": maps,
         "used_by_models": state.models.users(id),
+        "used_by_trees": state.trees_wearing(id),
     }))
 }
 
@@ -523,7 +541,7 @@ fn tree_users(state: &EditorState, name: &str) -> Vec<String> {
 /// All that `get_asset` says of an asset.
 fn value(state: &EditorState, asset: &Asset) -> Result<Value, String> {
     let mut value = match asset {
-        Asset::Tree(name) => tree_value(state.current_tree(name)?),
+        Asset::Tree(name) => tree_value(state, state.current_tree(name)?),
         Asset::Biome(name) => biome_value(state, &state.current_biome(name)?),
         Asset::Model(_) => model_value(state, asset)?,
         Asset::Material(_) => material_value(state, asset)?,
@@ -557,7 +575,13 @@ pub fn show(context: &mut Context, args: Args) -> Answer {
     Ok(Outcome::json(&json!({ "shown": true })))
 }
 
-const TREE_KEYS: [&str; 3] = ["preset", "params", "lod"];
+const TREE_KEYS: [&str; 5] = [
+    "preset",
+    "params",
+    "lod",
+    "trunk_material",
+    "branch_material",
+];
 const MATERIAL_KEYS: [&str; 10] = [
     "color",
     "metallic",
@@ -580,13 +604,28 @@ fn only_of(args: Args, keys: &[&str]) -> Result<(), String> {
     args.only(&known)
 }
 
-fn edit_tree(tree: &mut Tree, args: Args) -> Result<(), String> {
+fn edit_tree(state: &EditorState, tree: &mut Tree, args: Args) -> Result<(), String> {
     if let Some(name) = args.text("preset")? {
         tree.params = PRESETS
             .iter()
             .find(|(preset, _)| preset.eq_ignore_ascii_case(name))
-            .map(|&(_, params): &(&str, ConiferParams)| params)
+            .map(|&(_, params): &(&str, ConiferParams)| params.wearing(&tree.params))
             .ok_or_else(|| format!("There is no preset named {name}."))?;
+    }
+    for (key, worn) in [
+        ("trunk_material", &mut tree.params.trunk_material),
+        ("branch_material", &mut tree.params.branch_material),
+    ] {
+        let Some(name) = args.text(key)? else {
+            continue;
+        };
+        *worn = match name {
+            "" => None,
+            name => match find(state, "material", name)? {
+                Asset::Material(id) => Some(id),
+                _ => return Err("It is not a material.".into()),
+            },
+        };
     }
     if let Some(params) = args.object("params")? {
         let mut setter = Setter::new(params);
@@ -778,7 +817,7 @@ pub fn update(context: &mut Context, args: Args) -> Answer {
             } else {
                 state.current_tree(name)?
             };
-            edit_tree(&mut tree, args)?;
+            edit_tree(state, &mut tree, args)?;
             state.write_tree(name, tree)?;
         }
         Asset::Biome(_) => return Err("A biome is changed with set_biome.".into()),
@@ -806,7 +845,7 @@ pub fn create(context: &mut Context, args: Args) -> Answer {
         "tree" => {
             only_of(args, &TREE_KEYS)?;
             let mut tree = Tree::default();
-            edit_tree(&mut tree, args)?;
+            edit_tree(state, &mut tree, args)?;
             let into = asked_folder(state, args)?;
             let asset = Asset::Tree(state.tree_editor.library.add(name, tree)?);
             if let Some(into) = into {
@@ -879,7 +918,7 @@ pub fn delete(context: &mut Context, args: Args) -> Answer {
         }
         let users = match asset {
             Asset::Texture(id) => state.materials.users(id),
-            Asset::Material(id) => state.models.users(id),
+            Asset::Material(id) => [state.models.users(id), state.trees_wearing(id)].concat(),
             Asset::Model(id) => model_users(state, id),
             Asset::Tree(ref name) => tree_users(state, name),
             Asset::Biome(_) => Vec::new(),
@@ -1044,7 +1083,8 @@ pub fn export_tree(context: &mut Context, args: Args) -> Answer {
         ));
     }
     let params = state.current_tree(&name)?.params;
-    tree_editor::write_usdz(&params, state.tree_editor.export, &path)?;
+    let content = state.tree_editor.content();
+    tree_editor::write_usdz(&params, content, state.tree_editor.export, &path)?;
     Ok(Outcome::json(
         &json!({ "saved": path.display().to_string() }),
     ))

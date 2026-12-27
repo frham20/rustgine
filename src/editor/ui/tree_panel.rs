@@ -6,8 +6,8 @@ use super::panels::{
 };
 use crate::{
     biomes::biome::{Biome, BiomeTree, Source, TreeKind, MAX_TREES},
-    ecs::id::TreeId,
-    editor::tree_editor::TreeEditor,
+    ecs::id::{MaterialId, TreeId},
+    editor::{material_library::MaterialLibrary, tree_editor::TreeEditor},
     terrain::ground::Ground,
     trees::{
         lod::{LodDistances, LEVEL_NAMES},
@@ -21,10 +21,24 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 const BUTTON_HEIGHT: f32 = 26.0;
 
+/// What was done in the panel that the rest of the editor has to follow.
+#[derive(Default)]
+pub struct Done {
+    /// The trees of the map were replaced.
+    pub replaced: bool,
+    /// A material that was asked to be opened.
+    pub open: Option<MaterialId>,
+}
+
 /// The window of the parameters. `on_map` is the ground of the map, whose biomes'
-/// trees the panel can replace; the result says whether it did.
-pub fn parameters(ui: &Ui, editor: &mut TreeEditor, on_map: &mut Ground) -> bool {
-    let mut replaced = false;
+/// trees the panel can replace.
+pub fn parameters(
+    ui: &Ui,
+    editor: &mut TreeEditor,
+    on_map: &mut Ground,
+    materials: &MaterialLibrary,
+) -> Done {
+    let mut done = Done::default();
     ui.panel(Panel::Tree, || {
         if editor.library.opened().is_none() {
             ui.text_dim("No tree is open.");
@@ -35,25 +49,67 @@ pub fn parameters(ui: &Ui, editor: &mut TreeEditor, on_map: &mut Ground) -> bool
             species(ui, column, editor);
         }
         if section(ui, "On the map", true) {
-            replaced = use_on_map(ui, editor, on_map);
+            done.replaced = use_on_map(ui, editor, on_map);
         }
         if section(ui, "Trunk", true) {
+            let worn = &mut editor.params.trunk_material;
+            let asked = bark_material(ui, column, "trunk", worn, materials);
+            done.open = done.open.or(asked);
             trunk(ui, column, &mut editor.params);
         }
         if section(ui, "Branches", true) {
+            let worn = &mut editor.params.branch_material;
+            let asked = bark_material(ui, column, "branch", worn, materials);
+            done.open = done.open.or(asked);
             branches(ui, column, &mut editor.params);
         }
         if section(ui, "Foliage", true) {
             foliage(ui, column, &mut editor.params);
         }
-        if section(ui, "Bark", true) {
-            bark(ui, column, &mut editor.params);
-        }
         if section(ui, "Level of detail", true) {
             distances(ui, column, &mut editor.lod);
         }
     });
-    replaced
+    done
+}
+
+/// The material of the library that one part of the bark wears. Returns it when it is
+/// asked to be opened.
+fn bark_material(
+    ui: &Ui,
+    column: f32,
+    part: &str,
+    worn: &mut Option<MaterialId>,
+    library: &MaterialLibrary,
+) -> Option<MaterialId> {
+    let entries = library.entries();
+    let found = worn.and_then(|id| entries.iter().position(|entry| entry.id == id));
+    let mut choices = vec!["Generated bark"];
+    if worn.is_some() && found.is_none() {
+        choices.push("Missing material");
+    }
+    // The materials of the library follow these.
+    let first = choices.len();
+    choices.extend(entries.iter().map(|entry| &*entry.name));
+    let mut current = found.map_or(usize::from(worn.is_some()), |found| first + found);
+    label(ui, column, "Material");
+    if ui.combo(&format!("##tree_{part}_material"), &mut current, &choices) {
+        if current == 0 {
+            *worn = None;
+        } else if current >= first {
+            *worn = Some(entries[current - first].id);
+        }
+    }
+    tooltip(
+        ui,
+        "The material of the library that this bark wears. Without one, the tree grows a \
+         bark of its own.",
+    );
+    let id = entries[found?].id;
+    label(ui, column, "");
+    let pressed = ui.button(&format!("Edit##tree_{part}_material"));
+    tooltip(ui, "Opens the material.");
+    pressed.then_some(id)
 }
 
 /// The tree of the forest, and the button that makes it the one being edited.
@@ -150,11 +206,11 @@ fn species(ui: &Ui, column: f32, editor: &mut TreeEditor) {
     let buttons = PRESETS.map(|(name, params)| ToolButton {
         name,
         help: "Start again from this kind of tree.",
-        active: editor.params == params,
+        active: editor.params == params.wearing(&editor.params),
         icon: None,
     });
     if let Some(picked) = button_grid(ui, "##species", buttons, BUTTON_HEIGHT) {
-        editor.params = PRESETS[picked].1;
+        editor.params = PRESETS[picked].1.wearing(&editor.params);
         editor.frame();
     }
     let params = &mut editor.params;
@@ -339,27 +395,4 @@ fn distances(ui: &Ui, column: f32, lod: &mut LodDistances) {
         ui,
         "The distances that every tree had before they could be set.",
     );
-}
-
-fn bark(ui: &Ui, column: f32, params: &mut ConiferParams) {
-    label(ui, column, "Colour");
-    slider(
-        ui,
-        "##tree_bark_tone",
-        0.0,
-        1.0,
-        "%.2f",
-        &mut params.bark_tone,
-    );
-    tooltip(ui, "The colour of the bark, from grey to reddish brown.");
-    label(ui, column, "Furrows");
-    slider(
-        ui,
-        "##tree_bark_furrows",
-        0.0,
-        1.0,
-        "%.2f",
-        &mut params.bark_furrows,
-    );
-    tooltip(ui, "How deep the furrows of the bark are.");
 }

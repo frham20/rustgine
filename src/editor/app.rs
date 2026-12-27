@@ -17,8 +17,9 @@ use super::{
 };
 use crate::{
     atmosphere::Atmosphere,
-    biomes::preview,
+    biomes::{biome::TreeKind, preview},
     camera::Camera,
+    ecs::id::MaterialId,
     fps::pace_frame,
     interface::{Glyphs, Input, Picture, Sketch},
     renderer::{EditorFrame, ModelPreview, Preview, Renderer},
@@ -31,6 +32,7 @@ use crate::{
 use glam::Vec2;
 use std::{
     cell::RefCell,
+    collections::HashMap,
     path::Path,
     sync::{atomic::Ordering::Relaxed, mpsc::Receiver, Arc},
     time::{Duration, Instant},
@@ -196,6 +198,9 @@ struct Follow {
     side_m: f32,
     /// The settings of the vista, and since when they have stood.
     vista: (VistaParams, Instant),
+    /// What each material that the bark of a tree has worn looked like when it was last
+    /// seen.
+    bark: HashMap<MaterialId, u64>,
 }
 
 impl Follow {
@@ -205,7 +210,33 @@ impl Follow {
             atmosphere,
             side_m: state.map.side_m(),
             vista: (state.map.vista, Instant::now()),
+            bark: HashMap::new(),
         }
+    }
+
+    /// Whether a material that the bark of a tree wears looks different since the last
+    /// frame.
+    fn bark_changed(&mut self, state: &EditorState) -> bool {
+        let files = state.textures.files();
+        let look = |id| state.materials.look(id, files);
+        let mut changed = false;
+        for (&id, seen) in &mut self.bark {
+            let now = look(id);
+            changed |= *seen != now;
+            *seen = now;
+        }
+        let grown = (state.map.ground.trees())
+            .chain(&state.biomes.edited.trees)
+            .filter_map(|tree| match &tree.kind {
+                TreeKind::Conifer { params, .. } => Some(params),
+                _ => None,
+            });
+        for params in grown.chain([&state.tree_editor.params]) {
+            for id in params.materials().into_iter().flatten() {
+                self.bark.entry(id).or_insert_with(|| look(id));
+            }
+        }
+        changed
     }
 
     /// Gives the sky of the map to the renderer when it changes (an edit, New, Open).
@@ -226,6 +257,13 @@ impl Follow {
     ) -> AppResult<bool> {
         // A map that was opened or an undo can bring back trees as they were.
         state.follow_trees();
+        if self.bark_changed(state) {
+            state.tree_editor.bark_stamp += 1;
+            renderer.map().tree_materials_changed();
+            if let Some(mut patch) = renderer.patch() {
+                patch.tree_materials_changed();
+            }
+        }
         match std::mem::take(&mut state.change) {
             MapChange::None => {}
             MapChange::Region(rect) => renderer.map().update_map_region(&state.map, rect)?,

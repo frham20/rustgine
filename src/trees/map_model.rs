@@ -6,6 +6,7 @@
 //! one is, and the shades of its vertices how deep in the crown they are.
 
 use super::{
+    bark::{Bark, BRANCHES, TRUNK},
     lod::LodDistances,
     model::{self, generate, Detail, TreeMesh},
     params::ConiferParams,
@@ -22,13 +23,16 @@ use crate::{
 };
 use glam::{Vec2, Vec3};
 
-/// The materials of the model, in the order of its list, and its pictures.
-const BARK: u32 = 0;
+/// The materials of the model, in the order of its list, and its pictures. The billboard
+/// has two, its colours and its light; those of the bark follow.
+const TRUNK_PART: u32 = 0;
 const NEEDLES: u32 = 1;
-const BILLBOARD: u32 = 2;
-const FAR: u32 = 3;
+const BRANCH_PART: u32 = 2;
+const BILLBOARD: u32 = 3;
+const FAR: u32 = 4;
 const NEEDLE_PICTURE: u32 = 0;
 const BILLBOARD_PICTURE: u32 = 1;
+const BARK_PICTURES: u32 = 3;
 const ROUGHNESS: f32 = 0.94;
 /// Where the far triangle starts, in heights.
 const FAR_BASE: f32 = 0.05;
@@ -37,19 +41,26 @@ const FAR_BASE: f32 = 0.05;
 /// from afar through the haze.
 const FAR_SHADE: f32 = 0.85;
 
-/// The model of the tree that `params` grow, under the identity `id`.
-pub fn map_model(id: ModelId, params: &ConiferParams) -> Model {
+/// The model of the tree that `params` grow, under the identity `id`. `assigned` are the
+/// pictures of the materials of the library that its bark wears.
+pub fn map_model(id: ModelId, params: &ConiferParams, assigned: [Option<Bark>; 2]) -> Model {
     let params = params.clamped();
-    let pictures = Materials::new(&params);
-    let full = generate(&params, Detail::Full);
-    let finest = whole_tree(&full);
+    let pictures = Materials::new(&params, assigned);
+    // The trunk and the branches are one part, and one draw, while they wear the same.
+    let split = params.trunk_material != params.branch_material;
+    let grown = |detail| {
+        let mut tree = generate(&params, detail);
+        tree.tile_bark(pictures.tiling());
+        whole_tree(&tree, split)
+    };
+    let finest = grown(Detail::Full);
     let (frame, atlas) = views(&finest, &pictures);
     let mean = mean_of(kept(&views_from_level(&atlas.color).rgba));
     let far = far_tree(&frame, &atlas.color, params.height_m);
     let levels: [Level; TREE_LEVELS] = [
         finest,
-        whole_tree(&generate(&params, Detail::Reduced)),
-        whole_tree(&generate(&params, Detail::Low)),
+        grown(Detail::Reduced),
+        grown(Detail::Low),
         impostor::quad(&frame, BILLBOARD),
         far,
     ];
@@ -65,17 +76,35 @@ pub fn map_model(id: ModelId, params: &ConiferParams) -> Model {
         shading,
         ..Material::default()
     };
+    let mut bark_pictures = Vec::new();
+    let [trunk, branches] = [("Trunk", TRUNK), ("Branches", BRANCHES)].map(|(name, at)| {
+        let bark = &pictures.bark[at];
+        if !bark.assigned {
+            return part(name, mean_color(&bark.maps.color), None, Shading::Bark);
+        }
+        // A file has the upper end of a picture first: the coordinates of the bark of
+        // the model go down the branch, see `whole_tree`.
+        let first = BARK_PICTURES + bark_pictures.len() as u32;
+        bark_pictures.push(picture(bark.maps.color.flipped()));
+        bark_pictures.push(picture(bark.maps.normal.flipped()));
+        Material {
+            color: [1.0; 3],
+            roughness: mean_value(&bark.roughness),
+            cutoff: 0.0,
+            color_map: Some(first),
+            normal_map: Some(first + 1),
+            ..part(name, Vec3::ONE, None, Shading::Bark)
+        }
+    });
     let materials = vec![
-        part(
-            "Bark",
-            mean_color(&pictures.bark.color),
-            None,
-            Shading::Bark,
-        ),
+        trunk,
         part("Needles", Vec3::ONE, Some(NEEDLE_PICTURE), Shading::Needles),
+        branches,
         impostor::material(BILLBOARD_PICTURE, ROUGHNESS),
         part("Far", mean * FAR_SHADE, None, Shading::Facing),
     ];
+    let mut model_pictures = vec![picture(pictures.needles.color), atlas.color, atlas.light];
+    model_pictures.append(&mut bark_pictures);
     let [lod0, lod1, lod2, _] = LodDistances::DEFAULT.ends_m;
     Model {
         id,
@@ -91,7 +120,7 @@ pub fn map_model(id: ModelId, params: &ConiferParams) -> Model {
         bones: Vec::new(),
         levels: levels.into(),
         materials,
-        pictures: vec![picture(pictures.needles.color), atlas.color, atlas.light],
+        pictures: model_pictures,
         tree_height_m: Some(params.height_m),
     }
 }
@@ -100,15 +129,24 @@ pub fn map_model(id: ModelId, params: &ConiferParams) -> Model {
 fn views(finest: &Level, pictures: &Materials) -> (Frame, Atlas) {
     let frame = Frame::of(finest);
     let needles = picture(pictures.needles.color.clone());
-    // In the order of `BARK` and `NEEDLES`: the bark is flat, as the forest draws it.
-    let surfaces = [
-        Surface {
-            color: mean_color(&pictures.bark.color).to_array(),
-            map: None,
-            tiling: [1.0; 2],
-            cutoff: 0.0,
-            shaded: false,
+    let barks = pictures
+        .bark
+        .each_ref()
+        .map(|bark| bark.assigned.then(|| picture(bark.maps.color.flipped())));
+    // The bark that the program draws is flat, as the forest draws it.
+    let bark = |at: usize| Surface {
+        color: match barks[at] {
+            Some(_) => [1.0; 3],
+            None => mean_color(&pictures.bark[at].maps.color).to_array(),
         },
+        map: barks[at].as_ref(),
+        tiling: [1.0; 2],
+        cutoff: 0.0,
+        shaded: false,
+    };
+    // In the order of `TRUNK_PART`, `NEEDLES` and `BRANCH_PART`.
+    let surfaces = [
+        bark(TRUNK),
         Surface {
             color: [1.0; 3],
             map: Some(&needles),
@@ -116,6 +154,7 @@ fn views(finest: &Level, pictures: &Materials) -> (Frame, Atlas) {
             cutoff: CUTOFF,
             shaded: true,
         },
+        bark(BRANCHES),
     ];
     let atlas = impostor::atlas(finest, &surfaces, &frame);
     (frame, atlas)
@@ -125,7 +164,7 @@ fn views(finest: &Level, pictures: &Materials) -> (Frame, Atlas) {
 /// which shows it as the forest does: its quad, and the two pictures of its views, the
 /// colours then the light (`Atlas`).
 pub fn billboard_view(full: &TreeMesh, pictures: &Materials) -> (TreeMesh, [Texture; 2]) {
-    let (frame, atlas) = views(&whole_tree(full), pictures);
+    let (frame, atlas) = views(&whole_tree(full, true), pictures);
     let quad = impostor::quad(&frame, 0);
     let vertices = (quad.vertices.iter())
         .map(|v| model::Vertex {
@@ -138,6 +177,7 @@ pub fn billboard_view(full: &TreeMesh, pictures: &Materials) -> (TreeMesh, [Text
     let mesh = TreeMesh {
         vertices,
         indices: quad.indices,
+        branch_start: 0,
         needle_start: 0,
         skeleton: full.skeleton.clone(),
         min: full.min,
@@ -181,16 +221,26 @@ fn of_mesh(vertices: Vec<Vertex>, indices: Vec<u32>, material: u32) -> Level {
     }
 }
 
-/// The tree at one level of detail: its bark and its cards of needles.
-fn whole_tree(tree: &TreeMesh) -> Level {
+/// The tree at one level of detail: its bark and its cards of needles. With `split`, the
+/// trunk and the branches are parts of their own.
+fn whole_tree(tree: &TreeMesh, split: bool) -> Level {
     let bark_vertices = tree.indices[..tree.needle_start]
         .iter()
         .max()
         .map_or(0, |last| *last as usize + 1);
-    let vertices = (tree.vertices.iter())
-        .map(|v| vertex(v.position, v.normal, v.uv))
+    let vertices = (tree.vertices.iter().enumerate())
+        .map(|(i, v)| {
+            // The pictures of a model have their first row at `v = 0`, and a file has the
+            // upper end of a picture of bark first.
+            let uv = if i < bark_vertices {
+                Vec2::new(v.uv.x, -v.uv.y)
+            } else {
+                v.uv
+            };
+            vertex(v.position, v.normal, uv)
+        })
         .collect();
-    let mut level = of_mesh(vertices, tree.indices.clone(), BARK);
+    let mut level = of_mesh(vertices, tree.indices.clone(), TRUNK_PART);
     // The bark is not dimmed by the crown, the cards of needles are.
     for (shade, v) in level
         .shades
@@ -200,12 +250,20 @@ fn whole_tree(tree: &TreeMesh) -> Level {
     {
         *shade = v.occlusion;
     }
-    let bark = tree.needle_start as u32;
-    level.parts[0].count = bark;
+    let ends = [tree.branch_start, tree.needle_start, tree.indices.len()].map(|at| at as u32);
+    let [trunk_end, bark_end, end] = ends;
+    level.parts[0].count = if split { trunk_end } else { bark_end };
+    if split {
+        level.parts.push(Part {
+            material: BRANCH_PART,
+            first: trunk_end,
+            count: bark_end - trunk_end,
+        });
+    }
     level.parts.push(Part {
         material: NEEDLES,
-        first: bark,
-        count: tree.indices.len() as u32 - bark,
+        first: bark_end,
+        count: end - bark_end,
     });
     level
 }
@@ -265,4 +323,11 @@ fn mean_of<'a>(texels: impl Iterator<Item = &'a [u8; 4]>) -> Vec3 {
 /// The mean colour of a picture, in linear light.
 fn mean_color(texture: &Texture) -> Vec3 {
     mean_of(texture.rgba.as_chunks::<4>().0.iter())
+}
+
+/// The mean of the values of a grey picture.
+fn mean_value(texture: &Texture) -> f32 {
+    let texels = texture.rgba.as_chunks::<4>().0;
+    let sum: u64 = texels.iter().map(|texel| u64::from(texel[0])).sum();
+    sum as f32 / (texels.len().max(1) as f32 * 255.0)
 }

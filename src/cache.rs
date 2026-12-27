@@ -23,6 +23,7 @@ use crate::{
     textures::{self, cook::Cooked, Format},
     trees::{
         self,
+        bark::Assigned,
         map_model::map_model,
         params::{ConiferParams, Field},
     },
@@ -42,7 +43,7 @@ const TEXTURE_EXTENSION: &str = "tex";
 /// Changes when what is imported from the same file does.
 const MODEL_VERSION: u32 = 2;
 /// Changes when what is grown from the same parameters does.
-const TREE_VERSION: u32 = 5;
+const TREE_VERSION: u32 = 6;
 /// Changes when the atlas of a billboard is drawn otherwise from the same model.
 const BILLBOARD_VERSION: u32 = 3;
 const BILLBOARD_EXTENSION: &str = "billboard.png";
@@ -264,7 +265,7 @@ enum Map {
 }
 
 /// The material of the library that `id` names, in the content folder `content`.
-fn library_material(content: &Path, id: MaterialId) -> Option<Pbr> {
+pub fn library_material(content: &Path, id: MaterialId) -> Option<Pbr> {
     content::files(content, materials::file::SUFFIX)
         .into_iter()
         .filter_map(|(_, path)| materials::file::load(&path).ok())
@@ -272,7 +273,7 @@ fn library_material(content: &Path, id: MaterialId) -> Option<Pbr> {
 }
 
 /// The files of the texture of the library that `id` names.
-fn library_texture(content: &Path, id: TextureId) -> Option<textures::file::Source> {
+pub fn library_texture(content: &Path, id: TextureId) -> Option<textures::file::Source> {
     let (_, path) = content::files(content, textures::file::SUFFIX)
         .into_iter()
         .find(|(_, path)| textures::file::load_header(path).is_ok_and(|(found, _)| found == id))?;
@@ -442,8 +443,8 @@ fn billboard(model: &mut Model, at: usize, content: Option<&Path>, cache: Option
 }
 
 /// The identity of the model of the conifer that `params` grow: of all that it is grown
-/// from, so that the same parameters name the same model.
-fn conifer_hash(params: &ConiferParams) -> blake3::Hash {
+/// from, the materials of its bark included, so that the same name the same model.
+fn conifer_hash(params: &ConiferParams, bark: &[Option<Assigned>; 2]) -> blake3::Hash {
     let mut hasher = blake3::Hasher::new();
     // Told apart from the model of a file.
     hasher.update(b"conifer");
@@ -456,6 +457,14 @@ fn conifer_hash(params: &ConiferParams) -> blake3::Hash {
         };
         hasher.update(&value.to_le_bytes());
     });
+    // Two materials are two parts of the model, whatever they look like.
+    hasher.update(&[u8::from(params.trunk_material != params.branch_material)]);
+    for bark in bark {
+        hasher.update(&[u8::from(bark.is_some())]);
+        if let Some(bark) = bark {
+            bark.hash(&mut hasher);
+        }
+    }
     hasher.finalize()
 }
 
@@ -467,9 +476,15 @@ fn id_of(hash: &blake3::Hash) -> ModelId {
 }
 
 /// The model of a conifer of the forest, from the cache if it is there, or else grown
-/// and kept. The flag says whether it had to be grown.
-pub fn conifer(params: &ConiferParams, cache: Option<&Path>) -> (Model, bool) {
-    let hash = conifer_hash(params);
+/// and kept. The materials of its bark are those of the content folder `content`. The flag
+/// says whether it had to be grown.
+pub fn conifer(
+    params: &ConiferParams,
+    content: Option<&Path>,
+    cache: Option<&Path>,
+) -> (Model, bool) {
+    let bark = Assigned::of(content, params);
+    let hash = conifer_hash(params, &bark);
     let entry = cache.map(|cache| {
         let name = hash.to_hex();
         cache.join(format!("{name}.{}", models::file::EXTENSION))
@@ -481,7 +496,8 @@ pub fn conifer(params: &ConiferParams, cache: Option<&Path>) -> (Model, bool) {
     if let Some(model) = held {
         return (model, false);
     }
-    let model = map_model(id_of(&hash), params);
+    let bark = bark.map(|bark| bark.map(Assigned::bark));
+    let model = map_model(id_of(&hash), params, bark);
     if let Some(entry) = entry {
         let kept = entry
             .parent()
@@ -548,7 +564,7 @@ pub fn cook_all(content: &Path, cache: &Path) -> Report {
     for params in conifers {
         if !seen.contains(&params) {
             seen.push(params);
-            if self::conifer(&params, Some(cache)).1 {
+            if self::conifer(&params, Some(content), Some(cache)).1 {
                 report.made += 1;
             } else {
                 report.there += 1;
@@ -607,9 +623,9 @@ mod tests {
         let id = TextureId::random();
         let cache = env::temp_dir().join(format!("rustgine-conifer-{:x}", id.bits()));
         let params = ConiferParams::default();
-        let (grown, made) = conifer(&params, Some(&cache));
+        let (grown, made) = conifer(&params, None, Some(&cache));
         assert!(made);
-        let (held, made) = conifer(&params, Some(&cache));
+        let (held, made) = conifer(&params, None, Some(&cache));
         assert!(!made);
         assert_eq!(held, grown);
         fs::remove_dir_all(cache).unwrap();

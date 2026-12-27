@@ -1,7 +1,7 @@
 //! Where each target lives in the descriptor heaps of the renderer, and the
 //! register tables of the shaders follow the same order.
 
-use super::preview::TEXTURE_COUNT;
+use super::preview::TREE_DESCRIPTOR_COUNT;
 use crate::{
     gpu::GBUFFER_FORMATS,
     scene::{GRASS_SPECIES, SHADOW_CASCADES},
@@ -67,13 +67,13 @@ pub(super) const BLOOM_SRV: usize = WATER_SRV + 1;
 pub(super) const GOD_RAYS_SRV: usize = BLOOM_SRV + BLOOM_LEVELS;
 /// `Targets::ground_depth`.
 pub(super) const GROUND_DEPTH_SRV: usize = GOD_RAYS_SRV + 1;
-/// The pictures that the tree preview wraps on its tree, `TEXTURE_COUNT` of them.
+/// The pictures that the tree preview wraps on its tree, `TREE_DESCRIPTOR_COUNT` of them.
 pub(super) const TREE_SRV: usize = GROUND_DEPTH_SRV + 1;
 /// The pictures that the models wear, `PICTURES_PER_MATERIAL` for each material that
 /// has any: its colour, its normals, its roughness and its metal, bound as one table. The
 /// preview of a texture takes a table of them too. The first
 /// ones hold nothing, for the materials without pictures.
-pub(super) const MODEL_PICTURES_SRV: usize = TREE_SRV + TEXTURE_COUNT;
+pub(super) const MODEL_PICTURES_SRV: usize = TREE_SRV + TREE_DESCRIPTOR_COUNT;
 pub(super) const PICTURES_PER_MATERIAL: usize = 4;
 /// How many materials with pictures there can be at once, all models together.
 pub(super) const MODEL_MATERIALS: usize = 4096;

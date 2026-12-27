@@ -7,6 +7,7 @@
 //! written with its row 0 at the bottom.
 
 use super::{
+    bark::{Bark, BRANCHES, TRUNK},
     billboard::billboard,
     model::{generate, Detail, TreeMesh},
     params::ConiferParams,
@@ -216,7 +217,8 @@ impl Scene {
                 format_args!("token inputs:sourceColorSpace = \"{color_space}\""),
             );
             // The bark repeats round a branch and along it.
-            let wrap = if name == "Bark" { "repeat" } else { "clamp" };
+            let bark = matches!(name, "Bark" | "Trunk" | "Branches");
+            let wrap = if bark { "repeat" } else { "clamp" };
             self.line(depth + 2, format_args!("token inputs:wrapS = \"{wrap}\""));
             self.line(depth + 2, format_args!("token inputs:wrapT = \"{wrap}\""));
             if let Input::Normal = input {
@@ -299,15 +301,23 @@ impl Scene {
 /// The package of the trees that `params` and `settings` describe.
 pub fn package(
     params: &ConiferParams,
+    bark: [Option<Bark>; 2],
     settings: ExportSettings,
 ) -> Result<Package, png::EncodingError> {
     let count = settings.variations.clamp(1, MAX_VARIATIONS);
-    let materials = Materials::new(params);
+    let materials = Materials::new(params, bark);
+    // The trunk and the branches are one mesh while they wear the same.
+    let split = params.trunk_material != params.branch_material;
+    let grown = |tree: &ConiferParams, detail| {
+        let mut mesh = generate(tree, detail);
+        mesh.tile_bark(materials.tiling());
+        mesh
+    };
     let trees: Vec<(ConiferParams, TreeMesh)> = (0..count)
         .map(|i| {
             let mut tree = params.clamped();
             tree.seed = tree.seed.wrapping_add(i);
-            (tree, generate(&tree, Detail::Full))
+            (tree, grown(&tree, Detail::Full))
         })
         .collect();
     let root = if count == 1 { "Tree" } else { "Trees" };
@@ -346,25 +356,36 @@ pub fn package(
     scene.line(0, "{");
     scene.line(1, "def Scope \"Materials\"");
     scene.line(1, "{");
-    scene.material(
-        2,
-        &scope,
-        "Bark",
+    let barks: &[(&str, &str, usize)] = if split {
         &[
-            (
-                Input::Color { cut_out: false },
-                "bark_color",
-                &materials.bark.color,
-            ),
-            (Input::Normal, "bark_normal", &materials.bark.normal),
-            (
-                Input::Roughness,
-                "bark_roughness",
-                &materials.bark_roughness,
-            ),
-        ],
-        1.0,
-    )?;
+            ("Trunk", "trunk", TRUNK),
+            ("Branches", "branches", BRANCHES),
+        ]
+    } else {
+        &[("Bark", "bark", TRUNK)]
+    };
+    for &(name, file, at) in barks {
+        let bark = &materials.bark[at];
+        scene.material(
+            2,
+            &scope,
+            name,
+            &[
+                (
+                    Input::Color { cut_out: false },
+                    &format!("{file}_color"),
+                    &bark.maps.color,
+                ),
+                (Input::Normal, &format!("{file}_normal"), &bark.maps.normal),
+                (
+                    Input::Roughness,
+                    &format!("{file}_roughness"),
+                    &bark.roughness,
+                ),
+            ],
+            1.0,
+        )?;
+    }
     scene.material(
         2,
         &scope,
@@ -429,13 +450,21 @@ pub fn package(
             let mesh = if detail == Detail::Full {
                 full
             } else {
-                reduced = generate(tree_params, detail);
+                reduced = grown(tree_params, detail);
                 &reduced
             };
             scene.line(depth + 1, format_args!("\"{name}\" {{"));
             let (bark, needles) = mesh.indices.split_at(mesh.needle_start);
-            let material = format!("{scope}/Bark");
-            scene.mesh(depth + 2, "Bark", &material, mesh, bark, false);
+            if split {
+                let (trunk, branches) = bark.split_at(mesh.branch_start);
+                for (name, indices) in [("Trunk", trunk), ("Branches", branches)] {
+                    let material = format!("{scope}/{name}");
+                    scene.mesh(depth + 2, name, &material, mesh, indices, false);
+                }
+            } else {
+                let material = format!("{scope}/Bark");
+                scene.mesh(depth + 2, "Bark", &material, mesh, bark, false);
+            }
             let material = format!("{scope}/Needles");
             scene.mesh(depth + 2, "Foliage", &material, mesh, needles, true);
             scene.line(depth + 1, "}");
@@ -476,4 +505,42 @@ fn level_variants(scene: &mut Scene, depth: usize) {
     scene.line(depth + 1, "string lod = \"lod0\"");
     scene.line(depth, "}");
     scene.line(depth, "prepend variantSets = \"lod\"");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{ecs::id::MaterialId, models::picture, trees::params::PRESETS};
+
+    /// The bark of a material stands in its file as the picture of the library does.
+    #[test]
+    fn the_file_of_a_bark_has_the_upper_end_first() {
+        let mut params = PRESETS[0].1;
+        params.trunk_material = MaterialId::from_bits(1);
+        // The lower end first, as a branch takes it.
+        let texture = Texture {
+            size: [1, 2],
+            rgba: vec![20, 0, 0, 255, 10, 0, 0, 255],
+        };
+        let mut bark = Materials::new(&params, [None, None]).bark[TRUNK].clone();
+        bark.maps.color = texture;
+        bark.assigned = true;
+        let package = package(&params, [Some(bark), None], ExportSettings::default());
+        let bytes = package.expect("the tree is packaged").bytes;
+        // The scene names the file too, but no picture follows it there.
+        let name = b"textures/trunk_color.png";
+        let start = bytes
+            .windows(name.len())
+            .enumerate()
+            .filter(|(_, window)| window == name)
+            .find_map(|(at, _)| {
+                let after = &bytes[at + name.len()..];
+                let near = &after[..after.len().min(100)];
+                let png = near.windows(4).position(|window| window == b"\x89PNG")?;
+                Some(at + name.len() + png)
+            })
+            .expect("the colour of the trunk is in the package");
+        let decoded = picture::decode(&bytes[start..]).expect("a PNG");
+        assert_eq!([decoded.rgba[0], decoded.rgba[4]], [10, 20]);
+    }
 }
