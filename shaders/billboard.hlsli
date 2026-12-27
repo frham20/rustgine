@@ -10,6 +10,8 @@ static const float BILLBOARD_AROUND = 16;
 static const float BILLBOARD_UP = 4;
 static const float2 BILLBOARD_CELL = float2(128, 256);
 static const float BILLBOARD_MARGIN = 3;
+// The least that a point of a billboard is looked up past its own card, in metres.
+static const float BILLBOARD_LIFT_MARGIN = 0.5;
 
 // A corner of the quad of a billboard level holds: its place at a side of the axis, at
 // the bottom or the top of the frame; which corner it is, (0, 0) at the top left; and in
@@ -21,13 +23,37 @@ float3 billboardMiddle(float3 position, float3 frame, float2 corner) {
     return float3(position.x - (corner.x * 2 - 1) * frame.x, (frame.y + frame.z) * 0.5, position.z);
 }
 
-// The quad that casts the shadow of a billboard cuts across the quad that the camera sees. A
-// point of the latter, `fromMiddle` of the middle of the model, looks for its shadow this far
-// toward the Sun (behind, if negative): on a plane that faces the Sun just in front of the
-// middle, where its own shadow does not reach, and which is the same from wherever the camera
-// looks. `toSun` is of length one. A shadow quad that stands in front of the middle adds how far.
-float billboardLift(float3 fromMiddle, float3 toSun) {
-    return 0.5 - dot(fromMiddle, toSun);
+// The quad that casts the shadow of a billboard, its card, faces the Sun, but it leans back no
+// farther than this: laid flat under a high Sun, it would have no height to shade a neighbour
+// with.
+static const float BILLBOARD_CARD_LEAN = 0.70; // 40 degrees
+
+// Which way the card faces, of length one. `toSun` need not be.
+float3 billboardCard(float3 toSun) {
+    float level = length(toSun.xz);
+    float2 side = level > 1e-4 * abs(toSun.y) ? toSun.xz / level : float2(0, 1);
+    float s, c;
+    sincos(clamp(atan2(toSun.y, level), 0, BILLBOARD_CARD_LEAN), s, c);
+    return float3(side.x * c, s, side.y * c);
+}
+
+// How far toward the Sun the card of a billboard of this radius stands from its axis: a card
+// that leans would go into the ground, which would cut away that part of its shadow. Moved
+// along the light, it casts the same shadow. `sunUp` is the sine of the height of the Sun.
+float billboardAhead(float radius, float3 card, float sunUp) {
+    return radius * card.y * length(card.xz) / max(sunUp, 0.2);
+}
+
+// The card cuts across the quad that the camera sees. A point of the latter, `fromMiddle` of
+// the middle of the model, looks for its shadow at least this far toward the Sun: just past
+// its own card, and no farther, so that whatever else stands nearer the Sun shades it. Less
+// than the margin, and negative, for a point that is past it already, which looks where it is.
+// `toSun` and `card`, the way that the card faces on the map, are of length one, and `ahead`
+// is how far the card stands. The texels of a shadow map grow with the distance to the camera,
+// and the margin with them.
+float billboardLift(float3 fromMiddle, float3 toSun, float3 card, float ahead, float distance) {
+    float past = ahead - dot(fromMiddle, card) / max(dot(toSun, card), 0.1);
+    return past + BILLBOARD_LIFT_MARGIN + distance * 0.002;
 }
 
 // The atlas has two pictures: the colours, and how each texel takes the light. This is the

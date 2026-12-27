@@ -113,15 +113,16 @@ BillboardSurface turned(ModelVertex v, Placement at) {
     // of its rows, for a factor that is never negative.
     float3 a = cross(at.y.xyz, at.z.xyz), b = cross(at.z.xyz, at.x.xyz), c = cross(at.x.xyz, at.y.xyz);
     float3 local = a * toViewer.x + b * toViewer.y + c * toViewer.z;
-    Billboard corner = billboard(v.p, v.n, v.uv, local);
-    // The shadow quad stands toward the Sun from the model by its radius, which leaves the
-    // shadow where it is. Behind, the ground would cut away the foot of that of a wide one.
-    if (modelPass == 1) corner.position += local * (v.n.x / max(length(local), 1e-30));
+    float radius = v.n.x * max(length(at.x.xyz), max(length(at.y.xyz), length(at.z.xyz)));
+    float3 localSun = a * sun.x + b * sun.y + c * sun.z;
+    float3 card = billboardCard(localSun);
+    float ahead = billboardAhead(radius, card, sun.y);
+    Billboard corner = billboard(v.p, v.n, v.uv, modelPass == 1 ? card : local);
+    if (modelPass == 1) corner.position += localSun * (ahead / max(dot(at.x.xyz, a), 1e-30));
     // The normal comes from the atlas.
     ModelVertex made = { corner.position, v.n, corner.uv };
     BillboardSurface o;
     o.surface = placed(made, at);
-    float radius = v.n.x * max(length(at.x.xyz), max(length(at.y.xyz), length(at.z.xyz)));
     if (modelPass != 1) {
         // The quad stands at the middle of the model, and the ground would hide the foot of a
         // wide one: it is brought nearer by the radius, along the lines to the eye, which
@@ -129,7 +130,9 @@ BillboardSurface turned(ModelVertex v, Placement at) {
         o.surface.toSurface *= max(1 - radius / max(distance(camera.xyz, world), 1e-3), 0.5);
         o.surface.position = projectView(o.surface.toSurface + camera.xyz);
     }
-    o.lift = billboardLift(o.surface.toSurface + camera.xyz - world, sun.xyz) + radius;
+    float3 facing = float3(dot(a, card), dot(b, card), dot(c, card));
+    o.lift = billboardLift(o.surface.toSurface + camera.xyz - world, sun.xyz, normalize(facing), ahead,
+                           distance(camera.xyz, world));
     o.x = a;
     o.y = b;
     o.z = c;
@@ -206,7 +209,7 @@ GBuffer model_billboard_ps(BillboardSurface input) {
     float3 local = billboardNormal(light.rgb);
     float3 n = float3(dot(input.x, local), dot(input.y, local), dot(input.z, local));
     n /= max(length(n), 1e-30);
-    return materialSample(materialColor * texel.rgb, n, light.a, input.lift,
+    return materialSample(materialColor * texel.rgb, n, light.a, max(input.lift, BILLBOARD_LIFT_MARGIN),
                           MATERIAL_STANDARD + MATERIAL_BILLBOARD);
 }
 
@@ -253,6 +256,8 @@ TreeSurface model_tree_vs(ModelVertex v, float shade : OCCLUSION, uint instance 
     float2 uv = v.uv;
     // The middle of a billboard, on the map.
     float3 pivot = 0;
+    // Which way the card that casts its shadow faces, and how far toward the Sun it stands.
+    float4 shadowCard = 0;
     if (shading == BILLBOARD) {
         float3 middle = billboardMiddle(v.p, v.n, v.uv) / materialTreeHeight;
         float3 world = tree.xyz + float3(0, tree.w * middle.y, 0);
@@ -260,14 +265,19 @@ TreeSurface model_tree_vs(ModelVertex v, float shade : OCCLUSION, uint instance 
         float3 toViewer = modelPass == 1 ? sun.xyz : camera.xyz - world;
         // In the space of the model, which the tree is wider or narrower than.
         float3 local = float3(dot(toViewer.xz, right) / width, toViewer.y, dot(toViewer.xz, forward) / width);
-        Billboard corner = billboard(v.p, v.n, v.uv, local);
         // As `turned` does for the other models.
-        if (modelPass == 1) corner.position -= local * (v.n.x / max(length(local), 1e-30));
+        float3 localSun = float3(dot(sun.xz, right) / width, sun.y, dot(sun.xz, forward) / width);
+        float3 card = billboardCard(localSun);
+        float ahead = billboardAhead(v.n.x * width * tree.w / materialTreeHeight, card, sun.y);
+        Billboard corner = billboard(v.p, v.n, v.uv, modelPass == 1 ? card : local);
+        if (modelPass == 1) corner.position += localSun * (ahead * materialTreeHeight / tree.w);
         place = corner.position;
         // The normal comes from the atlas.
         normal = float3(0, 1, 0);
         uv = corner.uv;
         pivot = world;
+        float2 across = (right * card.x + forward * card.z) / width;
+        shadowCard = float4(normalize(float3(across.x, card.y, across.y)), ahead);
     }
     // The place on the tree in heights of the tree.
     float3 p = place / materialTreeHeight;
@@ -293,7 +303,8 @@ TreeSurface model_tree_vs(ModelVertex v, float shade : OCCLUSION, uint instance 
     if (shading == NEEDLES) color = materialColor * lerp(0.45, 1.15, shade) * lerp(0.9, 1.1, seed);
     if (shading == BILLBOARD) {
         float tint = lerp(0.9, 1.1, seed);
-        color = float3(cover, tint, billboardLift(world - pivot, sun.xyz));
+        color = float3(cover, tint, billboardLift(world - pivot, sun.xyz, shadowCard.xyz, shadowCard.w,
+                                                  distance(camera.xyz, pivot)));
     }
     TreeSurface o;
     o.position = modelPass == 1 ? mul(lightProjection[shadowSlice], float4(world, 1)) : projectView(world);
@@ -333,7 +344,7 @@ GBuffer model_tree_ps(TreeSurface input) {
             n = normalize(float3(radial.x, local.y, radial.y));
             n = normalize(lerp(n, float3(0, 1, 0), 0.85 * cover));
             metal = lerp(light.a, 1, cover);
-            rough = base.z;
+            rough = max(base.z, BILLBOARD_LIFT_MARGIN);
             base = lerp(texel.rgb * base.y, CANOPY_COLOR, cover);
         } else {
             base *= texel.rgb;
