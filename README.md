@@ -56,15 +56,20 @@ starts a fly-through of the default map.
 - [Performance measurements](docs/PERFORMANCE.md)
 - [Known issues](docs/KNOWN_ISSUES.md)
 
+## Screenshots
+<img width="2941" height="1680" alt="Rustgine  _  Terrain editor 12_26_2026 10_33_52 PM" src="https://github.com/user-attachments/assets/5b7c82a2-cd65-4b17-98e9-6fcb86c992fb" />
+<img width="2941" height="1680" alt="Rustgine  _  Terrain editor 12_26_2026 10_32_12 PM" src="https://github.com/user-attachments/assets/1be35f27-a1ee-420a-98af-2c8844debee5" />
+<img width="2941" height="1680" alt="Rustgine  _  Terrain editor 12_26_2026 10_30_33 PM" src="https://github.com/user-attachments/assets/65c6f91f-e123-4883-a015-dd9fba2e0f30" />
+<img width="2560" height="1417" alt="Rustgine  _  Terrain editor 12_25_2026 10_46_22 PM" src="https://github.com/user-attachments/assets/bd0e6ffe-8239-42eb-a24f-38481e09eba6" />
+<img width="2560" height="1417" alt="Rustgine  _  Terrain editor 12_25_2026 10_52_55 PM" src="https://github.com/user-attachments/assets/76a701ce-334a-4660-8696-38ebda443034" />
+
 ## MCP Server Test
 Reference Picture
 <img width="2000" height="1333" alt="image" src="https://github.com/user-attachments/assets/da6bef1e-d3a3-4caf-91e2-b3c139e2949e" />
 Result (Opus 5.6 Medium, Blender MCP + Free for use textures)
 <img width="2560" height="1417" alt="Rustgine  _  Terrain editor 12_25_2026 10_59_26 PM" src="https://github.com/user-attachments/assets/5e228de0-d159-4fcb-ac6d-2a6c88ec97d1" />
 
-## Screenshots
-<img width="2560" height="1417" alt="Rustgine  _  Terrain editor 12_25_2026 10_46_22 PM" src="https://github.com/user-attachments/assets/bd0e6ffe-8239-42eb-a24f-38481e09eba6" />
-<img width="2560" height="1417" alt="Rustgine  _  Terrain editor 12_25_2026 10_52_55 PM" src="https://github.com/user-attachments/assets/76a701ce-334a-4660-8696-38ebda443034" />
+
 
 
 ## Old Screenshots
