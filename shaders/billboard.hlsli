@@ -30,13 +30,31 @@ float billboardLift(float3 fromMiddle, float3 toSun) {
     return 0.5 - dot(fromMiddle, toSun);
 }
 
-// The atlas has two pictures: the colours, and how each texel takes the light. This is the
-// normal that a texel of the latter holds, in the space of the model; its alpha is the share of
-// the light from above that reaches there through the rest of the model.
+// The atlas has three pictures: the colours, how each texel takes the light, and its sides.
+// This is the normal that a texel of the second holds, in the space of the model; its alpha is the
+// share of the light from above that reaches there through the rest of the model.
 float3 billboardNormal(float3 texel) {
     // Those of a smaller picture may add up to nothing.
     return normalize(texel * 2 - 1 + float3(0, 1e-3, 0));
 }
+
+// The share of the Sun that reaches a texel through the rest of the model: `sides` holds it for
+// a Sun toward +x, +z, -x and -z of the model, and `sky` (the alpha of the light) over the whole
+// sky, which a Sun high above comes to. `toSun` is in the space of the model, of length one.
+float billboardSunShare(float4 sides, float sky, float3 toSun) {
+    float2 level = toSun.xz / max(length(toSun.xz), 1e-6);
+    float4 weights = max(float4(level, -level), 0);
+    return lerp(dot(sides, weights * weights), sky, smoothstep(0.7, 0.98, toSun.y));
+}
+
+// What the Sun on a billboard is scaled by: from the share that reaches a texel, and the share
+// that leaves it as it is, for what takes no shade of its own.
+static const float BILLBOARD_SHADED = 0.45;
+static const float BILLBOARD_LIT = 1.2;
+static const float BILLBOARD_EVEN = (1 - BILLBOARD_SHADED) / (BILLBOARD_LIT - BILLBOARD_SHADED);
+float billboardSunFactor(float share) { return lerp(BILLBOARD_SHADED, BILLBOARD_LIT, share); }
+// What the colour of a texel that no light from above reaches is dimmed to.
+static const float BILLBOARD_OCCLUDED = 0.8;
 
 struct Billboard {
     float3 position;

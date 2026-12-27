@@ -25,7 +25,7 @@ use windows::{
 };
 
 // The pictures of the tree, `t0` to `t2`: the cards, then the colour and the
-// normals of the bark, or for a billboard the light of its atlas.
+// normals of the bark, or for a billboard the sides and the light of its atlas.
 pub(in crate::renderer) const TEXTURE_COUNT: usize = 3;
 /// The descriptors of the preview: a table of `TEXTURE_COUNT` for the trunk, and one for
 /// the branches, whose bark may be another.
@@ -41,9 +41,9 @@ pub struct TreePreview<'a> {
     /// The picture on the cards of the foliage: the spray of needles, or the
     /// atlas of a billboard.
     pub cards: &'a Texture,
-    /// The second picture of the atlas, how its texels take the light, if the mesh is
-    /// the billboard of the tree, which turns to the camera.
-    pub light: Option<&'a Texture>,
+    /// The other pictures of the atlas, how its texels take the light and its sides, if
+    /// the mesh is the billboard of the tree, which turns to the camera.
+    pub atlas: Option<[&'a Texture; 2]>,
     /// Of the trunk and of the branches.
     pub bark: &'a [Bark; 2],
     pub camera: OrbitCamera,
@@ -279,16 +279,25 @@ unsafe fn upload_tree(
     let mut bark = Vec::new();
     for (at, table) in [(TRUNK, 0), (BRANCHES, TEXTURE_COUNT)] {
         let maps = &preview.bark[at].maps;
-        let content = Some(Content::Color);
-        let color = &maps.color;
+        // A billboard has no bark: the sides of its atlas take the place of its colour, and
+        // the light that of its normals.
+        let format = DXGI_FORMAT_R8G8B8A8_UNORM;
+        let (color, color_format, content) = match preview.atlas {
+            Some([_, sides]) => (sides, format, None),
+            None => (&maps.color, srgb, Some(Content::Color)),
+        };
         let view = views[table + 1];
         bark.push(upload_picture(
-            device, list, color, srgb, content, view, staging,
+            device,
+            list,
+            color,
+            color_format,
+            content,
+            view,
+            staging,
         )?);
-        // A billboard has no bark: the light of its atlas takes the place of its normals.
-        let normal = preview.light.unwrap_or(&maps.normal);
-        let format = DXGI_FORMAT_R8G8B8A8_UNORM;
-        let content = preview.light.is_none().then_some(Content::Data);
+        let normal = preview.atlas.map_or(&maps.normal, |[light, _]| light);
+        let content = preview.atlas.is_none().then_some(Content::Data);
         let view = views[table + 2];
         bark.push(upload_picture(
             device, list, normal, format, content, view, staging,
@@ -350,7 +359,7 @@ unsafe fn upload_tree(
         branches: (mesh.needle_start - mesh.branch_start) as u32,
         needles: (mesh.indices.len() - mesh.needle_start) as u32,
         segment_count: segments.len() as u32,
-        billboard: preview.light.is_some(),
+        billboard: preview.atlas.is_some(),
         _buffers: [vertices, indices, segment_buffer],
     })
 }

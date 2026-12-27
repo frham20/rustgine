@@ -120,12 +120,14 @@ float4 model_preview_ps(ModelSurface surface, bool front : SV_IsFrontFace) : SV_
 }
 
 // As `model_billboard_ps` in model.hlsl: the normal and what light reaches it come from the
-// second picture of the atlas.
+// other pictures of the atlas.
 float4 model_preview_billboard_ps(ModelSurface surface) : SV_Target {
     float3 base = saturate(baseColor(surface.uv));
     float4 light = normalMap.Sample(anisotropicWrap, surface.uv);
     float3 n = billboardNormal(light.rgb);
-    float3 color = LIGHT * base * (SUNLIGHT * saturate(dot(n, sun)) * light.a + skylight(n) * lerp(0.6, 1.0, light.a));
+    float share = billboardSunShare(roughnessMap.Sample(anisotropicWrap, surface.uv), light.a, sun);
+    base *= lerp(BILLBOARD_OCCLUDED, 1.0, light.a);
+    float3 color = LIGHT * base * (SUNLIGHT * saturate(dot(n, sun)) * billboardSunFactor(share) + skylight(n));
     if (mode == MODE_WIREFRAME) color *= WIREFRAME_DIM;
     return float4(display(color), 1.0);
 }

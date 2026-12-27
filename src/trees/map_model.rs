@@ -24,7 +24,7 @@ use crate::{
 use glam::{Vec2, Vec3};
 
 /// The materials of the model, in the order of its list, and its pictures. The billboard
-/// has two, its colours and its light; those of the bark follow.
+/// has three, its colours, its light and its sides; those of the bark follow.
 const TRUNK_PART: u32 = 0;
 const NEEDLES: u32 = 1;
 const BRANCH_PART: u32 = 2;
@@ -32,7 +32,7 @@ const BILLBOARD: u32 = 3;
 const FAR: u32 = 4;
 const NEEDLE_PICTURE: u32 = 0;
 const BILLBOARD_PICTURE: u32 = 1;
-const BARK_PICTURES: u32 = 3;
+const BARK_PICTURES: u32 = 4;
 const ROUGHNESS: f32 = 0.94;
 /// Where the far triangle starts, in heights.
 const FAR_BASE: f32 = 0.05;
@@ -103,7 +103,12 @@ pub fn map_model(id: ModelId, params: &ConiferParams, assigned: [Option<Bark>; 2
         impostor::material(BILLBOARD_PICTURE, ROUGHNESS),
         part("Far", mean * FAR_SHADE, None, Shading::Facing),
     ];
-    let mut model_pictures = vec![picture(pictures.needles.color), atlas.color, atlas.light];
+    let mut model_pictures = vec![
+        picture(pictures.needles.color),
+        atlas.color,
+        atlas.light,
+        atlas.sides,
+    ];
     model_pictures.append(&mut bark_pictures);
     let [lod0, lod1, lod2, _] = LodDistances::DEFAULT.ends_m;
     Model {
@@ -162,9 +167,9 @@ fn views(finest: &Level, pictures: &Materials) -> (Frame, Atlas) {
 }
 
 /// The billboard of a tree grown at full detail, for the preview of the tree editor,
-/// which shows it as the forest does: its quad, and the two pictures of its views, the
-/// colours then the light (`Atlas`).
-pub fn billboard_view(full: &TreeMesh, pictures: &Materials) -> (TreeMesh, [Texture; 2]) {
+/// which shows it as the forest does: its quad, and the three pictures of its views, the
+/// colours, the light, then the sides (`Atlas`).
+pub fn billboard_view(full: &TreeMesh, pictures: &Materials) -> (TreeMesh, [Texture; 3]) {
     let (frame, atlas) = views(&whole_tree(full, true), pictures);
     let quad = impostor::quad(&frame, 0);
     let vertices = (quad.vertices.iter())
@@ -184,7 +189,7 @@ pub fn billboard_view(full: &TreeMesh, pictures: &Materials) -> (TreeMesh, [Text
         min: full.min,
         max: full.max,
     };
-    let atlas = [atlas.color, atlas.light].map(|picture| Texture {
+    let atlas = [atlas.color, atlas.light, atlas.sides].map(|picture| Texture {
         size: picture.size,
         rgba: picture.rgba,
     });

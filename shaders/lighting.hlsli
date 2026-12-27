@@ -275,22 +275,18 @@ float3 entityLights(float3 world, float3 n, float3 v, float3 base, float metal, 
     return sum * 0.65;
 }
 
-// What is left of the light where the model lets none of it through: less would make a
-// billboard darker than the finer levels of its model, whose shadow maps are soft at that range.
-static const float OCCLUDED = 0.8;
-
 // `lift` is how far toward the Sun the shadow of `world` is looked up (`billboardLift`), and
-// `open` the share of the light from above that reaches it through the model that it is part of,
-// which its shadow map does not tell (1 for all but billboards).
+// `sunlit` what the Sun on it is scaled by for the shade of the model that it is part of, which
+// its shadow map does not tell (1 for all but billboards, see `billboardSunFactor`).
 float3 shadeSurface(float3 world, float3 n, float3 base, float metal, float rough, bool matteGround, float blades,
-                    float lift, float open) {
+                    float lift, float sunlit) {
     float3 v = normalize(camera.xyz - world);
     float3 l = sun.xyz;
     float irradiance = sun.w * 0.65 * smoothstep(0.0, 0.11, l.y);
     float3 color = 0;
     if (irradiance > 0.0 && dot(n, l) > 0.0) {
         color = surfaceResponse(l, v, n, base, metal, rough, matteGround) * irradiance
-              * float3(1.0, 0.926, 0.82) * visibility(world + l * lift, n) * cloudVisibility(world) * lerp(OCCLUDED, 1.0, open);
+              * float3(1.0, 0.926, 0.82) * visibility(world + l * lift, n) * cloudVisibility(world) * sunlit;
     }
     [branch] if (lightCount > 0) {
         color += entityLights(world, n, v, base, metal, rough, matteGround, blades);
@@ -298,8 +294,7 @@ float3 shadeSurface(float3 world, float3 n, float3 base, float metal, float roug
 
     // The light of the sky and of the ground around, which every surface shares.
     const float3 skyLight = float3(0.26, 0.30, 0.34), groundLight = float3(0.10, 0.09, 0.07);
-    // Less of it comes to the depth of a model.
-    float fill = daylightFill() * lerp(OCCLUDED, 1.0, open);
+    float fill = daylightFill();
     color += fill * (1 - metal) * base * lerp(groundLight, skyLight, 0.5 + 0.5 * n.y);
     // Soil and foliage reflect none of it, which would whiten them at grazing angles.
     if (matteGround) return color;

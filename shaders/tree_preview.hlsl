@@ -9,7 +9,7 @@ cbuffer Draw : register(b1) {
 };
 // The picture on the cards, its colour in linear light with the coverage, then
 // the colour of the bark and its normals in tangent space. Of a billboard, the
-// last is the picture of the light of its atlas.
+// last two are the sides and the light of its atlas.
 Texture2D<float4> cards : register(t0);
 Texture2D<float4> barkColor : register(t1);
 Texture2D<float4> barkNormal : register(t2);
@@ -109,14 +109,16 @@ float4 tree_ps(TreeSurface surface) : SV_Target {
     return float4(display(color), 1.0);
 }
 
-// The billboard takes its normal and what light reaches it from the second picture
+// The billboard takes its normal and what light reaches it from the other pictures
 // of its atlas, as the forest does.
 float4 tree_billboard_ps(TreeSurface surface) : SV_Target {
     float3 albedo = needle(surface.uv);
     float4 light = barkNormal.SampleLevel(linearClamp, surface.uv, 0.0);
     float3 normal = billboardNormal(light.rgb);
     float direct = saturate((dot(normal, sun) + 0.45) / 1.45);
-    float3 color = albedo * (SUNLIGHT * direct * light.a + skylight(normal) * lerp(0.6, 1.0, light.a));
+    float share = billboardSunShare(barkColor.SampleLevel(linearClamp, surface.uv, 0.0), light.a, sun);
+    albedo *= lerp(BILLBOARD_OCCLUDED, 1.0, light.a);
+    float3 color = albedo * (SUNLIGHT * direct * billboardSunFactor(share) + skylight(normal));
     if (mode == MODE_WIREFRAME) {
         color *= WIREFRAME_DIM;
     }

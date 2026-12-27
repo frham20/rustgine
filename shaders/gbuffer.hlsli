@@ -10,8 +10,8 @@ static const float MATERIAL_MATTE_GROUND = 2;
 static const float MATERIAL_GRASS = 3;
 // A billboard, standard or matte ground, is the class that it stands for plus this. It is matte
 // and no metal: in place of a roughness it has how far toward the Sun its shadow is looked up, in
-// metres, and in place of the metal the share of the light from above that reaches it through the
-// rest of its model.
+// metres, and in place of the metal the share of the Sun that reaches it through the rest of its
+// model.
 static const float MATERIAL_BILLBOARD = 3;
 
 // Octahedral coordinates store a full-sphere normal in two signed channels.
