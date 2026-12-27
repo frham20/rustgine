@@ -25,9 +25,9 @@
 //!   kept their tree before biomes; they are read, never written, and give a
 //!   biome of that one tree;
 //! - with bit 7, the biome of the map, after the trees placed by hand and their
-//!   species, and up to the checksum: see `biomes::binary`. Files without it have the default
-//!   biome, which has no tree, or the biome of one tree that bit 6 gives. It is read as
-//!   the biome of the layer of the default ground;
+//!   species, and up to the checksum: see `biomes::binary`. Files without it have no
+//!   biome, or the biome of one tree that bit 6 gives. It is read as the biome of the
+//!   layer of the default ground;
 //! - with bit 8, the tree of the biome that each placed tree is, after the trees
 //!   placed by hand: one byte each, the index of the tree, or 255 for one that the
 //!   biome picks; padded with zeros to whole words. Files without it have every
@@ -540,7 +540,7 @@ fn load_binary(path: &Path) -> Result<(TerrainMap, World)> {
     // The format predates the ground: its biome goes to the layer of the default one.
     let mut ground = Ground::default();
     if flags & (SPECIES | BIOME) != 0 {
-        ground.biomes[0] = Some(biome);
+        ground.wear_on_base(biome);
     }
     let mut map = TerrainMap {
         cells,
@@ -787,8 +787,11 @@ mod tests {
     use crate::trees::lod::LodDistances;
     use std::fs;
 
-    /// The biome that the binary format holds.
+    /// The biome that the binary format holds, given to the map if it has none.
     fn meadow(map: &mut TerrainMap) -> &mut Biome {
+        if map.ground.biomes[0].is_none() {
+            map.ground.wear_on_base(Biome::default());
+        }
         map.ground.biomes[0].as_mut().unwrap()
     }
 
@@ -909,8 +912,7 @@ mod tests {
         assert!(plain.atmosphere == Atmosphere::default());
     }
 
-    /// A map with the default biome writes none, and reads back with no tree: the
-    /// only trees are those that the tree editor made.
+    /// A map with no biome writes none, and reads back with none.
     #[test]
     fn a_map_without_a_biome_has_no_tree() {
         let map = TerrainMap::flat(1024.0, 16.0);

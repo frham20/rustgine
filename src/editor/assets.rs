@@ -211,6 +211,50 @@ impl EditorState {
         self.history.commit_ground(&self.map);
     }
 
+    /// Takes off the layers the biomes that the library does not have: the only biomes
+    /// are those of the library.
+    pub fn drop_unlisted_biomes(&mut self) {
+        let library = &self.biomes.library;
+        let ground = &mut self.map.ground;
+        let mut gone: Vec<String> = Vec::new();
+        for layer in &mut ground.layers {
+            let kept = layer.biome.map(usize::from);
+            let Some(biome) = kept.and_then(|kept| ground.biomes[kept].as_ref()) else {
+                continue;
+            };
+            if library.find(&biome.name).is_none() {
+                if !gone.contains(&biome.name) {
+                    gone.push(biome.name.clone());
+                }
+                layer.biome = None;
+            }
+        }
+        if !gone.is_empty() {
+            ground.drop_unused_biomes(&self.map.trees.placed);
+            self.files.report(format!(
+                "The Asset Library has none of these biomes of the map, so their layers have \
+                 no biome: {}.",
+                gone.join(", ")
+            ));
+        }
+    }
+
+    /// Takes the biome of this name off the layers that have it, as an undo step.
+    fn remove_map_biome(&mut self, name: &str) {
+        let mut ground = self.map.ground.clone();
+        for layer in &mut ground.layers {
+            let kept = layer
+                .biome
+                .and_then(|kept| ground.biomes[usize::from(kept)].as_ref());
+            if kept.is_some_and(|biome| biome.name.eq_ignore_ascii_case(name)) {
+                layer.biome = None;
+            }
+        }
+        ground.drop_unused_biomes(&self.map.trees.placed);
+        self.edit_ground(ground);
+        self.history.commit_ground(&self.map);
+    }
+
     /// Adds a new tree, biome or material.
     pub fn new_asset(&mut self, workspace: Workspace) -> Result<Option<Asset>, String> {
         Ok(match workspace {
@@ -254,6 +298,13 @@ impl EditorState {
             Asset::Tree(old) => Asset::Tree(self.tree_editor.library.rename(old, name)?),
             Asset::Biome(old) => {
                 let name = self.biomes.library.rename(old, name)?;
+                // The copy that the map has follows.
+                for kept in self.map.ground.biomes.iter_mut().flatten() {
+                    if kept.name.eq_ignore_ascii_case(old) {
+                        kept.name.clone_from(&name);
+                        self.unsaved = true;
+                    }
+                }
                 if self.biomes.library.opened() == Some(&name) {
                     self.biomes.edited.name.clone_from(&name);
                 }
@@ -289,7 +340,11 @@ impl EditorState {
     pub fn delete_asset(&mut self, asset: &Asset) -> Result<(), String> {
         match asset {
             Asset::Tree(name) => self.tree_editor.library.delete(name),
-            Asset::Biome(name) => self.biomes.library.delete(name),
+            Asset::Biome(name) => {
+                self.biomes.library.delete(name)?;
+                self.remove_map_biome(name);
+                Ok(())
+            }
             Asset::Model(id) => self.models.delete(*id),
             Asset::Material(id) => self.materials.delete(*id),
             Asset::Texture(id) => self.textures.delete(*id),

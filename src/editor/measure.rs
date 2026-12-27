@@ -14,7 +14,7 @@ use super::{
     EditorState,
 };
 use crate::{
-    biomes::biome::BiomeTree,
+    biomes::biome::{Biome, BiomeTree},
     renderer::{RenderMode, Renderer},
     roads::network::{Place, RoadNetwork, Style, Surface},
     terrain::{
@@ -341,21 +341,23 @@ impl Measure {
                 });
                 m.forest = false;
             }
+            // The grass that is measured.
+            m.ground.wear_on_base(Biome::default());
             m.vista = params.vista;
             m
         } else {
             let mut generated =
                 generate(&params, &Progress::default()).expect("generation was cancelled");
-            // A generated map has no tree: the forest that is measured is the Pine preset of
-            // the tree editor, with the heights that forests have always had, in the biome of
-            // the one layer of the ground.
-            let ground = &mut generated.ground;
-            if let Some(biome) = &mut ground.biomes[0] {
-                biome.trees = vec![BiomeTree::new(
+            // A generated map has no biome: the grass and the forest that are measured are
+            // those of one with the default grass and the Pine preset of the tree editor,
+            // with the heights that forests have always had.
+            generated.ground.wear_on_base(Biome {
+                trees: vec![BiomeTree::new(
                     "Pine",
                     crate::trees::params::ConiferParams::PINE,
-                )];
-            }
+                )],
+                ..Biome::default()
+            });
             generated
         };
         println!(

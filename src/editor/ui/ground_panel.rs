@@ -378,28 +378,25 @@ fn biome(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
     let Some(layer) = ground.layer(slot) else {
         return;
     };
-    // None, then the biomes that the map has, then those of the library that it has not.
+    // None, then the biomes of the library.
+    let worn = ground.biome_of(layer);
     let mut names = vec!["None".to_owned()];
     let mut choices = vec![None];
-    for (kept, biome) in ground.biomes.iter().enumerate() {
-        if let Some(biome) = biome {
-            names.push(biome.name.clone());
-            choices.push(Some(Choice::Map(kept as u8)));
-        }
-    }
+    let mut chosen = 0;
     for name in state.biomes.library.names() {
-        let on_map =
-            (ground.biomes.iter().flatten()).any(|biome| biome.name.eq_ignore_ascii_case(name));
-        if !on_map {
-            names.push(format!("Library: {name}"));
-            choices.push(Some(Choice::Library(name.to_owned())));
+        if worn.is_some_and(|biome| biome.name.eq_ignore_ascii_case(name)) {
+            chosen = names.len();
         }
+        names.push(name.clone());
+        choices.push(Some(name.clone()));
     }
-    let worn = layer.biome.map(Choice::Map);
-    let mut chosen = choices
-        .iter()
-        .position(|choice| *choice == worn)
-        .unwrap_or(0);
+    // An undo can bring back one that has left the library since.
+    if let Some(biome) = worn.filter(|_| chosen == 0) {
+        chosen = names.len();
+        names.push(format!("{} (not in the library)", biome.name));
+        choices.push(Some(biome.name.clone()));
+    }
+    let shown = chosen;
     let column = value_column(ui, &["Automatic"]);
     label(ui, column, "Biome");
     let picked = ui.combo(&format!("##layer_biome{slot}"), &mut chosen, &names);
@@ -412,14 +409,10 @@ fn biome(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
     if let Some(biome) = ground.biome_of(layer) {
         biome_group::summary(ui, column, biome);
     }
-    if picked {
+    if picked && chosen != shown {
         let given = match &choices[chosen] {
             None => state.set_layer_biome(slot, None),
-            Some(Choice::Map(kept)) => {
-                let biome = state.map.ground.biomes[usize::from(*kept)].clone();
-                state.set_layer_biome(slot, biome)
-            }
-            Some(Choice::Library(name)) => (state.current_biome(name))
+            Some(name) => (state.current_biome(name))
                 .and_then(|biome| state.set_layer_biome(slot, Some(biome))),
         };
         if let Err(error) = given {
@@ -441,15 +434,6 @@ fn biome(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
     ui.space();
     ui.separator("Trees by hand");
     planting_tools(ui, state);
-}
-
-/// What the list of biomes of a layer offers.
-#[derive(PartialEq)]
-enum Choice {
-    /// The biome of the map at this place.
-    Map(u8),
-    /// The biome of the library of this name.
-    Library(String),
 }
 
 /// The choice of the look of a layer.

@@ -335,7 +335,7 @@ pub unsafe fn run(host: Host, renderer: &mut Renderer) -> AppResult<()> {
     // `RG_BIOME=file.biome.toml` gives the first map that biome.
     if let Some(path) = std::env::var_os("RG_BIOME") {
         match crate::biomes::file::load(Path::new(&path)) {
-            Ok(biome) => state.map.ground.biomes[0] = Some(biome),
+            Ok(biome) => state.map.ground.wear_on_base(biome),
             Err(error) => eprintln!("RG_BIOME: {error}"),
         }
     }

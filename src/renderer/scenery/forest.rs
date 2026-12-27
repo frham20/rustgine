@@ -384,8 +384,7 @@ mod tests {
     fn meadow_of(biome: Biome) -> Ground {
         let mut ground = Ground::default();
         ground.layers.truncate(1);
-        ground.biomes = Default::default();
-        ground.biomes[0] = Some(biome);
+        ground.wear_on_base(biome);
         ground
     }
 

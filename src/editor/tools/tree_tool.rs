@@ -373,9 +373,13 @@ fn species_menu(ui: &Ui, ground: &Ground, species: &mut u8) {
     let mut names = vec!["Mix of the place".to_owned()];
     let mut ids = vec![ANY_SPECIES];
     for (id, tree) in ground.species() {
-        let biome = ground.biomes[usize::from(id) / MAX_TREES].as_ref();
-        let of = biome.map_or("", |biome| biome.name.as_str());
-        names.push(format!("{} ({of})", tree.name));
+        // A biome that no layer has only holds planted trees: it is not named.
+        let slot = usize::from(id) / MAX_TREES;
+        let worn = (ground.layers.iter()).any(|layer| layer.biome.map(usize::from) == Some(slot));
+        match ground.biomes[slot].as_ref().filter(|_| worn) {
+            Some(biome) => names.push(format!("{} ({})", tree.name, biome.name)),
+            None => names.push(tree.name.clone()),
+        }
         ids.push(id);
     }
     // A tree that the biomes no longer have is the mix.

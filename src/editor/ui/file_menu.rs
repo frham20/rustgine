@@ -167,6 +167,7 @@ pub fn perform(hwnd: HWND, state: &mut EditorState) {
 
 pub(in crate::editor) fn replace(state: &mut EditorState, map: TerrainMap, path: Option<PathBuf>) {
     state.map = map;
+    state.drop_unlisted_biomes();
     state.entities = Default::default();
     state.history = History::default();
     state.path = path;

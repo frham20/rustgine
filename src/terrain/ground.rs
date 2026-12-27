@@ -274,21 +274,12 @@ pub struct Ground {
 }
 
 impl Default for Ground {
-    /// The stack of a new map: one layer, with the grass of a meadow.
+    /// The stack of a new map: one layer, with no biome. The only biomes are those of the
+    /// Asset Library.
     fn default() -> Self {
-        let base = Layer {
-            biome: Some(0),
-            ..Layer::of_new_map(BASE_SLOT, "Base", [0.054, 0.104, 0.023])
-        };
-        let meadow = Biome {
-            name: "Meadow".to_owned(),
-            ..Biome::default()
-        };
-        let mut biomes: [Option<Biome>; MAX_BIOMES] = Default::default();
-        biomes[0] = Some(meadow);
         Self {
-            layers: vec![base],
-            biomes,
+            layers: vec![Layer::of_new_map(BASE_SLOT, "Base", [0.25, 0.25, 0.25])],
+            biomes: Default::default(),
         }
     }
 }
@@ -385,6 +376,14 @@ impl Ground {
             if !used {
                 *biome = None;
             }
+        }
+    }
+
+    /// Puts `biome` on the base layer of a ground that has no biome yet.
+    pub fn wear_on_base(&mut self, biome: Biome) {
+        self.biomes[0] = Some(biome);
+        if let Some(base) = self.layer_mut(BASE_SLOT) {
+            base.biome = Some(0);
         }
     }
 
