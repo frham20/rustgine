@@ -128,6 +128,9 @@ pub fn main_rotor(flow: &Flow, blades: &Blades, ground: f32) -> MainRotor {
     let b1 = (4.0 / 3.0 * mu * a0 - r4 * qc - r6 * pc) / (1.0 + 0.5 * mu * mu);
     // (1).
     let thrust = r1 * (theta * (1.0 / 3.0 + 0.5 * mu * mu) + 0.5 * lambda + r2 * mu * pc);
+    // The report has no stall: past what the blades can lift, more pitch gives little.
+    let pressure = 2.0 * r1 / slope;
+    let thrust = pressure * stalled(thrust / pressure);
     // (9): the drag of the sections grows with their lift.
     let lifting = 3.0 * thrust / r1;
     let delta = spec::BLADE_DRAG + 0.3 * lifting * lifting;
@@ -147,7 +150,11 @@ pub fn main_rotor(flow: &Flow, blades: &Blades, ground: f32) -> MainRotor {
             + b1 * (theta / 3.0 * (1.0 + 1.5 * mu * mu) + 0.75 * lambda + 0.25 * mu * a1)
             + r4 * qc * (theta / 6.0 + 0.5 * lambda + 7.0 / 16.0 * mu * a1)
             - r4 * pc * (a0 / 6.0 - 5.0 / 16.0 * mu * b1));
-    // (4).
+    // (4). Only with the flapping that the wind gives: these equations are for small
+    // rates, and with those of a quick roll the squares of the flapping would drive the
+    // rotor out of nothing.
+    let a1 = mu * (8.0 / 3.0 * theta + 2.0 * lambda) / (1.0 - 0.5 * mu * mu);
+    let b1 = 4.0 / 3.0 * mu * a0 / (1.0 + 0.5 * mu * mu);
     let torque = r1
         * radius
         * (r5 * delta * (1.0 + mu * mu)
@@ -175,6 +182,14 @@ pub fn main_rotor(flow: &Flow, blades: &Blades, ground: f32) -> MainRotor {
         induced: target * ground,
         vortex,
     }
+}
+
+/// The mean lift of the blades (thrust over the area of the blades and the pressure of
+/// their tips), eased as the retreating ones stall.
+fn stalled(lift: f32) -> f32 {
+    let (from, room) = spec::BLADE_STALL;
+    let over = (lift.abs() - from).max(0.0);
+    (lift.abs() - over + room * (over / room).tanh()).copysign(lift)
 }
 
 /// The delay of the flapping: as the Lock number, it goes with the density of the air.

@@ -16,37 +16,47 @@ Play flies a Bell UH-1H Iroquois, the "Huey". It is the **Huey** [logic](LOGIC.m
 
 `logic/huey.rs` joins them to the game.
 
+## How it flies
+
+A helicopter has three controls, and this is all that moves it:
+
+- the **cyclic** (the stick) leans the rotor, which turns the helicopter in pitch and roll. It does not move it: the lean of the helicopter does. Nose down it speeds up, nose up it slows down, banked it slides to that side in a hover and turns at speed;
+- the **collective** (the lever) is the thrust: up or down in a hover. Leaned, a part of the thrust goes ahead, so that holding the height takes more of it;
+- the **pedals** turn the nose in a hover. At speed the tail keeps the nose into the wind like a weathervane: they only lead a turn, which is made by banking.
+
+From the ground: hold W for two seconds, lower the nose by 10° to 15° and wait. The speed comes from the nose, and builds for as long as it is down. Bring the nose back near level to keep the speed. To turn, bank with the mouse and pull it a little toward you, or hold A or D. To stop, raise the nose and let the height go with S, or hold Space. Hold S to land.
+
 ## Controls
 
-The keys are those of the helicopters of Battlefield 6 on a PC, as far as players have published them (EA gives no list). Space is an addition.
+The keys are laid out as in Battlefield 6 and Squad, and the mouse is the cyclic as in Arma 3, as far as players have published them. Space is what the automatic hover is in Arma 3.
 
 | Input | With the flight assist |
 |---|---|
-| W, S | climbs and descends; without them the height is held |
-| A, D | turns left and right, for as long as it is held |
+| W, S | the collective: up and down. Let go, it goes back to that of level flight |
+| A, D | the pedals: turn in a hover, and lead a banked turn at speed, for as long as they are held |
 | Mouse away, toward you | lowers and raises the nose, which stays there |
 | Mouse left, right | rolls, and the bank stays |
 | Arrows | the same as the mouse: Up raises the nose, Down lowers it, Left and Right roll |
-| Space held | levels and stops |
+| Space held | stops in a hover |
 | V or middle button held, mouse | looks around, the helicopter as if the mouse were left alone |
 | C | cockpit or camera behind |
 | Right button held | zooms |
 | Escape | leaves Play |
 
-A start is on the skids with the collective down: hold W for about two seconds to lift off, and hold S to land.
-
 ## The flight assist
 
-A real Huey has no stabilization but the bar on its rotor: its pilot corrects all the time. A mouse and four keys give no hold of its controls, so by default (**Flight assist**) an assisting pilot works the collective, the cyclic and the pedals, within their real travel, to do what the player asks.
+A real Huey has no stabilization but the bar on its rotor: its pilot corrects all the time. A mouse and four keys give no hold of its controls, so by default (**Flight assist**) an assisting pilot works them, within their real travel, to fly what the player asks. It moves nothing else: the speed, the height and the turns come from the attitude and the thrust, as above.
 
-- **Attitude.** The mouse tilts the helicopter (0.05° a count, at most 25° of pitch and 60° of roll) and it keeps that attitude. A movement of the mouse and its opposite come back to the same attitude. In a hover it starts from the attitude that keeps still, then drifts as the helicopter does: there is no hold of the position.
-- **Height.** W asks for more climb than the engine gives, so the collective goes to 100 % of torque and no further. S descends at 4 m/s at low speed (faster would fall into the rotor's own wake), 10 m/s at speed, and gently near the ground. Without them, the altitude where the climb stops is held. It does not follow the ground: flying toward a hill takes W.
-- **Turning.** Below 29 km/h A and D turn the helicopter where it is. Above 72 km/h they bank it into the turn, up to 45°, with the nose into the wind, so that it goes on turning. A bank made with the mouse turns it the same way.
-- **Space** raises the nose against the speed, levels, then stays level. Stopping from full speed takes some twenty seconds and gains height.
+- **Attitude.** The mouse turns the helicopter about its own axes (0.05° a count, at most 35° of pitch and 65° of roll) and it keeps the attitude that it is left with. A movement of the mouse and its opposite come back to where they started. Banked, pulling the mouse brings the nose around the turn. Near the speed never to be exceeded, the nose goes down less.
+- **Near level**, within 2.5°, the wings level themselves when the mouse is left alone, and slower than 18 km/h the drift stops too, so that a hover holds still.
+- **Collective.** The pilot knows the lever of level flight at each speed. Without W and S it goes there, with more in a bank, and holds the climb that the nose points to: 70 % of the way up, 25 % of the way down. So pulling the nose up trades speed for height, and speeding up costs little of it. It does not follow the ground: flying toward a hill takes W or the nose. W asks for more climb than the engine gives, so the collective goes to 100 % of torque and no further. S descends at 5 m/s at low speed (faster would fall into the rotor's own wake), 12 m/s at speed, and gently near the ground.
+- **Turning.** Below 29 km/h A and D turn the helicopter where it is, and it then holds its heading. Above 72 km/h they bank it by 45° with the nose a little inside the turn. A bank made with the mouse turns it the same way, the nose following the path.
+- **Space** raises the nose by 20° against the speed with the lever down, then levels as the speed goes.
+- **Keeping the rotor loaded.** The lever never drops so fast that the rotor carries nothing, and goes up if the rotor turns too fast in a hard flare.
 
 Turned off, the mouse is the stick itself, which goes back to where it hovers once the mouse stops (**Stick centering**), W and S move the collective lever, A and D the pedals, nothing limits them, and the helicopter wanders as a Huey does.
 
-The other parameters are the start (at the camera or at the entity, on the ground or in a hover), the gross weight, a factor of the engine power, the mouse (sensitivity, inverted), the turn of the model and the distance of the camera.
+The other parameters are the start (at the camera or at the entity, on the ground or in a hover), the gross weight, a factor of the engine power, the agility (below), the mouse (sensitivity, inverted), the turn of the model and the distance of the camera.
 
 ## The model (240 steps a second)
 
@@ -61,6 +71,13 @@ The rotors, the air on the airframe, the controls, their rigging, the stabilizer
 
 Added to the report, and **estimated**: the inertia of the rotor, the engine and its governor, the power of the tail rotor and of the accessories, the vortex ring and the skids.
 
+**Changed from the real one**, so that it can be flown with a mouse:
+
+- **Agility** (3): its inertia, the delay of its disc and the hold of its stabilizer bar are divided by it. At 1 it answers as slowly as a real Huey.
+- **Its hub is stiffer.** A teetering rotor turns the helicopter only by its thrust. Nearly weightless, a real Huey rolls over by its tail rotor and may lose its mast. Here the disc always turns it as with at least 1.4 times its weight of thrust.
+- **Its blades stall softly**, near 3 g at 3,000 kg. The report has no stall.
+- The torque leaves out the flapping of the rates of the helicopter, for which the equations of the report are not made: a quick roll drove the rotor to 400 rpm out of nothing.
+
 ## Crashes and warnings
 
 It starts again where it started after touching the ground with a skid faster than 3 m/s, striking the ground with the rotor, the tail or the airframe, rolling over (40°) or reaching the water. Trees and entities are not solid. The status bar warns of a hard landing, low rotor rpm, low g (on a real teetering rotor, the start of mast bumping; here it does no harm), the vortex ring, too much torque and too much speed (124 knots).
@@ -73,8 +90,11 @@ At 3,000 kg, the default, at sea level, from the simulation. NASA's report is at
 |---|---|
 | Hover | about 60 % of torque |
 | Climb straight up at 100 % of torque | about 11 m/s |
-| Most in level flight at 100 % of torque | about 230 km/h |
-| Turn in a hover with A or D | about 60°/s |
+| Most in level flight at 100 % of torque | about 215 km/h |
+| Bank of 30° with a quick movement of the mouse | about 0.7 s |
+| Stop from 150 km/h with Space | about 12 s |
+| Turn in a hover with A or D | about 70°/s |
+| Turn at 90 km/h with A or D | about 23°/s |
 | Turn at 180 km/h with A or D | about 11°/s |
 
 ## Looks

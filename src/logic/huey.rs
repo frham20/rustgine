@@ -24,6 +24,9 @@ const KMH: f32 = 3.6;
 /// How long the status bar says why the helicopter crashed, and that it landed hard.
 const CRASH_SECONDS: f32 = 4.0;
 const HARD_SECONDS: f32 = 3.0;
+/// Of the transmission. The governor goes some way over 100 % for a moment, to bring the
+/// rotor back to its speed after a pull of the lever.
+const MOST_TORQUE: f32 = 1.25;
 /// The rotor is slow under this many turns a minute, and lift runs out.
 const LOW_RPM: f32 = 300.0;
 /// Under this part of its weight in thrust, a teetering rotor can strike its mast.
@@ -58,6 +61,7 @@ pub struct Huey {
     in_air: bool,
     mass_kg: f32,
     power: f32,
+    agility: f32,
     assist: bool,
     sensitivity: f32,
     centering: f32,
@@ -77,6 +81,7 @@ impl Default for Huey {
             in_air: false,
             mass_kg: tuning.mass_kg,
             power: tuning.power,
+            agility: tuning.agility,
             assist: controls.assist,
             sensitivity: controls.sensitivity,
             centering: controls.centering,
@@ -158,11 +163,20 @@ impl GameLogic for Huey {
             "%.2f",
             &mut self.power,
         );
+        visitor.number(
+            "Agility",
+            "How many times more easily than a real one it turns: its inertia, the delay of \
+             its disc and the hold of its stabilizer bar are divided by it. At 1 it is as \
+             slow to answer as a real Huey.",
+            [1.0, 4.0],
+            "%.1f",
+            &mut self.agility,
+        );
         visitor.flag(
             "Flight assist",
             "An assisting pilot works the controls: the mouse tilts the helicopter, which \
-             keeps its attitude, W and S climb and descend, the height is held without \
-             them, and A and D turn. Off, the mouse and the keys are the controls \
+             keeps its attitude, the collective goes back to that of level flight without W \
+             and S, and A and D turn. Off, the mouse and the keys are the controls \
              themselves, and the helicopter wanders as a Huey does.",
             &mut self.assist,
         );
@@ -245,6 +259,7 @@ impl GameLogic for Huey {
         let tuning = Tuning {
             mass_kg: self.mass_kg,
             power: self.power,
+            agility: self.agility,
         };
         let start = Start {
             at,
@@ -337,7 +352,7 @@ impl GameLogic for Huey {
             "LOW G, mast bumping: pull the stick back gently"
         } else if helicopter.vortex() > 0.3 {
             "VORTEX RING, lower the collective and fly forward"
-        } else if helicopter.torque() > 1.1 {
+        } else if helicopter.torque() > MOST_TORQUE {
             "OVERTORQUE"
         } else if helicopter.speed() > spec::MAX_SPEED_M_S {
             "OVERSPEED"
@@ -352,8 +367,8 @@ impl GameLogic for Huey {
         };
         Some(format!(
             "{warning}Collective {:.0} %   Torque {:.0} %   Rotor {:.0} rpm   {:.0} km/h   \
-             {:+.1} m/s   {:.0} m above ground   |   W/S climb and descend   A/D turn   \
-             Mouse or arrows: pitch and roll   Space: level and stop   V: look   C: view   \
+             {:+.1} m/s   {:.0} m above ground   |   W/S collective   A/D pedals   \
+             Mouse or arrows: pitch and roll   Space: hover   V: look   C: view   \
              Right button: zoom",
             helicopter.collective() * 100.0,
             helicopter.torque() * 100.0,

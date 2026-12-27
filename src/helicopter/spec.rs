@@ -33,6 +33,9 @@ pub const BLADE_SLOPE: f32 = 5.73;
 pub const ROTOR_RAD_S: f32 = 33.93;
 /// The mean drag coefficient of the blade sections at no lift.
 pub const BLADE_DRAG: f32 = 0.009;
+/// The blades begin to stall at this mean lift, thrust over `ρ σ A (ΩR)²`, and never
+/// give more than the second number over it.
+pub const BLADE_STALL: (f32, f32) = (0.1, 0.045);
 pub const CONING: f32 = 0.048;
 /// The rotor follows the swashplate with this delay, at full speed and sea level. The
 /// report keeps it at twice what the blades' inertia gives, which its pilots found truer.

@@ -19,7 +19,7 @@ pub use pilot::Controls;
 
 use crate::linear::solve;
 use glam::{Mat3, Quat, Vec2, Vec3};
-use pilot::{Felt, Hover, Pilot, Sticks};
+use pilot::{Felt, Hover, Pilot, Sticks, LEVELS, LEVEL_STEP_M_S};
 use rotor::{Blades, Flow};
 
 /// The physics step, in seconds: short enough for the skids and the flapping.
@@ -51,12 +51,28 @@ const TRIM_ROUNDS: usize = 24;
 /// it may take off at up to 4,310 kg (9,500 lb). The report flies it at 3,946 kg.
 const LIGHT_KG: f32 = 3_000.0;
 
+/// A real Huey answers the stick slowly, which its pilot feels coming in the seat and in
+/// the hand. With a mouse that is only a delay.
+const AGILITY: f32 = 3.0;
+/// The rotor of a Huey hangs from its hub like a seesaw: it turns the helicopter only by
+/// its thrust, and when that drops the tail rotor rolls it over, often with the loss of
+/// the mast. Its pilots are taught never to get there; a player would. So the hub is given
+/// some stiffness: the disc turns the helicopter as with at least this many weights of
+/// thrust.
+const LEAST_HOLD: f32 = 1.4;
+/// The disc of the rotor goes this many times faster to where the pilot wants it than it
+/// would by itself, the stick going past it for a moment.
+const DISC_LEAD: f32 = 1.5;
+
 /// What may be changed of the helicopter.
 #[derive(Clone, Copy)]
 pub struct Tuning {
     pub mass_kg: f32,
     /// A factor of the power of the engine.
     pub power: f32,
+    /// How many times more easily than a real one it turns: its inertia, the delay of its
+    /// disc and the hold of its stabilizer bar are divided by it.
+    pub agility: f32,
 }
 
 impl Default for Tuning {
@@ -64,6 +80,7 @@ impl Default for Tuning {
         Self {
             mass_kg: LIGHT_KG,
             power: 1.0,
+            agility: AGILITY,
         }
     }
 }
@@ -100,12 +117,13 @@ fn density(y: f32) -> f32 {
     rotor::SEA_DENSITY * (-y.max(0.0) / 8_500.0).exp()
 }
 
-fn inertia() -> Mat3 {
-    Mat3::from_cols(
+fn inertia(tuning: &Tuning) -> Mat3 {
+    let real = Mat3::from_cols(
         Vec3::new(spec::PITCH_INERTIA, 0.0, 0.0),
         Vec3::new(0.0, spec::YAW_INERTIA, -spec::ROLL_YAW_PRODUCT),
         Vec3::new(0.0, -spec::ROLL_YAW_PRODUCT, spec::ROLL_INERTIA),
-    )
+    );
+    real * (1.0 / tuning.agility)
 }
 
 /// From the axes of `rotor` (forward, right, down) to those of the body.
@@ -168,12 +186,21 @@ struct Aero {
     airframe_yaw: f32,
 }
 
-fn aero(flow: &Flow, blades: &Blades, ground: f32, pedal: f32, long: f32, shaft: f32) -> Aero {
+fn aero(
+    flow: &Flow,
+    blades: &Blades,
+    ground: f32,
+    sticks: &Sticks,
+    shaft: f32,
+    weight: f32,
+) -> Aero {
     let main = rotor::main_rotor(flow, blades, ground);
-    let pitch = (spec::TAIL_PITCH_CENTER + spec::TAIL_PITCH_PER_INCH * pedal)
+    let pitch = (spec::TAIL_PITCH_CENTER + spec::TAIL_PITCH_PER_INCH * sticks.pedal)
         .clamp(spec::TAIL_PITCH_STOPS.0, spec::TAIL_PITCH_STOPS.1);
     let tail = rotor::tail_thrust(flow, blades.speed, pitch);
-    let (force, moment) = airframe::load(flow, blades.induced, long);
+    let (force, moment) = airframe::load(flow, blades.induced, sticks.long);
+    let hold = (LEAST_HOLD * weight - main.thrust).max(0.0) * spec::HUB_UP_M;
+    let held = Vec3::new(blades.a1s, -blades.b1s, 0.0) * hold;
     // (39) to (41): the tail rotor behind and above the center of mass.
     let tail_moment = Vec3::new(
         spec::TAIL_ROTOR_UP_M * tail,
@@ -182,25 +209,35 @@ fn aero(flow: &Flow, blades: &Blades, ground: f32, pedal: f32, long: f32, shaft:
     );
     Aero {
         force: main.force + force + Vec3::Y * tail,
-        moment: main.moment + moment + tail_moment + Vec3::Z * shaft,
+        moment: main.moment + held + moment + tail_moment + Vec3::Z * shaft,
         airframe_yaw: moment.z,
         main,
         tail,
     }
 }
 
-/// The controls and the attitude with which it hovers, `y` metres up, and the velocity
-/// that the rotor then gives the air, by Newton's method.
-fn trim(y: f32, tuning: &Tuning) -> (Hover, f32) {
-    // Pitch, roll, then the collective, the stick and the pedals in inches.
-    const LEAST: [f32; 6] = [-0.3, -0.3, 0.0, -6.0, -6.0, -2.7];
-    const MOST: [f32; 6] = [0.3, 0.3, 11.0, 6.0, 6.0, 4.0];
+/// The controls and the attitude of level flight.
+type Trim = [f32; 6];
+
+/// Those with which it flies level at `speed` ahead, `y` metres up, by Newton's method
+/// from a guess of them and of the velocity that the rotor then gives the air: pitch,
+/// roll, then the collective, the stick and the pedals in inches.
+fn trim(y: f32, speed: f32, tuning: &Tuning, (guess, induced): (Trim, f32)) -> (Trim, f32) {
+    const LEAST: Trim = [-0.4, -0.3, 0.0, -6.0, -6.0, -2.7];
+    const MOST: Trim = [0.3, 0.3, 11.0, 6.0, 6.0, 4.0];
     const PROBE: f32 = 1.0e-3;
-    let induced = std::cell::Cell::new(14.0);
-    let unbalance = |x: [f32; 6]| {
+    let induced = std::cell::Cell::new(induced);
+    let unbalance = |x: Trim| {
         let [pitch, roll, collective, long, lat, pedal] = x;
+        let sticks = Sticks {
+            collective,
+            long,
+            lat,
+            pedal,
+        };
+        let rotation = level(0.0, pitch, roll);
         let flow = Flow {
-            velocity: Vec3::ZERO,
+            velocity: from_body(rotation.inverse() * Vec3::NEG_Z * speed),
             rates: Vec3::ZERO,
             density: density(y),
         };
@@ -217,14 +254,20 @@ fn trim(y: f32, tuning: &Tuning) -> (Hover, f32) {
         }
         induced.set(blades.induced);
         let torque = rotor::main_rotor(&flow, &blades, 1.0).torque;
-        let aero = aero(&flow, &blades, 1.0, pedal, long, torque);
-        let rotation = level(0.0, pitch, roll);
+        let aero = aero(
+            &flow,
+            &blades,
+            1.0,
+            &sticks,
+            torque,
+            tuning.mass_kg * GRAVITY_M_S2,
+        );
         let weight = rotation.inverse() * Vec3::NEG_Y * GRAVITY_M_S2;
         let push = to_body(aero.force) / tuning.mass_kg + weight;
-        let turn = inertia().inverse() * to_body(aero.moment);
+        let turn = inertia(tuning).inverse() * to_body(aero.moment);
         [push.x, push.y, push.z, turn.x, turn.y, turn.z]
     };
-    let mut x = [0.0, -0.04, 5.0, -2.5, 0.0, -0.5];
+    let mut x = guess;
     for _ in 0..TRIM_ROUNDS {
         let now = unbalance(x);
         let mut slopes = [[0.0; 6]; 6];
@@ -243,18 +286,32 @@ fn trim(y: f32, tuning: &Tuning) -> (Hover, f32) {
             x[i] = (x[i] - step[i]).clamp(LEAST[i], MOST[i]);
         }
     }
-    let [pitch, roll, collective, long, lat, pedal] = x;
+    (x, induced.get())
+}
+
+/// How it hovers `y` metres up and flies level from there, and the velocity that the rotor
+/// gives the air in a hover.
+fn learn(y: f32, tuning: &Tuning) -> (Hover, f32) {
+    let mut last = trim(y, 0.0, tuning, ([0.0, -0.04, 5.0, -2.5, 0.0, -0.5], 14.0));
+    let ([pitch, roll, collective, long, lat, pedal], induced) = last;
+    let mut level = [Vec2::new(collective / spec::COLLECTIVE_TRAVEL_IN, pitch); LEVELS];
+    for (i, flight) in level.iter_mut().enumerate().skip(1) {
+        last = trim(y, i as f32 * LEVEL_STEP_M_S, tuning, last);
+        *flight = Vec2::new(last.0[2] / spec::COLLECTIVE_TRAVEL_IN, last.0[0]);
+    }
+    let sticks = Sticks {
+        collective,
+        long,
+        lat,
+        pedal,
+    };
     let hover = Hover {
-        sticks: Sticks {
-            collective,
-            long,
-            lat,
-            pedal,
-        },
+        sticks,
         pitch,
         roll,
+        level,
     };
-    (hover, induced.get())
+    (hover, induced)
 }
 
 pub struct Helicopter {
@@ -268,6 +325,8 @@ pub struct Helicopter {
     velocity: Vec3,
     /// In the space of the body.
     rates: Vec3,
+    /// How fast they change, in the axes of `rotor`.
+    turning: Vec3,
     pilot: Pilot,
     sticks: Sticks,
     blades: Blades,
@@ -317,6 +376,7 @@ impl Helicopter {
             previous: pose,
             velocity: Vec3::ZERO,
             rates: Vec3::ZERO,
+            turning: Vec3::ZERO,
             pilot: Pilot::default(),
             sticks: Sticks::default(),
             blades: Blades::default(),
@@ -355,7 +415,7 @@ impl Helicopter {
         let high = low.clone().fold(f32::MIN, f32::max);
         let steep = high - low.fold(f32::MAX, f32::min) > STEEPEST_START_M;
         let wet = grounds.iter().any(|under| under.water);
-        let (hover, induced) = trim(at.y, &self.tuning);
+        let (hover, induced) = learn(at.y, &self.tuning);
         let flying = flying || steep || wet;
         let (position, rotation) = if flying {
             let lowest = under(plane).height + HOVER_START_M;
@@ -376,6 +436,7 @@ impl Helicopter {
         self.previous = self.pose;
         self.velocity = Vec3::ZERO;
         self.rates = Vec3::ZERO;
+        self.turning = Vec3::ZERO;
         let lever = if flying {
             hover.sticks.collective / spec::COLLECTIVE_TRAVEL_IN
         } else {
@@ -450,6 +511,28 @@ impl Helicopter {
         false
     }
 
+    /// The cyclic and the pedals that turn it with the angular acceleration `push`, in
+    /// roll, pitch and yaw: from where the disc is and what it does now, how much more it
+    /// has to lean.
+    fn work(&self, push: Vec3, flow: &Flow) -> Sticks {
+        let ease = 1.0 / self.tuning.agility;
+        let weight = self.tuning.mass_kg * GRAVITY_M_S2;
+        let lever = self.load_factor.max(LEAST_HOLD) * weight * spec::HUB_UP_M;
+        let more = (push - self.turning) * (DISC_LEAD * ease / lever);
+        let right = self.blades.a1s + more.x * spec::ROLL_INERTIA;
+        let forward = self.blades.b1s - more.y * spec::PITCH_INERTIA;
+        let yaw = push.z * spec::YAW_INERTIA * ease;
+        let needed = (self.shaft_torque + self.airframe_yaw - yaw) / spec::TAIL_ROTOR_BACK_M;
+        let pitch = rotor::tail_pitch_for(flow, self.blades.speed, needed);
+        Sticks {
+            collective: 0.0,
+            lat: (right - self.bar.x - spec::LAT_RIGGING) / spec::LAT_CYCLIC_PER_INCH,
+            long: (forward - self.bar.y - spec::LONG_RIGGING) / spec::LONG_CYCLIC_PER_INCH,
+            pedal: ((pitch - spec::TAIL_PITCH_CENTER) / spec::TAIL_PITCH_PER_INCH)
+                .clamp(spec::PEDAL_STOPS_IN.0, spec::PEDAL_STOPS_IN.1),
+        }
+    }
+
     fn step(&mut self, controls: &Controls, under: &impl Fn(Vec2) -> Under) -> Option<Crash> {
         self.clock += STEP;
         let flow = self.flow();
@@ -460,8 +543,6 @@ impl Helicopter {
 
         // The pilot.
         let (pitch, roll, heading) = attitude_of(rotation);
-        let needed = (self.shaft_torque + self.airframe_yaw) / spec::TAIL_ROTOR_BACK_M;
-        let torque_pitch = rotor::tail_pitch_for(&flow, omega, needed);
         let ground = under(Vec2::new(position.x, position.z)).height;
         let felt = Felt {
             pitch,
@@ -470,15 +551,16 @@ impl Helicopter {
             rates: flow.rates,
             ahead: flow.velocity.x,
             sideways: flow.velocity.y,
-            altitude: position.y,
             height: position.y + spec::SKID_BOTTOM_Y - ground,
             climb: self.velocity.y,
+            load_factor: self.load_factor,
             on_skids: self.lifting / weight,
-            torque_pedal: ((torque_pitch - spec::TAIL_PITCH_CENTER) / spec::TAIL_PITCH_PER_INCH)
-                .clamp(spec::PEDAL_STOPS_IN.0, spec::PEDAL_STOPS_IN.1),
+            rotor: omega / spec::ROTOR_RAD_S,
             torque: self.load * spec::ROTOR_RAD_S / spec::TRANSMISSION_W,
         };
-        self.sticks = self.pilot.step(STEP, controls, &felt);
+        let mut pilot = self.pilot;
+        self.sticks = pilot.step(STEP, controls, &felt, |push| self.work(push, &flow));
+        self.pilot = pilot;
 
         // The swashplate, the bar and the rotor's delay. (27), (29) to (34).
         let collective = spec::COLLECTIVE_PER_INCH * self.sticks.collective;
@@ -488,10 +570,11 @@ impl Helicopter {
             spec::LAT_CYCLIC_PER_INCH * self.sticks.lat + spec::LAT_RIGGING + self.bar.x,
             spec::LONG_CYCLIC_PER_INCH * self.sticks.long + spec::LONG_RIGGING + self.bar.y,
         );
-        let follow = STEP / rotor::flap_seconds(omega, flow.density);
+        let agility = self.tuning.agility;
+        let follow = STEP * agility / rotor::flap_seconds(omega, flow.density);
         self.blades.a1s += (swash.x - self.blades.a1s) * follow;
         self.blades.b1s += (swash.y - self.blades.b1s) * follow;
-        let given = Vec2::new(-flow.rates.x, flow.rates.y) * spec::BAR_GAIN_S;
+        let given = Vec2::new(-flow.rates.x, flow.rates.y) * (spec::BAR_GAIN_S / agility);
         self.bar += (given - self.bar) * STEP / spec::BAR_SECONDS;
 
         // The rotors and the air.
@@ -502,9 +585,9 @@ impl Helicopter {
             &flow,
             &self.blades,
             ground,
-            self.sticks.pedal,
-            self.sticks.long,
+            &self.sticks,
             self.shaft_torque,
+            weight,
         );
         self.blades.induced +=
             (aero.main.induced - self.blades.induced) * STEP / spec::INFLOW_SECONDS;
@@ -546,8 +629,10 @@ impl Helicopter {
         let push = (rotation * to_body(force) + touch.force) / self.tuning.mass_kg;
         self.velocity += (push + Vec3::NEG_Y * GRAVITY_M_S2) * STEP;
         let torque = to_body(moment) + rotation.inverse() * touch.torque;
-        let spin = inertia() * self.rates;
-        self.rates += inertia().inverse() * (torque - self.rates.cross(spin)) * STEP;
+        let inertia = inertia(&self.tuning);
+        let turning = inertia.inverse() * (torque - self.rates.cross(inertia * self.rates));
+        self.turning = from_body(turning);
+        self.rates += turning * STEP;
         self.pose.position += self.velocity * STEP;
         self.pose.rotation = (rotation * Quat::from_scaled_axis(self.rates * STEP)).normalize();
         let turned = self.blades.speed * STEP;
@@ -813,6 +898,20 @@ mod tests {
             }
         });
         assert!(turned > std::f32::consts::TAU, "{turned}");
+
+        // W let go at speed takes the load off the rotor, which must not roll it over.
+        let mut helicopter = at(300.0, true);
+        fly(&mut helicopter, 1.0, |_| push);
+        for collective in [0.0, 1.0, 0.0, -1.0] {
+            fly(&mut helicopter, 6.0, |helicopter| {
+                let roll = attitude_of(helicopter.pose().rotation).1;
+                assert!(roll.abs() < 0.05, "{roll}");
+                Controls {
+                    collective,
+                    ..Controls::default()
+                }
+            });
+        }
 
         let mut helicopter = at(100.0, true);
         for side in [50.0, -50.0] {
