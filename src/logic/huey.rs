@@ -11,8 +11,7 @@ use crate::{
         looks, rig, spec, Controls, Crash, Helicopter, Start, Tuning, Under,
     },
     interface::{
-        Input, MouseButton, VK_A, VK_C, VK_D, VK_DOWN, VK_LEFT, VK_RIGHT, VK_S, VK_SPACE, VK_UP,
-        VK_V, VK_W,
+        Input, MouseButton, VK_A, VK_C, VK_D, VK_DOWN, VK_LEFT, VK_RIGHT, VK_S, VK_UP, VK_V, VK_W,
     },
     scene::ModelInstance,
     terrain::{floor::Floor, map::TerrainMap},
@@ -120,7 +119,6 @@ impl Huey {
             collective: key(VK_W) - key(VK_S),
             pedals: key(VK_D) - key(VK_A),
             stick,
-            stop: input.is_key_down(VK_SPACE),
             sensitivity: self.sensitivity,
             centering: self.centering,
             assist: self.assist,
@@ -174,10 +172,10 @@ impl GameLogic for Huey {
         );
         visitor.flag(
             "Flight assist",
-            "An assisting pilot works the controls: the mouse tilts the helicopter, which \
-             keeps its attitude, the collective goes back to that of level flight without W \
-             and S, and A and D turn. Off, the mouse and the keys are the controls \
-             themselves, and the helicopter wanders as a Huey does.",
+            "An assisting pilot holds what the controls ask: the helicopter keeps the \
+             attitude that the mouse gives it, and A and D turn it at a steady rate. Off, \
+             the mouse and the keys are the controls themselves, and the helicopter wanders \
+             as a Huey does.",
             &mut self.assist,
         );
         visitor.number(
@@ -368,7 +366,7 @@ impl GameLogic for Huey {
         Some(format!(
             "{warning}Collective {:.0} %   Torque {:.0} %   Rotor {:.0} rpm   {:.0} km/h   \
              {:+.1} m/s   {:.0} m above ground   |   W/S collective   A/D pedals   \
-             Mouse or arrows: pitch and roll   Space: hover   V: look   C: view   \
+             Mouse or arrows: rotor   V: look   C: view   \
              Right button: zoom",
             helicopter.collective() * 100.0,
             helicopter.torque() * 100.0,

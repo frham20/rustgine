@@ -19,7 +19,7 @@ pub use pilot::Controls;
 
 use crate::linear::solve;
 use glam::{Mat3, Quat, Vec2, Vec3};
-use pilot::{Felt, Hover, Pilot, Sticks, LEVELS, LEVEL_STEP_M_S};
+use pilot::{Felt, Hover, Pilot, Sticks};
 use rotor::{Blades, Flow};
 
 /// The physics step, in seconds: short enough for the skids and the flapping.
@@ -59,7 +59,7 @@ const AGILITY: f32 = 3.0;
 /// the mast. Its pilots are taught never to get there; a player would. So the hub is given
 /// some stiffness: the disc turns the helicopter as with at least this many weights of
 /// thrust.
-const LEAST_HOLD: f32 = 1.4;
+const LEAST_HOLD: f32 = 3.2;
 /// The disc of the rotor goes this many times faster to where the pilot wants it than it
 /// would by itself, the stick going past it for a moment.
 const DISC_LEAD: f32 = 1.5;
@@ -216,18 +216,15 @@ fn aero(
     }
 }
 
-/// The controls and the attitude of level flight.
-type Trim = [f32; 6];
-
-/// Those with which it flies level at `speed` ahead, `y` metres up, by Newton's method
-/// from a guess of them and of the velocity that the rotor then gives the air: pitch,
-/// roll, then the collective, the stick and the pedals in inches.
-fn trim(y: f32, speed: f32, tuning: &Tuning, (guess, induced): (Trim, f32)) -> (Trim, f32) {
-    const LEAST: Trim = [-0.4, -0.3, 0.0, -6.0, -6.0, -2.7];
-    const MOST: Trim = [0.3, 0.3, 11.0, 6.0, 6.0, 4.0];
+/// How it hovers `y` metres up, and the velocity that the rotor then gives the air, by
+/// Newton's method.
+fn trim(y: f32, tuning: &Tuning) -> (Hover, f32) {
+    // Pitch, roll, then the collective, the stick and the pedals in inches.
+    const LEAST: [f32; 6] = [-0.4, -0.3, 0.0, -6.0, -6.0, -2.7];
+    const MOST: [f32; 6] = [0.3, 0.3, 11.0, 6.0, 6.0, 4.0];
     const PROBE: f32 = 1.0e-3;
-    let induced = std::cell::Cell::new(induced);
-    let unbalance = |x: Trim| {
+    let induced = std::cell::Cell::new(14.0);
+    let unbalance = |x: [f32; 6]| {
         let [pitch, roll, collective, long, lat, pedal] = x;
         let sticks = Sticks {
             collective,
@@ -237,7 +234,7 @@ fn trim(y: f32, speed: f32, tuning: &Tuning, (guess, induced): (Trim, f32)) -> (
         };
         let rotation = level(0.0, pitch, roll);
         let flow = Flow {
-            velocity: from_body(rotation.inverse() * Vec3::NEG_Z * speed),
+            velocity: Vec3::ZERO,
             rates: Vec3::ZERO,
             density: density(y),
         };
@@ -267,7 +264,7 @@ fn trim(y: f32, speed: f32, tuning: &Tuning, (guess, induced): (Trim, f32)) -> (
         let turn = inertia(tuning).inverse() * to_body(aero.moment);
         [push.x, push.y, push.z, turn.x, turn.y, turn.z]
     };
-    let mut x = guess;
+    let mut x = [0.0, -0.04, 5.0, -2.5, 0.0, -0.5];
     for _ in 0..TRIM_ROUNDS {
         let now = unbalance(x);
         let mut slopes = [[0.0; 6]; 6];
@@ -286,19 +283,7 @@ fn trim(y: f32, speed: f32, tuning: &Tuning, (guess, induced): (Trim, f32)) -> (
             x[i] = (x[i] - step[i]).clamp(LEAST[i], MOST[i]);
         }
     }
-    (x, induced.get())
-}
-
-/// How it hovers `y` metres up and flies level from there, and the velocity that the rotor
-/// gives the air in a hover.
-fn learn(y: f32, tuning: &Tuning) -> (Hover, f32) {
-    let mut last = trim(y, 0.0, tuning, ([0.0, -0.04, 5.0, -2.5, 0.0, -0.5], 14.0));
-    let ([pitch, roll, collective, long, lat, pedal], induced) = last;
-    let mut level = [Vec2::new(collective / spec::COLLECTIVE_TRAVEL_IN, pitch); LEVELS];
-    for (i, flight) in level.iter_mut().enumerate().skip(1) {
-        last = trim(y, i as f32 * LEVEL_STEP_M_S, tuning, last);
-        *flight = Vec2::new(last.0[2] / spec::COLLECTIVE_TRAVEL_IN, last.0[0]);
-    }
+    let [pitch, roll, collective, long, lat, pedal] = x;
     let sticks = Sticks {
         collective,
         long,
@@ -309,9 +294,8 @@ fn learn(y: f32, tuning: &Tuning) -> (Hover, f32) {
         sticks,
         pitch,
         roll,
-        level,
     };
-    (hover, induced)
+    (hover, induced.get())
 }
 
 pub struct Helicopter {
@@ -415,7 +399,7 @@ impl Helicopter {
         let high = low.clone().fold(f32::MIN, f32::max);
         let steep = high - low.fold(f32::MAX, f32::min) > STEEPEST_START_M;
         let wet = grounds.iter().any(|under| under.water);
-        let (hover, induced) = learn(at.y, &self.tuning);
+        let (hover, induced) = trim(at.y, &self.tuning);
         let flying = flying || steep || wet;
         let (position, rotation) = if flying {
             let lowest = under(plane).height + HOVER_START_M;
@@ -543,7 +527,6 @@ impl Helicopter {
 
         // The pilot.
         let (pitch, roll, heading) = attitude_of(rotation);
-        let ground = under(Vec2::new(position.x, position.z)).height;
         let felt = Felt {
             pitch,
             roll,
@@ -551,11 +534,8 @@ impl Helicopter {
             rates: flow.rates,
             ahead: flow.velocity.x,
             sideways: flow.velocity.y,
-            height: position.y + spec::SKID_BOTTOM_Y - ground,
-            climb: self.velocity.y,
             load_factor: self.load_factor,
             on_skids: self.lifting / weight,
-            rotor: omega / spec::ROTOR_RAD_S,
             torque: self.load * spec::ROTOR_RAD_S / spec::TRANSMISSION_W,
         };
         let mut pilot = self.pilot;
@@ -824,8 +804,17 @@ mod tests {
         assert!(helicopter.yaw().abs() < 0.05, "{}", helicopter.yaw());
     }
 
+    /// The lever that brings the climb to `wanted`, as a player taps for it.
+    fn lever_to(helicopter: &Helicopter, wanted: f32) -> Controls {
+        let off = wanted - helicopter.climb() - 0.5 * (helicopter.load_factor() - 1.0) * 9.81;
+        Controls {
+            collective: if off.abs() < 0.2 { 0.0 } else { off.signum() },
+            ..Controls::default()
+        }
+    }
+
     /// The collective lifts it off its skids without going past the torque of the
-    /// transmission, and it can be set down again.
+    /// transmission, stays where it is left, and sets it down again.
     #[test]
     fn it_lifts_off_and_lands() {
         let mut helicopter = at(0.0, false);
@@ -836,72 +825,77 @@ mod tests {
             collective: 1.0,
             ..Controls::default()
         };
-        fly(&mut helicopter, 6.0, |_| pull);
+        fly(&mut helicopter, 7.0, |_| pull);
         assert!(!helicopter.on_ground());
         assert!(helicopter.climb() > 6.0, "{}", helicopter.climb());
+        fly(&mut helicopter, 3.0, |_| Controls::default());
+        assert!(helicopter.climb() > 6.0, "{}", helicopter.climb());
         assert!(helicopter.torque() < 1.05, "{}", helicopter.torque());
-        // Let go, it stays at the height it has come to.
-        fly(&mut helicopter, 8.0, |_| Controls::default());
-        let height = helicopter.pose().position.y;
-        fly(&mut helicopter, 4.0, |_| Controls::default());
-        let drifted = (helicopter.pose().position.y - height).abs();
-        assert!(drifted < 1.0, "{drifted}");
 
-        // S lowers it gently enough near the ground to be held until the skids are down.
-        fly(&mut helicopter, 90.0, |_| Controls {
-            collective: -1.0,
-            ..Controls::default()
+        fly(&mut helicopter, 60.0, |helicopter| {
+            let height = helicopter.pose().position.y - 1.8;
+            if height < 0.3 {
+                return Controls {
+                    collective: -1.0,
+                    ..Controls::default()
+                };
+            }
+            lever_to(helicopter, -(0.3 * height).clamp(0.7, 4.0))
         });
         assert!(helicopter.on_ground());
         assert!(helicopter.velocity.length() < 0.1);
     }
 
-    /// The mouse pushed away lowers the nose and moved to the right banks right, D turns
-    /// right for as long as it is held, at speed too, and a movement of the mouse and its
-    /// opposite leave the helicopter level.
+    /// The mouse pushed away lowers the nose and moved to the right banks right, and a
+    /// movement and its opposite come back level. A and D turn the nose at the same rate in
+    /// a hover and at speed, for as long as they are held, and do nothing else.
     #[test]
     fn the_controls_do_what_they_say() {
-        let moved = |stick: Vec2, pedals: f32| {
-            let mut helicopter = at(100.0, true);
-            fly(&mut helicopter, 1.0, |_| Controls {
-                stick,
-                pedals,
-                ..Controls::default()
-            });
-            fly(&mut helicopter, 1.0, |_| Controls::default());
-            attitude_of(helicopter.pose().rotation)
-        };
-        let still = moved(Vec2::ZERO, 0.0);
-        assert!(moved(Vec2::new(0.0, -4.0), 0.0).0 < still.0 - 0.1);
-        assert!(moved(Vec2::new(4.0, 0.0), 0.0).1 > still.1 + 0.1);
-        assert!(moved(Vec2::ZERO, 1.0).2 > still.2 + 0.2);
-        assert!(moved(Vec2::ZERO, -1.0).2 < still.2 - 0.2);
-
-        let mut helicopter = at(300.0, true);
-        let push = Controls {
-            stick: Vec2::new(0.0, -4.0),
+        let moved = |stick: Vec2| Controls {
+            stick,
             ..Controls::default()
         };
-        fly(&mut helicopter, 1.0, |_| push);
-        fly(&mut helicopter, 14.0, |_| Controls::default());
-        assert!(helicopter.speed() > 20.0, "{}", helicopter.speed());
-        let mut turned = 0.0;
-        let mut last = helicopter.yaw();
-        fly(&mut helicopter, 30.0, |helicopter| {
-            turned += (helicopter.yaw() - last + std::f32::consts::PI)
-                .rem_euclid(std::f32::consts::TAU)
-                - std::f32::consts::PI;
-            last = helicopter.yaw();
-            Controls {
-                pedals: 1.0,
-                ..Controls::default()
-            }
-        });
-        assert!(turned > std::f32::consts::TAU, "{turned}");
+        let tilted = |stick: Vec2, back: Vec2| {
+            let mut helicopter = at(100.0, true);
+            fly(&mut helicopter, 0.2, |_| moved(stick));
+            fly(&mut helicopter, 0.2, |_| moved(back));
+            fly(&mut helicopter, 2.0, |_| Controls::default());
+            let (pitch, roll, _) = attitude_of(helicopter.pose().rotation);
+            Vec2::new(roll, pitch)
+        };
+        let still = tilted(Vec2::ZERO, Vec2::ZERO);
+        assert!(tilted(Vec2::new(0.0, -20.0), Vec2::ZERO).y < still.y - 0.1);
+        assert!(tilted(Vec2::new(20.0, 0.0), Vec2::ZERO).x > still.x + 0.1);
+        let back = tilted(Vec2::new(50.0, 0.0), Vec2::new(-50.0, 0.0));
+        assert!(back.distance(still) < 0.05, "{back}");
 
-        // W let go at speed takes the load off the rotor, which must not roll it over.
-        let mut helicopter = at(300.0, true);
-        fly(&mut helicopter, 1.0, |_| push);
+        for (seconds, pedals) in [(0.0, 1.0), (0.0, -1.0), (25.0, 1.0), (25.0, -1.0)] {
+            let mut helicopter = at(500.0, true);
+            if seconds > 0.0 {
+                fly(&mut helicopter, 0.2, |_| moved(Vec2::new(0.0, -20.0)));
+                fly(&mut helicopter, seconds, |_| Controls::default());
+                assert!(helicopter.speed() > 35.0, "{}", helicopter.speed());
+            }
+            let mut turned = 0.0;
+            let mut last = helicopter.yaw();
+            fly(&mut helicopter, 8.0, |helicopter| {
+                let (_, roll, yaw) = attitude_of(helicopter.pose().rotation);
+                assert!(roll.abs() < 0.1, "{roll}");
+                turned += (yaw - last + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU)
+                    - std::f32::consts::PI;
+                last = yaw;
+                Controls {
+                    pedals,
+                    ..Controls::default()
+                }
+            });
+            let turned = turned * pedals;
+            assert!((8.0..10.0).contains(&turned), "{seconds} {pedals} {turned}");
+        }
+
+        // S at speed takes the load off the rotor, which must not roll it over.
+        let mut helicopter = at(500.0, true);
+        fly(&mut helicopter, 0.2, |_| moved(Vec2::new(0.0, -20.0)));
         for collective in [0.0, 1.0, 0.0, -1.0] {
             fly(&mut helicopter, 6.0, |helicopter| {
                 let roll = attitude_of(helicopter.pose().rotation).1;
@@ -912,16 +906,5 @@ mod tests {
                 }
             });
         }
-
-        let mut helicopter = at(100.0, true);
-        for side in [50.0, -50.0] {
-            fly(&mut helicopter, 0.2, |_| Controls {
-                stick: Vec2::new(side, 0.0),
-                ..Controls::default()
-            });
-        }
-        fly(&mut helicopter, 4.0, |_| Controls::default());
-        let roll = attitude_of(helicopter.pose().rotation).1;
-        assert!((roll - still.1).abs() < 0.05, "{roll}");
     }
 }

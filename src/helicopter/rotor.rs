@@ -187,9 +187,12 @@ pub fn main_rotor(flow: &Flow, blades: &Blades, ground: f32) -> MainRotor {
 /// The mean lift of the blades (thrust over the area of the blades and the pressure of
 /// their tips), eased as the retreating ones stall.
 fn stalled(lift: f32) -> f32 {
+    if lift < 0.0 {
+        return spec::BLADE_PUSH * (lift / spec::BLADE_PUSH).tanh();
+    }
     let (from, room) = spec::BLADE_STALL;
-    let over = (lift.abs() - from).max(0.0);
-    (lift.abs() - over + room * (over / room).tanh()).copysign(lift)
+    let over = (lift - from).max(0.0);
+    lift - over + room * (over / room).tanh()
 }
 
 /// The delay of the flapping: as the Lock number, it goes with the density of the air.
@@ -211,7 +214,9 @@ fn tail_factors(flow: &Flow, omega: f32, pitch: f32) -> (f32, f32, f32) {
     // (38): how fast the tail moves to the right.
     let sideways = flow.velocity.y - flow.rates.z * spec::TAIL_ROTOR_BACK_M
         + flow.rates.x * spec::TAIL_ROTOR_UP_M;
-    let damping = spec::TAIL_T4 * sideways * dense * turning;
+    // The report has it grow without end, for a hover. The blades stall in more wind.
+    let most = spec::TAIL_WIND_M_S;
+    let damping = spec::TAIL_T4 * most * (sideways / most).tanh() * dense * turning;
     (dense * turning * turning * ahead, damping, sideways)
 }
 

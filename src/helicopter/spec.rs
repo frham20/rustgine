@@ -36,6 +36,9 @@ pub const BLADE_DRAG: f32 = 0.009;
 /// The blades begin to stall at this mean lift, thrust over `ρ σ A (ΩR)²`, and never
 /// give more than the second number over it.
 pub const BLADE_STALL: (f32, f32) = (0.1, 0.045);
+/// The most that they push down, the lever down in a dive: a third of the weight at
+/// 3,000 kg.
+pub const BLADE_PUSH: f32 = 0.017;
 pub const CONING: f32 = 0.048;
 /// The rotor follows the swashplate with this delay, at full speed and sea level. The
 /// report keeps it at twice what the blades' inertia gives, which its pilots found truer.
@@ -62,6 +65,8 @@ pub const TAIL_T1: f32 = 22.17e-4;
 pub const TAIL_T2: f32 = 35.7;
 pub const TAIL_T3: f32 = 31_100.0;
 pub const TAIL_T4: f32 = 217.4;
+/// About the most of that speed that still takes thrust from it.
+pub const TAIL_WIND_M_S: f32 = 6.5;
 /// The pitch of its blades with the pedals in the middle, and per metre of pedal, with
 /// its stops: the left pedal gives the most.
 pub const TAIL_PITCH_CENTER: f32 = 0.119;
