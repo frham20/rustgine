@@ -195,7 +195,7 @@ mod tests {
         biome.grass.density_percent = 250;
         // Densities that add up to 1 are their own shares.
         biome.trees.push(BiomeTree {
-            density: 0.7,
+            density: 0.75,
             ..BiomeTree::new("Pine", ConiferParams::PINE)
         });
         biome.trees.push(BiomeTree {
@@ -209,7 +209,7 @@ mod tests {
                 height_min_m: 14.0,
                 height_max_m: 30.0,
             },
-            density: 0.3,
+            density: 0.25,
         });
         assert!(has_lods(&biome) && !has_models(&biome));
         let bytes = encode(&biome, true, false);
@@ -229,6 +229,7 @@ mod tests {
         assert!(encode(&Biome::default(), false, false).len() > MIN_BYTES);
         // A model is kept by its identity, between conifers.
         let rock = ModelId::from_bits(0x9F3A_61C2_D07B_4E18).unwrap();
+        biome.trees[0].density = 0.5;
         biome.trees.insert(1, BiomeTree::model("Rock", rock));
         assert!(has_models(&biome));
         let bytes = encode(&biome, true, true);

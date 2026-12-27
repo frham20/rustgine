@@ -647,7 +647,7 @@ mod tests {
 
     #[test]
     fn the_look_and_the_names_do_not_change_the_sowing() {
-        let a = with_densities(&[1.0]);
+        let a = with_densities(&[DEFAULT_TREE_DENSITY]);
         let mut b = a.clone();
         b.trees[0] = BiomeTree::new("Other", ConiferParams::SPRUCE);
         assert!(a.sows_like(&b));
