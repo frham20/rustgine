@@ -12,7 +12,7 @@ Play flies a Bell UH-1H Iroquois, the "Huey". It is the **Huey** [logic](LOGIC.m
 | `helicopter/pilot.rs` | what the keys and the mouse do to the collective, the cyclic and the pedals |
 | `helicopter/chase.rs` | the camera behind and the view from the cockpit |
 | `helicopter/looks.rs` | where the model of the entity goes, and the placeholder |
-| `helicopter/rig.rs` | the bones of the rotors, found and turned |
+| `helicopter/rig.rs` | the bones of the model, found and turned: the rotors, the elevator, the eyes of the pilot |
 
 `logic/huey.rs` joins them to the game.
 
@@ -79,6 +79,16 @@ At 3,000 kg, the default, at sea level, from the simulation. NASA's report is at
 
 ## Looks
 
-The model of the entity is placed by its box at the scale of the entity, and **Model turn** turns it so that its nose is in front: its lowest point goes where the skids are, and the bone of its main rotor under the hub, or without one its nose and middle where those of the helicopter are (`looks::fit`). Without a model the placeholder is boxes and tubes: an open cabin, two blades with the stabilizer bar, and a tail rotor. The entity goes with the helicopter, and the scene is put back when the game ends.
+The model of the entity is placed by its box at the scale of the entity, and **Model turn** turns it so that its nose is in front: its lowest point goes where the skids are, and the bone of its main rotor under the hub, or without one its nose and middle where those of the helicopter are (`looks::fit`). For an entity without a model, or whose model cannot be loaded, the placeholder is boxes and tubes: an open cabin, two blades with the stabilizer bar, and a tail rotor. The entity goes with the helicopter, and the scene is put back when the game ends.
 
-**Bones** (`helicopter/rig.rs`) are found by their names: one with `rotor` in it turns as the main rotor, one with `tail` and `rotor` as the tail rotor. Each turns about its own place, so it must be on its shaft. A bone under one of them, such as a stabilizer bar, follows it.
+**Bones** (`helicopter/rig.rs`) are found by their names, those of `Huey_UH-1H`:
+
+| Bone | Does |
+|---|---|
+| `mast` | turns with the main rotor. From it to `main_rotor` is the shaft; without it the shaft leans 5° forward |
+| `main_rotor` | turns, and leans with the disc of the simulation |
+| `tail_rotor` | turns about the axis across the helicopter |
+| `elevator` | the horizontal stabilizer: its incidence follows the stick |
+| `cockpit_camera` | its place is that of the eyes in the cockpit view, which looks ahead whatever way the bone points |
+
+Each turns about its own place, so it must be on its shaft or its hinge. Any other bone follows the one that it hangs from, as the blades do: they have no pitch of their own. Any name with the word `rotor` is taken for the main rotor, or with `tail` too for the tail rotor.

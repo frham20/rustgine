@@ -6,7 +6,7 @@ use super::{spec, Helicopter};
 use crate::{
     ecs::id::ModelId,
     models::{
-        model::{Bone, Model},
+        model::Model,
         shapes::{Axis, Builder},
     },
     scene::ModelInstance,
@@ -31,15 +31,15 @@ pub fn matrix(helicopter: &Helicopter) -> Mat4 {
     Mat4::from_rotation_translation(pose.rotation, pose.position)
 }
 
-/// How the main rotor has turned from the axis of the mast, in the fuselage: its disc
-/// leans with the cyclic.
-pub fn main_turn(helicopter: &Helicopter) -> Quat {
+/// How the disc of the main rotor leans from a mast along +Y, with the cyclic.
+pub fn lean(helicopter: &Helicopter) -> Quat {
     let (right, forward) = helicopter.disc();
-    Quat::from_rotation_x(-spec::MAST_TILT)
-        * Quat::from_rotation_z(-right)
-        * Quat::from_rotation_x(-forward)
-        // Counterclockwise seen from above.
-        * Quat::from_rotation_y(helicopter.azimuths().0)
+    Quat::from_rotation_z(-right) * Quat::from_rotation_x(-forward)
+}
+
+/// How far a mast along +Y has turned: counterclockwise seen from above.
+pub fn spin(helicopter: &Helicopter) -> Quat {
+    Quat::from_rotation_y(helicopter.azimuths().0)
 }
 
 /// From the space of a model to that of the fuselage. The model may face any way in its
@@ -68,14 +68,6 @@ pub fn fit([min, max]: [Vec3; 2], mast: Option<Vec3>, turn: f32, scale: Vec3) ->
         center.z = mast.z - hub().z;
     }
     Mat4::from_translation(-center) * turned
-}
-
-/// The place of the bone of the main rotor in a model, if it has one.
-pub fn mast(bones: &[Bone]) -> Option<Vec3> {
-    let bone = bones
-        .iter()
-        .find(|bone| super::rig::is_main_rotor(&bone.name))?;
-    Some(bone.rest.w_axis.truncate())
 }
 
 struct Parts {
@@ -217,7 +209,8 @@ pub fn instances(helicopter: &Helicopter) -> [ModelInstance; 3] {
         moving: true,
     };
     let body = matrix(helicopter);
-    let rotor = Mat4::from_rotation_translation(main_turn(helicopter), hub());
+    let turn = Quat::from_rotation_x(-spec::MAST_TILT) * lean(helicopter) * spin(helicopter);
+    let rotor = Mat4::from_rotation_translation(turn, hub());
     let tail =
         Mat4::from_rotation_translation(Quat::from_rotation_x(helicopter.azimuths().1), tail_hub());
     [

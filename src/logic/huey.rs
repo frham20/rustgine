@@ -5,9 +5,9 @@
 use super::{Context, GameLogic, Visitor};
 use crate::{
     camera::Lens,
-    ecs::{component::Model, transform::Transform},
+    ecs::{component::Model, id::ModelId, transform::Transform},
     helicopter::{
-        chase::{Chase, DISTANCE_M},
+        chase::{Chase, DISTANCE_M, PILOT_EYE},
         looks, rig, spec, Controls, Crash, Helicopter, Start, Tuning, Under,
     },
     interface::{
@@ -294,10 +294,18 @@ impl GameLogic for Huey {
             .update(context.seconds, &flying.helicopter, around);
         let target = f32::from(u8::from(zooming));
         flying.zoom += (target - flying.zoom) * (1.0 - (-12.0 * context.seconds).exp());
+        let worn = worn(context, flying.scale, self.turn_deg.to_radians());
+        let eye = worn.as_ref().and_then(|worn| {
+            let bones = context.models.bones(worn.id)?;
+            rig::eye(bones, worn.fit?)
+        });
         if let Some(player) = &mut context.player {
+            let eye = eye.unwrap_or(PILOT_EYE);
             flying
                 .chase
-                .place(player.camera, &flying.helicopter, |xz| under(xz).height);
+                .place(player.camera, &flying.helicopter, eye, |xz| {
+                    under(xz).height
+                });
             let fov = if flying.chase.cockpit {
                 COCKPIT_FOV_DEG
             } else {
@@ -308,7 +316,7 @@ impl GameLogic for Huey {
                 ..flying.lens
             };
         }
-        show(context, flying, self.turn_deg.to_radians());
+        show(context, flying, worn);
     }
 
     fn status(&self) -> Option<String> {
@@ -357,45 +365,68 @@ impl GameLogic for Huey {
     }
 }
 
+/// The model that the entity of the helicopter wears.
+struct Worn {
+    id: ModelId,
+    cast_shadows: bool,
+    /// Where it goes in the fuselage, once it is loaded.
+    fit: Option<Mat4>,
+}
+
+/// The model of the entity. None for an entity without one, or whose model cannot be
+/// loaded. `turn` brings its nose ahead.
+fn worn(context: &Context, scale: Vec3, turn: f32) -> Option<Worn> {
+    let model = context.world.get::<Model>(context.entity?)?;
+    let id = model.model?;
+    let models = &context.models;
+    let fit = models.bounds(id).map(|(min, max)| {
+        let hub = models.bones(id).and_then(rig::hub);
+        looks::fit([min, max], hub, turn, scale)
+    });
+    if fit.is_none() && models.failure(id).is_some() {
+        return None;
+    }
+    Some(Worn {
+        id,
+        cast_shadows: model.cast_shadows,
+        fit,
+    })
+}
+
 /// Brings the entity to where the helicopter is, and shows the helicopter: the model of
 /// the entity, or boxes and tubes if it has none.
-fn show(context: &mut Context, flying: &Flying, turn: f32) {
+fn show(context: &mut Context, flying: &Flying, worn: Option<Worn>) {
     let body = looks::matrix(&flying.helicopter);
-    let worn = context.entity.and_then(|id| context.world.get::<Model>(id));
-    let model = worn.and_then(|worn| Some((worn.model?, worn.cast_shadows)));
-    let bounds = model.and_then(|(model, _)| context.models.bounds(model));
+    let fit = worn.as_ref().and_then(|worn| worn.fit);
+    let place = body * fit.unwrap_or(Mat4::from_scale(flying.scale));
     if let Some(id) = context.entity {
-        let mast = model.and_then(|(model, _)| looks::mast(context.models.bones(model)?));
-        let fit = bounds.map(|(min, max)| looks::fit([min, max], mast, turn, flying.scale));
-        let place = body * fit.unwrap_or(Mat4::from_scale(flying.scale));
         let parent = context.world.parent_matrix(id).unwrap_or_default();
         context
             .world
             .set_transform(id, Transform::from_matrix(parent.inverse() * place));
-        if let Some((model, cast_shadows)) = model {
-            context.shown.hidden.push(id);
-            // Even before it is there, so that it is loaded.
-            context.shown.models.push(ModelInstance {
-                model,
-                world: place,
-                cast_shadows,
-                pose: fit.and_then(|fit| {
-                    let bones = context.models.bones(model)?;
-                    rig::pose(bones, fit, &flying.helicopter)
-                }),
-                moving: true,
-            });
+    }
+    if let Some(worn) = worn {
+        context.shown.hidden.extend(context.entity);
+        // Even before it is there, so that it is loaded.
+        context.shown.models.push(ModelInstance {
+            model: worn.id,
+            world: place,
+            cast_shadows: worn.cast_shadows,
+            pose: fit.and_then(|fit| {
+                let bones = context.models.bones(worn.id)?;
+                rig::pose(bones, fit, &flying.helicopter)
+            }),
+            moving: true,
+        });
+        return;
+    }
+    for (id, make) in looks::models() {
+        if !context.models.knows(id) {
+            context.models.add(make(id));
         }
     }
-    if bounds.is_none() {
-        for (id, make) in looks::models() {
-            if !context.models.knows(id) {
-                context.models.add(make(id));
-            }
-        }
-        context
-            .shown
-            .models
-            .extend(looks::instances(&flying.helicopter));
-    }
+    context
+        .shown
+        .models
+        .extend(looks::instances(&flying.helicopter));
 }

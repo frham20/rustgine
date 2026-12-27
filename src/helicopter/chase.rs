@@ -9,8 +9,9 @@ use std::f32::consts::{PI, TAU};
 
 /// From the camera to what it looks at, unless another distance is asked for.
 pub const DISTANCE_M: f32 = 18.0;
-/// The eyes of the pilot in the fuselage: in the right seat.
-const PILOT_EYE: Vec3 = Vec3::new(0.5, 0.35, -1.85);
+/// The eyes of the pilot in the fuselage, in the right seat, for a model that does not say
+/// where they are.
+pub const PILOT_EYE: Vec3 = Vec3::new(0.5, 0.35, -1.85);
 /// What the camera behind looks at is this high above the center of mass.
 const TARGET_M: f32 = 1.3;
 /// How much it looks down, in radians, and how much of the pitch of the fuselage it
@@ -69,11 +70,13 @@ impl Chase {
         self.pitch += (pitch - self.pitch) * ease;
     }
 
-    /// Puts `camera` in its place. `ground` is the height of what is under it.
+    /// Puts `camera` in its place. `eye` is that of the pilot in the fuselage, and `ground`
+    /// the height of what is under a place.
     pub fn place(
         &self,
         camera: &mut Camera,
         helicopter: &Helicopter,
+        eye: Vec3,
         ground: impl Fn(Vec2) -> f32,
     ) {
         let fuselage = helicopter.fuselage();
@@ -81,7 +84,7 @@ impl Chase {
             let head = fuselage.rotation
                 * Quat::from_rotation_y(-self.around.x)
                 * Quat::from_rotation_x(self.around.y);
-            camera.eye = fuselage.position + fuselage.rotation * PILOT_EYE;
+            camera.eye = fuselage.position + fuselage.rotation * eye;
             camera.look_along(head * Vec3::NEG_Z);
             // The turn about the view that keeps the horizon where the cabin sees it.
             let right = Vec3::new(camera.yaw.cos(), 0.0, camera.yaw.sin());

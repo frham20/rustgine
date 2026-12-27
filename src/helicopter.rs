@@ -680,6 +680,11 @@ impl Helicopter {
         (self.azimuth, self.tail_azimuth)
     }
 
+    /// The incidence of the horizontal stabilizer, which the stick moves.
+    pub fn elevator(&self) -> f32 {
+        airframe::stabilizer_incidence(self.sticks.long)
+    }
+
     /// How far the disc of the rotor leans from the mast: to the right and forward.
     pub fn disc(&self) -> (f32, f32) {
         (self.blades.a1s, self.blades.b1s)
