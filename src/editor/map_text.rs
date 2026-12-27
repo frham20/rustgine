@@ -327,6 +327,8 @@ fn read_layer(mut table: Reader, ground: &Ground) -> Result<Layer, String> {
             *band = Some(Band { from, to, fade });
         }
     }
+    // Maps of earlier versions bound some layers by a moisture, which there is no longer.
+    table.numbers("moisture", &mut [0.0; 3])?;
     let mut patches = [layer.patches.size_m, layer.patches.strength];
     table.numbers("patches", &mut patches)?;
     let [size_m, strength] = patches;
@@ -815,7 +817,7 @@ mod tests {
     use crate::{
         ecs::id::MaterialId,
         terrain::{
-            ground::{EARTH_SLOT, MOISTURE},
+            ground::{EARTH_SLOT, RELIEF},
             map::DirtyRect,
         },
     };
@@ -834,7 +836,7 @@ mod tests {
         let earth = map.ground.layer_mut(EARTH_SLOT).unwrap();
         earth.look = Look::Material(MaterialId::random());
         earth.repeat_m = 3.5;
-        earth.rules[MOISTURE] = Some(Band {
+        earth.rules[RELIEF] = Some(Band {
             from: 0.25,
             to: 0.5,
             fade: 0.125,

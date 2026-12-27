@@ -5,18 +5,16 @@ use super::{
     ground_sample::Place,
     map::{DirtyRect, TerrainMap},
     math::smoothstep,
-    noise::noise,
     surroundings::Surroundings,
     water::Water,
 };
 use glam::{IVec2, UVec2, Vec2};
 use rayon::prelude::*;
 
-/// The share of the ground that a forest can take at a place, before what the biomes of
-/// its layers make of it: stands with clearings between them, and nothing at the water.
-pub fn forest_density(p: Vec2, altitude: f32, water_level: f32) -> f32 {
-    let stand = 0.65 * noise(p * 0.0036, 811) + 0.35 * noise(p * 0.012, 207);
-    smoothstep(water_level + 2.0, water_level + 13.0, altitude) * smoothstep(0.17, 0.55, stand)
+/// The share of its forest that a place keeps for the water: none at its level, all from
+/// 13 m above it.
+pub fn shore_room(altitude: f32, water_level: f32) -> f32 {
+    smoothstep(water_level + 2.0, water_level + 13.0, altitude)
 }
 
 /// Shelter and scree sources at a place of elevation `center`, from the elevations
@@ -246,8 +244,7 @@ impl Grid {
                     ) / (2.0 * step);
                     let place =
                         Place::new(p, center, slope, [shelter, source], wet, around.water_level);
-                    let density = forest_density(p, center, around.water_level);
-                    density * ground.canopy_at(around.map, &place)
+                    shore_room(center, around.water_level) * ground.canopy_at(around.map, &place)
                 } else {
                     0.0
                 };

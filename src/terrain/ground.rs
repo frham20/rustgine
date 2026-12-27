@@ -131,11 +131,10 @@ pub struct Rule {
 
 pub const ALTITUDE: usize = 0;
 pub const SLOPE: usize = 1;
-pub const MOISTURE: usize = 2;
-pub const RELIEF: usize = 3;
+pub const RELIEF: usize = 2;
 
 /// The rules that every layer has, in the order of `Layer::rules`.
-pub const RULES: [Rule; 4] = [
+pub const RULES: [Rule; 3] = [
     Rule {
         key: "altitude",
         name: "Altitude",
@@ -160,19 +159,6 @@ pub const RULES: [Rule; 4] = [
             from: 30.0,
             to: 90.0,
             fade: 6.0,
-        },
-    },
-    Rule {
-        key: "moisture",
-        name: "Moisture",
-        help: "0 is dry: high, steep, facing the Sun. 1 is moist: low, flat, in the shade.",
-        range: [0.0, 1.0],
-        fade_range: [0.01, 0.5],
-        format: "%.2f",
-        start: Band {
-            from: 0.7,
-            to: 1.0,
-            fade: 0.15,
         },
     },
     Rule {
@@ -336,14 +322,11 @@ impl Default for Ground {
             biome: Some(0),
             ..layer(MEADOW_SLOT, 0)
         };
-        // Only the brush places it on a new map: flat ground is moist nearly everywhere, and
-        // the patches that its rules would make there stand out on the meadow.
+        // Only the brush places it on a new map.
         let forest_floor = Layer {
             automatic: false,
             ..layer(FOREST_FLOOR_SLOT, 1)
-        }
-        .band(MOISTURE, 0.76, 1.0, 0.14)
-        .patched(38.0, 0.8);
+        };
         // Above the line where the forest of the meadow ends.
         let alpine = Layer {
             name: "Alpine meadow".to_owned(),

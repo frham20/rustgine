@@ -228,7 +228,7 @@ pub fn list_all() -> Value {
                       the map or of the library, whose grass, plants and trees grow on the \
                       layer, or null), \"automatic\" (whether its rules place it, or only \
                       the brush), \"amount\" (0 to 1), \"altitude\" (metres above the water), \
-                      \"slope\" (degrees), \"moisture\" and \"relief\" (0 to 1; relief is 0 on \
+                      \"slope\" (degrees), \"relief\" (0 to 1: 0 on \
                       crests, 1 in hollows and at the foot of cliffs), each {\"from\", \"to\", \
                       \"fade\"} or null to bound nothing, \"patches\" {\"size_m\", \"strength\"}, \
                       \"position\" (place in the stack, 0 at the bottom)";
@@ -469,7 +469,7 @@ pub fn list_all() -> Value {
                 "asset": text("Library biome to change."),
                 "map": text("Biome of the map to change, by name."),
                 "load": text("Library biome that `map` becomes, before the other changes."),
-                "forest_density": number("0 to 2."),
+                "forest_density": number("0 to 1: 1 is a tree about every 8 m."),
                 "grass": object(
                     "density_percent (0-500), height_percent (10-300), color ([r, g, b]), \
                      material (name of a material of the blades, \"\" for none), atlas \

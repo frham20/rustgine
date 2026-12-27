@@ -59,8 +59,8 @@ fn general(ui: &Ui, column: f32, state: &mut EditorState) {
     );
     tooltip(
         ui,
-        "How much forest the biome grows where the ground allows it. 1 is the forest that \
-         maps had before biomes; 0 grows none.",
+        "How much forest the biome grows where its layer lies: 1 is a tree about every 8 m, \
+         0 none.",
     );
 }
 

@@ -17,10 +17,10 @@ static const uint LOOK_SNOW = 5;
 
 // The layers, each at its slot, whatever its place in the stack.
 static const uint GROUND_LAYERS = 16;
-static const uint GROUND_VECTORS = 7;
+static const uint GROUND_VECTORS = 6;
 
 float4 layerData(uint slot, uint at) { return groundLayers[GROUND_VECTORS * slot + at]; }
-uint layerLook(uint slot) { return uint(layerData(slot, 6).w); }
+uint layerLook(uint slot) { return uint(layerData(slot, 5).w); }
 bool layerGrass(uint slot) { return (groundGrass >> slot) & 1; }
 
 // The biomes of the layers, whose grass each has its own.

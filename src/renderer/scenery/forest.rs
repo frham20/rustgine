@@ -9,7 +9,7 @@ use crate::{
     terrain::{
         ground::MAX_BIOMES,
         ground_sample::Place,
-        landforms::forest_density,
+        landforms::shore_room,
         map::TerrainMap,
         trees::{ErasedDisc, PlacedTree},
         water::Water,
@@ -198,7 +198,7 @@ pub(super) fn scatter_tile(
                 continue;
             }
             let y = map.height_at(p);
-            let mut open = forest_density(p, y, water_level);
+            let mut open = shore_room(y, water_level);
             // Keeps the crowns clear of the water and of its gravel banks.
             if let Some(water) = water {
                 open *= (1.0 - 2.5 * water.cover_at(map, p, 8.0)).max(0.0);
@@ -218,12 +218,7 @@ pub(super) fn scatter_tile(
             };
             let kind = &kinds[species];
             let [low, high] = kind.size_range();
-            let mut h = low + (high - low) * rand(11);
-            // Conifers are smaller where the forest thins out. A model keeps the scales
-            // that were asked for.
-            if kind.model_id().is_none() {
-                h *= 0.58 + 0.42 * density.min(1.0);
-            }
+            let h = low + (high - low) * rand(11);
             let grove = &mut groves[species];
             grove.trees.push([p.x, y - 0.8, p.y, h]);
             grove.lo = grove.lo.min(y - 1.0);

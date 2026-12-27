@@ -393,7 +393,7 @@ pub struct CloudPast {
 
 /// The vectors that say what one layer of the ground is: `GROUND_VECTORS` of
 /// ground_paint.hlsli.
-pub const GROUND_VECTORS: usize = 7;
+pub const GROUND_VECTORS: usize = 6;
 /// The looks past those of the program, as ground_paint.hlsli numbers them.
 const LOOK_COLOR: u32 = 6;
 const LOOK_MATERIAL: u32 = 7;
@@ -473,7 +473,7 @@ impl GroundConstants {
                 true => layer.amount,
                 false => 0.0,
             };
-            out[6] = [
+            out[5] = [
                 amount,
                 1.0 / layer.patches.size_m,
                 layer.patches.strength,
@@ -490,7 +490,7 @@ impl GroundConstants {
         let out = &mut self.layers[GROUND_VECTORS * usize::from(slot)..][..GROUND_VECTORS];
         out[0] = color;
         out[1] = maps;
-        out[6][3] = LOOK_MATERIAL as f32;
+        out[5][3] = LOOK_MATERIAL as f32;
     }
 }
 

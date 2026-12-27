@@ -185,7 +185,7 @@ mod tests {
     fn a_biome_comes_back_from_its_words() {
         let mut biome = Biome {
             name: "Tést".into(),
-            forest_density: 1.5,
+            forest_density: 0.5,
             ..Biome::default()
         };
         biome.grass.density_percent = 250;

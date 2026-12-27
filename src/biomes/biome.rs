@@ -16,7 +16,7 @@ pub const MAX_NAME_BYTES: usize = 64;
 /// A share is relative: the chance of a tree is its share over the sum of all.
 pub const MAX_SHARE: f32 = 100.0;
 /// The forest of a biome is the forest that the ground allows, times this.
-pub const MAX_FOREST_DENSITY: f32 = 2.0;
+pub const MAX_FOREST_DENSITY: f32 = 1.0;
 pub const MAX_DENSITY_PERCENT: u32 = 500;
 pub const MIN_HEIGHT_PERCENT: u32 = 10;
 pub const MAX_HEIGHT_PERCENT: u32 = 300;

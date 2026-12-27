@@ -372,7 +372,7 @@ pub fn get_ground(context: &mut Context, args: Args) -> Answer {
 }
 
 /// The keys of a layer that `set_ground` takes, the names of the layers aside.
-const LAYER_KEYS: [&str; 12] = [
+const LAYER_KEYS: [&str; 11] = [
     "look",
     "material",
     "repeat_m",
@@ -383,7 +383,6 @@ const LAYER_KEYS: [&str; 12] = [
     "patches",
     "altitude",
     "slope",
-    "moisture",
     "relief",
 ];
 

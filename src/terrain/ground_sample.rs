@@ -2,7 +2,7 @@
 //! the rules and the noise of `ground_stack.hlsli`, which places what is drawn.
 
 use super::{
-    ground::{Ground, Layer, ALTITUDE, LAYERS, MAX_BIOMES, MOISTURE, RELIEF, RULES, SLOPE},
+    ground::{Ground, Layer, ALTITUDE, LAYERS, MAX_BIOMES, RELIEF, RULES, SLOPE},
     landforms::{relief, RELIEF_REACH_M},
     map::TerrainMap,
     math::smoothstep,
@@ -13,7 +13,7 @@ use glam::Vec2;
 pub struct Place {
     xz: Vec2,
     /// By `RULES`.
-    values: [f32; 4],
+    values: [f32; RULES.len()],
 }
 
 impl Place {
@@ -31,19 +31,11 @@ impl Place {
         // The part of the unit normal of the ground that lies in the plane.
         let normal = -gradient / (1.0 + gradient.length_squared()).sqrt();
         let slope = normal.length();
-        let upland = smoothstep(water_level + 280.0, water_level + 650.0, height);
-        let aspect = normal.dot(Vec2::new(-0.67, 0.50).normalize());
-        let drainage = mottling(xz * 0.012);
-        let steep = 2.5 * slope * (0.55 + 0.37 * upland);
-        let moisture =
-            0.72 * (1.0 - upland) + 0.24 * (1.0 - steep.clamp(0.0, 1.0)) + 0.42 * (drainage - 0.5)
-                - 0.20 * aspect;
         let altitude = height - water_level;
         let altitude = altitude.min(altitude * (1.0 - smoothstep(0.04, 0.5, wet)));
-        let mut values = [0.0; 4];
+        let mut values = [0.0; RULES.len()];
         values[ALTITUDE] = altitude;
         values[SLOPE] = slope.min(1.0).asin().to_degrees();
-        values[MOISTURE] = moisture.clamp(0.0, 1.0);
         values[RELIEF] = (0.7 * shelter).max(source);
         Self { xz, values }
     }
