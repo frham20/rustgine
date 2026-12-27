@@ -1,4 +1,4 @@
-"""Bake the wrapping 64³ RGBA8 cloud noise volume. Requires NumPy."""
+"""Bake the wrapping 64³ RGBA8 cloud noise volume into the sources. Requires NumPy."""
 from itertools import product
 from pathlib import Path
 import numpy as np
@@ -33,8 +33,21 @@ def perlin(cells):
     return 0.5 + result
 
 
+def rust_source(data):
+    """The bytes as a Rust source file, 32 to a line."""
+    lines = ("".join(f"\\x{byte:02x}" for byte in data[at:at + 32]) for at in range(0, len(data), 32))
+    return (
+        "//! The wrapping 64³ RGBA8 cloud noise volume.\n"
+        "//! Written by `tools/bake_cloud_noise.py`: do not edit.\n\n"
+        f"pub(super) const DATA: &[u8; {len(data)}] = b\"\\\n"
+        + "\\\n".join(lines)
+        + "\";\n"
+    )
+
+
 shape = 0.68 * perlin(4) + 0.32 * worley(5)
 detail = 0.65 * worley(12) + 0.35 * worley(24)
 volume = np.stack([shape, detail, perlin(3), worley(8)], axis=-1)
-out = Path(__file__).resolve().parents[1] / "assets" / "cloud-noise.rgba8"
-np.rint(volume.clip(0, 1) * 255).astype("uint8").tofile(out)
+data = np.rint(volume.clip(0, 1) * 255).astype("uint8").tobytes()
+out = Path(__file__).resolve().parents[1] / "src" / "renderer" / "cloud_noise_data.rs"
+out.write_text(rust_source(data), encoding="utf-8", newline="\n")

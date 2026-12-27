@@ -1,4 +1,7 @@
-use super::sampled_texture::{rgba_mips, upload_mips};
+use super::{
+    cloud_noise_data::DATA,
+    sampled_texture::{rgba_mips, upload_mips},
+};
 use crate::gpu::texture;
 use windows::{
     core::Result,
@@ -12,7 +15,6 @@ pub(super) unsafe fn load(
     staging: &mut Vec<ID3D12Resource>,
 ) -> Result<ID3D12Resource> {
     const SIDE: u32 = 64;
-    const DATA: &[u8; 64 * 64 * 64 * 4] = include_bytes!("../../assets/cloud-noise.rgba8");
     let mut desc = texture(
         SIDE,
         SIDE,
