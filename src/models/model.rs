@@ -282,6 +282,9 @@ pub struct Model {
     pub levels: Vec<Level>,
     pub materials: Vec<Material>,
     pub pictures: Vec<Picture>,
+    /// How many of the last levels the program made by simplifying the finest one, as
+    /// the file that was imported gave none.
+    pub made_levels: usize,
     /// Of a conifer that the program grew: the height that it was grown at, in metres, by
     /// which the forest scales it to the heights that it sows.
     pub tree_height_m: Option<f32>,

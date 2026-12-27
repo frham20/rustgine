@@ -1,5 +1,5 @@
-//! The panel of a model of the library: what it is made of, the materials that it
-//! refers to, and how far it is drawn.
+//! The panel of a model of the library: its levels of detail and how far each is drawn,
+//! what it is made of, and the materials that it refers to.
 
 use super::{
     file_menu::{choose_path, Dialog},
@@ -15,6 +15,7 @@ use crate::{
         EditorState,
     },
     models::{
+        lods::{self, Auto, Lod, Origin, ATLAS_WIDTHS},
         model::{Distances, MAX_DISTANCE_M, MAX_LEVELS},
         usd,
     },
@@ -24,7 +25,7 @@ use windows::Win32::Foundation::HWND;
 /// The least distance that can be set, in metres.
 const MIN_DISTANCE_M: f32 = 1.0;
 
-/// What the chosen model is made of, and how far it is drawn. Returns the material
+/// The levels of detail of the chosen model, how far each is drawn and what it is made of. Returns the material
 /// that is asked to be opened.
 pub fn draw(
     ui: &Ui,
@@ -41,6 +42,10 @@ pub fn draw(
         ui.text(name);
         ui.space();
         let busy = chosen.is_some_and(|id| library.is_busy(id));
+        let working = library.working().is_some();
+        if busy {
+            ui.text_dim("The model is being changed...");
+        }
         let facts = match library.facts() {
             Some(Ok(facts)) => facts,
             Some(Err(error)) => {
@@ -49,7 +54,7 @@ pub fn draw(
             }
             None => return,
         };
-        let (changed, billboard) = sections(ui, facts, busy);
+        let (changed, asked_level) = sections(ui, facts, busy || working);
         let asked = material_rows(ui, facts, materials, busy);
         if let Some(Asked::Open(material)) = asked {
             open = Some(material);
@@ -59,14 +64,16 @@ pub fn draw(
         if let Some(changed) = changed {
             library.set_distances(changed);
         }
-        if billboard.is_some() {
-            library.billboard_asked = billboard;
+        match asked_level {
+            Some(AskedLevel::Lods(lods, distances)) => library.lods_asked = Some((lods, distances)),
+            Some(AskedLevel::File(at)) => library.level_file_asked = Some(at),
+            None => {}
         }
         // Once the slider is let go.
         library.save_asked |= library.distances_changed && ui.held.get().is_none();
         ui.space();
         let again = {
-            let _busy = ui.disabled(library.importing().is_some());
+            let _busy = ui.disabled(working);
             ui.wide_button("Import again")
         };
         tooltip(
@@ -140,34 +147,28 @@ fn material_rows(ui: &Ui, facts: &Facts, library: &MaterialLibrary, busy: bool) 
     asked
 }
 
-/// The groups of the Model window. Returns the distances if they were changed, and
-/// the level that is asked to be a billboard; both are held while `busy`, as an import
-/// is about to write them.
-fn sections(ui: &Ui, facts: &Facts, busy: bool) -> (Option<Distances>, Option<Option<u32>>) {
-    let column = value_column(ui, &["Hide when far"]);
+/// What the levels of detail were asked for.
+enum AskedLevel {
+    /// The model is to have this list of levels, drawn this far.
+    Lods(Vec<Lod>, Distances),
+    /// The file of the level at this place is to be chosen.
+    File(usize),
+}
+
+/// The groups of the Model window. Returns the distances if a slider changed them, and
+/// what was asked of the levels; both are held while `busy`, as an import is about to
+/// write them.
+fn sections(ui: &Ui, facts: &Facts, busy: bool) -> (Option<Distances>, Option<AskedLevel>) {
+    let column = value_column(ui, &["Auto-generated"]);
     let row = |name: &str, value: String| {
         label(ui, column, name);
         ui.text_wrapped(value);
     };
     let mut changed = None;
-    let mut billboard = None;
+    let mut asked = None;
     if section(ui, "Levels of detail##model_levels", true) {
-        for (index, [vertices, triangles]) in facts.levels.iter().enumerate() {
-            row(
-                &format!("LOD {index}"),
-                if facts.billboard == Some(index) {
-                    "Billboard".into()
-                } else {
-                    format!("{triangles} triangles, {vertices} vertices")
-                },
-            );
-        }
         let _busy = ui.disabled(busy);
-        billboard = billboard_row(ui, column, facts);
-    }
-    if section(ui, "Distances##model_distances", true) {
-        let _busy = ui.disabled(busy);
-        changed = distances(ui, column, facts);
+        (changed, asked) = levels(ui, column, facts);
     }
     if section(ui, "Facts##model_facts", true) {
         let [width, height, depth] = (facts.max - facts.min).to_array();
@@ -181,7 +182,7 @@ fn sections(ui: &Ui, facts: &Facts, busy: bool) -> (Option<Distances>, Option<Op
             .iter()
             .map(|[width, height]| format!("{width} x {height}"))
             .collect();
-        // Those of the materials that are still in the model.
+        // Those of the materials that are still in the model, and of its billboards.
         if !sizes.is_empty() {
             row("Pictures", sizes.join(", "));
         }
@@ -196,43 +197,173 @@ fn sections(ui: &Ui, facts: &Facts, busy: bool) -> (Option<Distances>, Option<Op
             ui.text_wrapped(warning);
         }
     }
-    (changed, billboard)
+    (changed, asked)
 }
 
-/// Which level is a billboard. Returns the choice if it changed.
-fn billboard_row(ui: &Ui, column: f32, facts: &Facts) -> Option<Option<u32>> {
-    let choices: Vec<String> = std::iter::once("None".to_owned())
-        .chain((1..MAX_LEVELS).map(|level| format!("LOD {level}")))
-        .collect();
-    let choices: Vec<&str> = choices.iter().map(String::as_str).collect();
-    let mut current = facts.billboard.unwrap_or(0);
-    label(ui, column, "Billboard");
-    let changed = ui.combo("##model_billboard", &mut current, &choices);
+/// Each level of detail: its mesh, what it is made of and where it ends.
+fn levels(ui: &Ui, column: f32, facts: &Facts) -> (Option<Distances>, Option<AskedLevel>) {
+    let radius = 0.5 * (facts.max - facts.min).length();
+    let defaults = Distances::for_radius(radius);
+    let mut distances = facts.distances;
+    let mut asked = None;
+    let count = facts.lods.len();
+    for (at, (lod, &[vertices, triangles])) in facts.lods.iter().zip(&facts.levels).enumerate() {
+        ui.separator(&format!("LOD {at}"));
+        label(ui, column, "Mesh");
+        ui.text_wrapped(match lod.auto {
+            Some(Auto::Billboard) => "One quad turned to the camera".into(),
+            _ => format!("{triangles} triangles, {vertices} vertices"),
+        });
+        // The finest level is the one that the others are made from.
+        if at > 0 {
+            if let Some(changed) = made_rows(ui, column, at, lod) {
+                let mut lods = facts.lods.clone();
+                lods[at] = changed;
+                asked = Some(AskedLevel::Lods(lods, facts.distances));
+            }
+        }
+        if lod.auto.is_none() {
+            label(ui, column, "From");
+            ui.text_wrapped(match &lod.origin {
+                Origin::File(name) => name.clone(),
+                Origin::Level(0) => facts.source.clone(),
+                Origin::Level(level) if *level < facts.source_levels => {
+                    format!("Level {level} of {}", facts.source)
+                }
+                Origin::Level(_) | Origin::None => {
+                    format!("Nothing yet: LOD {} is drawn", at - 1)
+                }
+            });
+            label(ui, column, "");
+            if ui.button(&format!("Import...##model_lod{at}")) {
+                asked = Some(AskedLevel::File(at));
+            }
+            tooltip(
+                ui,
+                if at == 0 {
+                    "Reads another .usd, .usda, .usdc or .usdz file in place of that of the \
+                     model."
+                } else {
+                    "Chooses a .usd, .usda, .usdc or .usdz file for this level, whose finest \
+                     mesh is taken. A copy is kept beside the model."
+                },
+            );
+        }
+        distance_rows(ui, column, at, count, &mut distances, defaults);
+        if at > 0 {
+            label(ui, column, "");
+            if ui.button(&format!("Remove##model_lod{at}")) {
+                let mut lods = facts.lods.clone();
+                lods.remove(at);
+                let distances = lods::without(facts.distances, count, at);
+                asked = Some(AskedLevel::Lods(lods, distances));
+            }
+            tooltip(
+                ui,
+                "Removes this level, and the copy of its file if it has one. The level \
+                 before is drawn in its place.",
+            );
+        }
+    }
+    ui.space();
+    let add = {
+        let _full = ui.disabled(count >= MAX_LEVELS);
+        ui.wide_button("Add LOD##model_lods")
+    };
     tooltip(
         ui,
-        "The level that is one quad turned to the camera, which wears views of the finest \
-         level. It takes the place of that level and of those after it. A model with fewer \
-         levels gets it after its last one.",
+        "One more level after the last, up to four in all. It starts as a mesh made from \
+         LOD 0.",
     );
-    changed.then(|| (current > 0).then_some(current as u32))
+    if add && count < MAX_LEVELS {
+        let mut lods = facts.lods.clone();
+        lods.push(Lod::made(Auto::Mesh));
+        let distances = lods::with_one_more(facts.distances, count, radius);
+        asked = Some(AskedLevel::Lods(lods, distances));
+    }
+    if ui.wide_button("Default distances##model_distances") {
+        distances = defaults.fitted(count);
+    }
+    tooltip(ui, "The distances that suit a model of this size.");
+    let changed = (distances != facts.distances).then_some(distances);
+    (changed, asked)
 }
 
-/// Where each level but the last ends, and where the model is no longer drawn.
-fn distances(ui: &Ui, column: f32, facts: &Facts) -> Option<Distances> {
-    let defaults = Distances::for_radius(0.5 * (facts.max - facts.min).length());
-    let mut distances = facts.distances;
+/// Whether the level `at` is made by the program, and as what. Returns the level as it is
+/// asked to be, if that changed.
+fn made_rows(ui: &Ui, column: f32, at: usize, lod: &Lod) -> Option<Lod> {
+    let mut asked = lod.clone();
+    let mut auto = lod.auto.is_some();
+    toggle(
+        ui,
+        column,
+        "Auto-generated",
+        &format!("##model_auto{at}"),
+        &mut auto,
+    );
+    tooltip(
+        ui,
+        "Whether the program makes this level from LOD 0, or it comes from a file.",
+    );
+    if auto != lod.auto.is_some() {
+        asked.auto = auto.then_some(Auto::Mesh);
+    }
+    if let Some(kind) = lod.auto {
+        let mut current = usize::from(kind == Auto::Billboard);
+        label(ui, column, "Type");
+        if ui.combo(
+            &format!("##model_type{at}"),
+            &mut current,
+            &["Mesh", "Billboard"],
+        ) {
+            asked.auto = Some([Auto::Mesh, Auto::Billboard][current.min(1)]);
+        }
+        tooltip(
+            ui,
+            "Mesh: LOD 0 with fewer triangles, simplified for the distance where this level \
+             begins. Billboard: one quad turned to the camera, which wears views of LOD 0.",
+        );
+    }
+    if lod.auto == Some(Auto::Billboard) {
+        let names = ATLAS_WIDTHS.map(|width| format!("{width} x {}", width / 2));
+        let mut current = ATLAS_WIDTHS
+            .iter()
+            .position(|&width| width == lod.atlas)
+            .unwrap_or(0);
+        label(ui, column, "Atlas");
+        if ui.combo(&format!("##model_atlas{at}"), &mut current, &names) {
+            asked.atlas = ATLAS_WIDTHS[current.min(ATLAS_WIDTHS.len() - 1)];
+        }
+        tooltip(
+            ui,
+            "The size of the two pictures that hold the views, 16 sides of the model by 4 \
+             heights. In video memory they take about 1.4 MB, 5.6 MB, 22 MB or 89 MB.",
+        );
+    }
+    (asked != *lod).then_some(asked)
+}
+
+/// Where the level `at`, of `count`, ends.
+fn distance_rows(
+    ui: &Ui,
+    column: f32,
+    at: usize,
+    count: usize,
+    distances: &mut Distances,
+    defaults: Distances,
+) {
     let slider = |id: &str, value: &mut f32| {
         logarithmic(ui, id, MIN_DISTANCE_M, MAX_DISTANCE_M, "%.0f m", value);
     };
-    let used = facts.levels.len() - 1;
-    for (index, end) in distances.ends_m[..used].iter_mut().enumerate() {
-        label(ui, column, &format!("LOD {index} until"));
-        slider(&format!("##model_end{index}"), end);
+    if at + 1 < count {
+        label(ui, column, "Until");
+        slider(&format!("##model_end{at}"), &mut distances.ends_m[at]);
         tooltip(
             ui,
             "The distance from the camera at which this level gives way to the next one, \
              whatever the scale of the entity.",
         );
+        return;
     }
     let mut hides = distances.hide_m.is_some();
     toggle(ui, column, "Hide when far", "##model_hides", &mut hides);
@@ -244,18 +375,13 @@ fn distances(ui: &Ui, column: f32, facts: &Facts) -> Option<Distances> {
         .then(|| distances.hide_m.or(defaults.hide_m))
         .flatten();
     if let Some(hide) = &mut distances.hide_m {
-        label(ui, column, "Hidden past");
+        label(ui, column, "Until");
         slider("##model_hide", hide);
         tooltip(
             ui,
             "The distance from the camera past which nothing is drawn.",
         );
     }
-    if ui.wide_button("Defaults##model_distances") {
-        distances = defaults;
-    }
-    tooltip(ui, "The distances that suit a model of this size.");
-    (distances != facts.distances).then_some(distances)
 }
 
 /// Takes in the import that has ended, if one has: the model that it made is chosen,
@@ -281,8 +407,8 @@ pub fn perform(hwnd: HWND, state: &mut EditorState) -> Result<(), String> {
     if std::mem::take(&mut models.save_asked) {
         result = result.and(models.save_distances());
     }
-    if let Some(level) = models.billboard_asked.take() {
-        result = result.and(models.set_billboard(level));
+    if let Some((lods, distances)) = models.lods_asked.take() {
+        result = result.and(models.set_lods(lods, distances));
     }
     if let Some((index, material)) = models.assign_asked.take() {
         result = result.and(models.assign(index, material, materials));
@@ -291,8 +417,22 @@ pub fn perform(hwnd: HWND, state: &mut EditorState) -> Result<(), String> {
         let deposit = materials.deposit(&state.textures);
         result = result.and(deposit.and_then(|deposit| models.import_again(deposit)));
     }
+    let kind = ("USD model", usd::EXTENSIONS.as_slice());
+    if let Some(at) = models.level_file_asked.take() {
+        let chosen = choose_path(hwnd, Dialog::Open, None, kind);
+        result = result.and(chosen.and_then(|path| match path {
+            Some(path) => {
+                let deposit = materials.deposit(&state.textures)?;
+                if at == 0 {
+                    models.replace_source(&path, deposit)
+                } else {
+                    models.import_level(at, &path, deposit)
+                }
+            }
+            None => Ok(()),
+        }));
+    }
     if std::mem::take(&mut models.import_asked) {
-        let kind = ("USD model", usd::EXTENSIONS.as_slice());
         let chosen = choose_path(hwnd, Dialog::Open, None, kind);
         let started = chosen.and_then(|path| match path {
             Some(path) => models.import(&path, materials.deposit(&state.textures)?),

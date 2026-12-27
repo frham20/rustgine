@@ -138,7 +138,7 @@ impl Library {
     /// Makes a new asset in `folder`, or at the top of the tree, or asks for the file of
     /// a model to import there.
     fn add(&mut self, state: &mut EditorState, workspace: Workspace, folder: Option<FolderId>) {
-        if workspace == Workspace::Models && state.models.importing().is_some() {
+        if workspace == Workspace::Models && state.models.working().is_some() {
             self.error = Some("A model is being imported. Import the next one after it.".into());
             return;
         }
@@ -428,8 +428,8 @@ fn assets(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
         buttons(ui, state, shell);
         let library = &mut shell.library;
         ui.field("##asset_search", "Search", &mut library.search);
-        if let Some(file) = state.models.importing() {
-            ui.text_dim(format!("Importing {file}..."));
+        if let Some(doing) = state.models.working() {
+            ui.text_dim(doing);
         }
         if let Some(target) = library.reveal.take() {
             reveal(ui, state, &target);
@@ -510,7 +510,7 @@ impl<'a> Tree<'a> {
             assets,
             search: library.search.trim().to_lowercase(),
             selected,
-            menus: Menus::new(state.models.importing().is_some()),
+            menus: Menus::new(state.models.working().is_some()),
         }
     }
 

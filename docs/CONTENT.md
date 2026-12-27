@@ -14,7 +14,7 @@ The assets of a project are files of one folder, `content/`, which a text editor
 | Biome | `Name.biome.toml` | [BIOMES](BIOMES.md#files) |
 | Material | `Name.material.toml` | [MATERIALS](MATERIALS.md#file-namematerialtoml-materialsfilers) |
 | Texture | `Name.texture.toml`, and `Name.png` or `Name.jpg` | [TEXTURES](TEXTURES.md#files-nametexturetoml-and-its-picture-texturesfilers) |
-| Model | `Name.model.toml`, and `Name.usdz`, `.usdc`, `.usda`, `.usd` or `.rgmodel` | [MODELS](MODELS.md#file-namemodeltoml-modelssettingsrs) |
+| Model | `Name.model.toml`, and `Name.usdz`, `.usdc`, `.usda`, `.usd` or `.rgmodel`; `Name.lod1.usdz` and the like for the levels of detail with a file of their own | [MODELS](MODELS.md#file-namemodeltoml-modelssettingsrs) |
 
 A map (`Name.map.toml` and `Name.heights`, [TERRAIN](TERRAIN.md#map-files-editormap_textrs-editorheightsrs)) can be saved there too; it is opened from the File menu, not from the Asset Library.
 
@@ -47,8 +47,9 @@ What the GPU takes is made from the content the first time that it is asked for,
 * An entry is named by the BLAKE3 hash of all that it is made from. For a texture: the bytes of the picture, the type, the compression, the mipmaps, the cutout coverage and `TEXTURE_VERSION`, which changes with the cooking. What changes gets another entry, and nothing has to be told that the old one is stale.
 * A damaged entry is made again. The folder can be deleted at any time; nothing removes the entries that are no longer used.
 * For a model: the bytes of its USD file, the names of the materials that the library gives it (their pictures are not kept, and need not be beside the file) and `MODEL_VERSION`, which changes with the importer. A model whose source is an `.rgmodel` is in that form already.
+* For a level of detail that is simplified from the finest one of its model: that level, what its materials let the simplification do, the size of the model, the distance where it begins and `MESH_VERSION`. The entry is a `.mesh.rgmodel`.
 * For a conifer of the forest: its parameters and `TREE_VERSION`, which changes with the generator. The entry is an `.rgmodel` like that of a model: five levels, its materials, the picture of its needles and the atlas of its billboard. Its identity is made from the same hash.
-* For the [billboard](MODELS.md#billboards-modelsimpostorrs) of a model of the library: its finest level, and the colour, tiling, cutout and picture of each of its materials, with `BILLBOARD_VERSION`, which changes with `models/impostor.rs`. The entry is a `.billboard.png`.
+* For the [billboard](MODELS.md#billboards-modelsimpostorrs) of a model of the library: its finest level, and the colour, tiling, cutout and picture of each of its materials, the width of its atlas and `BILLBOARD_VERSION`, which changes with `models/impostor.rs`. The entry is a `.billboard.png`.
 * Meshes are only kept as `.rgmodel`. Entries named `.tree`, of older versions, are no longer read.
 * The text files of materials, trees and biomes are small and are read as they are.
 * `rustgine --cook` fills it with all that the content needs, without opening a window, and says how many textures, models and conifers it cooked and how many were there. A release build has no console: redirect its output to see it (`rustgine --cook | Out-Host` in PowerShell).

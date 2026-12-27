@@ -1,6 +1,6 @@
 //! The library of models: one `.model.toml` file each, beside the file of its
-//! geometry, in the content folder, and the import that adds to it, which works on a
-//! thread of its own.
+//! geometry and those of its levels of detail, in the content folder. The import that
+//! adds to it, and the changes to the levels of a model, work on a thread of their own.
 
 use super::{
     file_name::{file_name, free_path, same_name},
@@ -9,13 +9,14 @@ use super::{
 };
 use crate::{
     biomes::biome::{Biome, BiomeTree},
-    cache,
+    cache::{self, Built},
     content::{self, Stamp},
     ecs::id::{MaterialId, ModelId},
     materials::Pbr,
     models::{
         file,
-        model::{Distances, Model},
+        lods::{Auto, Lod, Origin},
+        model::{Distances, Material, Model},
         settings::{self, Settings, Worn},
         usd,
     },
@@ -25,7 +26,7 @@ use crate::{
 };
 use glam::Vec3;
 use std::{
-    collections::HashSet,
+    collections::{BTreeSet, HashMap, HashSet},
     fs, io,
     path::{Path, PathBuf},
     thread::{self, JoinHandle},
@@ -41,17 +42,83 @@ pub struct Entry {
     pub name: String,
     pub id: ModelId,
     path: PathBuf,
-    /// Its two files as they were when they were last read or written.
+    /// Its files as they were when they were last read or written.
     stamp: Stamps,
 }
 
-/// The stamps of the text of a model and of the file of its geometry.
-type Stamps = [Stamp; 2];
+/// The stamps of the text of a model, of the file of its geometry and of those of its
+/// levels of detail.
+type Stamps = Vec<Stamp>;
 
 fn stamps(path: &Path) -> Stamps {
     let source = settings::source_path(path);
     let source = source.map_or_else(Stamp::default, |source| content::stamp(&source));
-    [content::stamp(path), source]
+    let levels = settings::load(path).map_or_else(
+        |_| Vec::new(),
+        |settings| {
+            let files = settings.lods.iter().filter_map(Lod::file);
+            files
+                .map(|file| content::stamp(&path.with_file_name(file)))
+                .collect()
+        },
+    );
+    [vec![content::stamp(path), source], levels].concat()
+}
+
+/// Whether the file of a level is one of the model `name`, to be renamed, moved and
+/// removed with it: its name starts as those that the program gives them.
+fn is_own(name: &str, file: &str) -> bool {
+    let start = format!("{name}.lod").to_lowercase();
+    file.to_lowercase().starts_with(&start)
+}
+
+/// The files of the levels of the model of the text at `path` that are its own.
+fn level_files(path: &Path, settings: &Settings) -> Vec<PathBuf> {
+    let name = content::name_of(path, settings::SUFFIX).unwrap_or_default();
+    let files: BTreeSet<&str> = settings.lods.iter().filter_map(Lod::file).collect();
+    files
+        .into_iter()
+        .filter(|file| is_own(name, file))
+        .map(|file| path.with_file_name(file))
+        .filter(|file| file.is_file())
+        .collect()
+}
+
+/// The list of levels of `settings` once the model `from` is called `to`, and what each
+/// file of its own is to be called.
+fn renamed_levels(settings: &mut Settings, from: &str, to: &str) -> Vec<(String, String)> {
+    let mut renames: Vec<(String, String)> = Vec::new();
+    for lod in &mut settings.lods {
+        let Origin::File(file) = &mut lod.origin else {
+            continue;
+        };
+        if !is_own(from, file) {
+            continue;
+        }
+        // What follows the name of the model stays: `.lod1.usdz`.
+        let Some(rest) = file.get(from.len()..) else {
+            continue;
+        };
+        let new = format!("{to}{rest}");
+        if !renames.iter().any(|(old, _)| old == file) {
+            renames.push((file.clone(), new.clone()));
+        }
+        *file = new;
+    }
+    renames
+}
+
+/// A name for the file of the level `at` of the model of the text at `path` that no file
+/// has.
+fn free_level_file(path: &Path, at: usize, extension: &str) -> String {
+    let name = content::name_of(path, settings::SUFFIX).unwrap_or("model");
+    let mut file = format!("{name}.lod{at}.{extension}");
+    let mut number = 1;
+    while path.with_file_name(&file).exists() {
+        number += 1;
+        file = format!("{name}.lod{at}-{number}.{extension}");
+    }
+    file
 }
 
 /// What the interface says about a model, read from its file when it is chosen.
@@ -63,8 +130,10 @@ pub struct Facts {
     pub max: Vec3,
     /// The vertices and the triangles of each level of detail.
     pub levels: Vec<[usize; 2]>,
-    /// The level that is a billboard, if one is.
-    pub billboard: Option<usize>,
+    /// What each level is made of.
+    pub lods: Vec<Lod>,
+    /// How many levels the file of the model has of its own.
+    pub source_levels: usize,
     pub distances: Distances,
     /// The name of each material, and the one of the library that it refers to.
     pub materials: Vec<(String, Option<MaterialId>)>,
@@ -73,9 +142,12 @@ pub struct Facts {
     pub pictures: Vec<[u32; 2]>,
 }
 
-impl From<Model> for Facts {
-    fn from(model: Model) -> Self {
+impl From<Built> for Facts {
+    fn from(built: Built) -> Self {
+        let model = built.model;
         Self {
+            lods: built.lods,
+            source_levels: built.source_levels,
             min: model.min,
             max: model.max,
             levels: model
@@ -83,7 +155,6 @@ impl From<Model> for Facts {
                 .iter()
                 .map(|level| [level.vertices.len(), level.triangles()])
                 .collect(),
-            billboard: model.billboard_level(),
             materials: model
                 .own_materials()
                 .map(|m| (m.name.clone(), m.link))
@@ -103,13 +174,18 @@ struct Selection {
     facts: Option<Result<Facts, String>>,
 }
 
-/// An import at work.
+/// An import or a change of a model at work.
 struct Job {
-    /// The name of the file that is read.
-    file: String,
+    /// What is being done, to say it.
+    doing: String,
     id: ModelId,
+    /// Whether the model is chosen once it is done.
+    choose: bool,
     worker: JoinHandle<Result<(), String>>,
 }
+
+/// What is told while another job is at work.
+const BUSY: &str = "A model is being imported or changed. Try again after it.";
 
 /// Where this machine keeps the path that each model was imported from, which the text
 /// of a model does not say: it would be that of one machine. It is beside the program,
@@ -162,8 +238,11 @@ pub struct ModelLibrary {
     /// Asks for a material of the chosen model to be one of the library, between
     /// frames: its place among the materials, and the material.
     pub assign_asked: Option<(usize, MaterialId)>,
-    /// Asks for a level of the chosen model to be a billboard, or none, between frames.
-    pub billboard_asked: Option<Option<u32>>,
+    /// Asks for the levels of the chosen model to be these, this far, between frames.
+    pub lods_asked: Option<(Vec<Lod>, Distances)>,
+    /// Asks for the dialog that chooses the file of this level of the chosen model,
+    /// between frames.
+    pub level_file_asked: Option<usize>,
     /// The distances of the chosen model are not in its file yet.
     pub distances_changed: bool,
     /// Asks for them to be saved, between frames.
@@ -185,7 +264,8 @@ impl ModelLibrary {
             import_asked: false,
             again_asked: false,
             assign_asked: None,
-            billboard_asked: None,
+            lods_asked: None,
+            level_file_asked: None,
             distances_changed: false,
             save_asked: false,
         };
@@ -286,7 +366,10 @@ impl ModelLibrary {
         let path = self.path(self.selected()?)?;
         let selection = self.selection.as_mut()?;
         let cache = self.cache.as_deref();
-        let read = || cache::model(&path, cache).map(|(model, _)| Facts::from(model));
+        let read = || {
+            let settings = settings::load(&path)?;
+            cache::build(&path, &settings, cache).map(Facts::from)
+        };
         let facts = selection.facts.get_or_insert_with(read);
         Some(facts.as_ref().map_err(|error| error.as_str()))
     }
@@ -313,6 +396,16 @@ impl ModelLibrary {
         let (id, distances) = (*id, facts.distances);
         let path = self.path(id).ok_or("The model is missing.")?;
         let mut settings = settings::load(&path)?;
+        // A level of the list that is simplified for where it begins is made again
+        // when that moves.
+        let remade = settings.lods.iter().enumerate().skip(1).any(|(at, lod)| {
+            let before = settings.levels_end_m.map(|ends| ends[at - 1]);
+            lod.auto == Some(Auto::Mesh) && before != Some(distances.ends_m[at - 1])
+        });
+        if remade {
+            let lods = settings.lods.clone();
+            return self.set_lods(lods, distances);
+        }
         settings.levels_end_m = Some(distances.ends_m);
         settings.hide_m = Some(distances.hide_m.unwrap_or(0.0));
         // The materials do not change, so the comments that name them stay.
@@ -323,19 +416,135 @@ impl ModelLibrary {
         Ok(())
     }
 
-    /// Has the level `level` of the chosen model be a billboard, or none. The model is
-    /// read again, and the renderer takes it in.
-    pub fn set_billboard(&mut self, level: Option<u32>) -> Result<(), String> {
+    /// Gives the chosen model this list of levels, drawn this far. The files of the
+    /// levels that leave the list are removed.
+    pub fn set_lods(&mut self, lods: Vec<Lod>, distances: Distances) -> Result<(), String> {
+        self.change(move |settings, _| {
+            list(settings, lods, distances);
+            Ok(HashMap::new())
+        })
+    }
+
+    /// Has the level `at` of the chosen model be the finest level of the USD file
+    /// `source`, a copy of which is kept beside the model. The materials that the model
+    /// does not have yet go to `deposit`.
+    pub fn import_level(
+        &mut self,
+        at: usize,
+        source: &Path,
+        mut deposit: Deposit,
+    ) -> Result<(), String> {
         let id = self.selected().ok_or("No model is chosen.")?;
-        if self.is_busy(id) {
-            return Err("The model is being imported.".into());
+        let model_name = self.name(id).ok_or("The model is missing.")?.to_owned();
+        let Some(Ok(facts)) = self.facts() else {
+            return Err("The model cannot be read.".into());
+        };
+        let (mut lods, distances) = (facts.lods.clone(), facts.distances);
+        let known: Vec<String> = facts.materials.iter().map(|(n, _)| n.clone()).collect();
+        let cache = self.cache.clone();
+        let source = source.to_owned();
+        self.change(move |settings, path| {
+            let failed = |error| format!("Could not import {}\n\n{error}", source.display());
+            let (mut model, alone) =
+                usd::import(&source, id, settings.replaced()).map_err(failed)?;
+            // Only its finest level is taken.
+            model.levels.truncate(1);
+            model.made_levels = 0;
+            let worn: BTreeSet<u32> = (model.levels[0].parts.iter())
+                .map(|part| part.material)
+                .collect();
+            let mut added = HashMap::new();
+            for index in worn.into_iter().map(|index| index as usize) {
+                let material = model.materials[index].clone();
+                if known.contains(&material.name) {
+                    continue;
+                }
+                let link = deposited(&material, &model, &model_name, &mut deposit)?;
+                model.link(index, link);
+                if let Some(name) = deposit.name(link) {
+                    added.insert(link, name);
+                }
+                settings.materials.push(Worn {
+                    name: material.name,
+                    material: Some(link),
+                });
+            }
+            // A file that takes meshes from other files cannot be kept alone.
+            let extension = if alone {
+                let extension = source.extension().unwrap_or_default();
+                extension.to_string_lossy().to_ascii_lowercase()
+            } else {
+                file::EXTENSION.to_owned()
+            };
+            let name = free_level_file(path, at, &extension);
+            let kept = path.with_file_name(&name);
+            let written = if alone {
+                fs::copy(&source, &kept).map(drop)
+            } else {
+                file::save(&model, &kept)
+            };
+            written.map_err(|error| format!("Could not save {}\n\n{error}", kept.display()))?;
+            if alone {
+                cache::keep_model(&kept, &model, cache.as_deref());
+            }
+            let lod = lods.get_mut(at).ok_or("The model has no such level.")?;
+            lod.auto = None;
+            lod.origin = Origin::File(name);
+            list(settings, lods, distances);
+            Ok(added)
+        })
+    }
+
+    /// Changes the chosen model on a thread of its own: `change` edits what its text says,
+    /// is given where that is, and says what the materials that it added are called.
+    /// What the change asks for is made before the text is written, so that reading the
+    /// model afterwards does not hold up the interface.
+    fn change(
+        &mut self,
+        change: impl FnOnce(&mut Settings, &Path) -> Result<HashMap<MaterialId, String>, String>
+            + Send
+            + 'static,
+    ) -> Result<(), String> {
+        let id = self.selected().ok_or("No model is chosen.")?;
+        if self.job.is_some() {
+            return Err(BUSY.into());
         }
         let path = self.path(id).ok_or("The model is missing.")?;
-        let mut settings = settings::load(&path)?;
-        settings.billboard_lod = level;
-        // The materials do not change, so the comments that name them stay.
-        write_settings(&settings, &path, &|_| None)?;
-        self.scan();
+        let doing = format!("Changing {}...", self.name(id).unwrap_or_default());
+        let cache = self.cache.clone();
+        self.work(id, doing, false, move || {
+            let mut settings = settings::load(&path)?;
+            let before = level_files(&path, &settings);
+            let added = change(&mut settings, &path)?;
+            cache::build(&path, &settings, cache.as_deref())?;
+            write_settings(&settings, &path, &|id| added.get(&id).cloned())?;
+            let after = level_files(&path, &settings);
+            for file in before.into_iter().filter(|file| !after.contains(file)) {
+                fs::remove_file(&file)
+                    .map_err(|error| format!("Could not delete {}\n\n{error}", file.display()))?;
+            }
+            Ok(())
+        })
+    }
+
+    fn work(
+        &mut self,
+        id: ModelId,
+        doing: String,
+        choose: bool,
+        work: impl FnOnce() -> Result<(), String> + Send + 'static,
+    ) -> Result<(), String> {
+        let worker = thread::Builder::new()
+            .name("model import".into())
+            .stack_size(WORKER_STACK_BYTES)
+            .spawn(work)
+            .map_err(|error: io::Error| error.to_string())?;
+        self.job = Some(Job {
+            doing,
+            id,
+            choose,
+            worker,
+        });
         Ok(())
     }
 
@@ -359,12 +568,31 @@ impl ModelLibrary {
             return Err(format!("There is already a model named {name}."));
         }
         let failed = |error| format!("Could not rename {}\n\n{error}", old.display());
+        // The files of its levels have its name too.
+        let mut settings = settings::load(&old)?;
+        let renames = renamed_levels(&mut settings, current, name);
+        if !cased
+            && renames
+                .iter()
+                .any(|(_, to)| new.with_file_name(to).exists())
+        {
+            return Err(format!("There are already files of a model named {name}."));
+        }
+        for (from, to) in &renames {
+            let from = old.with_file_name(from);
+            if from.is_file() {
+                fs::rename(&from, new.with_file_name(to)).map_err(failed)?;
+            }
+        }
         // The file of its geometry has its name.
         if let Some(source) = settings::source_path(&old) {
             let extension = source.extension().unwrap_or_default().to_string_lossy();
             fs::rename(&source, settings::beside(&new, &extension)).map_err(failed)?;
         }
         fs::rename(&old, &new).map_err(failed)?;
+        if !renames.is_empty() {
+            write_settings(&settings, &new, &|_| None)?;
+        }
         self.scan();
         Ok(())
     }
@@ -380,6 +608,13 @@ impl ModelLibrary {
         let extension = source.extension().unwrap_or_default().to_string_lossy();
         let failed = |error| format!("Could not copy {}\n\n{error}", from.display());
         fs::copy(&source, settings::beside(&to, &extension)).map_err(failed)?;
+        let new_name = content::name_of(&to, settings::SUFFIX).unwrap_or_default();
+        for (old, new) in renamed_levels(&mut settings, &name, new_name) {
+            let old = from.with_file_name(old);
+            if old.is_file() {
+                fs::copy(&old, to.with_file_name(new)).map_err(failed)?;
+            }
+        }
         // The text is copied for its comments, then given its identity.
         fs::copy(&from, &to).map_err(failed)?;
         write_settings(&settings, &to, &|_| None)?;
@@ -407,7 +642,11 @@ impl ModelLibrary {
             return Vec::new();
         };
         let source = settings::source_path(&path);
-        [Some(path), source].into_iter().flatten().collect()
+        let levels = settings::load(&path)
+            .map_or_else(|_| Vec::new(), |settings| level_files(&path, &settings));
+        let mut files: Vec<PathBuf> = [Some(path), source].into_iter().flatten().collect();
+        files.extend(levels);
+        files
     }
 
     /// Deletes the files of a model.
@@ -430,7 +669,7 @@ impl ModelLibrary {
     ) -> Result<(), String> {
         let id = self.selected().ok_or("No model is chosen.")?;
         if self.is_busy(id) {
-            return Err("The model is being imported.".into());
+            return Err("The model is being imported or changed.".into());
         }
         let path = self.path(id).ok_or("The model is missing.")?;
         let names: Vec<String> = match self.facts() {
@@ -482,14 +721,17 @@ impl ModelLibrary {
         self.job.as_ref().is_some_and(|job| job.id == id)
     }
 
-    /// The name of the file that is being imported.
-    pub fn importing(&self) -> Option<&str> {
-        self.job.as_ref().map(|job| job.file.as_str())
+    /// What is being imported or changed, if something is.
+    pub fn working(&self) -> Option<&str> {
+        self.job.as_ref().map(|job| job.doing.as_str())
     }
 
     /// Adds the model of a USD file, under the name of the file or the first free
     /// one after it. Its materials go to `deposit`.
     pub fn import(&mut self, source: &Path, deposit: Deposit) -> Result<(), String> {
+        if self.job.is_some() {
+            return Err(BUSY.into());
+        }
         let folder = self.root.as_ref().ok_or("There is no folder for models.")?;
         fs::create_dir_all(folder)
             .map_err(|error| format!("Could not make {}\n\n{error}", folder.display()))?;
@@ -504,6 +746,9 @@ impl ModelLibrary {
     /// refers to.
     pub fn import_again(&mut self, deposit: Deposit) -> Result<(), String> {
         let id = self.selected().ok_or("No model is chosen.")?;
+        if self.job.is_some() {
+            return Err(BUSY.into());
+        }
         let path = self.path(id).ok_or("The model is missing.")?;
         let origin = (self.origins.as_deref())
             .and_then(|folder| fs::read_to_string(origin_file(folder, id)).ok())
@@ -517,6 +762,17 @@ impl ModelLibrary {
             })
             .ok_or("There is no USD file of this model to read again.")?;
         self.start(source, path, id, deposit)
+    }
+
+    /// Has the finest level of the chosen model, and with it the levels that come from
+    /// its file, be those of the USD file `source`, as an import again from it.
+    pub fn replace_source(&mut self, source: &Path, deposit: Deposit) -> Result<(), String> {
+        let id = self.selected().ok_or("No model is chosen.")?;
+        if self.job.is_some() {
+            return Err(BUSY.into());
+        }
+        let path = self.path(id).ok_or("The model is missing.")?;
+        self.start(source.to_owned(), path, id, deposit)
     }
 
     fn start(
@@ -562,43 +818,51 @@ impl ModelLibrary {
                 file::save(&model, &kept).map_err(failed)?;
             } else if kept != source {
                 fs::copy(&source, &kept).map_err(failed)?;
-                if let Some(folder) = origins.as_deref() {
-                    remember_origin(folder, id, &source);
-                }
+            }
+            if let Some(folder) = origins.as_deref().filter(|_| kept != source) {
+                remember_origin(folder, id, &source);
             }
             if alone {
                 cache::keep_model(&kept, &model, cache.as_deref());
             }
-            let mut billboard_lod = None;
-            if let Some(before) = before {
+            let listed = before.as_ref().is_some_and(|b| !b.lods.is_empty());
+            if let Some(before) = before.as_ref().filter(|_| !listed) {
                 before.space(&mut model);
-                billboard_lod = before.billboard_lod;
+            }
+            let mut settings = Settings::of(&model);
+            if let Some(before) = before {
+                settings.billboard_lod = before.billboard_lod;
+                // The list of levels stays, with its distances and with the materials
+                // that only its files have.
+                if listed {
+                    settings.levels_end_m = before.levels_end_m;
+                    settings.hide_m = before.hide_m;
+                    for worn in before.materials {
+                        if !settings.materials.iter().any(|w| w.name == worn.name) {
+                            settings.materials.push(worn);
+                        }
+                    }
+                    settings.lods = before.lods;
+                }
             }
             let name_of = |id| deposit.name(id);
-            let settings = Settings {
-                billboard_lod,
-                ..Settings::of(&model)
-            };
             write_settings(&settings, &target, &name_of)
         };
-        let worker = thread::Builder::new()
-            .name("model import".into())
-            .stack_size(WORKER_STACK_BYTES)
-            .spawn(work)
-            .map_err(|error: io::Error| error.to_string())?;
-        self.job = Some(Job { file, id, worker });
-        Ok(())
+        self.work(id, format!("Importing {file}..."), true, work)
     }
 
     /// Takes in an import that has ended, and shows its model. `None` while there is
     /// none. Call it every frame.
     pub fn finish_import(&mut self) -> Option<Result<(), String>> {
         let job = self.job.take_if(|job| job.worker.is_finished())?;
-        let failed = format!("Could not import {}\n\nThe reader failed.", job.file);
+        let failed = format!("{}\n\nThe reader failed.", job.doing);
         let result = job.worker.join().unwrap_or(Err(failed));
         if result.is_ok() {
             self.scan();
-            self.select(job.id);
+            // What changed it may not be the one that is chosen now.
+            if job.choose || self.selected() == Some(job.id) {
+                self.select(job.id);
+            }
             self.renewed.push(job.id);
         }
         Some(result)
@@ -677,6 +941,34 @@ fn write_settings(
         .map_err(|error| format!("Could not save {}\n\n{error}", path.display()))
 }
 
+/// Makes a material of the library that holds what `material` of `model` does, under its
+/// name, or under `name`, that of the model, if the file does not name it.
+fn deposited(
+    material: &Material,
+    model: &Model,
+    name: &str,
+    deposit: &mut Deposit,
+) -> Result<MaterialId, String> {
+    let called = if material.name == Material::default().name {
+        name
+    } else {
+        &material.name
+    };
+    let shared = Pbr::from_model(material, &model.pictures, &model.source, |slot, texture| {
+        let name = format!("{called} {}", slot.suffix());
+        deposit.textures.add(&name, &texture)
+    })?;
+    deposit.add(called, &shared)
+}
+
+/// Has the text have this list of levels, drawn this far.
+fn list(settings: &mut Settings, lods: Vec<Lod>, distances: Distances) {
+    settings.lods = lods;
+    settings.billboard_lod = None;
+    settings.levels_end_m = Some(distances.ends_m);
+    settings.hide_m = Some(distances.hide_m.unwrap_or(0.0));
+}
+
 /// Has each material of an imported model be a material of the library: the one that
 /// the model called the same before, if the library still has it, so that what was
 /// changed in it stays, or else one that holds what the file says. `name` is the one of
@@ -687,7 +979,6 @@ fn share_materials(
     mut before: Vec<Worn>,
     deposit: &mut Deposit,
 ) -> Result<(), String> {
-    let unnamed = crate::models::model::Material::default().name;
     let mut links = Vec::with_capacity(model.materials.len());
     for material in &model.materials {
         let kept = before
@@ -697,19 +988,7 @@ fn share_materials(
             .filter(|&id| deposit.has(id));
         let link = match kept {
             Some(id) => id,
-            None => {
-                let called = if material.name == unnamed {
-                    name
-                } else {
-                    &material.name
-                };
-                let shared =
-                    Pbr::from_model(material, &model.pictures, &model.source, |slot, texture| {
-                        let name = format!("{called} {}", slot.suffix());
-                        deposit.textures.add(&name, &texture)
-                    })?;
-                deposit.add(called, &shared)?
-            }
+            None => deposited(material, model, name, deposit)?,
         };
         links.push(link);
     }

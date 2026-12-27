@@ -42,6 +42,10 @@ use std::{
     path::Path,
 };
 
+/// How the remark about the levels that were made starts. It no longer holds once a
+/// list says what the levels are.
+pub const MADE_REMARK: &str = "The file has one level of detail";
+
 /// The extensions of the files that are read.
 pub const EXTENSIONS: [&str; 4] = ["usd", "usda", "usdc", "usdz"];
 
@@ -145,13 +149,14 @@ fn read(path: &Path, id: ModelId, replaced: Vec<String>) -> Outcome<(Model, bool
         *end = threshold;
     }
     let (materials, pictures) = reader.materials.finish();
+    let mut made_levels = 0;
     if let [finest] = &levels[..] {
         let made = simplify::coarser(finest, &materials, (max - min).length() * 0.5);
+        made_levels = made.len();
         if !made.is_empty() {
-            reader.warnings.add(format!(
-                "The file has one level of detail: {} more were made.",
-                made.len()
-            ));
+            reader
+                .warnings
+                .add(format!("{MADE_REMARK}: {} more were made.", made.len()));
         }
         for (end, (start, level)) in distances.ends_m.iter_mut().zip(made) {
             *end = start;
@@ -174,6 +179,7 @@ fn read(path: &Path, id: ModelId, replaced: Vec<String>) -> Outcome<(Model, bool
         levels,
         materials,
         pictures,
+        made_levels,
         tree_height_m: None,
     };
     Ok((model, alone))

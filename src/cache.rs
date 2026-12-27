@@ -15,10 +15,11 @@ use crate::{
         self,
         file::{write, Reader, Writer},
         impostor::{self, Atlas, Frame, Surface},
-        model::{Model, Picture, MAX_LEVELS},
+        lods::{self, Auto, Lod, Origin},
+        model::{Level, Material, Model, Picture, Shading},
         picture,
         settings::{self, Settings},
-        usd,
+        simplify, usd,
     },
     textures::{self, cook::Cooked, Format},
     trees::{
@@ -41,12 +42,15 @@ const MAGIC: &[u8; 8] = b"RGCOOKED";
 const TEXTURE_VERSION: u32 = 1;
 const TEXTURE_EXTENSION: &str = "tex";
 /// Changes when what is imported from the same file does.
-const MODEL_VERSION: u32 = 2;
+const MODEL_VERSION: u32 = 3;
 /// Changes when what is grown from the same parameters does.
 const TREE_VERSION: u32 = 6;
 /// Changes when the atlas of a billboard is drawn otherwise from the same model.
-const BILLBOARD_VERSION: u32 = 3;
+const BILLBOARD_VERSION: u32 = 4;
 const BILLBOARD_EXTENSION: &str = "billboard.png";
+/// Changes when a level is simplified otherwise from the same one.
+const MESH_VERSION: u32 = 1;
+const MESH_EXTENSION: &str = "mesh.rgmodel";
 /// The formats, by the number that an entry gives them.
 const FORMATS: [Format; 7] = [
     Format::Rgba8,
@@ -182,21 +186,216 @@ pub fn keep_model(source: &Path, model: &Model, cache: Option<&Path>) {
     }
 }
 
-/// The model of the `.model.toml` at `path`, its geometry from the cache if it is
-/// there, or else made and kept. The flag says whether it had to be made.
+/// A model of the library as it is drawn, and what each of its levels is made of.
+pub struct Built {
+    pub model: Model,
+    /// The list of the text, or else the levels of the source as a list.
+    pub lods: Vec<Lod>,
+    /// How many levels the source has of its own.
+    pub source_levels: usize,
+    /// Whether something had to be made.
+    pub made: bool,
+}
+
+/// The model of the `.model.toml` at `path`, from the cache where it can be, or else
+/// made and kept. The flag says whether something had to be made.
 pub fn model(path: &Path, cache: Option<&Path>) -> Result<(Model, bool), String> {
-    let settings = settings::load(path)?;
+    let built = build(path, &settings::load(path)?, cache)?;
+    Ok((built.model, built.made))
+}
+
+/// The model of the text at `path` as `settings` have it.
+pub fn build(path: &Path, settings: &Settings, cache: Option<&Path>) -> Result<Built, String> {
     let source = settings::source_path(path).ok_or("The file of its geometry is missing.")?;
-    let (mut model, made) = geometry(path, &source, &settings, cache)?;
-    let mut drawn = false;
-    if let Some(level) = settings.billboard_lod {
-        // It takes the place of a level, or comes after the last of a shorter chain.
-        let at = (level as usize).min(model.levels.len()).min(MAX_LEVELS - 1);
-        drawn = billboard(&mut model, at, content::root().as_deref(), cache);
-        // The distances of the levels that it has now.
-        settings.space(&mut model);
+    let (mut model, mut made) = geometry(path, &source, settings, cache)?;
+    let count = model.levels.len();
+    let source_levels = count.saturating_sub(model.made_levels).max(1);
+    let lods = if settings.lods.is_empty() {
+        let lods = lods::default_of(count, model.made_levels, settings.billboard_lod);
+        if let Some(last) = lods.last().filter(|lod| lod.auto == Some(Auto::Billboard)) {
+            model.levels.truncate(lods.len() - 1);
+            made |= billboard(&mut model, last.atlas, content::root().as_deref(), cache);
+        }
+        lods
+    } else {
+        made |= assemble(&mut model, path, settings, cache);
+        settings.lods.clone()
+    };
+    // The distances of the levels that it has now.
+    settings.space(&mut model);
+    Ok(Built {
+        model,
+        lods,
+        source_levels,
+        made,
+    })
+}
+
+/// Gives a model the levels that the list of `settings` says, in place of those of its
+/// source. Returns whether something had to be made.
+fn assemble(model: &mut Model, path: &Path, settings: &Settings, cache: Option<&Path>) -> bool {
+    let from_source = std::mem::take(&mut model.levels);
+    let own = from_source.len().saturating_sub(model.made_levels).max(1);
+    model.made_levels = 0;
+    model
+        .warnings
+        .retain(|warning| !warning.starts_with(usd::MADE_REMARK));
+    let radius = (model.max - model.min).length() * 0.5;
+    let distances = settings.distances(model.distances, settings.lods.len());
+    model.levels.push(from_source[0].clone());
+    let mut made = false;
+    for (at, lod) in settings.lods.iter().enumerate().skip(1) {
+        // What is drawn when the level cannot be had.
+        let before = |model: &Model| model.levels[at - 1].clone();
+        let level = match (lod.auto, &lod.origin) {
+            (Some(Auto::Billboard), _) => {
+                made |= billboard(model, lod.atlas, content::root().as_deref(), cache);
+                continue;
+            }
+            (Some(Auto::Mesh), _) => {
+                let (level, simplified) = mesh(model, radius, distances.ends_m[at - 1], cache);
+                made |= simplified;
+                if level.indices.is_empty() {
+                    model.warnings.push(format!(
+                        "LOD {at}: nothing is left of the model at that distance, so LOD {} \
+                         is drawn.",
+                        at - 1
+                    ));
+                    before(model)
+                } else {
+                    level
+                }
+            }
+            (None, Origin::Level(level)) if *level < own => from_source[*level].clone(),
+            (None, Origin::Level(level)) => {
+                model.warnings.push(format!(
+                    "LOD {at}: the file of the model has no level {level}, so LOD {} is drawn.",
+                    at - 1
+                ));
+                before(model)
+            }
+            (None, Origin::File(name)) => match level_file(path, name, settings, cache) {
+                Ok((other, imported)) => {
+                    made |= imported;
+                    let size = (other.max - other.min).length() * 0.5;
+                    if size > 1.5 * radius || radius > 1.5 * size {
+                        model.warnings.push(format!(
+                            "LOD {at}: {name} is not the size of LOD 0. Check its unit and \
+                             its up axis."
+                        ));
+                    }
+                    lods::taken(model, other)
+                }
+                Err(error) => {
+                    model
+                        .warnings
+                        .push(format!("LOD {at}: {error} LOD {} is drawn.", at - 1));
+                    before(model)
+                }
+            },
+            (None, Origin::None) => before(model),
+        };
+        model.levels.push(level);
     }
-    Ok((model, made || drawn))
+    made
+}
+
+/// The model of the file `name` of a level, which is beside the text at `path`.
+fn level_file(
+    path: &Path,
+    name: &str,
+    settings: &Settings,
+    cache: Option<&Path>,
+) -> Result<(Model, bool), String> {
+    let file = path.with_file_name(name);
+    if !file.is_file() {
+        return Err(format!("The file {name} is missing."));
+    }
+    geometry(path, &file, settings, cache)
+}
+
+/// The finest level of `model` simplified for the distance `start_m`, from the cache if
+/// it is there, or else made and kept. The flag says whether it had to be made.
+fn mesh(model: &Model, radius: f32, start_m: f32, cache: Option<&Path>) -> (Level, bool) {
+    let finest = &model.levels[0];
+    // What the simplification looks at in a material, and nothing of its pictures.
+    let materials: Vec<Material> = model
+        .materials
+        .iter()
+        .map(|material| Material {
+            double_sided: material.double_sided,
+            cutoff: material.cutoff,
+            ..Material::default()
+        })
+        .collect();
+    let entry = cache.map(|cache| {
+        let mut hasher = blake3::Hasher::new();
+        hasher.update(&MESH_VERSION.to_le_bytes());
+        hasher.update(&radius.to_le_bytes());
+        hasher.update(&start_m.to_le_bytes());
+        hash_level(&mut hasher, finest);
+        for skin in &finest.skins {
+            hasher.update(&skin.bones);
+            hasher.update(&skin.weights);
+        }
+        for material in &materials {
+            hasher.update(&[u8::from(material.double_sided || material.cutoff > 0.0)]);
+        }
+        cache.join(format!("{}.{MESH_EXTENSION}", hasher.finalize().to_hex()))
+    });
+    let held = entry
+        .as_ref()
+        .and_then(|entry| models::file::load(entry).ok())
+        .and_then(|held| held.levels.into_iter().next());
+    if let Some(level) = held {
+        return (level, false);
+    }
+    let level = simplify::at_distance(finest, &materials, radius, start_m);
+    if let Some(entry) = entry {
+        let held = Model {
+            id: model.id,
+            source: String::new(),
+            warnings: Vec::new(),
+            distances: model.distances,
+            min: model.min,
+            max: model.max,
+            bones: model.bones.clone(),
+            levels: vec![level.clone()],
+            materials,
+            pictures: Vec::new(),
+            made_levels: 0,
+            tree_height_m: None,
+        };
+        let kept = entry
+            .parent()
+            .map_or(Ok(()), fs::create_dir_all)
+            .and_then(|()| models::file::save(&held, &entry));
+        if let Err(error) = kept {
+            eprintln!("Could not keep a level of detail in the cache: {error}");
+        }
+    }
+    (level, true)
+}
+
+/// Feeds `hasher` the shape of a level: its places, texture coordinates and triangles.
+fn hash_level(hasher: &mut blake3::Hasher, level: &Level) {
+    let floats = level
+        .vertices
+        .iter()
+        .flat_map(|v| v.position.into_iter().chain(v.uv))
+        .chain(level.shades.iter().copied());
+    for value in floats {
+        hasher.update(&value.to_le_bytes());
+    }
+    let words = level.indices.iter().copied().chain(
+        level
+            .parts
+            .iter()
+            .flat_map(|part| [part.material, part.first, part.count]),
+    );
+    for word in words {
+        hasher.update(&word.to_le_bytes());
+    }
 }
 
 /// The model of `source` with the settings of the text at `path`, without a billboard.
@@ -287,6 +486,15 @@ fn worn(model: &Model, content: Option<&Path>) -> Vec<Worn> {
         .materials
         .iter()
         .map(|material| {
+            // Another billboard of the model is no part of its finest level.
+            if material.shading == Shading::Billboard {
+                return Worn {
+                    color: [0.0; 3],
+                    tiling: [1.0; 2],
+                    cutoff: 0.0,
+                    map: Map::None,
+                };
+            }
             let linked = material.link.and_then(|id| library_material(content?, id));
             match linked {
                 Some(linked) => Worn {
@@ -312,27 +520,11 @@ fn worn(model: &Model, content: Option<&Path>) -> Vec<Worn> {
 }
 
 /// Where the atlas of the billboard of `model` is kept: by all that it is drawn from.
-fn billboard_entry(cache: &Path, model: &Model, worn: &[Worn]) -> PathBuf {
+fn billboard_entry(cache: &Path, model: &Model, worn: &[Worn], width: u32) -> PathBuf {
     let mut hasher = blake3::Hasher::new();
     hasher.update(&BILLBOARD_VERSION.to_le_bytes());
-    let finest = &model.levels[0];
-    let floats = finest
-        .vertices
-        .iter()
-        .flat_map(|v| v.position.into_iter().chain(v.uv))
-        .chain(finest.shades.iter().copied());
-    for value in floats {
-        hasher.update(&value.to_le_bytes());
-    }
-    let words = finest.indices.iter().copied().chain(
-        finest
-            .parts
-            .iter()
-            .flat_map(|part| [part.material, part.first, part.count]),
-    );
-    for word in words {
-        hasher.update(&word.to_le_bytes());
-    }
+    hasher.update(&width.to_le_bytes());
+    hash_level(&mut hasher, &model.levels[0]);
     for worn in worn {
         let numbers = worn.color.into_iter().chain(worn.tiling);
         for value in numbers.chain([worn.cutoff]) {
@@ -359,7 +551,7 @@ fn billboard_entry(cache: &Path, model: &Model, worn: &[Worn]) -> PathBuf {
 }
 
 /// Draws the atlas of the billboard of `model` in `frame`.
-fn draw_billboard(model: &Model, worn: Vec<Worn>, frame: &Frame) -> Atlas {
+fn draw_billboard(model: &Model, worn: Vec<Worn>, frame: &Frame, width: u32) -> Atlas {
     let (looks, maps): (Vec<_>, Vec<_>) = worn
         .into_iter()
         .map(|worn| ((worn.color, worn.tiling, worn.cutoff), worn.map))
@@ -388,7 +580,7 @@ fn draw_billboard(model: &Model, worn: Vec<Worn>, frame: &Frame) -> Atlas {
             shaded: false,
         })
         .collect();
-    impostor::atlas(&model.levels[0], &surfaces, frame)
+    impostor::atlas(&model.levels[0], &surfaces, frame, width)
 }
 
 /// The two pictures of an atlas as the cache keeps them, the colours above the light.
@@ -412,18 +604,19 @@ fn unstacked(picture: Picture) -> Option<Atlas> {
     })
 }
 
-/// Makes the level `at` of `model` its billboard, whose atlas comes from the cache if it
-/// is there, or else is drawn and kept. Returns whether it had to be drawn.
-fn billboard(model: &mut Model, at: usize, content: Option<&Path>, cache: Option<&Path>) -> bool {
+/// Gives `model` one more level, its billboard, whose atlas is `width` pixels wide and
+/// comes from the cache if it is there, or else is drawn and kept. Returns whether it had
+/// to be drawn.
+fn billboard(model: &mut Model, width: u32, content: Option<&Path>, cache: Option<&Path>) -> bool {
     let frame = Frame::of(&model.levels[0]);
     let worn = worn(model, content);
-    let entry = cache.map(|cache| billboard_entry(cache, model, &worn));
+    let entry = cache.map(|cache| billboard_entry(cache, model, &worn, width));
     let held = entry
         .as_ref()
         .and_then(|entry| unstacked(picture::decode(&fs::read(entry).ok()?).ok()?));
     let drawn = held.is_none();
     let atlas = held.unwrap_or_else(|| {
-        let atlas = draw_billboard(model, worn, &frame);
+        let atlas = draw_billboard(model, worn, &frame, width);
         if let Some(entry) = entry {
             let kept = entry
                 .parent()
@@ -438,7 +631,7 @@ fn billboard(model: &mut Model, at: usize, content: Option<&Path>, cache: Option
         }
         atlas
     });
-    impostor::replace(model, at, &frame, atlas);
+    impostor::append(model, &frame, atlas);
     drawn
 }
 

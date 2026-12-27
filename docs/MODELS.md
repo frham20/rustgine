@@ -41,7 +41,7 @@ Limits: 5 million triangles per level, 256 materials, 255 bones, pictures of 204
 - prims with the `LODRootAPI` of OpenUSD, whose children are the levels; the `thresholds` of a `LODDistanceHeuristic` become the distances;
 - names that end in `LOD0`, `LOD1`... (`Rock_LOD0`), on a mesh or on what is above it.
 
-A mesh that belongs to no level is in all of them, and a group with fewer levels than another keeps its last. A file without levels gets some made for it (below).
+A mesh that belongs to no level is in all of them, and a group with fewer levels than another keeps its last. A file without levels gets some made for it (below). This is what a model has until its owner changes its levels ([below](#the-levels-of-a-model-modelslodsrs)).
 
 **Levels that are made** (`models/simplify.rs`, with [meshoptimizer](https://github.com/zeux/meshoptimizer) through the crate `meshopt`), when the file gives one level of at least 300 triangles. They are made from the finest, each to stay within a pixel of it (0.7 mrad, a screen of 1440 lines) at the distance where it begins: 20, 50 and 120 radii. A level that does not save 30 % of the one before is left out. Each material is simplified alone; small pieces go once they are smaller than the error. A material that is cut out or two-sided and made of many small pieces, such as leaves, is thinned instead: one piece in 2, 5 and 9 is left, enlarged inwards to cover as much within the same outline. The remarks say how many levels were made; **Import again** makes them for a model that was imported before. A head of 252 000 triangles gets 875, 396 and 181, in about a second.
 
@@ -51,13 +51,29 @@ A model that holds its materials itself, imported before there was a library of 
 
 Left out, with a remark that the Model window shows: shapes that are not meshes (spheres, curves, points), copies placed by a `PointInstancer`, the animations of a skeleton and blend shapes, emission, partial transparency (cut out at half, or opaque if it is a constant), the transform of a texture, pictures in tiles (UDIM), other shaders (MaterialX), files that are missing. A subdivision surface is not subdivided. The wrap mode of textures is ignored: they repeat.
 
+## The levels of a model (`models/lods.rs`)
+
+Levels can be added and removed by hand in the Model panel, up to four in all. LOD 0 is the file of the model. Each of the others is, as chosen:
+
+| Level | What is drawn |
+|---|---|
+| From a file | the finest mesh of a `.usd`, `.usda`, `.usdc` or `.usdz` chosen with **Import...**. A copy is kept beside the model as `Name.lod1.usdz`; other levels that the file has are left out. Its materials are those of the model that have the same names, and the others go to the library. Its bones are those of the model that have the same names |
+| From the file of the model | the level of that number, when the file has several |
+| Nothing yet | the level before |
+| **Auto-generated**, **Mesh** | LOD 0 simplified, as `simplify.rs` does, to stay within a pixel of it at the distance where this level begins. Moving that distance makes it again |
+| **Auto-generated**, **Billboard** | a [billboard](#billboards-modelsimpostorrs) of LOD 0, with an atlas of the width chosen |
+
+A level that cannot be had (a file that is missing or cannot be read, a mesh of which nothing is left) is drawn as the one before, and the Model panel says why. So is a level from a file whose size is very unlike that of LOD 0, to catch a wrong unit, though it is drawn. A new level is added after the last, as a made mesh; removing one gives its distance to the level before and deletes the copy of its file. Ticking **Auto-generated** keeps the file of a level, so that unticking it brings it back.
+
+The changes are made on a thread of their own (`ModelLibrary::change`): the file is copied, what the list asks for is made and cached, and then the text is written, with every level under `[[lods]]`. A model without that list has the levels of its file, those that were made among them.
+
 ## Billboards (`models/impostor.rs`)
 
-A level of a model can be a billboard: one quad (2 triangles) that the vertex shader turns to the camera, and that wears the view of the model nearest to the one the camera has, out of an atlas. Choose it with **Billboard** in the Model panel (or `billboard_lod` in the text or the MCP `edit_asset`): the level chosen, 1 to 3, and those after it give way to the billboard, and the distance where the level before ends is where it begins. A model with fewer levels gets it after its last one. The conifers of the trees always have one as their level 3 ([TREES](TREES.md#on-the-map)).
+A level of a model can be a billboard: one quad (2 triangles) that the vertex shader turns to the camera, and that wears the view of the model nearest to the one the camera has, out of an atlas. Choose it as the **Type** of a generated level in the Model panel. `billboard_lod` in a text without `[[lods]]`, or in the MCP `edit_asset`, does it too: the level chosen, 1 to 3, becomes the billboard (in a text without a list, those after it are dropped), and a model with fewer levels gets it after its last one. The conifers of the trees always have one as their level 3 ([TREES](TREES.md#on-the-map)).
 
-* **Atlas:** two pictures of 2048 × 1024 with the same layout, 16 sides of the model (every 22.5°) × 4 heights (0°, 30°, 60° and straight above), one cell of 128 × 256 each: the colours with the coverage, and the light (in the RGB the normal in the space of the model, from the vertex normals; in the alpha the share of the light from above that reaches the texel). Both are drawn on the CPU from level 0, by orthographic views fitted to the upright cylinder around the model, 2 × 2 samples a pixel, with the colour, the tiling and the cutout of each material (those of the library included). With their smaller levels they take about 22 MB of video memory.
+* **Atlas:** two pictures of 512 × 256, 1024 × 512, 2048 × 1024 (unless chosen otherwise) or 4096 × 2048, with the same layout, 16 sides of the model (every 22.5°) × 4 heights (0°, 30°, 60° and straight above). The figures below are those of 2048, one cell of 128 × 256 a view; the other widths scale the cell and its margin, which lets one shader read them all: the colours with the coverage, and the light (in the RGB the normal in the space of the model, from the vertex normals; in the alpha the share of the light from above that reaches the texel). Both are drawn on the CPU from level 0, by orthographic views fitted to the upright cylinder around the model, 2 × 2 samples a pixel, with the colour, the tiling and the cutout of each material (those of the library included). With their smaller levels they take about 22 MB of video memory, and 1.4, 5.6 or 89 MB at the other widths.
 * **Light that reaches a texel:** the model is drawn from 48 directions spread over the upper half sphere, and a point counts, of those that its normal faces and by how much it faces each, the ones in which nothing stands before it. It stands for the shadows that the finer levels cast on themselves, and for the occlusion of their depths.
-* **Cache:** the atlas of a model of the library is a `.billboard.png` file (the two pictures one above the other) of the [cache](CONTENT.md#the-cache-cachers), named by the finest level and by the colours and pictures of its materials. It is not an asset. A material that changes while the model is loaded shows in the billboard once the model is read again (**Billboard** set again, or a restart).
+* **Cache:** the atlas of a model of the library is a `.billboard.png` file (the two pictures one above the other) of the [cache](CONTENT.md#the-cache-cachers), named by the width, by the finest level and by the colours and pictures of its materials. It is not an asset. A material that changes while the model is loaded shows in the billboard once the model is read again (the level changed again, or a restart).
 * **Drawing** (`billboard.hlsli`): the view is chosen in the space of the model, so a turned or tipped copy shows the right side. The quad stands at the middle of the cylinder, perpendicular to the direction of the camera; in the shadow pass it turns to the Sun. It is matte, lit with the normal of its atlas; the light from the Sun, the sky and the ground is scaled by 0.8 to 1 with the share that reaches the texel: more would make it darker than the finer levels. In the shadow pass the quad of a model of the library stands toward the Sun from the model by its radius, which leaves the shadow in place (behind, the ground would cut away the foot of that of a wide model), and the quad that the camera sees is brought nearer by as much along the lines to the eye, so that the ground does not hide its foot. That one looks for its shadow as if it lay on a plane facing the Sun just in front of the shadow quad (`billboardLift`), so as not to be cut across by it; the G-buffer marks it with `MATERIAL_BILLBOARD` and keeps that distance where the roughness would be, and the share of the light where the metal would be. Bones do not move it, and it does not wear a material that is put on the whole model. Below the horizon of the model the level views are used.
 * **Limits:** no blend between views; the shape is flat, so it intersects the ground and other objects as a plane does. Seen from a height between two of the atlas, a wide and low model is taller or shorter on screen than its mesh, by up to about a third.
 
@@ -85,6 +101,18 @@ levels_end_m = [45.0, 110.0, 240.0]
 hide_m = 900.0            # 0 for a model that is never hidden
 billboard_lod = 2         # LOD 2 is a billboard; left out without one
 
+# Or, in place of billboard_lod, every level, as the editor writes them once one of
+# them is changed. Left out, the levels are those of the source.
+[[lods]]                  # LOD 0, the finest of the source: always this
+level = 0
+[[lods]]
+file = "Rock.lod1.usdz"   # a file of its own, beside this one
+[[lods]]
+auto = "mesh"             # made from LOD 0
+[[lods]]
+auto = "billboard"
+atlas = 1024              # the width of its atlas in pixels, 2048 if left out
+
 [[materials]]             # one per material of the source, in its order
 name = "Paint"            # its name in the source
 material = "9f3a61c2d07b4e18"  # Red paint
@@ -94,15 +122,15 @@ A distance that the file lacks is the one that the size of the model gives. A ma
 
 The geometry is cooked from the source into the [cache](CONTENT.md#the-cache-cachers) as an `.rgmodel` when it is first asked for. Writing over the USD file in the content folder, as by exporting to it, cooks it again and shows on its own.
 
-## File `.rgmodel` (`models/file.rs`, version 4, little-endian)
+## File `.rgmodel` (`models/file.rs`, version 5, little-endian)
 
-Magic `RGMODEL\0`, `u32` version, `u64` identity, `u64` length and FNV-1a checksum (over words of 8 bytes) of the rest; then the source, the remarks, the distances, the box, the materials, the bones, the levels and the pictures as PNG. The head of the file gives the layout. Version 3 adds to each material the identity of the material of the library. Version 4 adds what a conifer of the forest needs ([TREES](TREES.md#on-the-map)): the height that it was grown at (none for any other model), the `Shading` of each material, and an optional shade for each vertex of a level. It is the form of a cooked model and of a cooked conifer, and the source of a model that has no USD file to keep. Versions 1 (without bones), 2 and 3 are still read. A conifer has five levels, any other model at most four. `load` checks the length, the checksum, the counts, the indices and that every number is finite; `save` writes a temporary file and renames it.
+Magic `RGMODEL\0`, `u32` version, `u64` identity, `u64` length and FNV-1a checksum (over words of 8 bytes) of the rest; then the source, the remarks, the distances, the box, the materials, the bones, the levels and the pictures as PNG. The head of the file gives the layout. Version 3 adds to each material the identity of the material of the library. Version 4 adds what a conifer of the forest needs ([TREES](TREES.md#on-the-map)): the height that it was grown at (none for any other model), the `Shading` of each material, and an optional shade for each vertex of a level. Version 5 adds how many of the last levels were made by simplification. It is the form of a cooked model and of a cooked conifer, and the source of a model that has no USD file to keep. Versions 1 (without bones) to 4 are still read. A conifer has five levels, any other model at most four. `load` checks the length, the checksum, the counts, the indices and that every number is finite; `save` writes a temporary file and renames it.
 
 ## Library (`editor/model_library.rs`)
 
-Two files per model, in the [content folder](CONTENT.md). The name of a model is that of its files, and may change; its identity does not, and is what the scenes keep. A text that is damaged, or that has the identity of another (a copy made in Explorer), is not listed, and the library says so.
+Two files per model, and one for each level that has its own, in the [content folder](CONTENT.md): those whose names start with `Name.lod` are renamed, copied, moved and deleted with the model. The name of a model is that of its files, and may change; its identity does not, and is what the scenes keep. A text that is damaged, or that has the identity of another (a copy made in Explorer), is not listed, and the library says so.
 
-An import runs on a thread of its own (`ModelLibrary::import`), and `model_panel::perform` takes in the result between frames. It copies the USD file into the content folder under the name of the model. A file that takes meshes from other files (sublayers or references) cannot be kept alone: what was imported is kept as an `.rgmodel` instead, and a remark says so. A name that is taken gets a number: `Rock`, `Rock 2`. A copy gets an identity of its own (`ModelLibrary::duplicate`). **Import again** reads the file that the model was imported from, whose path this machine keeps in the `origins` folder beside the executable, or else the one of the content, and keeps the identity, the name and the distances.
+An import runs on a thread of its own (`ModelLibrary::import`), and `model_panel::perform` takes in the result between frames. It copies the USD file into the content folder under the name of the model. A file that takes meshes from other files (sublayers or references) cannot be kept alone: what was imported is kept as an `.rgmodel` instead, and a remark says so. A name that is taken gets a number: `Rock`, `Rock 2`. A copy gets an identity of its own (`ModelLibrary::duplicate`). **Import again** reads the file that the model was imported from, whose path this machine keeps in the `origins` folder beside the executable, or else the one of the content, and keeps the identity, the name, the distances and the list of levels. **Import...** on LOD 0 does the same from another file.
 
 ## In the Asset Library (`editor/ui/model_panel.rs`, `editor/ui/model_preview.rs`)
 
@@ -111,7 +139,7 @@ The window and its tree of assets are described in [EDITOR](EDITOR.md#asset-libr
 | Panel | What it does |
 |---|---|
 | Model preview (centre) | The chosen model, one level at a time: **Lit** or **Wireframe**, **LOD 0** to **LOD 3** (a billboard turns to the camera of the preview), **Ground**, **Turntable**, **Frame the model**. Middle button to turn, Shift + middle button to slide, wheel to go closer, F to frame |
-| Model (right) | The triangles of each level; **Distances**: where each level but the last ends, whether the model is hidden when far and past which distance (1 m to 100 km), **Defaults**; **Billboard**, the level that is one; source, size, the names of the **Bones**, the remarks of the import; **Materials**: for each, the material of the library that it wears, which can be changed, and **Edit** to open it; and **Import again** |
+| Model (right) | **Levels of detail**: for each, its triangles; **Auto-generated**, then **Type** (**Mesh** or **Billboard**, with the size of its **Atlas**), or else where it comes from and **Import...**; **Until**, where it ends, and for the last whether the model is hidden when far and past which distance (1 m to 100 km); **Remove**. Then **Add LOD** and **Default distances**; source, size, the names of the **Bones**, the remarks of the import; **Materials**: for each, the material of the library that it wears, which can be changed, and **Edit** to open it; and **Import again** |
 
 A distance is measured from the camera to the middle of the model, whatever the scale of the entity. The scene follows a slider at once; the file is written when it is let go. A model that is being imported again cannot be edited, renamed or deleted meanwhile. None of this is in the undo history, which belongs to the map.
 

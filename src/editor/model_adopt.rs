@@ -6,11 +6,16 @@ use crate::{
     content, materials,
     models::{
         self,
+        lods::Lod,
         settings::{self, Settings},
         usd,
     },
 };
-use std::{collections::HashMap, fs, path::Path};
+use std::{
+    collections::{HashMap, HashSet},
+    fs,
+    path::{Path, PathBuf},
+};
 
 /// Why the USD file of a model cannot be kept in the place of its `.rgmodel`, or else
 /// nothing, once it is.
@@ -49,11 +54,23 @@ pub fn adopt_models(root: &Path, origins: Option<&Path>) -> Vec<String> {
         .into_iter()
         .filter_map(|(name, path)| Some((materials::file::load(&path).ok()?.0, name)))
         .collect();
+    // The files of the levels of the models that have their text.
+    let levels: HashSet<PathBuf> = content::files(root, settings::SUFFIX)
+        .into_iter()
+        .filter_map(|(_, text)| Some((settings::load(&text).ok()?, text)))
+        .flat_map(|(settings, text)| {
+            let files = settings.lods.iter().filter_map(Lod::file);
+            files
+                .map(|file| text.with_file_name(file))
+                .collect::<Vec<_>>()
+        })
+        .collect();
     let mut notes = Vec::new();
     for (name, path) in content::files(root, &suffix) {
         let text = path.with_file_name(format!("{name}{}", settings::SUFFIX));
         // One that has its text, or a USD file beside it, is not looked at.
-        if text.exists() || settings::source_path(&text).as_ref() != Some(&path) {
+        let looked_at = !levels.contains(&path) && !text.exists();
+        if !looked_at || settings::source_path(&text).as_ref() != Some(&path) {
             continue;
         }
         let adopted = models::file::load(&path).and_then(|model| {

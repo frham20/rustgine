@@ -22,10 +22,14 @@ use std::f32::consts::{FRAC_PI_2, PI, TAU};
 pub const VIEWS_AROUND: usize = 16;
 /// The heights that it is seen from, evenly from level to straight above.
 pub const VIEWS_UP: usize = 4;
-/// The size of one view in the atlas, in pixels.
+/// The width of an atlas in pixels, unless another is chosen; it is half as high.
+pub const WIDTH: u32 = (VIEWS_AROUND * CELL[0]) as u32;
+/// The size of one view in an atlas of that width, in pixels.
 pub const CELL: [usize; 2] = [128, 256];
-/// The pixels kept clear along each side of a view, so that the smaller pictures that
-/// are made of the atlas do not mix one view with the next too soon.
+/// The pixels kept clear along each side of such a view, so that the smaller pictures
+/// that are made of the atlas do not mix one view with the next too soon. A view of
+/// another size keeps as much of its width and of its height clear, which lets one
+/// shader read every atlas.
 pub const MARGIN: usize = 3;
 /// What a view covers of its cell.
 pub const INNER: [usize; 2] = [CELL[0] - 2 * MARGIN, CELL[1] - 2 * MARGIN];
@@ -257,19 +261,48 @@ struct View {
     lit: Vec<f32>,
 }
 
+/// How the samples of a view are laid out, for a cell of `cell` pixels.
+#[derive(Clone, Copy)]
+struct Layout {
+    cell: [usize; 2],
+    /// The samples kept clear along each side, and those that the model is drawn over.
+    margin: Vec2,
+    inner: Vec2,
+}
+
+impl Layout {
+    fn of(width: u32) -> Self {
+        let across = width as usize / VIEWS_AROUND;
+        let cell = [across, 2 * across];
+        let samples = Vec2::new(cell[0] as f32, cell[1] as f32) * SAMPLES as f32;
+        let margin = samples
+            * Vec2::new(
+                MARGIN as f32 / CELL[0] as f32,
+                MARGIN as f32 / CELL[1] as f32,
+            );
+        Self {
+            cell,
+            margin,
+            inner: samples - 2.0 * margin,
+        }
+    }
+}
+
 /// Draws the view of `level`, whose vertices are at `points` from the foot of the axis
 /// of `frame`, from the side `column` and the height `row`.
+#[allow(clippy::too_many_arguments)]
 fn view(
     level: &Level,
     surfaces: &[Surface],
     shadows: &[Shadow],
     points: &[Vec3],
     frame: &Frame,
+    layout: Layout,
     column: usize,
     row: usize,
 ) -> View {
-    let mut canvas = Canvas::new(INNER.map(|side| side * SAMPLES));
-    let [width, height] = canvas.size.map(|side| side as f32);
+    let mut canvas = Canvas::new(layout.cell.map(|side| side * SAMPLES));
+    let (margin, inner) = (layout.margin, layout.inner);
     let (sin_around, cos_around) = (column as f32 / VIEWS_AROUND as f32 * TAU).sin_cos();
     let elevation = row as f32 / (VIEWS_UP - 1) as f32 * FRAC_PI_2;
     let (sin_up, cos_up) = elevation.sin_cos();
@@ -281,8 +314,8 @@ fn view(
         .iter()
         .map(|p| {
             Vec3::new(
-                (p.dot(right) / (2.0 * frame.radius) + 0.5) * width,
-                (high - p.dot(up)) / (high - low) * height,
+                margin.x + (p.dot(right) / (2.0 * frame.radius) + 0.5) * inner.x,
+                margin.y + (high - p.dot(up)) / (high - low) * inner.y,
                 p.dot(toward),
             )
         })
@@ -324,8 +357,8 @@ fn view(
             if depth == f32::MIN {
                 return 0.0;
             }
-            let x = ((i % across) as f32 + 0.5) / width - 0.5;
-            let y = ((i / across) as f32 + 0.5) / height;
+            let x = ((i % across) as f32 + 0.5 - margin.x) / inner.x - 0.5;
+            let y = ((i / across) as f32 + 0.5 - margin.y) / inner.y;
             let point =
                 right * (x * 2.0 * frame.radius) + up * (high - y * (high - low)) + toward * depth;
             lit(shadows, point, normal)
@@ -339,13 +372,13 @@ fn view(
 }
 
 impl View {
-    /// The cells of the two pictures of this view, `CELL` pixels each.
-    fn cells(&self) -> [Vec<u8>; 2] {
-        let mut color = vec![0; 4 * CELL[0] * CELL[1]];
+    /// The cells of the two pictures of this view, `cell` pixels each.
+    fn cells(&self, cell: [usize; 2]) -> [Vec<u8>; 2] {
+        let mut color = vec![0; 4 * cell[0] * cell[1]];
         let mut covered_at = Vec::new();
         let (mut normals, mut lits, mut count) = (Vec3::ZERO, 0.0, 0);
-        for y in 0..INNER[1] {
-            for x in 0..INNER[0] {
+        for y in 0..cell[1] {
+            for x in 0..cell[0] {
                 let (mean, covered) = self.canvas.pixel(x, y, SAMPLES);
                 if covered == 0 {
                     continue;
@@ -353,7 +386,7 @@ impl View {
                 // Half of the samples or more keep a pixel under the alpha test.
                 let samples = SAMPLES * SAMPLES;
                 let alpha = ((covered * 255 + samples / 2) / samples) as u8;
-                let place = (y + MARGIN) * CELL[0] + x + MARGIN;
+                let place = y * cell[0] + x;
                 color[4 * place..][..4].copy_from_slice(&[
                     srgb_byte(mean.x),
                     srgb_byte(mean.y),
@@ -382,7 +415,7 @@ impl View {
         } else {
             packed(Vec3::Y, 1.0)
         };
-        let mut light = vec![mean; CELL[0] * CELL[1]];
+        let mut light = vec![mean; cell[0] * cell[1]];
         for (place, normal, lit) in covered_at {
             light[place] = packed(normal, lit);
         }
@@ -396,10 +429,13 @@ fn packed(normal: Vec3, lit: f32) -> [u8; 4] {
     [x, y, z, lit].map(|value| (value * 255.0).round() as u8)
 }
 
-/// The atlas of the views of `level`, pictures of `VIEWS_AROUND` by `VIEWS_UP` cells.
-/// `surfaces` are in the order of the materials that the parts of the level name.
-pub fn atlas(level: &Level, surfaces: &[Surface], frame: &Frame) -> Atlas {
-    let size = [VIEWS_AROUND * CELL[0], VIEWS_UP * CELL[1]];
+/// The atlas of the views of `level`, pictures of `VIEWS_AROUND` by `VIEWS_UP` cells,
+/// `width` pixels wide. `surfaces` are in the order of the materials that the parts of
+/// the level name.
+pub fn atlas(level: &Level, surfaces: &[Surface], frame: &Frame, width: u32) -> Atlas {
+    let layout = Layout::of(width);
+    let cell = layout.cell;
+    let size = [VIEWS_AROUND * cell[0], VIEWS_UP * cell[1]];
     let foot = Vec3::new(frame.axis.x, 0.0, frame.axis.y);
     let points: Vec<Vec3> = level
         .vertices
@@ -413,20 +449,18 @@ pub fn atlas(level: &Level, surfaces: &[Surface], frame: &Frame) -> Atlas {
         .into_par_iter()
         .map(|at| {
             let (column, row) = (at % VIEWS_AROUND, at / VIEWS_AROUND);
-            view(level, surfaces, &shadows, &points, frame, column, row).cells()
+            view(
+                level, surfaces, &shadows, &points, frame, layout, column, row,
+            )
+            .cells(cell)
         })
         .collect();
     let [mut color, light] = [0, 1].map(|which| {
         let mut atlas = Texture::new(size.map(|side| side as u32));
         for (at, cells) in views.iter().enumerate() {
-            let left = at % VIEWS_AROUND * CELL[0];
-            let top = at / VIEWS_AROUND * CELL[1];
-            for (y, line) in cells[which]
-                .as_chunks::<{ 4 * CELL[0] }>()
-                .0
-                .iter()
-                .enumerate()
-            {
+            let left = at % VIEWS_AROUND * cell[0];
+            let top = at / VIEWS_AROUND * cell[1];
+            for (y, line) in cells[which].chunks_exact(4 * cell[0]).enumerate() {
                 let start = 4 * ((top + y) * size[0] + left);
                 atlas.rgba[start..start + line.len()].copy_from_slice(line);
             }
@@ -493,9 +527,9 @@ pub fn material(picture: u32, roughness: f32) -> Material {
     }
 }
 
-/// Makes the level `at` of `model` the billboard that wears `atlas`, drawn from the
-/// finest level in `frame`: the levels from there on are dropped.
-pub fn replace(model: &mut Model, at: usize, frame: &Frame, atlas: Atlas) {
+/// Gives `model` one more level: the billboard that wears `atlas`, drawn from the
+/// finest level in `frame`.
+pub fn append(model: &mut Model, frame: &Frame, atlas: Atlas) {
     // One roughness stands for all: the one of the surfaces, or else that of a matte one.
     let roughness = model
         .materials
@@ -513,7 +547,6 @@ pub fn replace(model: &mut Model, at: usize, frame: &Frame, atlas: Atlas) {
         // The bones do not move a billboard.
         level.skins = vec![super::model::Skin::NONE; level.vertices.len()];
     }
-    model.levels.truncate(at);
     model.levels.push(level);
 }
 
@@ -562,7 +595,7 @@ mod tests {
         let Atlas {
             color: atlas,
             light,
-        } = atlas(&level, &surfaces, &frame);
+        } = atlas(&level, &surfaces, &frame, WIDTH);
         assert_eq!(atlas.size, [2048, 1024]);
         assert_eq!(light.size, atlas.size);
         let at = |column: usize, row: usize, x: usize, y: usize| {

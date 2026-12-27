@@ -28,6 +28,7 @@ use crate::{
     materials::{self, Map as TextureMap, Slot, SLOTS},
     mcp::Reply,
     models::{
+        lods::{self, Auto, Lod, Origin},
         model::{Model, MAX_LEVELS},
         settings,
     },
@@ -482,15 +483,36 @@ fn model_users(state: &EditorState, id: ModelId) -> Vec<String> {
     users
 }
 
+/// What a level of detail is made of, in a few words.
+fn lod_value(lod: &Lod) -> String {
+    match (lod.auto, &lod.origin) {
+        (Some(Auto::Mesh), _) => "simplified from LOD 0".into(),
+        (Some(Auto::Billboard), _) => format!("billboard, atlas {} wide", lod.atlas),
+        (None, Origin::Level(level)) => format!("level {level} of the file of the model"),
+        (None, Origin::File(name)) => name.clone(),
+        (None, Origin::None) => "nothing yet: the level before".into(),
+    }
+}
+
 fn model_value(state: &EditorState, asset: &Asset) -> Result<Value, String> {
     let Asset::Model(id) = *asset else {
         return Err("It is not a model.".into());
     };
-    let model = read_model(state, id)?;
+    let path = state.models.path(id).ok_or("The model is missing.")?;
+    let settings = settings::load(&path)?;
+    let built = cache::build(&path, &settings, cache::root().as_deref())?;
+    let model = built.model;
     let levels: Vec<Value> = model
         .levels
         .iter()
-        .map(|level| json!({ "vertices": level.vertices.len(), "triangles": level.triangles() }))
+        .zip(&built.lods)
+        .map(|(level, lod)| {
+            json!({
+                "vertices": level.vertices.len(),
+                "triangles": level.triangles(),
+                "made_of": lod_value(lod),
+            })
+        })
         .collect();
     let materials: Vec<Value> = model
         .own_materials()
@@ -744,7 +766,7 @@ fn edit_model(state: &mut EditorState, asset: &Asset, args: Args) -> Result<(), 
         return Err("It is not a model.".into());
     };
     if state.models.is_busy(id) {
-        return Err("The model is being imported.".into());
+        return Err("The model is being imported or changed.".into());
     }
     let path = state.models.path(id).ok_or("The model is missing.")?;
     let mut settings = settings::load(&path)?;
@@ -765,7 +787,12 @@ fn edit_model(state: &mut EditorState, asset: &Asset, args: Args) -> Result<(), 
         if level.fract() != 0.0 || !(0.0..=most).contains(&level) {
             return Err(format!("`billboard_lod` is 0 for none, or 1 to {most}."));
         }
-        settings.billboard_lod = (level > 0.0).then_some(level as u32);
+        let level = (level > 0.0).then_some(level as u32);
+        if settings.lods.is_empty() {
+            settings.billboard_lod = level;
+        } else {
+            lods::set_billboard(&mut settings.lods, level.map(|level| level as usize));
+        }
     }
     if let Some(given) = args.object("materials")? {
         // One entry for each material of the source, in its order.
@@ -1009,7 +1036,7 @@ pub fn replace_picture(context: &mut Context, args: Args) -> Answer {
 pub fn import_model(context: &mut Context, args: Args) -> Answer {
     args.only(&["path", "name", "folder"])?;
     let state = &mut *context.state;
-    if state.models.importing().is_some() {
+    if state.models.working().is_some() {
         return Err("A model is being imported. Import the next one after it.".into());
     }
     let path = absolute(args.name("path")?)?;
@@ -1027,7 +1054,7 @@ pub fn import_model(context: &mut Context, args: Args) -> Answer {
 pub fn reimport_model(context: &mut Context, args: Args) -> Answer {
     args.only(&["name"])?;
     let state = &mut *context.state;
-    if state.models.importing().is_some() {
+    if state.models.working().is_some() {
         return Err("A model is being imported.".into());
     }
     let Asset::Model(id) = find(state, "model", args.name("name")?)? else {
@@ -1053,7 +1080,7 @@ pub fn imported(context: &mut Context, name: Option<&str>) -> Option<Result<Repl
             value(state, &asset).map(|value| Reply::json(&value))
         }));
     }
-    if state.models.importing().is_some() {
+    if state.models.working().is_some() {
         return None;
     }
     // The panels took it in first, with what it said.

@@ -1,7 +1,7 @@
 //! `.model.toml`: a model as text. Its geometry comes from the file of the same name
 //! beside it, a USD file, or an `.rgmodel` when there is no USD file to keep. The text
 //! says what the library adds to it: its identity, how far each level of detail is
-//! drawn, which level is a billboard, and the materials of the library that it wears.
+//! drawn, what each level is made of, and the materials of the library that it wears.
 //!
 //! ```toml
 //! version = 1
@@ -10,6 +10,18 @@
 //! hide_m = 900.0            # 0 for a model that is never hidden
 //! billboard_lod = 2         # LOD 2 is a billboard; left out without one
 //!
+//! # Or, in place of `billboard_lod`, every level, as the editor writes them once one
+//! # of them is changed. Left out, the levels are those of the source.
+//! [[lods]]                  # LOD 0, the finest of the source
+//! level = 0
+//! [[lods]]
+//! auto = "mesh"             # made from LOD 0
+//! [[lods]]
+//! file = "Rock.lod2.usdz"   # a file of its own, beside this one
+//! [[lods]]
+//! auto = "billboard"
+//! atlas = 1024              # the width of its atlas, in pixels
+//!
 //! [[materials]]
 //! name = "Paint"            # its name in the source file
 //! material = "9f3a61c2d07b4e18"
@@ -17,7 +29,11 @@
 //!
 //! A distance that the file lacks is the one that the size of the model gives.
 
-use super::model::{Model, MAX_LEVELS};
+use super::{
+    impostor,
+    lods::{Auto, Lod, Origin, ATLAS_WIDTHS},
+    model::{Distances, Model, MAX_LEVELS},
+};
 use crate::{
     ecs::id::{MaterialId, ModelId},
     text_file::{self, Reader},
@@ -50,6 +66,9 @@ pub struct Settings {
     /// The level that is a billboard made of the finest one, in place of it and of
     /// those after it: 1 to `MAX_LEVELS - 1`.
     pub billboard_lod: Option<u32>,
+    /// What each level of detail is made of, the finest first; empty for the levels
+    /// of the source. With a list, `billboard_lod` says nothing.
+    pub lods: Vec<Lod>,
     /// In the order of the source.
     pub materials: Vec<Worn>,
 }
@@ -63,6 +82,7 @@ impl Settings {
             hide_m: Some(model.distances.hide_m.unwrap_or(0.0)),
             // A model does not say which of its levels was asked for.
             billboard_lod: None,
+            lods: Vec::new(),
             materials: model
                 .own_materials()
                 .map(|material| Worn {
@@ -97,14 +117,20 @@ impl Settings {
         }
     }
 
-    /// Gives a model the distances that the text says.
-    pub fn space(&self, model: &mut Model) {
-        let mut distances = model.distances;
+    /// The distances of a model of `levels` levels: those that the text says, and for
+    /// the others those of `own`.
+    pub fn distances(&self, own: Distances, levels: usize) -> Distances {
+        let mut distances = own;
         distances.ends_m = self.levels_end_m.unwrap_or(distances.ends_m);
         if let Some(hide) = self.hide_m {
             distances.hide_m = (hide > 0.0).then_some(hide);
         }
-        model.distances = distances.fitted(model.levels.len());
+        distances.fitted(levels)
+    }
+
+    /// Gives a model the distances that the text says.
+    pub fn space(&self, model: &mut Model) {
+        model.distances = self.distances(model.distances, model.levels.len());
     }
 
     /// Gives a model, as its source holds it, all that the text says.
@@ -129,6 +155,10 @@ fn document(settings: &Settings, name_of: &dyn Fn(MaterialId) -> Option<String>)
     if let Some(level) = settings.billboard_lod {
         out["billboard_lod"] = text_file::integer(level);
     }
+    if !settings.lods.is_empty() {
+        let lods: ArrayOfTables = settings.lods.iter().map(lod_table).collect();
+        out["lods"] = Item::ArrayOfTables(lods);
+    }
     let materials: ArrayOfTables = settings
         .materials
         .iter()
@@ -149,6 +179,72 @@ fn document(settings: &Settings, name_of: &dyn Fn(MaterialId) -> Option<String>)
     out
 }
 
+fn lod_table(lod: &Lod) -> Table {
+    let mut table = Table::new();
+    if let Some(auto) = lod.auto {
+        table["auto"] = text_file::text(match auto {
+            Auto::Mesh => "mesh",
+            Auto::Billboard => "billboard",
+        });
+    }
+    if lod.auto == Some(Auto::Billboard) || lod.atlas != impostor::WIDTH {
+        table["atlas"] = text_file::integer(lod.atlas);
+    }
+    match &lod.origin {
+        Origin::None => {}
+        Origin::Level(level) => table["level"] = text_file::integer(*level as u32),
+        Origin::File(name) => table["file"] = text_file::text(name),
+    }
+    table
+}
+
+/// Whether `name` is that of a file of geometry in the folder of the text: it cannot
+/// lead anywhere else.
+fn is_beside(name: &str) -> bool {
+    let extension = name.rsplit_once('.').map(|(_, extension)| extension);
+    !name.contains(['/', '\\', ':'])
+        && !name.starts_with('.')
+        && extension.is_some_and(|extension| {
+            SOURCES
+                .iter()
+                .any(|source| source.eq_ignore_ascii_case(extension))
+        })
+}
+
+fn decode_lod(mut table: Reader) -> Result<Lod, String> {
+    let auto = match table.text("auto")? {
+        None => None,
+        Some("mesh") => Some(Auto::Mesh),
+        Some("billboard") => Some(Auto::Billboard),
+        Some(_) => return Err(table.wrong("auto", "\"mesh\" or \"billboard\"")),
+    };
+    let mut atlas = impostor::WIDTH;
+    table.count("atlas", &mut atlas)?;
+    // The nearest width below, or else the least.
+    let atlas = ATLAS_WIDTHS
+        .into_iter()
+        .rev()
+        .find(|&width| width <= atlas)
+        .unwrap_or(ATLAS_WIDTHS[0]);
+    let mut level = u32::MAX;
+    table.count("level", &mut level)?;
+    let file = table.text("file")?;
+    if file.is_some_and(|name| !is_beside(name)) {
+        return Err(table.wrong("file", "the name of a USD file beside this one"));
+    }
+    let origin = match file {
+        Some(name) => Origin::File(name.to_owned()),
+        None if level != u32::MAX => Origin::Level(level as usize),
+        None => Origin::None,
+    };
+    table.finish()?;
+    Ok(Lod {
+        auto,
+        origin,
+        atlas,
+    })
+}
+
 fn decode(document: &DocumentMut) -> Result<Settings, String> {
     let mut file = Reader::new(document);
     let id = file
@@ -161,6 +257,18 @@ fn decode(document: &DocumentMut) -> Result<Settings, String> {
     file.number("hide_m", &mut hide)?;
     let mut billboard = 0;
     file.count("billboard_lod", &mut billboard)?;
+    let lods: Vec<Lod> = file
+        .tables("lods")?
+        .into_iter()
+        .map(decode_lod)
+        .collect::<Result<_, _>>()?;
+    let finest = Lod::from_file(Origin::Level(0));
+    if lods.len() > MAX_LEVELS {
+        return Err(format!("There are more than {MAX_LEVELS} `[[lods]]`."));
+    }
+    if lods.first().is_some_and(|lod| *lod != finest) {
+        return Err("The first `[[lods]]` is the finest of the source: `level = 0`.".into());
+    }
     let mut materials = Vec::new();
     for mut table in file.tables("materials")? {
         let name = table
@@ -179,6 +287,7 @@ fn decode(document: &DocumentMut) -> Result<Settings, String> {
         hide_m: hide.is_finite().then_some(hide),
         // The finest level is never a billboard.
         billboard_lod: (billboard > 0).then_some(billboard.min(MAX_LEVELS as u32 - 1)),
+        lods,
         materials,
     })
 }
@@ -227,6 +336,16 @@ mod tests {
             levels_end_m: Some([10.0, 20.0, 30.0]),
             hide_m: Some(0.0),
             billboard_lod: Some(2),
+            lods: vec![
+                Lod::from_file(Origin::Level(0)),
+                Lod::made(Auto::Mesh),
+                Lod {
+                    auto: Some(Auto::Billboard),
+                    origin: Origin::File("Rock.lod2.usdz".into()),
+                    atlas: 512,
+                },
+                Lod::from_file(Origin::None),
+            ],
             materials: vec![
                 Worn {
                     name: "Paint".into(),
@@ -246,5 +365,11 @@ mod tests {
         let read = decode(&text_file::parse(&bare, VERSION).unwrap()).unwrap();
         assert_eq!((read.levels_end_m, read.hide_m), (None, None));
         assert_eq!(read.billboard_lod, None);
+        assert!(read.lods.is_empty());
+
+        // A level cannot name a file of another folder.
+        let outside = format!("{bare}[[lods]]\nlevel = 0\n[[lods]]\nfile = \"../a.usdz\"\n");
+        let read = decode(&text_file::parse(&outside, VERSION).unwrap());
+        assert!(read.is_err());
     }
 }

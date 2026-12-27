@@ -121,6 +121,7 @@ pub fn map_model(id: ModelId, params: &ConiferParams, assigned: [Option<Bark>; 2
         levels: levels.into(),
         materials,
         pictures: model_pictures,
+        made_levels: 0,
         tree_height_m: Some(params.height_m),
     }
 }
@@ -156,7 +157,7 @@ fn views(finest: &Level, pictures: &Materials) -> (Frame, Atlas) {
         },
         bark(BRANCHES),
     ];
-    let atlas = impostor::atlas(finest, &surfaces, &frame);
+    let atlas = impostor::atlas(finest, &surfaces, &frame, impostor::WIDTH);
     (frame, atlas)
 }
 

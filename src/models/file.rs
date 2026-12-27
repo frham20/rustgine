@@ -7,6 +7,7 @@
 //!   longer drawn (0 for never);
 //! - the box, six `f32`;
 //! - the height that a conifer was grown at, an `f32` (0 for a model that is not one);
+//! - how many of the last levels were made by simplification, as a `u32`;
 //! - a `u32` count of materials, and each: its name, the colour, metal, roughness
 //!   and cutoff as `f32`, a `u32` for double-sided, its three pictures as `u32`
 //!   (all ones for none), the material of the library that it refers to as a
@@ -20,8 +21,9 @@
 //! - a `u32` count of pictures, and each: its length in bytes, then a PNG.
 //!
 //! A text is its length in bytes as a `u32`, then UTF-8. Version 1 has no bones, not even
-//! their count, versions 1 and 2 no materials of the library, and versions 1 to 3 no
-//! height of a conifer, no shading and no shades; all are still read.
+//! their count, versions 1 and 2 no materials of the library, versions 1 to 3 no
+//! height of a conifer, no shading and no shades, and versions 1 to 4 no count of the
+//! made levels; all are still read.
 
 use super::{
     model::{
@@ -38,13 +40,15 @@ use std::{fs, io, path::Path};
 
 pub const EXTENSION: &str = "rgmodel";
 const MAGIC: [u8; 8] = *b"RGMODEL\0";
-const VERSION: u32 = 4;
+const VERSION: u32 = 5;
 /// The first version with bones.
 const BONES_VERSION: u32 = 2;
 /// The first version whose materials can be those of the library.
 const LINKS_VERSION: u32 = 3;
 /// The first version that holds conifers: their height, shading and shades.
 const TREES_VERSION: u32 = 4;
+/// The first version that says which levels were made.
+const MADE_VERSION: u32 = 5;
 const HEADER_BYTES: usize = 36;
 const NO_PICTURE: u32 = u32::MAX;
 const NO_PARENT: u32 = u32::MAX;
@@ -98,6 +102,7 @@ fn encode(model: &Model) -> Result<Vec<u8>, String> {
     out.floats(&model.min.to_array());
     out.floats(&model.max.to_array());
     out.floats(&[model.tree_height_m.unwrap_or(0.0)]);
+    out.count(model.made_levels);
     out.count(model.materials.len());
     for material in &model.materials {
         out.text(&material.name);
@@ -399,6 +404,11 @@ fn decode(bytes: &[u8]) -> Result<Model, String> {
     } else {
         None
     };
+    let made_levels = if version >= MADE_VERSION {
+        reader.count(MAX_LEVELS - 1)?
+    } else {
+        0
+    };
     let materials = read_materials(&mut reader, version)?;
     let mut bones: Vec<Bone> = Vec::new();
     if version >= BONES_VERSION {
@@ -455,6 +465,7 @@ fn decode(bytes: &[u8]) -> Result<Model, String> {
         levels,
         materials,
         pictures,
+        made_levels,
         tree_height_m,
     })
 }
@@ -495,6 +506,7 @@ mod tests {
                 ..Material::default()
             }],
             pictures: Vec::new(),
+            made_levels: 2,
             tree_height_m: Some(12.0),
         };
         let name = format!("{:x}.{EXTENSION}", model.id.bits());

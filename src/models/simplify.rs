@@ -51,6 +51,19 @@ pub fn coarser(finest: &Level, materials: &[Material], radius_m: f32) -> Vec<(f3
     found
 }
 
+/// The level made from `finest` that is to be seen from `start_m` on, of a model of
+/// this radius: the same as `coarser` makes at its distances.
+pub fn at_distance(finest: &Level, materials: &[Material], radius_m: f32, start_m: f32) -> Level {
+    // The farther it begins, the fewer of the scattered pieces are left.
+    let radii = start_m / radius_m.max(1e-6);
+    let one_in = match radii {
+        r if r < 35.0 => ONE_IN[0],
+        r if r < 85.0 => ONE_IN[1],
+        _ => ONE_IN[2],
+    };
+    simplified(finest, materials, start_m * PIXEL, one_in)
+}
+
 /// The level with its surfaces moved by at most `error_m`, and one in `one_in` of its
 /// scattered pieces.
 fn simplified(finest: &Level, materials: &[Material], error_m: f32, one_in: usize) -> Level {

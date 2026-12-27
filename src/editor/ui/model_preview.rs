@@ -9,6 +9,7 @@ use super::{
 use crate::{
     editor::{model_library::ModelLibrary, model_view::ModelView, EditorState},
     interface::Sketch,
+    models::lods::Auto,
     renderer::Models,
     trees::view::ViewMode,
 };
@@ -54,7 +55,7 @@ pub fn draw(sketch: &Sketch, state: &mut EditorState, models: &Models, pane: &mu
         format!(
             "LOD {}   |   {}   |   shown from {:.0} m {}",
             view.level,
-            if facts.billboard == Some(view.level) {
+            if facts.lods.get(view.level).and_then(|lod| lod.auto) == Some(Auto::Billboard) {
                 "billboard".into()
             } else {
                 format!("{} triangles", facts.levels[view.level][1])

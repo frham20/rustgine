@@ -36,7 +36,7 @@ Dependencies (`Cargo.toml`): `windows`, `glam`, `rayon`, `gpui-kit` (the interfa
 | `src/roads.rs`, `src/roads/` | The roads: the network, its shape in space, the ground dug and filled under it, their triangles (drawn by `renderer/roads.rs`), the section of the map file ([ROADS](ROADS.md)) |
 | `src/biomes.rs`, `src/biomes/` | Biomes (trees and the look of grass, which the layers of the ground of a map have) as data, the `.biome.toml` file and the test patch of the biome editor ([BIOMES](BIOMES.md)) |
 | `src/trees.rs`, `src/trees/` | The procedural conifer: parameters, mesh and levels of detail, model of the map's forest, textures, billboard cards of the export, `.usdz` and `.tree.toml` files, camera and light of the preview ([TREES](TREES.md)) |
-| `src/models.rs`, `src/models/` | Models: the data, the `.model.toml` and `.rgmodel` files, the USD import, the atlases of the billboards ([MODELS](MODELS.md)) (no Direct3D) |
+| `src/models.rs`, `src/models/` | Models: the data, the `.model.toml` and `.rgmodel` files, the USD import, the levels of detail that are chosen or made, the atlases of the billboards ([MODELS](MODELS.md)) (no Direct3D) |
 | `src/materials.rs`, `src/materials/` | The PBR materials of the library and the `.material.toml` file ([MATERIALS](MATERIALS.md)) (no Direct3D) |
 | `src/textures.rs`, `src/textures/` | The textures of the library, their mip levels and compression, the `.texture.toml` file ([TEXTURES](TEXTURES.md)) (no Direct3D) |
 | `src/mcp.rs`, `src/mcp/` | The server of the Model Context Protocol, which hands its calls to the editor (`editor/mcp.rs`) ([MCP](MCP.md)) (no Direct3D) |

@@ -294,6 +294,7 @@ pub fn preview_sphere(id: ModelId) -> Model {
         levels: vec![level],
         materials: vec![model::Material::default()],
         pictures: Vec::new(),
+        made_levels: 0,
         tree_height_m: None,
     }
 }
