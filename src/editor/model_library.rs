@@ -171,11 +171,17 @@ impl From<Built> for Facts {
     }
 }
 
-/// The sizes of the pictures of a model, without the colours of its voxels.
+/// The sizes of the pictures of a model, without those of its voxels.
 fn shown_pictures(model: &Model) -> Vec<[u32; 2]> {
     let palettes: BTreeSet<u32> = (model.materials.iter())
         .filter(|material| material.shading == Shading::Voxels)
-        .flat_map(|material| [material.color_map, material.surface_map])
+        .flat_map(|material| {
+            [
+                material.color_map,
+                material.surface_map,
+                material.normal_map,
+            ]
+        })
         .flatten()
         .collect();
     (model.pictures.iter().enumerate())

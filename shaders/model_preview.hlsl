@@ -20,6 +20,7 @@ static const uint HAS_NORMAL = 2;
 static const uint HAS_ROUGHNESS = 4;
 static const uint HAS_METAL = 8;
 static const uint GREEN_DOWN = 16;
+static const uint BLOCKS = 32;
 static const uint ROUGHNESS_CHANNEL = 8;
 static const uint METAL_CHANNEL = 10;
 Texture2D<float4> colorMap : register(t0);
@@ -64,8 +65,16 @@ ModelSurface model_preview_billboard_vs(ModelVertex vertex) {
     return model_preview_vs(made);
 }
 
+// As `modelTexel` in model.hlsl.
+float4 materialTexel(Texture2D<float4> map, float2 uv) {
+    if (!(materialBits & BLOCKS)) return map.Sample(anisotropicWrap, uv);
+    float2 size;
+    map.GetDimensions(size.x, size.y);
+    return map.SampleLevel(anisotropicWrap, (floor(uv * size) + 0.5) / size, 0);
+}
+
 float3 baseColor(float2 uv) {
-    float4 texel = colorMap.Sample(anisotropicWrap, uv * materialTiling);
+    float4 texel = materialTexel(colorMap, uv * materialTiling);
     if (!(materialBits & HAS_COLOR)) return materialColor;
     clip(texel.a - materialCutoff);
     return materialColor * texel.rgb;
@@ -82,9 +91,9 @@ static const float3 MIRRORED_GROUND = float3(0.20, 0.18, 0.14);
 float4 model_preview_ps(ModelSurface surface, bool front : SV_IsFrontFace) : SV_Target {
     float3 base = saturate(baseColor(surface.uv));
     float2 uv = surface.uv * materialTiling;
-    float4 roughTexel = roughnessMap.Sample(anisotropicWrap, uv);
-    float4 metalTexel = metalMap.Sample(anisotropicWrap, uv);
-    float3 bump = normalMap.Sample(anisotropicWrap, uv).rgb;
+    float4 roughTexel = materialTexel(roughnessMap, uv);
+    float4 metalTexel = materialTexel(metalMap, uv);
+    float3 bump = materialTexel(normalMap, uv).rgb;
     if (materialBits & GREEN_DOWN) bump.g = 1.0 - bump.g;
     float rough = materialRoughness, metal = materialMetal;
     if (materialBits & HAS_ROUGHNESS) rough *= roughTexel[(materialBits >> ROUGHNESS_CHANNEL) & 3];
@@ -94,7 +103,10 @@ float4 model_preview_ps(ModelSurface surface, bool front : SV_IsFrontFace) : SV_
     float3 n = dot(surface.normal, surface.normal) > 1e-8 ? normalize(surface.normal) : float3(0.0, 1.0, 0.0);
     float3 turned = inside(n, surface.fromEye);
     if (!front) n = turned;
-    if (materialBits & HAS_NORMAL) n = bumped(n, surface.fromEye, surface.uv, bump, materialNormalStrength);
+    if (materialBits & HAS_NORMAL) {
+        if (materialBits & BLOCKS) n = blockNormal(n, surface.fromEye, surface.uv, bump);
+        else n = bumped(n, surface.fromEye, surface.uv, bump, materialNormalStrength);
+    }
 
     float3 view = -normalize(surface.fromEye);
     float3 halfway = normalize(view + sun);

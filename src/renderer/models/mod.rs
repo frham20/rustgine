@@ -47,6 +47,8 @@ const HAS_COLOR: u32 = 1;
 const HAS_NORMAL: u32 = 2;
 const HAS_ROUGHNESS: u32 = 4;
 const HAS_METAL: u32 = 8;
+/// The pictures are read one whole texel at a time, as those of voxels are.
+const BLOCKS: u32 = 32;
 const GREEN_DOWN: u32 = 16;
 /// Where the two bits of the channel that each is read from start.
 const ROUGHNESS_CHANNEL: u32 = 8;
@@ -909,7 +911,11 @@ impl Look {
         };
         // Its surface has the roughness in the green and the metal in the blue.
         let mut look = Self::of_library(&params, worn, [1, 2], slot);
-        // The voxels of a level are a surface like any other.
+        // The voxels of a level are a surface like any other, but for how its pictures
+        // are read.
+        if material.shading == Shading::Voxels {
+            look.constants.bits |= BLOCKS;
+        }
         if !matches!(material.shading, Shading::Surface | Shading::Voxels) {
             // A billboard of a model that is not a conifer has shaders of its own.
             look.faces = match tree_height_m {

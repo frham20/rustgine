@@ -53,7 +53,7 @@ const BILLBOARD_EXTENSION: &str = "billboard.png";
 const MESH_VERSION: u32 = 1;
 const MESH_EXTENSION: &str = "mesh.rgmodel";
 /// Changes when the same model is cut into voxels otherwise.
-const VOXEL_VERSION: u32 = 1;
+const VOXEL_VERSION: u32 = 2;
 const VOXEL_EXTENSION: &str = "voxels.rgmodel";
 /// The formats, by the number that an entry gives them.
 const FORMATS: [Format; 7] = [
@@ -637,12 +637,7 @@ fn voxel_level(
             voxels::Grid::Cubes(most) => (0, [most, 0, 0]),
             voxels::Grid::Counts(counts) => (1, counts),
         };
-        let words = [
-            kind,
-            voxels.coverage,
-            voxels.colours,
-            u32::from(voxels.smooth),
-        ];
+        let words = [kind, voxels.coverage, u32::from(voxels.smooth)];
         for word in words.into_iter().chain(counts) {
             hasher.update(&word.to_le_bytes());
         }
@@ -677,6 +672,7 @@ fn voxel_level(
                 level,
                 color: pictures.next()?,
                 surface: pictures.next()?,
+                normals: pictures.next(),
                 count,
             })
         });
@@ -732,8 +728,12 @@ fn voxel_level(
             max,
             bones: model.bones.clone(),
             levels: vec![voxelized.level.clone()],
-            materials: vec![voxels::material(0)],
-            pictures: vec![voxelized.color.clone(), voxelized.surface.clone()],
+            materials: vec![voxels::material(0, voxelized.normals.is_some())],
+            pictures: [&voxelized.color, &voxelized.surface]
+                .into_iter()
+                .chain(&voxelized.normals)
+                .cloned()
+                .collect(),
             made_levels: 0,
             tree_height_m: None,
         };

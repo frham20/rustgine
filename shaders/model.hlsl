@@ -50,6 +50,7 @@ static const uint HAS_NORMAL = 2;
 static const uint HAS_ROUGHNESS = 4;
 static const uint HAS_METAL = 8;
 static const uint GREEN_DOWN = 16;
+static const uint BLOCKS = 32; // Voxels: one texel of each picture for a face, read as it is.
 static const uint ROUGHNESS_CHANNEL = 8;
 static const uint METAL_CHANNEL = 10;
 
@@ -160,6 +161,14 @@ ModelSurface model_posed_vs(ModelVertex v, uint4 bones : BONES, float4 weights :
     return placed(v, at);
 }
 
+// A texel of a picture of the material: filtered, or the whole texel that `uv` is in.
+float4 modelTexel(Texture2D<float4> map, float2 uv) {
+    if (!(modelBits & BLOCKS)) return map.SampleBias(wrapSampler, uv, textureDetail.y);
+    float2 size;
+    map.GetDimensions(size.x, size.y);
+    return map.SampleLevel(wrapSampler, (floor(uv * size) + 0.5) / size, 0);
+}
+
 GBuffer modelMaterial(ModelSurface input, bool front, float4 texel) {
     float3 n = normalize(input.normal);
     float3 turned = inside(n, input.toSurface);
@@ -168,21 +177,24 @@ GBuffer modelMaterial(ModelSurface input, bool front, float4 texel) {
     if (modelBits & HAS_COLOR) base *= texel.rgb;
     float metal = materialMetal, rough = materialRoughness;
     float2 uv = input.uv * materialTiling;
-    float4 roughTexel = modelRoughness.SampleBias(wrapSampler, uv, textureDetail.y);
-    float4 metalTexel = modelMetal.SampleBias(wrapSampler, uv, textureDetail.y);
+    float4 roughTexel = modelTexel(modelRoughness, uv);
+    float4 metalTexel = modelTexel(modelMetal, uv);
     if (modelBits & HAS_ROUGHNESS) rough *= roughTexel[(modelBits >> ROUGHNESS_CHANNEL) & 3];
     if (modelBits & HAS_METAL) metal *= metalTexel[(modelBits >> METAL_CHANNEL) & 3];
-    float3 bump = modelNormal.SampleBias(wrapSampler, uv, textureDetail.y).rgb;
+    float3 bump = modelTexel(modelNormal, uv).rgb;
     if (modelBits & GREEN_DOWN) bump.g = 1 - bump.g;
     // The basis comes from the coordinates before they repeat, so that another tiling
     // across than down does not lean the relief.
-    if (modelBits & HAS_NORMAL) n = bumped(n, input.toSurface, input.uv, bump, materialNormalStrength);
+    if (modelBits & HAS_NORMAL) {
+        if (modelBits & BLOCKS) n = blockNormal(n, input.toSurface, input.uv, bump);
+        else n = bumped(n, input.toSurface, input.uv, bump, materialNormalStrength);
+    }
     // A perfect mirror would show the Sun as a point.
     return materialSample(saturate(base), n, saturate(metal), clamp(rough, 0.05, 1), MATERIAL_STANDARD);
 }
 
 float4 colorTexel(ModelSurface input) {
-    return modelColor.SampleBias(wrapSampler, input.uv * materialTiling, textureDetail.y);
+    return modelTexel(modelColor, input.uv * materialTiling);
 }
 
 GBuffer model_ps(ModelSurface input, bool front : SV_IsFrontFace) {

@@ -153,10 +153,10 @@ pub fn without(mut distances: Distances, levels: usize, at: usize) -> Distances 
 /// Gives `model` one more level, of voxels.
 pub fn append_voxels(model: &mut Model, made: Voxelized) {
     let place = model.materials.len() as u32;
-    model
-        .materials
-        .push(voxels::material(model.pictures.len() as u32));
+    let material = voxels::material(model.pictures.len() as u32, made.normals.is_some());
+    model.materials.push(material);
     model.pictures.extend([made.color, made.surface]);
+    model.pictures.extend(made.normals);
     let mut level = made.level;
     for part in &mut level.parts {
         part.material = place;

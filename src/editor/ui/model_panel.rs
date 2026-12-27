@@ -18,7 +18,7 @@ use crate::{
         lods::{self, Auto, Lod, Origin, ATLAS_WIDTHS},
         model::{Distances, MAX_DISTANCE_M, MAX_LEVELS},
         usd,
-        voxels::{Grid, Voxels, COLOURS, MOST_A_SIDE},
+        voxels::{Grid, Voxels, MOST_A_SIDE},
     },
 };
 use glam::Vec3;
@@ -334,7 +334,7 @@ fn made_rows(ui: &Ui, column: f32, at: usize, lod: &Lod, bounds: [Vec3; 2]) -> O
             ui,
             "Mesh: LOD 0 with fewer triangles, simplified for the distance where this level \
              begins. Billboard: one quad turned to the camera, which wears views of LOD 0. \
-             Voxels: LOD 0 cut into the boxes of a grid, each of one colour.",
+             Voxels: LOD 0 cut into the boxes of a grid, each of its own colour.",
         );
     }
     if lod.auto == Some(Auto::Voxels) {
@@ -426,23 +426,6 @@ fn voxel_rows(ui: &Ui, column: f32, at: usize, voxels: &mut Voxels, [min, max]: 
         "How much of the face of a voxel the surface in it must cover for the voxel to be \
          there. Low keeps thin parts and makes the model fatter, high removes them.",
     );
-    let names = COLOURS.map(|count| match count {
-        0 => "Each its own".to_owned(),
-        count => count.to_string(),
-    });
-    let mut current = COLOURS
-        .iter()
-        .position(|&count| count == voxels.colours)
-        .unwrap_or(0);
-    label(ui, column, "Colours");
-    if ui.combo(&format!("##model_colours{at}"), &mut current, &names) {
-        voxels.colours = COLOURS[current.min(COLOURS.len() - 1)];
-    }
-    tooltip(
-        ui,
-        "How many colours the voxels have between them, at most. With fewer, more faces of \
-         one colour are joined and the mesh is lighter.",
-    );
     let mut current = usize::from(voxels.smooth);
     label(ui, column, "Lighting");
     if ui.combo(
@@ -455,7 +438,7 @@ fn voxel_rows(ui: &Ui, column: f32, at: usize, voxels: &mut Voxels, [min, max]: 
     tooltip(
         ui,
         "Voxel faces: lit as the boxes that they are. Model surface: lit as LOD 0, which \
-         changes less where this level takes over, with more triangles.",
+         changes less where this level takes over.",
     );
 }
 

@@ -87,12 +87,17 @@ A level of a model can be made of voxels: the boxes of a grid that the surface o
 | **Cubic voxels**, **Longest side**; `voxels` | cubes, so many of them (2 to 256) along the longest side of the model; the other sides get as many as they need | 32 |
 | **Cubic voxels** unticked, **Width**, **Height**, **Depth**; `voxel_grid` | so many voxels (1 to 256) across, up and along, whatever their shape | |
 | **Coverage**; `coverage` | a box is a voxel if the surface in it has at least this share of the area of a face of the voxel, in percent. Low keeps thin parts and makes the model fatter; high removes them | 15 |
-| **Colours**; `colors` | how many colours the voxels have between them, at most (0 for each its own). Fewer join more faces | 64 |
 | **Lighting**; `smooth` | lit as the boxes that they are, or as the surface of LOD 0 that they stand for | Voxel faces |
 
-The colour of a voxel is the mean of that of the surface in it, weighted by area, with the colour, the texture, the tiling and the cutout of each material (those of the library included); so are its roughness and its metal, rounded to sixteenths. The colours are brought to the number asked for by median cut. The surface is looked at every quarter of a voxel, and a face that lies between two boxes counts for the one that it closes.
+The colour of a voxel is the mean of that of the surface in it, weighted by area, with the colour, the texture, the tiling and the cutout of each material (those of the library included); so are its roughness and its metal. Each voxel keeps its own colour. The surface is looked at every quarter of a voxel, and a face that lies between two boxes counts for the one that it closes.
 
-The mesh has the faces that can be seen from outside: none between two voxels, and none that look into a hollow that is closed. Faces of one plane that look alike are joined into rectangles. The colours, and the roughness and metal, are two small pictures of one texel for each, so the level is drawn as any surface, casts its shadow, and in a model with bones follows with each voxel the bones of the part of it that is the largest. It is made on the CPU and kept in the [cache](CONTENT.md#the-cache-cachers). A material that changes while the model is loaded shows once the model is read again. A level of which no voxel is left, or that needs too many triangles, is drawn as the one before, and the panel says why.
+**The mesh** has as few triangles as the shape of the voxels allows:
+
+* Only the faces that the outside reaches: none between two voxels, and none that look into a hollow that is closed.
+* The faces of one plane are joined into rectangles whatever their colours (in a model with bones, those that follow the same bones): pictures have one texel for each face, up to 2048 pixels a side, which the shaders read whole (`modelTexel`, `model.hlsl`). Each plane is covered row by row and column by column, and the fewer rectangles are kept, which is within a fraction of a percent of the fewest there can be.
+* The normals of **Model surface** are a picture too, so they cost no triangle. A normal that leans behind its face is bent out, so that the face does not take its own shadow.
+
+The level is drawn as any surface: it casts and receives shadows as the finer meshes do, and in a model with bones follows with each voxel the bones of the part of it that is the largest. It is made on the CPU and kept in the [cache](CONTENT.md#the-cache-cachers). A material that changes while the model is loaded shows once the model is read again. A level of which no voxel is left, or that needs too many triangles, is drawn as the one before, and the panel says why.
 
 ## Drawing (`renderer/models/`, `shaders/model.hlsl`)
 
@@ -134,7 +139,6 @@ atlas = 1024              # the width of its atlas in pixels, 2048 if left out
 #   voxels = 32             # cubes along the longest side, or else
 #   voxel_grid = [32, 16, 24]  # so many across, up and along
 #   coverage = 15           # percent
-#   colors = 64             # 0 for each voxel its own
 #   smooth = false          # true: lit as the surface of LOD 0
 
 [[materials]]             # one per material of the source, in its order

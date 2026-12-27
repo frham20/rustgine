@@ -27,7 +27,6 @@
 //! # voxels = 32             # cubes, along the longest side of the model
 //! # voxel_grid = [32, 16, 24]  # or else so many across, up and along
 //! # coverage = 15           # percent of a voxel face that the surface must cover
-//! # colors = 64             # 0 for each voxel its own
 //! # smooth = true           # lit as the surface instead of as boxes
 //!
 //! [[materials]]
@@ -207,7 +206,6 @@ fn lod_table(lod: &Lod) -> Table {
             Grid::Counts(counts) => table["voxel_grid"] = text_file::counts(&counts),
         }
         table["coverage"] = text_file::integer(voxels.coverage);
-        table["colors"] = text_file::integer(voxels.colours);
         table["smooth"] = text_file::flag(voxels.smooth);
     }
     match &lod.origin {
@@ -282,9 +280,8 @@ fn decode_voxels(table: &mut Reader) -> Result<Voxels, String> {
     }
     table.count("coverage", &mut voxels.coverage)?;
     voxels.coverage = voxels.coverage.min(100);
-    table.count("colors", &mut voxels.colours)?;
-    // Any number of colours can be asked for in the text.
-    voxels.colours = voxels.colours.min(1 << 16);
+    // Files written while there was a setting for the number of colours have it.
+    table.count("colors", &mut 0)?;
     table.flag("smooth", &mut voxels.smooth)?;
     Ok(voxels)
 }
@@ -390,7 +387,6 @@ mod tests {
                     voxels: Voxels {
                         grid: Grid::Counts([8, 4, 6]),
                         coverage: 30,
-                        colours: 0,
                         smooth: true,
                     },
                 },
