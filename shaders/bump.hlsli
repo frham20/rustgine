@@ -24,19 +24,3 @@ float3 bumped(float3 n, float3 toSurface, float2 uv, float3 texel, float strengt
     bump.xy *= strength;
     return normalize((bump.x * tangent + bump.y * bitangent) * rsqrt(largest) + bump.z * n);
 }
-
-// The normal that the picture of a face of voxels holds, in its basis: along the picture,
-// down it, and out of the face. It can lean past the face, so all three are read, and the
-// face is a rectangle of the picture, which may be wider than it is high.
-float3 blockNormal(float3 n, float3 toSurface, float2 uv, float3 texel) {
-    float3 px = ddx(toSurface), py = ddy(toSurface);
-    float2 ux = ddx(uv), uy = ddy(uv);
-    float3 acrossY = cross(py, n), acrossX = cross(n, px);
-    float side = dot(px, acrossY) < 0 ? -1 : 1;
-    float3 along = side * (acrossY * ux.x + acrossX * uy.x);
-    float3 down = side * (acrossY * ux.y + acrossX * uy.y);
-    float alongSquared = dot(along, along), downSquared = dot(down, down);
-    if (alongSquared < 1e-30 || downSquared < 1e-30) return n;
-    float3 local = texel * 2 - 1;
-    return normalize(local.x * along * rsqrt(alongSquared) + local.y * down * rsqrt(downSquared) + local.z * n);
-}

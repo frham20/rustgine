@@ -84,20 +84,22 @@ A level of a model can be made of voxels: the boxes of a grid that the surface o
 
 | Setting (panel; text) | What it does | At first |
 |---|---|---|
-| **Cubic voxels**, **Longest side**; `voxels` | cubes, so many of them (2 to 256) along the longest side of the model; the other sides get as many as they need | 32 |
-| **Cubic voxels** unticked, **Width**, **Height**, **Depth**; `voxel_grid` | so many voxels (1 to 256) across, up and along, whatever their shape | |
+| **Cubic voxels**, **Longest side**; `voxels` | cubes, so many of them (2 to 128) along the longest side of the model; the other sides get as many as they need | 32 |
+| **Cubic voxels** unticked, **Width**, **Height**, **Depth**; `voxel_grid` | so many voxels (1 to 128) across, up and along, whatever their shape | |
 | **Coverage**; `coverage` | a box is a voxel if the surface in it has at least this share of the area of a face of the voxel, in percent. Low keeps thin parts and makes the model fatter; high removes them | 15 |
 | **Lighting**; `smooth` | lit as the boxes that they are, or as the surface of LOD 0 that they stand for | Voxel faces |
 
 The colour of a voxel is the mean of that of the surface in it, weighted by area, with the colour, the texture, the tiling and the cutout of each material (those of the library included); so are its roughness and its metal. Each voxel keeps its own colour. The surface is looked at every quarter of a voxel, and a face that lies between two boxes counts for the one that it closes.
 
-**The mesh** has as few triangles as the shape of the voxels allows:
+**The level** is one box around the grid, 12 triangles, however many voxels there are. Its pixel shader walks the grid along the ray of its pixel up to the first voxel (`shaders/voxels.hlsli`), and writes the colour, the normal and the depth of the face that it meets, so the level hides and is hidden as a mesh is. The pictures of the level are the grid: its slices side by side, the alpha 1 in a voxel. All the copies of a level are one draw, and each costs the pixels that its box covers, not its voxels.
 
-* Only the faces that can be seen from outside: none between two voxels, none that look into a hollow that is closed, and none that lie so deep in a hollow that no straight line reaches the outside from them (`models/voxels/sight.rs`: up to 4096 rays from each face). A face that could only be seen through a very narrow gap can be left out too, which shows as a hole through it.
-* The faces of one plane are joined into rectangles whatever their colours (in a model with bones, those that follow the same bones): pictures have one texel for each face, up to 2048 pixels a side, which the shaders read whole (`modelTexel`, `model.hlsl`). Each plane is covered row by row and column by column, and the fewer rectangles are kept, which is within a fraction of a percent of the fewest there can be.
-* The normals of **Model surface** are a picture too, so they cost no triangle. A normal that leans behind its face is bent out, so that the face does not take its own shadow.
+* **Shadows:** the box casts them with the same walk, along the light (`model_voxel_shadow_ps`), and the voxels receive them as any surface does. The bias that the rasterizer gives the meshes is given by that shader.
+* **The camera inside the box** sees it from within: the vertex shader mirrors the box, which turns its faces inward.
+* A normal of **Model surface** that leans behind its face is bent out, so that the face does not take its own shadow.
+* **Bones** do not move the voxels: the box follows the model, not its pose. Moving copies have no motion vectors of their own, as billboards.
+* **Wireframe** shows the edges of the box.
 
-The level is drawn as any surface: it casts and receives shadows as the finer meshes do, and in a model with bones follows with each voxel the bones of the part of it that is the largest. It is made on the CPU and kept in the [cache](CONTENT.md#the-cache-cachers). A material that changes while the model is loaded shows once the model is read again. A level of which no voxel is left, or that needs too many triangles, is drawn as the one before, and the panel says why.
+The level is made on the CPU and kept in the [cache](CONTENT.md#the-cache-cachers). A material that changes while the model is loaded shows once the model is read again. A level of which no voxel is left is drawn as the one before, and the panel says why.
 
 ## Drawing (`renderer/models/`, `shaders/model.hlsl`)
 

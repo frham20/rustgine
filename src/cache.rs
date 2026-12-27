@@ -53,7 +53,7 @@ const BILLBOARD_EXTENSION: &str = "billboard.png";
 const MESH_VERSION: u32 = 1;
 const MESH_EXTENSION: &str = "mesh.rgmodel";
 /// Changes when the same model is cut into voxels otherwise.
-const VOXEL_VERSION: u32 = 3;
+const VOXEL_VERSION: u32 = 4;
 const VOXEL_EXTENSION: &str = "voxels.rgmodel";
 /// The formats, by the number that an entry gives them.
 const FORMATS: [Format; 7] = [
@@ -269,25 +269,20 @@ fn assemble(
                 continue;
             }
             (Some(Auto::Voxels), _) => {
-                match voxel_level(model, lod.voxels, content::root().as_deref(), cache) {
-                    Ok((voxelized, cut)) if voxelized.count > 0 => {
-                        made |= cut;
-                        counts.resize(at, 0);
-                        counts.push(voxelized.count);
-                        lods::append_voxels(model, voxelized);
-                        continue;
-                    }
-                    result => {
-                        let why = match result {
-                            Err(error) => error,
-                            Ok(_) => "No voxel holds enough of the model.".into(),
-                        };
-                        model
-                            .warnings
-                            .push(format!("LOD {at}: {why} LOD {} is drawn.", at - 1));
-                        before(model)
-                    }
+                let (voxelized, cut) =
+                    voxel_level(model, lod.voxels, content::root().as_deref(), cache);
+                if voxelized.count > 0 {
+                    made |= cut;
+                    counts.resize(at, 0);
+                    counts.push(voxelized.count);
+                    lods::append_voxels(model, voxelized);
+                    continue;
                 }
+                model.warnings.push(format!(
+                    "LOD {at}: No voxel holds enough of the model. LOD {} is drawn.",
+                    at - 1
+                ));
+                before(model)
             }
             (Some(Auto::Mesh), _) => {
                 let (level, simplified) = mesh(model, radius, distances.ends_m[at - 1], cache);
@@ -625,7 +620,7 @@ fn voxel_level(
     voxels: Voxels,
     content: Option<&Path>,
     cache: Option<&Path>,
-) -> Result<(Voxelized, bool), String> {
+) -> (Voxelized, bool) {
     let finest = &model.levels[0];
     let worn = worn(model, content);
     // Those of the billboards and of the voxels before this level do not count.
@@ -642,10 +637,6 @@ fn voxel_level(
             hasher.update(&word.to_le_bytes());
         }
         hash_level(&mut hasher, finest);
-        for skin in &finest.skins {
-            hasher.update(&skin.bones);
-            hasher.update(&skin.weights);
-        }
         for worn in &worn[..own.min(worn.len())] {
             hash_worn(&mut hasher, model, worn);
             for value in [worn.roughness, worn.metal] {
@@ -677,7 +668,7 @@ fn voxel_level(
             })
         });
     if let Some(voxelized) = held {
-        return Ok((voxelized, false));
+        return (voxelized, false);
     }
 
     let pictures: Vec<[Option<Cow<Picture>>; 3]> = worn
@@ -716,7 +707,7 @@ fn voxel_level(
         })
         .collect();
     let (min, max) = (model.min, model.max);
-    let voxelized = voxels::voxelize(finest, &looks, [min, max], voxels)?;
+    let voxelized = voxels::voxelize(finest, &looks, [min, max], voxels);
     if let Some(entry) = entry {
         let held = Model {
             id: model.id,
@@ -726,7 +717,8 @@ fn voxel_level(
             distances: model.distances,
             min,
             max,
-            bones: model.bones.clone(),
+            // Bones do not move voxels.
+            bones: Vec::new(),
             levels: vec![voxelized.level.clone()],
             materials: vec![voxels::material(0, voxelized.normals.is_some())],
             pictures: [&voxelized.color, &voxelized.surface]
@@ -745,7 +737,7 @@ fn voxel_level(
             eprintln!("Could not keep voxels in the cache: {error}");
         }
     }
-    Ok((voxelized, true))
+    (voxelized, true)
 }
 
 /// Where the atlas of the billboard of `model` is kept: by all that it is drawn from.

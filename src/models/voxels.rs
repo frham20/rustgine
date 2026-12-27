@@ -1,36 +1,24 @@
 //! A level of detail made of voxels: the surface of the finest level is cut into the boxes
-//! of a grid, each box that holds enough of it becomes a voxel of one colour, and the
-//! faces of the voxels that can be seen from outside (`sight.rs`) become the mesh. The faces of a plane
-//! are joined into rectangles whatever their colours: pictures have one texel for each
-//! face, read as it is (`modelTexel`, `model.hlsl`). CPU only, no Direct3D.
-
-mod sight;
+//! of a grid, and each box that holds enough of it is a voxel of one colour. The level is
+//! one box around the grid, 12 triangles, whatever the voxels: the pixel shader walks the
+//! grid to the first voxel on the ray of its pixel (`voxels.hlsli`), and the pictures of
+//! the level are the grid itself. CPU only, no Direct3D.
 
 use super::{
     impostor::{sample, texel, Surface},
-    model::{
-        Level, Material, Part, Picture, Shading, Skin, Vertex, MAX_PICTURE_SIDE, MAX_TRIANGLES,
-    },
+    model::{Level, Material, Part, Picture, Shading, Vertex},
 };
 use crate::trees::texture::srgb_byte;
 use glam::{UVec3, Vec2, Vec3};
-use rayon::prelude::*;
-use sight::Sight;
 
-/// The most voxels along a side of a grid.
-pub const MOST_A_SIDE: u32 = 256;
+/// The most voxels along a side of a grid: its pictures then fit those of a model.
+pub const MOST_A_SIDE: u32 = 128;
 /// The name of the material that wears the colours.
 pub const MATERIAL_NAME: &str = "Voxels";
 /// The samples along a side of a voxel: the surface is looked at every quarter of one.
 const SAMPLES_A_SIDE: f32 = 4.0;
 /// The most samples along a side of a triangle.
 const MOST_SAMPLES: u32 = 2048;
-/// How far inside its texel the picture of a face ends, in texels, so that the edge of a
-/// rectangle does not read the one of another.
-const TEXEL_MARGIN: f32 = 0.01;
-/// The least that the normal of a face lit as the surface leans out of the face.
-const LEAST_OUTWARD: f32 = 0.2;
-
 /// How finely a model is cut into voxels.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Grid {
@@ -116,17 +104,20 @@ pub struct Look<'a> {
 
 /// A level of voxels.
 pub struct Voxelized {
-    /// Its parts wear the material 0.
+    /// The box around the grid, whose parts wear the material 0. Each of its vertices
+    /// holds a corner of the box as its place, the corner across as its normal, and the
+    /// numbers of the grid as its texture coordinates (`voxelGrid`, `voxels.hlsli`).
     pub level: Level,
-    /// The colours, sRGB, one texel for each face.
+    /// The boxes of the grid, sRGB: its slices along `z`, side by side and row after
+    /// row. The alpha is 1 in a voxel and 0 elsewhere.
     pub color: Picture,
     /// The roughness of each in the green, its metal in the blue; one texel for all if
     /// they are alike.
     pub surface: Picture,
-    /// If the voxels are lit as the surface that they stand for, its normal at each face,
-    /// in the basis of the face: along the picture, down it, and out of the face.
+    /// If the voxels are lit as the surface that they stand for, its normal in each, in
+    /// the space of the model.
     pub normals: Option<Picture>,
-    /// How many voxels the surface fills.
+    /// How many voxels there are.
     pub count: usize,
 }
 
@@ -138,8 +129,6 @@ struct Cell {
     normal: Vec3,
     roughness: f32,
     metal: f32,
-    /// The vertex whose bones it follows, and the area of the sample that gave it.
-    skin: (u32, f32),
 }
 
 /// The boxes that the surface passes through.
@@ -215,10 +204,6 @@ fn add(cells: &mut Cells, level: &Level, look: &Look, at: [usize; 3]) {
         }
         cell.roughness += look.roughness * read(look.roughness_map) * weight;
         cell.metal += look.metal * read(look.metal_map) * weight;
-        if weight > cell.skin.1 {
-            let nearest = (0..3).max_by(|&i, &j| weights[i].total_cmp(&weights[j]));
-            cell.skin = (at[nearest.unwrap_or(0)] as u32, weight);
-        }
     };
     let step = 1.0 / along as f32;
     for i in 0..along {
@@ -233,119 +218,45 @@ fn add(cells: &mut Cells, level: &Level, look: &Look, at: [usize; 3]) {
     }
 }
 
-/// A voxel as it is drawn.
-#[derive(Clone, Copy)]
-struct Voxel {
-    color: [u8; 3],
-    /// Its roughness and its metal.
-    surface: [u8; 2],
-    /// The normal of the surface in it.
-    normal: Vec3,
-    skin: Skin,
-}
-
-/// A run of faces that look one way in one plane, which are drawn as one rectangle: the
-/// plane is at the `slice` of the `axis`, and it runs along the two other axes.
-struct Rectangle {
-    axis: usize,
-    forward: bool,
-    slice: usize,
-    /// Its first face and its size, along the axes after `axis`.
-    first: [usize; 2],
-    size: [usize; 2],
-    /// Its place in the pictures.
-    texel: [usize; 2],
-}
-
-/// The rectangles that cover the faces of `mask`, of so many columns, and only them: each
-/// face has the bones that move it, which all those of a rectangle share. `down` tries
-/// each rectangle downward before across. Takes the faces out of `mask`.
-fn covering(mask: &mut [Option<Skin>], columns: usize, down: bool) -> Vec<[usize; 4]> {
-    let rows = mask.len() / columns;
-    let [along, lines] = if down {
-        [rows, columns]
-    } else {
-        [columns, rows]
-    };
-    let index = |at: usize, line: usize| {
-        if down {
-            at * columns + line
-        } else {
-            line * columns + at
+/// The box from `least` to `most`, its faces counterclockwise seen from outside.
+fn boxed(least: Vec3, most: Vec3, code: [f32; 2]) -> Level {
+    let corner = |at: usize| {
+        let pick = |axis: usize, far: bool| if far { most[axis] } else { least[axis] };
+        let far = |axis: usize| at >> axis & 1 == 1;
+        Vertex {
+            position: std::array::from_fn(|axis| pick(axis, far(axis))),
+            normal: std::array::from_fn(|axis| pick(axis, !far(axis))),
+            uv: code,
         }
     };
-    let mut found = Vec::new();
-    for line in 0..lines {
-        for at in 0..along {
-            let Some(skin) = mask[index(at, line)] else {
-                continue;
-            };
-            let length = 1
-                + (at + 1..along)
-                    .take_while(|&x| mask[index(x, line)] == Some(skin))
-                    .count();
-            let width = 1
-                + (line + 1..lines)
-                    .take_while(|&y| (at..at + length).all(|x| mask[index(x, y)] == Some(skin)))
-                    .count();
-            for y in line..line + width {
-                for x in at..at + length {
-                    mask[index(x, y)] = None;
-                }
+    let mut level = Level {
+        vertices: (0..8).map(corner).collect(),
+        ..Level::default()
+    };
+    for axis in 0..3 {
+        let [u, v] = [1 << ((axis + 1) % 3), 1 << ((axis + 2) % 3)];
+        for far in [0, 1 << axis] {
+            // `u` then `v` turns toward the axis.
+            let mut face = [far, far + u, far + u + v, far + v];
+            if far == 0 {
+                face.reverse();
             }
-            found.push(if down {
-                [line, at, width, length]
-            } else {
-                [at, line, length, width]
-            });
+            level
+                .indices
+                .extend([0, 1, 2, 0, 2, 3].map(|i| face[i] as u32));
         }
     }
-    found
-}
-
-/// Gives each rectangle its place in pictures of the size that is returned: in rows, the
-/// tallest first.
-fn packed(rectangles: &mut [Rectangle]) -> Result<[usize; 2], String> {
-    let most = MAX_PICTURE_SIDE as usize;
-    let faces: usize = rectangles.iter().map(|r| r.size[0] * r.size[1]).sum();
-    let widest = rectangles.iter().map(|r| r.size[0]).max().unwrap_or(1);
-    let side = (faces as f32).sqrt().ceil() as usize;
-    let mut width = side.max(widest).max(1).next_power_of_two().min(most);
-    let mut order: Vec<usize> = (0..rectangles.len()).collect();
-    order.sort_by_key(|&i| {
-        let [across, down] = rectangles[i].size;
-        std::cmp::Reverse((down, across))
+    level.parts.push(Part {
+        material: 0,
+        first: 0,
+        count: level.indices.len() as u32,
     });
-    loop {
-        let [mut x, mut y, mut tall] = [0; 3];
-        for &i in &order {
-            let [across, down] = rectangles[i].size;
-            if x + across > width {
-                [x, y, tall] = [0, y + tall, 0];
-            }
-            rectangles[i].texel = [x, y];
-            x += across;
-            tall = tall.max(down);
-        }
-        let height = (y + tall).max(1).next_power_of_two();
-        if height <= most {
-            return Ok([width, height]);
-        }
-        if width == most {
-            return Err("The voxels have too many faces for their pictures.".into());
-        }
-        width *= 2;
-    }
+    level
 }
 
 /// The voxels of `level` in the box from `min` to `max`. `looks` are in the order of the
 /// materials that the parts of the level name.
-pub fn voxelize(
-    level: &Level,
-    looks: &[Look],
-    [min, max]: [Vec3; 2],
-    voxels: Voxels,
-) -> Result<Voxelized, String> {
+pub fn voxelize(level: &Level, looks: &[Look], [min, max]: [Vec3; 2], voxels: Voxels) -> Voxelized {
     let layout = voxels.grid.layout(min, max);
     let [across, up, along] = layout.counts.map(|count| count as usize);
     let mut cells = Cells {
@@ -370,241 +281,67 @@ pub fn voxelize(
         .filter(|(_, cell)| cell.area >= least)
         .copied()
         .collect();
+
+    // The slices side by side that make the picture about as wide as it is high.
+    let columns = ((along * up) as f32 / across as f32).sqrt().ceil() as usize;
+    let columns = columns.clamp(1, along);
+    let [width, height] = [across * columns, up * along.div_ceil(columns)];
     let byte = |value: f32| (value.clamp(0.0, 1.0) * 255.0).round() as u8;
-    let held: Vec<Voxel> = filled
-        .iter()
-        .map(|(_, cell)| Voxel {
-            color: (cell.color / cell.area).to_array().map(srgb_byte),
-            surface: [
-                byte(cell.roughness / cell.area),
-                byte(cell.metal / cell.area),
-            ],
-            normal: cell.normal.normalize_or_zero(),
-            skin: (level.skins.get(cell.skin.0 as usize))
-                .copied()
-                .unwrap_or(Skin::NONE),
-        })
-        .collect();
-
-    // Which boxes are voxels, and which of the others the outside reaches: a face that
-    // only looks into the model is never seen. The grid has one box more on every side.
-    let dims = [across + 2, up + 2, along + 2];
-    let strides = [1, dims[0], dims[0] * dims[1]];
-    let at =
-        |place: [usize; 3]| place[0] * strides[0] + place[1] * strides[1] + place[2] * strides[2];
-    const OUTSIDE: u32 = u32::MAX;
-    // 0 for an empty box that is not known to be outside, else a voxel plus one.
-    let mut boxes = vec![0u32; dims[0] * dims[1] * dims[2]];
-    for (voxel, (index, _)) in filled.iter().enumerate() {
-        let place = [index % across, index / across % up, index / across / up];
-        boxes[at(place.map(|p| p + 1))] = voxel as u32 + 1;
-    }
-    boxes[0] = OUTSIDE;
-    let mut open = vec![[0; 3]];
-    while let Some(place) = open.pop() {
-        for axis in 0..3 {
-            let held: usize = place[axis];
-            for next in [held.checked_sub(1), Some(held + 1)] {
-                let Some(next) = next.filter(|&next| next < dims[axis]) else {
-                    continue;
-                };
-                let mut there = place;
-                there[axis] = next;
-                if boxes[at(there)] == 0 {
-                    boxes[at(there)] = OUTSIDE;
-                    open.push(there);
-                }
-            }
-        }
-    }
-
-    // The faces that are seen from outside: for each voxel, a bit for each of its sides.
-    let solid: Vec<bool> = boxes.iter().map(|&b| b != 0 && b != OUTSIDE).collect();
-    let sight = Sight::new(&solid, dims, size);
-    let open: Vec<u8> = (filled.par_iter())
-        .map(|&(index, _)| {
-            let place = [index % across, index / across % up, index / across / up].map(|p| p + 1);
-            (0..6).fold(0, |bits, side| {
-                let (axis, forward) = (side / 2, side % 2 == 1);
-                let mut front = place;
-                front[axis] = if forward {
-                    place[axis] + 1
-                } else {
-                    place[axis] - 1
-                };
-                let seen = boxes[at(front)] == OUTSIDE && sight.sees(place, axis, forward);
-                bits | u8::from(seen) << side
-            })
-        })
-        .collect();
-
-    // The visible faces of each plane, joined.
-    let counts = [across, up, along];
-    // The voxel whose face looks `forward` along `axis` at this place of the plane
-    // `slice`, if that face is seen.
-    let shown = |axis: usize, forward: bool, slice: usize, [x, y]: [usize; 2]| {
-        let mut place = [0; 3];
-        place[axis] = slice + 1;
-        place[(axis + 1) % 3] = x + 1;
-        place[(axis + 2) % 3] = y + 1;
-        let here = boxes[at(place)];
-        let side = 1 << (axis * 2 + usize::from(forward));
-        let voxel = (here != 0 && here != OUTSIDE).then(|| here as usize - 1);
-        voxel.filter(|&voxel| open[voxel] & side != 0)
+    let surface_of = |cell: &Cell| {
+        [
+            byte(cell.roughness / cell.area),
+            byte(cell.metal / cell.area),
+        ]
     };
-    let mut rectangles = Vec::new();
-    for axis in 0..3 {
-        let [columns, rows] = [counts[(axis + 1) % 3], counts[(axis + 2) % 3]];
-        for forward in [false, true] {
-            for slice in 0..counts[axis] {
-                let mut mask: Vec<Option<Skin>> = (0..columns * rows)
-                    .map(|i| {
-                        let place = [i % columns, i / columns];
-                        shown(axis, forward, slice, place).map(|voxel| held[voxel].skin)
-                    })
-                    .collect();
-                if mask.iter().all(Option::is_none) {
-                    continue;
-                }
-                // Whichever way round gives fewer rectangles.
-                let down = covering(&mut mask.clone(), columns, true);
-                let mut found = covering(&mut mask, columns, false);
-                if down.len() < found.len() {
-                    found = down;
-                }
-                rectangles.extend(found.into_iter().map(|[x, y, width, height]| Rectangle {
-                    axis,
-                    forward,
-                    slice,
-                    first: [x, y],
-                    size: [width, height],
-                    texel: [0; 2],
-                }));
-                if 2 * rectangles.len() > MAX_TRIANGLES {
-                    return Err(format!(
-                        "The voxels need more than {MAX_TRIANGLES} triangles."
-                    ));
-                }
-            }
-        }
-    }
-
-    let [width, height] = packed(&mut rectangles)?;
-    let mut color = [0, 0, 0, 255].repeat(width * height);
-    let surfaces_alike = held
-        .windows(2)
-        .all(|pair| pair[0].surface == pair[1].surface);
-    let mut surface = if surfaces_alike {
-        let [roughness, metal] = held.first().map_or([255, 0], |voxel| voxel.surface);
+    let alike = (filled.windows(2)).all(|pair| surface_of(&pair[0].1) == surface_of(&pair[1].1));
+    let mut color = vec![0; 4 * width * height];
+    let mut surface = if alike {
+        let [roughness, metal] = filled
+            .first()
+            .map_or([255, 0], |(_, cell)| surface_of(cell));
         vec![0, roughness, metal, 255]
     } else {
         color.clone()
     };
+    // A normal of no length is that of the face.
     let mut normals = voxels
         .smooth
-        .then(|| [128, 128, 255, 255].repeat(width * height));
-    let mut out = Level::default();
-    for rectangle in &rectangles {
-        let &Rectangle {
-            axis,
-            forward,
-            slice,
-            first,
-            size: [wide, tall],
-            texel: [left, top],
-        } = rectangle;
-        let [u, v] = [(axis + 1) % 3, (axis + 2) % 3];
-        let toward = if forward { 1.0 } else { -1.0 };
-        let mut skin = Skin::NONE;
-        for y in 0..tall {
-            for x in 0..wide {
-                let place = [first[0] + x, first[1] + y];
-                let Some(voxel) = shown(axis, forward, slice, place) else {
-                    continue;
-                };
-                let voxel = &held[voxel];
-                skin = voxel.skin;
-                let texel = 4 * ((top + y) * width + left + x);
-                color[texel..texel + 3].copy_from_slice(&voxel.color);
-                if !surfaces_alike {
-                    surface[texel + 1..texel + 3].copy_from_slice(&voxel.surface);
-                }
-                if let Some(normals) = &mut normals {
-                    let n = voxel.normal;
-                    // A voxel whose surface faces both ways has no normal of its own. One
-                    // that leans behind the face would have it take its own shadow, which
-                    // is looked up a little along the normal.
-                    if n != Vec3::ZERO {
-                        let out = (n[axis] * toward).max(LEAST_OUTWARD);
-                        let local = Vec3::new(n[u], n[v], out).normalize();
-                        let encoded = local.to_array().map(|part| byte(part * 0.5 + 0.5));
-                        normals[texel..texel + 3].copy_from_slice(&encoded);
-                    }
-                }
-            }
+        .then(|| [128, 128, 128, 255].repeat(width * height));
+    for (index, cell) in &filled {
+        let [x, y, z] = [index % across, index / across % up, index / across / up];
+        let texel = 4 * ((z / columns * up + y) * width + z % columns * across + x);
+        let [r, g, b] = (cell.color / cell.area).to_array().map(srgb_byte);
+        color[texel..texel + 4].copy_from_slice(&[r, g, b, 255]);
+        if !alike {
+            let [roughness, metal] = surface_of(cell);
+            surface[texel..texel + 4].copy_from_slice(&[0, roughness, metal, 255]);
         }
-        let mut normal = Vec3::ZERO;
-        normal[axis] = toward;
-        let corner = |right: usize, down: usize| {
-            let mut place = [0; 3];
-            place[axis] = slice + usize::from(forward);
-            place[u] = first[0] + right * wide;
-            place[v] = first[1] + down * tall;
-            let place = Vec3::from_array(place.map(|p| p as f32));
-            let inward = |far: usize| {
-                if far == 0 {
-                    TEXEL_MARGIN
-                } else {
-                    -TEXEL_MARGIN
-                }
-            };
-            Vertex {
-                position: (layout.origin + place * layout.cell).to_array(),
-                normal: normal.to_array(),
-                uv: [
-                    ((left + right * wide) as f32 + inward(right)) / width as f32,
-                    ((top + down * tall) as f32 + inward(down)) / height as f32,
-                ],
-            }
-        };
-        // Counterclockwise seen from outside: `u` then `v` turns toward the axis.
-        let mut corners = [corner(0, 0), corner(1, 0), corner(1, 1), corner(0, 1)];
-        if !forward {
-            corners.reverse();
+        // A voxel whose surface faces both ways has no normal of its own.
+        let normal = cell.normal.normalize_or_zero();
+        if let Some(normals) = normals.as_mut().filter(|_| normal != Vec3::ZERO) {
+            let encoded = normal.to_array().map(|part| byte(part * 0.5 + 0.5));
+            normals[texel..texel + 3].copy_from_slice(&encoded);
         }
-        let first = out.vertices.len() as u32;
-        out.vertices.extend(corners);
-        if !level.skins.is_empty() {
-            out.skins.extend([skin; 4]);
-        }
-        out.indices.extend([0, 1, 2, 0, 2, 3].map(|i| first + i));
-    }
-    if !out.indices.is_empty() {
-        out.parts.push(Part {
-            material: 0,
-            first: 0,
-            count: out.indices.len() as u32,
-        });
     }
 
     let picture = |size: [usize; 2], rgba| Picture {
         size: size.map(|side| side as u32),
         rgba,
     };
-    Ok(Voxelized {
-        level: out,
+    let [nx, ny, nz] = layout.counts;
+    let code = [nx + 256 * ny, nz + 256 * columns as u32].map(|number| number as f32);
+    let most = layout.origin + layout.cell * UVec3::from(layout.counts).as_vec3();
+    Voxelized {
+        level: if filled.is_empty() {
+            Level::default()
+        } else {
+            boxed(layout.origin, most, code)
+        },
         color: picture([width, height], color),
-        surface: picture(
-            if surfaces_alike {
-                [1, 1]
-            } else {
-                [width, height]
-            },
-            surface,
-        ),
+        surface: picture(if alike { [1, 1] } else { [width, height] }, surface),
         normals: normals.map(|rgba| picture([width, height], rgba)),
         count: filled.len(),
-    })
+    }
 }
 
 /// The material that wears the colours at the place `picture` of the pictures; how rough
@@ -673,58 +410,45 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_cube_is_a_shell_of_voxels_whose_faces_are_joined() {
-        let mut red = look(None);
-        red.surface.color = [1.0, 0.0, 0.0];
-        let looks = [red];
-        let voxels = Voxels {
-            grid: Grid::Cubes(8),
-            ..Voxels::default()
-        };
-        let made = voxelize(&cube(), &looks, [Vec3::splat(-1.0), Vec3::ONE], voxels).unwrap();
-        // The shell of 8 voxels a side, without what is inside.
-        assert_eq!(made.count, 8 * 8 * 8 - 6 * 6 * 6);
-        // One rectangle for each side: nothing that looks inward is drawn.
-        assert_eq!(made.level.triangles(), 12);
-        assert!(made.color.rgba.starts_with(&[255, 0, 0, 255]));
-        // Every triangle turns counterclockwise seen from outside.
-        for triangle in made.level.indices.as_chunks::<3>().0 {
-            let [a, b, c] = triangle.map(|i| made.level.vertices[i as usize]);
-            let [a, b, c, normal] = [a.position, b.position, c.position, a.normal].map(Vec3::from);
-            assert!((b - a).cross(c - a).dot(normal) > 0.0);
-            assert!(a.dot(normal) > 0.99, "{a} {normal}");
-        }
+    /// Whether the box of the grid at `place` is a voxel, as the shaders read it.
+    fn held(made: &Voxelized, [x, y, z]: [usize; 3]) -> bool {
+        let code = made.level.vertices[0].uv.map(|number| number as usize);
+        let [across, up, columns] = [code[0] % 256, code[0] / 256, code[1] / 256];
+        let width = made.color.size[0] as usize;
+        let texel = (z / columns * up + y) * width + z % columns * across + x;
+        made.color.rgba[4 * texel + 3] == 255
     }
 
-    /// Voxels of many colours are not more triangles than of one.
     #[test]
-    fn faces_are_joined_whatever_their_colours() {
-        let checker = Picture {
-            size: [2, 2],
-            rgba: [
-                [255, 0, 0, 255],
-                [0, 255, 0, 255],
-                [0, 0, 255, 255],
-                [255, 255, 0, 255],
-            ]
-            .concat(),
-        };
-        let mut level = cube();
-        for (i, vertex) in level.vertices.iter_mut().enumerate() {
-            vertex.uv = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]][i % 4];
-        }
+    fn a_cube_is_one_box_around_a_shell_of_voxels() {
+        let mut red = look(None);
+        red.surface.color = [1.0, 0.0, 0.0];
         let voxels = Voxels {
             grid: Grid::Cubes(8),
-            smooth: true,
             ..Voxels::default()
         };
-        let looks = [look(Some(&checker))];
-        let made = voxelize(&level, &looks, [Vec3::splat(-1.0), Vec3::ONE], voxels).unwrap();
+        let made = voxelize(&cube(), &[red], [Vec3::splat(-1.0), Vec3::ONE], voxels);
+        // The shell of 8 voxels a side, without what is inside.
+        assert_eq!(made.count, 8 * 8 * 8 - 6 * 6 * 6);
+        for z in 0..8 {
+            for y in 0..8 {
+                for x in 0..8 {
+                    let outer = [x, y, z].iter().any(|&p| p == 0 || p == 7);
+                    assert_eq!(held(&made, [x, y, z]), outer, "{x} {y} {z}");
+                }
+            }
+        }
         assert_eq!(made.level.triangles(), 12);
-        // One texel for each of the 6 x 64 faces.
-        assert_eq!(made.color.size, [32, 16]);
-        assert!(made.normals.is_some());
+        // Every triangle turns counterclockwise seen from outside.
+        for triangle in made.level.indices.as_chunks::<3>().0 {
+            let [a, b, c] = triangle.map(|i| Vec3::from(made.level.vertices[i as usize].position));
+            assert!((b - a).cross(c - a).dot(a + b + c) > 0.0);
+        }
+        // Each vertex has the corner across the box from it.
+        for vertex in &made.level.vertices {
+            assert_eq!(Vec3::from(vertex.normal), -Vec3::from(vertex.position));
+        }
         assert_eq!(made.surface.size, [1, 1]);
+        assert!(made.normals.is_none());
     }
 }

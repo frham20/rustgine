@@ -55,6 +55,8 @@ pub(super) struct ModelPipes {
     wireframe: ID3D12PipelineState,
     billboard: ID3D12PipelineState,
     billboard_wireframe: ID3D12PipelineState,
+    /// Both sides of the box of a level of voxels, so that the camera can be inside.
+    voxels: ID3D12PipelineState,
 }
 
 impl ModelPipes {
@@ -89,6 +91,15 @@ impl ModelPipes {
             )
         };
         Ok(Self {
+            voxels: pipeline(
+                device,
+                root,
+                shader!("model_preview_voxel_vs"),
+                shader!("model_preview_voxel_ps"),
+                &layout,
+                Depth::Written,
+                D3D12_CULL_MODE_NONE,
+            )?,
             billboard: turned(shader!("model_preview_billboard_ps"), Depth::Written)?,
             billboard_wireframe: turned(shader!("model_preview_wire_ps"), Depth::Wireframe)?,
             front: lit(D3D12_CULL_MODE_BACK)?,
@@ -119,6 +130,7 @@ impl ModelPipes {
             ModelFaces::Front => &self.front,
             ModelFaces::TwoSided | ModelFaces::Cutout | ModelFaces::Tree => &self.both_sides,
             ModelFaces::Billboard => &self.billboard,
+            ModelFaces::Voxels => &self.voxels,
         });
         if preview.view.mode == ViewMode::Wireframe {
             models.draw_alone(list, heap, what, roots, |faces| match faces {

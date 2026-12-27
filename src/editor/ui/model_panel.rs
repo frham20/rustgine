@@ -221,7 +221,7 @@ fn levels(ui: &Ui, column: f32, facts: &Facts) -> (Option<Distances>, Option<Ask
         ui.text_wrapped(match (lod.auto, facts.voxels[at]) {
             (Some(Auto::Billboard), _) => "One quad turned to the camera".into(),
             (Some(Auto::Voxels), count) if count > 0 => {
-                format!("{count} voxels, {triangles} triangles")
+                format!("{count} voxels in one box")
             }
             _ => format!("{triangles} triangles, {vertices} vertices"),
         });
@@ -334,7 +334,8 @@ fn made_rows(ui: &Ui, column: f32, at: usize, lod: &Lod, bounds: [Vec3; 2]) -> O
             ui,
             "Mesh: LOD 0 with fewer triangles, simplified for the distance where this level \
              begins. Billboard: one quad turned to the camera, which wears views of LOD 0. \
-             Voxels: LOD 0 cut into the boxes of a grid, each of its own colour.",
+             Voxels: LOD 0 cut into the cells of a grid, each of its own colour, and drawn as \
+             one box.",
         );
     }
     if lod.auto == Some(Auto::Voxels) {

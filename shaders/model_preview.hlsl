@@ -1,6 +1,7 @@
 #include "preview.hlsli"
 #include "bump.hlsli"
 #include "billboard.hlsli"
+#include "voxels.hlsli"
 
 // A model of the library, lit by one Sun and the sky, or the edges of its triangles.
 // It is brought to a size that suits the camera, the ground and the haze.
@@ -20,7 +21,6 @@ static const uint HAS_NORMAL = 2;
 static const uint HAS_ROUGHNESS = 4;
 static const uint HAS_METAL = 8;
 static const uint GREEN_DOWN = 16;
-static const uint BLOCKS = 32;
 static const uint ROUGHNESS_CHANNEL = 8;
 static const uint METAL_CHANNEL = 10;
 Texture2D<float4> colorMap : register(t0);
@@ -65,16 +65,8 @@ ModelSurface model_preview_billboard_vs(ModelVertex vertex) {
     return model_preview_vs(made);
 }
 
-// As `modelTexel` in model.hlsl.
-float4 materialTexel(Texture2D<float4> map, float2 uv) {
-    if (!(materialBits & BLOCKS)) return map.Sample(anisotropicWrap, uv);
-    float2 size;
-    map.GetDimensions(size.x, size.y);
-    return map.SampleLevel(anisotropicWrap, (floor(uv * size) + 0.5) / size, 0);
-}
-
 float3 baseColor(float2 uv) {
-    float4 texel = materialTexel(colorMap, uv * materialTiling);
+    float4 texel = colorMap.Sample(anisotropicWrap, uv * materialTiling);
     if (!(materialBits & HAS_COLOR)) return materialColor;
     clip(texel.a - materialCutoff);
     return materialColor * texel.rgb;
@@ -88,27 +80,9 @@ static const float LIGHT = 0.5;
 static const float3 MIRRORED_SKY = float3(0.52, 0.60, 0.68);
 static const float3 MIRRORED_GROUND = float3(0.20, 0.18, 0.14);
 
-float4 model_preview_ps(ModelSurface surface, bool front : SV_IsFrontFace) : SV_Target {
-    float3 base = saturate(baseColor(surface.uv));
-    float2 uv = surface.uv * materialTiling;
-    float4 roughTexel = materialTexel(roughnessMap, uv);
-    float4 metalTexel = materialTexel(metalMap, uv);
-    float3 bump = materialTexel(normalMap, uv).rgb;
-    if (materialBits & GREEN_DOWN) bump.g = 1.0 - bump.g;
-    float rough = materialRoughness, metal = materialMetal;
-    if (materialBits & HAS_ROUGHNESS) rough *= roughTexel[(materialBits >> ROUGHNESS_CHANNEL) & 3];
-    if (materialBits & HAS_METAL) metal *= metalTexel[(materialBits >> METAL_CHANNEL) & 3];
-    rough = clamp(rough, 0.05, 1.0);
-    metal = saturate(metal);
-    float3 n = dot(surface.normal, surface.normal) > 1e-8 ? normalize(surface.normal) : float3(0.0, 1.0, 0.0);
-    float3 turned = inside(n, surface.fromEye);
-    if (!front) n = turned;
-    if (materialBits & HAS_NORMAL) {
-        if (materialBits & BLOCKS) n = blockNormal(n, surface.fromEye, surface.uv, bump);
-        else n = bumped(n, surface.fromEye, surface.uv, bump, materialNormalStrength);
-    }
-
-    float3 view = -normalize(surface.fromEye);
+// The colour on screen of a surface seen along `fromEye`.
+float4 previewLit(float3 base, float3 n, float rough, float metal, float3 fromEye) {
+    float3 view = -normalize(fromEye);
     float3 halfway = normalize(view + sun);
     // The normals of foliage can face away from the camera: they count as if they faced it.
     float nv = max(abs(dot(n, view)), 1e-3), nl = saturate(dot(n, sun)), nh = saturate(dot(n, halfway));
@@ -129,6 +103,71 @@ float4 model_preview_ps(ModelSurface surface, bool front : SV_IsFrontFace) : SV_
     float3 color = LIGHT * (SUNLIGHT * nl * (matte + highlight) + skylight(n) * matte) + around * mirrored;
     if (mode == MODE_WIREFRAME) color *= WIREFRAME_DIM;
     return float4(display(color), 1.0);
+}
+
+float4 model_preview_ps(ModelSurface surface, bool front : SV_IsFrontFace) : SV_Target {
+    float3 base = saturate(baseColor(surface.uv));
+    float2 uv = surface.uv * materialTiling;
+    float4 roughTexel = roughnessMap.Sample(anisotropicWrap, uv);
+    float4 metalTexel = metalMap.Sample(anisotropicWrap, uv);
+    float3 bump = normalMap.Sample(anisotropicWrap, uv).rgb;
+    if (materialBits & GREEN_DOWN) bump.g = 1.0 - bump.g;
+    float rough = materialRoughness, metal = materialMetal;
+    if (materialBits & HAS_ROUGHNESS) rough *= roughTexel[(materialBits >> ROUGHNESS_CHANNEL) & 3];
+    if (materialBits & HAS_METAL) metal *= metalTexel[(materialBits >> METAL_CHANNEL) & 3];
+    rough = clamp(rough, 0.05, 1.0);
+    metal = saturate(metal);
+    float3 n = dot(surface.normal, surface.normal) > 1e-8 ? normalize(surface.normal) : float3(0.0, 1.0, 0.0);
+    float3 turned = inside(n, surface.fromEye);
+    if (!front) n = turned;
+    if (materialBits & HAS_NORMAL) n = bumped(n, surface.fromEye, surface.uv, bump, materialNormalStrength);
+    return previewLit(base, n, rough, metal, surface.fromEye);
+}
+
+// A level of voxels, as `model_voxel_ps` in model.hlsl draws it, both sides of its box so
+// that the camera can go inside.
+struct VoxelSurface {
+    float4 position : SV_Position;
+    sample float3 place : WORLD;
+    nointerpolation float3 least : LEAST;
+    nointerpolation float3 most : MOST;
+    nointerpolation uint4 grid : GRID;
+};
+
+VoxelSurface model_preview_voxel_vs(ModelVertex vertex) {
+    float3 place = (vertex.position - origin) * fit;
+    VoxelSurface surface;
+    surface.position = project(place);
+    surface.place = vertex.position;
+    surface.least = min(vertex.position, vertex.normal);
+    surface.most = max(vertex.position, vertex.normal);
+    surface.grid = voxelGrid(vertex.uv);
+    return surface;
+}
+
+float4 model_preview_voxel_ps(VoxelSurface surface, out float depth : SV_Depth) : SV_Target {
+    float t;
+    int2 texel;
+    float3 face;
+    depth = 0;
+    // In the space of the model, where the ray from the camera is at the box for `t` = 1.
+    float3 from = eye / fit + origin;
+    if (!marched(colorMap, surface.least, surface.most, surface.grid, from, surface.place - from, 0,
+                 t, texel, face)) {
+        discard;
+    }
+    float3 hit = (from + (surface.place - from) * t - origin) * fit;
+    float4 clip = project(hit);
+    depth = clip.z / clip.w;
+    float3 base = materialColor * colorMap.Load(int3(texel, 0)).rgb;
+    uint2 size;
+    roughnessMap.GetDimensions(size.x, size.y);
+    float4 held = roughnessMap.Load(int3(min(texel, int2(size) - 1), 0));
+    float rough = materialRoughness * held[(materialBits >> ROUGHNESS_CHANNEL) & 3];
+    float metal = materialMetal * held[(materialBits >> METAL_CHANNEL) & 3];
+    float3 n = face;
+    if (materialBits & HAS_NORMAL) n = voxelNormal(normalMap.Load(int3(texel, 0)).xyz, face);
+    return previewLit(saturate(base), normalize(n), clamp(rough, 0.05, 1.0), saturate(metal), hit - eye);
 }
 
 // As `model_billboard_ps` in model.hlsl: the normal and what light reaches it come from the

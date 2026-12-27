@@ -138,12 +138,15 @@ impl Models {
             let Some(level) = ready.gpu.levels.get(mover.level) else {
                 continue;
             };
-            // A billboard is drawn far away, where it moves too little to tell.
-            let billboard = level.parts.iter().any(|part| {
+            // A billboard and voxels are drawn far away, where they move too little to tell.
+            let distant = level.parts.iter().any(|part| {
                 let faces = self.worn(ready, part.material as usize, None).faces;
-                matches!(faces, ModelFaces::Billboard | ModelFaces::Tree)
+                matches!(
+                    faces,
+                    ModelFaces::Billboard | ModelFaces::Tree | ModelFaces::Voxels
+                )
             });
-            if billboard || (mover.posed && level.skins.is_none()) {
+            if distant || (mover.posed && level.skins.is_none()) {
                 continue;
             }
             list.IASetVertexBuffers(

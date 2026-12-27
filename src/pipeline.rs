@@ -550,6 +550,8 @@ pub enum ModelFaces {
     /// The billboard of any other model: its quad turns to the camera, or in shadows to
     /// the Sun, and is cut out by the alpha of its atlas.
     Billboard,
+    /// The box of a level of voxels, whose pixel shader finds them in it.
+    Voxels,
 }
 
 impl ModelFaces {
@@ -583,6 +585,8 @@ pub struct ModelPipelines {
     /// That of `ModelFaces::Billboard`: for copies that stand by their matrix, then for
     /// those that the forest scatters. Bones do not move a billboard.
     billboards: [ModelPipeline; 2],
+    /// That of `ModelFaces::Voxels`, likewise. Bones do not move voxels.
+    voxels: [ModelPipeline; 2],
 }
 
 impl ModelPipelines {
@@ -605,6 +609,7 @@ impl ModelPipelines {
             ModelFaces::Billboard => {
                 &self.billboards[usize::from(motion == ModelMotion::Scattered)]
             }
+            ModelFaces::Voxels => &self.voxels[usize::from(motion == ModelMotion::Scattered)],
             _ => &self.surfaces[motion as usize][faces as usize],
         }
     }
@@ -1045,7 +1050,7 @@ impl Pipelines {
                     SCENE_FORMAT
                 };
                 let mut desc = states(true, shadow, format, RasterFaces::Front);
-                if faces != ModelFaces::Front {
+                if !matches!(faces, ModelFaces::Front | ModelFaces::Voxels) {
                     // The pixel shader still tells the outside from the inside.
                     desc.RasterizerState.CullMode = D3D12_CULL_MODE_NONE;
                 }
@@ -1088,7 +1093,19 @@ impl Pipelines {
                     &layout[..3],
                 )
             };
+            let voxels = |vertex| {
+                build(
+                    ModelFaces::Voxels,
+                    vertex,
+                    (shader!("model_voxel_ps"), shader!("model_voxel_shadow_ps")),
+                    &layout[..3],
+                )
+            };
             ModelPipelines {
+                voxels: [
+                    voxels(shader!("model_voxel_vs"))?,
+                    voxels(shader!("model_voxel_scattered_vs"))?,
+                ],
                 billboards: [
                     billboard(shader!("model_billboard_vs"))?,
                     billboard(shader!("model_billboard_scattered_vs"))?,

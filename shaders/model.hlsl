@@ -2,6 +2,7 @@
 #include "gbuffer.hlsli"
 #include "bump.hlsli"
 #include "billboard.hlsli"
+#include "voxels.hlsli"
 // The colour of the canopy that the ground wears, which the trees take from afar.
 #include "terrain_materials.hlsli"
 
@@ -50,7 +51,6 @@ static const uint HAS_NORMAL = 2;
 static const uint HAS_ROUGHNESS = 4;
 static const uint HAS_METAL = 8;
 static const uint GREEN_DOWN = 16;
-static const uint BLOCKS = 32; // Voxels: one texel of each picture for a face, read as it is.
 static const uint ROUGHNESS_CHANNEL = 8;
 static const uint METAL_CHANNEL = 10;
 
@@ -161,14 +161,6 @@ ModelSurface model_posed_vs(ModelVertex v, uint4 bones : BONES, float4 weights :
     return placed(v, at);
 }
 
-// A texel of a picture of the material: filtered, or the whole texel that `uv` is in.
-float4 modelTexel(Texture2D<float4> map, float2 uv) {
-    if (!(modelBits & BLOCKS)) return map.SampleBias(wrapSampler, uv, textureDetail.y);
-    float2 size;
-    map.GetDimensions(size.x, size.y);
-    return map.SampleLevel(wrapSampler, (floor(uv * size) + 0.5) / size, 0);
-}
-
 GBuffer modelMaterial(ModelSurface input, bool front, float4 texel) {
     float3 n = normalize(input.normal);
     float3 turned = inside(n, input.toSurface);
@@ -177,24 +169,21 @@ GBuffer modelMaterial(ModelSurface input, bool front, float4 texel) {
     if (modelBits & HAS_COLOR) base *= texel.rgb;
     float metal = materialMetal, rough = materialRoughness;
     float2 uv = input.uv * materialTiling;
-    float4 roughTexel = modelTexel(modelRoughness, uv);
-    float4 metalTexel = modelTexel(modelMetal, uv);
+    float4 roughTexel = modelRoughness.SampleBias(wrapSampler, uv, textureDetail.y);
+    float4 metalTexel = modelMetal.SampleBias(wrapSampler, uv, textureDetail.y);
     if (modelBits & HAS_ROUGHNESS) rough *= roughTexel[(modelBits >> ROUGHNESS_CHANNEL) & 3];
     if (modelBits & HAS_METAL) metal *= metalTexel[(modelBits >> METAL_CHANNEL) & 3];
-    float3 bump = modelTexel(modelNormal, uv).rgb;
+    float3 bump = modelNormal.SampleBias(wrapSampler, uv, textureDetail.y).rgb;
     if (modelBits & GREEN_DOWN) bump.g = 1 - bump.g;
     // The basis comes from the coordinates before they repeat, so that another tiling
     // across than down does not lean the relief.
-    if (modelBits & HAS_NORMAL) {
-        if (modelBits & BLOCKS) n = blockNormal(n, input.toSurface, input.uv, bump);
-        else n = bumped(n, input.toSurface, input.uv, bump, materialNormalStrength);
-    }
+    if (modelBits & HAS_NORMAL) n = bumped(n, input.toSurface, input.uv, bump, materialNormalStrength);
     // A perfect mirror would show the Sun as a point.
     return materialSample(saturate(base), n, saturate(metal), clamp(rough, 0.05, 1), MATERIAL_STANDARD);
 }
 
 float4 colorTexel(ModelSurface input) {
-    return modelTexel(modelColor, input.uv * materialTiling);
+    return modelColor.SampleBias(wrapSampler, input.uv * materialTiling, textureDetail.y);
 }
 
 GBuffer model_ps(ModelSurface input, bool front : SV_IsFrontFace) {
@@ -229,6 +218,118 @@ GBuffer model_billboard_ps(BillboardSurface input) {
     float3 base = materialColor * texel.rgb * lerp(BILLBOARD_OCCLUDED, 1, light.a);
     return materialSample(base, n, share, max(input.lift, BILLBOARD_LIFT_MARGIN),
                           MATERIAL_STANDARD + MATERIAL_BILLBOARD);
+}
+
+// A level of voxels (`voxels.hlsli`). The vertices of its box hold a corner and the one
+// across from it, and the numbers of the grid.
+struct VoxelSurface {
+    // As the shaders that write a depth farther than that of the box must have it.
+    linear noperspective centroid float4 position : SV_Position;
+    // The point of the box from the camera, then the same in the space of the model.
+    float3 toSurface : WORLD;
+    float3 place : PLACE;
+    // In the space of the model: the camera, or in the shadows the way that the light goes,
+    // as long as a metre of the world.
+    nointerpolation float3 eye : EYE;
+    nointerpolation float3 least : LEAST;
+    nointerpolation float3 most : MOST;
+    nointerpolation uint4 grid : GRID;
+    // The rows that take a normal of the model to the world.
+    nointerpolation float3 x : NORMALX;
+    nointerpolation float3 y : NORMALY;
+    nointerpolation float3 z : NORMALZ;
+    nointerpolation uint slice : SLICE;
+};
+
+// How near the camera can come to the box before it is taken to be inside, in metres.
+static const float VOXEL_NEAR = 1;
+
+VoxelSurface boxed(ModelVertex v, Placement at) {
+    VoxelSurface o;
+    o.least = min(v.p, v.n);
+    o.most = max(v.p, v.n);
+    o.grid = voxelGrid(v.uv);
+    float3 a = cross(at.y.xyz, at.z.xyz), b = cross(at.z.xyz, at.x.xyz), c = cross(at.x.xyz, at.y.xyz);
+    // A direction of the world in the space of the model, by the inverse of the matrix.
+    float det = dot(at.x.xyz, a);
+    float3 way = modelPass == 1 ? -sun.xyz : camera.xyz - float3(at.x.w, at.y.w, at.z.w);
+    o.eye = (a * way.x + b * way.y + c * way.z) / (abs(det) > 1e-30 ? det : 1e-30);
+    bool within = false;
+    float3 p = v.p;
+    if (modelPass != 1) {
+        float margin = VOXEL_NEAR / max(length(at.x.xyz), 1e-6);
+        within = all(o.eye > o.least - margin) && all(o.eye < o.most + margin);
+        // Seen from inside, the box is mirrored, which turns its faces inward.
+        if (within) p.x = o.least.x + o.most.x - p.x;
+    }
+    ModelVertex corner = { p, v.n, v.uv };
+    ModelSurface surface = placed(corner, at);
+    o.position = surface.position;
+    // The pixel shader only says that its depth is farther than that of the box: from
+    // inside, the box stands as near as can be.
+    if (within) o.position.z = o.position.w;
+    o.toSurface = surface.toSurface;
+    o.place = p;
+    o.x = a;
+    o.y = b;
+    o.z = c;
+    o.slice = shadowSlice;
+    return o;
+}
+
+VoxelSurface model_voxel_vs(ModelVertex v, uint instance : SV_InstanceID) {
+    return boxed(v, placements[modelList[firstModel + instance]]);
+}
+
+VoxelSurface model_voxel_scattered_vs(ModelVertex v, uint instance : SV_InstanceID) {
+    return boxed(v, scatteredPlacement(instance));
+}
+
+GBuffer model_voxel_ps(VoxelSurface input, out float depth : SV_DepthLessEqual) {
+    float t;
+    int2 texel;
+    float3 face;
+    depth = 0;
+    // The ray from the camera, which is at the box for `t` = 1.
+    if (!marched(modelColor, input.least, input.most, input.grid, input.eye, input.place - input.eye, 0,
+                 t, texel, face)) {
+        discard;
+    }
+    float4 clip = projectView(camera.xyz + input.toSurface * t);
+    depth = clip.z / clip.w;
+    float3 base = materialColor * modelColor.Load(int3(texel, 0)).rgb;
+    // The roughness and the metal, in one picture of one texel if the voxels are alike.
+    uint2 size;
+    modelRoughness.GetDimensions(size.x, size.y);
+    float4 surface = modelRoughness.Load(int3(min(texel, int2(size) - 1), 0));
+    float rough = materialRoughness * surface[(modelBits >> ROUGHNESS_CHANNEL) & 3];
+    float metal = materialMetal * surface[(modelBits >> METAL_CHANNEL) & 3];
+    float3 n = face;
+    if (modelBits & HAS_NORMAL) n = voxelNormal(modelNormal.Load(int3(texel, 0)).xyz, face);
+    n = normalize(float3(dot(input.x, n), dot(input.y, n), dot(input.z, n)));
+    return materialSample(saturate(base), n, saturate(metal), clamp(rough, 0.05, 1), MATERIAL_STANDARD);
+}
+
+// The shadow of the voxels: the depth of the first one that the light meets. The bias that
+// the rasterizer gives the meshes is given here, as it does not reach a written depth.
+void model_voxel_shadow_ps(VoxelSurface input, out float depth : SV_DepthGreaterEqual) {
+    // The width of a texel of the shadow map: the light is a parallel one.
+    float texelWidth = length(cross(ddx(input.toSurface), sun.xyz));
+    float t;
+    int2 texel;
+    float3 face;
+    depth = 0;
+    if (!marched(modelColor, input.least, input.most, input.grid, input.place, input.eye, -1e20,
+                 t, texel, face)) {
+        discard;
+    }
+    float3 hit = camera.xyz + input.toSurface - sun.xyz * t;
+    float4 light = mul(lightProjection[input.slice], float4(hit, 1));
+    float3 n = normalize(float3(dot(input.x, face), dot(input.y, face), dot(input.z, face)));
+    float facing = max(abs(dot(n, sun.xyz)), 0.25);
+    float slope = sqrt(saturate(1 - facing * facing)) / facing;
+    float depthOfAMetre = length(lightProjection[input.slice][2].xyz);
+    depth = light.z / light.w + depthOfAMetre * texelWidth * 1.25 * slope + 0.000006;
 }
 
 // The parts of a conifer that the program grew: `Shading` in src/models/model.rs, in the bits of

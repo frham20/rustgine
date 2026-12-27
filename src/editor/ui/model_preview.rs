@@ -60,7 +60,7 @@ pub fn draw(sketch: &Sketch, state: &mut EditorState, models: &Models, pane: &mu
             } else {
                 let triangles = format!("{} triangles", facts.levels[view.level][1]);
                 match facts.voxels.get(view.level) {
-                    Some(&count) if count > 0 => format!("{count} voxels, {triangles}"),
+                    Some(&count) if count > 0 => format!("{count} voxels"),
                     _ => triangles,
                 }
             },
