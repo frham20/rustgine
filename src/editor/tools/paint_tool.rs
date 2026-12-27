@@ -5,7 +5,7 @@ use crate::{
     editor::{EditorState, ViewState},
     interface::Sketch,
     terrain::{
-        ground::SNOW_SLOT,
+        ground::BASE_SLOT,
         map::DirtyRect,
         paint::{Paint, Texel},
     },
@@ -46,7 +46,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             mode: Mode::Off,
-            layer: SNOW_SLOT,
+            layer: BASE_SLOT,
             radius_m: 10.0,
             strength: 4.0,
             falloff: 0.5,

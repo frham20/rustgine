@@ -27,7 +27,7 @@
 //! - with bit 7, the biome of the map, after the trees placed by hand and their
 //!   species, and up to the checksum: see `biomes::binary`. Files without it have the default
 //!   biome, which has no tree, or the biome of one tree that bit 6 gives. It is read as
-//!   the biome of the meadow of the default ground;
+//!   the biome of the layer of the default ground;
 //! - with bit 8, the tree of the biome that each placed tree is, after the trees
 //!   placed by hand: one byte each, the index of the tree, or 255 for one that the
 //!   biome picks; padded with zeros to whole words. Files without it have every
@@ -537,7 +537,7 @@ fn load_binary(path: &Path) -> Result<(TerrainMap, World)> {
     if u64::from_le_bytes(stored) != checksum.0 {
         return Err(invalid("the file is damaged: its checksum does not match"));
     }
-    // The format predates the ground: its biome goes to the meadow of the default one.
+    // The format predates the ground: its biome goes to the layer of the default one.
     let mut ground = Ground::default();
     if flags & (SPECIES | BIOME) != 0 {
         ground.biomes[0] = Some(biome);

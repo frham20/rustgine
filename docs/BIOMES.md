@@ -26,7 +26,7 @@ CPU only, no Direct3D.
 | `Plant` | Shape (`blade`, `leaf`, `flower`), share of the blades in its patches and cover of the patches (0 to 100 %), patch size 0.5 to 30 m, height 0.03 to 1.5 m, width 0.005 to 0.6 m, colour, colour of the heart of a flower, `Skin` | |
 | `Skin` | A material of the library (none by default) and the columns and rows of its atlas, 1 to 8 (1) | |
 
-`Biome::default()` has no tree, so no forest, and the default grass. A new or generated map has two of them, "Meadow" on the meadow and "Alpine" on the alpine meadow, and writes nothing for its ground while it is as it was made. The only conifers that exist are those that the tree editor makes: a tree of the library that a biome takes in gets heights of 0.7 to 1.3 times its own, and it gets into a biome from the Biome panel (a tree of the library), by being dragged into the scene, or from a biome file.
+`Biome::default()` has no tree, so no forest, and the default grass. A new or generated map has one of them, "Meadow", on its one layer, and writes nothing for its ground while it is as it was made. The only conifers that exist are those that the tree editor makes: a tree of the library that a biome takes in gets heights of 0.7 to 1.3 times its own, and it gets into a biome from the Biome panel (a tree of the library), by being dragged into the scene, or from a biome file.
 
 A model comes from the Biome panel (**Add a model**, or dragged onto it); `BiomeTree::model(name, id)` gives it a share and the scales 0.8 to 1.2.
 

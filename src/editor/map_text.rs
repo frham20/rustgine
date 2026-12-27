@@ -808,7 +808,7 @@ mod tests {
     use crate::{
         ecs::id::MaterialId,
         terrain::{
-            ground::{EARTH_SLOT, SLOPE},
+            ground::{BASE_SLOT, SLOPE},
             map::DirtyRect,
         },
     };
@@ -824,10 +824,10 @@ mod tests {
         save(&map, &World::default(), &path).unwrap();
         assert!(!fs::read_to_string(&path).unwrap().contains("[ground"));
 
-        let earth = map.ground.layer_mut(EARTH_SLOT).unwrap();
-        earth.look = Look::Material(MaterialId::random());
-        earth.repeat_m = 3.5;
-        earth.rules[SLOPE] = Some(Band {
+        let base = map.ground.layer_mut(BASE_SLOT).unwrap();
+        base.look = Look::Material(MaterialId::random());
+        base.repeat_m = 3.5;
+        base.rules[SLOPE] = Some(Band {
             from: 25.0,
             to: 50.0,
             fade: 1.25,
@@ -841,7 +841,7 @@ mod tests {
         };
         heath.grass.height_percent = 50;
         map.ground.biomes[5] = Some(heath);
-        map.ground.layers.insert(2, track);
+        map.ground.layers.push(track);
         map.paint = Paint::blank(map.side_m());
         let rect = DirtyRect {
             min: glam::UVec2::new(3, 5),
