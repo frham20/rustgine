@@ -3,7 +3,7 @@
 
 use super::{
     cloud_noise,
-    layout::{BUFFER_COUNT, CLOUD_NOISE_SRV, DETAIL_SLOPES_SRV, TERRAIN_TEXTURES_SRV},
+    layout::{BUFFER_COUNT, CLOUD_NOISE_SRV, TERRAIN_TEXTURES_SRV},
     map_sync::Growth,
     terrain_textures,
     upscaler::Upscaler,
@@ -34,7 +34,6 @@ pub(super) struct FrameSlot {
 
 struct GroundTextures {
     terrain: ID3D12Resource,
-    detail_slopes: ID3D12Resource,
     cloud_noise: ID3D12Resource,
 }
 
@@ -104,14 +103,6 @@ impl Shared {
                 &list,
                 heap.cpu(TERRAIN_TEXTURES_SRV),
                 &mut staging,
-                terrain_textures::ALBEDO,
-            )?,
-            detail_slopes: terrain_textures::load(
-                &device,
-                &list,
-                heap.cpu(DETAIL_SLOPES_SRV),
-                &mut staging,
-                terrain_textures::DETAIL_SLOPES,
             )?,
         };
         list.Close()?;
@@ -159,7 +150,6 @@ impl Shared {
         for (texture, slot) in [
             (&self.textures.cloud_noise, CLOUD_NOISE_SRV),
             (&self.textures.terrain, TERRAIN_TEXTURES_SRV),
-            (&self.textures.detail_slopes, DETAIL_SLOPES_SRV),
         ] {
             self.device
                 .CreateShaderResourceView(texture, None, heap.cpu(slot));

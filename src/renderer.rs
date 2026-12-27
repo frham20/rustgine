@@ -1,4 +1,5 @@
 mod cloud_noise;
+mod cloud_noise_data;
 mod dof;
 mod fsr;
 mod grab;

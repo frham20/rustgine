@@ -20,7 +20,7 @@ use crate::{
     mcp::{Content, Reply},
     terrain::{
         generator::Preset,
-        ground::{Ground, Layer, Look, BUILT_IN, LAYERS, PLAIN_LOOK, REPEAT_RANGE, RULES},
+        ground::{Ground, Layer, Look, CHECKER_LOOK, LAYERS, PLAIN_LOOK, REPEAT_RANGE, RULES},
         map::{TerrainMap, MAX_SIDE_M, MAX_STEP_M, MIN_SIDE_M, MIN_STEP_M},
         trees::{Area, PlacedTree, ANY_SPECIES, MAX_PLACED},
         vista::{VistaKind, VistaParams},
@@ -307,7 +307,7 @@ fn find_layer(ground: &Ground, wanted: &str) -> Result<u8, String> {
 
 fn layer_value(state: &EditorState, layer: &Layer) -> Value {
     let (look, material) = match layer.look {
-        Look::BuiltIn(look) => (Some(BUILT_IN[look].key), None),
+        Look::Checker => (Some(CHECKER_LOOK), None),
         Look::Color => (Some(PLAIN_LOOK), None),
         Look::Material(id) => {
             let name = state.materials.name(id);
@@ -375,19 +375,18 @@ const LAYER_KEYS: [&str; 9] = [
 
 /// Changes a layer as `args` say.
 fn set_layer(state: &EditorState, layer: &mut Layer, args: Args) -> Result<(), String> {
-    let before = layer.look;
     if let Some(name) = args.text("look")? {
-        layer.look = match BUILT_IN.iter().position(|look| look.key == name) {
-            Some(look) => Look::BuiltIn(look),
-            None if name == PLAIN_LOOK => Look::Color,
-            None => return Err(format!("There is no look named {name}.")),
+        layer.look = match name {
+            CHECKER_LOOK => Look::Checker,
+            PLAIN_LOOK => Look::Color,
+            _ => return Err(format!("There is no look named {name}.")),
         };
     }
     if args.has("material") {
         match args.text("material")? {
             None => {
                 if matches!(layer.look, Look::Material(_)) {
-                    layer.look = Look::CHECKER;
+                    layer.look = Look::Checker;
                 }
             }
             Some(name) => {
@@ -397,10 +396,6 @@ fn set_layer(state: &EditorState, layer: &mut Layer, args: Args) -> Result<(), S
                 layer.look = Look::Material(entry.id);
             }
         }
-    }
-    // A layer that keeps its repeat takes that of its new look.
-    if layer.repeat_m == before.repeat_m() {
-        layer.repeat_m = layer.look.repeat_m();
     }
     layer.repeat_m = args.within("repeat_m", REPEAT_RANGE, layer.repeat_m)?;
     layer.tint = args.color("tint")?.unwrap_or(layer.tint);

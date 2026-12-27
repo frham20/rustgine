@@ -2,6 +2,10 @@
 #include "terrain.hlsl"
 #include "road_lift.hlsli"
 
+// The pictures of the deck and of its shoulders, see `terrain_textures.rs`.
+Texture2DArray<float4> surfaceTiles : register(t12);
+static const uint TILE_EARTH = 0, TILE_GRIT = 1, TILE_GRAVEL = 2;
+
 // `RoadVertex` of src/roads/mesh.rs.
 struct Vertex {
     float3 p : POSITION;
@@ -63,8 +67,8 @@ RoadPixel road_vs(Vertex v) {
 // The colour of a tile of the ground, and how light each place is beside the whole.
 float4 roadTile(uint layer, float repeat, float2 xz, float2 dx, float2 dy) {
     const float3 luma = float3(0.2126, 0.7152, 0.0722);
-    float3 color = terrainTiles.SampleGrad(terrainSampler, float3(xz / repeat, layer), dx / repeat * textureDetail.x, dy / repeat * textureDetail.x).rgb;
-    float3 mean = terrainTiles.SampleLevel(terrainSampler, float3(0.5, 0.5, layer), 9).rgb;
+    float3 color = surfaceTiles.SampleGrad(terrainSampler, float3(xz / repeat, layer), dx / repeat * textureDetail.x, dy / repeat * textureDetail.x).rgb;
+    float3 mean = surfaceTiles.SampleLevel(terrainSampler, float3(0.5, 0.5, layer), 9).rgb;
     return float4(color, dot(color, luma) / max(dot(mean, luma), 0.001));
 }
 
@@ -82,12 +86,12 @@ GBuffer road_ps(RoadPixel input) {
     // Where the wheels run: one track along each edge.
     float track = smoothstep(0.5, 1.0, inside) * (1 - smoothstep(1.5, 2.1, inside));
 
-    float4 grit = roadTile(9, 0.9, xz, dx, dy);
+    float4 grit = roadTile(TILE_GRIT, 0.9, xz, dx, dy);
     float3 asphalt = float3(0.066, 0.066, 0.069) * lerp(0.55, 1.45, saturate(0.5 * grit.w));
     asphalt *= lerp(0.86, 1.12, broad) * lerp(1, 1.12, track);
 
-    float4 stones = roadTile(11, 1.5, xz, dx, dy);
-    float4 earth = roadTile(8, 1.9, xz, dx, dy);
+    float4 stones = roadTile(TILE_GRAVEL, 1.5, xz, dx, dy);
+    float4 earth = roadTile(TILE_EARTH, 1.9, xz, dx, dy);
     float3 gravel = stones.rgb * lerp(0.95, 1.25, broad);
     gravel = lerp(gravel, 0.9 * earth.rgb, 0.45 * track);
     float3 dirt = earth.rgb * lerp(0.75, 1.1, broad) * lerp(1, 0.8, track);

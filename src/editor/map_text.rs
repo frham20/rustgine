@@ -36,9 +36,9 @@
 //! [[ground.layers]]         # the whole stack, from the bottom up
 //! slot = 3                  # what the paint knows the layer by
 //! name = "Rock"
-//! look = "rock"             # a key of `ground::BUILT_IN` or "color", else `material`
-//! repeat_m = 3.6
-//! tint = [1.0, 1.0, 1.0]
+//! look = "checker"          # or "color", else `material`
+//! repeat_m = 2.0
+//! tint = [0.3, 0.29, 0.28]
 //! biome = 0                 # the slot of the biome that grows there, if any
 //! automatic = true          # placed by the rules, and not only by the brush
 //! amount = 1.0
@@ -77,7 +77,10 @@ use crate::{
     roads::network::{Height, Point, PointId, Road, RoadId, RoadNetwork, Style, Surface, HEIGHT_M},
     terrain::{
         generator::hydrology::RiverParams,
-        ground::{Band, Ground, Layer, Look, BUILT_IN, LAYERS, MAX_BIOMES, PLAIN_LOOK, RULES},
+        ground::{
+            Band, Ground, Layer, Look, CHECKER_LOOK, LAYERS, MAX_BIOMES, PLAIN_LOOK, REMOVED_LOOKS,
+            REPEAT_M, RULES,
+        },
         map::TerrainMap,
         paint::Paint,
         trees::{ErasedDisc, PlacedTree, TreeLayer, ANY_SPECIES},
@@ -212,7 +215,7 @@ fn layer_table(layer: &Layer) -> Table {
     table["name"] = text_file::text(&layer.name);
     match layer.look {
         Look::Material(id) => table["material"] = text_file::identity(id.bits()),
-        Look::BuiltIn(look) => table["look"] = text_file::text(BUILT_IN[look].key),
+        Look::Checker => table["look"] = text_file::text(CHECKER_LOOK),
         Look::Color => table["look"] = text_file::text(PLAIN_LOOK),
     }
     table["repeat_m"] = text_file::number(layer.repeat_m);
@@ -253,19 +256,20 @@ fn ground_table(map: &TerrainMap) -> Option<Table> {
     Some(table)
 }
 
-/// The look that a file names, if it names one.
-fn read_look(table: &mut Reader) -> Result<Option<Look>, String> {
+/// The look that a file names, if it names one, and whether it is one of an earlier
+/// version, which the checker stands for.
+fn read_look(table: &mut Reader) -> Result<Option<(Look, bool)>, String> {
     if let Some(id) = table.identity("material")?.and_then(MaterialId::from_bits) {
-        return Ok(Some(Look::Material(id)));
+        return Ok(Some((Look::Material(id), false)));
     }
     let Some(key) = table.text("look")? else {
         return Ok(None);
     };
-    let built_in = BUILT_IN.iter().position(|look| look.key == key);
-    match built_in {
-        Some(look) => Ok(Some(Look::BuiltIn(look))),
-        None if key == PLAIN_LOOK => Ok(Some(Look::Color)),
-        None => Err(table.wrong("look", "the key of a look, or \"color\"")),
+    match key {
+        CHECKER_LOOK => Ok(Some((Look::Checker, false))),
+        PLAIN_LOOK => Ok(Some((Look::Color, false))),
+        _ if REMOVED_LOOKS.contains(&key) => Ok(Some((Look::Checker, true))),
+        _ => Err(table.wrong("look", "\"checker\" or \"color\"")),
     }
 }
 
@@ -295,11 +299,21 @@ fn read_layer(mut table: Reader, ground: &Ground) -> Result<Layer, String> {
     let mut layer = Layer::new(slot as u8, name);
     // What a layer of a file does not say bounds nothing.
     layer.automatic = true;
-    if let Some(look) = read_look(&mut table)? {
+    let mut removed = false;
+    if let Some((look, of_earlier_version)) = read_look(&mut table)? {
         layer.look = look;
+        removed = of_earlier_version;
     }
     table.number("repeat_m", &mut layer.repeat_m)?;
     table.numbers("tint", &mut layer.tint)?;
+    if removed {
+        // The repeat was that of a picture, and pictures take white, which would
+        // leave the checker without a colour of its own.
+        layer.repeat_m = REPEAT_M;
+        if layer.tint == [1.0; 3] {
+            layer.tint = layer.default_tint();
+        }
+    }
     let mut biome = MAX_BIOMES as u32;
     table.count("biome", &mut biome)?;
     if biome != MAX_BIOMES as u32 {
@@ -851,6 +865,27 @@ mod tests {
         let (read, _) = load(&path).unwrap();
         assert!(read.ground == map.ground);
         assert!(read.paint == map.paint);
+        fs::remove_dir_all(&folder).unwrap();
+    }
+
+    /// A map of an earlier version names looks that the program no longer draws.
+    #[test]
+    fn a_removed_look_becomes_the_checker() {
+        let folder = std::env::temp_dir().join(format!("rustgine-looks-{}", std::process::id()));
+        fs::create_dir_all(&folder).unwrap();
+        let path = folder.join("looks.map.toml");
+        let mut map = TerrainMap::flat(64.0, 1.0);
+        let base = map.ground.layer_mut(BASE_SLOT).unwrap();
+        base.look = Look::Color;
+        base.repeat_m = 3.6;
+        base.tint = [1.0; 3];
+        save(&map, &World::default(), &path).unwrap();
+        let text = fs::read_to_string(&path).unwrap();
+        fs::write(&path, text.replace("look = \"color\"", "look = \"rock\"")).unwrap();
+        let (read, _) = load(&path).unwrap();
+        let base = read.ground.layer(BASE_SLOT).unwrap();
+        assert_eq!((base.look, base.repeat_m), (Look::Checker, REPEAT_M));
+        assert_eq!(base.tint, base.default_tint());
         fs::remove_dir_all(&folder).unwrap();
     }
 }
