@@ -395,8 +395,8 @@ pub struct CloudPast {
 /// ground_paint.hlsli.
 pub const GROUND_VECTORS: usize = 6;
 /// The looks past those of the program, as ground_paint.hlsli numbers them.
-const LOOK_COLOR: u32 = 6;
-const LOOK_MATERIAL: u32 = 7;
+const LOOK_COLOR: u32 = 7;
+const LOOK_MATERIAL: u32 = 8;
 /// The roughness of a layer of a plain colour.
 const PLAIN_ROUGHNESS: f32 = 0.95;
 /// What `groundBiomes` says of a layer without a biome.
@@ -447,23 +447,26 @@ impl GroundConstants {
             constants.biomes[slot / 8] |= biome << (4 * (slot % 8));
             let out = &mut constants.layers[GROUND_VECTORS * slot..][..GROUND_VECTORS];
             let [r, g, b] = layer.tint;
-            let look = match (layer.look, Look::fallback(layer.slot)) {
-                (Look::BuiltIn(look), _) => {
+            let look = match layer.look {
+                Look::BuiltIn(look) => {
                     out[0] = [r, g, b, 0.0];
                     out[1] = [layer.repeat_m / layer.look.repeat_m(), 0.0, 0.0, 0.0];
-                    look as u32
+                    look
                 }
                 // A material that is not there yet, or not any more, leaves the layer
-                // as the program draws the slot, or its plain colour.
-                (Look::Material(_), Look::BuiltIn(look)) => {
+                // its checker.
+                Look::Material(_) => {
                     out[0] = [r, g, b, 0.0];
                     out[1] = [1.0, 0.0, 0.0, 0.0];
-                    look as u32
+                    let Look::BuiltIn(checker) = Look::CHECKER else {
+                        unreachable!("the checker is a look of the program")
+                    };
+                    checker
                 }
-                _ => {
+                Look::Color => {
                     out[0] = [r, g, b, PLAIN_ROUGHNESS];
                     out[1] = [1.0, 1.0, 0.0, 0.0];
-                    LOOK_COLOR
+                    LOOK_COLOR as usize
                 }
             };
             for (rule, (band, spec)) in layer.rules.iter().zip(&RULES).enumerate() {

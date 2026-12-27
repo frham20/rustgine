@@ -22,6 +22,14 @@ float3 triplanarSlope(uint layer, float repeat, float3 p, float3 dx, float3 dy, 
     return w.x * float3(0,x.y,x.x) + w.y * float3(y.x,0,y.y) + w.z * float3(z.x,z.y,0);
 }
 
+// Squares of one by one, 1 on the white ones and 0 on the others, averaged over the
+// pixel, which covers `dx` by `dy` of them, so that they do not sparkle far off.
+float checker(float2 p, float2 dx, float2 dy) {
+    float2 width = abs(dx) + abs(dy) + 1e-3;
+    float2 i = 2 * (abs(frac((p - 0.5 * width) * 0.5) - 0.5) - abs(frac((p + 0.5 * width) * 0.5) - 0.5)) / width;
+    return 0.5 - 0.5 * i.x * i.y;
+}
+
 struct GeologySurface {
     float3 color;
     float3 normal;
@@ -71,9 +79,17 @@ GeologySurface groundSurfaceAt(float3 p, float3 n, bool painted) {
         float3 tint = layerData(slot, 0).rgb;
         // Of a look of the program: how much larger than its own its pictures repeat.
         float scale = layerData(slot, 1).x;
-        // Each look of the program is one picture, so that a layer is of one colour all
+        // Each look of the program is one pattern, so that a layer is of one colour all
         // over: the rock, the scree and the snow are added after the loop.
-        if (look == LOOK_MEADOW) {
+        if (look == LOOK_CHECKER) {
+            // From three sides, as the squares of a cliff stand upright.
+            float3 q = p / scale, qx = dx / scale, qy = dy / scale;
+            float white = w.x * checker(q.zy, qx.zy, qy.zy)
+                        + w.y * checker(q.xz, qx.xz, qy.xz)
+                        + w.z * checker(q.xy, qx.xy, qy.xy);
+            base += share * tint * lerp(0.6, 1.0, white);
+            roughness += share * 0.95;
+        } else if (look == LOOK_MEADOW) {
             float repeat = 2.0 * scale;
             float3 meadow = sampleTile(0, xz / repeat, dx.xz / repeat, dy.xz / repeat);
             // The same colour as the blades as their coverage thins.

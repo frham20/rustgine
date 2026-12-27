@@ -400,7 +400,7 @@ fn set_layer(state: &EditorState, layer: &mut Layer, args: Args) -> Result<(), S
         match args.text("material")? {
             None => {
                 if matches!(layer.look, Look::Material(_)) {
-                    layer.look = Look::fallback(layer.slot);
+                    layer.look = Look::CHECKER;
                 }
             }
             Some(name) => {

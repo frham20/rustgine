@@ -13,8 +13,7 @@ use crate::{
 /// the paint and the shaders know it wherever it is in the stack.
 pub const LAYERS: usize = 16;
 
-/// The slots of the layers of a new map. The first six are those of the looks of the
-/// program.
+/// The slots of the layers of a new map.
 pub const MEADOW_SLOT: u8 = 0;
 pub const FOREST_FLOOR_SLOT: u8 = 1;
 pub const EARTH_SLOT: u8 = 2;
@@ -36,7 +35,7 @@ pub struct BuiltIn {
 /// The looks of the program, by their numbers in ground_layers.hlsli.
 /// What files and tools call `Look::Color`, as they call the others by their keys.
 pub const PLAIN_LOOK: &str = "color";
-pub const BUILT_IN: [BuiltIn; 6] = [
+pub const BUILT_IN: [BuiltIn; 7] = [
     BuiltIn {
         name: "Meadow",
         key: "meadow",
@@ -67,6 +66,12 @@ pub const BUILT_IN: [BuiltIn; 6] = [
         key: "snow",
         repeat_m: 4.0,
     },
+    // Squares of one metre, of white and of grey, under the tint of the layer.
+    BuiltIn {
+        name: "Checker",
+        key: "checker",
+        repeat_m: 2.0,
+    },
 ];
 
 /// What a layer looks like.
@@ -81,15 +86,14 @@ pub enum Look {
 }
 
 impl Look {
-    /// The look of the program that the layer of `slot` takes while it has a material
-    /// that the library lacks: that of the layer which a new map has at the slot.
-    pub fn fallback(slot: u8) -> Self {
-        match slot {
-            0..=SNOW_SLOT => Self::BuiltIn(usize::from(slot)),
-            HIGH_ROCK_SLOT => Self::BuiltIn(usize::from(ROCK_SLOT)),
-            SHORE_SLOT => Self::BuiltIn(usize::from(EARTH_SLOT)),
-            _ => Self::Color,
-        }
+    /// The look of every layer until another is chosen, and of one whose material the
+    /// library lacks.
+    pub const CHECKER: Self = Self::BuiltIn(6);
+
+    /// Whether the layer shows its tint as its colour, and not pictures that the tint
+    /// multiplies.
+    pub fn is_bare(self) -> bool {
+        matches!(self, Self::CHECKER | Self::Color)
     }
 
     /// The size of one repeat until another is chosen, in metres.
@@ -103,8 +107,8 @@ impl Look {
 
 /// The least and the most metres that one repeat of a look covers.
 pub const REPEAT_RANGE: [f32; 2] = [0.25, 64.0];
-/// The colour of a new layer: dry sand.
-const NEW_COLOR: [f32; 3] = [0.42, 0.34, 0.21];
+/// The tint of a new layer: dry sand.
+const NEW_TINT: [f32; 3] = [0.42, 0.34, 0.21];
 
 /// The part of the values of a rule where a layer lies: all of it between `from` and
 /// `to`, none of it `fade` beyond them. A bound at the end of the range of the rule
@@ -244,13 +248,14 @@ pub struct Layer {
 }
 
 impl Layer {
-    fn built_in(slot: u8, look: usize) -> Self {
+    /// A layer of a new map: the checker under its tint, placed by its rules.
+    fn of_new_map(slot: u8, name: &str, tint: [f32; 3]) -> Self {
         Self {
             slot,
-            name: BUILT_IN[look].name.to_owned(),
-            look: Look::BuiltIn(look),
-            repeat_m: BUILT_IN[look].repeat_m,
-            tint: [1.0; 3],
+            name: name.to_owned(),
+            look: Look::CHECKER,
+            repeat_m: Look::CHECKER.repeat_m(),
+            tint,
             biome: None,
             automatic: true,
             amount: 1.0,
@@ -262,16 +267,21 @@ impl Layer {
         }
     }
 
+    /// The tint that the layer of this name has on a new map, or else that of a new
+    /// layer.
+    pub fn default_tint(&self) -> [f32; 3] {
+        let mut layers = Ground::default().layers.into_iter();
+        let found = layers.find(|new| new.name.eq_ignore_ascii_case(&self.name));
+        found.map_or(NEW_TINT, |new| new.tint)
+    }
+
     /// A layer as it is added: only the brush places it.
     pub fn new(slot: u8, name: String) -> Self {
         Self {
             slot,
             name,
-            look: Look::Color,
-            repeat_m: Look::Color.repeat_m(),
-            tint: NEW_COLOR,
             automatic: false,
-            ..Self::built_in(slot, 0)
+            ..Self::of_new_map(slot, "", NEW_TINT)
         }
     }
 
@@ -317,47 +327,40 @@ pub struct Ground {
 impl Default for Ground {
     /// The stack of a new map.
     fn default() -> Self {
-        let layer = Layer::built_in;
+        // The tints tell the layers apart on their checker.
+        let layer = Layer::of_new_map;
         let meadow = Layer {
             biome: Some(0),
-            ..layer(MEADOW_SLOT, 0)
+            ..layer(MEADOW_SLOT, "Meadow", [0.054, 0.104, 0.023])
         };
         // Only the brush places it on a new map.
         let forest_floor = Layer {
             automatic: false,
-            ..layer(FOREST_FLOOR_SLOT, 1)
+            ..layer(FOREST_FLOOR_SLOT, "Forest floor", [0.083, 0.049, 0.019])
         };
         // Above the line where the forest of the meadow ends.
         let alpine = Layer {
-            name: "Alpine meadow".to_owned(),
             biome: Some(1),
-            ..layer(ALPINE_SLOT, 0)
+            ..layer(ALPINE_SLOT, "Alpine meadow", [0.11, 0.14, 0.045])
         }
         .band(ALTITUDE, 500.0, 3000.0, 110.0);
-        let earth = layer(EARTH_SLOT, 2)
+        let earth = layer(EARTH_SLOT, "Earth and gravel", [0.26, 0.16, 0.082])
             .band(SLOPE, 34.0, 90.0, 8.0)
             .patched(38.0, 0.5);
-        let shore = Layer {
-            name: "Shore".to_owned(),
-            ..layer(SHORE_SLOT, 2)
-        }
-        .band(ALTITUDE, -50.0, 2.4, 2.1);
-        let rock = layer(ROCK_SLOT, 3)
+        let shore = layer(SHORE_SLOT, "Shore", [0.45, 0.33, 0.16]).band(ALTITUDE, -50.0, 2.4, 2.1);
+        let rock = layer(ROCK_SLOT, "Rock", [0.19, 0.18, 0.17])
             .band(SLOPE, 38.0, 90.0, 6.0)
             .patched(38.0, 0.2);
-        let high_rock = Layer {
-            name: "High rock".to_owned(),
-            ..layer(HIGH_ROCK_SLOT, 3)
-        }
-        .band(ALTITUDE, 460.0, 3000.0, 150.0)
-        .band(SLOPE, 24.0, 90.0, 7.0)
-        .patched(60.0, 0.3);
-        let scree = layer(SCREE_SLOT, 4)
+        let high_rock = layer(HIGH_ROCK_SLOT, "High rock", [0.3, 0.31, 0.33])
+            .band(ALTITUDE, 460.0, 3000.0, 150.0)
+            .band(SLOPE, 24.0, 90.0, 7.0)
+            .patched(60.0, 0.3);
+        let scree = layer(SCREE_SLOT, "Scree and pebbles", [0.43, 0.38, 0.3])
             .band(ALTITUDE, 365.0, 3000.0, 145.0)
             .band(SLOPE, 12.0, 42.0, 6.0)
             .band(RELIEF, 0.8, 1.0, 0.15)
             .patched(21.0, 0.5);
-        let snow = layer(SNOW_SLOT, 5)
+        let snow = layer(SNOW_SLOT, "Snow", [1.0; 3])
             .band(ALTITUDE, 570.0, 3000.0, 140.0)
             .band(SLOPE, 0.0, 47.0, 10.0)
             .band(RELIEF, 0.42, 1.0, 0.15)

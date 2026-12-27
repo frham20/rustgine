@@ -32,6 +32,7 @@ const SWATCHES: [[f32; 3]; BUILT_IN.len()] = [
     [0.47, 0.45, 0.43],
     [0.62, 0.58, 0.52],
     [0.91, 0.93, 0.95],
+    [0.90, 0.90, 0.90],
 ];
 /// The height of a button of the brushes, in interface units.
 const TOOL_HEIGHT: f32 = 40.0;
@@ -485,12 +486,15 @@ fn look_choice(
     column: f32,
 ) {
     let entries = state.materials.entries();
-    let mut looks: Vec<Look> = (0..BUILT_IN.len()).map(Look::BuiltIn).collect();
+    let mut looks = vec![Look::CHECKER];
+    let mut names = vec!["Checker".to_owned()];
+    for (look, built_in) in BUILT_IN.iter().enumerate() {
+        if Look::BuiltIn(look) != Look::CHECKER {
+            looks.push(Look::BuiltIn(look));
+            names.push(format!("Built-in: {}", built_in.name));
+        }
+    }
     looks.push(Look::Color);
-    let mut names: Vec<String> = BUILT_IN
-        .iter()
-        .map(|look| format!("Default: {}", look.name))
-        .collect();
     names.push("Plain colour".to_owned());
     for entry in entries {
         looks.push(Look::Material(entry.id));
@@ -510,15 +514,22 @@ fn look_choice(
         if layer.repeat_m == layer.look.repeat_m() {
             layer.repeat_m = looks[chosen].repeat_m();
         }
+        // The tint that colours a checker would darken pictures, which take white.
+        let own = layer.default_tint();
+        match (layer.look.is_bare(), looks[chosen].is_bare()) {
+            (true, false) if layer.tint == own => layer.tint = [1.0; 3],
+            (false, true) if layer.tint == [1.0; 3] => layer.tint = own,
+            _ => {}
+        }
         layer.look = looks[chosen];
     }
     tooltip(
         ui,
-        "A look that the program draws, a plain colour or a material of the Asset Library. \
-         The metalness and the cut out of a material are not used on the ground.",
+        "A checker of the tint, a look that the program draws, a plain colour or a material \
+         of the Asset Library. The metalness and the cut out of a material are not used on the ground.",
     );
     if known.is_none() {
-        ui.text_warning("The layer takes the look of the program until the material is back.");
+        ui.text_warning("The layer shows its checker until the material is back.");
     }
     if let (Look::Material(id), Some(_)) = (layer.look, known) {
         label(ui, column, "");

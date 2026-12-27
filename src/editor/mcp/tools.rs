@@ -222,7 +222,8 @@ pub fn list_all() -> Value {
         entries.extend(asset_values());
         properties(entries)
     };
-    let layer_keys = "\"look\" (meadow, forest_floor, earth, rock, scree, snow or color), \
+    let layer_keys = "\"look\" (checker, the look of a new layer: 1 m squares under the tint; meadow, forest_floor, \
+                      earth, rock, scree, snow or color), \
                       \"material\" (library material name, or null), \"repeat_m\" (metres of one \
                       repeat, 0.25 to 64), \"tint\" ([r, g, b] linear), \"biome\" (name of a biome of \
                       the map or of the library, whose grass, plants and trees grow on the \
