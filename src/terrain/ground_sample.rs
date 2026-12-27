@@ -1,9 +1,8 @@
 //! Where the layers of the ground lie, worked out on the CPU for what the forest sows:
-//! the rules and the noise of `ground_stack.hlsli`, which places what is drawn.
+//! the rules of `ground_stack.hlsli`, which places what is drawn.
 
 use super::{
-    ground::{Ground, Layer, ALTITUDE, LAYERS, MAX_BIOMES, RELIEF, RULES, SLOPE},
-    landforms::{relief, RELIEF_REACH_M},
+    ground::{Ground, Layer, ALTITUDE, LAYERS, MAX_BIOMES, RULES, SLOPE},
     map::TerrainMap,
     math::smoothstep,
 };
@@ -18,16 +17,8 @@ pub struct Place {
 
 impl Place {
     /// The place at `xz`, of elevation `height`, where the ground rises by `gradient`
-    /// metres a metre, with the shelter and scree sources of `landforms::relief` and
-    /// `wet`, how much of it is water and banks.
-    pub fn new(
-        xz: Vec2,
-        height: f32,
-        gradient: Vec2,
-        [shelter, source]: [f32; 2],
-        wet: f32,
-        water_level: f32,
-    ) -> Self {
+    /// metres a metre, with `wet`, how much of it is water and banks.
+    pub fn new(xz: Vec2, height: f32, gradient: Vec2, wet: f32, water_level: f32) -> Self {
         // The part of the unit normal of the ground that lies in the plane.
         let normal = -gradient / (1.0 + gradient.length_squared()).sqrt();
         let slope = normal.length();
@@ -36,7 +27,6 @@ impl Place {
         let mut values = [0.0; RULES.len()];
         values[ALTITUDE] = altitude;
         values[SLOPE] = slope.min(1.0).asin().to_degrees();
-        values[RELIEF] = (0.7 * shelter).max(source);
         Self { xz, values }
     }
 
@@ -48,35 +38,8 @@ impl Place {
             map.height_at(xz + Vec2::X * 4.0) - height,
             map.height_at(xz + Vec2::Y * 4.0) - height,
         ) / 4.0;
-        let relief = relief(height, RELIEF_REACH_M, |d| {
-            RELIEF_REACH_M.map(|reach| map.height_at(xz + d.as_vec2() * reach))
-        });
-        Self::new(xz, height, gradient, relief, 0.0, water_level)
+        Self::new(xz, height, gradient, 0.0, water_level)
     }
-}
-
-/// `terrainHash` of the shaders.
-fn hash(lattice: Vec2) -> f32 {
-    let fract = |v: f32| v - v.floor();
-    let mut p = [
-        fract(lattice.x * 0.1031),
-        fract(lattice.y * 0.1030),
-        fract(lattice.x * 0.0973),
-    ];
-    let spread = p[0] * (p[1] + 33.33) + p[1] * (p[0] + 33.33) + p[2] * (p[2] + 33.33);
-    p = p.map(|v| v + spread);
-    fract((p[0] + p[1]) * p[2])
-}
-
-/// `mottling` of the shaders.
-fn mottling(p: Vec2) -> f32 {
-    let lattice = p.floor();
-    let t = p - lattice;
-    let t = t * t * (3.0 - 2.0 * t);
-    let at = |x, y| hash(lattice + Vec2::new(x, y));
-    let near = at(0.0, 0.0) + t.x * (at(1.0, 0.0) - at(0.0, 0.0));
-    let far = at(0.0, 1.0) + t.x * (at(1.0, 1.0) - at(0.0, 1.0));
-    near + t.y * (far - near)
 }
 
 /// The share of what is above the layers under it that the rules give to a layer.
@@ -89,13 +52,7 @@ fn rule_weight(layer: &Layer, place: &Place) -> f32 {
         let [low, full, last, gone] = rule.edges(*band);
         weight *= smoothstep(low, full, value) * (1.0 - smoothstep(last, gone, value));
     }
-    let patches = layer.patches;
-    if weight <= 0.0 || patches.strength <= 0.0 {
-        return weight;
-    }
-    let at = place.xz / patches.size_m + Vec2::new(17.0, 83.0) * (f32::from(layer.slot) + 1.0);
-    let kept = smoothstep(0.35, 0.65, mottling(at));
-    weight * (1.0 + patches.strength * (kept - 1.0))
+    weight
 }
 
 impl Ground {

@@ -393,7 +393,7 @@ pub struct CloudPast {
 
 /// The vectors that say what one layer of the ground is: `GROUND_VECTORS` of
 /// ground_paint.hlsli.
-pub const GROUND_VECTORS: usize = 6;
+pub const GROUND_VECTORS: usize = 5;
 /// The looks past those of the program, as ground_paint.hlsli numbers them.
 const LOOK_COLOR: u32 = 7;
 const LOOK_MATERIAL: u32 = 8;
@@ -409,7 +409,7 @@ pub struct GroundConstants {
     /// By slot: the colour and roughness of the layer; its repeats per metre, the
     /// strength of its relief and its flags, or for a look of the program how much
     /// larger its pictures repeat; the edges of each of the `RULES`; then its amount,
-    /// its patches per metre, their strength and its look.
+    /// two unused and its look.
     pub layers: [[f32; 4]; GROUND_VECTORS * LAYERS],
     /// The slots of the stack, from the bottom up.
     order: [[u32; 4]; LAYERS / 4],
@@ -476,12 +476,7 @@ impl GroundConstants {
                 true => layer.amount,
                 false => 0.0,
             };
-            out[5] = [
-                amount,
-                1.0 / layer.patches.size_m,
-                layer.patches.strength,
-                look as f32,
-            ];
+            out[4] = [amount, 0.0, 0.0, look as f32];
         }
         constants
     }
@@ -493,7 +488,7 @@ impl GroundConstants {
         let out = &mut self.layers[GROUND_VECTORS * usize::from(slot)..][..GROUND_VECTORS];
         out[0] = color;
         out[1] = maps;
-        out[5][3] = LOOK_MATERIAL as f32;
+        out[4][3] = LOOK_MATERIAL as f32;
     }
 }
 

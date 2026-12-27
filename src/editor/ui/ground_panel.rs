@@ -17,9 +17,7 @@ use crate::{
         tools::paint_tool::{Mode, MAX_RADIUS_M, MAX_STRENGTH, MIN_RADIUS_M, MIN_STRENGTH},
         EditorState,
     },
-    terrain::ground::{
-        Ground, Layer, Look, BUILT_IN, LAYERS, PATCH_SIZE_RANGE, REPEAT_RANGE, RULES,
-    },
+    terrain::ground::{Ground, Layer, Look, BUILT_IN, LAYERS, REPEAT_RANGE, RULES},
 };
 
 /// The gamma that the colour of the picker is shown with.
@@ -245,7 +243,7 @@ fn look(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
     let Some(layer) = ground.layer_mut(slot) else {
         return;
     };
-    let column = value_column(ui, &["Patch size"]);
+    let column = value_column(ui, &["Automatic"]);
     label(ui, column, "Name");
     ui.field(&format!("##layer_name{slot}"), "Name", &mut layer.name);
     look_choice(ui, state, shell, layer, column);
@@ -292,7 +290,7 @@ fn placement(ui: &Ui, state: &mut EditorState) {
         return;
     }
     let layer = &mut ground.layers[place];
-    let column = value_column(ui, &["Patch size"]);
+    let column = value_column(ui, &["Automatic"]);
     toggle(
         ui,
         column,
@@ -369,29 +367,6 @@ fn placement(ui: &Ui, state: &mut EditorState) {
             *band = shown;
         }
     }
-    label(ui, column, "Patches");
-    slider(
-        ui,
-        &format!("##layer_patches{slot}"),
-        0.0,
-        1.0,
-        "%.2f",
-        &mut layer.patches.strength,
-    );
-    tooltip(ui, "0 leaves the layer whole, 1 leaves only patches of it.");
-    label(ui, column, "Patch size");
-    {
-        let _whole = ui.disabled(layer.patches.strength == 0.0);
-        let [least, most] = PATCH_SIZE_RANGE;
-        logarithmic(
-            ui,
-            &format!("##layer_patch_size{slot}"),
-            least,
-            most,
-            "%.0f m",
-            &mut layer.patches.size_m,
-        );
-    }
     state.edit_ground(ground);
 }
 
@@ -425,7 +400,7 @@ fn biome(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
         .iter()
         .position(|choice| *choice == worn)
         .unwrap_or(0);
-    let column = value_column(ui, &["Patch size"]);
+    let column = value_column(ui, &["Automatic"]);
     label(ui, column, "Biome");
     let picked = ui.combo(&format!("##layer_biome{slot}"), &mut chosen, &names);
     tooltip(

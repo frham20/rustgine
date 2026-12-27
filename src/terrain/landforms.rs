@@ -1,5 +1,5 @@
-//! The landform maps of a map and of its surroundings: shelter, scree sources,
-//! forest density and water, which the terrain shader reads for its materials.
+//! The landform maps of a map and of its surroundings: forest density and water, which
+//! the terrain shader reads for its materials.
 
 use super::{
     ground_sample::Place,
@@ -8,42 +8,13 @@ use super::{
     surroundings::Surroundings,
     water::Water,
 };
-use glam::{IVec2, UVec2, Vec2};
+use glam::{UVec2, Vec2};
 use rayon::prelude::*;
 
 /// The share of its forest that a place keeps for the water: none at its level, all from
 /// 13 m above it.
 pub fn shore_room(altitude: f32, water_level: f32) -> f32 {
     smoothstep(water_level + 2.0, water_level + 13.0, altitude)
-}
-
-/// Shelter and scree sources at a place of elevation `center`, from the elevations
-/// `near` and `far` metres from it in eight directions, which `around` gives for one.
-pub fn relief(center: f32, [near, far]: [f32; 2], around: impl Fn(IVec2) -> [f32; 2]) -> [f32; 2] {
-    let mut hollow = 0.0;
-    let mut cliff = 0.0_f32;
-    for (x, z) in [
-        (1, 0),
-        (-1, 0),
-        (0, 1),
-        (0, -1),
-        (1, 1),
-        (1, -1),
-        (-1, 1),
-        (-1, -1),
-    ] {
-        let direction = IVec2::new(x, z);
-        let length = direction.as_vec2().length();
-        let [mid, high] = around(direction);
-        hollow += 0.55 * (mid - center) / (length * near) + 0.45 * (high - center) / (length * far);
-        if mid > center {
-            cliff = cliff.max((high - mid) / (length * (far - near)));
-        }
-    }
-    [
-        smoothstep(-0.04, 0.20, hollow / 8.0),
-        smoothstep(0.47, 1.02, cliff),
-    ]
 }
 
 /// The texels of `rects`, on a map of `side` texels a side, as rectangles that do not
@@ -91,9 +62,6 @@ fn union(side: u32, rects: impl Iterator<Item = DirtyRect>) -> Vec<DirtyRect> {
 
 // Metres per texel of the inner landform map of a 5 km terrain.
 const INNER_TEXEL_M: f32 = 5_000.0 / 256.0;
-/// How far the relief of a place of the map is read, in metres.
-pub const RELIEF_REACH_M: [f32; 2] = [3.0 * INNER_TEXEL_M, 8.0 * INNER_TEXEL_M];
-
 /// Side of the area that the outer landform map covers.
 pub fn outer_span(side_m: f32) -> f32 {
     side_m + 27_000.0
@@ -101,8 +69,8 @@ pub fn outer_span(side_m: f32) -> f32 {
 
 /// The CPU side of the two landform maps, kept so that an edit only computes the
 /// texels that it can change. Texel centers cover the basin and the outer ranges
-/// independently. Channels record shelter, uphill scree sources, the density
-/// used to scatter trees and the share of water and its banks.
+/// independently. The first two channels are unused, then the density used to scatter
+/// trees and the share of water and its banks.
 #[derive(Clone)]
 pub struct Landforms {
     /// Texels per side of both maps.
@@ -125,9 +93,6 @@ struct Grid {
     span: f32,
     step: f32,
     inner: bool,
-    // Sample offsets in texels that keep their reach in metres.
-    near: i32,
-    far: i32,
 }
 
 impl Grid {
@@ -139,20 +104,11 @@ impl Grid {
             outer_span(map.side_m())
         };
         let step = span / side as f32;
-        let (near_m, far_m) = if inner {
-            RELIEF_REACH_M.into()
-        } else {
-            (125.0, 375.0)
-        };
-        let near = ((near_m / step).round() as i32).max(1);
-        let far = ((far_m / step).round() as i32).max(near + 1);
         Self {
             side: side as i32,
             span,
             step,
             inner,
-            near,
-            far,
         }
     }
 
@@ -179,11 +135,12 @@ impl Grid {
         }
     }
 
-    // The texels whose analysis reads an elevation of `texels`.
+    // The texels whose analysis reads an elevation of `texels`: those beside them, for
+    // the slope.
     fn analysis_of(&self, texels: DirtyRect) -> DirtyRect {
         DirtyRect {
-            min: texels.min.saturating_sub(UVec2::splat(self.far as u32)),
-            max: (texels.max + self.far as u32).min(UVec2::splat(self.side as u32)),
+            min: texels.min.saturating_sub(UVec2::ONE),
+            max: (texels.max + 1).min(UVec2::splat(self.side as u32)),
         }
     }
 
@@ -219,7 +176,7 @@ impl Grid {
         water: Option<&Water>,
         texels: DirtyRect,
     ) -> Vec<u8> {
-        let (side, step, near, far) = (self.side, self.step, self.near, self.far);
+        let (side, step) = (self.side, self.step);
         let height =
             |x: i32, z: i32| heights[(z.clamp(0, side - 1) * side + x.clamp(0, side - 1)) as usize];
         let (min, size) = (texels.min.as_ivec2(), (texels.max - texels.min).as_ivec2());
@@ -231,10 +188,6 @@ impl Grid {
             .flat_map_iter(|i| {
                 let (x, z) = (min.x + i % size.x, min.y + i / size.x);
                 let center = height(x, z);
-                let reach = [near as f32 * step, far as f32 * step];
-                let [shelter, source] = relief(center, reach, |d| {
-                    [near, far].map(|out| height(x + out * d.x, z + out * d.y))
-                });
                 let p = self.world(x, z);
                 let wet = water.map_or(0.0, |water| water.cover_at(around.map, p, step));
                 let canopy = if conifers {
@@ -242,14 +195,12 @@ impl Grid {
                         height(x + 1, z) - height(x - 1, z),
                         height(x, z + 1) - height(x, z - 1),
                     ) / (2.0 * step);
-                    let place =
-                        Place::new(p, center, slope, [shelter, source], wet, around.water_level);
+                    let place = Place::new(p, center, slope, wet, around.water_level);
                     shore_room(center, around.water_level) * ground.canopy_at(around.map, &place)
                 } else {
                     0.0
                 };
-                [shelter, source, canopy.min(1.0) * (1.0 - wet), wet]
-                    .map(|v| (255.0 * v).round() as u8)
+                [0.0, 0.0, canopy.min(1.0) * (1.0 - wet), wet].map(|v| (255.0 * v).round() as u8)
             })
             .collect()
     }

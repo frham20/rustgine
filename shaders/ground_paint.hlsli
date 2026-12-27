@@ -18,7 +18,7 @@ static const uint LOOK_CHECKER = 6;
 
 // The layers, each at its slot, whatever its place in the stack.
 float4 layerData(uint slot, uint at) { return groundLayers[GROUND_VECTORS * slot + at]; }
-uint layerLook(uint slot) { return uint(layerData(slot, 5).w); }
+uint layerLook(uint slot) { return uint(layerData(slot, 4).w); }
 bool layerGrass(uint slot) { return (groundGrass >> slot) & 1; }
 
 // The biomes of the layers, whose grass each has its own.

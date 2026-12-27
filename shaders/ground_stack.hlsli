@@ -5,23 +5,17 @@
 
 // What the rules know of a place of the ground.
 struct GroundPlace {
-    float2 xz;
-    float footprint; // Metres to a pixel.
     float altitude;  // Above the water, in metres,
-    float slope;     // in degrees,
-    float relief;    // from 0, a crest or open ground, over hollows to 1, the foot of a cliff.
+    float slope;     // in degrees.
 };
 
-GroundPlace groundPlace(float3 world, float3 n, float4 land, float footprint) {
+GroundPlace groundPlace(float3 world, float3 n, float4 land) {
     GroundPlace place;
-    place.xz = world.xz;
-    place.footprint = footprint;
     float slope = length(n.xz);
     // The banks of the rivers and of the lakes count as at the water.
     float altitude = world.y - lakeLevel;
     place.altitude = min(altitude, altitude * (1 - smoothstep(0.04, 0.5, land.a)));
     place.slope = degrees(asin(min(slope, 1)));
-    place.relief = max(0.7 * land.r, land.g);
     return place;
 }
 
@@ -32,16 +26,10 @@ float bandWeight(float value, float4 band) {
 
 // The share of what is above the layers under it that the rules give to a layer.
 float ruleWeight(uint slot, GroundPlace place) {
-    float4 look = layerData(slot, 5); // Amount, patches per metre, their strength.
-    float weight = look.x;
+    float weight = layerData(slot, 4).x;
     [branch] if (weight <= 0) return 0;
-    weight *= bandWeight(place.altitude, layerData(slot, 2))
-            * bandWeight(place.slope, layerData(slot, 3))
-            * bandWeight(place.relief, layerData(slot, 4));
-    [branch] if (weight <= 0 || look.z <= 0) return weight;
-    float patches = filteredMottling(place.xz * look.y + float2(17, 83) * (slot + 1),
-                                     place.footprint * look.y);
-    return weight * lerp(1, smoothstep(0.35, 0.65, patches), look.z);
+    return weight * bandWeight(place.altitude, layerData(slot, 2))
+                  * bandWeight(place.slope, layerData(slot, 3));
 }
 
 // The share of each layer, by slot, at a place. They add up to 1.

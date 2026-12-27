@@ -44,7 +44,6 @@
 //! automatic = true          # placed by the rules, and not only by the brush
 //! amount = 1.0
 //! slope = [38.0, 90.0, 6.0] # from, to and fade, of each rule that bounds the layer
-//! patches = [38.0, 0.2]     # their size and strength, if it has any
 //!
 //! [[road_points]]
 //! id = 1
@@ -79,9 +78,7 @@ use crate::{
     roads::network::{Height, Point, PointId, Road, RoadId, RoadNetwork, Style, Surface, HEIGHT_M},
     terrain::{
         generator::hydrology::RiverParams,
-        ground::{
-            Band, Ground, Layer, Look, Patches, BUILT_IN, LAYERS, MAX_BIOMES, PLAIN_LOOK, RULES,
-        },
+        ground::{Band, Ground, Layer, Look, BUILT_IN, LAYERS, MAX_BIOMES, PLAIN_LOOK, RULES},
         map::TerrainMap,
         paint::Paint,
         trees::{ErasedDisc, PlacedTree, TreeLayer, ANY_SPECIES},
@@ -232,10 +229,6 @@ fn layer_table(layer: &Layer) -> Table {
             table[rule.key] = text_file::numbers(&[from, to, fade]);
         }
     }
-    if layer.patches.strength > 0.0 {
-        let Patches { size_m, strength } = layer.patches;
-        table["patches"] = text_file::numbers(&[size_m, strength]);
-    }
     table
 }
 
@@ -327,12 +320,10 @@ fn read_layer(mut table: Reader, ground: &Ground) -> Result<Layer, String> {
             *band = Some(Band { from, to, fade });
         }
     }
-    // Maps of earlier versions bound some layers by a moisture, which there is no longer.
+    // Maps of earlier versions have rules and patches that there are no longer.
     table.numbers("moisture", &mut [0.0; 3])?;
-    let mut patches = [layer.patches.size_m, layer.patches.strength];
-    table.numbers("patches", &mut patches)?;
-    let [size_m, strength] = patches;
-    layer.patches = Patches { size_m, strength };
+    table.numbers("relief", &mut [0.0; 3])?;
+    table.numbers("patches", &mut [0.0; 2])?;
     table.finish()?;
     Ok(layer.clamped())
 }
@@ -817,7 +808,7 @@ mod tests {
     use crate::{
         ecs::id::MaterialId,
         terrain::{
-            ground::{EARTH_SLOT, RELIEF},
+            ground::{EARTH_SLOT, SLOPE},
             map::DirtyRect,
         },
     };
@@ -836,7 +827,7 @@ mod tests {
         let earth = map.ground.layer_mut(EARTH_SLOT).unwrap();
         earth.look = Look::Material(MaterialId::random());
         earth.repeat_m = 3.5;
-        earth.rules[RELIEF] = Some(Band {
+        earth.rules[SLOPE] = Some(Band {
             from: 0.25,
             to: 0.5,
             fade: 0.125,

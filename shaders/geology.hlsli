@@ -50,7 +50,7 @@ GeologySurface groundSurfaceAt(float3 p, float3 n, bool painted) {
     GroundPaint paint = (GroundPaint)0;
     [branch] if (painted) paint = groundPaintAt(xz, footprint);
     float4 land = landformsAt(xz, dx.xz, dy.xz);
-    GroundPlace place = groundPlace(p, n, land, footprint);
+    GroundPlace place = groundPlace(p, n, land);
     float shares[GROUND_LAYERS];
     groundShares(place, paint, shares);
 

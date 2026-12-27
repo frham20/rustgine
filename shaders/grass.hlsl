@@ -164,7 +164,7 @@ bool growBlade(Patch patch, uint bladeIndex, out Blade blade) {
     float4 land = landforms.SampleLevel(landformSampler, float3(pairRoot * mapExtent.x + 0.5, 0), 0);
     float shares[GROUND_LAYERS];
     float3 pairWorld = float3(pairRoot.x, pairGround.x, pairRoot.y);
-    groundShares(groundPlace(pairWorld, normalize(pairGround.yzw), land, 0),
+    groundShares(groundPlace(pairWorld, normalize(pairGround.yzw), land),
                  groundPaintAt(pairRoot, 0), shares);
     float grassy, dense;
     uint biome = biomeAt(shares, random01(pairSeed + 10), grassy, dense);

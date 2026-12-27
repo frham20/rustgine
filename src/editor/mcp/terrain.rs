@@ -20,10 +20,7 @@ use crate::{
     mcp::{Content, Reply},
     terrain::{
         generator::Preset,
-        ground::{
-            Ground, Layer, Look, Patches, BUILT_IN, LAYERS, PATCH_SIZE_RANGE, PLAIN_LOOK,
-            REPEAT_RANGE, RULES,
-        },
+        ground::{Ground, Layer, Look, BUILT_IN, LAYERS, PLAIN_LOOK, REPEAT_RANGE, RULES},
         map::{TerrainMap, MAX_SIDE_M, MAX_STEP_M, MIN_SIDE_M, MIN_STEP_M},
         trees::{Area, PlacedTree, ANY_SPECIES, MAX_PLACED},
         vista::{VistaKind, VistaParams},
@@ -330,10 +327,6 @@ fn layer_value(state: &EditorState, layer: &Layer) -> Value {
         "biome": state.map.ground.biome_of(layer).map(|biome| &biome.name),
         "automatic": layer.automatic,
         "amount": rounded(layer.amount),
-        "patches": {
-            "size_m": rounded(layer.patches.size_m),
-            "strength": rounded(layer.patches.strength),
-        },
     });
     for (band, rule) in layer.rules.iter().zip(&RULES) {
         value[rule.key] = match band {
@@ -372,7 +365,7 @@ pub fn get_ground(context: &mut Context, args: Args) -> Answer {
 }
 
 /// The keys of a layer that `set_ground` takes, the names of the layers aside.
-const LAYER_KEYS: [&str; 11] = [
+const LAYER_KEYS: [&str; 9] = [
     "look",
     "material",
     "repeat_m",
@@ -380,10 +373,8 @@ const LAYER_KEYS: [&str; 11] = [
     "biome",
     "automatic",
     "amount",
-    "patches",
     "altitude",
     "slope",
-    "relief",
 ];
 
 /// Changes a layer as `args` say.
@@ -419,12 +410,6 @@ fn set_layer(state: &EditorState, layer: &mut Layer, args: Args) -> Result<(), S
     layer.tint = args.color("tint")?.unwrap_or(layer.tint);
     layer.automatic = args.flag("automatic")?.unwrap_or(layer.automatic);
     layer.amount = args.within("amount", [0.0, 1.0], layer.amount)?;
-    if let Some(patches) = args.object("patches")? {
-        patches.only(&["size_m", "strength"])?;
-        let Patches { size_m, strength } = &mut layer.patches;
-        *size_m = patches.within("size_m", PATCH_SIZE_RANGE, *size_m)?;
-        *strength = patches.within("strength", [0.0, 1.0], *strength)?;
-    }
     for (band, rule) in layer.rules.iter_mut().zip(&RULES) {
         if !args.has(rule.key) {
             continue;

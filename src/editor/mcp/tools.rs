@@ -229,9 +229,7 @@ pub fn list_all() -> Value {
                       the map or of the library, whose grass, plants and trees grow on the \
                       layer, or null), \"automatic\" (whether its rules place it, or only \
                       the brush), \"amount\" (0 to 1), \"altitude\" (metres above the water), \
-                      \"slope\" (degrees), \"relief\" (0 to 1: 0 on \
-                      crests, 1 in hollows and at the foot of cliffs), each {\"from\", \"to\", \
-                      \"fade\"} or null to bound nothing, \"patches\" {\"size_m\", \"strength\"}, \
+                      \"slope\" (degrees), each {\"from\", \"to\", \"fade\"} or null to bound nothing, \
                       \"position\" (place in the stack, 0 at the bottom)";
     let tree_of_biome = "Each entry: \"tree\" or \"model\" (library asset name), \"share\" (0 to \
                          100, relative), \"height_min_m\"/\"height_max_m\" for trees, \

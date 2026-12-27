@@ -135,10 +135,9 @@ pub struct Rule {
 
 pub const ALTITUDE: usize = 0;
 pub const SLOPE: usize = 1;
-pub const RELIEF: usize = 2;
 
 /// The rules that every layer has, in the order of `Layer::rules`.
-pub const RULES: [Rule; 3] = [
+pub const RULES: [Rule; 2] = [
     Rule {
         key: "altitude",
         name: "Altitude",
@@ -163,20 +162,6 @@ pub const RULES: [Rule; 3] = [
             from: 30.0,
             to: 90.0,
             fade: 6.0,
-        },
-    },
-    Rule {
-        key: "relief",
-        name: "Relief",
-        help: "0 is a crest or open ground, up to 0.7 a hollow, above that the foot of a \
-               cliff.",
-        range: [0.0, 1.0],
-        fade_range: [0.01, 0.5],
-        format: "%.2f",
-        start: Band {
-            from: 0.45,
-            to: 1.0,
-            fade: 0.15,
         },
     },
 ];
@@ -209,17 +194,6 @@ impl Rule {
     }
 }
 
-/// Breaks a layer into patches.
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub struct Patches {
-    /// About how far apart the patches are, in metres.
-    pub size_m: f32,
-    /// 0 leaves the layer whole, 1 leaves only the patches.
-    pub strength: f32,
-}
-
-pub const PATCH_SIZE_RANGE: [f32; 2] = [2.0, 500.0];
-
 /// The most biomes that the layers of a map have between them.
 pub const MAX_BIOMES: usize = 8;
 /// The grass of each biome of a map, by its place.
@@ -244,7 +218,6 @@ pub struct Layer {
     pub amount: f32,
     /// By `RULES`. Without a band, the rule holds everywhere.
     pub rules: [Option<Band>; RULES.len()],
-    pub patches: Patches,
 }
 
 impl Layer {
@@ -260,10 +233,6 @@ impl Layer {
             automatic: true,
             amount: 1.0,
             rules: [None; RULES.len()],
-            patches: Patches {
-                size_m: 40.0,
-                strength: 0.0,
-            },
         }
     }
 
@@ -290,11 +259,6 @@ impl Layer {
         self
     }
 
-    fn patched(mut self, size_m: f32, strength: f32) -> Self {
-        self.patches = Patches { size_m, strength };
-        self
-    }
-
     /// Every number within its range.
     pub fn clamped(mut self) -> Self {
         let clamp = |value: f32, [least, most]: [f32; 2]| value.clamp(least, most);
@@ -308,8 +272,6 @@ impl Layer {
                 band.fade = clamp(band.fade, rule.fade_range);
             }
         }
-        self.patches.size_m = clamp(self.patches.size_m, PATCH_SIZE_RANGE);
-        self.patches.strength = self.patches.strength.clamp(0.0, 1.0);
         self
     }
 }
@@ -344,27 +306,23 @@ impl Default for Ground {
             ..layer(ALPINE_SLOT, "Alpine meadow", [0.11, 0.14, 0.045])
         }
         .band(ALTITUDE, 500.0, 3000.0, 110.0);
-        let earth = layer(EARTH_SLOT, "Earth and gravel", [0.26, 0.16, 0.082])
-            .band(SLOPE, 34.0, 90.0, 8.0)
-            .patched(38.0, 0.5);
+        let earth =
+            layer(EARTH_SLOT, "Earth and gravel", [0.26, 0.16, 0.082]).band(SLOPE, 34.0, 90.0, 8.0);
         let shore = layer(SHORE_SLOT, "Shore", [0.45, 0.33, 0.16]).band(ALTITUDE, -50.0, 2.4, 2.1);
-        let rock = layer(ROCK_SLOT, "Rock", [0.19, 0.18, 0.17])
-            .band(SLOPE, 38.0, 90.0, 6.0)
-            .patched(38.0, 0.2);
+        let rock = layer(ROCK_SLOT, "Rock", [0.19, 0.18, 0.17]).band(SLOPE, 38.0, 90.0, 6.0);
         let high_rock = layer(HIGH_ROCK_SLOT, "High rock", [0.3, 0.31, 0.33])
             .band(ALTITUDE, 460.0, 3000.0, 150.0)
-            .band(SLOPE, 24.0, 90.0, 7.0)
-            .patched(60.0, 0.3);
-        let scree = layer(SCREE_SLOT, "Scree and pebbles", [0.43, 0.38, 0.3])
-            .band(ALTITUDE, 365.0, 3000.0, 145.0)
-            .band(SLOPE, 12.0, 42.0, 6.0)
-            .band(RELIEF, 0.8, 1.0, 0.15)
-            .patched(21.0, 0.5);
+            .band(SLOPE, 24.0, 90.0, 7.0);
+        // Only the brush places it on a new map: its rules would cover whole mountain sides.
+        let scree = Layer {
+            automatic: false,
+            ..layer(SCREE_SLOT, "Scree and pebbles", [0.43, 0.38, 0.3])
+        }
+        .band(ALTITUDE, 365.0, 3000.0, 145.0)
+        .band(SLOPE, 12.0, 42.0, 6.0);
         let snow = layer(SNOW_SLOT, "Snow", [1.0; 3])
             .band(ALTITUDE, 570.0, 3000.0, 140.0)
-            .band(SLOPE, 0.0, 47.0, 10.0)
-            .band(RELIEF, 0.42, 1.0, 0.15)
-            .patched(90.0, 0.6);
+            .band(SLOPE, 0.0, 47.0, 10.0);
         Self {
             layers: vec![
                 meadow,
@@ -533,7 +491,6 @@ impl Ground {
                 layer.automatic,
                 layer.amount,
                 layer.rules,
-                layer.patches,
                 layer.biome,
             )
         };
