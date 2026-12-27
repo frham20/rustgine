@@ -62,8 +62,9 @@ pub struct TreeEditor {
     content: Option<PathBuf>,
     /// Changes when a material of the library that the tree wears does.
     pub bark_stamp: u64,
-    /// The atlas of the billboard while the billboard is shown: its colours, then its light.
-    billboard: Option<[Texture; 2]>,
+    /// The atlas of the billboard while the billboard is shown: its colours, its light, then
+    /// its sides.
+    billboard: Option<[Texture; 3]>,
     /// Changes with the mesh, so that the renderer knows to take it again.
     serial: u64,
     /// The size of the preview in pixels, once it has been shown.
@@ -179,8 +180,11 @@ impl TreeEditor {
             cards: self
                 .billboard
                 .as_ref()
-                .map_or(&self.materials.needles.color, |[color, _]| color),
-            light: self.billboard.as_ref().map(|[_, light]| light),
+                .map_or(&self.materials.needles.color, |[color, ..]| color),
+            atlas: self
+                .billboard
+                .as_ref()
+                .map(|[_, light, sides]| [light, sides]),
             bark: &self.materials.bark,
             camera: self.camera,
             view: self.view,

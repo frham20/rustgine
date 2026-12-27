@@ -201,7 +201,7 @@ void model_shadow_ps(ModelSurface input) {
     clip(modelColor.Sample(wrapSampler, input.uv * materialTiling).a - materialCutoff);
 }
 
-// A billboard takes its normal and what light reaches it from the second picture of its atlas.
+// A billboard takes its normal and what light reaches it from the other pictures of its atlas.
 GBuffer model_billboard_ps(BillboardSurface input) {
     float4 texel = colorTexel(input.surface);
     clip(texel.a - materialCutoff);
@@ -209,7 +209,13 @@ GBuffer model_billboard_ps(BillboardSurface input) {
     float3 local = billboardNormal(light.rgb);
     float3 n = float3(dot(input.x, local), dot(input.y, local), dot(input.z, local));
     n /= max(length(n), 1e-30);
-    return materialSample(materialColor * texel.rgb, n, light.a, max(input.lift, BILLBOARD_LIFT_MARGIN),
+    // The Sun in the space of the model, as `turned` takes the viewer there.
+    float3 toSun = input.x * sun.x + input.y * sun.y + input.z * sun.z;
+    toSun /= max(length(toSun), 1e-30);
+    float4 sides = modelRoughness.SampleBias(wrapSampler, input.surface.uv, textureDetail.y);
+    float share = billboardSunShare(sides, light.a, toSun);
+    float3 base = materialColor * texel.rgb * lerp(BILLBOARD_OCCLUDED, 1, light.a);
+    return materialSample(base, n, share, max(input.lift, BILLBOARD_LIFT_MARGIN),
                           MATERIAL_STANDARD + MATERIAL_BILLBOARD);
 }
 
@@ -343,9 +349,12 @@ GBuffer model_tree_ps(TreeSurface input) {
             float2 radial = right * local.x + input.forward * local.z;
             n = normalize(float3(radial.x, local.y, radial.y));
             n = normalize(lerp(n, float3(0, 1, 0), 0.85 * cover));
-            metal = lerp(light.a, 1, cover);
+            float3 toSun = float3(dot(sun.xz, right), sun.y, dot(sun.xz, input.forward));
+            float4 sides = modelRoughness.SampleBias(wrapSampler, input.uv, textureDetail.y);
+            // The canopy that the tree turns into has no shade of its own.
+            metal = lerp(billboardSunShare(sides, light.a, toSun), BILLBOARD_EVEN, cover);
             rough = max(base.z, BILLBOARD_LIFT_MARGIN);
-            base = lerp(texel.rgb * base.y, CANOPY_COLOR, cover);
+            base = lerp(texel.rgb * base.y * lerp(BILLBOARD_OCCLUDED, 1, light.a), CANOPY_COLOR, cover);
         } else {
             base *= texel.rgb;
         }

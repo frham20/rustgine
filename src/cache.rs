@@ -44,9 +44,9 @@ const TEXTURE_EXTENSION: &str = "tex";
 /// Changes when what is imported from the same file does.
 const MODEL_VERSION: u32 = 3;
 /// Changes when what is grown from the same parameters does.
-const TREE_VERSION: u32 = 6;
+const TREE_VERSION: u32 = 7;
 /// Changes when the atlas of a billboard is drawn otherwise from the same model.
-const BILLBOARD_VERSION: u32 = 4;
+const BILLBOARD_VERSION: u32 = 5;
 const BILLBOARD_EXTENSION: &str = "billboard.png";
 /// Changes when a level is simplified otherwise from the same one.
 const MESH_VERSION: u32 = 1;
@@ -583,24 +583,40 @@ fn draw_billboard(model: &Model, worn: Vec<Worn>, frame: &Frame, width: u32) -> 
     impostor::atlas(&model.levels[0], &surfaces, frame, width)
 }
 
-/// The two pictures of an atlas as the cache keeps them, the colours above the light.
+/// The three pictures of an atlas as the cache keeps them, one above the other: the
+/// colours, the light, then the sides, whose lines are taken two to a line of the others.
 fn stacked(atlas: &Atlas) -> Picture {
     let [width, height] = atlas.color.size;
     Picture {
-        size: [width, 2 * height],
-        rgba: [atlas.color.rgba.as_slice(), &atlas.light.rgba].concat(),
+        size: [width, 2 * height + height / 4],
+        rgba: [
+            atlas.color.rgba.as_slice(),
+            &atlas.light.rgba,
+            &atlas.sides.rgba,
+        ]
+        .concat(),
     }
 }
 
 /// The atlas that `stacked` made a picture of.
 fn unstacked(picture: Picture) -> Option<Atlas> {
-    let [width, height] = picture.size;
-    let size = [width, height / 2];
+    let [width, stacked] = picture.size;
+    let height = width / 2;
+    if stacked != 2 * height + height / 4 {
+        return None;
+    }
+    let bytes = 4 * width as usize * height as usize;
     let mut color = picture.rgba;
-    let light = color.split_off(color.len() / 2);
-    (height % 2 == 0).then_some(Atlas {
+    let mut light = color.split_off(bytes);
+    let sides = light.split_off(bytes);
+    let size = [width, height];
+    Some(Atlas {
         color: Picture { size, rgba: color },
         light: Picture { size, rgba: light },
+        sides: Picture {
+            size: size.map(|side| side / 2),
+            rgba: sides,
+        },
     })
 }
 

@@ -1,7 +1,8 @@
 //! The billboard of a model: one quad that the shaders turn to the camera, which wears
 //! the view of the model that is nearest to the one the camera has of it. The views are
-//! in two pictures of the same layout (`Atlas`), drawn here on the CPU from the finest
-//! level: the colours, and how each texel takes the light. CPU only, no Direct3D.
+//! in three pictures of the same layout (`Atlas`), drawn here on the CPU from the finest
+//! level: the colours, how each texel takes the light, and how much of a Sun from each
+//! side reaches it. CPU only, no Direct3D.
 //!
 //! A view looks at the middle of the upright cylinder that holds the model (`Frame`),
 //! along a straight line (no perspective), from one of `VIEWS_AROUND` sides and one of
@@ -44,6 +45,9 @@ const SKY_TEXELS: usize = 512;
 /// What lies less than this many such texels before a point does not hide it: the
 /// triangle that the point is on, mostly.
 const SKY_BIAS: f32 = 3.0;
+/// The sides that a Sun can be on, in the space of the model, in the order of the
+/// channels of `Atlas::sides`; as `billboardSunShare` in shaders/billboard.hlsli.
+const SIDES: [Vec3; 4] = [Vec3::X, Vec3::Z, Vec3::NEG_X, Vec3::NEG_Z];
 /// The shade of a needle at the deepest point of the crown (`occlusion` 0) and in the
 /// open (`occlusion` 1); the same numbers as the needle cards in `model_tree_vs`.
 pub const SHADE_DEEP: f32 = 0.45;
@@ -120,6 +124,10 @@ pub struct Atlas {
     /// The normal in the space of the model, from -1..1 to 0..255, and in the alpha the
     /// share of the light from above that the rest of the model lets through to there.
     pub light: Picture,
+    /// Half as wide and as high: of a Sun toward `+x`, `+z`, `-x` and `-z` of the model,
+    /// the share that reaches there, which is what tells the side of a crown that the Sun
+    /// is on from the one in its own shade.
+    pub sides: Picture,
 }
 
 /// The texel of `picture` at `uv`, which repeats.
@@ -234,31 +242,45 @@ fn sky() -> impl ParallelIterator<Item = Vec3> {
 }
 
 /// The share of the light from above that reaches `point`, over the directions that
-/// its `normal` faces, each counted as much as it lights it.
-fn lit(shadows: &[Shadow], point: Vec3, normal: Vec3) -> f32 {
-    let (mut through, mut all) = (0.0, 0.0);
+/// its `normal` faces, each counted as much as it lights it: of the whole sky, then of
+/// the half of it on each of `SIDES`, the more toward that side the more it counts.
+fn lit(shadows: &[Shadow], point: Vec3, normal: Vec3) -> [f32; 5] {
+    let (mut through, mut all) = ([0.0; 5], [0.0; 5]);
     for shadow in shadows {
         let facing = normal.dot(shadow.toward);
-        if facing > 0.0 {
-            all += facing;
-            if shadow.reaches(point) {
-                through += facing;
+        if facing <= 0.0 {
+            continue;
+        }
+        let reaches = shadow.reaches(point);
+        for (i, (through, all)) in through.iter_mut().zip(&mut all).enumerate() {
+            let near = match i {
+                0 => 1.0,
+                _ => shadow.toward.dot(SIDES[i - 1]).max(0.0).powi(2),
+            };
+            *all += facing * near;
+            if reaches {
+                *through += facing * near;
             }
         }
     }
-    // What faces down takes none of it.
-    if all > 0.0 {
-        through / all
+    // What faces down takes none of it. A side that lights nothing that faces it has
+    // what the whole sky has, which a Sun between two sides mixes it with.
+    let sky = if all[0] > 0.0 {
+        through[0] / all[0]
     } else {
         0.0
-    }
+    };
+    std::array::from_fn(|i| match i {
+        _ if i > 0 && all[i] > 0.0 => through[i] / all[i],
+        _ => sky,
+    })
 }
 
 /// One view, its samples and what takes the light at each.
 struct View {
     canvas: Canvas,
     normal: Vec<Vec3>,
-    lit: Vec<f32>,
+    lit: Vec<[f32; 5]>,
 }
 
 /// How the samples of a view are laid out, for a cell of `cell` pixels.
@@ -355,7 +377,7 @@ fn view(
     let lit = (canvas.depth.iter().zip(&normal).enumerate())
         .map(|(i, (&depth, &normal))| {
             if depth == f32::MIN {
-                return 0.0;
+                return [0.0; 5];
             }
             let x = ((i % across) as f32 + 0.5 - margin.x) / inner.x - 0.5;
             let y = ((i / across) as f32 + 0.5 - margin.y) / inner.y;
@@ -372,11 +394,15 @@ fn view(
 }
 
 impl View {
-    /// The cells of the two pictures of this view, `cell` pixels each.
-    fn cells(&self, cell: [usize; 2]) -> [Vec<u8>; 2] {
+    /// The cells of the three pictures of this view, of `cell` pixels, the last of half
+    /// that.
+    fn cells(&self, cell: [usize; 2]) -> [Vec<u8>; 3] {
         let mut color = vec![0; 4 * cell[0] * cell[1]];
         let mut covered_at = Vec::new();
         let (mut normals, mut lits, mut count) = (Vec3::ZERO, 0.0, 0);
+        let half = cell.map(|side| side / 2);
+        // For each texel of the sides, their sum over its samples and how many they are.
+        let mut sides = vec![([0.0; 4], 0); half[0] * half[1]];
         for y in 0..cell[1] {
             for x in 0..cell[0] {
                 let (mean, covered) = self.canvas.pixel(x, y, SAMPLES);
@@ -394,14 +420,19 @@ impl View {
                     alpha,
                 ]);
                 let (mut normal, mut lit) = (Vec3::ZERO, 0.0);
+                let side = &mut sides[y / 2 * half[0] + x / 2];
                 for i in (0..samples).map(|s| {
                     (y * SAMPLES + s / SAMPLES) * self.canvas.size[0] + x * SAMPLES + s % SAMPLES
                 }) {
                     if self.canvas.depth[i] > f32::MIN {
                         normal += self.normal[i];
-                        lit += self.lit[i];
+                        lit += self.lit[i][0];
+                        for (sum, &of) in side.0.iter_mut().zip(&self.lit[i][1..]) {
+                            *sum += of;
+                        }
                     }
                 }
+                side.1 += covered;
                 normals += normal;
                 lits += lit;
                 count += covered;
@@ -419,14 +450,34 @@ impl View {
         for (place, normal, lit) in covered_at {
             light[place] = packed(normal, lit);
         }
-        [color, light.into_flattened()]
+        let mean: [f32; 4] = std::array::from_fn(|k| {
+            let sum: f32 = sides.iter().map(|(sum, _)| sum[k]).sum();
+            if count > 0 {
+                sum / count as f32
+            } else {
+                1.0
+            }
+        });
+        let sides: Vec<[u8; 4]> = sides
+            .into_iter()
+            .map(|(sum, covered)| match covered {
+                0 => mean.map(byte),
+                _ => sum.map(|sum| byte(sum / covered as f32)),
+            })
+            .collect();
+        [color, light.into_flattened(), sides.into_flattened()]
     }
+}
+
+/// From 0..1 to 0..255.
+fn byte(value: f32) -> u8 {
+    (value * 255.0).round() as u8
 }
 
 /// A texel of the picture of the light.
 fn packed(normal: Vec3, lit: f32) -> [u8; 4] {
     let [x, y, z] = (normal.normalize_or(Vec3::Y) * 0.5 + 0.5).to_array();
-    [x, y, z, lit].map(|value| (value * 255.0).round() as u8)
+    [x, y, z, lit].map(byte)
 }
 
 /// The atlas of the views of `level`, pictures of `VIEWS_AROUND` by `VIEWS_UP` cells,
@@ -445,7 +496,7 @@ pub fn atlas(level: &Level, surfaces: &[Surface], frame: &Frame, width: u32) -> 
     let shadows: Vec<Shadow> = sky()
         .map(|toward| Shadow::new(level, surfaces, &points, toward))
         .collect();
-    let views: Vec<[Vec<u8>; 2]> = (0..VIEWS_AROUND * VIEWS_UP)
+    let views: Vec<[Vec<u8>; 3]> = (0..VIEWS_AROUND * VIEWS_UP)
         .into_par_iter()
         .map(|at| {
             let (column, row) = (at % VIEWS_AROUND, at / VIEWS_AROUND);
@@ -455,7 +506,11 @@ pub fn atlas(level: &Level, surfaces: &[Surface], frame: &Frame, width: u32) -> 
             .cells(cell)
         })
         .collect();
-    let [mut color, light] = [0, 1].map(|which| {
+    let [mut color, light, sides] = [0, 1, 2].map(|which| {
+        // The last is of half the size.
+        let shrunk = if which == 2 { 2 } else { 1 };
+        let cell = cell.map(|side| side / shrunk);
+        let size = size.map(|side| side / shrunk);
         let mut atlas = Texture::new(size.map(|side| side as u32));
         for (at, cells) in views.iter().enumerate() {
             let left = at % VIEWS_AROUND * cell[0];
@@ -476,6 +531,7 @@ pub fn atlas(level: &Level, surfaces: &[Surface], frame: &Frame, width: u32) -> 
     Atlas {
         color: picture(color),
         light: picture(light),
+        sides: picture(sides),
     }
 }
 
@@ -511,8 +567,9 @@ pub fn quad(frame: &Frame, material: u32) -> Level {
 }
 
 /// The material that wears the atlas whose colours are at the place `picture` of the
-/// pictures, and whose light is right after. Its normal map is the picture of the
-/// light, which the shaders of a billboard read as `Atlas::light` says.
+/// pictures, with its light and its sides right after. Its normal map is the picture of
+/// the light and its surface map that of the sides, which the shaders of a billboard
+/// read as `Atlas` says.
 pub fn material(picture: u32, roughness: f32) -> Material {
     Material {
         name: MATERIAL_NAME.into(),
@@ -522,6 +579,7 @@ pub fn material(picture: u32, roughness: f32) -> Material {
         double_sided: true,
         color_map: Some(picture),
         normal_map: Some(picture + 1),
+        surface_map: Some(picture + 2),
         shading: Shading::Billboard,
         ..Material::default()
     }
@@ -541,7 +599,9 @@ pub fn append(model: &mut Model, frame: &Frame, atlas: Atlas) {
     model
         .materials
         .push(material(model.pictures.len() as u32, roughness));
-    model.pictures.extend([atlas.color, atlas.light]);
+    model
+        .pictures
+        .extend([atlas.color, atlas.light, atlas.sides]);
     let mut level = quad(frame, place);
     if !model.levels.iter().all(|level| level.skins.is_empty()) {
         // The bones do not move a billboard.
@@ -595,9 +655,11 @@ mod tests {
         let Atlas {
             color: atlas,
             light,
+            sides,
         } = atlas(&level, &surfaces, &frame, WIDTH);
         assert_eq!(atlas.size, [2048, 1024]);
         assert_eq!(light.size, atlas.size);
+        assert_eq!(sides.size, [1024, 512]);
         let at = |column: usize, row: usize, x: usize, y: usize| {
             let place = (row * CELL[1] + y) * atlas.size[0] as usize + column * CELL[0] + x;
             <[u8; 4]>::try_from(&atlas.rgba[4 * place..][..4]).unwrap()
@@ -659,9 +721,13 @@ mod tests {
         let shadows: Vec<Shadow> = sky()
             .map(|toward| Shadow::new(&level, &surfaces, &points, toward))
             .collect();
-        let under = lit(&shadows, Vec3::new(0.0, 1.0, 0.0), Vec3::Y);
-        let over = lit(&shadows, Vec3::new(0.0, 2.0, 0.0), Vec3::Y);
+        let [under, ..] = lit(&shadows, Vec3::new(0.0, 1.0, 0.0), Vec3::Y);
+        let [over, ..] = lit(&shadows, Vec3::new(0.0, 2.0, 0.0), Vec3::Y);
         assert!(under < 0.5, "{under}");
         assert!(over > 0.99, "{over}");
+        // At the edge toward `+x` of the lower square, a Sun on that side passes by the
+        // upper one, and a Sun on the other side does not.
+        let [_, east, _, west, _] = lit(&shadows, Vec3::new(0.9, 1.0, 0.0), Vec3::Y);
+        assert!(east > west + 0.4, "{east} {west}");
     }
 }
