@@ -77,6 +77,11 @@ impl<'a> Reader<'a> {
         self.table.get(key)
     }
 
+    /// Takes in a key that is no longer read, so that `finish` does not refuse it.
+    pub fn skip(&mut self, key: &str) {
+        self.item(key);
+    }
+
     pub fn wrong(&self, key: &str, expected: &str) -> String {
         format!("`{}{key}` must be {expected}.", self.within)
     }

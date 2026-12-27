@@ -141,10 +141,7 @@ impl Models {
             // A billboard and voxels are drawn far away, where they move too little to tell.
             let distant = level.parts.iter().any(|part| {
                 let faces = self.worn(ready, part.material as usize, None).faces;
-                matches!(
-                    faces,
-                    ModelFaces::Billboard | ModelFaces::Tree | ModelFaces::Voxels
-                )
+                matches!(faces, ModelFaces::Billboard | ModelFaces::Voxels)
             });
             if distant || (mover.posed && level.skins.is_none()) {
                 continue;

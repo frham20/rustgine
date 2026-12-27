@@ -6,8 +6,7 @@ use super::file_name::{file_name, free_path, same_name};
 use crate::{
     biomes::{self, biome::Biome},
     content,
-    ecs::id::TreeId,
-    trees::{self, file::Tree},
+    trees::{self, params::ConiferParams},
 };
 use std::{fs, io, path::Path, path::PathBuf};
 
@@ -25,14 +24,9 @@ pub trait Saved: Clone + PartialEq {
     fn save(&self, path: &Path) -> io::Result<()>;
     /// The same under another name, for a kind that holds its name.
     fn named(self, name: &str) -> Self;
-    /// The identity of the asset of a file, for a kind whose assets have one. A file
-    /// without one, or with one that is `taken`, gets a new one.
-    fn identify(_path: &Path, _taken: impl Fn(u64) -> bool) -> Option<u64> {
-        None
-    }
 }
 
-impl Saved for Tree {
+impl Saved for ConiferParams {
     const KIND: &'static str = "tree";
     const SUFFIX: &'static str = trees::file::SUFFIX;
 
@@ -46,10 +40,6 @@ impl Saved for Tree {
 
     fn named(self, _: &str) -> Self {
         self
-    }
-
-    fn identify(path: &Path, taken: impl Fn(u64) -> bool) -> Option<u64> {
-        trees::file::identify(path, |id| taken(id.bits())).map(TreeId::bits)
     }
 }
 
@@ -88,9 +78,6 @@ pub struct AssetFolder<T> {
     /// What is wrong with files: one that another has the name of is not listed, and
     /// one that cannot be read cannot be opened.
     ignored: Vec<String>,
-    /// The assets that have an identity, with it, as their files hold them, or held
-    /// them before they got a mistake.
-    identified: Vec<(u64, String, T)>,
     open: Option<Open<T>>,
 }
 
@@ -101,7 +88,6 @@ impl<T: Saved> AssetFolder<T> {
             names: Vec::new(),
             paths: Vec::new(),
             ignored: Vec::new(),
-            identified: Vec::new(),
             open: None,
         };
         assets.scan();
@@ -123,7 +109,6 @@ impl<T: Saved> AssetFolder<T> {
         self.names.clear();
         self.paths.clear();
         self.ignored.clear();
-        let mut held = std::mem::take(&mut self.identified);
         for (name, path) in files {
             if self.find(&name).is_some() {
                 let kind = T::KIND;
@@ -131,56 +116,12 @@ impl<T: Saved> AssetFolder<T> {
                 self.ignored.push(why);
             } else {
                 // It stays in the list, to be fixed.
-                match T::load(&path) {
-                    Ok(asset) => {
-                        let taken = |id| self.identified.iter().any(|(other, ..)| *other == id);
-                        if let Some(id) = T::identify(&path, taken) {
-                            self.identified.push((id, name.clone(), asset));
-                        }
-                    }
-                    Err(error) => {
-                        // What it held before stays, until the file reads again.
-                        if let Some(at) = held.iter().position(|(_, other, _)| *other == name) {
-                            self.identified.push(held.swap_remove(at));
-                        }
-                        self.ignored.push(format!("{name}: {error}"));
-                    }
+                if let Err(error) = T::load(&path) {
+                    self.ignored.push(format!("{name}: {error}"));
                 }
                 self.names.push(name);
                 self.paths.push(path);
             }
-        }
-    }
-
-    /// The asset with this identity, as its file holds it.
-    pub fn identified(&self, id: u64) -> Option<&T> {
-        let mut assets = self.identified.iter();
-        assets
-            .find(|(other, ..)| *other == id)
-            .map(|(.., asset)| asset)
-    }
-
-    /// The identity of the asset of this name, and the asset as its file holds it.
-    pub fn saved(&self, name: &str) -> Option<(u64, &T)> {
-        let mut assets = self.identified.iter();
-        assets
-            .find(|(_, other, _)| other == name)
-            .map(|(id, _, asset)| (*id, asset))
-    }
-
-    /// The identity of the first asset that `matches`.
-    pub fn identity_of_one(&self, matches: impl Fn(&T) -> bool) -> Option<u64> {
-        let mut assets = self.identified.iter();
-        assets
-            .find(|(.., asset)| matches(asset))
-            .map(|(id, ..)| *id)
-    }
-
-    /// Changes what is held of the file of the open asset, for a change that the program
-    /// makes to the asset itself not to count as an edit.
-    pub fn amend(&mut self, change: impl FnOnce(&mut T)) {
-        if let Some(open) = &mut self.open {
-            change(&mut open.saved);
         }
     }
 
@@ -352,20 +293,6 @@ mod tests {
         biomes.delete("Tundra").unwrap();
         assert_eq!(biomes.opened(), None);
         assert_eq!(biomes.names(), ["taiga 2"]);
-        fs::remove_dir_all(folder).unwrap();
-    }
-
-    /// A tree file that gets a mistake is still the tree that it held.
-    #[test]
-    fn a_broken_tree_file_keeps_its_tree() {
-        let folder = env::temp_dir().join(format!("rustgine-held-{}", std::process::id()));
-        let mut trees = AssetFolder::<Tree>::new(Some(folder.clone()));
-        let name = trees.add("Pine", Tree::default()).unwrap();
-        let (id, tree) = trees.saved(&name).map(|(id, tree)| (id, *tree)).unwrap();
-        fs::write(trees.path_of(&name).unwrap(), "version = 1\nseed = = 3\n").unwrap();
-        trees.scan();
-        assert_eq!(trees.identified(id), Some(&tree));
-        assert_eq!(trees.ignored().len(), 1);
         fs::remove_dir_all(folder).unwrap();
     }
 }

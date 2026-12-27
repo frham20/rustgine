@@ -15,8 +15,9 @@ shows the 3D view, and set_camera moves it. Edits of the terrain, the trees, the
 and the biomes of the map can be undone with undo. Edits of the atmosphere and of the \
 assets of the library cannot; the answer of set_atmosphere gives the previous values.
 
-The Asset Library holds trees (procedural conifers), biomes (which trees and grass grow \
-on a layer of the ground), models (USD files), materials and textures. They are files of the content folder, \
+The Asset Library holds trees (procedural conifers, which export_tree writes to .usdz and \
+import_model brings back as models), biomes (which models and grass grow on a layer of the \
+ground), models (USD files), materials and textures. They are files of the content folder, \
 and are written as soon as they are changed.";
 
 /// The tools that change nothing of the map or of the content.
@@ -119,13 +120,6 @@ fn asset_values() -> Vec<(&'static str, Value)> {
             ),
         ),
         (
-            "lod",
-            object(
-                "Tree: distances in metres at which its levels of detail end: lod0_end_m, \
-                 lod1_end_m, lod2_end_m, billboard_end_m.",
-            ),
-        ),
-        (
             "trunk_material",
             text("Tree: name of the material on the bark of the trunk; \"\" for its own bark."),
         ),
@@ -225,14 +219,14 @@ pub fn list_all() -> Value {
     let layer_keys = "\"look\" (checker, the look of a new layer: 1 m squares under the tint, the grey ones lighter and darker by turns every 10 m; or color), \
                       \"material\" (library material name, or null), \"repeat_m\" (metres of one \
                       repeat, 0.25 to 64), \"tint\" ([r, g, b] linear), \"biome\" (name of a biome of \
-                      the map or of the library, whose grass, plants and trees grow on the \
+                      the map or of the library, whose grass, plants and models grow on the \
                       layer, or null), \"automatic\" (whether its rules place it, or only \
                       the brush), \"amount\" (0 to 1), \"altitude\" (metres above the water), \
                       \"slope\" (degrees), each {\"from\", \"to\", \"fade\"} or null to bound nothing, \
                       \"position\" (place in the stack, 0 at the bottom)";
-    let tree_of_biome = "Each entry: \"tree\" or \"model\" (library asset name), \"density\" (0 to \
-                         1, 0.25 when added: 1 is one about every 8 m, and those of a biome add up), \"height_min_m\"/\"height_max_m\" for trees, \
-                         \"scale_min\"/\"scale_max\" for models.";
+    let model_of_biome = "Each entry: \"model\" (library asset name), \"density\" (0 to 1, \
+                          0.25 when added: 1 is one about every 8 m, and those of a biome add \
+                          up), \"scale_min\"/\"scale_max\".";
     json!([
         tool(
             "get_status",
@@ -425,31 +419,30 @@ pub fn list_all() -> Value {
         ),
         tool(
             "edit_trees",
-            "Places trees by hand, or erases them. The trees are those of the biomes of the \
-             layers of the ground (see set_ground), which decide what each species is.",
+            "Plants models by hand, or erases them; the map calls them its trees. They are \
+             those of the biomes of the layers of the ground (see set_ground).",
             json!({
                 "action": choice(
                     &["plant", "place", "erase"],
-                    "plant sows discs at points, as the Plant brush; place puts one tree at each \
-                     of `trees`; erase deletes trees and clears the forest under discs at points.",
+                    "plant sows discs at points, as the Plant brush; place puts one model at each \
+                     of `trees`; erase deletes what was planted and clears the forest under \
+                     discs at points.",
                 ),
                 "points": points("plant, erase: centres [x, z] of the discs."),
                 "radius_m": number("plant, erase: 40 by default."),
-                "density": number("plant: trees per 100 square metres; 1.5 by default."),
-                "spacing_m": number("plant: least distance between trees; 4 by default."),
-                "height_min_m": number("plant: 12 by default."),
-                "height_max_m": number("plant: 24 by default."),
-                "species": text("plant: a tree of a biome of the map by name; the mix of the place by default."),
+                "density": number("plant: models per 100 square metres; 1.5 by default."),
+                "spacing_m": number("plant: least distance between them; 4 by default."),
+                "species": text("plant: a model of a biome of the map by name; the mix of the place by default."),
                 "trees": list(
-                    object("One tree."),
-                    "place: each {\"position\": [x, z], \"height_m\": number, \"species\": name}.",
+                    object("One planted model."),
+                    "place: each {\"position\": [x, z], \"species\": name}.",
                 ),
             }),
             &["action"],
         ),
         tool(
             "get_biome",
-            "A biome of the map or of the library: forest density, grass and trees. Without \
+            "A biome of the map or of the library: forest density, grass and models. Without \
              either, all the biomes of the map.",
             json!({
                 "asset": text("Library biome."),
@@ -460,13 +453,13 @@ pub fn list_all() -> Value {
         tool(
             "set_biome",
             "Changes a biome of the map, which is the copy that its layers have, or one of \
-             the library. A new map has no tree: add some here before the forest can grow or \
-             trees can be placed. set_ground gives a biome to a layer.",
+             the library. A new map has no forest: add models here before it can grow or be \
+             planted. set_ground gives a biome to a layer.",
             json!({
                 "asset": text("Library biome to change."),
                 "map": text("Biome of the map to change, by name."),
                 "load": text("Library biome that `map` becomes, before the other changes."),
-                "forest_density": number("0 to 2: a factor on the densities of all the trees."),
+                "forest_density": number("0 to 2: a factor on the densities of all the models."),
                 "grass": object(
                     "density_percent (0-500), height_percent (10-300), color ([r, g, b]), \
                      material (name of a material of the blades, \"\" for none), atlas \
@@ -474,13 +467,13 @@ pub fn list_all() -> Value {
                      all: shape \"blade\", \"leaf\" or \"flower\", share_percent, cover_percent, \
                      patch_m, height_m, width_m, color, heart, material, atlas).",
                 ),
-                "add": list(object("A tree or a model."), tree_of_biome),
+                "add": list(object("A model."), model_of_biome),
                 "change": list(
                     object("A change."),
                     "Each entry: \"name\" (as in the biome) and any of \"density\", \
-                     \"height_min_m\", \"height_max_m\", \"scale_min\", \"scale_max\".",
+                     \"scale_min\", \"scale_max\".",
                 ),
-                "remove": list(text("Name in the biome."), "Trees to take out of the biome."),
+                "remove": list(text("Name in the biome."), "Models to take out of the biome."),
                 "discard_unsaved": discard(),
             }),
             &[],

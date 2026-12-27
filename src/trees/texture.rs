@@ -110,7 +110,6 @@ impl Materials {
                 maps,
                 roughness,
                 tiling: [1.0; 2],
-                assigned: false,
             }
         };
         Self {

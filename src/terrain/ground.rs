@@ -289,12 +289,6 @@ impl Ground {
         self.trees().next().is_some()
     }
 
-    /// Whether a biome has a tree of the tree editor, whose forest the ground takes
-    /// the colour of from afar.
-    pub fn has_conifer(&self) -> bool {
-        self.biomes.iter().flatten().any(Biome::has_conifer)
-    }
-
     /// The bits of the slots of the layers that grass grows on.
     pub fn grassy(&self) -> u32 {
         self.layers

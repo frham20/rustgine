@@ -25,7 +25,7 @@ use windows::{
 };
 
 // The pictures of the tree, `t0` to `t2`: the cards, then the colour and the
-// normals of the bark, or for a billboard the sides and the light of its atlas.
+// normals of the bark.
 pub(in crate::renderer) const TEXTURE_COUNT: usize = 3;
 /// The descriptors of the preview: a table of `TEXTURE_COUNT` for the trunk, and one for
 /// the branches, whose bark may be another.
@@ -38,12 +38,8 @@ pub struct TreePreview<'a> {
     pub mesh: &'a TreeMesh,
     /// Changes with the mesh.
     pub serial: u64,
-    /// The picture on the cards of the foliage: the spray of needles, or the
-    /// atlas of a billboard.
+    /// The picture on the cards of the foliage: the spray of needles.
     pub cards: &'a Texture,
-    /// The other pictures of the atlas, how its texels take the light and its sides, if
-    /// the mesh is the billboard of the tree, which turns to the camera.
-    pub atlas: Option<[&'a Texture; 2]>,
     /// Of the trunk and of the branches.
     pub bark: &'a [Bark; 2],
     pub camera: OrbitCamera,
@@ -75,14 +71,11 @@ struct GpuMesh {
     branches: u32,
     needles: u32,
     segment_count: u32,
-    billboard: bool,
 }
 
 pub(super) struct TreePreviewer {
     tree: ID3D12PipelineState,
     wireframe: ID3D12PipelineState,
-    billboard: ID3D12PipelineState,
-    billboard_wireframe: ID3D12PipelineState,
     lines: ID3D12PipelineState,
     mesh: Option<GpuMesh>,
 }
@@ -122,24 +115,6 @@ impl TreePreviewer {
             Depth::Wireframe,
             D3D12_CULL_MODE_NONE,
         )?;
-        let billboard = pipeline(
-            device,
-            root,
-            shader!("tree_billboard_vs"),
-            shader!("tree_billboard_ps"),
-            &tree_layout,
-            Depth::Written,
-            D3D12_CULL_MODE_NONE,
-        )?;
-        let billboard_wireframe = pipeline(
-            device,
-            root,
-            shader!("tree_billboard_vs"),
-            shader!("tree_wire_ps"),
-            &tree_layout,
-            Depth::Wireframe,
-            D3D12_CULL_MODE_NONE,
-        )?;
         let lines = pipeline(
             device,
             root,
@@ -152,8 +127,6 @@ impl TreePreviewer {
         Ok(Self {
             tree,
             wireframe,
-            billboard,
-            billboard_wireframe,
             lines,
             mesh: None,
         })
@@ -205,13 +178,8 @@ impl TreePreviewer {
         }
         list.IASetVertexBuffers(0, Some(&[mesh.vertex_view]));
         list.IASetIndexBuffer(Some(&mesh.index_view));
-        let [lit, edges] = if mesh.billboard {
-            [&self.billboard, &self.billboard_wireframe]
-        } else {
-            [&self.tree, &self.wireframe]
-        };
-        let wireframe = (preview.view.mode == ViewMode::Wireframe).then_some(edges);
-        for pipeline in [Some(lit), wireframe].into_iter().flatten() {
+        let edges = (preview.view.mode == ViewMode::Wireframe).then_some(&self.wireframe);
+        for pipeline in [Some(&self.tree), edges].into_iter().flatten() {
             list.SetPipelineState(pipeline);
             list.SetGraphicsRoot32BitConstant(DRAW_ROOT, 0, 0);
             list.DrawIndexedInstanced(mesh.trunk, 1, 0, 0, 0);
@@ -279,28 +247,28 @@ unsafe fn upload_tree(
     let mut bark = Vec::new();
     for (at, table) in [(TRUNK, 0), (BRANCHES, TEXTURE_COUNT)] {
         let maps = &preview.bark[at].maps;
-        // A billboard has no bark: the sides of its atlas take the place of its colour, and
-        // the light that of its normals.
-        let format = DXGI_FORMAT_R8G8B8A8_UNORM;
-        let (color, color_format, content) = match preview.atlas {
-            Some([_, sides]) => (sides, format, None),
-            None => (&maps.color, srgb, Some(Content::Color)),
-        };
         let view = views[table + 1];
+        let content = Some(Content::Color);
         bark.push(upload_picture(
             device,
             list,
-            color,
-            color_format,
+            &maps.color,
+            srgb,
             content,
             view,
             staging,
         )?);
-        let normal = preview.atlas.map_or(&maps.normal, |[light, _]| light);
-        let content = preview.atlas.is_none().then_some(Content::Data);
+        let format = DXGI_FORMAT_R8G8B8A8_UNORM;
+        let content = Some(Content::Data);
         let view = views[table + 2];
         bark.push(upload_picture(
-            device, list, normal, format, content, view, staging,
+            device,
+            list,
+            &maps.normal,
+            format,
+            content,
+            view,
+            staging,
         )?);
     }
     let mut pictures = bark.into_iter();
@@ -359,7 +327,6 @@ unsafe fn upload_tree(
         branches: (mesh.needle_start - mesh.branch_start) as u32,
         needles: (mesh.indices.len() - mesh.needle_start) as u32,
         segment_count: segments.len() as u32,
-        billboard: preview.atlas.is_some(),
         _buffers: [vertices, indices, segment_buffer],
     })
 }

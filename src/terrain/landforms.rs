@@ -1,11 +1,9 @@
-//! The landform maps of a map and of its surroundings: forest density and water, which
-//! the terrain shader reads for its materials.
+//! The landform maps of a map and of its surroundings: where the water and its banks
+//! are, which the shaders of the ground read.
 
 use super::{
-    ground_sample::Place,
     map::{DirtyRect, TerrainMap},
     math::smoothstep,
-    surroundings::Surroundings,
     water::Water,
 };
 use glam::{UVec2, Vec2};
@@ -67,16 +65,14 @@ pub fn outer_span(side_m: f32) -> f32 {
     side_m + 27_000.0
 }
 
-/// The CPU side of the two landform maps, kept so that an edit only computes the
+/// The CPU side of the two landform maps, which lets an edit only compute the
 /// texels that it can change. Texel centers cover the basin and the outer ranges
-/// independently. The first two channels are unused, then the density used to scatter
-/// trees and the share of water and its banks.
-#[derive(Clone)]
+/// independently. The share of water and its banks is in the last channel; the
+/// others are unused.
+#[derive(Clone, Copy)]
 pub struct Landforms {
     /// Texels per side of both maps.
     pub side: u32,
-    /// Elevation at each texel center of the inner and outer maps.
-    heights: [Vec<f32>; 2],
 }
 
 /// Texels of one map and their data, row by row.
@@ -135,8 +131,8 @@ impl Grid {
         }
     }
 
-    // The texels whose analysis reads an elevation of `texels`: those beside them, for
-    // the slope.
+    // The texels whose water can depend on an elevation of `texels`: those beside
+    // them too.
     fn analysis_of(&self, texels: DirtyRect) -> DirtyRect {
         DirtyRect {
             min: texels.min.saturating_sub(UVec2::ONE),
@@ -144,63 +140,14 @@ impl Grid {
         }
     }
 
-    fn sample(
-        &self,
-        heights: &mut [f32],
-        map: &TerrainMap,
-        around: &Surroundings,
-        texels: DirtyRect,
-    ) {
-        let side = self.side as usize;
-        let half = map.side_m() * 0.5;
-        heights[texels.min.y as usize * side..texels.max.y as usize * side]
-            .par_chunks_mut(side)
-            .enumerate()
-            .for_each(|(row, heights)| {
-                let z = texels.min.y as i32 + row as i32;
-                for x in texels.min.x..texels.max.x {
-                    let p = self.world(x as i32, z);
-                    heights[x as usize] = if p.abs().max_element() <= half {
-                        map.height_at(p)
-                    } else {
-                        around.height(p)
-                    };
-                }
-            });
-    }
-
-    fn analyse(
-        &self,
-        heights: &[f32],
-        around: &Surroundings,
-        water: Option<&Water>,
-        texels: DirtyRect,
-    ) -> Vec<u8> {
-        let (side, step) = (self.side, self.step);
-        let height =
-            |x: i32, z: i32| heights[(z.clamp(0, side - 1) * side + x.clamp(0, side - 1)) as usize];
+    fn analyse(&self, map: &TerrainMap, water: Option<&Water>, texels: DirtyRect) -> Vec<u8> {
         let (min, size) = (texels.min.as_ivec2(), (texels.max - texels.min).as_ivec2());
-        let ground = &around.map.ground;
-        // The canopy is where the conifers grow: with none, there is none to work out.
-        let conifers = around.map.forest && ground.has_conifer();
         (0..size.x * size.y)
             .into_par_iter()
             .flat_map_iter(|i| {
-                let (x, z) = (min.x + i % size.x, min.y + i / size.x);
-                let center = height(x, z);
-                let p = self.world(x, z);
-                let wet = water.map_or(0.0, |water| water.cover_at(around.map, p, step));
-                let canopy = if conifers {
-                    let slope = Vec2::new(
-                        height(x + 1, z) - height(x - 1, z),
-                        height(x, z + 1) - height(x, z - 1),
-                    ) / (2.0 * step);
-                    let place = Place::new(p, center, slope, wet, around.water_level);
-                    shore_room(center, around.water_level) * ground.canopy_at(around.map, &place)
-                } else {
-                    0.0
-                };
-                [0.0, 0.0, canopy.min(1.0) * (1.0 - wet), wet].map(|v| (255.0 * v).round() as u8)
+                let p = self.world(min.x + i % size.x, min.y + i / size.x);
+                let wet = water.map_or(0.0, |water| water.cover_at(map, p, self.step));
+                [0, 0, 0, (255.0 * wet).round() as u8]
             })
             .collect()
     }
@@ -208,61 +155,43 @@ impl Grid {
 
 impl Landforms {
     /// Builds both maps and returns the data of each.
-    pub fn new(
-        map: &TerrainMap,
-        around: &Surroundings,
-        water: Option<&Water>,
-    ) -> (Self, [Vec<u8>; 2]) {
+    pub fn new(map: &TerrainMap, water: Option<&Water>) -> (Self, [Vec<u8>; 2]) {
         let side = ((map.side_m() / INNER_TEXEL_M) as u32)
             .next_power_of_two()
             .clamp(256, 1024);
-        let mut heights = [(); 2].map(|_| vec![0.0; (side * side) as usize]);
         let layers = [0, 1].map(|layer| {
             let grid = Grid::new(map, side, layer);
-            grid.sample(&mut heights[layer], map, around, grid.all());
-            grid.analyse(&heights[layer], around, water, grid.all())
+            grid.analyse(map, water, grid.all())
         });
-        (Self { side, heights }, layers)
+        (Self { side }, layers)
     }
 
     /// Returns the texels to replace after the samples of `rects` changed, which
     /// gives the same data as building the maps again. `edge` says that samples
     /// on the boundary changed, and with them the surroundings of the map.
     pub fn update(
-        &mut self,
+        self,
         map: &TerrainMap,
-        around: &Surroundings,
         water: Option<&Water>,
         rects: &[DirtyRect],
         edge: bool,
     ) -> Vec<LandformPatch> {
         let mut patches = Vec::new();
-        for (layer, heights) in self.heights.iter_mut().enumerate() {
+        for layer in 0..2 {
             let grid = Grid::new(map, self.side, layer);
-            let all = edge && !grid.inner;
             // The areas of many changes overlap: each texel is computed once.
-            let changed = if all {
+            let analysed = if edge && !grid.inner {
                 vec![grid.all()]
             } else {
                 union(
                     self.side,
-                    rects.iter().map(|&rect| grid.texels_under(map, rect)),
-                )
-            };
-            // Every elevation first: the analysis of one area reads its neighbours.
-            for &texels in &changed {
-                grid.sample(heights, map, around, texels);
-            }
-            let analysed = if all {
-                changed
-            } else {
-                union(
-                    self.side,
-                    changed.iter().map(|&texels| grid.analysis_of(texels)),
+                    rects
+                        .iter()
+                        .map(|&rect| grid.analysis_of(grid.texels_under(map, rect))),
                 )
             };
             patches.extend(analysed.into_iter().map(|texels| {
-                let rgba = grid.analyse(heights, around, water, texels);
+                let rgba = grid.analyse(map, water, texels);
                 LandformPatch {
                     layer,
                     texels,

@@ -49,7 +49,7 @@ pub const TREE_LIST_ROOT: u32 = 16;
 pub const MODEL_PICTURES_ROOT: u32 = 17;
 /// The rest of the material of a model, `b4`: `MODEL_CONSTANTS` numbers.
 pub const MODEL_MATERIAL_ROOT: u32 = 18;
-pub const MODEL_CONSTANTS: u32 = 11;
+pub const MODEL_CONSTANTS: u32 = 10;
 /// The pictures of the materials of the layers of the ground: their colours (`t32`),
 /// their normals (`t48`) and their roughness (`t64`), 16 of each.
 pub const GROUND_PICTURES_ROOT: u32 = 19;
@@ -70,7 +70,7 @@ pub const PASS_CONSTANT_ROOT: u32 = 1;
 /// The root constants of the forest's culling: the number of stands and of trees, the distances
 /// at which the levels of a tree end and the space that a tree takes, as `ForestCull` in
 /// `forest_cull.hlsl`.
-pub const FOREST_CONSTANTS: u32 = 11;
+pub const FOREST_CONSTANTS: u32 = 10;
 
 pub const INDEXED_INSTANCE_STRIDE: u32 =
     (size_of::<u32>() + size_of::<D3D12_DRAW_INDEXED_ARGUMENTS>()) as u32;
@@ -279,7 +279,6 @@ unsafe fn signature(device: &ID3D12Device) -> Result<ID3D12RootSignature> {
     debug_assert_eq!(params.len() as u32, TREE_LIST_ROOT + 1);
     params.push(table(7));
     debug_assert_eq!(params.len() as u32, MODEL_PICTURES_ROOT + 1);
-    // The vertex shader of the conifers reads the material too.
     params.push(D3D12_ROOT_PARAMETER {
         ParameterType: D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS,
         ShaderVisibility: D3D12_SHADER_VISIBILITY_ALL,
@@ -544,10 +543,7 @@ pub enum ModelFaces {
     TwoSided,
     /// Two-sided, and cut out by the alpha of the picture of the colour.
     Cutout,
-    /// A part of a conifer: two-sided, placed and shaded by shaders of its own, which cut
-    /// it out if it has a picture. Only the forest draws it.
-    Tree,
-    /// The billboard of any other model: its quad turns to the camera, or in shadows to
+    /// The billboard of a model: its quad turns to the camera, or in shadows to
     /// the Sun, and is cut out by the alpha of its atlas.
     Billboard,
     /// The box of a level of voxels, whose pixel shader finds them in it.
@@ -580,8 +576,6 @@ struct ModelPipeline {
 pub struct ModelPipelines {
     /// In the order of `ModelFaces::ALL`, for each `ModelMotion`.
     surfaces: [Vec<ModelPipeline>; 3],
-    /// That of `ModelFaces::Tree`, whose copies the forest scatters.
-    tree: ModelPipeline,
     /// That of `ModelFaces::Billboard`: for copies that stand by their matrix, then for
     /// those that the forest scatters. Bones do not move a billboard.
     billboards: [ModelPipeline; 2],
@@ -605,7 +599,6 @@ impl ModelPipelines {
 
     fn get(&self, faces: ModelFaces, motion: ModelMotion) -> &ModelPipeline {
         match faces {
-            ModelFaces::Tree => &self.tree,
             ModelFaces::Billboard => {
                 &self.billboards[usize::from(motion == ModelMotion::Scattered)]
             }
@@ -920,7 +913,7 @@ impl Pipelines {
                 root_descriptor(D3D12_ROOT_PARAMETER_TYPE_CBV, 0),
                 terrain_surface_table(),
                 root_descriptor(D3D12_ROOT_PARAMETER_TYPE_UAV, 0),
-                constants(2),
+                constants(1),
             ])?;
             // The culling reads the stands, the trees and the materials of a model, and writes the
             // counts, the lists and the draw commands.
@@ -1021,8 +1014,7 @@ impl Pipelines {
             |desc, pixel| with_layout(desc, shader!("road_vs"), pixel, &road_layout),
         )?;
         let models = {
-            // What moves the vertices, or shades those of a conifer, comes from a buffer
-            // of its own.
+            // What moves the vertices comes from a buffer of its own.
             let second = |semantic, offset, format| D3D12_INPUT_ELEMENT_DESC {
                 SemanticName: semantic,
                 Format: format,
@@ -1036,12 +1028,6 @@ impl Pipelines {
                 model_layout[2],
                 second(s!("BONES"), 0, DXGI_FORMAT_R8G8B8A8_UINT),
                 second(s!("WEIGHTS"), 4, DXGI_FORMAT_R8G8B8A8_UNORM),
-            ];
-            let tree_layout = [
-                model_layout[0],
-                model_layout[1],
-                model_layout[2],
-                second(s!("OCCLUSION"), 0, DXGI_FORMAT_R32_FLOAT),
             ];
             let states = |shadow: bool, faces: ModelFaces| {
                 let format = if shadow {
@@ -1115,12 +1101,6 @@ impl Pipelines {
                     all(ModelMotion::Posed)?,
                     all(ModelMotion::Scattered)?,
                 ],
-                tree: build(
-                    ModelFaces::Tree,
-                    shader!("model_tree_vs"),
-                    (shader!("model_tree_ps"), shader!("model_tree_shadow_ps")),
-                    &tree_layout,
-                )?,
             }
         };
         let scene_pipelines = ScenePipelines {

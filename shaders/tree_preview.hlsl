@@ -1,5 +1,4 @@
 #include "preview.hlsli"
-#include "billboard.hlsli"
 
 // The tree of the tree editor, lit by one Sun, the edges of its triangles, or its
 // skeleton.
@@ -8,8 +7,7 @@ cbuffer Draw : register(b1) {
     uint needles;
 };
 // The picture on the cards, its colour in linear light with the coverage, then
-// the colour of the bark and its normals in tangent space. Of a billboard, the
-// last two are the sides and the light of its atlas.
+// the colour of the bark and its normals in tangent space.
 Texture2D<float4> cards : register(t0);
 Texture2D<float4> barkColor : register(t1);
 Texture2D<float4> barkNormal : register(t2);
@@ -44,16 +42,6 @@ TreeSurface tree_vs(TreeVertex vertex) {
     surface.occlusion = vertex.occlusion;
     surface.world = vertex.position;
     return surface;
-}
-
-// The billboard of the tree, turned to the camera of the preview as the forest turns it
-// to its own (`billboard.hlsli`).
-TreeSurface tree_billboard_vs(TreeVertex vertex) {
-    float3 toViewer = eye - billboardMiddle(vertex.position, vertex.normal, vertex.uv);
-    Billboard corner = billboard(vertex.position, vertex.normal, vertex.uv, toViewer);
-    // The normal comes from the atlas.
-    TreeVertex made = { corner.position, vertex.normal, corner.uv, vertex.occlusion };
-    return tree_vs(made);
 }
 
 // The colour of the foliage at `uv`, cut out where the card is clear.
@@ -103,22 +91,6 @@ float4 tree_ps(TreeSurface surface) : SV_Target {
     float occlusion = surface.occlusion;
     float shade = occlusion * occlusion * occlusion;
     float3 color = albedo * (SUNLIGHT * direct * shade + sky * occlusion);
-    if (mode == MODE_WIREFRAME) {
-        color *= WIREFRAME_DIM;
-    }
-    return float4(display(color), 1.0);
-}
-
-// The billboard takes its normal and what light reaches it from the other pictures
-// of its atlas, as the forest does.
-float4 tree_billboard_ps(TreeSurface surface) : SV_Target {
-    float3 albedo = needle(surface.uv);
-    float4 light = barkNormal.SampleLevel(linearClamp, surface.uv, 0.0);
-    float3 normal = billboardNormal(light.rgb);
-    float direct = saturate((dot(normal, sun) + 0.45) / 1.45);
-    float share = billboardSunShare(barkColor.SampleLevel(linearClamp, surface.uv, 0.0), light.a, sun);
-    albedo *= lerp(BILLBOARD_OCCLUDED, 1.0, light.a);
-    float3 color = albedo * (SUNLIGHT * direct * billboardSunFactor(share) + skylight(normal));
     if (mode == MODE_WIREFRAME) {
         color *= WIREFRAME_DIM;
     }

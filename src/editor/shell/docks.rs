@@ -37,13 +37,7 @@ fn columns(workspace: Workspace) -> Vec<Column> {
         ],
         Workspace::Trees => vec![
             (0.72, &[("tree_preview", "Preview", None)]),
-            (
-                0.28,
-                &[
-                    ("tree", "Tree", Some(Panel::Tree)),
-                    ("tree_export", "Export", Some(Panel::TreeExport)),
-                ],
-            ),
+            (0.28, &[("tree", "Tree", Some(Panel::Tree))]),
         ],
         Workspace::Biomes => vec![
             (0.72, &[("biome_preview", "Biome preview", None)]),
@@ -246,6 +240,9 @@ impl Docks {
 
     /// Puts the panels where the settings file has them, if it has them all.
     fn load(&self, saved: Option<&str>, window: &mut Window, cx: &mut App) -> bool {
+        // A layout with the Export panel that the tree editor had would keep an empty tab
+        // for it: the panels are laid out afresh instead.
+        let saved = saved.filter(|saved| !saved.contains("\"tree_export\""));
         let Some(state) = saved.and_then(|saved| serde_json::from_str(saved).ok()) else {
             return false;
         };

@@ -401,7 +401,6 @@ mod tests {
                 map,
                 tiling: [1.0; 2],
                 cutoff: 0.0,
-                shaded: false,
             },
             roughness: 0.5,
             metal: 0.0,

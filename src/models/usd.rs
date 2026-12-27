@@ -180,7 +180,6 @@ fn read(path: &Path, id: ModelId, replaced: Vec<String>) -> Outcome<(Model, bool
         materials,
         pictures,
         made_levels,
-        tree_height_m: None,
     };
     Ok((model, alone))
 }

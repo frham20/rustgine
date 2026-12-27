@@ -8,7 +8,7 @@ use super::{
     persist,
 };
 use crate::{
-    biomes::biome::{Biome, BiomeTree},
+    biomes::biome::Biome,
     cache::{self, Built},
     content::{self, Stamp},
     ecs::id::{MaterialId, ModelId},
@@ -930,7 +930,7 @@ impl ModelLibrary {
         let wanted = self.load(
             models,
             shown
-                .chain(ground.trees().filter_map(BiomeTree::model_id))
+                .chain(ground.trees().map(|tree| tree.model))
                 .chain(previewed),
             &renewed,
         );

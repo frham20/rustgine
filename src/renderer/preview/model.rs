@@ -128,7 +128,7 @@ impl ModelPipes {
         let what = (model, level, preview.wears);
         models.draw_alone(list, heap, what, roots, |faces| match faces {
             ModelFaces::Front => &self.front,
-            ModelFaces::TwoSided | ModelFaces::Cutout | ModelFaces::Tree => &self.both_sides,
+            ModelFaces::TwoSided | ModelFaces::Cutout => &self.both_sides,
             ModelFaces::Billboard => &self.billboard,
             ModelFaces::Voxels => &self.voxels,
         });

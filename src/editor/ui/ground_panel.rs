@@ -424,7 +424,7 @@ fn biome(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
         );
     }
     ui.space();
-    ui.separator("Trees by hand");
+    ui.separator("Planted by hand");
     planting_tools(ui, state);
 }
 

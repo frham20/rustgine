@@ -1,24 +1,23 @@
-//! The panel of the biome editor: the biome, its trees and models and their densities, and
-//! the grass.
+//! The panel of the biome editor: the biome, its models and their densities, and the
+//! grass.
 
 use super::form::{Drag, Line, Panel, Scale, Takes, Ui};
 use super::panels::{label, section, slider, tooltip, value_column};
 use crate::{
     biomes::biome::{
-        GrassLook, Plant, PlantShape, Skin, TreeKind, DEFAULT_TREE_DENSITY, MAX_ATLAS_CELLS,
+        GrassLook, Plant, PlantShape, Skin, DEFAULT_TREE_DENSITY, MAX_ATLAS_CELLS,
         MAX_DENSITY_PERCENT, MAX_FOREST_DENSITY, MAX_HEIGHT_PERCENT, MAX_PATCH_M,
         MAX_PLANT_HEIGHT_M, MAX_PLANT_WIDTH_M, MAX_SCALE, MAX_TREE_DENSITY, MIN_HEIGHT_PERCENT,
         MIN_PATCH_M, MIN_PLANT_HEIGHT_M, MIN_PLANT_WIDTH_M, MIN_SCALE,
     },
     editor::{
-        assets::{model_for, tree_for, Asset},
+        assets::{model_for, Asset},
         material_library::Entry as MaterialEntry,
         EditorState,
     },
-    trees::params::{MAX_HEIGHT_M, MIN_HEIGHT_M},
 };
 
-/// `error` receives what went wrong with a tree of the library.
+/// `error` receives what went wrong with a model of the library.
 pub fn draw(ui: &Ui, state: &mut EditorState, error: &mut Option<String>) {
     ui.panel(Panel::Biome, || {
         if state.biomes.library.opened().is_none() {
@@ -30,16 +29,14 @@ pub fn draw(ui: &Ui, state: &mut EditorState, error: &mut Option<String>) {
         if section(ui, "Biome", true) {
             general(ui, column, state);
         }
-        if section(ui, "Trees and models", true) {
-            added = trees(ui, column, state);
+        if section(ui, "Models", true) {
+            added = models(ui, column, state);
         }
         if section(ui, "Grass", true) {
             let look = &mut state.biomes.edited.grass;
             grass(ui, column, look, state.materials.entries());
         }
-        added = added.or(ui
-            .drop_room("a tree or a model", Takes::Flora, None)
-            .dropped);
+        added = added.or(ui.drop_room("a model", Takes::Flora, None).dropped);
         if let Some(Drag::Asset(asset)) = added {
             *error = add(state, &asset).err();
         }
@@ -59,8 +56,8 @@ fn general(ui: &Ui, column: f32, state: &mut EditorState) {
     );
     tooltip(
         ui,
-        "Multiplies the densities of all the trees and models: 1 leaves them as they are, \
-         0 grows none.",
+        "Multiplies the densities of all the models: 1 leaves them as they are, 0 grows \
+         none.",
     );
     let trees: f32 = biome.trees.iter().map(|tree| tree.density).sum();
     if biome.forest_density * trees > 1.0 {
@@ -68,15 +65,14 @@ fn general(ui: &Ui, column: f32, state: &mut EditorState) {
     }
 }
 
-/// Puts a tree or a model of the library in the biome.
+/// Puts a model of the library in the biome.
 fn add(state: &mut EditorState, asset: &Asset) -> Result<(), String> {
     let biome = &state.biomes.edited;
     let density = DEFAULT_TREE_DENSITY;
-    let added = match asset {
-        Asset::Tree(name) => tree_for(biome, name, state.saved_tree(name)?, density)?,
-        Asset::Model(id) => model_for(biome, &state.asset_name(asset), *id, density)?,
-        Asset::Biome(_) | Asset::Material(_) | Asset::Texture(_) => return Ok(()),
+    let Asset::Model(id) = asset else {
+        return Ok(());
     };
+    let added = model_for(biome, &state.asset_name(asset), *id, density)?;
     let biome = &mut state.biomes.edited;
     biome.trees.push(added);
     state.biomes.selected = biome.trees.len() - 1;
@@ -84,19 +80,7 @@ fn add(state: &mut EditorState, asset: &Asset) -> Result<(), String> {
 }
 
 /// Returns what is to be added.
-fn trees(ui: &Ui, column: f32, state: &mut EditorState) -> Option<Drag> {
-    let names = state.tree_editor.library.names();
-    let choices: Vec<_> = names.iter().map(|name| (name.as_str(), "")).collect();
-    let picked = {
-        let _none = ui.disabled(choices.is_empty());
-        ui.menu_button("Add a tree", &choices)
-    };
-    tooltip(
-        ui,
-        "Adds a tree of the library, which the biome grows as it is saved there. A tree \
-         that is dragged onto the panel does the same.",
-    );
-    let mut added = picked.map(|index| Drag::Asset(Asset::Tree(names[index].clone())));
+fn models(ui: &Ui, column: f32, state: &mut EditorState) -> Option<Drag> {
     let models = state.models.entries();
     let choices: Vec<_> = (models.iter())
         .map(|model| (model.name.as_str(), ""))
@@ -107,33 +91,27 @@ fn trees(ui: &Ui, column: f32, state: &mut EditorState) -> Option<Drag> {
     };
     tooltip(
         ui,
-        "Has the forest grow a model of the library as it grows its trees. A model that is \
-         dragged onto the panel does the same.",
+        "Has the forest grow a model of the library. A model that is dragged onto the panel \
+         does the same.",
     );
-    added = added.or(picked.map(|index| Drag::Asset(Asset::Model(models[index].id))));
+    let mut added = picked.map(|index| Drag::Asset(Asset::Model(models[index].id)));
     let editor = &mut state.biomes;
     editor.clamp_selection();
     if editor.edited.trees.is_empty() {
-        ui.text_wrapped("No trees or models: the forest grows nothing.");
+        ui.text_wrapped("No models: the forest grows nothing.");
         return added;
     }
     let mut picked = None;
     for (i, tree) in editor.edited.trees.iter().enumerate() {
-        let missing = if tree
-            .model_id()
-            .is_some_and(|id| state.models.name(id).is_none())
-        {
-            Some("Missing model")
-        } else {
-            tree.is_missing().then_some("Missing tree")
-        };
+        let missing = state.models.name(tree.model).is_none();
         let actions = ui.line(
             i,
             Line {
                 name: tree.name.clone(),
-                detail: match missing {
-                    Some(missing) => missing.into(),
-                    None => format!("{:.2}", tree.density),
+                detail: if missing {
+                    "Missing model".into()
+                } else {
+                    format!("{:.2}", tree.density)
                 },
                 selected: i == editor.selected,
                 takes: Takes::Flora,
@@ -165,67 +143,29 @@ fn trees(ui: &Ui, column: f32, state: &mut EditorState) -> Option<Drag> {
     tooltip(
         ui,
         "How many of it the forest grows: 1 is one about every 8 m, 0.25 one about every \
-         16 m, 0 none. Those of all the trees add up.",
+         16 m, 0 none. Those of all the models add up.",
     );
-    let gone = tree.is_missing();
-    match &mut tree.kind {
-        TreeKind::Conifer {
-            height_min_m,
-            height_max_m,
-            ..
-        } => {
-            if gone {
-                ui.text_wrapped(
-                    "The library no longer has this tree: the forest grows nothing of it. \
-                     Remove it from the biome, or add another.",
-                );
-            }
-            label(ui, column, "Min height");
-            height_slider(ui, "##tree_min", height_min_m);
-            label(ui, column, "Max height");
-            height_slider(ui, "##tree_max", height_max_m);
-            *height_max_m = height_max_m.max(*height_min_m);
-            tooltip(ui, "The forest grows the tree at a height between the two.");
-        }
-        TreeKind::Model {
-            id,
-            scale_min,
-            scale_max,
-        } => {
-            label(ui, column, "Model");
-            ui.text(state.models.name(*id).unwrap_or("Missing model"));
-            tooltip(
-                ui,
-                "The biome shows the model of the library as it is, with its levels of detail \
-                 and the distances set for it.",
-            );
-            label(ui, column, "Min scale");
-            scale_slider(ui, "##model_min", scale_min);
-            label(ui, column, "Max scale");
-            scale_slider(ui, "##model_max", scale_max);
-            *scale_max = scale_max.max(*scale_min);
-            tooltip(
-                ui,
-                "The forest grows the model at a scale between the two. 1 is the size that it \
-                 has.",
-            );
-        }
-    }
+    label(ui, column, "Model");
+    ui.text(state.models.name(tree.model).unwrap_or("Missing model"));
+    tooltip(
+        ui,
+        "The biome shows the model of the library as it is, with its levels of detail and \
+         the distances set for it.",
+    );
+    label(ui, column, "Min scale");
+    scale_slider(ui, "##model_min", &mut tree.scale_min);
+    label(ui, column, "Max scale");
+    scale_slider(ui, "##model_max", &mut tree.scale_max);
+    tree.scale_max = tree.scale_max.max(tree.scale_min);
+    tooltip(
+        ui,
+        "The forest grows the model at a scale between the two. 1 is the size that it has.",
+    );
     if ui.wide_button("Remove from the biome") {
         editor.edited.trees.remove(selected);
         editor.clamp_selection();
     }
     added
-}
-
-fn height_slider(ui: &Ui, id: &str, value: &mut f32) {
-    ui.slider(
-        id,
-        [MIN_HEIGHT_M, MAX_HEIGHT_M],
-        Scale::Linear,
-        "%.0f m",
-        value,
-    );
 }
 
 fn scale_slider(ui: &Ui, id: &str, value: &mut f32) {

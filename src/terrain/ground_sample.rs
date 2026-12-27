@@ -101,15 +101,4 @@ impl Ground {
         }
         biomes.map(|share| smoothstep(0.22, 0.82, share))
     }
-
-    /// How much of the forest that the ground can take grows as conifers at a place.
-    pub fn canopy_at(&self, map: &TerrainMap, place: &Place) -> f32 {
-        let shares = self.forest_shares(map, place);
-        (self.biomes.iter().zip(shares))
-            .filter_map(|(biome, share)| {
-                let biome = biome.as_ref().filter(|biome| biome.has_conifer())?;
-                Some(share * biome.density())
-            })
-            .sum()
-    }
 }

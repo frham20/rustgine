@@ -7,9 +7,9 @@ use super::{
     view_panel::Pane,
 };
 use crate::{
-    editor::tree_editor::{Shown, TreeEditor},
+    editor::tree_editor::TreeEditor,
     interface::Sketch,
-    trees::view::ViewMode,
+    trees::{model::Detail, view::ViewMode},
 };
 
 const VIEW_MODES: [(ViewMode, &str, &str); 3] = [
@@ -25,11 +25,10 @@ const VIEW_MODES: [(ViewMode, &str, &str); 3] = [
         "The trunk and the branches as lines.",
     ),
 ];
-const LEVELS: [(Shown, &str); 4] = [
-    (Shown::Lod0, "LOD 0"),
-    (Shown::Lod1, "LOD 1"),
-    (Shown::Lod2, "LOD 2"),
-    (Shown::Billboard, "Billboard"),
+const LEVELS: [(Detail, &str); 3] = [
+    (Detail::Full, "LOD 0"),
+    (Detail::Reduced, "LOD 1"),
+    (Detail::Low, "LOD 2"),
 ];
 
 /// Draws the preview in the view of the workspace.
@@ -46,17 +45,10 @@ pub fn draw(sketch: &Sketch, editor: &mut TreeEditor, pane: &mut Pane) {
         editor.frame();
     }
     let mesh = editor.mesh();
-    let drawn = if editor.shown == Shown::Billboard {
-        "a billboard".into()
-    } else {
-        format!(
-            "{} triangles, {} needle cards",
-            mesh.triangle_count(),
-            mesh.card_count()
-        )
-    };
     let facts = format!(
-        "{drawn}   |   {:.1} m high, {:.1} m wide",
+        "{} triangles, {} needle cards   |   {:.1} m high, {:.1} m wide",
+        mesh.triangle_count(),
+        mesh.card_count(),
         mesh.max.y,
         mesh.crown_diameter(),
     );
@@ -79,10 +71,10 @@ pub fn toolbar(ui: &Ui, editor: &mut TreeEditor) {
         let names = LEVELS.map(|(_, name)| name);
         let mut level = LEVELS
             .iter()
-            .position(|(shown, _)| *shown == editor.shown)
+            .position(|(detail, _)| *detail == editor.detail)
             .unwrap_or(0);
         if ui.combo("##tree_level", &mut level, &names) {
-            editor.shown = LEVELS[level].0;
+            editor.detail = LEVELS[level].0;
         }
         ui.tooltip("The level of detail of the tree.");
         ui.same_line();

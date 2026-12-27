@@ -34,7 +34,7 @@ They are TOML, starting with `version = 1`.
 
 ## Changes made outside the editor (`editor/watch.rs`)
 
-The editor looks at the content folder every 300 ms, on a thread of its own, and takes a change in once the folder holds still. A material, a texture or a model whose file changed is loaded again, and shows in the scene and the previews. The tree and the biome that are open follow their files, unless they have edits that are not saved: saving those writes them over the file. The biomes and the map follow the trees that they name.
+The editor looks at the content folder every 300 ms, on a thread of its own, and takes a change in once the folder holds still. A material, a texture or a model whose file changed is loaded again, and shows in the scene and the previews. The tree and the biome that are open follow their files, unless they have edits that are not saved: saving those writes them over the file.
 
 A file with a mistake is named under **Files with problems** in the Asset Library, with its line, and what it held before stays on screen.
 
@@ -48,12 +48,11 @@ What the GPU takes is made from the content the first time that it is asked for,
 * A damaged entry is made again. The folder can be deleted at any time; nothing removes the entries that are no longer used.
 * For a model: the bytes of its USD file, the names of the materials that the library gives it (their pictures are not kept, and need not be beside the file) and `MODEL_VERSION`, which changes with the importer. A model whose source is an `.rgmodel` is in that form already.
 * For a level of detail that is simplified from the finest one of its model: that level, what its materials let the simplification do, the size of the model, the distance where it begins and `MESH_VERSION`. The entry is a `.mesh.rgmodel`.
-* For a conifer of the forest: its parameters and `TREE_VERSION`, which changes with the generator. The entry is an `.rgmodel` like that of a model: five levels, its materials, the picture of its needles and the atlas of its billboard. Its identity is made from the same hash.
 * For the [billboard](MODELS.md#billboards-modelsimpostorrs) of a model of the library: its finest level, and the colour, tiling, cutout and picture of each of its materials, the width of its atlas and `BILLBOARD_VERSION`, which changes with `models/impostor.rs`. The entry is a `.billboard.png`.
 * For a [level of voxels](MODELS.md#voxels-modelsvoxelsrs): its settings, the finest level of its model, what its materials give the colours, the roughness and the metal, and `VOXEL_VERSION`, which changes with `models/voxels.rs`. The entry is a `.voxels.rgmodel`.
 * Meshes are only kept as `.rgmodel`. Entries named `.tree`, of older versions, are no longer read.
 * The text files of materials, trees and biomes are small and are read as they are.
-* `rustgine --cook` fills it with all that the content needs, without opening a window, and says how many textures, models and conifers it cooked and how many were there. A release build has no console: redirect its output to see it (`rustgine --cook | Out-Host` in PowerShell).
+* `rustgine --cook` fills it with all that the content needs, without opening a window, and says how many textures and models it cooked and how many were there. A release build has no console: redirect its output to see it (`rustgine --cook | Out-Host` in PowerShell).
 
 ## Models of an older version (`editor/model_adopt.rs`)
 

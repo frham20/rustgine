@@ -10,17 +10,14 @@ use super::{
 };
 use crate::{
     biomes::biome::{
-        Biome, GrassLook, Plant, PlantShape, Skin, TreeKind, DEFAULT_TREE_DENSITY, MAX_ATLAS_CELLS,
+        Biome, GrassLook, Plant, PlantShape, Skin, DEFAULT_TREE_DENSITY, MAX_ATLAS_CELLS,
         MAX_PLANTS,
     },
     cache,
-    ecs::{
-        component::Model as ModelComponent,
-        id::{ModelId, TreeId},
-    },
+    ecs::{component::Model as ModelComponent, id::ModelId},
     editor::{
         asset_tree::FolderId,
-        assets::{model_for, tree_for, Asset},
+        assets::{model_for, Asset},
         file_name::same_name,
         tree_editor,
         ui::{model_panel, Workspace},
@@ -36,10 +33,7 @@ use crate::{
     },
     terrain::ground::Ground,
     textures::{self, Compression, Kind, KINDS},
-    trees::{
-        file::Tree,
-        params::{ConiferParams, PRESETS},
-    },
+    trees::params::{ConiferParams, PRESETS},
 };
 use serde_json::{json, Map, Value};
 use std::path::Path;
@@ -181,19 +175,11 @@ pub fn list(context: &mut Context, args: Args) -> Answer {
     ))
 }
 
-fn tree_value(state: &EditorState, tree: Tree) -> Value {
-    let Tree {
-        mut params,
-        mut lod,
-    } = tree;
+fn tree_value(state: &EditorState, mut params: ConiferParams) -> Value {
     let preset = params.preset_name();
     let mut values = Map::new();
     params.visit(&mut |key, field| {
         values.insert(key.to_owned(), described(field));
-    });
-    let mut distances = Map::new();
-    lod.visit(&mut |key, field| {
-        distances.insert(key.to_owned(), described(field));
     });
     let presets: Vec<&str> = PRESETS.iter().map(|(name, _)| *name).collect();
     // The name of the material on each part of the bark, none for the generated one.
@@ -210,56 +196,29 @@ fn tree_value(state: &EditorState, tree: Tree) -> Value {
         "preset": preset,
         "presets": presets,
         "params": values,
-        "lod": distances,
         "trunk_material": trunk,
         "branch_material": branches,
     })
 }
 
-/// The name that the tree with this identity has in the library now.
-fn tree_name(state: &EditorState, id: TreeId) -> Option<&String> {
-    let mut names = state.tree_editor.library.names().iter();
-    names.find(|name| state.saved_tree(name).is_ok_and(|(other, _)| other == id))
-}
-
 fn biome_value(state: &EditorState, biome: &Biome) -> Value {
-    let mut trees: Vec<Value> = biome
-        .trees
-        .iter()
-        .map(|tree| match &tree.kind {
-            TreeKind::Conifer {
-                source,
-                height_min_m,
-                height_max_m,
-                ..
-            } => json!({
-                "name": tree.name,
-                "kind": "tree",
-                "tree": source.id().and_then(|id| tree_name(state, id)),
-                "density": rounded(tree.density),
-                "height_min_m": rounded(*height_min_m),
-                "height_max_m": rounded(*height_max_m),
-            }),
-            TreeKind::Model {
-                id,
-                scale_min,
-                scale_max,
-            } => json!({
-                "name": tree.name,
-                "kind": "model",
-                "model": state.models.name(*id),
-                "density": rounded(tree.density),
-                "scale_min": rounded(*scale_min),
-                "scale_max": rounded(*scale_max),
-            }),
+    let models: Vec<Value> = (biome.trees.iter())
+        .map(|entry| {
+            let model = state.models.name(entry.model);
+            let mut value = json!({
+                "name": entry.name,
+                "model": model,
+                "density": rounded(entry.density),
+                "scale_min": rounded(entry.scale_min),
+                "scale_max": rounded(entry.scale_max),
+            });
+            // Its model was deleted from the library, so the forest grows nothing of it.
+            if model.is_none() {
+                value["missing"] = json!(true);
+            }
+            value
         })
         .collect();
-    for (value, tree) in trees.iter_mut().zip(&biome.trees) {
-        // Its tree was deleted from the library, so the forest grows nothing of it.
-        if tree.is_missing() {
-            value["missing"] = json!(true);
-        }
-    }
     json!({
         "name": biome.name,
         "forest_density": rounded(biome.forest_density),
@@ -271,7 +230,7 @@ fn biome_value(state: &EditorState, biome: &Biome) -> Value {
             "atlas": [biome.grass.skin.columns, biome.grass.skin.rows],
             "plants": plants_value(state, &biome.grass),
         },
-        "trees": trees,
+        "models": models,
     })
 }
 
@@ -543,32 +502,6 @@ fn model_value(state: &EditorState, asset: &Asset) -> Result<Value, String> {
     }))
 }
 
-/// The biomes and the map that grow a tree of the library.
-fn tree_users(state: &EditorState, name: &str) -> Vec<String> {
-    let Ok((id, _)) = state.saved_tree(name) else {
-        return Vec::new();
-    };
-    let grows = |biome: &Biome| {
-        biome.trees.iter().any(
-            |tree| matches!(tree.kind, TreeKind::Conifer { source, .. } if source.id() == Some(id)),
-        )
-    };
-    let mut users: Vec<String> = state
-        .biomes
-        .library
-        .names()
-        .iter()
-        .filter(|biome| (state.current_biome(biome)).is_ok_and(|biome| grows(&biome)))
-        .map(|biome| format!("biome {biome}"))
-        .collect();
-    for biome in state.map.ground.biomes.iter().flatten() {
-        if grows(biome) {
-            users.push(format!("biome {} of the map", biome.name));
-        }
-    }
-    users
-}
-
 /// All that `get_asset` says of an asset.
 fn value(state: &EditorState, asset: &Asset) -> Result<Value, String> {
     let mut value = match asset {
@@ -606,13 +539,7 @@ pub fn show(context: &mut Context, args: Args) -> Answer {
     Ok(Outcome::json(&json!({ "shown": true })))
 }
 
-const TREE_KEYS: [&str; 5] = [
-    "preset",
-    "params",
-    "lod",
-    "trunk_material",
-    "branch_material",
-];
+const TREE_KEYS: [&str; 4] = ["preset", "params", "trunk_material", "branch_material"];
 const MATERIAL_KEYS: [&str; 10] = [
     "color",
     "metallic",
@@ -635,17 +562,17 @@ fn only_of(args: Args, keys: &[&str]) -> Result<(), String> {
     args.only(&known)
 }
 
-fn edit_tree(state: &EditorState, tree: &mut Tree, args: Args) -> Result<(), String> {
+fn edit_tree(state: &EditorState, tree: &mut ConiferParams, args: Args) -> Result<(), String> {
     if let Some(name) = args.text("preset")? {
-        tree.params = PRESETS
+        *tree = PRESETS
             .iter()
             .find(|(preset, _)| preset.eq_ignore_ascii_case(name))
-            .map(|&(_, params): &(&str, ConiferParams)| params.wearing(&tree.params))
+            .map(|&(_, params): &(&str, ConiferParams)| params.wearing(tree))
             .ok_or_else(|| format!("There is no preset named {name}."))?;
     }
     for (key, worn) in [
-        ("trunk_material", &mut tree.params.trunk_material),
-        ("branch_material", &mut tree.params.branch_material),
+        ("trunk_material", &mut tree.trunk_material),
+        ("branch_material", &mut tree.branch_material),
     ] {
         let Some(name) = args.text(key)? else {
             continue;
@@ -660,15 +587,8 @@ fn edit_tree(state: &EditorState, tree: &mut Tree, args: Args) -> Result<(), Str
     }
     if let Some(params) = args.object("params")? {
         let mut setter = Setter::new(params);
-        tree.params
-            .visit(&mut |key, field| setter.field(key, field));
+        tree.visit(&mut |key, field| setter.field(key, field));
         setter.finish()?;
-    }
-    if let Some(lod) = args.object("lod")? {
-        let mut setter = Setter::new(lod);
-        tree.lod.visit(&mut |key, field| setter.field(key, field));
-        setter.finish()?;
-        tree.lod = tree.lod.clamped();
     }
     Ok(())
 }
@@ -880,7 +800,7 @@ pub fn create(context: &mut Context, args: Args) -> Answer {
     let asset = match kind {
         "tree" => {
             only_of(args, &TREE_KEYS)?;
-            let mut tree = Tree::default();
+            let mut tree = ConiferParams::default();
             edit_tree(state, &mut tree, args)?;
             let into = asked_folder(state, args)?;
             let asset = Asset::Tree(state.tree_editor.library.add(name, tree)?);
@@ -956,8 +876,8 @@ pub fn delete(context: &mut Context, args: Args) -> Answer {
             Asset::Texture(id) => state.materials.users(id),
             Asset::Material(id) => [state.models.users(id), state.trees_wearing(id)].concat(),
             Asset::Model(id) => model_users(state, id),
-            Asset::Tree(ref name) => tree_users(state, name),
-            Asset::Biome(_) => Vec::new(),
+            // Nothing refers to a tree: what an export of it became is a model.
+            Asset::Tree(_) | Asset::Biome(_) => Vec::new(),
         };
         if !users.is_empty() {
             return Err(format!(
@@ -1118,9 +1038,9 @@ pub fn export_tree(context: &mut Context, args: Args) -> Answer {
             path.display()
         ));
     }
-    let params = state.current_tree(&name)?.params;
+    let params = state.current_tree(&name)?;
     let content = state.tree_editor.content();
-    tree_editor::write_usdz(&params, content, state.tree_editor.export, &path)?;
+    tree_editor::write_usdz(&params, content, &path)?;
     Ok(Outcome::json(
         &json!({ "saved": path.display().to_string() }),
     ))
@@ -1164,38 +1084,12 @@ fn map_biome(ground: &Ground, name: &str) -> Result<usize, String> {
         })
 }
 
-/// Sets the sizes and the density of an entry of a biome.
+/// Sets the scales and the density of a model of a biome.
 fn edit_entry(biome: &mut Biome, at: usize, args: Args) -> Result<(), String> {
     let entry = &mut biome.trees[at];
     entry.density = args.number("density")?.unwrap_or(entry.density);
-    let sizes = match &mut entry.kind {
-        TreeKind::Conifer {
-            height_min_m,
-            height_max_m,
-            ..
-        } => {
-            if args.has("scale_min") || args.has("scale_max") {
-                return Err("A tree takes height_min_m and height_max_m.".into());
-            }
-            [
-                ("height_min_m", height_min_m),
-                ("height_max_m", height_max_m),
-            ]
-        }
-        TreeKind::Model {
-            scale_min,
-            scale_max,
-            ..
-        } => {
-            if args.has("height_min_m") || args.has("height_max_m") {
-                return Err("A model takes scale_min and scale_max.".into());
-            }
-            [("scale_min", scale_min), ("scale_max", scale_max)]
-        }
-    };
-    for (key, size) in sizes {
-        *size = args.number(key)?.unwrap_or(*size);
-    }
+    entry.scale_min = args.number("scale_min")?.unwrap_or(entry.scale_min);
+    entry.scale_max = args.number("scale_max")?.unwrap_or(entry.scale_max);
     Ok(())
 }
 
@@ -1238,7 +1132,7 @@ fn edit_biome(state: &EditorState, biome: &mut Biome, args: Args) -> Result<(), 
             .trees
             .iter()
             .position(|tree| same_name(&tree.name, name))
-            .ok_or_else(|| format!("The biome has no tree named {name}."))
+            .ok_or_else(|| format!("The biome has no model named {name}."))
     };
     for name in args.list("remove")? {
         let name = name.as_str().ok_or("`remove` is a list of names.")?;
@@ -1247,44 +1141,18 @@ fn edit_biome(state: &EditorState, biome: &mut Biome, args: Args) -> Result<(), 
     }
     for added in args.list("add")? {
         let added = Args::new(added)?;
-        added.only(&[
-            "tree",
-            "model",
-            "density",
-            "height_min_m",
-            "height_max_m",
-            "scale_min",
-            "scale_max",
-        ])?;
-        let entry = match (added.text("tree")?, added.text("model")?) {
-            (Some(name), None) => {
-                let Asset::Tree(name) = find(state, "tree", name)? else {
-                    return Err("It is not a tree.".into());
-                };
-                tree_for(biome, &name, state.saved_tree(&name)?, DEFAULT_TREE_DENSITY)?
-            }
-            (None, Some(name)) => {
-                let asset = find(state, "model", name)?;
-                let Asset::Model(id) = asset else {
-                    return Err("It is not a model.".into());
-                };
-                model_for(biome, &state.asset_name(&asset), id, DEFAULT_TREE_DENSITY)?
-            }
-            _ => return Err("Each tree to add is a `tree` or a `model`.".into()),
+        added.only(&["model", "density", "scale_min", "scale_max"])?;
+        let asset = find(state, "model", added.name("model")?)?;
+        let Asset::Model(id) = asset else {
+            return Err("It is not a model.".into());
         };
+        let entry = model_for(biome, &state.asset_name(&asset), id, DEFAULT_TREE_DENSITY)?;
         biome.trees.push(entry);
         edit_entry(biome, biome.trees.len() - 1, added)?;
     }
     for change in args.list("change")? {
         let change = Args::new(change)?;
-        change.only(&[
-            "name",
-            "density",
-            "height_min_m",
-            "height_max_m",
-            "scale_min",
-            "scale_max",
-        ])?;
+        change.only(&["name", "density", "scale_min", "scale_max"])?;
         let at = at(biome, change.name("name")?)?;
         edit_entry(biome, at, change)?;
     }

@@ -138,8 +138,8 @@ fn pick(map: &TerrainMap, grown: &[f32; MAX_BIOMES], chance: f32) -> Option<(usi
 /// whose species no biome has is picked from where it stands: among the trees of the
 /// biomes there, or of all of them where none grows.
 fn species_of(map: &TerrainMap, water_level: f32, tree: &PlacedTree) -> Option<usize> {
-    if let Some((at, kind)) = map.ground.tree(tree.species) {
-        return (!kind.is_missing()).then_some(at);
+    if let Some((at, _)) = map.ground.tree(tree.species) {
+        return Some(at);
     }
     let chance = (mix(seed_of(tree) ^ 17) >> 8) as f32 / 16_777_216.0;
     let here = grown_at(map, tree.position, water_level);
@@ -153,8 +153,7 @@ fn species_of(map: &TerrainMap, water_level: f32, tree: &PlacedTree) -> Option<u
 }
 
 /// The trees of a tile, one `Tile` for each tree of the biomes of the map. The last
-/// number of each is its height in metres, or its scale if the tree is a model,
-/// whose height the scattering does not know.
+/// number of each is its scale: the scattering does not know how tall a model is.
 pub(super) fn scatter_tile(
     map: &TerrainMap,
     water_level: f32,
@@ -237,15 +236,8 @@ pub(super) fn scatter_tile(
         let Some(species) = species_of(map, water_level, tree) else {
             continue;
         };
-        // The height of a planted tree is that of a conifer. A model takes a scale of
-        // its range instead.
-        let kind = kinds[species];
-        let size = if kind.model_id().is_some() {
-            let [low, high] = kind.size_range();
-            low + (high - low) * ((mix(seed_of(tree) ^ 29) >> 8) as f32 / 16_777_216.0)
-        } else {
-            tree.height
-        };
+        let [low, high] = kinds[species].size_range();
+        let size = low + (high - low) * ((mix(seed_of(tree) ^ 29) >> 8) as f32 / 16_777_216.0);
         let grove = &mut groves[species];
         grove
             .trees
@@ -355,10 +347,9 @@ pub(super) struct CullBuffers {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::biomes::biome::{Biome, TreeKind};
+    use crate::biomes::biome::Biome;
     use crate::ecs::id::ModelId;
     use crate::terrain::ground::Ground;
-    use crate::trees::params::ConiferParams;
 
     /// The trees that the forest sows for each tree of `biome`, on a plain.
     fn sown(biome: Biome) -> Vec<usize> {
@@ -389,19 +380,16 @@ mod tests {
     fn tree(density: f32) -> BiomeTree {
         BiomeTree {
             density,
-            ..BiomeTree::new("Tree", ConiferParams::default())
+            ..BiomeTree::new("Tree", ModelId::from_bits(1).unwrap())
         }
     }
 
-    /// A model is sown where a tree would be, at a scale of its range.
+    /// A model is sown, and stands where it was planted, at a scale of its range.
     #[test]
     fn a_model_is_sown_at_its_scales() {
         let rock = BiomeTree {
-            kind: TreeKind::Model {
-                id: ModelId::from_bits(1).unwrap(),
-                scale_min: 0.5,
-                scale_max: 2.0,
-            },
+            scale_min: 0.5,
+            scale_max: 2.0,
             ..tree(1.0)
         };
         let mut map = TerrainMap::flat(2048.0, 16.0);
@@ -410,9 +398,7 @@ mod tests {
             trees: vec![rock],
             ..Biome::default()
         });
-        map.trees
-            .placed
-            .push(PlacedTree::with_seed(Vec2::ZERO, 20.0, 0.5, 0));
+        map.trees.placed.push(PlacedTree::new(Vec2::ZERO, 0));
         let by_hand = TileTrees::new(&map);
         let (tiles, _) = forest_grid(&map);
         let sizes: Vec<f32> = (0..tiles * tiles)

@@ -30,7 +30,6 @@ use crate::{
     renderer::{RenderMode, Renderer, SHADOW_MAP_SIZES},
     scene::WaterSettings,
     terrain::quadtree::Lod,
-    trees::usd::MAX_VARIATIONS,
     upscale::{UpscaleMode, MAX_SHARPNESS},
 };
 use std::{
@@ -167,18 +166,6 @@ impl Visitor for Writer {
 fn visit(v: &mut dyn Visitor, shell: &mut Shell, state: &mut EditorState, renderer: &mut Renderer) {
     v.flag("panel_status_bar", &mut shell.status_bar);
     v.flag("mcp_server", &mut shell.settings.mcp);
-    let export = &mut state.tree_editor.export;
-    v.flag("tree_export_z_up", &mut export.z_up);
-    v.flag("tree_export_centimetres", &mut export.centimetres);
-    v.flag("tree_export_lod1", &mut export.lod1);
-    v.flag("tree_export_lod2", &mut export.lod2);
-    v.flag("tree_export_billboard", &mut export.billboard);
-    v.uint(
-        "tree_export_variations",
-        &mut export.variations,
-        1,
-        MAX_VARIATIONS,
-    );
     v.flag("gizmo_local", &mut state.transform.local);
     v.flag("gizmo_snap", &mut state.transform.snap);
     let mut kind = shell.library.workspace as u32;

@@ -128,7 +128,6 @@ impl Builder {
             materials: self.materials,
             pictures: Vec::new(),
             made_levels: 0,
-            tree_height_m: None,
         }
     }
 }

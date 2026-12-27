@@ -34,7 +34,7 @@ The code is `editor/measure.rs`. `RG_MEASURE=1` with a release build: the editor
 | `RG_FILE=path`, `RG_KEEP` | Time save and load of the map as `.map.toml` and `.heights`; keep the files |
 | `RG_SHADOWS_EVERY_FRAME` | Every shadow cascade drawn at every frame, none kept (works without `RG_MEASURE`) |
 
-A generated map has no tree, as every new map: its biomes have no tree. The measurement gives the meadow biome the Pine preset of the tree editor (`BiomeTree::new`, the heights 11 to 26 m that forests have always had) and puts that biome on the one layer of the generated map, so that there is a forest to cull and draw; `RG_LOAD` keeps the ground of the file.
+A generated map has no forest, as every new map: its biomes have no model, and `RG_MEASURE` gives them none, so a generated map measures the ground and the grass. To measure a forest, load a map whose biomes have models with `RG_LOAD`. The forest figures of this page from before biomes held only models were measured with the conifers that the forest then grew itself, the Pine preset at 11 to 26 m.
 
 Output lines: `CONFIG`, `MEMPOINT`, `GENERATE`, `GEN_STAGE`, `MAP_HASH` (same hash = same generated map), `LOAD_MAP`, `FOREST`, `WATER_JOB`, `VIEW`, `PHASE`, `RESULT` (wall, GPU total and per pass, `patch`, record, update, settle, interface), `BRUSH_APPLY`, `PLANT_APPLY`, `SETTLE_LAG`. Build with `--features alloc-stats` for allocations per frame.
 
@@ -144,9 +144,7 @@ Levels made by the import (`models/simplify.rs`; 5 km, a view of 2380 × 1837, `
 | 9 999 rocks, one level | 4.00 / 68.47 / 215.54 | 89.53 | 123.81 | 5.2 |
 | 9 999 rocks, levels made | 4.04 / 4.04 / 6.22 | 1.49 | 2.49 | 1.2 |
 
-Distances of the levels of detail of each tree (the `Fly` phase of a 5 km mountain map with 196 741 trees, `RG_SCENARIOS=all`, GPU mean 3.24 ms before and 3.22 ms after the tree's own distances replaced the constants of `forest_cull.hlsl`; `forest_draws` 0.046 ms both; they are root constants, so the cost is nil).
-
-The level of each tree, by its own distance (the same flight, three runs each, ms): before, the level was that of the tile (125 m) by its nearest point, which gave the whole tile the level of its nearest tree; after, a tree has the level that its distance calls for, and the draws are one for each level and view instead of one for each run of tiles.
+The level of each copy, by its own distance (a `Fly` phase of a 5 km mountain map with 196 741 conifers, `RG_SCENARIOS=all`, three runs each, ms): before, the level was that of the tile (125 m) by its nearest point, which gave the whole tile the level of its nearest tree; after, a tree has the level that its distance calls for, and the draws are one for each level and view instead of one for each run of tiles.
 
 | | GPU mean | `forest_draws` | `shadows` | `surfaces` |
 |---|---|---|---|---|
@@ -156,7 +154,7 @@ The level of each tree, by its own distance (the same flight, three runs each, m
 | By tree, all the levels ending at 5 to 8 m | 1.79 | 0.052 | 0.34 | 0.38 |
 | By tree, LOD 0 to LOD 2 ending at 600, 700 and 800 m | 17.5 | 0.052 | 14.8 | 1.69 |
 
-The test of each tree costs 0.007 ms more than the test of a tile in `forest_draws`, and the picture is lighter because the trees that were drawn at a finer level than their own distance asked for no longer are (a tile with a tree at 40 m had all its trees as LOD 0). The still views have no cost: the culling is only recorded again when a view changes. The lists take 4 bytes for each tree and view (3.9 MB for the 196 741 trees; video memory 293 to 296 MB after loading), the counts 143 KB. With a second tree of the biome, 6 000 trees placed by hand and an erased disc: 3.8 ms against 6.7 before, `forest_draws` 0.08 ms; 0.08% of the pixels differ between the two ways of culling, at the trees where a level changes. (Measured with a temporary variable that set the distances of the first tree; to try some, set them in the Tree panel and use the tree on the map.)
+The test of each tree costs 0.007 ms more than the test of a tile in `forest_draws`, and the picture is lighter because the trees that were drawn at a finer level than their own distance asked for no longer are (a tile with a tree at 40 m had all its trees as LOD 0). The still views have no cost: the culling is only recorded again when a view changes. The lists take 4 bytes for each tree and view (3.9 MB for the 196 741 trees; video memory 293 to 296 MB after loading), the counts 143 KB. With a second tree of the biome, 6 000 trees placed by hand and an erased disc: 3.8 ms against 6.7 before, `forest_draws` 0.08 ms; 0.08% of the pixels differ between the two ways of culling, at the trees where a level changes. (Measured with a temporary variable that set the distances of the first tree.)
 
 The Asset Library, beside the scene (release, 5 km map, maximised window, RTX 3080). Its test patch is a second world, which holds memory and GPU time only while a biome is shown:
 

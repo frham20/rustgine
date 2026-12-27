@@ -37,7 +37,7 @@ Limits: 5 million triangles per level, 256 materials, 255 bones, pictures of 204
 
 **Levels of detail**, in any of these ways:
 
-- a variant set named `lod`, which is how the tree editor exports ([TREES](TREES.md#export-usdz)): numbered variants in order, `billboard` or `impostor` last;
+- a variant set named `lod`, which is how the tree editor exports ([TREES](TREES.md#export-usdz)): numbered variants in order (the tree editor writes `lod0` to `lod2`), `billboard` or `impostor` last;
 - prims with the `LODRootAPI` of OpenUSD, whose children are the levels; the `thresholds` of a `LODDistanceHeuristic` become the distances;
 - names that end in `LOD0`, `LOD1`... (`Rock_LOD0`), on a mesh or on what is above it.
 
@@ -152,9 +152,9 @@ A distance that the file lacks is the one that the size of the model gives. A ma
 
 The geometry is cooked from the source into the [cache](CONTENT.md#the-cache-cachers) as an `.rgmodel` when it is first asked for. Writing over the USD file in the content folder, as by exporting to it, cooks it again and shows on its own.
 
-## File `.rgmodel` (`models/file.rs`, version 5, little-endian)
+## File `.rgmodel` (`models/file.rs`, version 6, little-endian)
 
-Magic `RGMODEL\0`, `u32` version, `u64` identity, `u64` length and FNV-1a checksum (over words of 8 bytes) of the rest; then the source, the remarks, the distances, the box, the materials, the bones, the levels and the pictures as PNG. The head of the file gives the layout. Version 3 adds to each material the identity of the material of the library. Version 4 adds what a conifer of the forest needs ([TREES](TREES.md#on-the-map)): the height that it was grown at (none for any other model), the `Shading` of each material, and an optional shade for each vertex of a level. Version 5 adds how many of the last levels were made by simplification. It is the form of a cooked model and of a cooked conifer, and the source of a model that has no USD file to keep. Versions 1 (without bones) to 4 are still read. A conifer has five levels, any other model at most four. `load` checks the length, the checksum, the counts, the indices and that every number is finite; `save` writes a temporary file and renames it.
+Magic `RGMODEL\0`, `u32` version, `u64` identity, `u64` length and FNV-1a checksum (over words of 8 bytes) of the rest; then the source, the remarks, the distances, the box, the materials, the bones, the levels and the pictures as PNG. The head of the file gives the layout. Version 3 adds to each material the identity of the material of the library. Version 4 adds the `Shading` of each material. Version 5 adds how many of the last levels were made by simplification. Versions 4 and 5 also hold a height and an optional shade for each vertex of a level, which the conifers that the forest once grew had: version 6 leaves them out, and they are read past in the older ones. It is the form of a cooked model, and the source of a model that has no USD file to keep. Versions 1 (without bones) to 5 are still read. A model has at most four levels. `load` checks the length, the checksum, the counts, the indices and that every number is finite; `save` writes a temporary file and renames it.
 
 ## Library (`editor/model_library.rs`)
 

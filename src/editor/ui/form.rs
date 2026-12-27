@@ -31,7 +31,6 @@ pub enum Panel {
     Properties,
     Settings,
     Tree,
-    TreeExport,
     Biome,
     Model,
     Material,
@@ -61,7 +60,7 @@ pub enum Takes {
     #[default]
     Nothing,
     Entities,
-    /// What a biome takes in: the trees and the models of the library.
+    /// What a biome takes in: the models of the library.
     Flora,
     /// The assets and the folders of the library.
     Assets,
@@ -72,7 +71,7 @@ impl Takes {
         match self {
             Self::Nothing => false,
             Self::Entities => matches!(drag, Drag::Entity(_)),
-            Self::Flora => matches!(drag, Drag::Asset(Asset::Tree(_) | Asset::Model(_))),
+            Self::Flora => matches!(drag, Drag::Asset(Asset::Model(_))),
             Self::Assets => matches!(drag, Drag::Asset(_) | Drag::Folder(_)),
         }
     }

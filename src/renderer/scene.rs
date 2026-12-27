@@ -37,11 +37,10 @@ unsafe fn upload_landforms(
     list: &ID3D12GraphicsCommandList,
     staging: &mut Vec<ID3D12Resource>,
     terrain: &Terrain,
-    around: &Surroundings,
     water: Option<&Water>,
     srv: D3D12_CPU_DESCRIPTOR_HANDLE,
 ) -> Result<LandformMaps> {
-    let (source, maps) = Landforms::new(terrain.map(), around, water);
+    let (source, maps) = Landforms::new(terrain.map(), water);
     let side = source.side;
     let mips = maps.map(|rgba| sampled_texture::rgba_mips(rgba, side as usize, false));
     let mut desc = texture(
@@ -80,8 +79,8 @@ pub(super) struct RenderScene {
     paint_srv: D3D12_CPU_DESCRIPTOR_HANDLE,
     /// The lakes and rivers of the terrain, if it has any.
     pub(super) water: Option<Arc<Water>>,
-    /// Counts the times that the meshes of the water or the landform maps were made
-    /// again outside an update that follows the water, which then starts over.
+    /// Counts the changes of vista, after which an update that follows the water builds
+    /// its sea again.
     pub(super) rebuilds: u64,
     terrain_graphics: TerrainGraphics,
     pub(super) landforms: LandformMaps,
@@ -119,20 +118,10 @@ impl RenderScene {
         ground.load_paint(device, list, staging, paint_srv, &terrain.map().paint)?;
         let around = Surroundings::new(terrain.map());
         let landform_srv = heap.cpu(LANDFORMS_SRV);
-        let mut models = Models::new(device, heap, pipelines.models);
+        let models = Models::new(device, heap, pipelines.models);
         // Its water, if it has any, comes once it has been worked out.
-        let scenery = Landscape::new(
-            device,
-            list,
-            staging,
-            &terrain,
-            &around,
-            pipelines.scenery,
-            &mut models,
-            heap,
-        )?;
-        let landforms =
-            upload_landforms(device, list, staging, &terrain, &around, None, landform_srv)?;
+        let scenery = Landscape::new(device, list, staging, &terrain, &around, pipelines.scenery)?;
+        let landforms = upload_landforms(device, list, staging, &terrain, None, landform_srv)?;
         let (trees, stands) = scenery.forest_size();
         println!("Forest: {trees} trees in {stands} stands.");
         let side = terrain.map().side_m();
@@ -188,7 +177,6 @@ impl RenderScene {
             list,
             staging,
             &self.terrain,
-            &around,
             water,
             self.landform_srv,
         )?;
@@ -205,28 +193,6 @@ impl RenderScene {
         let paint = &self.terrain.map().paint;
         self.ground
             .load_paint(device, list, staging, self.paint_srv, paint)
-    }
-
-    /// Records the landform maps again, for a map whose biome has gained its first tree or lost
-    /// its last, which is when the canopy of the ground comes or goes. The GPU must be idle.
-    pub(super) unsafe fn refresh_landforms(
-        &mut self,
-        device: &ID3D12Device,
-        list: &ID3D12GraphicsCommandList,
-        staging: &mut Vec<ID3D12Resource>,
-    ) -> Result<()> {
-        self.rebuilds += 1;
-        let around = Surroundings::new(self.terrain.map());
-        self.landforms = upload_landforms(
-            device,
-            list,
-            staging,
-            &self.terrain,
-            &around,
-            self.water.as_deref(),
-            self.landform_srv,
-        )?;
-        Ok(())
     }
 
     pub(super) unsafe fn draw_shadow(

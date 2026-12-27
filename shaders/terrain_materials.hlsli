@@ -23,7 +23,7 @@ float filteredMottling(float2 p, float cells) { return lerp(0.5, mottling(p), no
 Texture2DArray<float4> landforms : register(t16);
 SamplerState landformSampler : register(s3);
 
-// Shelter, scree sources, forest canopy, then water and its banks.
+// The water and its banks are in the last channel; the others are unused.
 float4 landformsAt(float2 p, float2 dx, float2 dy) {
     float blend = smoothstep(mapExtent.z, mapExtent.w, max(abs(p.x), abs(p.y)));
     float4 inner = 0, outer = 0;
@@ -33,14 +33,10 @@ float4 landformsAt(float2 p, float2 dx, float2 dy) {
     return lerp(inner, outer, blend);
 }
 
-static const float3 CANOPY_COLOR = float3(0.033,0.073,0.040);
-float canopyBlend(float crownPixels) { return 1 - smoothstep(0.8, 4.0, crownPixels); }
-
-// Ground under the water has no plants. This is the share of the ground that is dry
-// enough for them, from the waterline of the map up: none until 0.3 m above it, all of
-// it from 4.5 m.
+// Ground under the water has no plants: none until this far above the waterline of
+// the map.
 static const float SHORE_WET_M = 0.3;
-float dryGround(float y) { return smoothstep(lakeLevel + SHORE_WET_M, lakeLevel + 4.5, y); }
+
 float3 meadowBladeColor(float variation) {
     return lerp(float3(0.024, 0.068, 0.016), float3(0.103, 0.175, 0.038), variation);
 }

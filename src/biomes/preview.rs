@@ -59,8 +59,8 @@ pub fn middle_m() -> f32 {
     height(Vec2::ZERO)
 }
 
-/// The trees of the forest of `biome`: the same ones for the same densities and
-/// heights, so that editing something else leaves them where they are.
+/// The trees of the forest of `biome`: the same ones for the same densities, so that
+/// editing something else leaves them where they are.
 pub fn forest(biome: &Biome) -> TreeLayer {
     let mut layer = TreeLayer::default();
     let density = biome.density();
@@ -84,13 +84,7 @@ pub fn forest(biome: &Biome) -> TreeLayer {
             let Some(species) = biome.pick(rand(13)) else {
                 return layer;
             };
-            let kind = &biome.trees[species];
-            // A model takes its scale from where it stands, whatever this height.
-            let [low, high] = kind.size_range();
-            let height = low + (high - low) * rand(11);
-            layer
-                .placed
-                .push(PlacedTree::with_seed(at, height, rand(17), species as u8));
+            layer.placed.push(PlacedTree::new(at, species as u8));
         }
     }
     layer
@@ -100,11 +94,15 @@ pub fn forest(biome: &Biome) -> TreeLayer {
 mod tests {
     use super::*;
     use crate::biomes::biome::BiomeTree;
-    use crate::trees::params::ConiferParams;
+    use crate::ecs::id::ModelId;
+
+    fn model(name: &str) -> BiomeTree {
+        BiomeTree::new(name, ModelId::from_bits(1).unwrap())
+    }
 
     #[test]
     fn every_tree_of_the_biome_is_in_the_forest() {
-        let tree = || BiomeTree::new("Tree", ConiferParams::default());
+        let tree = || model("Tree");
         let biome = Biome {
             trees: vec![
                 tree(),
@@ -139,11 +137,11 @@ mod tests {
     #[test]
     fn the_forest_follows_the_density_and_stays_when_the_look_changes() {
         let mut biome = Biome {
-            trees: vec![BiomeTree::new("Tree", ConiferParams::default())],
+            trees: vec![model("Tree")],
             ..Biome::default()
         };
         let one = forest(&biome);
-        biome.trees[0] = BiomeTree::new("Tree", crate::trees::params::ConiferParams::SPRUCE);
+        biome.trees[0] = model("Other");
         biome.grass.density_percent = 300;
         assert_eq!(forest(&biome), one);
         biome.forest_density = 2.0;

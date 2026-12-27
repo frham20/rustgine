@@ -257,7 +257,6 @@ fn may_replace(hwnd: HWND, path: &Path) -> bool {
 }
 
 pub(in crate::editor) fn save(state: &mut EditorState, path: PathBuf) -> Result<(), String> {
-    state.refer_biomes();
     map_text::save(&state.map, &state.entities, &path)
         .map_err(|error| format!("Could not save {}\n\n{error}", path.display()))?;
     state.path = Some(path);

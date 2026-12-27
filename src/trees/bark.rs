@@ -39,8 +39,6 @@ pub struct Bark {
     pub roughness: Texture,
     /// How many times the pictures repeat across the coordinates of the mesh.
     pub tiling: [f32; 2],
-    /// Whether a material of the library gave them.
-    pub assigned: bool,
 }
 
 /// A material of the library for bark, read from the content folder with its pictures
@@ -73,35 +71,6 @@ impl Assigned {
     /// Those of the trunk and of the branches of `params`.
     pub fn of(content: Option<&Path>, params: &ConiferParams) -> [Option<Self>; 2] {
         params.materials().map(|id| Self::read(content?, id?))
-    }
-
-    /// Adds to `hasher` all that the pictures of the bark are made from.
-    pub fn hash(&self, hasher: &mut blake3::Hasher) {
-        let params = &self.params;
-        let numbers = [
-            params.color[0],
-            params.color[1],
-            params.color[2],
-            params.roughness,
-            params.normal_strength,
-            params.tiling[0],
-            params.tiling[1],
-            f32::from(u8::from(params.flip_green)),
-        ];
-        for number in numbers {
-            hasher.update(&number.to_le_bytes());
-        }
-        let roughness = self.roughness.as_ref();
-        for source in [self.color.as_ref(), self.normal.as_ref()] {
-            hasher.update(&[u8::from(source.is_some())]);
-            if let Some(source) = source {
-                source.hash(hasher);
-            }
-        }
-        if let Some((source, channel)) = roughness {
-            hasher.update(&[*channel]);
-            source.hash(hasher);
-        }
     }
 
     /// Decodes the pictures. One that cannot be read is left out.
@@ -159,7 +128,6 @@ impl Assigned {
             maps: Maps { color, normal },
             roughness,
             tiling: params.tiling,
-            assigned: true,
         }
     }
 }

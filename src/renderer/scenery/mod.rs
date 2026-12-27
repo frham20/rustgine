@@ -11,13 +11,11 @@ use self::grove::Grove;
 use self::inland::{Inland, InlandPatches};
 pub(super) use self::meshes::{lake_mesh, on_edge, water_changed, water_spills, Mesh};
 use self::meshes::{outer_ranges, GpuMesh};
-use super::models::{picture_levels, Models, Scattered};
+use super::models::{Models, Scattered};
 use crate::{
-    biomes::biome::TreeKind,
-    cache, content,
     ecs::id::ModelId,
     gpu::{transition, uav_barrier, Descriptors},
-    models::model::{Distances, Model, TREE_LEVELS},
+    models::model::{Distances, MAX_LEVELS},
     pipeline::{SceneryPipelines, SurfacePass, FOREST_CONSTANTS, TREE_LIST_ROOT},
     scene::{Frame, SHADOW_CASCADES},
     terrain::{
@@ -29,10 +27,9 @@ use crate::{
         water::{patches::Patches, Water},
         Changes, Projection, Terrain,
     },
-    trees::{lod::LodDistances, params::ConiferParams},
 };
 use rayon::prelude::*;
-use std::{collections::BTreeSet, sync::Arc};
+use std::collections::BTreeSet;
 use windows::{core::Result, Win32::Graphics::Direct3D12::*};
 
 #[derive(PartialEq)]
@@ -46,15 +43,7 @@ struct ForestView {
 const CAMERA_VIEW: usize = 0;
 const FIRST_SHADOW_VIEW: usize = 1;
 const FOREST_VIEW_COUNT: usize = FIRST_SHADOW_VIEW + SHADOW_CASCADES;
-const LODS_PER_VIEW: usize = TREE_LEVELS;
-
-// Past its distance a tree is drawn as a single triangle. Its crown is then a few
-// pixels wide on screen, or a few texels wide in a shadow map: in shadows the billboards
-// end at this distance if the tree's own are farther.
-const CARDS_SHADOW_END_M: f32 = 700.0;
-/// How deep the foot of a conifer goes into the ground, which hides where its trunk ends.
-/// A model stands on its origin, as an entity does.
-const CONIFER_SINK_M: f32 = 0.35;
+const LODS_PER_VIEW: usize = MAX_LEVELS;
 
 /// What the scenery follows after an edit.
 pub(super) struct Follow<'a> {
@@ -348,29 +337,7 @@ impl Scenery {
     }
 }
 
-/// A tree of the biome, ready to be shown.
-pub(super) enum Grown {
-    Conifer(ConiferParams, Arc<Model>),
-    /// The models of the library are loaded on their own, see `Models`.
-    Model(ModelId),
-}
-
-/// A tree of the biome as the forest has it: `Models` draws both.
-enum Species {
-    /// A conifer, the parameters that it grew from and the identity of its model.
-    Conifer(ConiferParams, ModelId),
-    Model(ModelId),
-}
-
-impl Species {
-    fn id(&self) -> ModelId {
-        match *self {
-            Self::Conifer(_, id) | Self::Model(id) => id,
-        }
-    }
-}
-
-/// What culling needs to know of the trees of a grove, besides where they are.
+/// What culling needs to know of the copies of a grove, besides where they are.
 struct Cull {
     /// Where each level gives way to the next.
     ends: [f32; 4],
@@ -378,31 +345,17 @@ struct Cull {
     half_width: f32,
     center_height: f32,
     half_height: f32,
-    cards_shadow_end: f32,
     stand_reach: f32,
 }
 
 impl Cull {
-    /// A conifer is as wide as it is tall, at most.
-    fn conifer(distances: LodDistances) -> Self {
-        Self {
-            ends: distances.ends_m,
-            half_width: 0.5,
-            center_height: 0.5,
-            half_height: 0.5,
-            cards_shadow_end: CARDS_SHADOW_END_M,
-            stand_reach: 0.0,
-        }
-    }
-
     /// The copies of a model, the largest at `largest` times its size.
-    fn model(model: &Scattered, largest: f32) -> Self {
+    fn new(model: &Scattered, largest: f32) -> Self {
         Self {
             ends: model.distances.level_ends(model.levels),
             half_width: model.half_width,
             center_height: model.center_height,
             half_height: model.half_height,
-            cards_shadow_end: f32::MAX,
             stand_reach: model.reach * largest,
         }
     }
@@ -415,7 +368,6 @@ impl Cull {
             self.half_width,
             self.center_height,
             self.half_height,
-            self.cards_shadow_end,
             self.stand_reach,
         ];
         params[6..].copy_from_slice(&space.map(f32::to_bits));
@@ -425,16 +377,13 @@ impl Cull {
 
 pub(super) struct Landscape {
     pipes: SceneryPipelines,
-    /// The trees of the biomes, which the groves of the forest are in the order of.
-    sets: Vec<Species>,
-    /// What the culling knew of the model of each tree when it last ran.
+    /// The models that the biomes sow, which the groves of the forest are in the order
+    /// of. `Models` draws them.
+    sets: Vec<ModelId>,
+    /// What the culling knew of each of those models when it last ran.
     model_states: Vec<Option<(u64, Distances)>>,
-    /// How far each of them is drawn at each level, in the same order.
-    distances: Vec<LodDistances>,
     scenery: Scenery,
     last_view: Option<ForestView>,
-    /// Whether a material that one of the conifers wears has changed since it was grown.
-    stale: bool,
     /// Whether any water may be on screen in the frame that is recorded.
     water_visible: bool,
     /// The patches of lakes and rivers that it draws.
@@ -446,8 +395,6 @@ impl Landscape {
         &self.pipes.cloud_shadow
     }
 
-    // Construction passes the renderer's device objects straight through.
-    #[allow(clippy::too_many_arguments)]
     pub(super) unsafe fn new(
         device: &ID3D12Device,
         list: &ID3D12GraphicsCommandList,
@@ -455,127 +402,34 @@ impl Landscape {
         terrain: &Terrain,
         around: &Surroundings,
         pipes: SceneryPipelines,
-        models: &mut Models,
-        heap: &Descriptors,
     ) -> Result<Self> {
-        let cooked = cache::root();
-        let grown: Vec<_> = (terrain.map().ground)
-            .trees()
-            .map(|tree| match tree.kind {
-                TreeKind::Conifer { params, .. } => {
-                    let content = content::root();
-                    let (model, _) = cache::conifer(&params, content.as_deref(), cooked.as_deref());
-                    Grown::Conifer(params, Arc::new(model))
-                }
-                TreeKind::Model { id, .. } => Grown::Model(id),
-            })
-            .collect();
         let mut landscape = Self {
             scenery: Scenery::new(device, list, staging, terrain, around, None)?,
             sets: Vec::new(),
             model_states: Vec::new(),
-            distances: (terrain.map().ground)
-                .trees()
-                .map(|tree| tree.lod())
-                .collect(),
             pipes,
             last_view: None,
-            stale: false,
             water_visible: false,
             inland_patches: InlandPatches::default(),
         };
-        landscape.set_trees(device, list, staging, &grown, models, heap)?;
+        landscape.set_models(&terrain.map().ground);
         Ok(landscape)
     }
 
-    /// Whether the trees on screen are those of `ground`: the conifers grown from their
-    /// parameters, and the models.
+    /// Whether the models of the forest are those of `ground`.
     pub(super) fn shows(&self, ground: &Ground) -> bool {
-        !self.stale
-            && self.sets.len() == ground.trees().count()
-            && self
-                .sets
-                .iter()
-                .zip(ground.trees())
-                .all(|(set, tree)| match (set, &tree.kind) {
-                    (Species::Conifer(grown, _), TreeKind::Conifer { params, .. }) => {
-                        grown == params
-                    }
-                    (Species::Model(shown), TreeKind::Model { id, .. }) => shown == id,
-                    _ => false,
-                })
+        self.sets
+            .iter()
+            .copied()
+            .eq(ground.trees().map(|tree| tree.model))
     }
 
-    /// Shows `grown` as the trees of the forest, one for each tree of the biomes. `models`
-    /// takes in the conifers that it does not have, and lets go of those that left. The forest
-    /// has to be sown again if the trees are not as many as before: see `resow`.
-    pub(super) unsafe fn set_trees(
-        &mut self,
-        device: &ID3D12Device,
-        list: &ID3D12GraphicsCommandList,
-        staging: &mut Vec<ID3D12Resource>,
-        grown: &[Grown],
-        models: &mut Models,
-        heap: &Descriptors,
-    ) -> Result<()> {
-        // The mip levels of the trees that are new, of all of them at once: they are
-        // most of the work of taking them in.
-        let mut new: Vec<&Model> = Vec::new();
-        for grown in grown {
-            if let Grown::Conifer(_, model) = grown {
-                if !models.drawable(model.id) && new.iter().all(|other| other.id != model.id) {
-                    new.push(model);
-                }
-            }
-        }
-        let mut levels: Vec<_> = new
-            .par_iter()
-            .map(|model| (model.id, picture_levels(model)))
-            .collect();
-        let mut sets = Vec::with_capacity(grown.len());
-        for grown in grown {
-            sets.push(match grown {
-                Grown::Conifer(params, model) => {
-                    if !models.drawable(model.id) {
-                        let at = levels.iter().position(|(id, _)| *id == model.id);
-                        let (_, levels) =
-                            levels.swap_remove(at.expect("the levels of a new tree were made"));
-                        models.put(device, list, staging, heap, Model::clone(model), levels)?;
-                    }
-                    Species::Conifer(*params, model.id)
-                }
-                Grown::Model(id) => Species::Model(*id),
-            });
-        }
-        for old in std::mem::replace(&mut self.sets, sets) {
-            if let Species::Conifer(_, id) = old {
-                if self.sets.iter().all(|set| set.id() != id) {
-                    models.remove(id);
-                }
-            }
-        }
+    /// Takes the models of the biomes of `ground` as those of the forest. It has to be
+    /// sown again if they are not as many as before: see `resow`.
+    pub(super) fn set_models(&mut self, ground: &Ground) {
+        self.sets = ground.trees().map(|tree| tree.model).collect();
         // The commands that cull the forest hold the parts of the models.
         self.last_view = None;
-        self.stale = false;
-        Ok(())
-    }
-
-    /// Takes note that the materials of the library changed: a conifer that wears one is
-    /// no longer what the biome shows.
-    pub(super) fn materials_changed(&mut self) {
-        self.stale |= self.sets.iter().any(
-            |set| matches!(set, Species::Conifer(params, _) if params.materials() != [None, None]),
-        );
-    }
-
-    /// Draws each tree as far as its own distances say, from the next frame. They
-    /// are cheap to change: nothing is uploaded, only the culling is recorded again.
-    pub(super) fn set_distances(&mut self, distances: impl Iterator<Item = LodDistances>) {
-        let distances: Vec<_> = distances.collect();
-        if distances != self.distances {
-            self.distances = distances;
-            self.last_view = None;
-        }
     }
 
     /// Sows the forest again from the ground of the terrain.
@@ -677,7 +531,7 @@ impl Landscape {
         // A model that came, changed or went changes what is culled of it.
         let states: Vec<_> = (self.sets.iter())
             .map(|set| {
-                let model = models.scattered(set.id())?;
+                let model = models.scattered(*set)?;
                 Some((model.stamp, model.distances))
             })
             .collect();
@@ -711,17 +565,12 @@ impl Landscape {
         list.SetComputeRootSignature(&self.pipes.cull_root);
         list.SetComputeRootConstantBufferView(0, constants);
         let groves = self.scenery.groves.iter_mut().zip(&self.sets);
-        for (i, (grove, set)) in groves.enumerate().filter(|(_, (g, _))| g.stand_count != 0) {
+        for (grove, &set) in groves.filter(|(grove, _)| grove.stand_count != 0) {
             // The forest of a model of the library shows once it is loaded.
-            let Some(model) = models.scattered(set.id()) else {
+            let Some(model) = models.scattered(set) else {
                 continue;
             };
-            let cull = match set {
-                Species::Conifer(..) => {
-                    Cull::conifer(self.distances.get(i).copied().unwrap_or_default())
-                }
-                Species::Model(_) => Cull::model(&model, grove.largest),
-            };
+            let cull = Cull::new(&model, grove.largest);
             let (lists_before, commands_before) = if grove.culled {
                 (read, indirect)
             } else {
@@ -767,19 +616,13 @@ impl Landscape {
     ) {
         let srv = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
         let uav = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
-        let groves = self.scenery.groves.iter().zip(&self.sets);
-        for (grove, set) in groves.filter(|(g, _)| g.tree_count != 0) {
-            let sink = match set {
-                Species::Conifer(..) => CONIFER_SINK_M,
-                Species::Model(_) => 0.0,
-            };
+        for grove in self.scenery.groves.iter().filter(|g| g.tree_count != 0) {
             transition(list, &grove.instances, srv, uav);
             list.SetComputeRootSignature(&self.pipes.forest_root);
             list.SetComputeRootConstantBufferView(0, frame);
             terrain.bind_compute(list, 1);
             list.SetComputeRootUnorderedAccessView(2, grove.instances.GetGPUVirtualAddress());
             list.SetComputeRoot32BitConstant(3, grove.tree_count, 0);
-            list.SetComputeRoot32BitConstant(3, sink.to_bits(), 1);
             list.SetPipelineState(&self.pipes.anchor_trees);
             // A dispatch has at most 65535 groups.
             list.Dispatch(grove.tree_count.div_ceil(64).min(65_535), 1, 1);
@@ -794,7 +637,7 @@ impl Landscape {
         pass: Option<SurfacePass>,
         (models, heap): (&Models, &Descriptors),
     ) {
-        for (grove, set) in self
+        for (grove, &set) in self
             .scenery
             .groves
             .iter()
@@ -810,7 +653,7 @@ impl Landscape {
             models.draw_scattered(
                 list,
                 heap,
-                set.id(),
+                set,
                 &self.pipes.forest_draw,
                 &grove.commands,
                 (view, FOREST_VIEW_COUNT),

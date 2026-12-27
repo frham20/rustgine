@@ -537,7 +537,7 @@ pub fn paint(context: &mut Context, args: Args) -> Answer {
     Ok(Outcome::json(&json!({ "painted": true })))
 }
 
-/// The tree of a biome of the ground of that name, as a placed tree refers to it.
+/// The model of a biome of the ground of that name, as a placed tree refers to it.
 fn species(map: &TerrainMap, name: Option<&str>) -> Result<u8, String> {
     let Some(name) = name else {
         return Ok(ANY_SPECIES);
@@ -545,7 +545,7 @@ fn species(map: &TerrainMap, name: Option<&str>) -> Result<u8, String> {
     (map.ground.species())
         .find(|(_, tree)| same_name(&tree.name, name))
         .map(|(species, _)| species)
-        .ok_or_else(|| format!("No biome of the ground has a tree named {name}."))
+        .ok_or_else(|| format!("No biome of the ground has a model named {name}."))
 }
 
 pub fn edit_trees(context: &mut Context, args: Args) -> Answer {
@@ -555,8 +555,6 @@ pub fn edit_trees(context: &mut Context, args: Args) -> Answer {
         "radius_m",
         "density",
         "spacing_m",
-        "height_min_m",
-        "height_max_m",
         "species",
         "trees",
     ])?;
@@ -564,8 +562,8 @@ pub fn edit_trees(context: &mut Context, args: Args) -> Answer {
     let action = args.name("action")?;
     if action != "erase" && !state.map.ground.has_trees() {
         return Err(
-            "No layer of the ground has a biome with trees: give one with set_ground, and add \
-             trees to it with set_biome."
+            "No layer of the ground has a biome with models: give one with set_ground, and add \
+             models to it with set_biome."
                 .into(),
         );
     }
@@ -576,17 +574,11 @@ pub fn edit_trees(context: &mut Context, args: Args) -> Answer {
         "plant" => {
             let points = disc_points(args, &state.map)?;
             let kept = state.trees.settings;
-            let min_height_m = args.within("height_min_m", [1.0, 80.0], 12.0)?;
             state.trees.settings = tree_tool::Settings {
                 mode: tree_tool::Mode::Plant,
                 radius_m,
                 density: args.within("density", [0.05, 20.0], 1.5)?,
                 spacing_m: args.within("spacing_m", [0.5, 100.0], 4.0)?,
-                min_height_m,
-                max_height_m: args
-                    .within("height_max_m", [1.0, 80.0], 24.0)?
-                    .max(min_height_m),
-                random_rotation: true,
                 species: match species(&state.map, args.text("species")?) {
                     Ok(species) => species,
                     Err(error) => {
@@ -612,19 +604,18 @@ pub fn edit_trees(context: &mut Context, args: Args) -> Answer {
             let mut trees = Vec::new();
             for tree in args.list("trees")? {
                 let tree = Args::new(tree)?;
-                tree.only(&["position", "height_m", "species"])?;
+                tree.only(&["position", "species"])?;
                 let position = tree.get("position").and_then(Value::as_array);
                 let position = match position.map(Vec::as_slice) {
                     Some([x, z]) => number(x).zip(number(z)),
                     _ => None,
                 };
                 let (x, z) = position.ok_or("Each tree needs a `position`, [x, z].")?;
-                let height = tree.within("height_m", [1.0, 80.0], 18.0)?;
                 let species = species(&state.map, tree.text("species")?)?;
-                trees.push((Vec2::new(x, z), height, species));
+                trees.push((Vec2::new(x, z), species));
             }
             let half = state.map.side_m() * 0.5;
-            for (position, height, species) in trees {
+            for (position, species) in trees {
                 if position.abs().max_element() > half
                     || state.map.height_at(position) < state.map.water_level
                     || state.map.trees.placed.len() >= MAX_PLACED
@@ -634,8 +625,7 @@ pub fn edit_trees(context: &mut Context, args: Args) -> Answer {
                 }
                 let area = Area::around(position, 1.0);
                 state.history.touch_trees(&state.map, area);
-                let seed = state.trees.random();
-                let tree = PlacedTree::with_seed(position, height, seed, species);
+                let tree = PlacedTree::new(position, species);
                 state.map.trees.placed.push(tree);
                 state.mark_trees(area);
             }

@@ -4,18 +4,15 @@
 
 use super::{
     scene::{LandformMaps, RenderScene},
-    scenery::{lake_mesh, on_edge, water_changed, water_spills, Follow, Grown, WaterMeshes},
+    scenery::{lake_mesh, on_edge, water_changed, water_spills, Follow, WaterMeshes},
     world::{Stage, World},
 };
 use crate::{
-    biomes::biome::{BiomeTree, TreeKind, MAX_TREES},
-    cache, content,
     gpu::{buffer, transition, upload, Descriptors},
-    models::model::Model,
     roads::shape::Shape,
     terrain::{
         ground::Ground,
-        landforms::{LandformPatch, Landforms},
+        landforms::LandformPatch,
         map::{DirtyRect, TerrainMap},
         paint::Paint,
         surroundings::Surroundings,
@@ -24,12 +21,9 @@ use crate::{
         water::{patches::Patches, Relief, Water},
         Changes,
     },
-    trees::params::{ConiferParams, Field},
 };
 use glam::Vec2;
-use rayon::prelude::*;
 use std::{
-    collections::HashMap,
     mem::ManuallyDrop,
     sync::Arc,
     thread::{self, JoinHandle},
@@ -63,145 +57,9 @@ struct Followed {
     changes: Changes,
     scenery: Changes,
     meshes: WaterMeshes,
-    landforms: Landforms,
     patches: Vec<LandformPatch>,
     /// `RenderScene::rebuilds` when the job started.
     rebuilds: u64,
-}
-
-/// The trees that are kept grown, with those of the ground on screen.
-const MAX_KEPT: usize = 4 * MAX_TREES;
-
-/// What a tree is grown from: the bits of its parameters.
-type TreeKey = Vec<u32>;
-
-fn tree_key(params: &ConiferParams) -> TreeKey {
-    let mut params = *params;
-    let mut key = Vec::new();
-    params.visit(&mut |_, field| match field {
-        Field::Number(value, ..) => key.push(value.to_bits()),
-        Field::Count(value, ..) => key.push(*value),
-    });
-    for material in params.materials() {
-        let bits = material.map_or(0, |material| material.bits());
-        key.extend([bits as u32, (bits >> 32) as u32]);
-    }
-    key
-}
-
-/// Whether the bark of a tree wears a material of the library, from the key of the tree.
-fn wears_materials(key: &TreeKey) -> bool {
-    key[key.len() - 4..].iter().any(|&word| word != 0)
-}
-
-/// The parameters of the conifers of the biomes of a ground.
-fn conifers(ground: &Ground) -> impl Iterator<Item = ConiferParams> + '_ {
-    ground.trees().filter_map(|tree| match tree.kind {
-        TreeKind::Conifer { params, .. } => Some(params),
-        TreeKind::Model { .. } => None,
-    })
-}
-
-/// The trees of the grounds that were on screen, grown from their parameters.
-/// Growing a tree takes about as long as a second, so a job does it on other
-/// threads while the frames go on.
-#[derive(Default)]
-pub(super) struct Growth {
-    grown: HashMap<TreeKey, Arc<Model>>,
-    job: Option<JoinHandle<Vec<(TreeKey, Model)>>>,
-}
-
-impl Growth {
-    /// Takes in the trees of a job that has finished.
-    fn collect(&mut self) {
-        if self.job.as_ref().is_some_and(|job| job.is_finished()) {
-            self.finish();
-        }
-    }
-
-    fn finish(&mut self) {
-        if let Some(job) = self.job.take() {
-            let trees = job.join().expect("the trees could not be grown");
-            self.grown
-                .extend(trees.into_iter().map(|(key, trees)| (key, Arc::new(trees))));
-        }
-    }
-
-    /// Whether every tree of `ground` is grown. If not, and `wait` is false, a job
-    /// grows the missing ones, unless one is already at it. With `wait`, they
-    /// are grown before this returns.
-    fn ready(&mut self, ground: &Ground, wait: bool) -> bool {
-        self.collect();
-        let missing = |growth: &Self| -> Vec<(TreeKey, ConiferParams)> {
-            let mut missing: Vec<(TreeKey, ConiferParams)> = Vec::new();
-            for params in conifers(ground) {
-                let key = tree_key(&params);
-                if !growth.grown.contains_key(&key) && !missing.iter().any(|(k, _)| *k == key) {
-                    missing.push((key, params));
-                }
-            }
-            missing
-        };
-        if wait {
-            self.finish();
-        }
-        let missing = missing(self);
-        if missing.is_empty() {
-            return true;
-        }
-        let grow = move || {
-            let (content, cooked) = (content::root(), cache::root());
-            let (content, cooked) = (content.as_deref(), cooked.as_deref());
-            missing
-                .into_par_iter()
-                .map(|(key, params)| (key, cache::conifer(&params, content, cooked).0))
-                .collect::<Vec<_>>()
-        };
-        if wait {
-            self.grown.extend(
-                grow()
-                    .into_iter()
-                    .map(|(key, trees)| (key, Arc::new(trees))),
-            );
-            return true;
-        }
-        if self.job.is_none() {
-            self.job = Some(thread::spawn(grow));
-        }
-        false
-    }
-
-    /// The trees of `ground`, once `ready` said that they are grown.
-    fn trees_of(&self, ground: &Ground) -> Vec<Grown> {
-        ground
-            .trees()
-            .filter_map(|tree| match tree.kind {
-                TreeKind::Conifer { params, .. } => {
-                    let grown = self.grown.get(&tree_key(&params))?;
-                    Some(Grown::Conifer(params, Arc::clone(grown)))
-                }
-                TreeKind::Model { id, .. } => Some(Grown::Model(id)),
-            })
-            .collect()
-    }
-
-    /// Forgets the trees that wear materials of the library, to grow them again with
-    /// what those are now. A job that is at them is left to finish by itself.
-    fn forget_materials(&mut self) {
-        self.grown.retain(|key, _| !wears_materials(key));
-        self.job = None;
-    }
-
-    /// Forgets the trees that `ground` does not have, once more than a few are
-    /// kept: those of the map and of the biome editor are worth keeping, to come
-    /// back to them without growing them again.
-    fn keep_only(&mut self, ground: &Ground) {
-        if self.grown.len() <= MAX_KEPT {
-            return;
-        }
-        let keys: Vec<TreeKey> = conifers(ground).map(|params| tree_key(&params)).collect();
-        self.grown.retain(|key, _| keys.contains(key));
-    }
 }
 
 pub(super) struct MapSync {
@@ -244,8 +102,8 @@ impl Stage<'_> {
         if self.world.scene.terrain.shows(map) {
             return Ok(());
         }
-        // The trees come before the map, which sows its forest from them.
-        self.show_species(&map.ground)?;
+        // The models come before the map, which sows its forest from them.
+        self.world.scene.scenery.set_models(&map.ground);
         self.world.map_sync.changes = Changes::default();
         self.world.map_sync.resow = false;
         // A job for the previous map is left to finish by itself.
@@ -271,7 +129,7 @@ impl Stage<'_> {
         let water_level = scene.terrain.constants().water_level;
         let relief = Relief::new(&map, natural.unwrap_or(&map.heights).clone());
         let before = scene.water.clone();
-        let mut landforms = scene.landforms.source.clone();
+        let landforms = scene.landforms.source;
         let spilled = scene.scenery.lake_spills();
         let rebuilds = scene.rebuilds;
         let worker = thread::spawn(move || {
@@ -284,7 +142,7 @@ impl Stage<'_> {
             let around = Surroundings::new(&map);
             let edge = changes.iter().any(|change| on_edge(&map, change.rect));
             let rects: Vec<DirtyRect> = followed.iter().map(|change| change.rect).collect();
-            let patches = landforms.update(&map, &around, Some(&water), &rects, edge);
+            let patches = landforms.update(&map, Some(&water), &rects, edge);
             let lake = water_changed(&map, water_level, spilled, &changes).then(|| {
                 (
                     lake_mesh(&map, &around, water_level),
@@ -304,7 +162,6 @@ impl Stage<'_> {
                 changes,
                 scenery: followed,
                 meshes,
-                landforms,
                 patches,
                 rebuilds,
             }
@@ -374,8 +231,7 @@ impl Stage<'_> {
     }
 
     /// Shows another vista around the map on screen, without touching its
-    /// samples: the ground and the water beyond the edge, and the landform maps
-    /// that reach past it.
+    /// samples: the ground and the water beyond the edge.
     pub unsafe fn update_vista(&mut self, vista: VistaParams) -> Result<()> {
         if self.world.scene.terrain.map().vista == vista {
             return Ok(());
@@ -409,7 +265,7 @@ impl Stage<'_> {
                 scene.load_paint(device, list, staging)
             })?;
         }
-        // The forest and its canopy follow the biomes of what is painted.
+        // The forest follows the biomes of what is painted.
         let map = self.world.scene.terrain.map();
         if !map.forest || !map.ground.has_trees() {
             return Ok(());
@@ -420,17 +276,8 @@ impl Stage<'_> {
             corner + rect.min.as_vec2() * texel,
             corner + rect.max.as_vec2() * texel,
         );
-        let last = glam::UVec2::splat(map.samples());
-        let sample = |p: Vec2| ((p - corner) / map.step_m).max(Vec2::ZERO);
-        let samples = DirtyRect {
-            min: sample(low).floor().as_uvec2().min(last),
-            max: (sample(high).ceil().as_uvec2() + 1).min(last),
-        };
         let reach = 0.5 * (high - low).max_element();
-        self.resow(Area::around(0.5 * (low + high), reach))?;
-        self.submit(|device, list, staging, scene| {
-            scene.update_canopy(device, list, staging, samples)
-        })
+        self.resow(Area::around(0.5 * (low + high), reach))
     }
 
     /// Sows the forest again within `area`.
@@ -440,49 +287,26 @@ impl Stage<'_> {
 
     /// Draws the ground as the map has it: its layers, and the forest and the grass of
     /// their biomes. This is cheap while it is the one on screen: call it every frame.
-    /// Trees that are new to the forest are grown on other threads, and the ground follows
-    /// once they are. Returns whether they are still growing, or have just come.
-    pub unsafe fn update_ground(&mut self, ground: &Ground) -> Result<bool> {
+    pub unsafe fn update_ground(&mut self, ground: &Ground) -> Result<()> {
         self.show_grass(ground);
-        // A material of the bark that changed leaves the same ground with other trees.
-        if self.world.scene.terrain.map().ground == *ground && self.shows_species(ground) {
-            return Ok(false);
+        let same_models = self.world.scene.scenery.shows(ground);
+        if same_models && self.world.scene.terrain.map().ground == *ground {
+            return Ok(());
         }
-        if self.shows_species(ground) {
-            // How far each tree is drawn follows at once, whatever the trees.
-            self.world
-                .scene
-                .scenery
-                .set_distances(ground.trees().map(BiomeTree::lod));
+        if same_models {
             // The forest is sown again once the edits pause, when they change how it is.
             if self.world.scene.terrain.set_ground(ground) && self.world.scene.terrain.map().forest
             {
                 self.world.map_sync.resow = true;
                 self.world.map_sync.edited = Instant::now();
             }
-            return Ok(false);
+            return Ok(());
         }
-        if !self.gpu.growth.ready(ground, false) {
-            return Ok(true);
-        }
-        let grown = self.gpu.growth.trees_of(ground);
         self.world.map_sync.resow = false;
-        // The buffers of the forest and the landform maps are replaced, so the GPU has to be
-        // idle.
-        self.record_now(|device, list, staging, scene, heap| {
-            let models = &mut scene.models;
-            scene
-                .scenery
-                .set_trees(device, list, staging, &grown, models, heap)?;
-            scene
-                .scenery
-                .set_distances(ground.trees().map(BiomeTree::lod));
-            // The canopy of the ground is that of its conifers.
-            let canopy = scene.terrain.map().ground.has_conifer() || ground.has_conifer();
+        // The buffers of the forest are replaced, so the GPU has to be idle.
+        self.record_now(|device, list, staging, scene, _| {
+            scene.scenery.set_models(ground);
             scene.terrain.set_ground(ground);
-            if canopy && scene.terrain.map().forest {
-                scene.refresh_landforms(device, list, staging)?;
-            }
             scene.scenery.resow(
                 device,
                 list,
@@ -493,49 +317,13 @@ impl Stage<'_> {
             // Anchors the trees and redraws the shadows.
             scene.terrain.restart();
             Ok(())
-        })?;
-        self.gpu.growth.keep_only(ground);
-        Ok(true)
+        })
     }
 
     fn show_grass(&mut self, ground: &Ground) {
         if let Some(grass) = &mut self.world.scene.grass {
             grass.settings.looks = ground.grass_looks();
         }
-    }
-
-    /// Takes note that a material of the library that a tree may wear has changed, or a
-    /// texture of one: the next `update_ground` grows those trees again, and the forest keeps
-    /// what it shows until they are there.
-    pub fn tree_materials_changed(&mut self) {
-        self.gpu.growth.forget_materials();
-        self.world.scene.scenery.materials_changed();
-    }
-
-    /// Whether the meshes on screen are those of the trees of `ground`.
-    fn shows_species(&self, ground: &Ground) -> bool {
-        self.world.scene.scenery.shows(ground)
-    }
-
-    /// Shows the trees of `ground` as they grow, but does not sow the forest
-    /// from them: the map that follows does. Waits for the trees.
-    unsafe fn show_species(&mut self, ground: &Ground) -> Result<()> {
-        if !self.shows_species(ground) {
-            self.gpu.growth.ready(ground, true);
-            let grown = self.gpu.growth.trees_of(ground);
-            self.record_now(|device, list, staging, scene, heap| {
-                let models = &mut scene.models;
-                scene
-                    .scenery
-                    .set_trees(device, list, staging, &grown, models, heap)
-            })?;
-            self.gpu.growth.keep_only(ground);
-        }
-        self.world
-            .scene
-            .scenery
-            .set_distances(ground.trees().map(BiomeTree::lod));
-        Ok(())
     }
 
     /// Brings the scenery up to date once the edits have paused. Returns whether
@@ -570,8 +358,6 @@ impl Stage<'_> {
         if sync.resow && sync.water.is_none() && sync.edited.elapsed() >= PAUSE {
             self.world.map_sync.resow = false;
             self.record_now(|device, list, staging, scene, _| {
-                // The canopy of the ground is where the layers have conifers.
-                scene.refresh_landforms(device, list, staging)?;
                 scene.scenery.resow(
                     device,
                     list,
@@ -658,24 +444,6 @@ impl RenderScene {
         let around = Surroundings::new(map);
         self.scenery
             .update_vista(device, list, staging, &self.terrain, &around)?;
-        // The landform maps follow the ground beyond the edge. Their inner map
-        // only reads it near the boundary.
-        let (samples, band) = (map.samples(), 64.min(map.samples()));
-        let strip = |min: [u32; 2], max: [u32; 2]| DirtyRect {
-            min: min.into(),
-            max: max.into(),
-        };
-        let rects = [
-            strip([0, 0], [samples, band]),
-            strip([0, samples - band], [samples, samples]),
-            strip([0, 0], [band, samples]),
-            strip([samples - band, 0], [samples, samples]),
-        ];
-        let patches =
-            self.landforms
-                .source
-                .update(map, &around, self.water.as_deref(), &rects, true);
-        patch_landforms(device, list, staging, &mut self.landforms, &patches)?;
         self.terrain.restart();
         Ok(())
     }
@@ -701,25 +469,6 @@ impl RenderScene {
         Ok(())
     }
 
-    /// Records the refresh of the canopy of the landform maps under `rect`, in samples
-    /// of the map.
-    unsafe fn update_canopy(
-        &mut self,
-        device: &ID3D12Device,
-        list: &ID3D12GraphicsCommandList,
-        staging: &mut Vec<ID3D12Resource>,
-        rect: DirtyRect,
-    ) -> Result<()> {
-        self.rebuilds += 1;
-        let map = self.terrain.map();
-        let around = Surroundings::new(map);
-        let patches =
-            self.landforms
-                .source
-                .update(map, &around, self.water.as_deref(), &[rect], false);
-        patch_landforms(device, list, staging, &mut self.landforms, &patches)
-    }
-
     /// Records what a thread has worked out of the scenery, with the water.
     unsafe fn follow_water(
         &mut self,
@@ -732,25 +481,15 @@ impl RenderScene {
         let around = Surroundings::new(map);
         let water = Arc::new(done.water);
         let mut meshes = done.meshes;
-        let patches = if done.rebuilds == self.rebuilds {
-            self.landforms.source = done.landforms;
-            done.patches
-        } else {
-            // The paint, the biome or the vista have changed since the thread started:
-            // what it built of them is built again.
-            if meshes.lake.is_some() {
-                let water_level = self.terrain.constants().water_level;
-                meshes.lake = Some((
-                    lake_mesh(map, &around, water_level),
-                    water_spills(map, water_level),
-                ));
-            }
-            let rects: Vec<DirtyRect> = done.scenery.iter().map(|change| change.rect).collect();
-            let edge = done.changes.iter().any(|change| on_edge(map, change.rect));
-            self.landforms
-                .source
-                .update(map, &around, Some(&water), &rects, edge)
-        };
+        // The vista has changed since the thread started: the sea that it built is
+        // built again.
+        if done.rebuilds != self.rebuilds && meshes.lake.is_some() {
+            let water_level = self.terrain.constants().water_level;
+            meshes.lake = Some((
+                lake_mesh(map, &around, water_level),
+                water_spills(map, water_level),
+            ));
+        }
         self.water = Some(water);
         let follow = Follow {
             water: self.water.as_deref(),
@@ -760,7 +499,7 @@ impl RenderScene {
         };
         self.scenery
             .update(device, list, staging, &self.terrain, &around, follow)?;
-        patch_landforms(device, list, staging, &mut self.landforms, &patches)?;
+        patch_landforms(device, list, staging, &mut self.landforms, &done.patches)?;
         // Anchors the trees again and redraws the shadows.
         self.terrain.restart();
         Ok(())
@@ -774,26 +513,15 @@ impl RenderScene {
         staging: &mut Vec<ID3D12Resource>,
         changes: &Changes,
     ) -> Result<()> {
-        let map = self.terrain.map();
-        let around = Surroundings::new(map);
-        let edge = changes.iter().any(|change| {
-            change.rect.min.min_element() == 0 || change.rect.max.max_element() == map.samples()
-        });
-        let water = self.water.as_deref();
+        let around = Surroundings::new(self.terrain.map());
         let follow = Follow {
-            water,
+            water: self.water.as_deref(),
             changes,
             scenery: changes,
             meshes: None,
         };
         self.scenery
             .update(device, list, staging, &self.terrain, &around, follow)?;
-        let rects: Vec<DirtyRect> = changes.iter().map(|change| change.rect).collect();
-        let patches = self
-            .landforms
-            .source
-            .update(map, &around, water, &rects, edge);
-        patch_landforms(device, list, staging, &mut self.landforms, &patches)?;
         // Anchors the trees again and redraws the shadows.
         self.terrain.restart();
         Ok(())

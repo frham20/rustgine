@@ -1,21 +1,24 @@
-//! The panel of the tree editor: the parameters of the tree.
+//! The panel of the tree editor: the parameters of the tree, and its export to `.usdz`.
 
-use super::form::{Panel, Scale, Ui};
-use super::panels::{
-    button_grid, count, label, section, slider, tooltip, value_column, ToolButton, MAX_SEED,
+use super::form::{Panel, Ui};
+use super::{
+    file_menu::{choose_path, Dialog},
+    panels::{
+        button_grid, count, label, section, slider, tooltip, value_column, ToolButton, MAX_SEED,
+    },
 };
 use crate::{
     ecs::id::MaterialId,
-    editor::{material_library::MaterialLibrary, tree_editor::TreeEditor},
-    trees::{
-        lod::{LodDistances, LEVEL_NAMES},
-        params::{
-            ConiferParams, MAX_BRANCHES, MAX_HEIGHT_M, MAX_SPRAYS, MAX_WHORLS, MIN_HEIGHT_M,
-            PRESETS,
-        },
+    editor::{material_library::MaterialLibrary, tree_editor::TreeEditor, EditorState},
+    trees::params::{
+        ConiferParams, MAX_BRANCHES, MAX_HEIGHT_M, MAX_SPRAYS, MAX_WHORLS, MIN_HEIGHT_M, PRESETS,
     },
 };
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::{
+    path::PathBuf,
+    time::{SystemTime, UNIX_EPOCH},
+};
+use windows::Win32::Foundation::HWND;
 
 const BUTTON_HEIGHT: f32 = 26.0;
 
@@ -50,9 +53,7 @@ pub fn parameters(
         if section(ui, "Foliage", true) {
             foliage(ui, column, &mut editor.params);
         }
-        if section(ui, "Level of detail", true) {
-            distances(ui, column, &mut editor.lod);
-        }
+        export(ui, editor);
     });
     open
 }
@@ -254,39 +255,37 @@ fn foliage(ui: &Ui, column: f32, params: &mut ConiferParams) {
     );
 }
 
-/// How far each level of the tree is drawn on the map, in the scene and on the
-/// test patch of a biome. The preview is not affected: its drop-down picks a level.
-fn distances(ui: &Ui, column: f32, lod: &mut LodDistances) {
-    for (level, name) in LEVEL_NAMES.into_iter().enumerate() {
-        let [min, max] = lod.bounds(level);
-        let mut end = lod.ends_m[level];
-        label(ui, column, &format!("{name} ends"));
-        if ui.slider(
-            &format!("##tree_lod_end{level}"),
-            [min, max],
-            Scale::Linear,
-            "%.0f m",
-            &mut end,
-        ) {
-            lod.set(level, end);
-        }
-        tooltip(
-            ui,
-            if level + 1 < LEVEL_NAMES.len() {
-                "The tree is drawn at this level up to this far from the camera, and at \
-                 the next one beyond. It keeps its order with the other distances."
-            } else {
-                "The billboard is drawn up to this far from the camera. Beyond it, the tree is \
-                 a single triangle. In shadows it ends by 700 m at most."
-            },
-        );
-    }
-    label(ui, column, "");
-    if ui.wide_button("Default distances##tree_lod") {
-        *lod = LodDistances::DEFAULT;
+fn export(ui: &Ui, editor: &mut TreeEditor) {
+    if ui.wide_button("Export .usdz...") {
+        editor.export_asked = true;
     }
     tooltip(
         ui,
-        "The distances that every tree had before they could be set.",
+        "The three levels of detail of the tree, its materials and their pictures in one \
+         file, with y up and in metres.",
     );
+    if let Some(report) = &editor.export_report {
+        ui.text_wrapped(report);
+    }
+}
+
+/// Asks for the file of an export and writes it. Call it between frames, as the
+/// file dialog runs a message loop of its own.
+pub fn perform(hwnd: HWND, state: &mut EditorState) -> Result<(), String> {
+    if !std::mem::take(&mut state.tree_editor.export_asked) {
+        return Ok(());
+    }
+    let editor = &mut state.tree_editor;
+    let suggested = editor.exported.clone().unwrap_or_else(|| {
+        let name = editor.library.opened().unwrap_or("tree");
+        PathBuf::from(format!("{name}.usdz"))
+    });
+    let kind = ("USD package", ["usdz"].as_slice());
+    choose_path(hwnd, Dialog::Save, Some(&suggested), kind).and_then(|path| {
+        path.map_or(Ok(()), |path| {
+            editor
+                .export_to(&path)
+                .map_err(|error| format!("Could not export {}\n\n{error}", path.display()))
+        })
+    })
 }

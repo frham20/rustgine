@@ -20,7 +20,7 @@ There is no password: any program of this computer can connect, and so act on th
 | `new_map`, `open_map`, `save_map` | The files of maps |
 | `generate_terrain`, `get_terrain`, `set_terrain`, `sculpt_terrain` | Generate as the Terrain panel does; heights and a map seen from above; water level, vista; the brushes |
 | `get_ground`, `set_ground`, `paint_ground` | The stack of layers of the ground, their looks, the rules that place them, their order, painting |
-| `edit_trees` | Trees placed by hand: plant, place one by one, erase |
+| `edit_trees` | The models of the biomes placed by hand, which the map calls its trees: plant, place one by one, erase |
 | `get_atmosphere`, `set_atmosphere` | Sun, haze, lens, clouds (with their presets), god rays |
 | `get_biome`, `set_biome` | A biome of the map (`map`) or of the library (`asset`); `set_ground` gives a biome to a layer |
 | `list_assets`, `get_asset`, `show_asset` | What the library holds, all about an asset, opening it in its window |
@@ -37,7 +37,7 @@ Paths are absolute paths of this computer. `tools/list` gives the arguments of e
 * An edit is refused while Play runs, while a map is generated, and while the user is in the middle of a stroke or of a drag.
 * Edits of the relief, the ground, the paint, the placed trees and the biomes of the map are undo steps, as those of the user. Those of the atmosphere, the water level excepted, are not.
 * The assets are written at once. A tree or a biome that is open with unsaved edits, and a map with unsaved changes, are only thrown away with `discard_unsaved`; files are only replaced or deleted with `overwrite` or `force`. No Windows message box is shown.
-* A biome and a map only name the trees of the library, and grow them as they are saved: `update_asset` on a tree changes every forest that has it, and `delete_asset` asks for `force` while one does. `set_biome` with `asset` also replaces the copy of the same name that the map has, as an undo step. `get_biome` names the library asset of each entry in `tree` or `model`, as renaming it leaves the `name` of the entry, and marks a tree that is gone with `missing`.
+* A biome and a map only name models of the library, never a tree of the tree editor: to grow one, `export_tree` it, `import_model` the file and add that model with `set_biome`. `set_biome` with `asset` also replaces the copy of the same name that the map has, as an undo step. `get_biome` names the model of each entry of `models`, as renaming it leaves the `name` of the entry, and marks one that is gone with `missing`.
 * A screenshot waits for the scene to settle. A minimised editor draws none. In an HDR window, what is brighter than the white of the interface is clipped to it, so a bright sky can look flatter than on screen.
 
 ## Code

@@ -6,7 +6,7 @@ use super::{
     biome_panel, biome_preview,
     form::{ContextEntry, ContextMenu, Drag, Line, Panel, Picture, Takes, Ui},
     material_panel, material_preview, model_panel, model_preview, orbit, scene_panel,
-    texture_panel, texture_preview, tree_export, tree_panel, tree_preview,
+    texture_panel, texture_preview, tree_panel, tree_preview,
     view_panel::{self, Pane, ViewInput},
     Shell, Workspace,
 };
@@ -282,7 +282,6 @@ pub fn panels(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
 /// The windows of the tree editor. Returns the material that they ask to open.
 fn trees(ui: &Ui, state: &mut EditorState) -> Option<MaterialId> {
     let asked = tree_panel::parameters(ui, &mut state.tree_editor, &state.materials);
-    tree_export::draw(ui, &mut state.tree_editor);
     tree_preview::toolbar(ui, &mut state.tree_editor);
     asked
 }
@@ -603,7 +602,7 @@ impl<'a> Tree<'a> {
             let (picture, help) = match asset {
                 Asset::Tree(_) => (
                     Picture::Tree,
-                    "Tree. Drag it into the scene to plant it there.",
+                    "Tree. Export it as .usdz from the Tree editor, then import that model.",
                 ),
                 Asset::Biome(_) => (
                     Picture::Biome,
@@ -836,7 +835,7 @@ fn status(state: &EditorState, shell: &Shell) -> (String, String) {
             let biome = &state.biomes.edited;
             (
                 format!(
-                    "Biome {name}   |   {} trees and models   |   Forest density x {:.2}   |   Grass {} %",
+                    "Biome {name}   |   {} models   |   Forest density x {:.2}   |   Grass {} %",
                     biome.trees.len(),
                     biome.forest_density,
                     biome.grass.density_percent,
@@ -952,9 +951,7 @@ fn delete_dialog(
             asset.kind()
         ));
         match &asset {
-            Asset::Tree(_) => {
-                ui.text_dim("The biomes and the maps that have it no longer grow it.")
-            }
+            Asset::Tree(_) => ui.text_dim("The models that were imported from its exports stay."),
             Asset::Biome(_) => ui.text_dim("The maps that have it keep their copy."),
             Asset::Model(id) => {
                 let users = state
@@ -967,7 +964,7 @@ fn delete_dialog(
                         "The open scene shows it {users} times, and would no longer."
                     ));
                 }
-                let grown = (state.map.ground.trees()).any(|tree| tree.model_id() == Some(*id));
+                let grown = (state.map.ground.trees()).any(|tree| tree.model == *id);
                 if grown {
                     ui.text_wrapped("A biome of the map grows it, and would no longer.");
                 }

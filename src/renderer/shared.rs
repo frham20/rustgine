@@ -4,7 +4,6 @@
 use super::{
     cloud_noise,
     layout::{BUFFER_COUNT, CLOUD_NOISE_SRV, TERRAIN_TEXTURES_SRV},
-    map_sync::Growth,
     terrain_textures,
     upscaler::Upscaler,
     DEFAULT_SHADOW_SIZE,
@@ -46,8 +45,6 @@ pub(super) struct Shared {
     pub(super) pipes: Pipelines,
     pub(super) scene_pipes: ScenePipelines,
     pub(super) options: SceneOptions,
-    /// The trees that were grown for the biomes of the worlds.
-    pub(super) growth: Growth,
     pub(super) cloud_quality: CloudQuality,
     pub(super) god_rays: GodRaySettings,
     pub(super) effects: Effects,
@@ -130,7 +127,6 @@ impl Shared {
             pipes,
             scene_pipes,
             options,
-            growth: Growth::default(),
             cloud_quality: CloudQuality::default(),
             god_rays: GodRaySettings::default(),
             effects: Effects::default(),

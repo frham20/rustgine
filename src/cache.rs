@@ -4,12 +4,8 @@
 //! folder can be deleted at any time. CPU only, no Direct3D.
 
 use crate::{
-    biomes::{
-        self,
-        biome::{Source, TreeKind},
-    },
     content,
-    ecs::id::{MaterialId, ModelId, TextureId},
+    ecs::id::{MaterialId, TextureId},
     materials::{self, Pbr, Slot},
     models::{
         self,
@@ -23,12 +19,6 @@ use crate::{
         voxels::{self, Look, Voxelized, Voxels},
     },
     textures::{self, cook::Cooked, Format},
-    trees::{
-        self,
-        bark::Assigned,
-        map_model::map_model,
-        params::{ConiferParams, Field},
-    },
 };
 use std::{
     borrow::Cow,
@@ -44,8 +34,6 @@ const TEXTURE_VERSION: u32 = 1;
 const TEXTURE_EXTENSION: &str = "tex";
 /// Changes when what is imported from the same file does.
 const MODEL_VERSION: u32 = 3;
-/// Changes when what is grown from the same parameters does.
-const TREE_VERSION: u32 = 7;
 /// Changes when the atlas of a billboard is drawn otherwise from the same model.
 const BILLBOARD_VERSION: u32 = 5;
 const BILLBOARD_EXTENSION: &str = "billboard.png";
@@ -396,7 +384,6 @@ fn mesh(model: &Model, radius: f32, start_m: f32, cache: Option<&Path>) -> (Leve
             materials,
             pictures: Vec::new(),
             made_levels: 0,
-            tree_height_m: None,
         };
         let kept = entry
             .parent()
@@ -415,8 +402,7 @@ fn hash_level(hasher: &mut blake3::Hasher, level: &Level) {
     let floats = level
         .vertices
         .iter()
-        .flat_map(|v| v.position.into_iter().chain(v.normal).chain(v.uv))
-        .chain(level.shades.iter().copied());
+        .flat_map(|v| v.position.into_iter().chain(v.normal).chain(v.uv));
     for value in floats {
         hasher.update(&value.to_le_bytes());
     }
@@ -695,7 +681,6 @@ fn voxel_level(
                     map: color.as_deref(),
                     tiling: worn.tiling,
                     cutoff: worn.cutoff,
-                    shaded: false,
                 },
                 roughness: worn.roughness,
                 metal: worn.metal,
@@ -727,7 +712,6 @@ fn voxel_level(
                 .cloned()
                 .collect(),
             made_levels: 0,
-            tree_height_m: None,
         };
         let kept = entry
             .parent()
@@ -769,7 +753,6 @@ fn draw_billboard(model: &Model, worn: Vec<Worn>, frame: &Frame, width: u32) -> 
             map: map.as_deref(),
             tiling,
             cutoff,
-            shaded: false,
         })
         .collect();
     impostor::atlas(&model.levels[0], &surfaces, frame, width)
@@ -843,74 +826,6 @@ fn billboard(model: &mut Model, width: u32, content: Option<&Path>, cache: Optio
     drawn
 }
 
-/// The identity of the model of the conifer that `params` grow: of all that it is grown
-/// from, the materials of its bark included, so that the same name the same model.
-fn conifer_hash(params: &ConiferParams, bark: &[Option<Assigned>; 2]) -> blake3::Hash {
-    let mut hasher = blake3::Hasher::new();
-    // Told apart from the model of a file.
-    hasher.update(b"conifer");
-    hasher.update(&TREE_VERSION.to_le_bytes());
-    let mut params = params.clamped();
-    params.visit(&mut |_, field| {
-        let value = match field {
-            Field::Number(value, ..) => value.to_bits(),
-            Field::Count(value, ..) => *value,
-        };
-        hasher.update(&value.to_le_bytes());
-    });
-    // Two materials are two parts of the model, whatever they look like.
-    hasher.update(&[u8::from(params.trunk_material != params.branch_material)]);
-    for bark in bark {
-        hasher.update(&[u8::from(bark.is_some())]);
-        if let Some(bark) = bark {
-            bark.hash(&mut hasher);
-        }
-    }
-    hasher.finalize()
-}
-
-fn id_of(hash: &blake3::Hash) -> ModelId {
-    let mut bits = [0; 8];
-    bits.copy_from_slice(&hash.as_bytes()[..8]);
-    // Never zero, which names no model.
-    ModelId::from_bits(u64::from_le_bytes(bits).max(1)).expect("an identity that is not zero")
-}
-
-/// The model of a conifer of the forest, from the cache if it is there, or else grown
-/// and kept. The materials of its bark are those of the content folder `content`. The flag
-/// says whether it had to be grown.
-pub fn conifer(
-    params: &ConiferParams,
-    content: Option<&Path>,
-    cache: Option<&Path>,
-) -> (Model, bool) {
-    let bark = Assigned::of(content, params);
-    let hash = conifer_hash(params, &bark);
-    let entry = cache.map(|cache| {
-        let name = hash.to_hex();
-        cache.join(format!("{name}.{}", models::file::EXTENSION))
-    });
-    let held = entry
-        .as_ref()
-        .and_then(|entry| models::file::load(entry).ok())
-        .filter(|model| model.tree_height_m.is_some());
-    if let Some(model) = held {
-        return (model, false);
-    }
-    let bark = bark.map(|bark| bark.map(Assigned::bark));
-    let model = map_model(id_of(&hash), params, bark);
-    if let Some(entry) = entry {
-        let kept = entry
-            .parent()
-            .map_or(Ok(()), fs::create_dir_all)
-            .and_then(|()| models::file::save(&model, &entry));
-        if let Err(error) = kept {
-            eprintln!("Could not keep a conifer in the cache: {error}");
-        }
-    }
-    (model, true)
-}
-
 /// What `cook_all` did.
 #[derive(Default)]
 pub struct Report {
@@ -937,39 +852,6 @@ pub fn cook_all(content: &Path, cache: &Path) -> Report {
             Ok((_, true)) => report.made += 1,
             Ok((_, false)) => report.there += 1,
             Err(error) => report.failed.push(format!("{}: {error}", path.display())),
-        }
-    }
-    // The conifers of the trees, and those that a biome holds itself.
-    let mut conifers = Vec::new();
-    for (_, path) in content::files(content, trees::file::SUFFIX) {
-        match trees::file::load(&path) {
-            Ok(tree) => conifers.push(tree.params),
-            Err(error) => report.failed.push(format!("{}: {error}", path.display())),
-        }
-    }
-    for (_, path) in content::files(content, biomes::file::SUFFIX) {
-        match biomes::file::load(&path) {
-            Ok(biome) => conifers.extend(biome.trees.iter().filter_map(|tree| match tree.kind {
-                TreeKind::Conifer {
-                    source: Source::Own,
-                    params,
-                    ..
-                } => Some(params),
-                TreeKind::Conifer { .. } | TreeKind::Model { .. } => None,
-            })),
-            Err(error) => report.failed.push(format!("{}: {error}", path.display())),
-        }
-    }
-    // Each one once, though several biomes may have it.
-    let mut seen: Vec<ConiferParams> = Vec::new();
-    for params in conifers {
-        if !seen.contains(&params) {
-            seen.push(params);
-            if self::conifer(&params, Some(content), Some(cache)).1 {
-                report.made += 1;
-            } else {
-                report.there += 1;
-            }
         }
     }
     report
@@ -1016,19 +898,5 @@ mod tests {
         }
         assert!(super::texture(&path, Some(&cache)).unwrap().1);
         fs::remove_dir_all(folder).unwrap();
-    }
-
-    /// A conifer that the cache has is the one that was grown.
-    #[test]
-    fn a_conifer_is_grown_once() {
-        let id = TextureId::random();
-        let cache = env::temp_dir().join(format!("rustgine-conifer-{:x}", id.bits()));
-        let params = ConiferParams::default();
-        let (grown, made) = conifer(&params, None, Some(&cache));
-        assert!(made);
-        let (held, made) = conifer(&params, None, Some(&cache));
-        assert!(!made);
-        assert_eq!(held, grown);
-        fs::remove_dir_all(cache).unwrap();
     }
 }

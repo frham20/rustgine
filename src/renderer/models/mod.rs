@@ -12,14 +12,11 @@ mod textures;
 pub use self::moving::MovingShadow;
 use self::{
     batches::{Batch, Batches, Placement, Shape},
-    loading::{record, Answer, GpuModel, Loaded, Loader, Source, Upload},
+    loading::{Answer, GpuModel, Loaded, Loader, Source, Upload},
     materials::{MaterialEntry, ReadyMaterial, ShownEntry},
     textures::GpuTexture,
 };
-pub(super) use self::{
-    loading::{picture_levels, MAX_PARTS},
-    materials::ShownTexture,
-};
+pub(super) use self::{loading::MAX_PARTS, materials::ShownTexture};
 use super::layout::{BUFFER_COUNT, MODEL_MATERIALS, MODEL_PICTURES_SRV, PICTURES_PER_MATERIAL};
 use crate::{
     ecs::id::{MaterialId, ModelId},
@@ -51,8 +48,6 @@ const GREEN_DOWN: u32 = 16;
 /// Where the two bits of the channel that each is read from start.
 const ROUGHNESS_CHANNEL: u32 = 8;
 const METAL_CHANNEL: u32 = 10;
-/// Where the three bits of the shading of a part of a conifer start.
-const SHADING: u32 = 12;
 
 /// The root parameter of the placements, `t2`.
 const PLACEMENTS_ROOT: u32 = 4;
@@ -69,8 +64,6 @@ struct MaterialConstants {
     bits: u32,
     normal_strength: f32,
     tiling: [f32; 2],
-    /// Of a conifer, the height that it was grown at, in metres.
-    tree_height: f32,
 }
 const _: () = assert!(size_of::<MaterialConstants>() == 4 * MODEL_CONSTANTS as usize);
 
@@ -484,16 +477,12 @@ impl Models {
                 |material| self.worn(ready, material, None),
                 (level, ModelMotion::Scattered),
                 [MODEL_PICTURES_ROOT, MODEL_MATERIAL_ROOT],
-                // The shadow of a part of a conifer turns and widens as it does, and that of
-                // a billboard is cut out of its atlas.
+                // The shadow of a billboard is cut out of its atlas.
                 |faces| {
                     pass.is_some()
                         || matches!(
                             faces,
-                            ModelFaces::Cutout
-                                | ModelFaces::Tree
-                                | ModelFaces::Billboard
-                                | ModelFaces::Voxels
+                            ModelFaces::Cutout | ModelFaces::Billboard | ModelFaces::Voxels
                         )
                 },
                 &mut set,
@@ -568,37 +557,6 @@ impl Models {
         Ok(self.make_ready(device, heap, ticket, model))
     }
 
-    /// Takes in at once a model that the program made and keeps, a conifer of the forest:
-    /// the commands of `list` fill it, and it can be drawn after them.
-    pub(super) unsafe fn put(
-        &mut self,
-        device: &ID3D12Device,
-        list: &ID3D12GraphicsCommandList,
-        staging: &mut Vec<ID3D12Resource>,
-        heap: &Descriptors,
-        model: Model,
-        levels: Vec<Vec<u8>>,
-    ) -> Result<()> {
-        let id = model.id;
-        let gpu = record(device, list, staging, model, Some(levels))?;
-        self.next_ticket += 1;
-        let ready = self.make_ready(device, heap, self.next_ticket, gpu);
-        let entry = self.entries.entry(id).or_default();
-        entry.ticket = ready.ticket;
-        entry.waiting = false;
-        entry.made = true;
-        self.dropped.extend(entry.ready.replace(ready));
-        self.changed = true;
-        Ok(())
-    }
-
-    /// Lets go of a model that `put` took in.
-    pub(super) fn remove(&mut self, id: ModelId) {
-        let ready = self.entries.remove(&id).and_then(|entry| entry.ready);
-        self.changed |= ready.is_some();
-        self.dropped.extend(ready);
-    }
-
     /// Gives the materials of a model their tables.
     unsafe fn make_ready(
         &mut self,
@@ -640,7 +598,7 @@ impl Models {
                 );
                 0
             };
-            looks.push(Look::new(material, model.tree_height_m, slot));
+            looks.push(Look::new(material, slot));
         }
         Ready {
             gpu: model,
@@ -860,16 +818,6 @@ impl Ready {
                 }]),
             );
         }
-        if let Some(shades) = &level.shades {
-            list.IASetVertexBuffers(
-                1,
-                Some(&[D3D12_VERTEX_BUFFER_VIEW {
-                    BufferLocation: shades.GetGPUVirtualAddress(),
-                    SizeInBytes: level.shade_bytes,
-                    StrideInBytes: size_of::<f32>() as u32,
-                }]),
-            );
-        }
         list.IASetIndexBuffer(Some(&D3D12_INDEX_BUFFER_VIEW {
             BufferLocation: level.indices.GetGPUVirtualAddress(),
             SizeInBytes: level.index_count * 4,
@@ -899,8 +847,8 @@ impl Ready {
 }
 
 impl Look {
-    /// Of a material that a model holds itself. `tree_height_m` is that of a conifer.
-    fn new(material: &Material, tree_height_m: Option<f32>, slot: usize) -> Self {
+    /// Of a material that a model holds itself.
+    fn new(material: &Material, slot: usize) -> Self {
         let worn = [
             material.color_map,
             material.normal_map,
@@ -920,16 +868,10 @@ impl Look {
         let mut look = Self::of_library(&params, worn, [1, 2], slot);
         // The pictures of voxels are the boxes of their grid, which shaders of their own
         // walk.
-        if material.shading == Shading::Voxels {
-            look.faces = ModelFaces::Voxels;
-        } else if material.shading != Shading::Surface {
-            // A billboard of a model that is not a conifer has shaders of its own.
-            look.faces = match tree_height_m {
-                Some(_) => ModelFaces::Tree,
-                None => ModelFaces::Billboard,
-            };
-            look.constants.bits |= (material.shading as u32) << SHADING;
-            look.constants.tree_height = tree_height_m.unwrap_or(1.0);
+        match material.shading {
+            Shading::Voxels => look.faces = ModelFaces::Voxels,
+            Shading::Billboard => look.faces = ModelFaces::Billboard,
+            Shading::Surface => {}
         }
         look
     }
@@ -965,7 +907,6 @@ impl Look {
                 bits,
                 normal_strength: 0.0,
                 tiling: [1.0; 2],
-                tree_height: 0.0,
             },
         };
         look.apply(params);
@@ -990,7 +931,6 @@ impl Look {
             bits: bits | if params.flip_green { GREEN_DOWN } else { 0 },
             normal_strength: params.normal_strength,
             tiling: params.tiling,
-            tree_height: 0.0,
         };
     }
 }

@@ -5,24 +5,27 @@
 //! - the name of the biome, then the name of each tree, each as a `u32` length
 //!   in bytes followed by the UTF-8 bytes, padded with zeros to a whole word;
 //! - with the file's `MODELS` flag, the identity of the model of each tree as a
-//!   `u64`, or 0 for a conifer. Without the flag all are conifers;
+//!   `u64`, or 0 for a tree of the tree editor. Without the flag all are those;
 //! - the numbers of `Biome::visit`, in its order, one word each (`f32`, or
-//!   `u32` for a count);
-//! - with the file's `LODS` flag, after them, the four distances at which the
-//!   levels of each conifer end (`trees::lod`), as `f32`, tree after tree.
-//!   Without the flag they have the default distances.
+//!   `u32` for a count). A tree of the tree editor has its density, its two
+//!   heights and its `CONIFER_PARAMS` parameters where a model has its density
+//!   and its two scales;
+//! - with the file's `LODS` flag, after them, four distances of each tree of the
+//!   tree editor.
+//!
+//! Biomes no longer grow the trees of the tree editor: theirs are read past and
+//! left out.
 //!
 //! The length depends on the count of trees, and the section ends where the
 //! file's checksum begins.
 
 use super::biome::{clean_name, Biome, BiomeTree, MAX_NAME_BYTES, MAX_TREES};
-use crate::{
-    ecs::id::ModelId,
-    trees::{
-        lod::LodDistances,
-        params::{ConiferParams, Field},
-    },
-};
+use crate::{ecs::id::ModelId, trees::params::Field};
+
+/// The parameters that a tree of the tree editor had in this file, a word each.
+pub const CONIFER_PARAMS: usize = 20;
+/// The distances of the levels of detail that it had, with the `LODS` flag.
+const CONIFER_DISTANCES: usize = 4;
 
 /// The shortest section: the count, the empty name and the numbers of a biome
 /// without trees.
@@ -36,23 +39,8 @@ fn push_name(bytes: &mut Vec<u8>, name: &str) {
     bytes.resize(bytes.len().next_multiple_of(4), 0);
 }
 
-/// Whether a biome has distances that the file has to keep: those that are not the
-/// default's.
-pub fn has_lods(biome: &Biome) -> bool {
-    biome
-        .trees
-        .iter()
-        .any(|tree| tree.lod() != LodDistances::DEFAULT)
-}
-
-/// Whether a biome has models, which the file has to name.
-pub fn has_models(biome: &Biome) -> bool {
-    biome.models().next().is_some()
-}
-
-/// The section of `biome`, with the distances of its conifers if `lods` and the models
-/// of its trees if `models`.
-pub fn encode(biome: &Biome, lods: bool, models: bool) -> Vec<u8> {
+/// The section of `biome`.
+pub fn encode(biome: &Biome) -> Vec<u8> {
     let mut copy = biome.clone();
     let mut bytes = Vec::new();
     bytes.extend((copy.trees.len() as u32).to_le_bytes());
@@ -60,23 +48,13 @@ pub fn encode(biome: &Biome, lods: bool, models: bool) -> Vec<u8> {
     for tree in &copy.trees {
         push_name(&mut bytes, &tree.name);
     }
-    if models {
-        for tree in &copy.trees {
-            let bits = tree.model_id().map_or(0, ModelId::bits);
-            bytes.extend(bits.to_le_bytes());
-        }
+    for tree in &copy.trees {
+        bytes.extend(tree.model.bits().to_le_bytes());
     }
     copy.visit(&mut |_, field| match field {
         Field::Number(value, ..) => bytes.extend(value.to_le_bytes()),
         Field::Count(value, ..) => bytes.extend(value.to_le_bytes()),
     });
-    if lods {
-        copy.visit_lod(&mut |_, field| {
-            if let Field::Number(value, ..) = field {
-                bytes.extend(value.to_le_bytes());
-            }
-        });
-    }
     bytes
 }
 
@@ -96,6 +74,15 @@ impl Reader<'_> {
         Ok(word)
     }
 
+    fn number(&mut self) -> Result<f32, String> {
+        let value = f32::from_le_bytes(self.word()?);
+        if value.is_finite() {
+            Ok(value)
+        } else {
+            Err("the biome of the file has a value that is not a number".into())
+        }
+    }
+
     fn name(&mut self) -> Result<String, String> {
         let length = u32::from_le_bytes(self.word()?) as usize;
         let padded = length.next_multiple_of(4);
@@ -113,7 +100,9 @@ impl Reader<'_> {
     }
 }
 
-pub fn decode(bytes: &[u8], lods: bool, models: bool) -> Result<Biome, String> {
+/// The biome of a section, and a bit for each tree of it that was left out, the first in
+/// the lowest bit.
+pub fn decode(bytes: &[u8], lods: bool, models: bool) -> Result<(Biome, u8), String> {
     let mut reader = Reader { bytes, at: 0 };
     let count = u32::from_le_bytes(reader.word()?) as usize;
     if count > MAX_TREES {
@@ -123,65 +112,68 @@ pub fn decode(bytes: &[u8], lods: bool, models: bool) -> Result<Biome, String> {
         name: reader.name()?,
         ..Biome::default()
     };
-    for _ in 0..count {
-        biome
-            .trees
-            .push(BiomeTree::new(&reader.name()?, ConiferParams::default()));
-    }
+    let names = (0..count)
+        .map(|_| reader.name())
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut ids = vec![None; count];
     if models {
-        for tree in &mut biome.trees {
+        for id in &mut ids {
             let mut bits = [0; 8];
             bits[..4].copy_from_slice(&reader.word()?);
             bits[4..].copy_from_slice(&reader.word()?);
-            if let Some(id) = ModelId::from_bits(u64::from_le_bytes(bits)) {
-                *tree = BiomeTree::model(&tree.name, id);
-            }
+            *id = ModelId::from_bits(u64::from_le_bytes(bits));
         }
     }
-    let mut short = false;
-    let mut finite = true;
+    // The numbers of the biome itself, which has no tree yet.
+    let mut short = Ok(());
     biome.visit(&mut |_, field| {
-        let word = reader.word().unwrap_or_else(|_| {
-            short = true;
-            [0; 4]
-        });
-        match field {
-            Field::Number(value, ..) => {
-                *value = f32::from_le_bytes(word);
-                finite &= value.is_finite();
-            }
-            Field::Count(value, ..) => *value = u32::from_le_bytes(word),
-        }
+        let read = match field {
+            Field::Number(value, ..) => reader.number().map(|read| *value = read),
+            Field::Count(value, ..) => reader.word().map(|word| *value = u32::from_le_bytes(word)),
+        };
+        short = std::mem::replace(&mut short, Ok(())).and(read);
     });
-    if lods {
-        biome.visit_lod(&mut |_, field| {
-            let word = reader.word().unwrap_or_else(|_| {
-                short = true;
-                [0; 4]
-            });
-            if let Field::Number(value, ..) = field {
-                *value = f32::from_le_bytes(word);
-                finite &= value.is_finite();
-            }
-        });
-    }
-    if short || reader.at != bytes.len() {
-        return Err("the biome of the file has the wrong length".into());
-    }
-    if !finite {
-        return Err("the biome of the file has a value that is not a number".into());
-    }
+    short?;
     // The word of the density of a tree is its share: the files with this section are of
     // before each tree had a density.
-    let shares: Vec<f32> = biome.trees.iter().map(|tree| tree.density).collect();
-    biome.set_shares(&shares);
-    Ok(biome.clamped())
+    let (mut shares, mut lost, mut left_out) = (Vec::new(), 0.0, 0);
+    for (at, (name, id)) in names.into_iter().zip(&ids).enumerate() {
+        let share = reader.number()?;
+        match *id {
+            Some(id) => {
+                biome.trees.push(BiomeTree {
+                    scale_min: reader.number()?,
+                    scale_max: reader.number()?,
+                    ..BiomeTree::new(&name, id)
+                });
+                shares.push(share);
+            }
+            None => {
+                // Its two heights and its parameters.
+                for _ in 0..2 + CONIFER_PARAMS {
+                    reader.word()?;
+                }
+                left_out |= 1 << at;
+                lost += share.max(0.0);
+            }
+        }
+    }
+    if lods {
+        let conifers = ids.iter().filter(|id| id.is_none()).count();
+        for _ in 0..conifers * CONIFER_DISTANCES {
+            reader.word()?;
+        }
+    }
+    if reader.at != bytes.len() {
+        return Err("the biome of the file has the wrong length".into());
+    }
+    biome.set_shares(&shares, lost);
+    Ok((biome.clamped(), left_out))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::biomes::biome::{Source, TreeKind};
 
     /// A biome comes back from its words, and a section of the wrong length is
     /// refused.
@@ -193,46 +185,34 @@ mod tests {
             ..Biome::default()
         };
         biome.grass.density_percent = 250;
+        assert!(encode(&biome).len() > MIN_BYTES);
         // Densities that add up to 1 are their own shares.
-        biome.trees.push(BiomeTree {
-            density: 0.75,
-            ..BiomeTree::new("Pine", ConiferParams::PINE)
-        });
-        biome.trees.push(BiomeTree {
-            name: "Spruce".into(),
-            kind: TreeKind::Conifer {
-                source: Source::Own,
-                params: ConiferParams::SPRUCE,
-                lod: LodDistances {
-                    ends_m: [20.0, 60.0, 120.0, 900.0],
-                },
-                height_min_m: 14.0,
-                height_max_m: 30.0,
-            },
-            density: 0.25,
-        });
-        assert!(has_lods(&biome) && !has_models(&biome));
-        let bytes = encode(&biome, true, false);
-        assert_eq!(decode(&bytes, true, false), Ok(biome.clone()));
-        assert!(decode(&bytes[..bytes.len() - 4], true, false).is_err());
-        assert!(decode(&[bytes.as_slice(), &[0; 4]].concat(), true, false).is_err());
-        // Without the distances in the section, the trees have the default ones.
-        let plain = encode(&biome, false, false);
-        assert_eq!(plain.len() + 4 * 4 * 2, bytes.len());
-        let read = decode(&plain, false, false).unwrap();
-        assert!(read
-            .trees
-            .iter()
-            .all(|tree| tree.lod() == LodDistances::DEFAULT));
-        assert!(!has_lods(&read));
-        assert!(decode(&plain, true, false).is_err());
-        assert!(encode(&Biome::default(), false, false).len() > MIN_BYTES);
-        // A model is kept by its identity, between conifers.
         let rock = ModelId::from_bits(0x9F3A_61C2_D07B_4E18).unwrap();
-        biome.trees[0].density = 0.5;
-        biome.trees.insert(1, BiomeTree::model("Rock", rock));
-        assert!(has_models(&biome));
-        let bytes = encode(&biome, true, true);
-        assert_eq!(decode(&bytes, true, true), Ok(biome));
+        for (name, density) in [("Rock", 0.75), ("Bush", 0.25)] {
+            biome.trees.push(BiomeTree {
+                density,
+                ..BiomeTree::new(name, rock)
+            });
+        }
+        let bytes = encode(&biome);
+        assert_eq!(decode(&bytes, false, true), Ok((biome, 0)));
+        assert!(decode(&bytes[..bytes.len() - 4], false, true).is_err());
+        assert!(decode(&[bytes.as_slice(), &[0; 4]].concat(), false, true).is_err());
+    }
+
+    /// The trees of the tree editor of a section are read past, with their distances.
+    #[test]
+    fn the_trees_of_a_section_are_left_out() {
+        let mut bytes = Vec::new();
+        bytes.extend(1u32.to_le_bytes());
+        push_name(&mut bytes, "Old");
+        push_name(&mut bytes, "Pine");
+        // The densities of the forest and of the grass, its height and its colour.
+        for word in [1.0f32.to_bits(), 100, 100, 0, 0, 0] {
+            bytes.extend(word.to_le_bytes());
+        }
+        bytes.extend(vec![0; 4 * (3 + CONIFER_PARAMS + CONIFER_DISTANCES)]);
+        let (biome, left_out) = decode(&bytes, true, false).unwrap();
+        assert!(biome.trees.is_empty() && left_out == 1);
     }
 }

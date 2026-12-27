@@ -41,7 +41,6 @@ GeologySurface groundSurfaceAt(float3 p, float3 n, bool painted) {
     groundShares(place, paint, shares);
 
     float3 w = planeShares(n);
-    float dry = dryGround(p.y);
     // The blades grow where the layers have grass.
     float grass = grassShare(shares);
     float distanceBlend = smoothstep(8.0, 38.0, distance(camera.xyz, p));
@@ -91,11 +90,6 @@ GeologySurface groundSurfaceAt(float3 p, float3 n, bool painted) {
     gradient -= n * dot(n,gradient);
     gradient /= max(1.0, length(gradient) / 1.35);
     s.normal = normalize(n - gradient);
-    // Replace the mottled gaps between subpixel crowns with mean stand cover.
-    float crownPixels = 6.5 * terrainParams.z / max(1, distance(camera.xyz, p));
-    float canopy = land.b * canopyBlend(crownPixels) * dry;
-    s.color = lerp(s.color, CANOPY_COLOR, canopy * 0.90);
-    s.normal = normalize(lerp(s.normal, float3(0,1,0), canopy * 0.65));
     // Where the layer that the editor lights up is, bright; the rest, grey. The land
     // beyond the map has none.
     [branch] if (painted && groundHighlight < GROUND_LAYERS) {

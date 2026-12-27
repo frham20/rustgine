@@ -5,10 +5,6 @@ use glam::{Mat4, Vec3};
 
 /// The most levels of detail of a model.
 pub const MAX_LEVELS: usize = 4;
-/// The levels of a conifer that the program grew: the three levels of detail of the tree,
-/// a billboard that wears views of it, and a single triangle for a tree that is a few
-/// pixels wide.
-pub const TREE_LEVELS: usize = 5;
 /// The most triangles that a level may have, and the most materials and pictures
 /// of a model: a file that goes past them is refused rather than fill the memory.
 pub const MAX_TRIANGLES: usize = 5_000_000;
@@ -102,9 +98,6 @@ pub struct Level {
     pub skins: Vec<Skin>,
     pub indices: Vec<u32>,
     pub parts: Vec<Part>,
-    /// How much light reaches each vertex of a conifer, 1 in the open and less deep in
-    /// the crown; one for each vertex, or none at all in any other model.
-    pub shades: Vec<f32>,
 }
 
 impl Level {
@@ -113,25 +106,17 @@ impl Level {
     }
 }
 
-/// What a material is to the shaders: a surface like any other, or a part of a conifer
-/// that the program grew, which the forest turns, widens and tints tree by tree, and
-/// blends with its canopy from afar.
+/// What a material is to the shaders: a surface like any other, or one that the program
+/// made for a level of the model. A file and the shaders know each by its number.
 #[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
 pub enum Shading {
     #[default]
-    Surface,
-    Bark,
-    /// The cards of needles, cut out of the picture of a spray and dimmed by their shade.
-    Needles,
-    /// The billboard of a conifer or of any other model: a quad that turns to the
-    /// camera and wears the view of the whole model that the camera has
-    /// (`models/impostor.rs`).
-    Billboard,
-    /// The far triangle, which turns to the camera.
-    Facing,
-    /// The colours of a level of voxels (`models/voxels.rs`): a surface like any other,
-    /// which the program made.
-    Voxels,
+    Surface = 0,
+    /// The billboard of a model: a quad that turns to the camera and wears the view of the
+    /// whole model that the camera has (`models/impostor.rs`).
+    Billboard = 3,
+    /// The colours of a level of voxels (`models/voxels.rs`).
+    Voxels = 5,
 }
 
 impl Shading {
@@ -140,18 +125,13 @@ impl Shading {
     pub fn of_a_made_level(self) -> bool {
         matches!(self, Self::Billboard | Self::Voxels)
     }
-}
 
-impl Shading {
-    /// Each by the number that a file and the shaders give it.
-    pub const ALL: [Self; 6] = [
-        Self::Surface,
-        Self::Bark,
-        Self::Needles,
-        Self::Billboard,
-        Self::Facing,
-        Self::Voxels,
-    ];
+    /// The kind of a number of a file.
+    pub fn from_number(number: u32) -> Option<Self> {
+        [Self::Surface, Self::Billboard, Self::Voxels]
+            .into_iter()
+            .find(|&shading| shading as u32 == number)
+    }
 }
 
 /// How a surface of a model looks: a material of the library that it refers to, or else
@@ -297,9 +277,6 @@ pub struct Model {
     /// How many of the last levels the program made by simplifying the finest one, as
     /// the file that was imported gave none.
     pub made_levels: usize,
-    /// Of a conifer that the program grew: the height that it was grown at, in metres, by
-    /// which the forest scales it to the heights that it sows.
-    pub tree_height_m: Option<f32>,
 }
 
 impl Model {

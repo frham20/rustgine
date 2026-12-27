@@ -9,7 +9,7 @@ pub fn summary(ui: &Ui, column: f32, biome: &Biome) {
     ui.text(format!("{:.0} %", biome.density() * 100.0));
     ui.tooltip(
         "How much of the forest that the ground allows the biome grows: the densities of \
-         its trees together, times its own.",
+         its models together, times its own.",
     );
     label(ui, column, "Grass");
     ui.text(format!(
@@ -17,17 +17,12 @@ pub fn summary(ui: &Ui, column: f32, biome: &Biome) {
         biome.grass.density_percent, biome.grass.height_percent
     ));
     if biome.trees.is_empty() {
-        ui.text_dim("No trees or models: no forest grows.");
+        ui.text_dim("No models: no forest grows.");
     }
     for tree in &biome.trees {
         let [low, high] = tree.size_range();
-        let (kind, sizes) = if tree.model_id().is_some() {
-            ("Model", format!("Scale {low:.2} to {high:.2}."))
-        } else {
-            ("Tree", format!("{low:.0} to {high:.0} m tall."))
-        };
-        label(ui, column, kind);
+        label(ui, column, "Model");
         ui.text(format!("{}  {:.2}", tree.name, tree.density));
-        ui.tooltip(sizes);
+        ui.tooltip(format!("Scale {low:.2} to {high:.2}."));
     }
 }

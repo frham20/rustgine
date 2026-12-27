@@ -1,14 +1,13 @@
-//! Writes trees as a `.usdz` package: one `.usda` scene, readable text, and the
+//! Writes a tree as a `.usdz` package: one `.usda` scene, readable text, and the
 //! PNG pictures of its materials.
 //!
-//! Each tree is an `Xform` with the levels of detail as the variants of its
-//! `lod` variant set. The materials are `UsdPreviewSurface`. A texture
+//! The tree is an `Xform` with its three levels of detail as the variants of its
+//! `lod` variant set, `y` up and in metres. The materials are `UsdPreviewSurface`. A texture
 //! coordinate is the one of the preview, `t` up the picture, so a picture is
 //! written with its row 0 at the bottom.
 
 use super::{
     bark::{Bark, BRANCHES, TRUNK},
-    billboard::billboard,
     model::{generate, Detail, TreeMesh},
     params::ConiferParams,
     texture::{Materials, Texture},
@@ -17,40 +16,10 @@ use super::{
 use glam::Vec3;
 use std::fmt::Write;
 
-/// The most trees that one package holds.
-pub const MAX_VARIATIONS: u32 = 16;
-
-/// What an export writes beside the full tree.
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub struct ExportSettings {
-    /// `z` up, as some tools have it, instead of `y`.
-    pub z_up: bool,
-    /// Lengths in centimetres instead of metres.
-    pub centimetres: bool,
-    pub lod1: bool,
-    pub lod2: bool,
-    pub billboard: bool,
-    /// The trees of the package, each from the next seed.
-    pub variations: u32,
-}
-
-impl Default for ExportSettings {
-    fn default() -> Self {
-        Self {
-            z_up: false,
-            centimetres: false,
-            lod1: true,
-            lod2: true,
-            billboard: true,
-            variations: 1,
-        }
-    }
-}
-
 /// A package and what is in it.
 pub struct Package {
     pub bytes: Vec<u8>,
-    /// The name of each level and the triangles of the first tree at it.
+    /// The name of each level and the triangles of the tree at it.
     pub levels: Vec<(&'static str, usize)>,
 }
 
@@ -58,7 +27,6 @@ pub struct Package {
 struct Scene {
     text: String,
     files: Vec<(String, Vec<u8>)>,
-    settings: ExportSettings,
 }
 
 /// A list as USD writes it, without its brackets.
@@ -107,25 +75,6 @@ impl Scene {
     fn line(&mut self, depth: usize, line: impl std::fmt::Display) {
         // Writing to a string does not fail.
         let _ = writeln!(self.text, "{:1$}{line}", "", 4 * depth);
-    }
-
-    /// A position in the axes and units of the package.
-    fn point(&self, p: Vec3) -> Vec3 {
-        let scale = if self.settings.centimetres {
-            100.0
-        } else {
-            1.0
-        };
-        self.direction(p) * scale
-    }
-
-    fn direction(&self, d: Vec3) -> Vec3 {
-        if self.settings.z_up {
-            // A quarter turn about `x`, which keeps the handedness.
-            Vec3::new(d.x, -d.z, d.y)
-        } else {
-            d
-        }
     }
 
     /// Adds a `UsdPreviewSurface` named `name` at `scope`, with its pictures.
@@ -250,7 +199,7 @@ impl Scene {
             return;
         };
         let vertices = &tree.vertices[first as usize..=last as usize];
-        let points: Vec<Vec3> = vertices.iter().map(|v| self.point(v.position)).collect();
+        let points: Vec<Vec3> = vertices.iter().map(|v| v.position).collect();
         let (min, max) = points.iter().fold(
             (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN)),
             |(min, max), &p| (min.min(p), max.max(p)),
@@ -274,7 +223,7 @@ impl Scene {
             d,
             format_args!("point3f[] points = [{}]", list(points, triple)),
         );
-        let normals = list(vertices, |v| triple(self.direction(v.normal)));
+        let normals = list(vertices, |v| triple(v.normal));
         self.line(d, format_args!("normal3f[] normals = [{normals}] ("));
         self.line(d + 1, "interpolation = \"vertex\"");
         self.line(d, ")");
@@ -298,60 +247,31 @@ impl Scene {
     }
 }
 
-/// The package of the trees that `params` and `settings` describe.
+/// The package of the tree that `params` describe.
 pub fn package(
     params: &ConiferParams,
     bark: [Option<Bark>; 2],
-    settings: ExportSettings,
 ) -> Result<Package, png::EncodingError> {
-    let count = settings.variations.clamp(1, MAX_VARIATIONS);
     let materials = Materials::new(params, bark);
     // The trunk and the branches are one mesh while they wear the same.
     let split = params.trunk_material != params.branch_material;
-    let grown = |tree: &ConiferParams, detail| {
-        let mut mesh = generate(tree, detail);
-        mesh.tile_bark(materials.tiling());
-        mesh
-    };
-    let trees: Vec<(ConiferParams, TreeMesh)> = (0..count)
-        .map(|i| {
-            let mut tree = params.clamped();
-            tree.seed = tree.seed.wrapping_add(i);
-            (tree, grown(&tree, Detail::Full))
-        })
-        .collect();
-    let root = if count == 1 { "Tree" } else { "Trees" };
-    let scope = format!("/{root}/Materials");
+    let params = params.clamped();
+    let scope = "/Tree/Materials";
     let mut scene = Scene {
         text: String::new(),
         files: Vec::new(),
-        settings,
     };
-    let unit = if settings.centimetres { "0.01" } else { "1" };
-    let up = if settings.z_up { "Z" } else { "Y" };
     scene.line(0, "#usda 1.0");
     scene.line(0, "(");
-    scene.line(1, format_args!("defaultPrim = \"{root}\""));
-    scene.line(1, format_args!("metersPerUnit = {unit}"));
-    scene.line(1, format_args!("upAxis = \"{up}\""));
+    scene.line(1, "defaultPrim = \"Tree\"");
+    scene.line(1, "metersPerUnit = 1");
+    scene.line(1, "upAxis = \"Y\"");
     scene.line(0, ")");
     scene.line(0, "");
 
-    // The billboards come first: each has a material of its own.
-    let cards: Vec<_> = if settings.billboard {
-        trees
-            .iter()
-            .map(|(_, tree)| billboard(tree, &materials))
-            .collect()
-    } else {
-        Vec::new()
-    };
-
-    scene.line(0, format_args!("def Xform \"{root}\" ("));
+    scene.line(0, "def Xform \"Tree\" (");
     scene.line(1, "kind = \"component\"");
-    if count == 1 {
-        level_variants(&mut scene, 1);
-    }
+    level_variants(&mut scene, 1);
     scene.line(0, ")");
     scene.line(0, "{");
     scene.line(1, "def Scope \"Materials\"");
@@ -368,7 +288,7 @@ pub fn package(
         let bark = &materials.bark[at];
         scene.material(
             2,
-            &scope,
+            scope,
             name,
             &[
                 (
@@ -388,7 +308,7 @@ pub fn package(
     }
     scene.material(
         2,
-        &scope,
+        scope,
         "Needles",
         &[
             (
@@ -400,93 +320,35 @@ pub fn package(
         ],
         0.75,
     )?;
-    for (i, card) in cards.iter().enumerate() {
-        let file = format!("billboard_{}", i + 1);
-        scene.material(
-            2,
-            &scope,
-            &format!("Billboard{}", i + 1),
-            &[(Input::Color { cut_out: true }, &file, &card.color)],
-            0.9,
-        )?;
-    }
     scene.line(1, "}");
 
-    // Side by side, so that the variations do not overlap.
-    let spacing = 1.1
-        * trees
-            .iter()
-            .map(|(_, tree)| tree.crown_diameter())
-            .fold(0.0, f32::max);
+    scene.line(1, "variantSet \"lod\" = {");
     let mut levels = Vec::new();
-    for (i, (tree_params, full)) in trees.iter().enumerate() {
-        let depth = if count == 1 {
-            1
+    for (name, detail) in [
+        ("lod0", Detail::Full),
+        ("lod1", Detail::Reduced),
+        ("lod2", Detail::Low),
+    ] {
+        let mut mesh = generate(&params, detail);
+        mesh.tile_bark(materials.tiling());
+        scene.line(2, format_args!("\"{name}\" {{"));
+        let (bark, needles) = mesh.indices.split_at(mesh.needle_start);
+        if split {
+            let (trunk, branches) = bark.split_at(mesh.branch_start);
+            for (name, indices) in [("Trunk", trunk), ("Branches", branches)] {
+                let material = format!("{scope}/{name}");
+                scene.mesh(3, name, &material, &mesh, indices, false);
+            }
         } else {
-            scene.line(1, "");
-            scene.line(1, format_args!("def Xform \"Tree{}\" (", i + 1));
-            level_variants(&mut scene, 2);
-            scene.line(1, ")");
-            scene.line(1, "{");
-            let at = scene.point(Vec3::X * spacing * i as f32);
-            scene.line(
-                2,
-                format_args!("double3 xformOp:translate = ({}, {}, {})", at.x, at.y, at.z),
-            );
-            scene.line(2, "uniform token[] xformOpOrder = [\"xformOp:translate\"]");
-            2
-        };
-        scene.line(depth, "variantSet \"lod\" = {");
-        let meshed = [
-            ("lod0", true, Detail::Full),
-            ("lod1", settings.lod1, Detail::Reduced),
-            ("lod2", settings.lod2, Detail::Low),
-        ];
-        for (name, wanted, detail) in meshed {
-            if !wanted {
-                continue;
-            }
-            let reduced;
-            let mesh = if detail == Detail::Full {
-                full
-            } else {
-                reduced = grown(tree_params, detail);
-                &reduced
-            };
-            scene.line(depth + 1, format_args!("\"{name}\" {{"));
-            let (bark, needles) = mesh.indices.split_at(mesh.needle_start);
-            if split {
-                let (trunk, branches) = bark.split_at(mesh.branch_start);
-                for (name, indices) in [("Trunk", trunk), ("Branches", branches)] {
-                    let material = format!("{scope}/{name}");
-                    scene.mesh(depth + 2, name, &material, mesh, indices, false);
-                }
-            } else {
-                let material = format!("{scope}/Bark");
-                scene.mesh(depth + 2, "Bark", &material, mesh, bark, false);
-            }
-            let material = format!("{scope}/Needles");
-            scene.mesh(depth + 2, "Foliage", &material, mesh, needles, true);
-            scene.line(depth + 1, "}");
-            if i == 0 {
-                levels.push((name, mesh.triangle_count()));
-            }
+            let material = format!("{scope}/Bark");
+            scene.mesh(3, "Bark", &material, &mesh, bark, false);
         }
-        if let Some(card) = cards.get(i) {
-            scene.line(depth + 1, "\"billboard\" {");
-            let material = format!("{scope}/Billboard{}", i + 1);
-            let mesh = &card.mesh;
-            scene.mesh(depth + 2, "Card", &material, mesh, &mesh.indices, true);
-            scene.line(depth + 1, "}");
-            if i == 0 {
-                levels.push(("billboard", mesh.triangle_count()));
-            }
-        }
-        scene.line(depth, "}");
-        if count > 1 {
-            scene.line(1, "}");
-        }
+        let material = format!("{scope}/Needles");
+        scene.mesh(3, "Foliage", &material, &mesh, needles, true);
+        scene.line(2, "}");
+        levels.push((name, mesh.triangle_count()));
     }
+    scene.line(1, "}");
     scene.line(0, "}");
 
     // The scene is the first file of a package.
@@ -524,8 +386,7 @@ mod tests {
         };
         let mut bark = Materials::new(&params, [None, None]).bark[TRUNK].clone();
         bark.maps.color = texture;
-        bark.assigned = true;
-        let package = package(&params, [Some(bark), None], ExportSettings::default());
+        let package = package(&params, [Some(bark), None]);
         let bytes = package.expect("the tree is packaged").bytes;
         // The scene names the file too, but no picture follows it there.
         let name = b"textures/trunk_color.png";

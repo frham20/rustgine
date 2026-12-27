@@ -45,8 +45,8 @@ The map of the source is in [Source layout](docs/ARCHITECTURE.md#source-layout).
 - `src/editor/`: the two windows drawn by GPUI, the scene and the Asset Library (`shell/`), the frame loop on its own thread (`app.rs`), state, panels and menus (`ui/`), brushes, picking and undo (`tools/`), map files (`.map.toml`, `.rgterrain` read only), saved settings (`persist.rs`), measurement runs (`measure.rs`). The editor depends on the engine, never the reverse.
 - `src/renderer.rs`, `src/renderer/`, `pipeline.rs`, `gpu.rs`, `scene.rs`: the engine that both modes draw with.
 - `src/terrain/`: the map, the generator, water, trees, vista, and the terrain on the GPU.
-- `src/biomes/`: the biome of a map (its trees and the look of its grass) and its files (no Direct3D).
-- `src/trees/`: the procedural conifer of the tree editor, its textures and files, and the camera of its preview (no Direct3D; `src/renderer/preview/tree.rs` draws it).
+- `src/biomes/`: the biome of a map (the models of its forest and the look of its grass) and its files (no Direct3D).
+- `src/trees/`: the procedural conifer of the tree editor, its textures, files and `.usdz` export, and the camera of its preview (no Direct3D; `src/renderer/preview/tree.rs` draws it). The map only grows library models.
 - `src/vehicle.rs`, `src/vehicle/`: the Jeep that Play drives (no Direct3D).
 - `src/airplane.rs`, `src/airplane/`: the biplane that Play flies (no Direct3D).
 - `src/helicopter.rs`, `src/helicopter/`: the Huey that Play flies (no Direct3D).

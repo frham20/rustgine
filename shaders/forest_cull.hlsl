@@ -1,6 +1,6 @@
 #include "lighting.hlsli"
 
-// The forest of one tree is culled in three passes for each view (the camera and the shadow
+// The forest of one model is culled in three passes for each view (the camera and the shadow
 // cascades), and each tree gets the level of detail that its own distance calls for:
 //   count_forest   one group for each stand and view: the stand is tested as a whole, and if it
 //                  is in view each of its trees is classified and counted by level;
@@ -13,8 +13,7 @@
 // The list of a view is one run of `treeCount` indices, the levels one after the other, so that a
 // tree is in at most one level and the list always has the room.
 //
-// The levels of a conifer are the three levels of detail of the tree, a billboard and a
-// triangle; a model of the library has at most four, which end as its own file says.
+// A model has at most four levels of detail, which end as its own file says.
 struct Stand {
     float3 center;
     uint first;
@@ -22,7 +21,7 @@ struct Stand {
     uint count;
 };
 StructuredBuffer<Stand> stands : register(t7);
-// The trees: position and height, or the scale of a model.
+// The copies: position and scale.
 StructuredBuffer<float4> trees : register(t8);
 // The triangles of a model that wear one material: its level, then its run of indices.
 StructuredBuffer<uint3> parts : register(t9);
@@ -31,8 +30,8 @@ StructuredBuffer<uint3> parts : register(t9);
 RWStructuredBuffer<uint> counts : register(u0);
 RWStructuredBuffer<uint> treeList : register(u1);
 RWByteAddressBuffer draws : register(u2);
-// The distances at which the levels of the tree give way to the next, the tree's own: the
-// ends of LOD 0 and LOD 1, then those of LOD 2 and of the cards.
+// The distances at which the levels of the model give way to the next: the ends of the first
+// two, then those of the last two.
 cbuffer ForestCull : register(b1) {
     uint standCount;
     uint treeCount;
@@ -43,8 +42,6 @@ cbuffer ForestCull : register(b1) {
     float halfWidth;
     float centerHeight;
     float halfHeight;
-    // The farthest that the cards, or the last level of a model, cast a shadow.
-    float cardsShadowEnd;
     // How far the trees of the grove can reach past the boxes of their stands.
     float standReach;
 }
@@ -58,9 +55,7 @@ static const uint FIRST_SHADOW_VIEW = 1;
 static const uint VIEWS = 5;
 // A tree is CULLED, or the number of its level plus one.
 static const uint CULLED = 0;
-static const uint LODS = 5;
-static const uint CARDS_LOD = 3;
-static const uint FAR_LOD = 4;
+static const uint LODS = 4;
 // The farthest shadow cascade reaches over the whole map, and its texels are
 // wider than a crown. Trees beyond this distance cast no shadow.
 static const uint LAST_CASCADE = 3;
@@ -106,21 +101,20 @@ bool standSeen(Stand stand, uint view, float4x4 projection) {
     return !(view >= FIRST_SHADOW_VIEW && beyondShadowReach(view, dot(closest, closest)));
 }
 
-// The level of a tree, or CULLED: where each level of the tree gives way to the next, then where
-// the cards give way to the triangle, by its own distance to the camera.
+// The level of a tree, or CULLED, by its own distance to the camera. It is not drawn past the
+// end of the last level.
 uint classify(float4 tree, uint view, float4x4 projection) {
     float3 center = tree.xyz + float3(0, centerHeight * tree.w, 0);
     float3 extent = tree.w * float3(halfWidth, halfHeight, halfWidth) + float3(0, GROUNDING_SLACK_METERS, 0);
     if (!inView(center, extent, view, projection)) return CULLED;
     float3 offset = center - camera.xyz;
     float distanceSquared = dot(offset, offset);
-    bool shadow = view >= FIRST_SHADOW_VIEW;
-    if (shadow && beyondShadowReach(view, distanceSquared)) return CULLED;
-    float ends[4] = { nearEnds.x, nearEnds.y, farEnds.x, shadow ? min(farEnds.y, cardsShadowEnd) : farEnds.y };
-    [unroll] for (uint level = 0; level < 3; ++level) {
+    if (view >= FIRST_SHADOW_VIEW && beyondShadowReach(view, distanceSquared)) return CULLED;
+    float ends[LODS] = { nearEnds.x, nearEnds.y, farEnds.x, farEnds.y };
+    [unroll] for (uint level = 0; level < LODS; ++level) {
         if (distanceSquared < ends[level] * ends[level]) return level + 1;
     }
-    return distanceSquared < ends[3] * ends[3] ? CARDS_LOD + 1 : FAR_LOD + 1;
+    return CULLED;
 }
 
 uint countsIndex(uint view, uint level, uint stand) {

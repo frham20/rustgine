@@ -165,20 +165,13 @@ pub(super) fn trees(
         if !erase {
             lines.push(("Density", format!("{:.1}", settings.density)));
             lines.push(("Spacing", format!("{:.1} m", settings.spacing_m)));
-            lines.push((
-                "Size",
-                format!(
-                    "{:.0} - {:.0} m",
-                    settings.min_height_m, settings.max_height_m
-                ),
-            ));
         }
         canvas.readout(&lines, None);
     }
 }
 
-/// Where a tree that is dragged over the terrain would stand, with its name.
-pub fn tree_place(
+/// A ring on the terrain where something that is dragged over it would go, with a label.
+pub fn drop_ring(
     sketch: &Sketch,
     view: &ViewState,
     map: &TerrainMap,

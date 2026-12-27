@@ -11,7 +11,7 @@ Rustgine is a terrain editor and renderer written in Rust on Direct3D 12, for Wi
 - **Clouds** in two layers at the height you choose, from cumulus to cumulonimbus and cirrus, with moving shadows.
 - **Cascaded shadow maps** for the Sun.
 - **Water:** lakes, rivers and sea with reflections, refraction, depth colour, waves, foam and the glitter of the Sun.
-- **Vegetation:** large conifer forests drawn by the GPU, and animated grass.
+- **Vegetation:** large forests of the models of the library, drawn by the GPU, a tree editor that exports conifers as `.usdz`, and animated grass.
 - **Finish:** tone mapping, vignette and film grain.
 - **Upscaling:** AMD FSR, from native anti-aliasing to 3x (run `tools/fetch_fsr.ps1` once to get its DLLs).
 
@@ -21,7 +21,7 @@ A 16 km map takes about 4.5 to 6.5 ms of GPU time per frame on an RTX 3080.
 
 - **Generate** a landscape (high mountains, hills or plateau) from a seed, with erosion, rivers and lakes, and choose what lies beyond its edges.
 - **Sculpt** with Raise, Lower, Smooth, Flatten and Noise brushes, with radius, strength and falloff.
-- **Plant and erase trees** with a brush.
+- **Plant and erase** the models of the biomes with a brush.
 - **Asset Library:** a second window where you make trees, biomes and PBR materials, import textures (mip levels, GPU compression) and models with their materials and textures, sort them all into your own folders, and drag them into the scene.
 - **Claude Code:** the editor has an [MCP server](docs/MCP.md), so that Claude can sculpt and generate terrain, change the sky and the ground, and make and import assets in the map that you watch.
 - **Undo and redo**, and save and open maps (`.map.toml`, with the heights beside it).

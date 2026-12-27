@@ -9,7 +9,7 @@ use crate::terrain::{
     ground::Ground,
     map::{DirtyRect, TerrainMap},
     paint::{Paint, Texel},
-    trees::{Area, PlacedTree, TreeLayer},
+    trees::{Area, TreeLayer},
 };
 use glam::UVec2;
 use std::{
@@ -44,12 +44,7 @@ enum Step {
     Map(Box<TerrainMap>),
     /// The placed trees and erased discs on the other side of this step, swapped
     /// with the current ones, and the part of the map plane that they changed.
-    /// The ground goes with them if the step added the species of a tree to a biome.
-    Trees {
-        other: TreeLayer,
-        area: Area,
-        ground: Option<Box<Ground>>,
-    },
+    Trees { other: TreeLayer, area: Area },
     /// The entities on the other side of this step, swapped with the current ones.
     Entities(Box<World>),
     /// The roads on the other side of this step, swapped with the current ones.
@@ -72,9 +67,7 @@ impl Step {
                 .map(|tile| size_of_val(&tile.before[..]) + size_of_val(&tile.after[..]))
                 .sum(),
             Self::Map(map) => size_of_val(&map.heights[..]) + map.trees.bytes() + map.roads.bytes(),
-            Self::Trees { other, ground, .. } => {
-                other.bytes() + ground.as_ref().map_or(0, |_| size_of::<Ground>())
-            }
+            Self::Trees { other, .. } => other.bytes(),
             Self::Entities(world) => world.bytes(),
             Self::Roads(network) => network.bytes(),
             Self::Ground { paint, .. } => {
@@ -113,14 +106,7 @@ impl Step {
     }
 
     fn changes_ground(&self) -> bool {
-        matches!(
-            self,
-            Self::Ground { .. }
-                | Self::Trees {
-                    ground: Some(_),
-                    ..
-                }
-        )
+        matches!(self, Self::Ground { .. })
     }
 
     /// Writes the old or the new side of the step into `map`. Returns `None` when
@@ -151,11 +137,8 @@ impl Step {
                 std::mem::swap(&mut map.atmosphere, &mut other.atmosphere);
                 Some(DirtyRect::all(map))
             }
-            Self::Trees { other, ground, .. } => {
+            Self::Trees { other, .. } => {
                 std::mem::swap(&mut map.trees, other);
-                if let Some(ground) = ground {
-                    std::mem::swap(&mut map.ground, ground);
-                }
                 Some(DirtyRect::EMPTY)
             }
             Self::Entities(other) => {
@@ -472,7 +455,6 @@ impl History {
                 self.push(Step::Trees {
                     other: before,
                     area,
-                    ground: None,
                 });
             }
         }
@@ -513,27 +495,6 @@ impl History {
         let old = std::mem::replace(map, new);
         self.push(Step::Map(Box::new(old)));
         DirtyRect::all(map)
-    }
-
-    /// Plants a tree as one undo step, after the map has taken `ground` if the tree is of a
-    /// species that only the biomes of this one have.
-    pub fn plant(
-        &mut self,
-        map: &mut TerrainMap,
-        area: Area,
-        tree: PlacedTree,
-        ground: Option<Ground>,
-    ) {
-        self.commit(map);
-        self.commit_ground(map);
-        let other = map.trees.clone();
-        map.trees.placed.push(tree);
-        let ground = ground.map(|ground| Box::new(std::mem::replace(&mut map.ground, ground)));
-        self.push(Step::Trees {
-            other,
-            area,
-            ground,
-        });
     }
 
     /// Whether an edit has started and is not committed yet.

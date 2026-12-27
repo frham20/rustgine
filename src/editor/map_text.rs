@@ -273,8 +273,9 @@ fn read_look(table: &mut Reader) -> Result<Option<(Look, bool)>, String> {
     }
 }
 
-/// One biome of the ground, at a slot that no other has.
-fn read_biome(mut table: Reader, ground: &mut Ground) -> Result<(), String> {
+/// One biome of the ground, at a slot that no other has. Returns the slot and a bit for
+/// each of its entries that was left out.
+fn read_biome(mut table: Reader, ground: &mut Ground) -> Result<(usize, u8), String> {
     let mut slot = MAX_BIOMES as u32;
     table.count("slot", &mut slot)?;
     let free = (ground.biomes.get_mut(slot as usize)).filter(|kept| kept.is_none());
@@ -282,10 +283,10 @@ fn read_biome(mut table: Reader, ground: &mut Ground) -> Result<(), String> {
         return Err(table.wrong("slot", "a free one from 0 to 7"));
     };
     let name = table.text("name")?.map(clean_name);
-    let mut biome = biomes::file::decode(table)?;
+    let (mut biome, left_out) = biomes::file::decode(table)?;
     biome.name = name.unwrap_or(biome.name);
     *free = Some(biome);
-    Ok(())
+    Ok((slot as usize, left_out))
 }
 
 /// One layer of the stack, at a slot that `ground` does not have yet.
@@ -340,12 +341,14 @@ fn read_layer(mut table: Reader, ground: &Ground) -> Result<Layer, String> {
     Ok(layer.clamped())
 }
 
-/// The ground of a map, and whether it has paint.
-fn read_ground(file: &mut Reader) -> Result<(Ground, bool), String> {
+/// The ground of a map, whether it has paint, and the entries of its biomes that were
+/// left out, a bit for each by the slot of the biome.
+fn read_ground(file: &mut Reader) -> Result<(Ground, bool, [u8; MAX_BIOMES]), String> {
     let mut paint = false;
+    let mut left_out = [0; MAX_BIOMES];
     let mut ground = Ground::default();
     let Some(mut table) = file.table("ground")? else {
-        return Ok((ground, paint));
+        return Ok((ground, paint, left_out));
     };
     table.flag("paint", &mut paint)?;
     let biomes = table.tables("biomes")?;
@@ -353,7 +356,8 @@ fn read_ground(file: &mut Reader) -> Result<(Ground, bool), String> {
     if !biomes.is_empty() || !layers.is_empty() {
         ground.biomes = Default::default();
         for biome in biomes {
-            read_biome(biome, &mut ground)?;
+            let (slot, gone) = read_biome(biome, &mut ground)?;
+            left_out[slot] = gone;
         }
     }
     if !layers.is_empty() {
@@ -364,7 +368,7 @@ fn read_ground(file: &mut Reader) -> Result<(Ground, bool), String> {
         }
     }
     table.finish()?;
-    Ok((ground, paint))
+    Ok((ground, paint, left_out))
 }
 
 fn road_tables(roads: &RoadNetwork) -> (ArrayOfTables, ArrayOfTables) {
@@ -736,9 +740,10 @@ fn decode(document: &DocumentMut) -> Result<Decoded, String> {
     }
     let vista = read_vista(&mut file)?;
     let atmosphere = read_atmosphere(&mut file)?;
-    let trees = read_planted(&mut file)?;
+    let mut trees = read_planted(&mut file)?;
     let roads = read_roads(&mut file)?;
-    let (ground, painted) = read_ground(&mut file)?;
+    let (ground, painted, left_out) = read_ground(&mut file)?;
+    trees.leave_out(&left_out);
     let mut entities = World::default();
     for table in file.tables("entities")? {
         read_entity(&mut entities, table)?;

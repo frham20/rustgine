@@ -57,12 +57,12 @@ pub fn status(context: &mut Context, args: Args) -> Answer {
     let biomes: Vec<Value> = (map.ground.biomes.iter().enumerate())
         .filter_map(|(slot, biome)| {
             let biome = biome.as_ref()?;
-            let trees: Vec<&str> = biome.trees.iter().map(|t| t.name.as_str()).collect();
+            let models: Vec<&str> = biome.trees.iter().map(|t| t.name.as_str()).collect();
             let layers: Vec<&str> = (map.ground.layers.iter())
                 .filter(|layer| layer.biome.map(usize::from) == Some(slot))
                 .map(|layer| layer.name.as_str())
                 .collect();
-            Some(json!({ "name": biome.name, "trees": trees, "layers": layers }))
+            Some(json!({ "name": biome.name, "models": models, "layers": layers }))
         })
         .collect();
     let layers: Vec<&str> = (map.ground.layers.iter())

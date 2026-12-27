@@ -32,8 +32,6 @@ pub const CELL: [usize; 2] = [128, 256];
 /// another size keeps as much of its width and of its height clear, which lets one
 /// shader read every atlas.
 pub const MARGIN: usize = 3;
-/// What a view covers of its cell.
-pub const INNER: [usize; 2] = [CELL[0] - 2 * MARGIN, CELL[1] - 2 * MARGIN];
 /// The alpha under which a texel of the atlas is cut out.
 pub const CUTOFF: f32 = 0.5;
 /// The samples across and down each pixel of a view.
@@ -48,10 +46,6 @@ const SKY_BIAS: f32 = 3.0;
 /// The sides that a Sun can be on, in the space of the model, in the order of the
 /// channels of `Atlas::sides`; as `billboardSunShare` in shaders/billboard.hlsli.
 const SIDES: [Vec3; 4] = [Vec3::X, Vec3::Z, Vec3::NEG_X, Vec3::NEG_Z];
-/// The shade of a needle at the deepest point of the crown (`occlusion` 0) and in the
-/// open (`occlusion` 1); the same numbers as the needle cards in `model_tree_vs`.
-pub const SHADE_DEEP: f32 = 0.45;
-pub const SHADE_OPEN: f32 = 1.15;
 /// The name of the material that wears the atlas.
 pub const MATERIAL_NAME: &str = "Billboard";
 
@@ -112,9 +106,6 @@ pub struct Surface<'a> {
     pub tiling: [f32; 2],
     /// Texels of the picture whose alpha is under this are cut out.
     pub cutoff: f32,
-    /// Whether it is foliage of a conifer: the shade of the crown dims it, and it keeps
-    /// the normal of the crown from either side.
-    pub shaded: bool,
 }
 
 /// The pictures of the views, of the same layout.
@@ -350,9 +341,8 @@ fn view(
     let mut normal = vec![Vec3::ZERO; canvas.depth.len()];
     for (surface, at) in triangles(level, surfaces) {
         let normals = at.map(|i| Vec3::from(level.vertices[i].normal));
-        // Foliage keeps the normal of the crown; of the rest, a back that is seen is
-        // lit as the side that it is. Which side of the triangle is its front follows
-        // from its normals, not from its winding.
+        // A back that is seen is lit as the side that it is. Which side of the triangle is
+        // its front follows from its normals, not from its winding.
         let [a, b, c] = at.map(|i| points[i]);
         let mut face = (b - a).cross(c - a);
         if face.dot(normals.iter().sum()) < 0.0 {
@@ -360,17 +350,9 @@ fn view(
         }
         // As `inside` in shaders/bump.hlsli: only what the normal has along the face turns
         // round, so that leaves whose normals follow the crown keep the light from above.
-        let across = (!surface.shaded && face.dot(toward) < 0.0).then(|| face.normalize_or_zero());
+        let across = (face.dot(toward) < 0.0).then(|| face.normalize_or_zero());
         canvas.triangle(at.map(|i| corners[i]), |sample, weights| {
-            let mut color = texel(level, surface, at, weights)?;
-            if surface.shaded && !level.shades.is_empty() {
-                let shade: f32 = at
-                    .iter()
-                    .zip(weights)
-                    .map(|(&i, weight)| level.shades[i] * weight)
-                    .sum();
-                color *= SHADE_DEEP + (SHADE_OPEN - SHADE_DEEP) * shade;
-            }
+            let color = texel(level, surface, at, weights)?;
             let mixed: Vec3 = normals.iter().zip(weights).map(|(n, w)| *n * w).sum();
             let seen = across.map_or(mixed, |face| mixed - face * (2.0 * mixed.dot(face)));
             normal[sample] = seen.normalize_or(Vec3::Y);
@@ -653,7 +635,6 @@ mod tests {
             map: None,
             tiling: [1.0; 2],
             cutoff: 0.0,
-            shaded: false,
         };
         let surfaces = [flat([1.0, 0.0, 0.0]), flat([0.0, 1.0, 0.0])];
         let Atlas {
@@ -693,8 +674,7 @@ mod tests {
         }
     }
 
-    /// A level square hides the one under it from the light, and foliage keeps its
-    /// normal from either side.
+    /// A level square hides the one under it from the light.
     #[test]
     fn the_light_of_a_texel_is_dimmed_by_what_stands_above_it() {
         let mut level = Level::default();
@@ -719,7 +699,6 @@ mod tests {
             map: None,
             tiling: [1.0; 2],
             cutoff: 0.0,
-            shaded: true,
         }];
         let points: Vec<Vec3> = level.vertices.iter().map(|v| v.position.into()).collect();
         let shadows: Vec<Shadow> = sky()

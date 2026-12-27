@@ -1,23 +1,22 @@
-//! The tree brush and the tree eraser. A stroke sows trees until the brush
-//! disc holds as many as the density asks for, so that holding the brush still
-//! adds nothing more, and never closer than the minimum spacing. The eraser
-//! deletes the placed trees under the disc and hides the automatic forest there.
+//! The planting brush and the eraser of the forest. A stroke plants models of the biomes,
+//! which the map calls its trees, until the brush disc holds as many as the density asks
+//! for, so that holding the brush still adds nothing more, and never closer than the
+//! minimum spacing. The eraser deletes the placed ones under the disc and hides the
+//! automatic forest there.
 
 use super::gizmo;
 use crate::biomes::biome::MAX_TREES;
 use crate::editor::{
     ui::{
-        form::{Scale, Ui},
+        form::Ui,
         icons::Icon,
-        panels::{label, logarithmic, toggle, value_column},
+        panels::{label, logarithmic, value_column},
     },
     EditorState, ViewState,
 };
 use crate::interface::Sketch;
 use crate::terrain::ground::Ground;
-use crate::terrain::trees::{
-    Area, PlacedTree, TreeLayer, ANY_SPECIES, MAX_HEIGHT_M, MAX_PLACED, MIN_HEIGHT_M,
-};
+use crate::terrain::trees::{Area, PlacedTree, TreeLayer, ANY_SPECIES, MAX_PLACED};
 use glam::Vec2;
 use std::{collections::HashMap, f32::consts::TAU};
 
@@ -33,8 +32,6 @@ const MAX_PER_FRAME: usize = 150;
 /// The eraser hides the forest with a new disc once the brush has moved this
 /// fraction of its radius from the last one.
 const DISC_STEP: f32 = 0.2;
-/// The look shared by every tree when they do not turn at random.
-const FIXED_SEED: f32 = 0.55;
 /// Side of the cells of the index of the trees that a stroke works with.
 const CELL_M: f32 = 16.0;
 
@@ -60,10 +57,7 @@ pub struct Settings {
     /// Trees per 100 m² of the brush disc.
     pub density: f32,
     pub spacing_m: f32,
-    pub min_height_m: f32,
-    pub max_height_m: f32,
-    pub random_rotation: bool,
-    /// The tree of the biome that is planted, or `ANY_SPECIES` for the mix.
+    /// The model of the biome that is planted, or `ANY_SPECIES` for the mix.
     pub species: u8,
 }
 
@@ -74,9 +68,6 @@ impl Default for Settings {
             radius_m: 40.0,
             density: 1.5,
             spacing_m: 4.0,
-            min_height_m: 12.0,
-            max_height_m: 24.0,
-            random_rotation: true,
             species: ANY_SPECIES,
         }
     }
@@ -212,7 +203,7 @@ pub fn finish_stroke(state: &mut EditorState) {
 }
 
 pub(in crate::editor) fn plant_at(state: &mut EditorState, center: Vec2) {
-    // A map with no tree in its biomes has nothing to plant.
+    // A map with no model in its biomes has nothing to plant.
     if !state.map.ground.has_trees() {
         return;
     }
@@ -234,13 +225,6 @@ pub(in crate::editor) fn plant_at(state: &mut EditorState, center: Vec2) {
         let tool = &mut state.trees;
         let angle = tool.random() * TAU;
         let distance = settings.radius_m * tool.random().sqrt();
-        let height = settings.min_height_m
-            + (settings.max_height_m - settings.min_height_m).max(0.0) * tool.random();
-        let seed = if settings.random_rotation {
-            tool.random()
-        } else {
-            FIXED_SEED
-        };
         let p = center + distance * Vec2::from_angle(angle);
         // Nothing grows on the map's border plane outside it, or in the water.
         if p.abs().max_element() > half
@@ -253,7 +237,7 @@ pub(in crate::editor) fn plant_at(state: &mut EditorState, center: Vec2) {
             .map
             .trees
             .placed
-            .push(PlacedTree::with_seed(p, height, seed, settings.species));
+            .push(PlacedTree::new(p, settings.species));
         index.insert(p);
         added = true;
     }
@@ -289,21 +273,21 @@ pub(in crate::editor) const TOOLS: [(Mode, Icon, &str, &str); 2] = [
         Mode::Plant,
         Icon::Plant,
         "Plant",
-        "Sow trees under the brush. Hold Shift to erase instead.",
+        "Plant the models of the biomes under the brush. Hold Shift to erase instead.",
     ),
     (
         Mode::Erase,
         Icon::Erase,
         "Erase",
-        "Delete the placed trees under the brush and clear the forest there.",
+        "Delete what was planted under the brush and clear the forest there.",
     ),
 ];
 
 /// The settings of the active tree tool, in place of those of the sculpting brush.
 pub fn settings(ui: &Ui, state: &mut EditorState) {
-    let column = value_column(ui, &["Spacing", "Max size", "Random turn"]);
+    let column = value_column(ui, &["Spacing", "Density"]);
     let settings = &mut state.trees.settings;
-    label(ui, column, "Tree");
+    label(ui, column, "Model");
     species_menu(ui, &state.map.ground, &mut settings.species);
     label(ui, column, "Radius");
     logarithmic(
@@ -323,7 +307,7 @@ pub fn settings(ui: &Ui, state: &mut EditorState) {
         "%.1f",
         &mut settings.density,
     );
-    ui.tooltip("Trees per 100 square metres. Holding the brush still adds no more.");
+    ui.tooltip("Models per 100 square metres. Holding the brush still adds no more.");
     label(ui, column, "Spacing");
     logarithmic(
         ui,
@@ -333,47 +317,20 @@ pub fn settings(ui: &Ui, state: &mut EditorState) {
         "%.1f m",
         &mut settings.spacing_m,
     );
-    ui.tooltip("The closest that two placed trees can stand.");
-    label(ui, column, "Min size");
-    height_slider(ui, "##tree_min", &mut settings.min_height_m);
-    label(ui, column, "Max size");
-    height_slider(ui, "##tree_max", &mut settings.max_height_m);
-    ui.tooltip("Tree heights in metres, drawn at random between min and max.");
-    settings.max_height_m = settings.max_height_m.max(settings.min_height_m);
-    toggle(
-        ui,
-        column,
-        "Random turn",
-        "##random_turn",
-        &mut settings.random_rotation,
-    );
-    ui.tooltip("Off gives every tree the same turn and shade.");
+    ui.tooltip("The closest that two planted models can stand.");
 }
 
-fn height_slider(ui: &Ui, id: &str, value: &mut f32) {
-    ui.slider(
-        id,
-        [MIN_HEIGHT_M.max(4.0), MAX_HEIGHT_M.min(40.0)],
-        Scale::Linear,
-        "%.0f m",
-        value,
-    );
-}
-
-/// The trees of the biomes of the map, and the mix of them all, to plant from.
+/// The models of the biomes of the map, and the mix of them all, to plant from.
 fn species_menu(ui: &Ui, ground: &Ground, species: &mut u8) {
     if !ground.has_trees() {
-        ui.text_dim("Give a layer a biome with trees first");
-        ui.tooltip(
-            "No biome of the map has a tree. Drag a tree from the Asset Library into the view, \
-             or give a layer of the Ground a biome that has trees.",
-        );
+        ui.text_dim("Give a layer a biome with models first");
+        ui.tooltip("No biome of the map has a model. Give a layer of the Ground one that has.");
         return;
     }
     let mut names = vec!["Mix of the place".to_owned()];
     let mut ids = vec![ANY_SPECIES];
     for (id, tree) in ground.species() {
-        // A biome that no layer has only holds planted trees: it is not named.
+        // A biome that no layer has only holds what was planted: it is not named.
         let slot = usize::from(id) / MAX_TREES;
         let worn = (ground.layers.iter()).any(|layer| layer.biome.map(usize::from) == Some(slot));
         match ground.biomes[slot].as_ref().filter(|_| worn) {
@@ -382,7 +339,7 @@ fn species_menu(ui: &Ui, ground: &Ground, species: &mut u8) {
         }
         ids.push(id);
     }
-    // A tree that the biomes no longer have is the mix.
+    // A model that the biomes no longer have is the mix.
     let mut choice = ids.iter().position(|&id| id == *species).unwrap_or(0);
     if ui.combo("##tree_species", &mut choice, &names) {
         *species = ids[choice];

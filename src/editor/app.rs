@@ -10,14 +10,14 @@ use super::{
     ui::{
         self, file_menu,
         form::{Event, Ui},
-        library, material_panel, model_panel, texture_panel, tree_export, view_panel, Shell,
+        library, material_panel, model_panel, texture_panel, tree_panel, view_panel, Shell,
         Workspace,
     },
     EditorState, MapChange,
 };
 use crate::{
     atmosphere::Atmosphere,
-    biomes::{biome::TreeKind, preview},
+    biomes::preview,
     camera::Camera,
     ecs::id::MaterialId,
     fps::pace_frame,
@@ -214,8 +214,8 @@ impl Follow {
         }
     }
 
-    /// Whether a material that the bark of a tree wears looks different since the last
-    /// frame.
+    /// Whether a material that the bark of the tree editor's tree wears looks different
+    /// since the last frame.
     fn bark_changed(&mut self, state: &EditorState) -> bool {
         let files = state.textures.files();
         let look = |id| state.materials.look(id, files);
@@ -225,16 +225,9 @@ impl Follow {
             changed |= *seen != now;
             *seen = now;
         }
-        let grown = (state.map.ground.trees())
-            .chain(&state.biomes.edited.trees)
-            .filter_map(|tree| match &tree.kind {
-                TreeKind::Conifer { params, .. } => Some(params),
-                _ => None,
-            });
-        for params in grown.chain([&state.tree_editor.params]) {
-            for id in params.materials().into_iter().flatten() {
-                self.bark.entry(id).or_insert_with(|| look(id));
-            }
+        let worn = state.tree_editor.params.materials();
+        for id in worn.into_iter().flatten() {
+            self.bark.entry(id).or_insert_with(|| look(id));
         }
         changed
     }
@@ -247,22 +240,15 @@ impl Follow {
         }
     }
 
-    /// Gives it what else changed in the map. Returns whether the trees of the biome are
-    /// still growing, or have just come.
+    /// Gives it what else changed in the map.
     unsafe fn edits(
         &mut self,
         state: &mut EditorState,
         shell: &mut Shell,
         renderer: &mut Renderer,
-    ) -> AppResult<bool> {
-        // A map that was opened or an undo can bring back trees as they were.
-        state.follow_trees();
+    ) -> AppResult<()> {
         if self.bark_changed(state) {
             state.tree_editor.bark_stamp += 1;
-            renderer.map().tree_materials_changed();
-            if let Some(mut patch) = renderer.patch() {
-                patch.tree_materials_changed();
-            }
         }
         match std::mem::take(&mut state.change) {
             MapChange::None => {}
@@ -279,7 +265,7 @@ impl Follow {
             }
         }
         renderer.map().update_roads(state.map.roads.shape())?;
-        let growing = renderer.map().update_ground(&state.map.ground)?;
+        renderer.map().update_ground(&state.map.ground)?;
         if let Some(rect) = state.paint_change.take() {
             renderer.map().update_paint(&state.map.paint, rect)?;
         }
@@ -292,7 +278,7 @@ impl Follow {
         if let Some(area) = state.tree_change.take() {
             renderer.map().update_trees(&state.map.trees, area)?;
         }
-        Ok(growing)
+        Ok(())
     }
 }
 
@@ -339,7 +325,6 @@ pub unsafe fn run(host: Host, renderer: &mut Renderer) -> AppResult<()> {
             Err(error) => eprintln!("RG_BIOME: {error}"),
         }
     }
-    state.follow_trees();
     renderer.map().load_map(&state.map)?;
     // The settings and the measurements that are read below can change it.
     let first_sky = state.map.atmosphere;
@@ -660,7 +645,7 @@ pub unsafe fn run(host: Host, renderer: &mut Renderer) -> AppResult<()> {
                 renderer,
             });
             let owner = library.as_ref().map_or(hwnd, |library| library.hwnd);
-            let failed = tree_export::perform(owner, &mut state)
+            let failed = tree_panel::perform(owner, &mut state)
                 .and(model_panel::perform(owner, &mut state))
                 .and(material_panel::perform(owner, &mut state))
                 .and(texture_panel::perform(owner, &mut state))
@@ -693,10 +678,10 @@ pub unsafe fn run(host: Host, renderer: &mut Renderer) -> AppResult<()> {
                         .update_trees(trees, Area::around(Vec2::ZERO, preview::FOREST_RADIUS_M))?;
                 }
                 if let Some(ground) = state.biomes.patch_ground() {
-                    refining |= patch.update_ground(&ground)?;
+                    patch.update_ground(&ground)?;
                 }
             }
-            refining |= follow.edits(&mut state, &mut shell, renderer)?;
+            follow.edits(&mut state, &mut shell, renderer)?;
             // The scenery follows an edit after a pause, and a capture waits for it.
             let update_ms = update_started.elapsed().as_secs_f64() * 1000.0;
             let settle_started = Instant::now();

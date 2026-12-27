@@ -14,7 +14,7 @@ use super::{
     EditorState,
 };
 use crate::{
-    biomes::biome::{Biome, BiomeTree},
+    biomes::biome::Biome,
     renderer::{RenderMode, Renderer},
     roads::network::{Place, RoadNetwork, Style, Surface},
     terrain::{
@@ -347,16 +347,9 @@ impl Measure {
         } else {
             let mut generated =
                 generate(&params, &Progress::default()).expect("generation was cancelled");
-            // A generated map has no biome: the grass and the forest that are measured are
-            // those of one with the default grass and the Pine preset of the tree editor,
-            // with the heights that forests have always had.
-            generated.ground.wear_on_base(Biome {
-                trees: vec![BiomeTree {
-                    density: 1.0,
-                    ..BiomeTree::new("Pine", crate::trees::params::ConiferParams::PINE)
-                }],
-                ..Biome::default()
-            });
+            // A generated map has no biome: the grass that is measured is that of the
+            // default one. It has no forest, which only models of a library grow.
+            generated.ground.wear_on_base(Biome::default());
             generated
         };
         println!(
@@ -432,7 +425,6 @@ impl Measure {
             let road = state.map.roads.network().roads().get(index as usize);
             state.roads.select(road.map(|road| road.id));
         }
-        state.follow_trees();
         let t = Instant::now();
         renderer.map().load_map(&state.map)?;
         println!("LOAD_MAP ms={:.0}", t.elapsed().as_secs_f64() * 1000.0);
