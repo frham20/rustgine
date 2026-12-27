@@ -171,6 +171,10 @@ pub fn decode(bytes: &[u8], lods: bool, models: bool) -> Result<Biome, String> {
     if !finite {
         return Err("the biome of the file has a value that is not a number".into());
     }
+    // The word of the density of a tree is its share: the files with this section are of
+    // before each tree had a density.
+    let shares: Vec<f32> = biome.trees.iter().map(|tree| tree.density).collect();
+    biome.set_shares(&shares);
     Ok(biome.clamped())
 }
 
@@ -189,9 +193,11 @@ mod tests {
             ..Biome::default()
         };
         biome.grass.density_percent = 250;
-        biome
-            .trees
-            .push(BiomeTree::new("Pine", ConiferParams::PINE));
+        // Densities that add up to 1 are their own shares.
+        biome.trees.push(BiomeTree {
+            density: 0.7,
+            ..BiomeTree::new("Pine", ConiferParams::PINE)
+        });
         biome.trees.push(BiomeTree {
             name: "Spruce".into(),
             kind: TreeKind::Conifer {
@@ -203,7 +209,7 @@ mod tests {
                 height_min_m: 14.0,
                 height_max_m: 30.0,
             },
-            share: 30.0,
+            density: 0.3,
         });
         assert!(has_lods(&biome) && !has_models(&biome));
         let bytes = encode(&biome, true, false);

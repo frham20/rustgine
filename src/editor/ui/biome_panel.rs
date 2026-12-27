@@ -1,14 +1,14 @@
-//! The panel of the biome editor: the biome, its trees and models and their shares, and
+//! The panel of the biome editor: the biome, its trees and models and their densities, and
 //! the grass.
 
 use super::form::{Drag, Line, Panel, Scale, Takes, Ui};
 use super::panels::{label, section, slider, tooltip, value_column};
 use crate::{
     biomes::biome::{
-        GrassLook, Plant, PlantShape, Skin, TreeKind, MAX_ATLAS_CELLS, MAX_DENSITY_PERCENT,
-        MAX_FOREST_DENSITY, MAX_HEIGHT_PERCENT, MAX_PATCH_M, MAX_PLANT_HEIGHT_M, MAX_PLANT_WIDTH_M,
-        MAX_SCALE, MAX_SHARE, MIN_HEIGHT_PERCENT, MIN_PATCH_M, MIN_PLANT_HEIGHT_M,
-        MIN_PLANT_WIDTH_M, MIN_SCALE,
+        GrassLook, Plant, PlantShape, Skin, TreeKind, DEFAULT_TREE_DENSITY, MAX_ATLAS_CELLS,
+        MAX_DENSITY_PERCENT, MAX_FOREST_DENSITY, MAX_HEIGHT_PERCENT, MAX_PATCH_M,
+        MAX_PLANT_HEIGHT_M, MAX_PLANT_WIDTH_M, MAX_SCALE, MAX_TREE_DENSITY, MIN_HEIGHT_PERCENT,
+        MIN_PATCH_M, MIN_PLANT_HEIGHT_M, MIN_PLANT_WIDTH_M, MIN_SCALE,
     },
     editor::{
         assets::{model_for, tree_for, Asset},
@@ -59,22 +59,22 @@ fn general(ui: &Ui, column: f32, state: &mut EditorState) {
     );
     tooltip(
         ui,
-        "How much forest the biome grows where its layer lies: 1 is a tree about every 8 m, \
-         0 none.",
+        "Multiplies the densities of all the trees and models: 1 leaves them as they are, \
+         0 grows none.",
     );
+    let trees: f32 = biome.trees.iter().map(|tree| tree.density).sum();
+    if biome.forest_density * trees > 1.0 {
+        ui.text_dim("The forest is full: more density only changes the proportions.");
+    }
 }
 
-/// Puts a tree or a model of the library in the biome, as common as the others.
+/// Puts a tree or a model of the library in the biome.
 fn add(state: &mut EditorState, asset: &Asset) -> Result<(), String> {
     let biome = &state.biomes.edited;
-    let share = if biome.trees.is_empty() {
-        MAX_SHARE
-    } else {
-        biome.trees.iter().map(|tree| tree.share).sum::<f32>() / biome.trees.len() as f32
-    };
+    let density = DEFAULT_TREE_DENSITY;
     let added = match asset {
-        Asset::Tree(name) => tree_for(biome, name, state.saved_tree(name)?, share)?,
-        Asset::Model(id) => model_for(biome, &state.asset_name(asset), *id, share)?,
+        Asset::Tree(name) => tree_for(biome, name, state.saved_tree(name)?, density)?,
+        Asset::Model(id) => model_for(biome, &state.asset_name(asset), *id, density)?,
         Asset::Biome(_) | Asset::Material(_) | Asset::Texture(_) => return Ok(()),
     };
     let biome = &mut state.biomes.edited;
@@ -117,14 +117,8 @@ fn trees(ui: &Ui, column: f32, state: &mut EditorState) -> Option<Drag> {
         ui.text_wrapped("No trees or models: the forest grows nothing.");
         return added;
     }
-    let total: f32 = editor.edited.trees.iter().map(|tree| tree.share).sum();
     let mut picked = None;
     for (i, tree) in editor.edited.trees.iter().enumerate() {
-        let percent = if total > 0.0 {
-            100.0 * tree.share / total
-        } else {
-            0.0
-        };
         let missing = if tree
             .model_id()
             .is_some_and(|id| state.models.name(id).is_none())
@@ -139,7 +133,7 @@ fn trees(ui: &Ui, column: f32, state: &mut EditorState) -> Option<Drag> {
                 name: tree.name.clone(),
                 detail: match missing {
                     Some(missing) => missing.into(),
-                    None => format!("{percent:.0} %"),
+                    None => format!("{:.2}", tree.density),
                 },
                 selected: i == editor.selected,
                 takes: Takes::Flora,
@@ -159,12 +153,19 @@ fn trees(ui: &Ui, column: f32, state: &mut EditorState) -> Option<Drag> {
     ui.space();
     label(ui, column, "Name");
     ui.field("##tree_name", "", &mut tree.name);
-    label(ui, column, "Share");
-    slider(ui, "##tree_share", 0.0, MAX_SHARE, "%.0f", &mut tree.share);
+    label(ui, column, "Density");
+    slider(
+        ui,
+        "##tree_density",
+        0.0,
+        MAX_TREE_DENSITY,
+        "%.2f",
+        &mut tree.density,
+    );
     tooltip(
         ui,
-        "How common it is next to the others of the biome. The percentage in the list is \
-         its chance. 0 never grows it.",
+        "How many of it the forest grows: 1 is one about every 8 m, 0.25 one about every \
+         16 m, 0 none. Those of all the trees add up.",
     );
     let gone = tree.is_missing();
     match &mut tree.kind {

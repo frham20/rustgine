@@ -109,7 +109,7 @@ fn grows(state: &EditorState, at: Vec2) -> bool {
 }
 
 /// Plants a tree of the library at `at`. A biome of the map takes it in if none has it,
-/// without a share of the forest: the one of the layer there if it has room.
+/// at a density of 0: the one of the layer there if it has room.
 fn plant(state: &mut EditorState, name: &str, at: Vec2) -> Result<(), String> {
     if state.map.trees.placed.len() >= MAX_PLACED {
         return Err(format!("A map has at most {MAX_PLACED} planted trees."));

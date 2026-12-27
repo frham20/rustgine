@@ -60,7 +60,7 @@ use super::map_text;
 use crate::atmosphere::{self, Atmosphere};
 use crate::biomes::{
     binary,
-    biome::{Biome, BiomeTree},
+    biome::{Biome, BiomeTree, MAX_TREE_DENSITY},
 };
 use crate::ecs::{binary as entity_binary, world::World};
 use crate::roads::{binary as road_binary, layer::RoadLayer, network::RoadNetwork};
@@ -479,10 +479,10 @@ fn load_binary(path: &Path) -> Result<(TerrainMap, World)> {
             return Err(invalid("the tree of the file is not valid"));
         }
         // The tree that maps kept before biomes is the only one of a biome.
-        biome.trees = vec![BiomeTree::new(
-            species.preset_name().unwrap_or("Tree"),
-            species.clamped(),
-        )];
+        biome.trees = vec![BiomeTree {
+            density: MAX_TREE_DENSITY,
+            ..BiomeTree::new(species.preset_name().unwrap_or("Tree"), species.clamped())
+        }];
     }
     let heights = read_layer(&mut file, &mut checksum, samples)?;
     for _ in 1..arrays {
@@ -853,9 +853,11 @@ mod tests {
         meadow(&mut map).name = "Test".into();
         let biome = meadow(&mut map);
         biome.grass.density_percent = 250;
-        biome
-            .trees
-            .push(BiomeTree::new("Pine", ConiferParams::PINE));
+        // The binary format holds shares: densities that add up to 1 are their own.
+        biome.trees.push(BiomeTree {
+            density: 0.5,
+            ..BiomeTree::new("Pine", ConiferParams::PINE)
+        });
         biome.trees.push(BiomeTree {
             name: "Spruce".into(),
             kind: TreeKind::Conifer {
@@ -867,10 +869,13 @@ mod tests {
                 height_min_m: 14.0,
                 height_max_m: 30.0,
             },
-            share: 30.0,
+            density: 0.3,
         });
         let rock = crate::ecs::id::ModelId::from_bits(7).unwrap();
-        biome.trees.push(BiomeTree::model("Rock", rock));
+        biome.trees.push(BiomeTree {
+            density: 0.2,
+            ..BiomeTree::model("Rock", rock)
+        });
         let path = temporary("biome");
         map.water_level = 12.5;
         map.rivers = Some(RiverParams::default());

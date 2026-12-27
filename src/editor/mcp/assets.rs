@@ -10,7 +10,8 @@ use super::{
 };
 use crate::{
     biomes::biome::{
-        Biome, GrassLook, Plant, PlantShape, Skin, TreeKind, MAX_ATLAS_CELLS, MAX_PLANTS,
+        Biome, GrassLook, Plant, PlantShape, Skin, TreeKind, DEFAULT_TREE_DENSITY, MAX_ATLAS_CELLS,
+        MAX_PLANTS,
     },
     cache,
     ecs::{
@@ -234,7 +235,7 @@ fn biome_value(state: &EditorState, biome: &Biome) -> Value {
                 "name": tree.name,
                 "kind": "tree",
                 "tree": source.id().and_then(|id| tree_name(state, id)),
-                "share": rounded(tree.share),
+                "density": rounded(tree.density),
                 "height_min_m": rounded(*height_min_m),
                 "height_max_m": rounded(*height_max_m),
             }),
@@ -246,7 +247,7 @@ fn biome_value(state: &EditorState, biome: &Biome) -> Value {
                 "name": tree.name,
                 "kind": "model",
                 "model": state.models.name(*id),
-                "share": rounded(tree.share),
+                "density": rounded(tree.density),
                 "scale_min": rounded(*scale_min),
                 "scale_max": rounded(*scale_max),
             }),
@@ -1155,10 +1156,10 @@ fn map_biome(ground: &Ground, name: &str) -> Result<usize, String> {
         })
 }
 
-/// Sets the sizes and the share of an entry of a biome.
+/// Sets the sizes and the density of an entry of a biome.
 fn edit_entry(biome: &mut Biome, at: usize, args: Args) -> Result<(), String> {
     let entry = &mut biome.trees[at];
-    entry.share = args.number("share")?.unwrap_or(entry.share);
+    entry.density = args.number("density")?.unwrap_or(entry.density);
     let sizes = match &mut entry.kind {
         TreeKind::Conifer {
             height_min_m,
@@ -1241,7 +1242,7 @@ fn edit_biome(state: &EditorState, biome: &mut Biome, args: Args) -> Result<(), 
         added.only(&[
             "tree",
             "model",
-            "share",
+            "density",
             "height_min_m",
             "height_max_m",
             "scale_min",
@@ -1252,14 +1253,14 @@ fn edit_biome(state: &EditorState, biome: &mut Biome, args: Args) -> Result<(), 
                 let Asset::Tree(name) = find(state, "tree", name)? else {
                     return Err("It is not a tree.".into());
                 };
-                tree_for(biome, &name, state.saved_tree(&name)?, 100.0)?
+                tree_for(biome, &name, state.saved_tree(&name)?, DEFAULT_TREE_DENSITY)?
             }
             (None, Some(name)) => {
                 let asset = find(state, "model", name)?;
                 let Asset::Model(id) = asset else {
                     return Err("It is not a model.".into());
                 };
-                model_for(biome, &state.asset_name(&asset), id, 100.0)?
+                model_for(biome, &state.asset_name(&asset), id, DEFAULT_TREE_DENSITY)?
             }
             _ => return Err("Each tree to add is a `tree` or a `model`.".into()),
         };
@@ -1270,7 +1271,7 @@ fn edit_biome(state: &EditorState, biome: &mut Biome, args: Args) -> Result<(), 
         let change = Args::new(change)?;
         change.only(&[
             "name",
-            "share",
+            "density",
             "height_min_m",
             "height_max_m",
             "scale_min",

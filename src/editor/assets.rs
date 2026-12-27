@@ -599,13 +599,13 @@ fn resolve(library: &AssetFolder<Tree>, biome: &mut Biome) -> Vec<String> {
 }
 
 /// A tree of the library as `biome` takes it in: under a name that none of its trees has,
-/// and at about the height that it has in the library. Without a share, the forest never
+/// and at about the height that it has in the library. At a density of 0, the forest never
 /// grows it.
 pub fn tree_for(
     biome: &Biome,
     name: &str,
     (id, tree): (TreeId, Tree),
-    share: f32,
+    density: f32,
 ) -> Result<BiomeTree, String> {
     let height = tree.params.clamped().height_m;
     Ok(BiomeTree {
@@ -617,14 +617,19 @@ pub fn tree_for(
             height_min_m: (height * 0.7).clamp(MIN_HEIGHT_M, MAX_HEIGHT_M),
             height_max_m: (height * 1.3).clamp(MIN_HEIGHT_M, MAX_HEIGHT_M),
         },
-        share,
+        density,
     })
 }
 
 /// The same for a model of the library, at about the size that it has.
-pub fn model_for(biome: &Biome, name: &str, id: ModelId, share: f32) -> Result<BiomeTree, String> {
+pub fn model_for(
+    biome: &Biome,
+    name: &str,
+    id: ModelId,
+    density: f32,
+) -> Result<BiomeTree, String> {
     Ok(BiomeTree {
-        share,
+        density,
         ..BiomeTree::model(&name_in(biome, name)?, id)
     })
 }

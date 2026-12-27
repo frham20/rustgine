@@ -10,7 +10,7 @@
 //! [[trees]]
 //! name = "Pine"
 //! tree = "5be0447ac1d2903f"
-//! share = 60.0
+//! density = 0.6
 //! height_min = 11.0
 //!
 //! [[trees]]
@@ -46,7 +46,7 @@ pub const OLD_EXTENSION: &str = "rgbiome";
 const VERSION: u32 = 1;
 /// The keys of the numbers of a conifer that a biome holds when it names its tree. The
 /// others are those of the tree.
-const SOWING: [&str; 3] = ["share", "height_min", "height_max"];
+const SOWING: [&str; 3] = ["density", "height_min", "height_max"];
 
 /// The key of a number of a tree, `tree.N.key`, as the tree and the key.
 fn of_tree(key: &str) -> Option<(usize, &str)> {
@@ -171,7 +171,12 @@ pub fn decode(mut file: Reader) -> Result<Biome, String> {
         return Err(format!("It has more than {MAX_TREES} trees."));
     }
     let mut biome = Biome::default();
+    // Biomes of before each tree had a density gave each a share.
+    let mut shares = Vec::new();
     for table in &mut tables {
+        let mut share = -1.0;
+        table.number("share", &mut share)?;
+        shares.push(share);
         let name = table
             .text("name")?
             .ok_or_else(|| table.wrong("name", "there"))?;
@@ -202,6 +207,10 @@ pub fn decode(mut file: Reader) -> Result<Biome, String> {
     biome.visit(&mut read);
     biome.visit_lod(&mut read);
     failed?;
+    if shares.iter().any(|&share| share >= 0.0) {
+        let all = |&share: &f32| if share < 0.0 { 100.0 } else { share };
+        biome.set_shares(&shares.iter().map(all).collect::<Vec<_>>());
+    }
     for table in tables {
         table.finish()?;
     }
@@ -269,6 +278,15 @@ fn parse_old(text: &str) -> Result<Biome, String> {
     };
     biome.visit(&mut read);
     biome.visit_lod(&mut read);
+    // Each tree of an old file has a share, 100 if it is left out.
+    let shares: Vec<f32> = (0..biome.trees.len())
+        .map(|i| {
+            let line = lines.get(format!("tree.{i}.share").as_str());
+            let share = line.and_then(|text| text.parse::<f32>().ok());
+            share.filter(|share| share.is_finite()).unwrap_or(100.0)
+        })
+        .collect();
+    biome.set_shares(&shares);
     Ok(biome.clamped())
 }
 
@@ -334,7 +352,7 @@ mod tests {
                 height_min_m: 9.0,
                 height_max_m: 33.3,
             },
-            share: 12.5,
+            density: 0.125,
         });
         biome.trees.push(BiomeTree {
             name: "Rock".into(),
@@ -343,7 +361,7 @@ mod tests {
                 scale_min: 0.5,
                 scale_max: 3.0,
             },
-            share: 40.0,
+            density: 0.4,
         });
         let text = document(&biome).to_string();
         let mut read = decode(Reader::new(&text_file::parse(&text, VERSION).unwrap())).unwrap();
@@ -385,8 +403,9 @@ mod tests {
         let biome = parse_old(text).unwrap();
         assert_eq!(biome.name, "Test");
         assert_eq!(biome.trees.len(), 2);
-        assert_eq!(biome.trees[0].share, 30.0);
-        assert_eq!(biome.trees[1].share, 100.0);
+        // Their shares, 30 and the 100 of one left out, as parts of the whole.
+        assert_eq!(biome.trees[0].density, 30.0 / 130.0);
+        assert_eq!(biome.trees[1].density, 100.0 / 130.0);
         assert_eq!(biome.trees[1].size_range(), [60.0, 60.0]);
         // A file from before the distances could be set has the default ones.
         assert!(biome

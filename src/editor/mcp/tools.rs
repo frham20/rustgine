@@ -231,8 +231,8 @@ pub fn list_all() -> Value {
                       the brush), \"amount\" (0 to 1), \"altitude\" (metres above the water), \
                       \"slope\" (degrees), each {\"from\", \"to\", \"fade\"} or null to bound nothing, \
                       \"position\" (place in the stack, 0 at the bottom)";
-    let tree_of_biome = "Each entry: \"tree\" or \"model\" (library asset name), \"share\" (0 to \
-                         100, relative), \"height_min_m\"/\"height_max_m\" for trees, \
+    let tree_of_biome = "Each entry: \"tree\" or \"model\" (library asset name), \"density\" (0 to \
+                         1, 0.25 when added: 1 is one about every 8 m, and those of a biome add up), \"height_min_m\"/\"height_max_m\" for trees, \
                          \"scale_min\"/\"scale_max\" for models.";
     json!([
         tool(
@@ -467,7 +467,7 @@ pub fn list_all() -> Value {
                 "asset": text("Library biome to change."),
                 "map": text("Biome of the map to change, by name."),
                 "load": text("Library biome that `map` becomes, before the other changes."),
-                "forest_density": number("0 to 1: 1 is a tree about every 8 m."),
+                "forest_density": number("0 to 2: a factor on the densities of all the trees."),
                 "grass": object(
                     "density_percent (0-500), height_percent (10-300), color ([r, g, b]), \
                      material (name of a material of the blades, \"\" for none), atlas \
@@ -478,7 +478,7 @@ pub fn list_all() -> Value {
                 "add": list(object("A tree or a model."), tree_of_biome),
                 "change": list(
                     object("A change."),
-                    "Each entry: \"name\" (as in the biome) and any of \"share\", \
+                    "Each entry: \"name\" (as in the biome) and any of \"density\", \
                      \"height_min_m\", \"height_max_m\", \"scale_min\", \"scale_max\".",
                 ),
                 "remove": list(text("Name in the biome."), "Trees to take out of the biome."),

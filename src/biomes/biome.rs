@@ -13,10 +13,12 @@ use crate::{
 pub const MAX_TREES: usize = 8;
 /// The longest name, in bytes, of a biome or of a tree in it.
 pub const MAX_NAME_BYTES: usize = 64;
-/// A share is relative: the chance of a tree is its share over the sum of all.
-pub const MAX_SHARE: f32 = 100.0;
-/// The forest of a biome is the forest that the ground allows, times this.
-pub const MAX_FOREST_DENSITY: f32 = 1.0;
+/// The density of a tree that alone grows on every place of the forest, about every 8 m.
+pub const MAX_TREE_DENSITY: f32 = 1.0;
+/// That of a tree or a model that joins a biome: one about every 16 m.
+pub const DEFAULT_TREE_DENSITY: f32 = 0.25;
+/// The densities of the trees of a biome add up, times a factor of at most this.
+pub const MAX_FOREST_DENSITY: f32 = 2.0;
 pub const MAX_DENSITY_PERCENT: u32 = 500;
 pub const MIN_HEIGHT_PERCENT: u32 = 10;
 pub const MAX_HEIGHT_PERCENT: u32 = 300;
@@ -191,8 +193,9 @@ pub struct BiomeTree {
     /// The name that the tree or the model had in the library.
     pub name: String,
     pub kind: TreeKind,
-    /// The share of the forest, relative to the other trees.
-    pub share: f32,
+    /// How much of the forest it grows: 1 is one about every 8 m. Those of the trees of
+    /// a biome add up, and their proportions are the chances of each.
+    pub density: f32,
 }
 
 /// Where the shape and the distances of a conifer come from.
@@ -253,7 +256,7 @@ impl BiomeTree {
                 height_min_m: 11.0,
                 height_max_m: 26.0,
             },
-            share: 100.0,
+            density: DEFAULT_TREE_DENSITY,
         }
     }
 
@@ -266,7 +269,7 @@ impl BiomeTree {
                 scale_min: 0.8,
                 scale_max: 1.2,
             },
-            share: 100.0,
+            density: DEFAULT_TREE_DENSITY,
         }
     }
 
@@ -281,12 +284,12 @@ impl BiomeTree {
         )
     }
 
-    /// Its share of the forest that grows: none for a missing tree.
-    fn sown_share(&self) -> f32 {
+    /// The density that it is sown at: none for a missing tree.
+    fn sown_density(&self) -> f32 {
         if self.is_missing() {
             0.0
         } else {
-            self.share.max(0.0)
+            self.density.max(0.0)
         }
     }
 
@@ -328,8 +331,7 @@ impl BiomeTree {
 #[derive(Clone, PartialEq, Debug)]
 pub struct Biome {
     pub name: String,
-    /// What the ground allows of forest, times this. 1 is the forest that maps
-    /// had before biomes.
+    /// A factor on the densities of all the trees.
     pub forest_density: f32,
     /// At most `MAX_TREES`. With none, the forest sows nothing.
     pub trees: Vec<BiomeTree>,
@@ -398,34 +400,55 @@ impl Biome {
         self.trees.iter().filter_map(BiomeTree::model_id)
     }
 
+    /// How much of the forest that the ground allows the biome grows: the densities of
+    /// its trees together, times its own, up to a full forest.
+    pub fn density(&self) -> f32 {
+        let trees: f32 = self.trees.iter().map(BiomeTree::sown_density).sum();
+        (self.forest_density * trees).min(1.0)
+    }
+
+    /// Gives the trees the densities that stand for `shares`, one for each, as biomes
+    /// had them before each tree had a density: its part of the whole, which sows the
+    /// same forest.
+    pub fn set_shares(&mut self, shares: &[f32]) {
+        let total: f32 = shares.iter().map(|share| share.max(0.0)).sum();
+        for (tree, share) in self.trees.iter_mut().zip(shares) {
+            tree.density = if total > 0.0 {
+                share.max(0.0) / total
+            } else {
+                0.0
+            };
+        }
+    }
+
     /// The index of the tree that a roll of `chance`, in `0..1`, picks: the
-    /// chance of a tree is its share over the sum of all. `None` when no tree
-    /// has a share.
+    /// chance of a tree is its density over the sum of all. `None` when no tree
+    /// has a density.
     pub fn pick(&self, chance: f32) -> Option<usize> {
-        let total: f32 = self.trees.iter().map(BiomeTree::sown_share).sum();
+        let total: f32 = self.trees.iter().map(BiomeTree::sown_density).sum();
         let mut left = chance * total;
         let mut picked = None;
         for (i, tree) in self.trees.iter().enumerate() {
-            let share = tree.sown_share();
-            if share <= 0.0 {
+            let density = tree.sown_density();
+            if density <= 0.0 {
                 continue;
             }
             picked = Some(i);
-            if left < share {
+            if left < density {
                 break;
             }
-            left -= share;
+            left -= density;
         }
         picked
     }
 
     /// Whether the forest of `other` is sown as the forest of this biome: the
-    /// same density, and the same shares and sizes for the same trees. What the
+    /// same densities, and the same sizes for the same trees. What the
     /// trees look like and the names do not change where they stand.
     pub fn sows_like(&self, other: &Self) -> bool {
         let sowing = |tree: &BiomeTree| {
             (
-                tree.share,
+                tree.density,
                 tree.is_missing(),
                 tree.model_id().is_some(),
                 tree.size_range(),
@@ -469,8 +492,8 @@ impl Biome {
         v("grass_blue", Number(blue, 0.0, 1.0));
         for (i, tree) in self.trees.iter_mut().enumerate() {
             v(
-                &format!("tree.{i}.share"),
-                Number(&mut tree.share, 0.0, MAX_SHARE),
+                &format!("tree.{i}.density"),
+                Number(&mut tree.density, 0.0, MAX_TREE_DENSITY),
             );
             match &mut tree.kind {
                 TreeKind::Conifer {
@@ -569,12 +592,12 @@ pub fn clean_name(name: &str) -> String {
 mod tests {
     use super::*;
 
-    fn with_shares(shares: &[f32]) -> Biome {
+    fn with_densities(densities: &[f32]) -> Biome {
         Biome {
-            trees: shares
+            trees: densities
                 .iter()
-                .map(|&share| BiomeTree {
-                    share,
+                .map(|&density| BiomeTree {
+                    density,
                     ..BiomeTree::new("Tree", ConiferParams::default())
                 })
                 .collect(),
@@ -582,28 +605,39 @@ mod tests {
         }
     }
 
-    /// The chance of a tree is its share over the sum, and a tree without a
-    /// share is never picked.
+    /// The chance of a tree is its density over the sum, and a tree without a
+    /// density is never picked.
     #[test]
-    fn trees_are_picked_by_their_shares() {
-        let biome = with_shares(&[30.0, 0.0, 70.0]);
+    fn trees_are_picked_by_their_densities() {
+        let biome = with_densities(&[0.3, 0.0, 0.7]);
         assert_eq!(biome.pick(0.0), Some(0));
         assert_eq!(biome.pick(0.29), Some(0));
         assert_eq!(biome.pick(0.31), Some(2));
         assert_eq!(biome.pick(0.999_999), Some(2));
-        assert_eq!(with_shares(&[0.0, 0.0]).pick(0.5), None);
-        assert_eq!(with_shares(&[]).pick(0.5), None);
+        assert_eq!(with_densities(&[0.0, 0.0]).pick(0.5), None);
+        assert_eq!(with_densities(&[]).pick(0.5), None);
         // The default biome has no tree to pick.
         assert_eq!(Biome::default().pick(0.5), None);
     }
 
+    /// The densities of the trees add up, times that of the biome, up to a full forest.
+    #[test]
+    fn the_densities_of_the_trees_add_up() {
+        let mut biome = with_densities(&[0.25, 0.125]);
+        assert_eq!(biome.density(), 0.375);
+        biome.forest_density = 2.0;
+        assert_eq!(biome.density(), 0.75);
+        assert_eq!(with_densities(&[0.75, 0.5]).density(), 1.0);
+        assert_eq!(Biome::default().density(), 0.0);
+    }
+
     #[test]
     fn the_look_and_the_names_do_not_change_the_sowing() {
-        let a = with_shares(&[100.0]);
+        let a = with_densities(&[1.0]);
         let mut b = a.clone();
         b.trees[0] = BiomeTree::new("Other", ConiferParams::SPRUCE);
         assert!(a.sows_like(&b));
-        b.trees[0].share = 50.0;
+        b.trees[0].density = 0.5;
         assert!(!a.sows_like(&b));
     }
 
@@ -616,7 +650,7 @@ mod tests {
             params: ConiferParams::SPRUCE,
             ..Tree::default()
         };
-        let mut biome = with_shares(&[100.0]);
+        let mut biome = with_densities(&[1.0]);
         let library = |found: TreeId| (found == id).then_some(spruce);
         // A shape of its own that the library has takes the tree in.
         biome.trees[0] = BiomeTree::new("Spruce", ConiferParams::SPRUCE);

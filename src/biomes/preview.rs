@@ -1,6 +1,6 @@
 //! The test patch that the biome editor shows a biome on: a gently rolling plain
 //! with a round forest of trees placed by hand, picked from the biome by their
-//! shares. The real forest only grows where the ground of a map allows it, which
+//! densities. The real forest only grows where the ground of a map allows it, which
 //! on a small piece of ground may be nowhere; here every tree of the biome is
 //! seen, with the grass and the sky of the editor.
 
@@ -59,14 +59,15 @@ pub fn middle_m() -> f32 {
     height(Vec2::ZERO)
 }
 
-/// The trees of the forest of `biome`: the same ones for the same shares, heights
-/// and density, so that editing something else leaves them where they are.
+/// The trees of the forest of `biome`: the same ones for the same densities and
+/// heights, so that editing something else leaves them where they are.
 pub fn forest(biome: &Biome) -> TreeLayer {
     let mut layer = TreeLayer::default();
-    if biome.trees.is_empty() || biome.forest_density <= 0.0 {
+    let density = biome.density();
+    if density <= 0.0 {
         return layer;
     }
-    let spacing = SPACING_M / biome.forest_density.max(MIN_DENSITY).sqrt();
+    let spacing = SPACING_M / density.max(MIN_DENSITY).sqrt();
     let cells = (2.0 * FOREST_RADIUS_M / spacing).ceil() as i32;
     for z in 0..cells {
         for x in 0..cells {
@@ -109,7 +110,7 @@ mod tests {
                 tree(),
                 tree(),
                 BiomeTree {
-                    share: 0.0,
+                    density: 0.0,
                     ..tree()
                 },
             ],

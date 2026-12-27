@@ -105,14 +105,14 @@ fn grown_at(map: &TerrainMap, p: Vec2, water_level: f32) -> [f32; MAX_BIOMES] {
     let ground = &map.ground;
     let shares = ground.forest_shares(map, &Place::of_map(map, p, water_level));
     std::array::from_fn(|i| match &ground.biomes[i] {
-        Some(biome) if !biome.trees.is_empty() => shares[i] * biome.forest_density,
-        _ => 0.0,
+        Some(biome) => shares[i] * biome.density(),
+        None => 0.0,
     })
 }
 
 /// The tree that a roll of `chance`, in `0..1`, picks where the biomes grow as much of
 /// the forest as `grown` says: its place among the trees of the biomes, the biome and the
-/// tree of that biome. `None` when no tree has a share there.
+/// tree of that biome. `None` when no tree has a density there.
 fn pick(map: &TerrainMap, grown: &[f32; MAX_BIOMES], chance: f32) -> Option<(usize, u8)> {
     let mut left = chance * grown.iter().sum::<f32>();
     let mut picked = None;
@@ -178,8 +178,7 @@ pub(super) fn scatter_tile(
         .collect();
     // The most forest that a place can grow, whatever the layers there.
     let densest = (map.ground.biomes.iter().flatten())
-        .filter(|biome| !biome.trees.is_empty())
-        .map(|biome| biome.forest_density)
+        .map(crate::biomes::biome::Biome::density)
         .fold(0.0, f32::max);
     // A map without automatic forest, or without trees in its biomes, only has the
     // trees placed by hand.
@@ -387,9 +386,9 @@ mod tests {
         ground
     }
 
-    fn tree(share: f32) -> BiomeTree {
+    fn tree(density: f32) -> BiomeTree {
         BiomeTree {
-            share,
+            density,
             ..BiomeTree::new("Tree", ConiferParams::default())
         }
     }
@@ -403,7 +402,7 @@ mod tests {
                 scale_min: 0.5,
                 scale_max: 2.0,
             },
-            ..tree(100.0)
+            ..tree(1.0)
         };
         let mut map = TerrainMap::flat(2048.0, 16.0);
         map.water_level = map.heights[0] - 50.0;
@@ -425,23 +424,29 @@ mod tests {
         assert!(sizes.iter().all(|size| (0.5..=2.0).contains(size)));
     }
 
-    /// Trees share the forest that the ground allows by their shares, and the
-    /// forest is the same one as with a single tree: only who stands where moves.
+    /// The densities of the trees add up: those that make 1 together grow the forest of a
+    /// single tree of density 1, and only who stands where moves.
     #[test]
     fn the_trees_share_the_same_forest() {
         let alone = sown(Biome {
-            trees: vec![tree(100.0)],
+            trees: vec![tree(1.0)],
             ..Biome::default()
         })[0];
         assert!(alone > 100, "the plain grows no forest: {alone} trees");
         let shared = sown(Biome {
-            trees: vec![tree(70.0), tree(30.0), tree(0.0)],
+            trees: vec![tree(0.7), tree(0.3), tree(0.0)],
             ..Biome::default()
         });
         assert_eq!(shared.iter().sum::<usize>(), alone);
         assert_eq!(shared[2], 0);
         let first = shared[0] as f32 / alone as f32;
         assert!((0.6..0.8).contains(&first), "the first tree has {first}");
+        let sparse = sown(Biome {
+            trees: vec![tree(0.25)],
+            ..Biome::default()
+        })[0];
+        let part = sparse as f32 / alone as f32;
+        assert!((0.18..0.32).contains(&part), "a quarter grows {part}");
     }
 
     #[test]

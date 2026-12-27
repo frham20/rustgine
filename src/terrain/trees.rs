@@ -23,7 +23,7 @@ pub const MAX_HEIGHT_M: f32 = 60.0;
 /// `frac(height * SEED_SCALE)`.
 const SEED_SCALE: f32 = 13.198;
 
-/// The `species` of a tree that the biome picks, by its shares, from where the
+/// The `species` of a tree that the biome picks, by its densities, from where the
 /// tree stands. It is also what a tree reads as when its species is no longer in
 /// the biome.
 pub const ANY_SPECIES: u8 = u8::MAX;

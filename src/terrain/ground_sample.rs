@@ -108,7 +108,7 @@ impl Ground {
         (self.biomes.iter().zip(shares))
             .filter_map(|(biome, share)| {
                 let biome = biome.as_ref().filter(|biome| biome.has_conifer())?;
-                Some(share * biome.forest_density)
+                Some(share * biome.density())
             })
             .sum()
     }

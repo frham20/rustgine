@@ -836,7 +836,7 @@ fn status(state: &EditorState, shell: &Shell) -> (String, String) {
             let biome = &state.biomes.edited;
             (
                 format!(
-                    "Biome {name}   |   {} trees and models   |   Forest density {:.2}   |   Grass {} %",
+                    "Biome {name}   |   {} trees and models   |   Forest density x {:.2}   |   Grass {} %",
                     biome.trees.len(),
                     biome.forest_density,
                     biome.grass.density_percent,

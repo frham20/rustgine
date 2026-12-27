@@ -351,10 +351,10 @@ impl Measure {
             // those of one with the default grass and the Pine preset of the tree editor,
             // with the heights that forests have always had.
             generated.ground.wear_on_base(Biome {
-                trees: vec![BiomeTree::new(
-                    "Pine",
-                    crate::trees::params::ConiferParams::PINE,
-                )],
+                trees: vec![BiomeTree {
+                    density: 1.0,
+                    ..BiomeTree::new("Pine", crate::trees::params::ConiferParams::PINE)
+                }],
                 ..Biome::default()
             });
             generated
