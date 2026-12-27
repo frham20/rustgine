@@ -22,12 +22,24 @@ float3 triplanarSlope(uint layer, float repeat, float3 p, float3 dx, float3 dy, 
     return w.x * float3(0,x.y,x.x) + w.y * float3(y.x,0,y.y) + w.z * float3(z.x,z.y,0);
 }
 
-// Squares of one by one, 1 on the white ones and 0 on the others, averaged over the
-// pixel, which covers `dx` by `dy` of them, so that they do not sparkle far off.
+// The brightness of the checker: white and grey squares of one by one. To count the tens,
+// the greys are light (0.6) and dark (0.2) by turns from one square of ten by ten to the
+// next; the whites are all alike. It is averaged over the pixel, which covers `dx` by `dy`
+// of the small squares, so that they do not sparkle far off. The product of the two sizes
+// is averaged as one, or a seam would show along the edges of the large squares.
 float checker(float2 p, float2 dx, float2 dy) {
     float2 width = abs(dx) + abs(dy) + 1e-3;
-    float2 i = 2 * (abs(frac((p - 0.5 * width) * 0.5) - 0.5) - abs(frac((p + 0.5 * width) * 0.5) - 0.5)) / width;
-    return 0.5 - 0.5 * i.x * i.y;
+    float2 lo = p - 0.5 * width, hi = p + 0.5 * width;
+    // Along each axis, the integrals of a sign that turns at each small square and of one
+    // that turns at each large one. That of their product is the first, under the second.
+    float2 smallLo = 1 - abs(2 * frac(0.5 * lo) - 1), smallHi = 1 - abs(2 * frac(0.5 * hi) - 1);
+    float2 largeLo = 10 - abs(20 * frac(0.05 * lo) - 10), largeHi = 10 - abs(20 * frac(0.05 * hi) - 10);
+    float2 small = (smallHi - smallLo) / width;
+    float2 large = (largeHi - largeLo) / width;
+    float2 both = (smallHi * sign(0.5 - frac(0.05 * hi)) - smallLo * sign(0.5 - frac(0.05 * lo))) / width;
+    // 1 on white and -1 on grey, the same of light and dark, and their product.
+    float white = -small.x * small.y, light = -large.x * large.y, turned = both.x * both.y;
+    return 0.7 + 0.3 * white + 0.1 * light - 0.1 * turned;
 }
 
 struct GeologySurface {
@@ -89,14 +101,7 @@ GeologySurface groundSurfaceAt(float3 p, float3 n, bool painted) {
             float2 q = above ? p.xz : alongX ? p.zy : p.xy;
             float2 qx = above ? dx.xz : alongX ? dx.zy : dx.xy;
             float2 qy = above ? dy.xz : alongX ? dy.zy : dy.xy;
-            float white = checker(q / scale, qx / scale, qy / scale);
-            // Every other square of ten by ten of those is darker, with the white and the
-            // grey the other way round, so that the tens are marked. Across their edges
-            // two neighbours are told apart by how dark the large squares are.
-            float tens = 10 * scale;
-            float lighter = checker(q / tens, qx / tens, qy / tens);
-            white = lerp(1 - white, white, lighter);
-            base += share * tint * lerp(0.33, 1.0, white) * lerp(0.6, 1.2, lighter);
+            base += share * tint * checker(q / scale, qx / scale, qy / scale);
             roughness += share * 0.95;
         } else if (look == LOOK_MEADOW) {
             float repeat = 2.0 * scale;
