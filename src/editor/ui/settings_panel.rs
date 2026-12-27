@@ -12,8 +12,8 @@ use super::{
 use crate::{
     camera::Camera,
     dof::{
-        Aperture, DofQuality, DofSettings, MAX_BLUR, MAX_FOCUS_M, MAX_ROTATION, MAX_SHARP_ZONE,
-        MIN_BLUR, MIN_FOCUS_M,
+        Aperture, DofQuality, DofSettings, MAX_BLUR, MAX_DISTANCE_M, MAX_ROTATION, MAX_TRANSITION,
+        MIN_BLUR, MIN_DISTANCE_M,
     },
     fps::{DEFAULT_FPS_LIMIT, MAX_FPS_LIMIT, MIN_FPS_LIMIT},
     grass::{GrassSettings, MAX_DRAW_DISTANCE, MIN_DRAW_DISTANCE},
@@ -393,49 +393,53 @@ fn camera_settings(ui: &Ui, camera: &mut Camera) {
     );
 }
 
-/// The blur of what the lens of the view does not focus on.
+/// The blur of what is out of focus: nearer than one distance, or farther than another.
 fn dof_settings(ui: &Ui, dof: &mut DofSettings) {
-    let column = value_column(ui, &["Focus distance"]);
+    let column = value_column(ui, &["Near distance"]);
     toggle(ui, column, "Enabled", "##dof_enabled", &mut dof.enabled);
     tooltip(
         ui,
-        "Blurs what is nearer or farther than the focus of the view, with the bokeh of a \
-         lens. Off, it costs nothing.",
+        "Blurs what is out of focus, with the bokeh of a lens. Off, it costs nothing.",
     );
     let disabled = ui.disabled(!dof.enabled);
-    toggle(
-        ui,
-        column,
-        "Autofocus",
-        "##dof_autofocus",
-        &mut dof.autofocus,
-    );
-    tooltip(ui, "The lens focuses on what is in the middle of the view.");
-    {
-        let _manual = ui.disabled(dof.autofocus);
-        label(ui, column, "Focus distance");
-        logarithmic(
-            ui,
-            "##dof_focus",
-            MIN_FOCUS_M,
-            MAX_FOCUS_M,
-            "%.1f m",
-            &mut dof.focus_distance,
-        );
-        tooltip(ui, "What stands this far along the view is sharp.");
+    label(ui, column, "Near distance");
+    if ui.slider(
+        "##dof_near",
+        [MIN_DISTANCE_M, MAX_DISTANCE_M],
+        Scale::Logarithmic,
+        "%.1f m",
+        &mut dof.near_distance,
+    ) {
+        dof.far_distance = dof.far_distance.max(dof.near_distance);
     }
-    label(ui, column, "Sharp zone");
+    tooltip(ui, "What is nearer than this along the view is blurred.");
+    label(ui, column, "Far distance");
+    if ui.slider(
+        "##dof_far",
+        [MIN_DISTANCE_M, MAX_DISTANCE_M],
+        Scale::Logarithmic,
+        "%.1f m",
+        &mut dof.far_distance,
+    ) {
+        dof.near_distance = dof.near_distance.min(dof.far_distance);
+    }
+    tooltip(
+        ui,
+        "What is farther than this is blurred. All between the two distances is sharp.",
+    );
+    label(ui, column, "Transition");
     slider(
         ui,
-        "##dof_sharp_zone",
+        "##dof_transition",
         0.0,
-        MAX_SHARP_ZONE,
+        MAX_TRANSITION,
         "%.0f %%",
-        &mut dof.sharp_zone,
+        &mut dof.transition,
     );
     tooltip(
         ui,
-        "How far from the focus stays sharp, as a share of its distance.",
+        "How smoothly the blur comes in past the two distances. At 100 %, it is full at half \
+         the near distance and at twice the far one. At 0 %, it starts at once.",
     );
     label(ui, column, "Blur size");
     slider(
@@ -448,8 +452,7 @@ fn dof_settings(ui: &Ui, dof: &mut DofSettings) {
     );
     tooltip(
         ui,
-        "The radius of the blur of the far distance, and the most of any blur, as a share \
-         of the height of the view.",
+        "The radius of the full blur, as a share of the height of the view.",
     );
     label(ui, column, "Aperture");
     let mut choice = dof.aperture as usize;

@@ -5,22 +5,21 @@ cbuffer Dof : register(b0) {
     float2 sceneSize;   // Of the picture, in pixels.
     float2 depthSize;   // Of the depth and of the water.
     float nearPlane;    // Metres; the depth is this over the distance along the view.
-    float focus;        // One over the distance of focus, negative to take `focusKept`.
-    float sharpZone;    // The share of the distance of focus that stays sharp.
+    float nearLimit;    // What is nearer than this blurs, in metres along the view.
+    float farLimit;     // And what is farther than this.
+    float ramp;         // The blur is full at nearLimit / ramp and at farLimit * ramp.
     float maxRadius;    // Of the blur, in pixels of the picture.
     float blades;       // Straight edges of the aperture, zero for a disk.
     float rotation;     // Of the blades, in radians.
     uint rings;         // Of samples around the middle one.
     uint water;         // One when the water surface of this frame was drawn.
-    float adapt;        // The share of the way to the new focus that this frame goes.
     float2 jitter;      // The shift of the depth and of the water, in their pixels.
 };
 
 Texture2D<float4> sceneColor : register(t0);
 Texture2D<float> sceneDepth : register(t1);
 Texture2D<float4> waterSurface : register(t2); // The distance of the water in z, or zero.
-Texture2D<float> focusKept : register(t3);     // One over the distance of the autofocus.
-Texture2D<float4> halfSize : register(t4);     // Colour, then a circle of confusion or a cover.
+Texture2D<float4> halfSize : register(t3);     // Colour, then a circle of confusion or a cover.
 SamplerState linearSampler : register(s0);
 
 static const float TWO_PI = 6.28318530718;
@@ -41,46 +40,27 @@ float closeness(float2 pixel) {
     return inverse;
 }
 
-float focusCloseness() { return focus >= 0 ? focus : focusKept.Load(int3(0, 0, 0)); }
-
-// The radius of the blur in pixels of the picture, negative in front of the focus.
-// It follows a thin lens: nothing at the focus, the whole radius far behind.
-float confusion(float inverse, float focused) {
-    float behind = 1 - inverse / max(focused, 1e-6);
-    float amount = saturate((abs(behind) - sharpZone) / max(1 - sharpZone, 0.01));
-    return sign(behind) * amount * maxRadius;
-}
-
-// The focus that the autofocus goes to: the median of nine places around the middle
-// of the picture, so that one blade of grass does not take it. The sky keeps the last.
-float4 dof_focus_ps() : SV_Target {
-    float found[9];
-    [unroll] for (int i = 0; i < 9; ++i) {
-        float2 aside = float2(i % 3 - 1, i / 3 - 1) * 0.012 * sceneSize.y;
-        found[i] = closeness(0.5 * sceneSize + aside);
-    }
-    float median = 0;
-    [unroll] for (int one = 0; one < 9; ++one) {
-        int less = 0, same = 0;
-        [unroll] for (int j = 0; j < 9; ++j) {
-            less += found[j] < found[one];
-            same += found[j] == found[one];
-        }
-        if (less <= 4 && less + same > 4) median = found[one];
-    }
-    return float4(median, 0, 0, median > 0 ? adapt : 0);
+// The radius of the blur in pixels of the picture, negative in front of the near
+// distance. Nothing between the two distances; outside them it comes in smoothly, to
+// the whole radius at the end of the transition. The sky is beyond every distance.
+float confusion(float inverse) {
+    float along = 1 / max(inverse, 1e-6);
+    float front = saturate((nearLimit - along) / max(nearLimit - nearLimit / ramp, 1e-4));
+    float behind = saturate((along - farLimit) / max(farLimit * ramp - farLimit, 1e-4));
+    float amount = behind >= front ? behind : front;
+    amount = amount * amount * (3 - 2 * amount);
+    return (behind >= front ? amount : -amount) * maxRadius;
 }
 
 // The picture at half its size, with the circle of confusion of the four pixels
 // that lies farthest from zero. The colour leans on the pixels that are blurred.
 float4 dof_prefilter_ps(float4 position : SV_Position) : SV_Target {
-    float focused = focusCloseness();
     float2 first = floor(position.xy) * 2;
     float3 sum = 0;
     float weights = 0, least = maxRadius, most = -maxRadius;
     [unroll] for (int i = 0; i < 4; ++i) {
         float2 pixel = min(first + float2(i & 1, i >> 1), sceneSize - 1);
-        float radius = confusion(closeness(pixel + 0.5), focused);
+        float radius = confusion(closeness(pixel + 0.5));
         float weight = abs(radius) + 0.01;
         // Bright points are kept bright: they are what draws the shape of the aperture.
         sum += min(sceneColor.Load(int3(pixel, 0)).rgb, 500.0) * weight;
@@ -156,7 +136,7 @@ float4 dof_tent_ps(float4 position : SV_Position) : SV_Target {
 // Laid over the scene by its alpha, at the full size: the pixels in focus keep all
 // of their detail.
 float4 dof_composite_ps(float4 position : SV_Position) : SV_Target {
-    float far = smoothstep(1, 3, confusion(closeness(position.xy), focusCloseness()));
+    float far = smoothstep(1, 3, confusion(closeness(position.xy)));
     float4 blurred = halfSize.SampleLevel(linearSampler, halfUv(position.xy * 0.5), 0);
     float alpha = far + blurred.a - far * blurred.a;
     if (alpha <= 0) discard;

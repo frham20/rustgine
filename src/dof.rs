@@ -1,11 +1,11 @@
 //! What the user chooses for the depth of field (no Direct3D; `renderer/dof.rs` draws
 //! it).
 
-/// The least and the most distance in metres that the lens can be set to.
-pub const MIN_FOCUS_M: f32 = 0.3;
-pub const MAX_FOCUS_M: f32 = 5_000.0;
-/// The widest band around the focus that can stay sharp, in percent of its distance.
-pub const MAX_SHARP_ZONE: f32 = 80.0;
+/// The least and the most of the near and of the far distance, in metres.
+pub const MIN_DISTANCE_M: f32 = 0.3;
+pub const MAX_DISTANCE_M: f32 = 20_000.0;
+/// The longest transition from sharp to the full blur, in percent.
+pub const MAX_TRANSITION: f32 = 400.0;
 /// The least and the most radius of the blur, in percent of the height of the picture.
 pub const MIN_BLUR: f32 = 0.2;
 pub const MAX_BLUR: f32 = 4.0;
@@ -81,14 +81,14 @@ impl DofQuality {
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct DofSettings {
     pub enabled: bool,
-    /// The lens focuses on what is in the middle of the view.
-    pub autofocus: bool,
-    /// Where it focuses otherwise, in metres along the view.
-    pub focus_distance: f32,
-    /// The band around the focus that stays sharp, in percent of its distance.
-    pub sharp_zone: f32,
-    /// The radius of the blur of what is infinitely far, and the most of any blur, in
-    /// percent of the height of the picture.
+    /// What is nearer than this along the view is out of focus, in metres.
+    pub near_distance: f32,
+    /// What is farther than this is out of focus too. All between the two is sharp.
+    pub far_distance: f32,
+    /// How slowly the blur comes in outside the two distances, in percent: it is full
+    /// at the near one divided by one and this share, and at the far one times it.
+    pub transition: f32,
+    /// The radius of the full blur, in percent of the height of the picture.
     pub blur: f32,
     pub aperture: Aperture,
     /// The turn of the blades, in degrees.
@@ -100,9 +100,9 @@ impl Default for DofSettings {
     fn default() -> Self {
         Self {
             enabled: false,
-            autofocus: true,
-            focus_distance: 20.0,
-            sharp_zone: 10.0,
+            near_distance: 5.0,
+            far_distance: 100.0,
+            transition: 100.0,
             blur: 1.2,
             aperture: Aperture::Six,
             rotation: 0.0,
@@ -112,8 +112,9 @@ impl Default for DofSettings {
 }
 
 impl DofSettings {
-    /// The defaults, unless `RG_DOF` turns the effect on: `auto` or the focus distance
-    /// in metres, then the blur in percent if it is given (`12.5,2`).
+    /// The defaults, unless `RG_DOF` turns the effect on: `on`, or the near and the far
+    /// distance in metres, then the transition and the blur in percent if they are
+    /// given (`5,100,100,1.2`).
     pub fn from_env() -> Self {
         std::env::var("RG_DOF")
             .ok()
@@ -122,19 +123,23 @@ impl DofSettings {
 
     fn asked(value: &str) -> Self {
         let mut settings = Self::default();
-        let mut words = value.split(',').map(str::trim);
-        match words.next() {
-            Some("auto") => settings.enabled = true,
-            Some(word) => {
-                if let Ok(metres) = word.parse::<f32>() {
-                    settings.enabled = true;
-                    settings.autofocus = false;
-                    settings.focus_distance = metres.clamp(MIN_FOCUS_M, MAX_FOCUS_M);
-                }
-            }
-            None => {}
+        let numbers: Vec<Option<f32>> = value
+            .split(',')
+            .map(|word| word.trim().parse().ok())
+            .collect();
+        let number = |at: usize| numbers.get(at).copied().flatten();
+        let distance = |metres: f32| metres.clamp(MIN_DISTANCE_M, MAX_DISTANCE_M);
+        if value.trim() == "on" {
+            settings.enabled = true;
+        } else if let (Some(near), Some(far)) = (number(0), number(1)) {
+            settings.enabled = true;
+            settings.near_distance = distance(near);
+            settings.far_distance = distance(far);
         }
-        if let Some(blur) = words.next().and_then(|word| word.parse::<f32>().ok()) {
+        if let Some(transition) = number(2) {
+            settings.transition = transition.clamp(0.0, MAX_TRANSITION);
+        }
+        if let Some(blur) = number(3) {
             settings.blur = blur.clamp(MIN_BLUR, MAX_BLUR);
         }
         settings

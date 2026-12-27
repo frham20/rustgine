@@ -22,8 +22,8 @@ use super::{
 use crate::{
     display::{MAX_PEAK_NITS, MAX_WHITE_NITS, MIN_PEAK_NITS, MIN_WHITE_NITS},
     dof::{
-        Aperture, DofQuality, MAX_BLUR, MAX_FOCUS_M, MAX_ROTATION, MAX_SHARP_ZONE, MIN_BLUR,
-        MIN_FOCUS_M,
+        Aperture, DofQuality, MAX_BLUR, MAX_DISTANCE_M, MAX_ROTATION, MAX_TRANSITION, MIN_BLUR,
+        MIN_DISTANCE_M,
     },
     fps::{MAX_FPS_LIMIT, MIN_FPS_LIMIT},
     grass::{MAX_DRAW_DISTANCE, MIN_DRAW_DISTANCE},
@@ -281,14 +281,19 @@ fn visit(v: &mut dyn Visitor, shell: &mut Shell, state: &mut EditorState, render
     // Depth of field.
     let dof = renderer.dof();
     v.flag("dof_enabled", &mut dof.enabled);
-    v.flag("dof_autofocus", &mut dof.autofocus);
     v.float(
-        "dof_focus_distance",
-        &mut dof.focus_distance,
-        MIN_FOCUS_M,
-        MAX_FOCUS_M,
+        "dof_near_distance",
+        &mut dof.near_distance,
+        MIN_DISTANCE_M,
+        MAX_DISTANCE_M,
     );
-    v.float("dof_sharp_zone", &mut dof.sharp_zone, 0.0, MAX_SHARP_ZONE);
+    v.float(
+        "dof_far_distance",
+        &mut dof.far_distance,
+        MIN_DISTANCE_M,
+        MAX_DISTANCE_M,
+    );
+    v.float("dof_transition", &mut dof.transition, 0.0, MAX_TRANSITION);
     v.float("dof_blur_size", &mut dof.blur, MIN_BLUR, MAX_BLUR);
     let mut aperture = dof.aperture as u32;
     v.choice(

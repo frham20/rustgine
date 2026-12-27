@@ -466,12 +466,10 @@ pub struct Pipelines {
 pub const DOF_CONSTANTS: u32 = 15;
 
 /// The passes of the depth of field, with a root signature of their own: the constants,
-/// then the views of the scene, of its depth, of the water and of the focus as one table,
-/// and the picture at half its size as another.
+/// then the views of the scene, of its depth and of the water as one table, and the
+/// picture at half its size as another.
 pub struct DofPipelines {
     pub root: ID3D12RootSignature,
-    /// Moves the autofocus, one pixel that it blends with what it held.
-    pub focus: ID3D12PipelineState,
     /// Halves the scene, with the circle of confusion of its pixels.
     pub prefilter: ID3D12PipelineState,
     pub gather: ID3D12PipelineState,
@@ -482,7 +480,7 @@ pub struct DofPipelines {
 }
 
 unsafe fn dof_signature(device: &ID3D12Device) -> Result<ID3D12RootSignature> {
-    let ranges = [(0, 4), (4, 1)].map(|(register, count)| D3D12_DESCRIPTOR_RANGE {
+    let ranges = [(0, 3), (3, 1)].map(|(register, count)| D3D12_DESCRIPTOR_RANGE {
         RangeType: D3D12_DESCRIPTOR_RANGE_TYPE_SRV,
         NumDescriptors: count,
         BaseShaderRegister: register,
@@ -1205,14 +1203,12 @@ impl Pipelines {
             ManuallyDrop::drop(&mut desc.pRootSignature);
             result
         };
-        let focus = dof_pass(shader!("dof_focus_ps"), DXGI_FORMAT_R32_FLOAT, true)?;
         let prefilter = dof_pass(shader!("dof_prefilter_ps"), SCENE_FORMAT, false)?;
         let gather = dof_pass(shader!("dof_gather_ps"), SCENE_FORMAT, false)?;
         let tent = dof_pass(shader!("dof_tent_ps"), SCENE_FORMAT, false)?;
         let composite = dof_pass(shader!("dof_composite_ps"), SCENE_FORMAT, true)?;
         let dof = DofPipelines {
             root: dof_root,
-            focus,
             prefilter,
             gather,
             tent,

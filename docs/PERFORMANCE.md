@@ -19,7 +19,7 @@ The code is `editor/measure.rs`. `RG_MEASURE=1` with a release build: the editor
 | `RG_LOOK` | `sun_size,sun_glow,haze,sky_depth,cloud_cover,bloom,sun_rays,vignette,grain,ray_softness,curvature` (leading values suffice) |
 | `RG_WATER` | `absorption,visibility,refraction,reflect` (all four) |
 | `RG_OFF` | `clouds,god_rays,grass,lights,dof` |
-| `RG_DOF` | Turns the depth of field on: `auto` or a focus distance in metres, then the blur in percent of the height (`12.5,2`); works without `RG_MEASURE`, where the saved settings do not replace it |
+| `RG_DOF` | Turns the depth of field on: `on`, or the near and far distances in metres, then the transition and the blur in percent (`5,100,100,1.2`); works without `RG_MEASURE`, where the saved settings do not replace it |
 | `RG_UPSCALE`, `RG_SHARPNESS` | `off\|native\|quality\|balanced\|performance\|ultra` (`off`), 0 to 1 (0.5): the upscaling; its cost is in the `output` time |
 | `RG_LIGHTS` | `count,range_m,intensity`: point lights in a spiral over the map, 3 m over the ground (0, 250, 50) |
 | `RG_MODEL` | `name,count,spacing_m`: copies of a model of the library on a square grid around the middle of the map (1, 10) |

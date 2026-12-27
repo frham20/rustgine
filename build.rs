@@ -72,7 +72,6 @@ fn main() {
         ("output_ps", "ps_6_0"),
         ("bloom_down_ps", "ps_6_0"),
         ("bloom_up_ps", "ps_6_0"),
-        ("dof_focus_ps", "ps_6_0"),
         ("dof_prefilter_ps", "ps_6_0"),
         ("dof_gather_ps", "ps_6_0"),
         ("dof_tent_ps", "ps_6_0"),
