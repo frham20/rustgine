@@ -276,12 +276,10 @@ pub fn panels(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
 }
 
 fn trees(ui: &Ui, state: &mut EditorState) {
-    let before = state.map.biome.clone();
-    if tree_panel::parameters(ui, &mut state.tree_editor, &mut state.map.biome) {
+    let mut ground = state.map.ground.clone();
+    if tree_panel::parameters(ui, &mut state.tree_editor, &mut ground) {
         // Taking the tree for the map is one step that Undo takes back.
-        let after = std::mem::replace(&mut state.map.biome, before);
-        state.history.replace_biome(&mut state.map, after);
-        state.unsaved = true;
+        state.edit_ground(ground);
     }
     tree_export::draw(ui, &mut state.tree_editor);
     tree_preview::toolbar(ui, &mut state.tree_editor);
@@ -606,7 +604,7 @@ impl<'a> Tree<'a> {
                 ),
                 Asset::Biome(_) => (
                     Picture::Biome,
-                    "Biome. Drag it into the scene to make it the biome of the map.",
+                    "Biome. Drag it onto the ground to give it to the layer there.",
                 ),
                 Asset::Model(_) => (
                     Picture::Model,
@@ -966,8 +964,9 @@ fn delete_dialog(
                         "The open scene shows it {users} times, and would no longer."
                     ));
                 }
-                if state.map.biome.models().any(|model| model == *id) {
-                    ui.text_wrapped("The biome of the map grows it, and would no longer.");
+                let grown = (state.map.ground.trees()).any(|tree| tree.model_id() == Some(*id));
+                if grown {
+                    ui.text_wrapped("A biome of the map grows it, and would no longer.");
                 }
                 ui.text_dim("The USD file that it came from is not deleted.");
             }

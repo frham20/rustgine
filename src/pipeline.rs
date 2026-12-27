@@ -57,7 +57,8 @@ pub const GROUND_PICTURES_ROOT: u32 = 20;
 /// The paint of the ground (`t80`), for the pixels and for the blades of grass.
 pub const GROUND_PAINT_ROOT: u32 = 21;
 /// The pictures of the materials of the blades of grass and of the plants among them:
-/// their colours (`t81`), their normals (`t86`) and their roughness (`t91`), 5 of each.
+/// their colours (`t81`), their normals (`t121`) and their roughness (`t161`), 5 of
+/// each for each biome.
 pub const GRASS_PICTURES_ROOT: u32 = 22;
 /// What lets a frame reuse the clouds of the last one: theirs, how far their march
 /// went, then the texels that this frame marched and how far what they see lies.
@@ -183,7 +184,7 @@ unsafe fn signature(device: &ID3D12Device) -> Result<ID3D12RootSignature> {
         (22, 4),
         (32, 48),
         (80, 1),
-        (81, 15),
+        (81, 120),
         (26, 4),
         (21, 1),
     ]

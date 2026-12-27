@@ -4,8 +4,11 @@
 use super::{FOREST_VIEW_COUNT, LODS_PER_VIEW};
 use crate::terrain::math::mix;
 use crate::{
+    biomes::biome::{BiomeTree, MAX_TREES},
     gpu::{buffer_with_flags, upload_to_gpu},
     terrain::{
+        ground::MAX_BIOMES,
+        ground_sample::Place,
         landforms::forest_density,
         map::TerrainMap,
         trees::{ErasedDisc, PlacedTree},
@@ -96,18 +99,60 @@ fn seed_of(tree: &PlacedTree) -> u32 {
     mix(tree.position.x.to_bits() ^ mix(tree.position.y.to_bits()))
 }
 
-/// The tree of the biome that a tree placed by hand is, picked from where it
-/// stands when its species is not one of the biome.
-fn species_of(map: &TerrainMap, tree: &PlacedTree) -> Option<usize> {
-    let species = usize::from(tree.species);
-    if let Some(kind) = map.biome.trees.get(species) {
-        return (!kind.is_missing()).then_some(species);
-    }
-    map.biome
-        .pick((mix(seed_of(tree) ^ 17) >> 8) as f32 / 16_777_216.0)
+/// What the biomes of the layers make of the forest at a place: of each, how much of
+/// the forest that the ground can take it grows there.
+fn grown_at(map: &TerrainMap, p: Vec2, water_level: f32) -> [f32; MAX_BIOMES] {
+    let ground = &map.ground;
+    let shares = ground.biome_shares(map, &Place::of_map(map, p, water_level));
+    std::array::from_fn(|i| match &ground.biomes[i] {
+        Some(biome) if !biome.trees.is_empty() => shares[i] * biome.forest_density,
+        _ => 0.0,
+    })
 }
 
-/// The trees of a tile, one `Tile` for each tree of the biome of the map. The last
+/// The tree that a roll of `chance`, in `0..1`, picks where the biomes grow as much of
+/// the forest as `grown` says: its place among the trees of the biomes, the biome and the
+/// tree of that biome. `None` when no tree has a share there.
+fn pick(map: &TerrainMap, grown: &[f32; MAX_BIOMES], chance: f32) -> Option<(usize, u8)> {
+    let mut left = chance * grown.iter().sum::<f32>();
+    let mut picked = None;
+    for (slot, (biome, &weight)) in map.ground.biomes.iter().zip(grown).enumerate() {
+        let Some(biome) = biome.as_ref().filter(|_| weight > 0.0) else {
+            continue;
+        };
+        if let Some(tree) = biome.pick((left / weight).clamp(0.0, 0.999_999)) {
+            picked = Some((slot, tree));
+            if left < weight {
+                break;
+            }
+        }
+        left -= weight;
+    }
+    let (slot, tree) = picked?;
+    let id = (slot * MAX_TREES + tree) as u8;
+    let (at, _) = map.ground.tree(id)?;
+    Some((at, id))
+}
+
+/// The tree of the biomes that a tree placed by hand is, as its place among them. One
+/// whose species no biome has is picked from where it stands: among the trees of the
+/// biomes there, or of all of them where none grows.
+fn species_of(map: &TerrainMap, water_level: f32, tree: &PlacedTree) -> Option<usize> {
+    if let Some((at, kind)) = map.ground.tree(tree.species) {
+        return (!kind.is_missing()).then_some(at);
+    }
+    let chance = (mix(seed_of(tree) ^ 17) >> 8) as f32 / 16_777_216.0;
+    let here = grown_at(map, tree.position, water_level);
+    let anywhere = || {
+        let biomes = &map.ground.biomes;
+        std::array::from_fn(|i| f32::from(biomes[i].is_some()))
+    };
+    pick(map, &here, chance)
+        .or_else(|| pick(map, &anywhere(), chance))
+        .map(|(at, _)| at)
+}
+
+/// The trees of a tile, one `Tile` for each tree of the biomes of the map. The last
 /// number of each is its height in metres, or its scale if the tree is a model,
 /// whose height the scattering does not know.
 pub(super) fn scatter_tile(
@@ -122,8 +167,7 @@ pub(super) fn scatter_tile(
     let spacing = tile_size / TILE_CELLS as f32;
     let (tx, tz) = (tile % tiles, tile / tiles);
     let origin = Vec2::new(tx as f32, tz as f32) * tile_size - map.side_m() * 0.5;
-    let treeless = map.ground.treeless();
-    let kinds = &map.biome.trees;
+    let kinds: Vec<&BiomeTree> = map.ground.trees().collect();
     let mut groves: Vec<Tile> = kinds
         .iter()
         .map(|_| Tile {
@@ -132,9 +176,14 @@ pub(super) fn scatter_tile(
             hi: f32::MIN,
         })
         .collect();
-    // A map without automatic forest, or a biome without trees, only has the
+    // The most forest that a place can grow, whatever the layers there.
+    let densest = (map.ground.biomes.iter().flatten())
+        .filter(|biome| !biome.trees.is_empty())
+        .map(|biome| biome.forest_density)
+        .fold(0.0, f32::max);
+    // A map without automatic forest, or without trees in its biomes, only has the
     // trees placed by hand.
-    let cells = if map.forest && !kinds.is_empty() {
+    let cells = if map.forest && densest > 0.0 {
         TILE_CELLS
     } else {
         0
@@ -149,23 +198,22 @@ pub(super) fn scatter_tile(
                 continue;
             }
             let y = map.height_at(p);
-            let dx = map.height_at(p + Vec2::X * 4.0) - y;
-            let dz = map.height_at(p + Vec2::Y * 4.0) - y;
-            let slope = dx.hypot(dz) * 0.25;
-            let mut density = forest_density(p, y, slope, water_level) * map.biome.forest_density;
+            let mut open = forest_density(p, y, water_level);
             // Keeps the crowns clear of the water and of its gravel banks.
             if let Some(water) = water {
-                density *= (1.0 - 2.5 * water.cover_at(map, p, 8.0)).max(0.0);
+                open *= (1.0 - 2.5 * water.cover_at(map, p, 8.0)).max(0.0);
             }
-            if rand(7) >= density {
+            // Most places are told apart before what their layers are is worked out.
+            let roll = rand(7);
+            if roll >= open * densest || map.roads.shape().cover.clears(p) {
                 continue;
             }
-            if map.roads.shape().cover.clears(p)
-                || map.paint.keeps_trees_off(map.side_m(), treeless, p)
-            {
+            let grown = grown_at(map, p, water_level);
+            let density = open * grown.iter().sum::<f32>();
+            if roll >= density {
                 continue;
             }
-            let Some(species) = map.biome.pick(rand(13)) else {
+            let Some((species, _)) = pick(map, &grown, rand(13)) else {
                 continue;
             };
             let kind = &kinds[species];
@@ -192,12 +240,12 @@ pub(super) fn scatter_tile(
         if y < water_level || on_road {
             continue;
         }
-        let Some(species) = species_of(map, tree) else {
+        let Some(species) = species_of(map, water_level, tree) else {
             continue;
         };
         // The height of a planted tree is that of a conifer. A model takes a scale of
         // its range instead.
-        let kind = &kinds[species];
+        let kind = kinds[species];
         let size = if kind.model_id().is_some() {
             let [low, high] = kind.size_range();
             low + (high - low) * ((mix(seed_of(tree) ^ 29) >> 8) as f32 / 16_777_216.0)
@@ -313,8 +361,9 @@ pub(super) struct CullBuffers {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::biomes::biome::{Biome, BiomeTree, TreeKind};
+    use crate::biomes::biome::{Biome, TreeKind};
     use crate::ecs::id::ModelId;
+    use crate::terrain::ground::Ground;
     use crate::trees::params::ConiferParams;
 
     /// The trees that the forest sows for each tree of `biome`, on a plain.
@@ -323,10 +372,10 @@ mod tests {
         map.forest = true;
         // The plain stands 50 m above the water, where the forest grows.
         map.water_level = map.heights[0] - 50.0;
-        map.biome = biome;
+        map.ground = meadow_of(biome);
         let by_hand = TileTrees::new(&map);
         let (tiles, _) = forest_grid(&map);
-        let mut counts = vec![0; map.biome.trees.len()];
+        let mut counts = vec![0; map.ground.trees().count()];
         for tile in 0..tiles * tiles {
             let groves = scatter_tile(&map, map.water_level, None, &by_hand, tile);
             for (count, grove) in counts.iter_mut().zip(groves) {
@@ -334,6 +383,15 @@ mod tests {
             }
         }
         counts
+    }
+
+    /// A ground of one meadow that grows `biome`.
+    fn meadow_of(biome: Biome) -> Ground {
+        let mut ground = Ground::default();
+        ground.layers.truncate(1);
+        ground.biomes = Default::default();
+        ground.biomes[0] = Some(biome);
+        ground
     }
 
     fn tree(share: f32) -> BiomeTree {
@@ -357,7 +415,10 @@ mod tests {
         let mut map = TerrainMap::flat(2048.0, 16.0);
         map.forest = true;
         map.water_level = map.heights[0] - 50.0;
-        map.biome.trees = vec![rock];
+        map.ground = meadow_of(Biome {
+            trees: vec![rock],
+            ..Biome::default()
+        });
         map.trees
             .placed
             .push(PlacedTree::with_seed(Vec2::ZERO, 20.0, 0.5, 0));

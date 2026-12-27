@@ -11,6 +11,7 @@ use super::{
 use crate::{
     biomes::biome::{Biome, BiomeTree, Source, TreeKind, MAX_TREES},
     ecs::id::{MaterialId, ModelId, TextureId, TreeId},
+    terrain::ground::MAX_BIOMES,
     trees::{
         file::Tree,
         params::{MAX_HEIGHT_M, MIN_HEIGHT_M},
@@ -402,7 +403,9 @@ impl EditorState {
     /// says which trees of the map have just gone from it.
     pub fn follow_trees(&mut self) {
         let library = &self.tree_editor.library;
-        let gone = resolve(library, &mut self.map.biome);
+        let gone: Vec<String> = (self.map.ground.biomes.iter_mut().flatten())
+            .flat_map(|biome| resolve(library, biome))
+            .collect();
         resolve(library, &mut self.biomes.edited);
         self.biomes.library.amend(|biome| {
             resolve(library, biome);
@@ -466,17 +469,30 @@ impl EditorState {
         biome
     }
 
-    /// The asset of the biome of the map: the one of its name, or else a new one that
-    /// holds it.
-    pub fn asset_of_map(&mut self) -> Result<Asset, String> {
-        let biome = &self.map.biome;
+    /// The asset of the biome of the map at `slot`: the one of its name, or else a new
+    /// one that holds it.
+    pub fn asset_of_biome(&mut self, slot: u8) -> Result<Asset, String> {
+        let kept = self.map.ground.biomes.get(usize::from(slot));
+        let biome = (kept.and_then(Option::as_ref))
+            .ok_or("The layer has no biome.")?
+            .clone();
         if let Some(name) = self.biomes.library.find(&biome.name) {
             return Ok(Asset::Biome(name.to_owned()));
         }
-        self.map.biome = self.referred(self.map.biome.clone());
-        let biome = &self.map.biome;
+        let biome = self.referred(biome);
         let name = self.biomes.library.add(&biome.name, biome.clone())?;
+        self.map.ground.biomes[usize::from(slot)] = Some(biome);
         Ok(Asset::Biome(name))
+    }
+
+    /// Makes each tree that a biome of the map holds itself a tree of the library: see
+    /// `referred`.
+    pub fn refer_biomes(&mut self) {
+        for slot in 0..MAX_BIOMES {
+            if let Some(biome) = self.map.ground.biomes[slot].take() {
+                self.map.ground.biomes[slot] = Some(self.referred(biome));
+            }
+        }
     }
 
     /// The trees and the biomes that have edits which are not in their files.

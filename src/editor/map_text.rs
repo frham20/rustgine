@@ -18,7 +18,6 @@
 //! [vista]
 //! kind = "water"            # mountains, hills, flat or water
 //!
-//! [biome]                   # the keys of a `.biome.toml`, and `name`
 //! [atmosphere]              # the keys of `Atmosphere::visit`
 //!
 //! [planted]
@@ -32,14 +31,16 @@
 //! [ground]                  # none on a map whose ground was not changed
 //! paint = true              # read the `.paint` file
 //!
+//! [[ground.biomes]]         # the biomes that layers and planted trees refer to
+//! slot = 0                  # the keys of a `.biome.toml`, `name` and this
+//!
 //! [[ground.layers]]         # the whole stack, from the bottom up
 //! slot = 3                  # what the paint knows the layer by
 //! name = "Rock"
 //! look = "rock"             # a key of `ground::BUILT_IN` or "color", else `material`
 //! repeat_m = 3.6
 //! tint = [1.0, 1.0, 1.0]
-//! grass = false
-//! trees = false
+//! biome = 0                 # the slot of the biome that grows there, if any
 //! automatic = true          # placed by the rules, and not only by the brush
 //! amount = 1.0
 //! slope = [38.0, 90.0, 6.0] # from, to and fade, of each rule that bounds the layer
@@ -78,7 +79,9 @@ use crate::{
     roads::network::{Height, Point, PointId, Road, RoadId, RoadNetwork, Style, Surface, HEIGHT_M},
     terrain::{
         generator::hydrology::RiverParams,
-        ground::{Band, Ground, Layer, Look, Patches, BUILT_IN, LAYERS, PLAIN_LOOK, RULES},
+        ground::{
+            Band, Ground, Layer, Look, Patches, BUILT_IN, LAYERS, MAX_BIOMES, PLAIN_LOOK, RULES,
+        },
         map::TerrainMap,
         paint::Paint,
         trees::{ErasedDisc, PlacedTree, TreeLayer, ANY_SPECIES},
@@ -175,13 +178,6 @@ fn vista_table(vista: &VistaParams) -> Table {
     table
 }
 
-fn biome_table(biome: &Biome) -> Table {
-    let mut document = biomes::file::document(biome);
-    document.remove("version");
-    document["name"] = text_file::text(&biome.name);
-    document.into_table()
-}
-
 fn atmosphere_table(atmosphere: &Atmosphere) -> Table {
     let mut copy = *atmosphere;
     let mut table = Table::new();
@@ -207,6 +203,14 @@ fn planted_table(trees: &TreeLayer) -> Table {
     table
 }
 
+fn biome_table(slot: usize, biome: &Biome) -> Table {
+    let mut document = biomes::file::document(biome);
+    document.remove("version");
+    document["slot"] = text_file::integer(slot as u32);
+    document["name"] = text_file::text(&biome.name);
+    document.into_table()
+}
+
 fn layer_table(layer: &Layer) -> Table {
     let mut table = Table::new();
     table["slot"] = text_file::integer(u32::from(layer.slot));
@@ -218,8 +222,9 @@ fn layer_table(layer: &Layer) -> Table {
     }
     table["repeat_m"] = text_file::number(layer.repeat_m);
     table["tint"] = text_file::numbers(&layer.tint);
-    table["grass"] = text_file::flag(layer.grass);
-    table["trees"] = text_file::flag(layer.trees);
+    if let Some(biome) = layer.biome {
+        table["biome"] = text_file::integer(u32::from(biome));
+    }
     table["automatic"] = text_file::flag(layer.automatic);
     table["amount"] = text_file::number(layer.amount);
     for (band, rule) in layer.rules.iter().zip(&RULES) {
@@ -247,6 +252,10 @@ fn ground_table(map: &TerrainMap) -> Option<Table> {
         table["paint"] = text_file::flag(true);
     }
     if changed {
+        let biomes: ArrayOfTables = (ground.biomes.iter().enumerate())
+            .filter_map(|(slot, biome)| Some(biome_table(slot, biome.as_ref()?)))
+            .collect();
+        table["biomes"] = Item::ArrayOfTables(biomes);
         let layers: ArrayOfTables = ground.layers.iter().map(layer_table).collect();
         table["layers"] = Item::ArrayOfTables(layers);
     }
@@ -269,6 +278,21 @@ fn read_look(table: &mut Reader) -> Result<Option<Look>, String> {
     }
 }
 
+/// One biome of the ground, at a slot that no other has.
+fn read_biome(mut table: Reader, ground: &mut Ground) -> Result<(), String> {
+    let mut slot = MAX_BIOMES as u32;
+    table.count("slot", &mut slot)?;
+    let free = (ground.biomes.get_mut(slot as usize)).filter(|kept| kept.is_none());
+    let Some(free) = free else {
+        return Err(table.wrong("slot", "a free one from 0 to 7"));
+    };
+    let name = table.text("name")?.map(clean_name);
+    let mut biome = biomes::file::decode(table)?;
+    biome.name = name.unwrap_or(biome.name);
+    *free = Some(biome);
+    Ok(())
+}
+
 /// One layer of the stack, at a slot that `ground` does not have yet.
 fn read_layer(mut table: Reader, ground: &Ground) -> Result<Layer, String> {
     let mut slot = LAYERS as u32;
@@ -285,8 +309,14 @@ fn read_layer(mut table: Reader, ground: &Ground) -> Result<Layer, String> {
     }
     table.number("repeat_m", &mut layer.repeat_m)?;
     table.numbers("tint", &mut layer.tint)?;
-    table.flag("grass", &mut layer.grass)?;
-    table.flag("trees", &mut layer.trees)?;
+    let mut biome = MAX_BIOMES as u32;
+    table.count("biome", &mut biome)?;
+    if biome != MAX_BIOMES as u32 {
+        if !matches!(ground.biomes.get(biome as usize), Some(Some(_))) {
+            return Err(table.wrong("biome", "the slot of a biome"));
+        }
+        layer.biome = Some(biome as u8);
+    }
     table.flag("automatic", &mut layer.automatic)?;
     table.number("amount", &mut layer.amount)?;
     for (band, rule) in layer.rules.iter_mut().zip(&RULES) {
@@ -313,7 +343,14 @@ fn read_ground(file: &mut Reader) -> Result<(Ground, bool), String> {
         return Ok((ground, paint));
     };
     table.flag("paint", &mut paint)?;
+    let biomes = table.tables("biomes")?;
     let layers = table.tables("layers")?;
+    if !biomes.is_empty() || !layers.is_empty() {
+        ground.biomes = Default::default();
+        for biome in biomes {
+            read_biome(biome, &mut ground)?;
+        }
+    }
     if !layers.is_empty() {
         ground.layers.clear();
         for layer in layers {
@@ -435,9 +472,6 @@ fn document(map: &TerrainMap, entities: &World) -> DocumentMut {
         out["rivers"] = Item::Table(table);
     }
     out["vista"] = Item::Table(vista_table(&map.vista));
-    if map.biome != Biome::default() {
-        out["biome"] = Item::Table(biome_table(&map.biome));
-    }
     if map.atmosphere != Atmosphere::default() {
         out["atmosphere"] = Item::Table(atmosphere_table(&map.atmosphere));
     }
@@ -487,16 +521,6 @@ fn read_vista(file: &mut Reader) -> Result<VistaParams, String> {
     }
     table.finish()?;
     Ok(vista.clamped())
-}
-
-fn read_biome(file: &mut Reader) -> Result<Biome, String> {
-    let Some(mut table) = file.table("biome")? else {
-        return Ok(Biome::default());
-    };
-    let name = table.text("name")?.map(clean_name);
-    let mut biome = biomes::file::decode(table)?;
-    biome.name = name.unwrap_or(biome.name);
-    Ok(biome)
 }
 
 fn read_atmosphere(file: &mut Reader) -> Result<Atmosphere, String> {
@@ -705,7 +729,6 @@ fn decode(document: &DocumentMut) -> Result<Decoded, String> {
         rivers = Some(params);
     }
     let vista = read_vista(&mut file)?;
-    let biome = read_biome(&mut file)?;
     let atmosphere = read_atmosphere(&mut file)?;
     let trees = read_planted(&mut file)?;
     let roads = read_roads(&mut file)?;
@@ -724,7 +747,6 @@ fn decode(document: &DocumentMut) -> Result<Decoded, String> {
         rivers,
         trees,
         vista,
-        biome,
         atmosphere,
         roads: Default::default(),
         ground,
@@ -819,7 +841,13 @@ mod tests {
         });
         let mut track = Layer::new(9, "Track".to_owned());
         track.tint = [0.5, 0.25, 0.125];
-        track.grass = true;
+        track.biome = Some(5);
+        let mut heath = Biome {
+            name: "Heath".to_owned(),
+            ..Biome::default()
+        };
+        heath.grass.height_percent = 50;
+        map.ground.biomes[5] = Some(heath);
         map.ground.layers.insert(2, track);
         map.paint = Paint::blank(map.side_m());
         let rect = DirtyRect {

@@ -107,8 +107,6 @@ pub enum SceneItem {
     /// The ground: the sculpting tools, the generation and the facts of the map.
     #[default]
     Terrain = 1,
-    /// The forest and the grass of the map, a child of the terrain.
-    Biomes = 2,
     /// One of the entities, which `Shell::entity` says.
     Entity = 3,
     /// Nothing: a click in the view on nothing that can be selected leaves this.

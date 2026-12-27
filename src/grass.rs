@@ -5,7 +5,11 @@ use crate::{
     biomes::biome::{GrassLook, DEFAULT_GRASS_COLOR},
     gpu::{buffer, upload},
     pipeline::{SurfacePass, SurfacePipelines, GRASS_PATCHES_ROOT, GRASS_STATS_ROOT},
-    terrain::Terrain,
+    scene::GrassBiome,
+    terrain::{
+        ground::{GrassLooks, Ground, MAX_BIOMES},
+        Terrain,
+    },
 };
 use std::fmt;
 use windows::{
@@ -130,7 +134,7 @@ pub enum GrassPipeline {
 /// The pipelines of the grass, by what its look needs of the pixel shader.
 #[derive(Clone)]
 pub struct GrassShading {
-    /// For a look with neither plants nor material, see `GrassLook::is_plain`.
+    /// For looks with neither plants nor material, see `GrassLook::is_plain`.
     pub plain: SurfacePipelines,
     pub full: SurfacePipelines,
 }
@@ -153,8 +157,8 @@ pub struct Grass {
 pub struct GrassSettings {
     /// Off, no blade is generated or drawn.
     pub enabled: bool,
-    /// What the grass looks like, which the biome of the map decides.
-    pub look: GrassLook,
+    /// What the grass of each biome looks like, by the place of the biome on the map.
+    pub looks: GrassLooks,
     pub draw_distance: f32,
     lod_ends: [f32; LOD_COUNT],
 }
@@ -163,7 +167,7 @@ impl Default for GrassSettings {
     fn default() -> Self {
         Self {
             enabled: true,
-            look: GrassLook::default(),
+            looks: Ground::default().grass_looks(),
             draw_distance: MAX_DRAW_DISTANCE,
             lod_ends: LODS.map(|lod| lod.default_end),
         }
@@ -171,9 +175,45 @@ impl Default for GrassSettings {
 }
 
 impl GrassSettings {
-    /// These settings with another look: the look belongs to a biome, the rest to the user.
-    pub fn with_look(self, look: GrassLook) -> Self {
-        Self { look, ..self }
+    /// These settings with other looks: a look belongs to a biome, the rest to the user.
+    pub fn with_looks(self, looks: GrassLooks) -> Self {
+        Self { looks, ..self }
+    }
+
+    fn all_looks(&self) -> impl Iterator<Item = &GrassLook> {
+        self.looks.iter().flatten()
+    }
+
+    /// The density of the densest grass, which the blades are generated at.
+    pub fn density_percent(&self) -> u32 {
+        (self.all_looks().map(|look| look.density_percent).max()).unwrap_or(0)
+    }
+
+    /// The height of the tallest grass, likewise.
+    pub fn height_percent(&self) -> u32 {
+        (self.all_looks().map(|look| look.height_percent).max()).unwrap_or(0)
+    }
+
+    /// Whether there are only blades of grass, in their plain colours.
+    pub fn is_plain(&self) -> bool {
+        self.all_looks().all(GrassLook::is_plain)
+    }
+
+    /// What the frame says of the grass of each biome.
+    pub fn biomes(&self) -> [GrassBiome; MAX_BIOMES] {
+        let densest = self.density_percent().max(1) as f32;
+        let tallest = self.height_percent().max(1) as f32;
+        self.looks.map(|look| {
+            let Some(look) = look else {
+                return GrassBiome::default();
+            };
+            let [r, g, b] =
+                std::array::from_fn(|i| linear(look.color[i]) / linear(DEFAULT_GRASS_COLOR[i]));
+            GrassBiome {
+                color_density: [r, g, b, look.density_percent as f32 / densest],
+                height: [look.height_percent as f32 / tallest, 0.0, 0.0, 0.0],
+            }
+        })
     }
 
     pub fn lod_ends(&self) -> [f32; LOD_COUNT] {
@@ -196,10 +236,6 @@ impl GrassSettings {
     pub fn set_lod_end(&mut self, level: usize, end: f32) {
         let [min, max] = self.lod_end_bounds(level);
         self.lod_ends[level] = end.clamp(min, max);
-    }
-
-    pub fn color_scale(&self) -> [f32; 3] {
-        std::array::from_fn(|i| linear(self.look.color[i]) / linear(DEFAULT_GRASS_COLOR[i]))
     }
 }
 
@@ -312,7 +348,7 @@ impl Grass {
         let Some(output) = self.compute.output(frame_index) else {
             return;
         };
-        let pipelines = if self.settings.look.is_plain() {
+        let pipelines = if self.settings.is_plain() {
             &self.shading.plain
         } else {
             &self.shading.full

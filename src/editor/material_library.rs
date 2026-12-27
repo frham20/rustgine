@@ -422,7 +422,6 @@ impl MaterialLibrary {
         models: &mut Models,
         patch: Option<(&mut Models, &GrassLook)>,
         ground: &Ground,
-        grass: &GrassLook,
         previewed: Option<MaterialId>,
         textures: &TextureLibrary,
     ) {
@@ -431,7 +430,9 @@ impl MaterialLibrary {
         }
         let renewed = std::mem::take(&mut self.renewed);
         models.use_textures(textures.files());
-        let others = ground.materials().chain(grass.materials());
+        let looks = ground.grass_looks();
+        let grass = (looks.iter().flatten()).flat_map(GrassLook::materials);
+        let others = ground.materials().chain(grass);
         self.load(models, others.chain(previewed), &renewed);
         if let Some((patch, grass)) = patch {
             patch.use_textures(textures.files());

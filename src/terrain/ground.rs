@@ -3,20 +3,25 @@
 //! higher in the stack covers those under it where its rules say so. Where a layer is
 //! painted is in `paint`.
 
-use crate::ecs::id::MaterialId;
+use super::trees::{PlacedTree, ANY_SPECIES};
+use crate::{
+    biomes::biome::{Biome, BiomeTree, GrassLook, MAX_TREES},
+    ecs::id::MaterialId,
+};
 
 /// The most layers that a map has. A layer keeps a slot from 0 up to this, by which
 /// the paint and the shaders know it wherever it is in the stack.
 pub const LAYERS: usize = 16;
 
 /// The slots of the layers of a new map. The first six are those of the looks of the
-/// program, and are what the paint of an older map refers to.
+/// program.
 pub const MEADOW_SLOT: u8 = 0;
 pub const FOREST_FLOOR_SLOT: u8 = 1;
 pub const EARTH_SLOT: u8 = 2;
 pub const ROCK_SLOT: u8 = 3;
 pub const SCREE_SLOT: u8 = 4;
 pub const SNOW_SLOT: u8 = 5;
+const ALPINE_SLOT: u8 = 13;
 const HIGH_ROCK_SLOT: u8 = 14;
 pub const SHORE_SLOT: u8 = 15;
 
@@ -186,6 +191,34 @@ pub const RULES: [Rule; 4] = [
     },
 ];
 
+impl Rule {
+    /// Where a layer with `band` for this rule comes, from nothing to all of it, then
+    /// where it goes: the two edges of each. A bound at an end of the range of the rule
+    /// bounds nothing, as no band does.
+    pub fn edges(&self, band: Option<Band>) -> [f32; 4] {
+        // Far past anything that a rule knows.
+        const BELOW: [f32; 2] = [-2e5, -1e5];
+        const ABOVE: [f32; 2] = [1e5, 2e5];
+        let [least, most] = self.range;
+        let [from, to] = match band {
+            Some(Band { from, to, fade }) => [
+                if from > least {
+                    [from - fade, from + fade]
+                } else {
+                    BELOW
+                },
+                if to < most {
+                    [to - fade, to + fade]
+                } else {
+                    ABOVE
+                },
+            ],
+            None => [BELOW, ABOVE],
+        };
+        [from[0], from[1], to[0], to[1]]
+    }
+}
+
 /// Breaks a layer into patches.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Patches {
@@ -197,6 +230,11 @@ pub struct Patches {
 
 pub const PATCH_SIZE_RANGE: [f32; 2] = [2.0, 500.0];
 
+/// The most biomes that the layers of a map have between them.
+pub const MAX_BIOMES: usize = 8;
+/// The grass of each biome of a map, by its place.
+pub type GrassLooks = [Option<GrassLook>; MAX_BIOMES];
+
 /// One layer of the stack.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Layer {
@@ -207,10 +245,8 @@ pub struct Layer {
     pub repeat_m: f32,
     /// Linear. Multiplies the look.
     pub tint: [f32; 3],
-    /// Whether the grass of the biome grows on the layer.
-    pub grass: bool,
-    /// Whether the automatic forest grows where the layer is painted.
-    pub trees: bool,
+    /// The biome of `Ground::biomes` whose grass and trees grow on the layer, if any.
+    pub biome: Option<u8>,
     /// Whether the rules place the layer. Without it, only the brush does. The layer
     /// at the bottom of the stack is everywhere that no other is.
     pub automatic: bool,
@@ -229,8 +265,7 @@ impl Layer {
             look: Look::BuiltIn(look),
             repeat_m: BUILT_IN[look].repeat_m,
             tint: [1.0; 3],
-            grass: false,
-            trees: true,
+            biome: None,
             automatic: true,
             amount: 1.0,
             rules: [None; RULES.len()],
@@ -249,8 +284,6 @@ impl Layer {
             look: Look::Color,
             repeat_m: Look::Color.repeat_m(),
             tint: NEW_COLOR,
-            grass: false,
-            trees: false,
             automatic: false,
             ..Self::built_in(slot, 0)
         }
@@ -290,6 +323,9 @@ pub struct Ground {
     /// From the bottom of the stack to the top, at most `LAYERS`, each with its own
     /// slot, and never none.
     pub layers: Vec<Layer>,
+    /// The copies that the map keeps of the biomes of its layers, each of its own name.
+    /// The place of a biome stays while a layer or a tree placed by hand refers to it.
+    pub biomes: [Option<Biome>; MAX_BIOMES],
 }
 
 impl Default for Ground {
@@ -297,55 +333,52 @@ impl Default for Ground {
     fn default() -> Self {
         let layer = Layer::built_in;
         let meadow = Layer {
-            grass: true,
+            biome: Some(0),
             ..layer(MEADOW_SLOT, 0)
         };
         let forest_floor = layer(FOREST_FLOOR_SLOT, 1)
             .band(MOISTURE, 0.76, 1.0, 0.14)
             .patched(38.0, 0.8);
+        // Above the line where the forest of the meadow ends.
+        let alpine = Layer {
+            name: "Alpine meadow".to_owned(),
+            biome: Some(1),
+            ..layer(ALPINE_SLOT, 0)
+        }
+        .band(ALTITUDE, 500.0, 3000.0, 110.0);
         let earth = layer(EARTH_SLOT, 2)
             .band(SLOPE, 34.0, 90.0, 8.0)
             .patched(38.0, 0.5);
         let shore = Layer {
             name: "Shore".to_owned(),
-            trees: false,
             ..layer(SHORE_SLOT, 2)
         }
         .band(ALTITUDE, -50.0, 2.4, 2.1);
-        let rock = Layer {
-            trees: false,
-            ..layer(ROCK_SLOT, 3)
-        }
-        .band(SLOPE, 38.0, 90.0, 6.0)
-        .patched(38.0, 0.2);
+        let rock = layer(ROCK_SLOT, 3)
+            .band(SLOPE, 38.0, 90.0, 6.0)
+            .patched(38.0, 0.2);
         let high_rock = Layer {
             name: "High rock".to_owned(),
-            trees: false,
             ..layer(HIGH_ROCK_SLOT, 3)
         }
         .band(ALTITUDE, 460.0, 3000.0, 150.0)
         .band(SLOPE, 24.0, 90.0, 7.0)
         .patched(60.0, 0.3);
-        let scree = Layer {
-            trees: false,
-            ..layer(SCREE_SLOT, 4)
-        }
-        .band(ALTITUDE, 365.0, 3000.0, 145.0)
-        .band(SLOPE, 12.0, 42.0, 6.0)
-        .band(RELIEF, 0.8, 1.0, 0.15)
-        .patched(21.0, 0.5);
-        let snow = Layer {
-            trees: false,
-            ..layer(SNOW_SLOT, 5)
-        }
-        .band(ALTITUDE, 570.0, 3000.0, 140.0)
-        .band(SLOPE, 0.0, 47.0, 10.0)
-        .band(RELIEF, 0.42, 1.0, 0.15)
-        .patched(90.0, 0.6);
+        let scree = layer(SCREE_SLOT, 4)
+            .band(ALTITUDE, 365.0, 3000.0, 145.0)
+            .band(SLOPE, 12.0, 42.0, 6.0)
+            .band(RELIEF, 0.8, 1.0, 0.15)
+            .patched(21.0, 0.5);
+        let snow = layer(SNOW_SLOT, 5)
+            .band(ALTITUDE, 570.0, 3000.0, 140.0)
+            .band(SLOPE, 0.0, 47.0, 10.0)
+            .band(RELIEF, 0.42, 1.0, 0.15)
+            .patched(90.0, 0.6);
         Self {
             layers: vec![
                 meadow,
                 forest_floor,
+                alpine,
                 earth,
                 shore,
                 rock,
@@ -353,6 +386,13 @@ impl Default for Ground {
                 scree,
                 snow,
             ],
+            biomes: std::array::from_fn(|slot| {
+                let name = *["Meadow", "Alpine"].get(slot)?;
+                Some(Biome {
+                    name: name.to_owned(),
+                    ..Biome::default()
+                })
+            }),
         }
     }
 }
@@ -380,12 +420,138 @@ impl Ground {
         })
     }
 
-    /// Which layers the automatic forest does not grow on where they are painted, as
-    /// bits by their slots. A layer that is not there keeps nothing off.
-    pub fn treeless(&self) -> u32 {
+    /// The biome of a layer, if it has one.
+    pub fn biome_of(&self, layer: &Layer) -> Option<&Biome> {
+        self.biomes.get(usize::from(layer.biome?))?.as_ref()
+    }
+
+    /// Every tree of the biomes, in the order of the forest, by the number that a tree
+    /// placed by hand says which it is: `MAX_TREES` for each place of a biome, then
+    /// its place in that biome.
+    pub fn species(&self) -> impl Iterator<Item = (u8, &BiomeTree)> {
+        (self.biomes.iter().enumerate()).flat_map(|(slot, biome)| {
+            let trees = biome.as_ref().map_or(&[][..], |biome| &biome.trees);
+            (trees.iter().enumerate())
+                .map(move |(tree, kind)| ((slot * MAX_TREES + tree) as u8, kind))
+        })
+    }
+
+    /// The trees of `species`, without their numbers.
+    pub fn trees(&self) -> impl Iterator<Item = &BiomeTree> {
+        self.species().map(|(_, tree)| tree)
+    }
+
+    /// The tree of a number of `species`, and its place in that order.
+    pub fn tree(&self, species: u8) -> Option<(usize, &BiomeTree)> {
+        self.species()
+            .enumerate()
+            .find(|(_, (id, _))| *id == species)
+            .map(|(at, (_, tree))| (at, tree))
+    }
+
+    pub fn has_trees(&self) -> bool {
+        self.trees().next().is_some()
+    }
+
+    /// Whether a biome has a tree of the tree editor, whose forest the ground takes
+    /// the colour of from afar.
+    pub fn has_conifer(&self) -> bool {
+        self.biomes.iter().flatten().any(Biome::has_conifer)
+    }
+
+    /// The bits of the slots of the layers that grass grows on.
+    pub fn grassy(&self) -> u32 {
         self.layers
             .iter()
-            .filter(|layer| !layer.trees)
+            .filter(|layer| {
+                let biome = self.biome_of(layer);
+                biome.is_some_and(|biome| biome.grass.density_percent > 0)
+            })
             .fold(0, |bits, layer| bits | 1 << layer.slot)
+    }
+
+    /// What the grass of each biome that a layer has looks like, by its place.
+    pub fn grass_looks(&self) -> GrassLooks {
+        std::array::from_fn(|slot| {
+            let used = (self.layers.iter()).any(|layer| layer.biome == Some(slot as u8));
+            let biome = self.biomes[slot].as_ref().filter(|_| used)?;
+            Some(biome.grass)
+        })
+    }
+
+    /// Frees the places of the biomes that neither a layer nor a tree of `placed` has.
+    pub fn drop_unused_biomes(&mut self, placed: &[PlacedTree]) {
+        for (slot, biome) in self.biomes.iter_mut().enumerate() {
+            let used = (self.layers.iter()).any(|layer| layer.biome == Some(slot as u8))
+                || placed.iter().any(|tree| {
+                    tree.species != ANY_SPECIES && usize::from(tree.species) / MAX_TREES == slot
+                });
+            if !used {
+                *biome = None;
+            }
+        }
+    }
+
+    /// Keeps `biome` on the map, over its copy of that name if it has one, and returns
+    /// its place; `None` when there is no place left.
+    pub fn keep_biome(&mut self, biome: Biome) -> Option<u8> {
+        let named = |kept: &Option<Biome>| {
+            kept.as_ref()
+                .is_some_and(|kept| kept.name.eq_ignore_ascii_case(&biome.name))
+        };
+        let slot = (self.biomes.iter().position(named))
+            .or_else(|| self.biomes.iter().position(Option::is_none))?;
+        self.biomes[slot] = Some(biome);
+        Some(slot as u8)
+    }
+
+    /// Gives the layer of `slot` a biome, which the map keeps a copy of, or takes its
+    /// biome away. `placed` are the trees placed by hand, whose biomes stay.
+    pub fn set_biome(
+        &mut self,
+        slot: u8,
+        biome: Option<Biome>,
+        placed: &[PlacedTree],
+    ) -> Result<(), String> {
+        let mut new = self.clone();
+        if let Some(layer) = new.layer_mut(slot) {
+            layer.biome = None;
+        }
+        new.drop_unused_biomes(placed);
+        if let Some(biome) = biome {
+            let kept = new.keep_biome(biome).ok_or_else(|| {
+                format!("The layers of a map have at most {MAX_BIOMES} biomes between them.")
+            })?;
+            if let Some(layer) = new.layer_mut(slot) {
+                layer.biome = Some(kept);
+            }
+        }
+        *self = new;
+        Ok(())
+    }
+
+    /// Whether the forest of `other` is sown as that of this ground: the layers lie
+    /// alike and their biomes sow alike. What the layers look like changes nothing.
+    pub fn sows_like(&self, other: &Self) -> bool {
+        if !self.has_trees() && !other.has_trees() {
+            return true;
+        }
+        let lies = |layer: &Layer| {
+            (
+                layer.slot,
+                layer.automatic,
+                layer.amount,
+                layer.rules,
+                layer.patches,
+                layer.biome,
+            )
+        };
+        self.layers.len() == other.layers.len()
+            && (self.layers.iter().zip(&other.layers)).all(|(a, b)| lies(a) == lies(b))
+            && (self.biomes.iter().zip(&other.biomes)).all(|pair| match pair {
+                (Some(a), Some(b)) => a.sows_like(b),
+                (None, None) => true,
+                _ => false,
+            })
     }
 }

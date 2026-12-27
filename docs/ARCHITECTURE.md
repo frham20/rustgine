@@ -34,7 +34,7 @@ Dependencies (`Cargo.toml`): `windows`, `glam`, `rayon`, `gpui-kit` (the interfa
 | `src/grass.rs`, `src/grass/compute.rs` | Grass |
 | `src/terrain.rs`, `src/terrain/` | The map and all that derives from it; the generator; the quadtree that draws it |
 | `src/roads.rs`, `src/roads/` | The roads: the network, its shape in space, the ground dug and filled under it, their triangles (drawn by `renderer/roads.rs`), the section of the map file ([ROADS](ROADS.md)) |
-| `src/biomes.rs`, `src/biomes/` | The biome of a map: its trees and the look of its grass, as data, the `.biome.toml` file and the test patch of the biome editor ([BIOMES](BIOMES.md)) |
+| `src/biomes.rs`, `src/biomes/` | Biomes (trees and the look of grass, which the layers of the ground of a map have) as data, the `.biome.toml` file and the test patch of the biome editor ([BIOMES](BIOMES.md)) |
 | `src/trees.rs`, `src/trees/` | The procedural conifer: parameters, mesh and levels of detail, model of the map's forest, textures, billboard cards of the export, `.usdz` and `.tree.toml` files, camera and light of the preview ([TREES](TREES.md)) |
 | `src/models.rs`, `src/models/` | Models: the data, the `.model.toml` and `.rgmodel` files, the USD import, the atlases of the billboards ([MODELS](MODELS.md)) (no Direct3D) |
 | `src/materials.rs`, `src/materials/` | The PBR materials of the library and the `.material.toml` file ([MATERIALS](MATERIALS.md)) (no Direct3D) |
@@ -86,7 +86,7 @@ The editor owns the truth, `EditorState.map`. The renderer keeps its own copy, `
 
 After `PAUSE` (250 ms) without edits, `settle_map` updates what derives from the relief: scenery (forest, meshes of water and ranges) and landform maps. `Landforms::update` computes each texel of an area once, however many of the changed areas reach it. A change of the roads counts as an edit of what they cover (`update_roads`).
 
-For maps with hydrology, a worker thread (`WaterJob`) first works out the water, then what follows it on the CPU: the areas where it differs, the patches of the rivers and lakes, the sea, and the landform texels. The frame thread then only uploads them and sows the forest again. The worker reads a copy of the renderer's map that shares its heights (`TerrainMap::heights` is an `Arc`, copied by the first write while it is shared). If the paint, the biome or the vista rebuilt the landforms meanwhile (`RenderScene::rebuilds`), the frame thread computes its landform texels and sea again. Edits made meanwhile wait for the next settle.
+For maps with hydrology, a worker thread (`WaterJob`) first works out the water, then what follows it on the CPU: the areas where it differs, the patches of the rivers and lakes, the sea, and the landform texels. The frame thread then only uploads them and sows the forest again. The worker reads a copy of the renderer's map that shares its heights (`TerrainMap::heights` is an `Arc`, copied by the first write while it is shared). If the paint, the ground or the vista rebuilt the landforms meanwhile (`RenderScene::rebuilds`), the frame thread computes its landform texels and sea again. Edits made meanwhile wait for the next settle.
 
 ## Threads
 

@@ -1,6 +1,6 @@
 //! The Scene panel: the elements of the scene in a tree. The one that is
 //! selected is what the Properties panel shows. The entities follow the atmosphere
-//! and the terrain with its biomes and its roads, nested by parent and grouped in folders. Buttons add them, and the
+//! and the terrain with its ground and its roads, nested by parent and grouped in folders. Buttons add them, and the
 //! menu of the right button adds under a row, copies and deletes.
 
 use super::{
@@ -94,7 +94,7 @@ const DELETE: usize = NEW_FOLDER + 2;
 struct Menus {
     entity: ContextMenu,
     folder: ContextMenu,
-    /// Of the atmosphere, the terrain and the biomes: a scene has one of each, which is
+    /// Of the atmosphere, the terrain and the ground: a scene has one of each, which is
     /// neither copied nor deleted.
     fixed: ContextMenu,
     /// Of the empty room under the tree.
@@ -142,7 +142,7 @@ impl Menus {
     }
 }
 
-/// The tree of the scene: the atmosphere, the terrain with its biomes, and the
+/// The tree of the scene: the atmosphere, the terrain with its ground, and the
 /// entities.
 pub fn draw(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
     ui.panel(Panel::Scene, || {
@@ -196,15 +196,8 @@ pub fn draw(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
                 SceneItem::Ground,
                 1,
                 "Ground",
-                "The layers of the ground: their materials, where they lie, and the brushes \
-                 that paint them.",
-                None,
-            );
-            row(
-                SceneItem::Biomes,
-                1,
-                "Biomes",
-                "The forest and the grass of the map, and the tools that plant trees.",
+                "The layers of the ground: their materials, where they lie, their biomes, and \
+                 the brushes that paint them and plant trees.",
                 None,
             );
             let roads = &state.map.roads;

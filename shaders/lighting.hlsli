@@ -5,7 +5,7 @@ cbuffer Frame : register(b0) {
     column_major float4x4 lightProjection[5]; // The four cascades, then the layer of what moves.
     float4 camera;
     float4 sun;       // Surface-to-light direction and incident irradiance.
-    float4 grassParams; // Wind time in seconds, followed by the linear RGB grass color scale.
+    float4 grassParams; // Wind time in seconds, then unused.
     float4 outputParams; // Exposure multiplier, HDR flag, paper white and peak in nits.
     float4 terrainParams; // Grid spacing, viewport height, pixel scale and viewport width.
     uint2 terrainGrid; // Grid cells per side and coarsest level of the quadtree.
@@ -44,11 +44,17 @@ cbuffer Frame : register(b0) {
     uint groundCount;     // Layers in the stack.
     uint groundGrass;     // Bit of each slot whose layer grass grows on.
     uint groundPaintSide; // Texels per side of the paint, zero without any.
-    // The blades of grass, then the plants among them, five rows each, as `GrassSpecies` in
-    // scene.rs: the shape, share, cover and patch size; the height, width and the cells of the
+    // Four bits for each slot: the biome of its layer, 15 without any.
+    uint groundBiomesLow;
+    uint groundBiomesHigh;
+    // Of each of the eight biomes, as `GrassBiome` in scene.rs: the linear scale of the
+    // colour of its grass and how dense it is next to the densest, then how tall.
+    float4 grassBiomes[16];
+    // For each biome, the blades of grass, then the plants among them, five rows each, as
+    // `GrassSpecies` in scene.rs: the shape, share, cover and patch size; the height, width and the cells of the
     // atlas across and down; the colour and the roughness; the colour of the heart of a
     // flower and the strength of the relief; the flags of the material and its cutout.
-    float4 grassSpecies[25];
+    float4 grassSpecies[200];
     // The scale of the derivatives that the textures are sampled with, then the bias of
     // their mip level: sharper when the scene is upscaled. Then the pixels of the picture
     // for one of the scene, along a side, and one unused.

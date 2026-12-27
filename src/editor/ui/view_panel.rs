@@ -373,7 +373,7 @@ pub fn draw(
         None => {
             state.view = Some(view);
             if let Some(held) = held.filter(|_| hovered) {
-                drop_asset::over(sketch, state, shell, &area, &view, held, mouse);
+                drop_asset::over(sketch, state, shell, &view, held, mouse);
             }
         }
     }

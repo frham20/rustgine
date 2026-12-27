@@ -13,7 +13,7 @@ pub(super) use self::meshes::{lake_mesh, on_edge, water_changed, water_spills, M
 use self::meshes::{outer_ranges, GpuMesh};
 use super::models::{picture_levels, Models, Scattered};
 use crate::{
-    biomes::biome::{Biome, TreeKind},
+    biomes::biome::TreeKind,
     cache,
     ecs::id::ModelId,
     gpu::{transition, uav_barrier, Descriptors},
@@ -21,6 +21,7 @@ use crate::{
     pipeline::{SceneryPipelines, SurfacePass, FOREST_CONSTANTS, TREE_LIST_ROOT},
     scene::{Frame, SHADOW_CASCADES},
     terrain::{
+        ground::Ground,
         map::TerrainMap,
         quadtree::{Lod, View},
         surroundings::Surroundings,
@@ -83,11 +84,11 @@ struct Scenery {
     /// The lakes and rivers above the water level.
     inland: Option<Inland>,
     ranges: GpuMesh,
-    /// The trees of the forest, a grove for each tree of the biome.
+    /// The trees of the forest, a grove for each tree of the biomes of the ground.
     groves: Vec<Grove>,
 }
 
-/// Sows the whole forest, a list of tiles for each tree of the biome.
+/// Sows the whole forest, a list of tiles for each tree of the biomes.
 fn sow(map: &TerrainMap, water_level: f32, water: Option<&Water>) -> Vec<Vec<Tile>> {
     let (tiles, _) = forest_grid(map);
     let by_hand = TileTrees::new(map);
@@ -95,10 +96,7 @@ fn sow(map: &TerrainMap, water_level: f32, water: Option<&Water>) -> Vec<Vec<Til
         .into_par_iter()
         .map(|tile| scatter_tile(map, water_level, water, &by_hand, tile))
         .collect();
-    let mut forests: Vec<Vec<Tile>> = map
-        .biome
-        .trees
-        .iter()
+    let mut forests: Vec<Vec<Tile>> = (map.ground.trees())
         .map(|_| Vec::with_capacity(sown.len()))
         .collect();
     for tile in sown {
@@ -325,7 +323,7 @@ impl Scenery {
         Ok(())
     }
 
-    /// Sows the forest again from the biome of the terrain. Replaced buffers move
+    /// Sows the forest again from the ground of the terrain. Replaced buffers move
     /// to `staging`.
     unsafe fn resow(
         &mut self,
@@ -427,7 +425,7 @@ impl Cull {
 
 pub(super) struct Landscape {
     pipes: SceneryPipelines,
-    /// The trees of the biome, which the groves of the forest are in the order of.
+    /// The trees of the biomes, which the groves of the forest are in the order of.
     sets: Vec<Species>,
     /// What the culling knew of the model of each tree when it last ran.
     model_states: Vec<Option<(u64, Distances)>>,
@@ -459,11 +457,8 @@ impl Landscape {
         heap: &Descriptors,
     ) -> Result<Self> {
         let cooked = cache::root();
-        let grown: Vec<_> = terrain
-            .map()
-            .biome
-            .trees
-            .iter()
+        let grown: Vec<_> = (terrain.map().ground)
+            .trees()
             .map(|tree| match tree.kind {
                 TreeKind::Conifer { params, .. } => {
                     let (model, _) = cache::conifer(&params, cooked.as_deref());
@@ -476,11 +471,8 @@ impl Landscape {
             scenery: Scenery::new(device, list, staging, terrain, around, None)?,
             sets: Vec::new(),
             model_states: Vec::new(),
-            distances: terrain
-                .map()
-                .biome
-                .trees
-                .iter()
+            distances: (terrain.map().ground)
+                .trees()
                 .map(|tree| tree.lod())
                 .collect(),
             pipes,
@@ -492,14 +484,14 @@ impl Landscape {
         Ok(landscape)
     }
 
-    /// Whether the trees on screen are those of `biome`: the conifers grown from its
-    /// parameters, and its models.
-    pub(super) fn shows(&self, biome: &Biome) -> bool {
-        self.sets.len() == biome.trees.len()
+    /// Whether the trees on screen are those of `ground`: the conifers grown from their
+    /// parameters, and the models.
+    pub(super) fn shows(&self, ground: &Ground) -> bool {
+        self.sets.len() == ground.trees().count()
             && self
                 .sets
                 .iter()
-                .zip(&biome.trees)
+                .zip(ground.trees())
                 .all(|(set, tree)| match (set, &tree.kind) {
                     (Species::Conifer(grown, _), TreeKind::Conifer { params, .. }) => {
                         grown == params
@@ -509,7 +501,7 @@ impl Landscape {
                 })
     }
 
-    /// Shows `grown` as the trees of the forest, one for each tree of the biome. `models`
+    /// Shows `grown` as the trees of the forest, one for each tree of the biomes. `models`
     /// takes in the conifers that it does not have, and lets go of those that left. The forest
     /// has to be sown again if the trees are not as many as before: see `resow`.
     pub(super) unsafe fn set_trees(
@@ -572,7 +564,7 @@ impl Landscape {
         }
     }
 
-    /// Sows the forest again from the biome of the terrain.
+    /// Sows the forest again from the ground of the terrain.
     pub(super) unsafe fn resow(
         &mut self,
         device: &ID3D12Device,

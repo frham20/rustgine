@@ -1,15 +1,10 @@
-//! The Biome group of the Biomes properties: what the flora of the map is made of,
-//! and a way to take another biome from a file.
+//! What a layer of the ground shows of its biome: what its flora is made of.
 
-use super::form::Ui;
-use super::panels::{label, value_column};
-use crate::editor::EditorState;
+use super::{form::Ui, panels::label};
+use crate::biomes::biome::Biome;
 
-pub fn draw(ui: &Ui, state: &mut EditorState) {
-    let biome = &state.map.biome;
-    let column = value_column(ui, &["Forest", "Grass"]);
-    label(ui, column, "Name");
-    ui.text(&biome.name);
+/// The biome in a few lines, its labels as wide as `column`.
+pub fn summary(ui: &Ui, column: f32, biome: &Biome) {
     label(ui, column, "Forest");
     ui.text(format!("{:.0} %", biome.forest_density * 100.0));
     ui.tooltip("How much of the forest that the ground allows the biome grows.");
@@ -19,7 +14,7 @@ pub fn draw(ui: &Ui, state: &mut EditorState) {
         biome.grass.density_percent, biome.grass.height_percent
     ));
     if biome.trees.is_empty() {
-        ui.text_dim("No trees or models: the forest grows nothing.");
+        ui.text_dim("No trees or models: no forest grows.");
     }
     let total: f32 = biome.trees.iter().map(|tree| tree.share).sum();
     for tree in &biome.trees {
@@ -38,8 +33,4 @@ pub fn draw(ui: &Ui, state: &mut EditorState) {
         ui.text(format!("{}  {share:.0} %", tree.name));
         ui.tooltip(sizes);
     }
-    if ui.wide_button("Open biome...") {
-        state.files.ask_open_biome();
-    }
-    ui.tooltip("Replace the biome of the map with one from a .biome.toml file.");
 }

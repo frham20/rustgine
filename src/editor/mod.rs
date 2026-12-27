@@ -27,6 +27,7 @@ mod watch;
 
 pub use shell::{capture, run};
 
+use crate::biomes::biome::Biome;
 use crate::camera::view_ray;
 use crate::content;
 use crate::ecs::world::World;
@@ -286,6 +287,15 @@ impl EditorState {
             self.map.ground = ground;
             self.unsaved = true;
         }
+    }
+
+    /// Gives the layer of `slot` of the ground a biome, or none, as a part of the undo
+    /// step of `edit_ground`.
+    pub fn set_layer_biome(&mut self, slot: u8, biome: Option<Biome>) -> Result<(), String> {
+        let mut ground = self.map.ground.clone();
+        ground.set_biome(slot, biome, &self.map.trees.placed)?;
+        self.edit_ground(ground);
+        Ok(())
     }
 
     /// Whether a tool that edits the terrain is selected.

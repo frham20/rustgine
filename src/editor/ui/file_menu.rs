@@ -32,7 +32,7 @@ enum Request {
         step_m: f32,
     },
     Open,
-    /// Replaces the biome of the map with one from a biome file.
+    /// Gives the picked layer of the ground the biome of a biome file.
     OpenBiome,
     Save,
     SaveAs,
@@ -62,7 +62,7 @@ impl Default for FileMenu {
 }
 
 impl FileMenu {
-    /// Asks for a biome file to take the place of the biome of the map.
+    /// Asks for a biome file for the picked layer of the ground.
     pub fn ask_open_biome(&mut self) {
         self.request = Some(Request::OpenBiome);
     }
@@ -230,8 +230,7 @@ fn open_biome(hwnd: HWND, state: &mut EditorState) -> Result<(), String> {
     };
     let biome = biomes::file::load(&path)
         .map_err(|error| format!("Could not open {}\n\n{error}", path.display()))?;
-    state.history.replace_biome(&mut state.map, biome);
-    state.unsaved = true;
+    state.set_layer_biome(state.ground.layer, Some(biome))?;
     Ok(())
 }
 
@@ -275,7 +274,7 @@ fn may_replace(hwnd: HWND, path: &Path) -> bool {
 }
 
 pub(in crate::editor) fn save(state: &mut EditorState, path: PathBuf) -> Result<(), String> {
-    state.map.biome = state.referred(state.map.biome.clone());
+    state.refer_biomes();
     map_text::save(&state.map, &state.entities, &path)
         .map_err(|error| format!("Could not save {}\n\n{error}", path.display()))?;
     state.path = Some(path);

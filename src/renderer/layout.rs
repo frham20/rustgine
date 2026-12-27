@@ -5,7 +5,7 @@ use super::preview::TEXTURE_COUNT;
 use crate::{
     gpu::GBUFFER_FORMATS,
     scene::{GRASS_SPECIES, SHADOW_CASCADES},
-    terrain::ground::LAYERS,
+    terrain::ground::{LAYERS, MAX_BIOMES},
 };
 use windows::Win32::Graphics::Direct3D12::*;
 
@@ -87,7 +87,7 @@ pub(super) const GROUND_PAINT_SRV: usize = GROUND_PICTURES_SRV + GROUND_PICTURES
 /// The pictures of the materials of the grass and of its plants, a table for each frame
 /// slot: the colours of all of them, then their normals, then their roughness.
 pub(super) const GRASS_PICTURES_SRV: usize = GROUND_PAINT_SRV + 1;
-pub(super) const GRASS_PICTURES: usize = 3 * GRASS_SPECIES;
+pub(super) const GRASS_PICTURES: usize = 3 * GRASS_SPECIES * MAX_BIOMES;
 /// The upscaled scene.
 pub(super) const UPSCALED_SRV: usize = GRASS_PICTURES_SRV + GRASS_PICTURES * BUFFER_COUNT;
 /// The clouds of the last frame, how far their march went, then the texels that this one

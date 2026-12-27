@@ -91,7 +91,6 @@ impl TerrainMap {
                 cells as usize + 1,
             )),
             trees: self.trees.clone(),
-            biome: self.biome.clone(),
             roads: RoadLayer::default(),
             ground: self.ground.clone(),
             paint: self.paint.clone(),

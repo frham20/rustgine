@@ -35,7 +35,8 @@ pub const ANY_SPECIES: u8 = u8::MAX;
 pub struct PlacedTree {
     pub position: Vec2,
     pub height: f32,
-    /// The index of its tree in the biome of the map, or `ANY_SPECIES`.
+    /// Its tree: the slot of its biome times `MAX_TREES`, plus its place in that biome, or
+    /// `ANY_SPECIES`.
     pub species: u8,
 }
 

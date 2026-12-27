@@ -603,13 +603,13 @@ impl World {
         let draw_moving = layer.is_some() && (shown.moved || layer != self.moving_drawn);
         self.moving_drawn = layer;
         if let Some(grass) = &self.scene.grass {
-            frame.grass[1..].copy_from_slice(&grass.settings.color_scale());
+            frame.grass_biomes = grass.settings.biomes();
             frame.grass_off = u32::from(!grass.settings.enabled);
             frame.grass_species = grass_looks::prepare(
                 &gpu.device,
                 &self.srv,
                 i,
-                &grass.settings.look,
+                &grass.settings.looks,
                 &self.scene.models,
             );
         }

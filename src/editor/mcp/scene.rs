@@ -54,7 +54,17 @@ pub fn status(context: &mut Context, args: Args) -> Answer {
     let map = &state.map;
     let count = |workspace| state.assets(workspace).len();
     let camera = context.shell.view_camera(&state.entities);
-    let trees: Vec<&str> = map.biome.trees.iter().map(|t| t.name.as_str()).collect();
+    let biomes: Vec<Value> = (map.ground.biomes.iter().enumerate())
+        .filter_map(|(slot, biome)| {
+            let biome = biome.as_ref()?;
+            let trees: Vec<&str> = biome.trees.iter().map(|t| t.name.as_str()).collect();
+            let layers: Vec<&str> = (map.ground.layers.iter())
+                .filter(|layer| layer.biome.map(usize::from) == Some(slot))
+                .map(|layer| layer.name.as_str())
+                .collect();
+            Some(json!({ "name": biome.name, "trees": trees, "layers": layers }))
+        })
+        .collect();
     let layers: Vec<&str> = (map.ground.layers.iter())
         .map(|layer| layer.name.as_str())
         .collect();
@@ -70,7 +80,7 @@ pub fn status(context: &mut Context, args: Args) -> Answer {
             "trees_placed_by_hand": map.trees.placed.len(),
             "ground_layers": layers,
         },
-        "biome": { "name": map.biome.name, "trees": trees },
+        "biomes": biomes,
         "camera": {
             "position": place(camera.eye),
             "looks_toward": place(camera.forward()),

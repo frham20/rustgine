@@ -196,11 +196,10 @@ fn visit(v: &mut dyn Visitor, shell: &mut Shell, state: &mut EditorState, render
         SceneItem::Entity | SceneItem::None => SceneItem::Terrain,
         other => other,
     } as u32;
-    v.choice("scene_selection", &mut item, &[0, 1, 2, 5, 6]);
+    v.choice("scene_selection", &mut item, &[0, 1, 5, 6]);
     if !matches!(shell.selection, SceneItem::Entity | SceneItem::None) {
         shell.selection = match item {
             0 => SceneItem::Atmosphere,
-            2 => SceneItem::Biomes,
             5 => SceneItem::Roads,
             6 => SceneItem::Ground,
             _ => SceneItem::Terrain,

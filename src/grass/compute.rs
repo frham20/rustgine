@@ -42,7 +42,7 @@ impl GrassWork {
         let mut grid_sides = [0; LOD_COUNT];
         let mut group_ends = [0; LOD_COUNT];
         // Round up density here to bound floating-point blade counts in the shader.
-        let density_ceiling = settings.look.density_percent.div_ceil(100);
+        let density_ceiling = settings.density_percent().div_ceil(100);
         // The blades of one patch: what a mesh group or an instance draws.
         let patch_blades = if mesh { MESH_BLADES } else { MAX_BLADES };
         if settings.enabled && density_ceiling != 0 {
@@ -79,17 +79,18 @@ impl GrassWork {
             grid_sides,
             group_ends,
             draw_distance,
-            density: settings.look.density_percent as f32 / 100.0,
-            height_scale: settings.look.height_percent as f32 / 100.0,
+            density: settings.density_percent() as f32 / 100.0,
+            height_scale: settings.height_percent() as f32 / 100.0,
             mesh_path: u32::from(mesh),
             full_density: u32::from(full_density),
             groups,
             patch_capacity,
             // A plant is up to a quarter taller than its height, and leans and spreads.
             plant_reach: settings
-                .look
-                .plants
+                .looks
                 .iter()
+                .flatten()
+                .flat_map(|look| &look.plants)
                 .flatten()
                 .map(|plant| 1.3 * plant.height_m + 2.5 * plant.width_m)
                 .fold(0.0, f32::max),

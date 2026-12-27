@@ -2,10 +2,12 @@
 //! and the brushes that paint them.
 
 use super::{
+    biome_group,
     form::{Line, Scale, Ui},
     icons::Icon,
     panels::{
-        button_grid, label, logarithmic, section, slider, toggle, tooltip, value_column, ToolButton,
+        button_grid, label, logarithmic, planting_tools, section, slider, toggle, tooltip,
+        value_column, ToolButton,
     },
     Shell,
 };
@@ -36,6 +38,9 @@ pub fn draw(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
     }
     if section(ui, "Placement##ground_placement", true) {
         placement(ui, state);
+    }
+    if section(ui, "Biome##ground_biome", true) {
+        biome(ui, state, shell);
     }
     if section(ui, "Paint##ground_paint", true) {
         brushes(ui, state);
@@ -147,7 +152,7 @@ fn layers(ui: &Ui, state: &mut EditorState) {
     }
 }
 
-/// What the picked layer looks like and what grows on it.
+/// What the picked layer looks like.
 fn look(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
     let mut ground = state.map.ground.clone();
     let slot = state.ground.layer;
@@ -186,26 +191,6 @@ fn look(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
         layer.tint = shown.map(|value| value.powf(GAMMA));
     }
     tooltip(ui, "Multiplies the look.");
-    toggle(
-        ui,
-        column,
-        "Grass",
-        &format!("##layer_grass{slot}"),
-        &mut layer.grass,
-    );
-    tooltip(ui, "Whether the grass of the biome grows on this layer.");
-    toggle(
-        ui,
-        column,
-        "Trees",
-        &format!("##layer_trees{slot}"),
-        &mut layer.trees,
-    );
-    tooltip(
-        ui,
-        "Whether the automatic forest grows where this layer is painted. Trees placed by hand \
-         stay.",
-    );
     state.edit_ground(ground);
 }
 
@@ -322,6 +307,92 @@ fn placement(ui: &Ui, state: &mut EditorState) {
         );
     }
     state.edit_ground(ground);
+}
+
+/// The biome whose grass and trees grow on the picked layer, and the tools that plant
+/// trees by hand.
+fn biome(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
+    let ground = &state.map.ground;
+    let slot = state.ground.layer;
+    let Some(layer) = ground.layer(slot) else {
+        return;
+    };
+    // None, then the biomes that the map has, then those of the library that it has not.
+    let mut names = vec!["None".to_owned()];
+    let mut choices = vec![None];
+    for (kept, biome) in ground.biomes.iter().enumerate() {
+        if let Some(biome) = biome {
+            names.push(biome.name.clone());
+            choices.push(Some(Choice::Map(kept as u8)));
+        }
+    }
+    for name in state.biomes.library.names() {
+        let on_map =
+            (ground.biomes.iter().flatten()).any(|biome| biome.name.eq_ignore_ascii_case(name));
+        if !on_map {
+            names.push(format!("Library: {name}"));
+            choices.push(Some(Choice::Library(name.to_owned())));
+        }
+    }
+    let worn = layer.biome.map(Choice::Map);
+    let mut chosen = choices
+        .iter()
+        .position(|choice| *choice == worn)
+        .unwrap_or(0);
+    let column = value_column(ui, &["Patch size"]);
+    label(ui, column, "Biome");
+    let picked = ui.combo(&format!("##layer_biome{slot}"), &mut chosen, &names);
+    tooltip(
+        ui,
+        "The grass, the plants and the trees that grow where the layer is. The map keeps a \
+         copy of each biome: change it in the Asset Library and give it again.",
+    );
+    let kept = layer.biome;
+    if let Some(biome) = ground.biome_of(layer) {
+        biome_group::summary(ui, column, biome);
+    }
+    if picked {
+        let given = match &choices[chosen] {
+            None => state.set_layer_biome(slot, None),
+            Some(Choice::Map(kept)) => {
+                let biome = state.map.ground.biomes[usize::from(*kept)].clone();
+                state.set_layer_biome(slot, biome)
+            }
+            Some(Choice::Library(name)) => (state.current_biome(name))
+                .and_then(|biome| state.set_layer_biome(slot, Some(biome))),
+        };
+        if let Err(error) = given {
+            state.files.report(error);
+        }
+    }
+    if let Some(kept) = kept {
+        if ui.wide_button("Edit in the Asset Library") {
+            match state.asset_of_biome(kept) {
+                Ok(asset) => shell.library.show_asset(state, asset),
+                Err(error) => state.files.report(error),
+            }
+        }
+        ui.tooltip(
+            "Opens the biome of this name, on a test patch, or adds this one to the library if \
+             it has none.",
+        );
+    }
+    if ui.wide_button("Open biome...") {
+        state.files.ask_open_biome();
+    }
+    ui.tooltip("Gives the layer the biome of a .biome.toml file.");
+    ui.space();
+    ui.separator("Trees by hand");
+    planting_tools(ui, state);
+}
+
+/// What the list of biomes of a layer offers.
+#[derive(PartialEq)]
+enum Choice {
+    /// The biome of the map at this place.
+    Map(u8),
+    /// The biome of the library of this name.
+    Library(String),
 }
 
 /// The choice of the look of a layer.

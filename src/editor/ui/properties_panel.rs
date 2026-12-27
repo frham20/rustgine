@@ -2,10 +2,10 @@
 //! of, and the tools that edit it.
 
 use super::{
-    atmosphere_group, biome_group, entity_panel,
+    atmosphere_group, entity_panel,
     form::{Panel, Ui},
     generator_panel, ground_panel,
-    panels::{infos, planting_tools, resolution, sculpt_tools, section},
+    panels::{infos, resolution, sculpt_tools, section},
     road_panel, SceneItem, Shell,
 };
 use crate::editor::EditorState;
@@ -15,7 +15,6 @@ pub fn draw(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
         SceneItem::Atmosphere => atmosphere(ui, state),
         SceneItem::Terrain => terrain(ui, state),
         SceneItem::Ground => ground_panel::draw(ui, state, shell),
-        SceneItem::Biomes => biomes(ui, state, shell),
         SceneItem::Roads => road_panel::draw(ui, state, shell),
         SceneItem::Entity => entity_panel::draw(ui, state, shell),
         SceneItem::None => nothing_selected(ui),
@@ -48,24 +47,5 @@ fn terrain(ui: &Ui, state: &mut EditorState) {
     }
     if section(ui, "Infos", true) {
         infos(ui, state);
-    }
-}
-
-fn biomes(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
-    if section(ui, "Tools", true) {
-        planting_tools(ui, state);
-    }
-    if section(ui, "Biome", true) {
-        biome_group::draw(ui, state);
-        if ui.wide_button("Edit in the Asset Library") {
-            match state.asset_of_map() {
-                Ok(asset) => shell.library.show_asset(state, asset),
-                Err(error) => state.files.report(error),
-            }
-        }
-        ui.tooltip(
-            "Opens the biome of this name, on a test patch, or adds this one to the library if it \
-             has none.",
-        );
     }
 }

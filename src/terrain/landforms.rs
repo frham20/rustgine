@@ -2,22 +2,50 @@
 //! forest density and water, which the terrain shader reads for its materials.
 
 use super::{
+    ground_sample::Place,
     map::{DirtyRect, TerrainMap},
     math::smoothstep,
     noise::noise,
     surroundings::Surroundings,
     water::Water,
 };
-use glam::{UVec2, Vec2};
+use glam::{IVec2, UVec2, Vec2};
 use rayon::prelude::*;
 
-pub fn forest_density(p: Vec2, altitude: f32, slope: f32, water_level: f32) -> f32 {
+/// The share of the ground that a forest can take at a place, before what the biomes of
+/// its layers make of it: stands with clearings between them, and nothing at the water.
+pub fn forest_density(p: Vec2, altitude: f32, water_level: f32) -> f32 {
     let stand = 0.65 * noise(p * 0.0036, 811) + 0.35 * noise(p * 0.012, 207);
-    let timberline = water_level + 410.0 + 145.0 * stand;
-    smoothstep(water_level + 2.0, water_level + 13.0, altitude)
-        * (1.0 - smoothstep(timberline - 95.0, timberline, altitude))
-        * (1.0 - smoothstep(0.68, 1.05, slope))
-        * smoothstep(0.17, 0.55, stand)
+    smoothstep(water_level + 2.0, water_level + 13.0, altitude) * smoothstep(0.17, 0.55, stand)
+}
+
+/// Shelter and scree sources at a place of elevation `center`, from the elevations
+/// `near` and `far` metres from it in eight directions, which `around` gives for one.
+pub fn relief(center: f32, [near, far]: [f32; 2], around: impl Fn(IVec2) -> [f32; 2]) -> [f32; 2] {
+    let mut hollow = 0.0;
+    let mut cliff = 0.0_f32;
+    for (x, z) in [
+        (1, 0),
+        (-1, 0),
+        (0, 1),
+        (0, -1),
+        (1, 1),
+        (1, -1),
+        (-1, 1),
+        (-1, -1),
+    ] {
+        let direction = IVec2::new(x, z);
+        let length = direction.as_vec2().length();
+        let [mid, high] = around(direction);
+        hollow += 0.55 * (mid - center) / (length * near) + 0.45 * (high - center) / (length * far);
+        if mid > center {
+            cliff = cliff.max((high - mid) / (length * (far - near)));
+        }
+    }
+    [
+        smoothstep(-0.04, 0.20, hollow / 8.0),
+        smoothstep(0.47, 1.02, cliff),
+    ]
 }
 
 /// The texels of `rects`, on a map of `side` texels a side, as rectangles that do not
@@ -65,6 +93,8 @@ fn union(side: u32, rects: impl Iterator<Item = DirtyRect>) -> Vec<DirtyRect> {
 
 // Metres per texel of the inner landform map of a 5 km terrain.
 const INNER_TEXEL_M: f32 = 5_000.0 / 256.0;
+/// How far the relief of a place of the map is read, in metres.
+pub const RELIEF_REACH_M: [f32; 2] = [3.0 * INNER_TEXEL_M, 8.0 * INNER_TEXEL_M];
 
 /// Side of the area that the outer landform map covers.
 pub fn outer_span(side_m: f32) -> f32 {
@@ -112,7 +142,7 @@ impl Grid {
         };
         let step = span / side as f32;
         let (near_m, far_m) = if inner {
-            (3.0 * INNER_TEXEL_M, 8.0 * INNER_TEXEL_M)
+            RELIEF_REACH_M.into()
         } else {
             (125.0, 375.0)
         };
@@ -195,54 +225,34 @@ impl Grid {
         let height =
             |x: i32, z: i32| heights[(z.clamp(0, side - 1) * side + x.clamp(0, side - 1)) as usize];
         let (min, size) = (texels.min.as_ivec2(), (texels.max - texels.min).as_ivec2());
-        let treeless = around.map.ground.treeless();
+        let ground = &around.map.ground;
+        // The canopy is where the conifers grow: with none, there is none to work out.
+        let conifers = around.map.forest && ground.has_conifer();
         (0..size.x * size.y)
             .into_par_iter()
             .flat_map_iter(|i| {
                 let (x, z) = (min.x + i % size.x, min.y + i / size.x);
                 let center = height(x, z);
-                let mut hollow = 0.0;
-                let mut cliff = 0.0_f32;
-                for (dx, dz) in [
-                    (1, 0),
-                    (-1, 0),
-                    (0, 1),
-                    (0, -1),
-                    (1, 1),
-                    (1, -1),
-                    (-1, 1),
-                    (-1, -1),
-                ] {
-                    let scale = step * (dx as f32).hypot(dz as f32);
-                    let mid = height(x + near * dx, z + near * dz);
-                    let high = height(x + far * dx, z + far * dz);
-                    hollow += 0.55 * (mid - center) / (scale * near as f32)
-                        + 0.45 * (high - center) / (scale * far as f32);
-                    if mid > center {
-                        cliff = cliff.max((high - mid) / (scale * (far - near) as f32));
-                    }
-                }
-                let shelter = smoothstep(-0.04, 0.20, hollow / 8.0);
-                let source = smoothstep(0.47, 1.02, cliff);
-                // The canopy is where the forest grows: a map whose biome has no conifer has none.
-                let canopy = if around.map.forest && around.map.biome.has_conifer() {
-                    let dx = height(x + 1, z) - height(x - 1, z);
-                    let dz = height(x, z + 1) - height(x, z - 1);
-                    let slope = dx.hypot(dz) / (2.0 * step);
-                    let water_level = around.water_level;
-                    let p = self.world(x, z);
-                    let map = around.map;
-                    match map.paint.keeps_trees_off(map.side_m(), treeless, p) {
-                        true => 0.0,
-                        false => forest_density(p, center, slope, water_level),
-                    }
+                let reach = [near as f32 * step, far as f32 * step];
+                let [shelter, source] = relief(center, reach, |d| {
+                    [near, far].map(|out| height(x + out * d.x, z + out * d.y))
+                });
+                let p = self.world(x, z);
+                let wet = water.map_or(0.0, |water| water.cover_at(around.map, p, step));
+                let canopy = if conifers {
+                    let slope = Vec2::new(
+                        height(x + 1, z) - height(x - 1, z),
+                        height(x, z + 1) - height(x, z - 1),
+                    ) / (2.0 * step);
+                    let place =
+                        Place::new(p, center, slope, [shelter, source], wet, around.water_level);
+                    let density = forest_density(p, center, around.water_level);
+                    density * ground.canopy_at(around.map, &place)
                 } else {
                     0.0
                 };
-                let wet = water.map_or(0.0, |water| {
-                    water.cover_at(around.map, self.world(x, z), step)
-                });
-                [shelter, source, canopy * (1.0 - wet), wet].map(|v| (255.0 * v).round() as u8)
+                [shelter, source, canopy.min(1.0) * (1.0 - wet), wet]
+                    .map(|v| (255.0 * v).round() as u8)
             })
             .collect()
     }

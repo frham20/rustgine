@@ -6,9 +6,10 @@
 
 // The pictures of the materials of the blades and of the plants among them, see
 // `grass_looks.rs`.
-Texture2D<float4> grassColors[5] : register(t81);
-Texture2D<float4> grassNormals[5] : register(t86);
-Texture2D<float4> grassRoughness[5] : register(t91);
+// Five for each biome: the blades, then the plants.
+Texture2D<float4> grassColors[40] : register(t81);
+Texture2D<float4> grassNormals[40] : register(t121);
+Texture2D<float4> grassRoughness[40] : register(t161);
 
 StructuredBuffer<Patch> patches : register(t2);
 ByteAddressBuffer grassDrawData : register(t13);
@@ -17,7 +18,7 @@ cbuffer GrassDraw : register(b2) { uint patchBase; }
 static const uint VERTICES_PER_BLADE = 8;
 static const uint GROUP_SIZE = 32;
 
-// The blades of grass are species 0; the plants are the others.
+// The blades of grass are species 0 of each biome; its plants are the others.
 static const uint GRASS_SPECIES = 5;
 static const uint SPECIES_ROWS = 5;
 static const uint SHAPE_NONE = 0;
@@ -91,14 +92,21 @@ struct Blade {
     uint kind;     // The species, the part and the cell of the atlas: see `kindOf`.
 };
 
-uint kindOf(uint species, uint part, uint cell) { return species | (part << 8) | (cell << 16); }
+// Where a species of a biome is in `grassSpecies` and in the pictures.
+uint indexOf(uint biome, uint species) { return biome * GRASS_SPECIES + species; }
 
-// The plant that grows at a place in place of a blade of grass, or 0 for grass. Each takes
-// its share of the blades within its patches.
-uint speciesAt(float2 root, float roll) {
+uint kindOf(uint species, uint biome, uint part, uint cell) {
+    return species | (biome << 4) | (part << 8) | (cell << 16);
+}
+uint speciesIn(uint kind) { return kind & 15; }
+uint biomeIn(uint kind) { return (kind >> 4) & 15; }
+
+// The plant of a biome that grows at a place in place of a blade of grass, or 0 for
+// grass. Each takes its share of the blades within its patches.
+uint speciesAt(uint biome, float2 root, float roll) {
     float taken = 0;
     [unroll] for (uint index = 1; index < GRASS_SPECIES; ++index) {
-        float4 patches = grassSpecies[index * SPECIES_ROWS];
+        float4 patches = grassSpecies[indexOf(biome, index) * SPECIES_ROWS];
         if (patches.x == SHAPE_NONE) continue;
         float inside = 1;
         [branch] if (patches.z < 1) {
@@ -112,6 +120,33 @@ uint speciesAt(float2 root, float roll) {
     return 0;
 }
 
+// The biome whose grass a blade takes among those of the layers of its place, by
+// `roll`. `grassy` is how much of the ground has grass, and `dense` as much of it as the
+// biomes grow next to the densest one.
+uint biomeAt(float shares[GROUND_LAYERS], float roll, out float grassy, out float dense) {
+    float weights[MAX_BIOMES];
+    [unroll] for (uint i = 0; i < MAX_BIOMES; ++i) weights[i] = 0;
+    grassy = 0;
+    dense = 0;
+    [loop] for (uint slot = 0; slot < GROUND_LAYERS; ++slot) {
+        if (!layerGrass(slot)) continue;
+        uint biome = layerBiome(slot);
+        float weight = shares[slot] * grassBiomes[2 * biome].w;
+        weights[biome] += weight;
+        grassy += shares[slot];
+        dense += weight;
+    }
+    float left = roll * dense;
+    uint picked = 0;
+    [loop] for (uint biome = 0; biome < MAX_BIOMES; ++biome) {
+        if (weights[biome] <= 0) continue;
+        picked = biome;
+        if (left < weights[biome]) break;
+        left -= weights[biome];
+    }
+    return picked;
+}
+
 float2 rootOf(Patch patch, uint seed) {
     float scattering = 6.2831853 * random01(seed + 2);
     float radius = patch.radius * sqrt(random01(seed + 3));
@@ -120,12 +155,22 @@ float2 rootOf(Patch patch, uint seed) {
 
 bool growBlade(Patch patch, uint bladeIndex, out Blade blade) {
     uint seed = hash(patch.seed ^ hash(bladeIndex));
-    // Blades go by pairs: both of a pair have the species that grows where the first one
-    // does, so that the stem and the head of a flower are of one plant.
+    // Blades go by pairs: both of a pair have the biome and the species that grow where
+    // the first one does, so that the stem and the head of a flower are of one plant.
     uint pairSeed = hash(patch.seed ^ hash(bladeIndex & ~1u));
-    uint species = speciesAt(rootOf(patch, pairSeed), random01(pairSeed + 8));
-    float4 patches = grassSpecies[species * SPECIES_ROWS];
-    float4 size = grassSpecies[species * SPECIES_ROWS + 1];
+    float2 pairRoot = rootOf(patch, pairSeed);
+    float4 pairGround = groundSurface(pairRoot);
+    // Grass roots stay fixed to the local basin, independently of camera LOD.
+    float4 land = landforms.SampleLevel(landformSampler, float3(pairRoot * mapExtent.x + 0.5, 0), 0);
+    float shares[GROUND_LAYERS];
+    float3 pairWorld = float3(pairRoot.x, pairGround.x, pairRoot.y);
+    groundShares(groundPlace(pairWorld, normalize(pairGround.yzw), land, 0),
+                 groundPaintAt(pairRoot, 0), shares);
+    float grassy, dense;
+    uint biome = biomeAt(shares, random01(pairSeed + 10), grassy, dense);
+    uint species = speciesAt(biome, pairRoot, random01(pairSeed + 8));
+    float4 patches = grassSpecies[indexOf(biome, species) * SPECIES_ROWS];
+    float4 size = grassSpecies[indexOf(biome, species) * SPECIES_ROWS + 1];
     uint shape = species == 0 ? SHAPE_NONE : uint(patches.x);
     uint last = bladeIndex; // The last blade of the plant, which it takes to be drawn.
     if (shape == SHAPE_FLOWER) {
@@ -133,17 +178,14 @@ bool growBlade(Patch patch, uint bladeIndex, out Blade blade) {
         last = bladeIndex | 1;
     }
     float2 root = rootOf(patch, seed);
-    float4 ground = groundSurface(root);
+    float4 ground = seed == pairSeed ? pairGround : groundSurface(root);
     blade.root = float3(root.x, ground.x, root.y);
     // Thin the blades across mixed materials using a seed that stays fixed as the camera moves.
-    float3 groundNormal = normalize(ground.yzw);
-    // Grass roots stay fixed to the local basin, independently of camera LOD.
-    float4 land = landforms.SampleLevel(landformSampler, float3(root * mapExtent.x + 0.5, 0), 0);
-    float shares[GROUND_LAYERS];
-    groundShares(groundPlace(blade.root, groundNormal, land, 0), groundPaintAt(root, 0), shares);
-    float coverage = grassShare(shares) * (1 - smoothstep(0.1, 0.5, land.a))
+    float coverage = smoothstep(0.22, 0.82, grassy) * (1 - smoothstep(0.1, 0.5, land.a))
                    * smoothstep(lakeLevel + SHORE_WET_M, lakeLevel + 1.0, blade.root.y);
-    if (coverage < 1.0 && random01(seed + 7) >= coverage) {
+    // A biome of a sparser grass than the densest keeps fewer blades.
+    float kept = grassy > 0 ? coverage * dense / grassy : 0;
+    if (kept < 1.0 && random01(seed + 7) >= kept) {
         blade = (Blade)0;
         return false;
     }
@@ -151,12 +193,13 @@ bool growBlade(Patch patch, uint bladeIndex, out Blade blade) {
     float growth = patch.fade * lerp(0.45, 1.0, coverage);
     float heading = 6.2831853 * random01(seed + 1);
     float2 direction = float2(cos(heading), sin(heading));
-    float height = patch.height * lerp(0.65, 1.35, random01(seed + 4)) * growth;
+    float height = patch.height * grassBiomes[2 * biome + 1].x
+                 * lerp(0.65, 1.35, random01(seed + 4)) * growth;
 
     float phase = grassParams.x + dot(root, float2(0.92, -0.39)) + 3.0 * fieldNoise(root * 0.16);
     float2 wind = float2(0.32 * sin(0.65 * phase), 0.15 * sin(1.30 * phase + 0.9));
     // A picture cuts its own shape out of a rectangle, which leans less than a blade.
-    bool pictured = (asuint(grassSpecies[species * SPECIES_ROWS + 4].x) & GRASS_HAS_COLOR) != 0;
+    bool pictured = (asuint(grassSpecies[indexOf(biome, species) * SPECIES_ROWS + 4].x) & GRASS_HAS_COLOR) != 0;
     float lean = 0.46;
     if (species != 0) {
         height = size.x * lerp(0.75, 1.25, random01(seed + 4)) * growth;
@@ -206,7 +249,7 @@ bool growBlade(Patch patch, uint bladeIndex, out Blade blade) {
             }
         }
     }
-    blade.kind = kindOf(species, part, cell);
+    blade.kind = kindOf(species, biome, part, cell);
     return true;
 }
 
@@ -241,7 +284,7 @@ GrassVertex headVertex(Blade blade, uint localIndex) {
 }
 
 GrassVertex ribbonVertex(Blade blade, uint localIndex) {
-    uint species = blade.kind & 0xff;
+    uint species = speciesIn(blade.kind);
     uint part = (blade.kind >> 8) & 0xff;
     if (part == PART_HEAD) return headVertex(blade, localIndex);
 
@@ -251,7 +294,8 @@ GrassVertex ribbonVertex(Blade blade, uint localIndex) {
     float slenderProfile = lerp(0.02, 0.94, (1.0 - t) * (1.0 - 0.5 * t));
     float profile = lerp(nearProfile, slenderProfile, blade.taper);
     if (species != 0 && part != PART_STEM) {
-        if ((asuint(grassSpecies[species * SPECIES_ROWS + 4].x) & GRASS_HAS_COLOR) != 0) {
+        uint row = indexOf(biomeIn(blade.kind), species) * SPECIES_ROWS;
+        if ((asuint(grassSpecies[row + 4].x) & GRASS_HAS_COLOR) != 0) {
             profile = 1; // Its picture cuts the shape out.
         } else if (part == PART_LEAF) {
             const float4 oval = float4(0.14, 1.0, 0.84, 0.03);
@@ -376,7 +420,8 @@ GBuffer plainBlade(GrassVertex input, bool front) {
         base = lerp(base, meadowCanopyColor(meadowVariation(input.world.xz, 0)), input.groundBlend);
     }
     float material = lerp(MATERIAL_GRASS, MATERIAL_MATTE_GROUND, input.groundBlend);
-    return materialSample(tintMeadow(base, grassParams.yzw), normal, 0, 0.96, material);
+    float3 color = grassBiomes[2 * biomeIn(input.kind)].rgb;
+    return materialSample(tintMeadow(base, color), normal, 0, 0.96, material);
 }
 
 // The pixels of a grass with neither plants nor material. A shader of its own: one that also
@@ -386,14 +431,17 @@ GBuffer grass_plain_ps(GrassVertex input, bool front : SV_IsFrontFace) {
 }
 
 GBuffer grass_ps(GrassVertex input, bool front : SV_IsFrontFace) {
-    [branch] if ((input.kind & 0xff) == 0
-                 && (asuint(grassSpecies[4].x) & GRASS_HAS_MATERIAL) == 0) {
+    uint species = speciesIn(input.kind);
+    uint biome = biomeIn(input.kind);
+    [branch] if (species == 0
+                 && (asuint(grassSpecies[indexOf(biome, 0) * SPECIES_ROWS + 4].x)
+                     & GRASS_HAS_MATERIAL) == 0) {
         return plainBlade(input, front);
     }
-    uint species = input.kind & 0xff;
+    uint index = indexOf(biome, species);
     uint part = (input.kind >> 8) & 0xff;
     uint cell = input.kind >> 16;
-    Species s = speciesOf(species);
+    Species s = speciesOf(index);
     uint bits = asuint(s.material.x);
     // The stem of a flower is plain green: the material is that of its head.
     if (part == PART_STEM) bits = 0;
@@ -409,18 +457,18 @@ GBuffer grass_ps(GrassVertex input, bool front : SV_IsFrontFace) {
     [branch] if (bits & GRASS_HAS_MATERIAL) {
         rough = s.color.a;
         if (bits & GRASS_HAS_COLOR) {
-            float4 texel = grassColors[NonUniformResourceIndex(species)]
+            float4 texel = grassColors[NonUniformResourceIndex(index)]
                 .SampleGrad(landformSampler, uv, dx, dy);
             clip(texel.a - (s.material.y > 0 ? s.material.y : 0.5));
             picture = texel.rgb;
         }
         if (bits & GRASS_HAS_ROUGHNESS) {
-            float4 texel = grassRoughness[NonUniformResourceIndex(species)]
+            float4 texel = grassRoughness[NonUniformResourceIndex(index)]
                 .SampleGrad(landformSampler, uv, dx, dy);
             rough *= texel[(bits >> GRASS_ROUGHNESS_CHANNEL) & 3];
         }
         if (bits & GRASS_HAS_NORMAL) {
-            float2 bump = grassNormals[NonUniformResourceIndex(species)]
+            float2 bump = grassNormals[NonUniformResourceIndex(index)]
                 .SampleGrad(landformSampler, uv, dx, dy).rg * 2 - 1;
             if (bits & GRASS_GREEN_DOWN) bump.y = -bump.y;
             slope = bump * (s.heart.a / max(sqrt(saturate(1 - dot(bump, bump))), 0.25));
@@ -475,6 +523,6 @@ GBuffer grass_ps(GrassVertex input, bool front : SV_IsFrontFace) {
         base = lerp(base, green ? canopy : lerp(canopy, base, 0.5), input.groundBlend);
     }
     float material = lerp(MATERIAL_GRASS, MATERIAL_MATTE_GROUND, input.groundBlend);
-    base = green ? tintMeadow(base, grassParams.yzw) : base;
+    base = green ? tintMeadow(base, grassBiomes[2 * biome].rgb) : base;
     return materialSample(saturate(base), normal, 0, rough, material);
 }

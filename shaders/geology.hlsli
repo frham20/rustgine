@@ -117,7 +117,7 @@ GeologySurface groundSurfaceAt(float3 p, float3 n, float3 farColor, float farBle
             }
             // The same meadow palette as the blades as their coverage thins.
             meadow = lerp(meadow, meadowCanopyColor(variation), canopyGrass);
-            base += share * tint * tintMeadow(meadow, grassParams.yzw);
+            base += share * tint * tintMeadow(meadow, layerGrassColor(slot));
             baseShare += share;
             roughness += share * 0.97;
         } else if (look == LOOK_FOREST_FLOOR) {
@@ -157,7 +157,7 @@ GeologySurface groundSurfaceAt(float3 p, float3 n, float3 farColor, float farBle
             one.color *= lerp(1, lerp(0.82, 1.18, mass), smoothstep(30.0, 50.0, place.slope));
             // Where grass grows on it, it takes the green of the blades as they thin.
             if (layerGrass(slot)) {
-                one.color = tintMeadow(lerp(one.color, canopyColor, canopyGrass), grassParams.yzw);
+                one.color = tintMeadow(lerp(one.color, canopyColor, canopyGrass), layerGrassColor(slot));
             }
             own += share * one.color;
             gradient += share * one.gradient;

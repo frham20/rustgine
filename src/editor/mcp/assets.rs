@@ -31,6 +31,7 @@ use crate::{
         model::{Model, MAX_LEVELS},
         settings,
     },
+    terrain::ground::Ground,
     textures::{self, Compression, Kind, KINDS},
     trees::{
         file::Tree,
@@ -449,8 +450,10 @@ fn model_users(state: &EditorState, id: ModelId) -> Vec<String> {
         })
         .map(|name| format!("biome {name}"))
         .collect();
-    if state.map.biome.models().any(|model| model == id) {
-        users.push("the biome of the map".into());
+    for biome in state.map.ground.biomes.iter().flatten() {
+        if biome.models().any(|model| model == id) {
+            users.push(format!("biome {} of the map", biome.name));
+        }
     }
     let entities = state.entities.components::<ModelComponent>();
     let shown = entities.filter(|(_, component)| component.model == Some(id));
@@ -509,8 +512,10 @@ fn tree_users(state: &EditorState, name: &str) -> Vec<String> {
         .filter(|biome| (state.current_biome(biome)).is_ok_and(|biome| grows(&biome)))
         .map(|biome| format!("biome {biome}"))
         .collect();
-    if grows(&state.map.biome) {
-        users.push("the biome of the map".into());
+    for biome in state.map.ground.biomes.iter().flatten() {
+        if grows(biome) {
+            users.push(format!("biome {} of the map", biome.name));
+        }
     }
     users
 }
@@ -1046,18 +1051,41 @@ pub fn export_tree(context: &mut Context, args: Args) -> Answer {
 }
 
 pub fn get_biome(context: &mut Context, args: Args) -> Answer {
-    args.only(&["asset"])?;
+    args.only(&["asset", "map"])?;
     let state = &*context.state;
-    let biome = match args.text("asset")? {
-        Some(name) => {
+    let biome = match (args.text("asset")?, args.text("map")?) {
+        (Some(_), Some(_)) => return Err("Name a biome of the library or of the map.".into()),
+        (Some(name), None) => {
             let Asset::Biome(name) = find(state, "biome", name)? else {
                 return Err("It is not a biome.".into());
             };
             state.current_biome(&name)?
         }
-        None => state.map.biome.clone(),
+        (None, Some(name)) => {
+            let slot = map_biome(&state.map.ground, name)?;
+            state.map.ground.biomes[slot].clone().unwrap_or_default()
+        }
+        (None, None) => {
+            let biomes: Vec<Value> = (state.map.ground.biomes.iter().flatten())
+                .map(|biome| biome_value(state, biome))
+                .collect();
+            return Ok(Outcome::json(&json!({ "biomes_of_the_map": biomes })));
+        }
     };
     Ok(Outcome::json(&biome_value(state, &biome)))
+}
+
+/// Where the ground of the map keeps its biome of that name.
+fn map_biome(ground: &Ground, name: &str) -> Result<usize, String> {
+    (ground.biomes.iter())
+        .position(|biome| {
+            biome
+                .as_ref()
+                .is_some_and(|biome| same_name(&biome.name, name))
+        })
+        .ok_or_else(|| {
+            format!("The map has no biome named {name}: give it to a layer with set_ground.")
+        })
 }
 
 /// Sets the sizes and the share of an entry of a biome.
@@ -1191,6 +1219,7 @@ fn edit_biome(state: &EditorState, biome: &mut Biome, args: Args) -> Result<(), 
 pub fn set_biome(context: &mut Context, args: Args) -> Answer {
     args.only(&[
         "asset",
+        "map",
         "load",
         "forest_density",
         "grass",
@@ -1201,10 +1230,10 @@ pub fn set_biome(context: &mut Context, args: Args) -> Answer {
     ])?;
     let state = &mut *context.state;
     let load = args.text("load")?;
-    let biome = match args.text("asset")? {
-        Some(name) => {
+    let biome = match (args.text("asset")?, args.text("map")?) {
+        (Some(name), None) => {
             if load.is_some() {
-                return Err("`load` is for the biome of the map.".into());
+                return Err("`load` is for a biome of the map.".into());
             }
             let asset = find(state, "biome", name)?;
             let Asset::Biome(name) = &asset else {
@@ -1219,7 +1248,9 @@ pub fn set_biome(context: &mut Context, args: Args) -> Answer {
             state.write_biome(name, biome.clone())?;
             biome
         }
-        None => {
+        (None, Some(name)) => {
+            let slot = map_biome(&state.map.ground, name)?;
+            let mut ground = state.map.ground.clone();
             let mut biome = match load {
                 Some(name) => {
                     let Asset::Biome(name) = find(state, "biome", name)? else {
@@ -1227,15 +1258,15 @@ pub fn set_biome(context: &mut Context, args: Args) -> Answer {
                     };
                     state.current_biome(&name)?
                 }
-                None => state.map.biome.clone(),
+                None => ground.biomes[slot].clone().unwrap_or_default(),
             };
             edit_biome(state, &mut biome, args)?;
-            if biome != state.map.biome {
-                state.history.replace_biome(&mut state.map, biome.clone());
-                state.unsaved = true;
-            }
+            ground.biomes[slot] = Some(biome.clone());
+            state.edit_ground(ground);
+            state.history.commit_ground(&state.map);
             biome
         }
+        _ => return Err("Name one biome: `asset` of the library or `map` of the map.".into()),
     };
     Ok(Outcome::json(&biome_value(state, &biome)))
 }

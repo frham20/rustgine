@@ -8,7 +8,7 @@ use super::{
     persist,
 };
 use crate::{
-    biomes::biome::Biome,
+    biomes::biome::{Biome, BiomeTree},
     cache,
     content::{self, Stamp},
     ecs::id::{MaterialId, ModelId},
@@ -21,6 +21,7 @@ use crate::{
     },
     renderer::Models,
     scene::ModelInstance,
+    terrain::ground::Ground,
 };
 use glam::Vec3;
 use std::{
@@ -603,7 +604,7 @@ impl ModelLibrary {
         Some(result)
     }
 
-    /// Has the renderer load the models of the library that the entities, the biome of
+    /// Has the renderer load the models of the library that the entities, the biomes of
     /// the map or the preview show, and let go of the others; the same for the biome of
     /// the test patch, which has models of its own, while there is one. Call it every
     /// frame.
@@ -612,14 +613,16 @@ impl ModelLibrary {
         models: &mut Models,
         patch: Option<(&mut Models, &Biome)>,
         shown: &[ModelInstance],
-        biome: &Biome,
+        ground: &Ground,
         previewed: Option<ModelId>,
     ) {
         let renewed = std::mem::take(&mut self.renewed);
         let shown = shown.iter().map(|instance| instance.model);
         let wanted = self.load(
             models,
-            shown.chain(biome.models()).chain(previewed),
+            shown
+                .chain(ground.trees().filter_map(BiomeTree::model_id))
+                .chain(previewed),
             &renewed,
         );
         self.failures = wanted

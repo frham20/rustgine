@@ -5,7 +5,7 @@ use super::asset_folder::AssetFolder;
 use crate::{
     biomes::{biome::Biome, preview},
     camera::{Camera, Lens},
-    terrain::{floor::Floor, map::TerrainMap, trees::TreeLayer},
+    terrain::{floor::Floor, ground::Ground, map::TerrainMap, trees::TreeLayer},
 };
 use glam::Vec3;
 use std::path::PathBuf;
@@ -69,6 +69,13 @@ impl BiomeEditor {
         Some((&mut self.camera, &mut self.pivot, floor))
     }
 
+    /// The ground of the patch as the biome has it now.
+    pub fn patch_ground(&self) -> Option<Ground> {
+        let mut ground = self.patch.as_ref()?.ground.clone();
+        ground.biomes[0] = Some(self.edited.clone());
+        Some(ground)
+    }
+
     /// The patch to show the biome on, made when the preview opens.
     pub fn enter(&mut self) -> &TerrainMap {
         self.patch.insert(preview::patch(&self.edited))
@@ -83,10 +90,12 @@ impl BiomeEditor {
     /// where they stand.
     pub fn forest_change(&mut self) -> Option<&TreeLayer> {
         let patch = self.patch.as_mut()?;
-        if patch.biome.sows_like(&self.edited) {
+        // The biome of the patch is that of its meadow.
+        let shown = patch.ground.biomes[0].as_mut()?;
+        if shown.sows_like(&self.edited) {
             return None;
         }
-        patch.biome.clone_from(&self.edited);
+        shown.clone_from(&self.edited);
         patch.trees = preview::forest(&self.edited);
         Some(&patch.trees)
     }

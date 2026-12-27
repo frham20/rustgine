@@ -5,7 +5,7 @@ use crate::{
     ecs::id::ModelId,
     renderer::MovingShadow,
     terrain::{
-        ground::{Band, Ground, Look, Rule, LAYERS, RULES},
+        ground::{Ground, Look, LAYERS, MAX_BIOMES, RULES},
         quadtree::{Lod, View},
         TerrainConstants,
     },
@@ -364,8 +364,10 @@ pub struct Frame {
     /// -2 for a point.
     lights: [[f32; 4]; 3 * MAX_LIGHTS],
     pub ground: GroundConstants,
-    /// The blades of grass, then the plants among them.
-    pub grass_species: [GrassSpecies; GRASS_SPECIES],
+    /// The grass of each biome.
+    pub grass_biomes: [GrassBiome; MAX_BIOMES],
+    /// For each biome, the blades of grass, then the plants among them.
+    pub grass_species: [GrassSpecies; GRASS_SPECIES * MAX_BIOMES],
     /// How the textures are sampled: the scale of their derivatives, then the bias of
     /// their mip level (`upscale::texture_detail`). Then the pixels of the picture for one
     /// of the scene, along a side, and one unused.
@@ -397,6 +399,8 @@ const LOOK_COLOR: u32 = 6;
 const LOOK_MATERIAL: u32 = 7;
 /// The roughness of a layer of a plain colour.
 const PLAIN_ROUGHNESS: f32 = 0.95;
+/// What `groundBiomes` says of a layer without a biome.
+const NO_BIOME: u32 = 15;
 
 /// `groundLayers` to `groundPaintSide` of `lighting.hlsli`.
 #[repr(C)]
@@ -414,32 +418,9 @@ pub struct GroundConstants {
     grass: u32,
     /// Texels per side of the paint on the GPU, zero without any.
     pub paint_side: u32,
-    _padding: u32,
-}
-
-/// Where a layer comes and where it goes, for one of the `RULES`. A bound at the end of
-/// the range of the rule bounds nothing.
-fn edges(band: Option<Band>, rule: &Rule) -> [f32; 4] {
-    // Far past anything that a rule knows.
-    const BELOW: [f32; 2] = [-2e5, -1e5];
-    const ABOVE: [f32; 2] = [1e5, 2e5];
-    let [least, most] = rule.range;
-    let [from, to] = match band {
-        Some(Band { from, to, fade }) => [
-            if from > least {
-                [from - fade, from + fade]
-            } else {
-                BELOW
-            },
-            if to < most {
-                [to - fade, to + fade]
-            } else {
-                ABOVE
-            },
-        ],
-        None => [BELOW, ABOVE],
-    };
-    [from[0], from[1], to[0], to[1]]
+    /// Four bits for each slot: the biome of its layer, or `NO_BIOME`.
+    biomes: [u32; 2],
+    _padding: [u32; 3],
 }
 
 impl GroundConstants {
@@ -450,40 +431,40 @@ impl GroundConstants {
             layers: [[0.0; 4]; GROUND_VECTORS * LAYERS],
             order: [[0; 4]; LAYERS / 4],
             count: ground.layers.len().min(LAYERS) as u32,
-            grass: 0,
+            grass: ground.grassy(),
             paint_side: 0,
-            _padding: 0,
+            biomes: [u32::MAX; 2],
+            _padding: [0; 3],
         };
         for (place, layer) in ground.layers.iter().take(LAYERS).enumerate() {
             let slot = usize::from(layer.slot);
             constants.order[place / 4][place % 4] = slot as u32;
-            constants.grass |= u32::from(layer.grass) << slot;
+            let biome = layer.biome.map_or(NO_BIOME, u32::from);
+            constants.biomes[slot / 8] &= !(NO_BIOME << (4 * (slot % 8)));
+            constants.biomes[slot / 8] |= biome << (4 * (slot % 8));
             let out = &mut constants.layers[GROUND_VECTORS * slot..][..GROUND_VECTORS];
             let [r, g, b] = layer.tint;
-            let look = match layer.look {
-                Look::BuiltIn(look) => {
+            let look = match (layer.look, Look::fallback(layer.slot)) {
+                (Look::BuiltIn(look), _) => {
                     out[0] = [r, g, b, 0.0];
                     out[1] = [layer.repeat_m / layer.look.repeat_m(), 0.0, 0.0, 0.0];
                     look as u32
                 }
                 // A material that is not there yet, or not any more, leaves the layer
                 // as the program draws the slot, or its plain colour.
-                Look::Material(_) if Look::fallback(layer.slot) != Look::Color => {
-                    let Look::BuiltIn(look) = Look::fallback(layer.slot) else {
-                        unreachable!()
-                    };
+                (Look::Material(_), Look::BuiltIn(look)) => {
                     out[0] = [r, g, b, 0.0];
                     out[1] = [1.0, 0.0, 0.0, 0.0];
                     look as u32
                 }
-                Look::Color | Look::Material(_) => {
+                _ => {
                     out[0] = [r, g, b, PLAIN_ROUGHNESS];
                     out[1] = [1.0, 1.0, 0.0, 0.0];
                     LOOK_COLOR
                 }
             };
             for (rule, (band, spec)) in layer.rules.iter().zip(&RULES).enumerate() {
-                out[2 + rule] = edges(*band, spec);
+                out[2 + rule] = spec.edges(*band);
             }
             let amount = match layer.automatic {
                 true => layer.amount,
@@ -507,6 +488,27 @@ impl GroundConstants {
         out[0] = color;
         out[1] = maps;
         out[6][3] = LOOK_MATERIAL as f32;
+    }
+}
+
+/// What `grassBiomes` in lighting.hlsli holds of the grass of one biome.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct GrassBiome {
+    /// The linear scale of the colour of its grass, then how dense it is next to the
+    /// densest grass of the map.
+    pub color_density: [f32; 4],
+    /// How tall it is next to the tallest, then unused.
+    pub height: [f32; 4],
+}
+
+impl Default for GrassBiome {
+    /// No grass, which tints nothing.
+    fn default() -> Self {
+        Self {
+            color_density: [1.0, 1.0, 1.0, 0.0],
+            height: [0.0; 4],
+        }
     }
 }
 
@@ -586,7 +588,8 @@ impl Frame {
             lights: [[0.0; 4]; 3 * MAX_LIGHTS],
             // The ground of a new map, until the frame takes that of the map on screen.
             ground: GroundConstants::new(&Ground::default()),
-            grass_species: Default::default(),
+            grass_biomes: Default::default(),
+            grass_species: [GrassSpecies::default(); GRASS_SPECIES * MAX_BIOMES],
             texture_detail: [1.0, 0.0, 1.0, 0.0],
             cloud_previous: [0.0; 16],
             cloud_reuse: [0.0, 0.0, 0.0, -1.0],

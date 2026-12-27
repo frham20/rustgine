@@ -4,7 +4,7 @@
 //! deletes the placed trees under the disc and hides the automatic forest there.
 
 use super::gizmo;
-use crate::biomes::biome::Biome;
+use crate::biomes::biome::MAX_TREES;
 use crate::editor::{
     ui::{
         form::{Scale, Ui},
@@ -14,6 +14,7 @@ use crate::editor::{
     EditorState, ViewState,
 };
 use crate::interface::Sketch;
+use crate::terrain::ground::Ground;
 use crate::terrain::trees::{
     Area, PlacedTree, TreeLayer, ANY_SPECIES, MAX_HEIGHT_M, MAX_PLACED, MIN_HEIGHT_M,
 };
@@ -211,8 +212,8 @@ pub fn finish_stroke(state: &mut EditorState) {
 }
 
 pub(in crate::editor) fn plant_at(state: &mut EditorState, center: Vec2) {
-    // A map with no tree in its biome has nothing to plant.
-    if state.map.biome.trees.is_empty() {
+    // A map with no tree in its biomes has nothing to plant.
+    if !state.map.ground.has_trees() {
         return;
     }
     let settings = state.trees.settings;
@@ -303,7 +304,7 @@ pub fn settings(ui: &Ui, state: &mut EditorState) {
     let column = value_column(ui, &["Spacing", "Max size", "Random turn"]);
     let settings = &mut state.trees.settings;
     label(ui, column, "Tree");
-    species_menu(ui, &state.map.biome, &mut settings.species);
+    species_menu(ui, &state.map.ground, &mut settings.species);
     label(ui, column, "Radius");
     logarithmic(
         ui,
@@ -359,28 +360,27 @@ fn height_slider(ui: &Ui, id: &str, value: &mut f32) {
     );
 }
 
-/// The trees of the biome of the map, and the mix of them all, to plant from.
-fn species_menu(ui: &Ui, biome: &Biome, species: &mut u8) {
-    if biome.trees.is_empty() {
-        ui.text_dim("Add a tree to the biome first");
+/// The trees of the biomes of the map, and the mix of them all, to plant from.
+fn species_menu(ui: &Ui, ground: &Ground, species: &mut u8) {
+    if !ground.has_trees() {
+        ui.text_dim("Give a layer a biome with trees first");
         ui.tooltip(
-            "The biome of the map has no tree. Drag one from the Asset Library into the view, \
-                 or a biome that has trees.",
+            "No biome of the map has a tree. Drag a tree from the Asset Library into the view, \
+             or give a layer of the Ground a biome that has trees.",
         );
         return;
     }
-    let mut names = vec!["Mix of the biome"];
-    names.extend(biome.trees.iter().map(|tree| tree.name.as_str()));
-    // A tree that the biome no longer has is the mix.
-    let mut choice = match usize::from(*species) {
-        i if i < biome.trees.len() => i + 1,
-        _ => 0,
-    };
-    if ui.combo("##tree_species", &mut choice, &names) {
-        *species = choice.checked_sub(1).map_or(ANY_SPECIES, |tree| tree as u8);
+    let mut names = vec!["Mix of the place".to_owned()];
+    let mut ids = vec![ANY_SPECIES];
+    for (id, tree) in ground.species() {
+        let biome = ground.biomes[usize::from(id) / MAX_TREES].as_ref();
+        let of = biome.map_or("", |biome| biome.name.as_str());
+        names.push(format!("{} ({of})", tree.name));
+        ids.push(id);
     }
-    ui.tooltip(
-        "The tree or the model to plant: one of the biome of the map, or all of them. A model \
-         takes its scale from the biome, whatever the heights set here.",
-    );
+    // A tree that the biomes no longer have is the mix.
+    let mut choice = ids.iter().position(|&id| id == *species).unwrap_or(0);
+    if ui.combo("##tree_species", &mut choice, &names) {
+        *species = ids[choice];
+    }
 }

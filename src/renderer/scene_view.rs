@@ -182,7 +182,7 @@ impl Renderer {
         if let (Some(view), Some(world)) = (&patch, &mut self.patch) {
             // How far the grass is drawn is the same everywhere.
             if let (Some(grass), Some(like)) = (&mut world.scene.grass, &self.map.scene.grass) {
-                grass.settings = like.settings.with_look(grass.settings.look);
+                grass.settings = like.settings.with_looks(grass.settings.looks);
             }
             refining |=
                 world.record_view(&self.gpu, i, library_display, view, timers[1].as_ref())?;

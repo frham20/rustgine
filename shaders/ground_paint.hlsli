@@ -23,6 +23,19 @@ float4 layerData(uint slot, uint at) { return groundLayers[GROUND_VECTORS * slot
 uint layerLook(uint slot) { return uint(layerData(slot, 6).w); }
 bool layerGrass(uint slot) { return (groundGrass >> slot) & 1; }
 
+// The biomes of the layers, whose grass each has its own.
+static const uint MAX_BIOMES = 8;
+static const uint NO_BIOME = 15;
+uint layerBiome(uint slot) {
+    uint bits = slot < 8 ? groundBiomesLow : groundBiomesHigh;
+    return (bits >> (4 * (slot % 8))) & 15;
+}
+// The linear scale of the colour of the grass of a layer.
+float3 layerGrassColor(uint slot) {
+    uint biome = layerBiome(slot);
+    return biome == NO_BIOME ? float3(1, 1, 1) : grassBiomes[2 * biome].rgb;
+}
+
 struct GroundPaint {
     float coverage; // The share of the ground that is painted, by any layer,
     uint4 slots;    // the layers under the pixel, and
