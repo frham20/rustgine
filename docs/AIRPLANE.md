@@ -25,7 +25,7 @@ Play flies a Super Stearman 450: a Boeing-Stearman biplane whose engine was chan
 | Middle button held, mouse | turns the camera around the airplane; the stick goes back to the middle as if the mouse were left alone. Released, the camera comes back behind |
 | Escape | leaves Play |
 
-The mouse moves a stick: it stays where it is while the mouse moves, and goes back to the middle once it stops (**Stick centering**). Past 40 m/s the air holds the stick and the pedals back: they go as much less far as it pushes harder, so that a sudden pull does not tear the wing from the air.
+The mouse moves a stick: it stays where it is while the mouse moves, and goes back to the middle once it stops (**Stick centering**). Past 40 m/s the air holds the stick and the pedals back: they go as much less far as it pushes harder, so that a sudden pull does not tear the wing from the air. A push of the stick keeps at least 30 % of its way, which only matters past 263 km/h: without it the trim raises the nose out of any fast dive.
 
 The parameters are the height and speed of the start, factors of the power and of the effects of the propeller, the mouse (sensitivity, centering, inverted), the turn of the model and the distance of the camera.
 

@@ -54,6 +54,9 @@ pub const RUDDER: (f32, f32) = (28.0 * DEGREE, 0.6);
 /// Past this speed the air is too strong for the pilot's arm and legs to hold the stick
 /// or a pedal at its stop: they go as much less far as the air pushes harder.
 pub const FULL_CONTROL_M_S: f32 = 40.0;
+/// A push on the stick keeps at least this part of its way at any speed, enough to hold a
+/// dive near the vertical against the trim.
+pub const LEAST_PUSH: f32 = 0.3;
 
 pub const TAIL_AREA_M2: f32 = 3.7;
 pub const TAIL_AT: Vec3 = Vec3::new(0.0, -0.1, 4.5);

@@ -244,10 +244,16 @@ impl Airplane {
         let reach = (spec::FULL_CONTROL_M_S / self.speed().max(1.0))
             .powi(2)
             .min(1.0);
+        // The faster it goes the more the trim raises the nose, which a push must beat.
+        let pitch_reach = if held.pitch < 0.0 {
+            reach.max(spec::LEAST_PUSH)
+        } else {
+            reach
+        };
         let trimmed = self.trim.surfaces;
         self.surfaces = Surfaces {
             roll: (trimmed.roll + held.roll).clamp(-1.0, 1.0),
-            pitch: (trimmed.pitch + held.pitch * reach).clamp(-1.0, 1.0),
+            pitch: (trimmed.pitch + held.pitch * pitch_reach).clamp(-1.0, 1.0),
             yaw: (trimmed.yaw + held.yaw * reach).clamp(-1.0, 1.0),
         };
         let rotation = self.pose.rotation;
@@ -380,5 +386,22 @@ mod tests {
         assert!((pose.position.y - 600.0).abs() < 1.0);
         assert!((pose.rotation * Vec3::Y).y > 0.99);
         assert!(airplane.velocity().y.abs() < 0.5);
+    }
+
+    /// The stick held most of the way forward keeps a dive steep, however fast it gets.
+    #[test]
+    fn a_held_push_keeps_a_fast_dive() {
+        let start = Vec3::new(0.0, 1_500.0, 0.0);
+        let mut airplane = Airplane::new(start, 0.0, Tuning::default(), &|_| 100.0);
+        let mut push = Controls {
+            centering: 0.0,
+            mouse: Vec2::new(0.0, -245.0),
+            ..Controls::default()
+        };
+        fly(&mut airplane, 1.0 / 60.0, push);
+        push.mouse = Vec2::ZERO;
+        assert!(!fly(&mut airplane, 14.0, push));
+        assert!(airplane.speed() * 3.6 > 400.0, "{}", airplane.speed());
+        assert!((airplane.pose().rotation * Vec3::NEG_Z).y < -0.75);
     }
 }
