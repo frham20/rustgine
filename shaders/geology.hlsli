@@ -82,11 +82,14 @@ GeologySurface groundSurfaceAt(float3 p, float3 n, bool painted) {
         // Each look of the program is one pattern, so that a layer is of one colour all
         // over: the rock, the scree and the snow are added after the loop.
         if (look == LOOK_CHECKER) {
-            // From three sides, as the squares of a cliff stand upright.
-            float3 q = p / scale, qx = dx / scale, qy = dy / scale;
-            float white = w.x * checker(q.zy, qx.zy, qy.zy)
-                        + w.y * checker(q.xz, qx.xz, qy.xz)
-                        + w.z * checker(q.xy, qx.xy, qy.xy);
+            // On the one plane that the ground faces most, as two grids over each other
+            // read as a blend of two: from above, or from a side on the steep ground.
+            float3 facing = abs(n);
+            bool above = facing.y >= max(facing.x, facing.z), alongX = facing.x >= facing.z;
+            float2 q = above ? p.xz : alongX ? p.zy : p.xy;
+            float2 qx = above ? dx.xz : alongX ? dx.zy : dx.xy;
+            float2 qy = above ? dy.xz : alongX ? dy.zy : dy.xy;
+            float white = checker(q / scale, qx / scale, qy / scale);
             base += share * tint * lerp(0.6, 1.0, white);
             roughness += share * 0.95;
         } else if (look == LOOK_MEADOW) {
