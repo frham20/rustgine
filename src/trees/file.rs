@@ -1,5 +1,5 @@
-//! `.tree.toml`: the parameters of a tree, which grow the same tree again, and the
-//! distances at which its levels of detail end. A value that the file lacks is that of the
+//! `.tree.toml`: the parameters of a tree, which grow the same tree again, the materials
+//! of the library that it wears, and the distances at which its levels of detail end. A value that the file lacks is that of the
 //! default tree, and one out of its range comes back into it.
 //!
 //! The `id` of a file tells its tree apart from every other: biomes and maps refer to a
@@ -10,7 +10,7 @@ use super::{
     params::{ConiferParams, Field},
 };
 use crate::{
-    ecs::id::TreeId,
+    ecs::id::{MaterialId, TreeId},
     text_file::{self, Reader},
 };
 use std::{io, path::Path};
@@ -19,6 +19,8 @@ use toml_edit::DocumentMut;
 pub const SUFFIX: &str = ".tree.toml";
 const VERSION: u32 = 1;
 const ID_KEY: &str = "id";
+/// The keys of the materials of the trunk and of the branches, absent without one.
+const MATERIAL_KEYS: [&str; 2] = ["trunk_material", "branch_material"];
 
 /// What the file of a tree keeps: the tree, and how far each of its levels is drawn.
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
@@ -34,6 +36,11 @@ fn document(tree: &Tree, id: TreeId) -> DocumentMut {
     let mut write = |key: &str, field: Field| out[key] = text_file::field(&field);
     copy.params.visit(&mut write);
     copy.lod.visit(&mut write);
+    for (key, material) in MATERIAL_KEYS.into_iter().zip(tree.params.materials()) {
+        if let Some(material) = material {
+            out[key] = text_file::identity(material.bits());
+        }
+    }
     out
 }
 
@@ -47,6 +54,9 @@ fn decode(document: &DocumentMut) -> Result<Tree, String> {
     tree.params.visit(&mut read);
     tree.lod.visit(&mut read);
     failed?;
+    let [trunk, branch] = MATERIAL_KEYS;
+    tree.params.trunk_material = file.identity(trunk)?.and_then(MaterialId::from_bits);
+    tree.params.branch_material = file.identity(branch)?.and_then(MaterialId::from_bits);
     file.identity(ID_KEY)?;
     file.finish()?;
     tree.params = tree.params.clamped();
@@ -92,7 +102,10 @@ mod tests {
     #[test]
     fn a_tree_comes_back_with_its_distances() {
         let tree = Tree {
-            params: ConiferParams::SPRUCE,
+            params: ConiferParams {
+                branch_material: MaterialId::from_bits(5),
+                ..ConiferParams::SPRUCE
+            },
             lod: LodDistances {
                 ends_m: [20.0, 60.0, 150.0, 1800.0],
             },

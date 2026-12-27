@@ -258,6 +258,17 @@ impl EditorState {
         Ok(renamed)
     }
 
+    /// The names of the trees of the library that have the material on their bark.
+    pub fn trees_wearing(&self, material: MaterialId) -> Vec<String> {
+        let library = &self.tree_editor.library;
+        let wears = |name: &&String| {
+            library
+                .saved(name)
+                .is_some_and(|(_, tree)| tree.params.materials().contains(&Some(material)))
+        };
+        library.names().iter().filter(wears).cloned().collect()
+    }
+
     pub fn delete_asset(&mut self, asset: &Asset) -> Result<(), String> {
         match asset {
             Asset::Tree(name) => self.tree_editor.library.delete(name),

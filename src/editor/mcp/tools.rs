@@ -126,6 +126,14 @@ fn asset_values() -> Vec<(&'static str, Value)> {
             ),
         ),
         (
+            "trunk_material",
+            text("Tree: name of the material on the bark of the trunk; \"\" for its own bark."),
+        ),
+        (
+            "branch_material",
+            text("Tree: name of the material on the bark of the branches; \"\" for its own bark."),
+        ),
+        (
             "color",
             color("Material: linear colour, [r, g, b] from 0 to 1."),
         ),

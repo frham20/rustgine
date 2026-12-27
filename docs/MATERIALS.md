@@ -1,6 +1,6 @@
 # Materials
 
-A material says what a surface is made of. The library keeps each one as a `.material.toml` file of the [content folder](CONTENT.md), and the models refer to them ([MODELS](MODELS.md)). There is one kind, the **PBR** material. The data and the file are in `src/materials/` (no Direct3D).
+A material says what a surface is made of. The library keeps each one as a `.material.toml` file of the [content folder](CONTENT.md), and the models refer to them ([MODELS](MODELS.md)), as the trees do for their bark ([TREES](TREES.md#bark)). There is one kind, the **PBR** material. The data and the file are in `src/materials/` (no Direct3D).
 
 ## The data (`materials.rs`)
 
@@ -58,7 +58,7 @@ One file per material. The name of a material is the name of its file and may ch
 
 ## In the Asset Library (`editor/ui/material_panel.rs`, `editor/ui/material_preview.rs`)
 
-**Materials** is the fourth kind of the tree of assets. **Add > Material** makes one without textures. **Rename**, **Duplicate** and **Delete...** work as for the other kinds; the question before a delete says how many models refer to the material. A material is not dragged into the scene.
+**Materials** is the fourth kind of the tree of assets. **Add > Material** makes one without textures. **Rename**, **Duplicate** and **Delete...** work as for the other kinds; the question before a delete says how many models and trees refer to the material. A material is not dragged into the scene.
 
 | Panel | What it does |
 |---|---|

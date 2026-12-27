@@ -154,8 +154,13 @@ fn halve(picture: &Picture, content: Content) -> Picture {
 }
 
 /// Halves the picture until neither side is over `MAX_PICTURE_SIDE`.
-pub fn shrink(mut picture: Picture, content: Content) -> Picture {
-    while picture.size[0].max(picture.size[1]) > MAX_PICTURE_SIDE {
+pub fn shrink(picture: Picture, content: Content) -> Picture {
+    shrink_to(picture, MAX_PICTURE_SIDE, content)
+}
+
+/// Halves the picture until neither side is over `side`.
+pub fn shrink_to(mut picture: Picture, side: u32, content: Content) -> Picture {
+    while picture.size[0].max(picture.size[1]) > side {
         picture = halve(&picture, content);
     }
     picture

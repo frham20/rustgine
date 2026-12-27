@@ -53,6 +53,7 @@ fn view(
     let tall = (tree.max.y - bottom).max(1e-3);
     for (index, triangle) in tree.indices.as_chunks::<3>().0.iter().enumerate() {
         let needles = 3 * index >= tree.needle_start;
+        let part = usize::from(3 * index >= tree.branch_start);
         let vertices = [0, 1, 2].map(|i| tree.vertices[triangle[i] as usize]);
         let corners = vertices.map(|vertex| {
             let (across, near) = flat(vertex.position);
@@ -72,7 +73,7 @@ fn view(
             let texture = if needles {
                 &materials.needles.color
             } else {
-                &materials.bark.color
+                &materials.bark[part].maps.color
             };
             let texel = sample(texture, uv, !needles);
             if texel[3] < 128 {
@@ -152,6 +153,7 @@ pub fn billboard(tree: &TreeMesh, materials: &Materials) -> Billboard {
         mesh: TreeMesh {
             vertices,
             indices,
+            branch_start: 0,
             needle_start: 0,
             skeleton: tree.skeleton.clone(),
             min,

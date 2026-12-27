@@ -228,6 +228,8 @@ struct TreeSurface {
     float2 uv : TEXCOORD;
     // Where the `+z` of the tree points on the map, `x` then `z`.
     nointerpolation float2 forward : HEADING;
+    // The place from the camera, which the relief of the bark takes its basis from.
+    float3 toSurface : SURFACE;
 };
 
 // The copies of a conifer: `scattered` holds where the foot of each stands and its height. `shade`
@@ -299,11 +301,13 @@ TreeSurface model_tree_vs(ModelVertex v, float shade : OCCLUSION, uint instance 
     o.base = color;
     o.uv = uv;
     o.forward = forward;
+    o.toSurface = world - camera.xyz;
     return o;
 }
 
-// The bark and the far triangle have no picture: the others are cut out of theirs. The sample is
-// taken outside the branches, which need the derivatives of the coordinates.
+// The far triangle has no picture, and the bark has one only where it wears a material: the
+// others are cut out of theirs. The sample is taken outside the branches, which need the
+// derivatives of the coordinates.
 GBuffer model_tree_ps(TreeSurface input) {
     float4 texel = modelColor.SampleBias(wrapSampler, input.uv, textureDetail.y);
     float3 base = input.base;
@@ -313,6 +317,10 @@ GBuffer model_tree_ps(TreeSurface input) {
     float3 n = normalize(input.normal);
     // The metal of the trees, which is none; a billboard holds there what light reaches it.
     float metal = 0;
+    if ((modelBits >> SHADING) == BARK && (modelBits & HAS_NORMAL)) {
+        float3 bump = modelNormal.SampleBias(wrapSampler, input.uv, textureDetail.y).rgb;
+        n = bumped(n, input.toSurface, input.uv, bump, materialNormalStrength);
+    }
     if (modelBits & HAS_COLOR) {
         clip(texel.a - materialCutoff);
         if ((modelBits >> SHADING) == BILLBOARD) {

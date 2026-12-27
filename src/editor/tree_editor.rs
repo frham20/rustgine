@@ -4,8 +4,10 @@
 
 use super::asset_folder::AssetFolder;
 use crate::{
+    ecs::id::MaterialId,
     renderer::TreePreview,
     trees::{
+        bark::Assigned,
         file::Tree,
         lod::LodDistances,
         map_model::billboard_view,
@@ -52,10 +54,14 @@ pub struct TreeEditor {
     /// What the last export wrote.
     pub export_report: Option<String>,
     /// What the mesh was grown from.
-    grown: (ConiferParams, Shown),
+    grown: (ConiferParams, Shown, u64),
     mesh: TreeMesh,
     materials: Materials,
-    materials_key: [f32; 3],
+    materials_key: (([f32; 3], [Option<MaterialId>; 2]), u64),
+    /// Where the materials of the library and their textures are.
+    content: Option<PathBuf>,
+    /// Changes when a material of the library that the tree wears does.
+    pub bark_stamp: u64,
     /// The atlas of the billboard while the billboard is shown: its colours, then its light.
     billboard: Option<[Texture; 2]>,
     /// Changes with the mesh, so that the renderer knows to take it again.
@@ -75,15 +81,17 @@ impl TreeEditor {
             camera: OrbitCamera::framing(params.height_m),
             turntable: false,
             shown: Shown::default(),
-            library: AssetFolder::new(content),
+            library: AssetFolder::new(content.clone()),
             export: ExportSettings::default(),
             export_asked: false,
             exported: None,
             export_report: None,
-            grown: (params, Shown::default()),
+            grown: (params, Shown::default(), 0),
             mesh: generate(&params, Detail::Full),
-            materials: Materials::new(&params),
-            materials_key: Materials::key(&params),
+            materials: Materials::new(&params, [None, None]),
+            materials_key: (Materials::key(&params), 0),
+            content,
+            bark_stamp: 0,
             billboard: None,
             serial: 0,
             size: None,
@@ -106,6 +114,11 @@ impl TreeEditor {
         self.frame();
     }
 
+    /// The content folder, where the materials of the trees are.
+    pub fn content(&self) -> Option<&Path> {
+        self.content.as_deref()
+    }
+
     /// The mesh that the preview shows.
     pub fn mesh(&self) -> &TreeMesh {
         &self.mesh
@@ -124,9 +137,9 @@ impl TreeEditor {
         if self.turntable {
             self.camera.yaw += seconds.min(0.1) * 0.5;
         }
-        if (self.params, self.shown) != self.grown {
+        if (self.params, self.shown, self.bark_stamp) != self.grown {
             self.params = self.params.clamped();
-            self.grown = (self.params, self.shown);
+            self.grown = (self.params, self.shown, self.bark_stamp);
             self.grow();
             self.serial += 1;
         }
@@ -134,9 +147,11 @@ impl TreeEditor {
     }
 
     fn grow(&mut self) {
-        let key = Materials::key(&self.params);
+        let key = (Materials::key(&self.params), self.bark_stamp);
         if key != self.materials_key {
-            self.materials = Materials::new(&self.params);
+            let assigned = Assigned::of(self.content.as_deref(), &self.params);
+            let bark = assigned.map(|bark| bark.map(Assigned::bark));
+            self.materials = Materials::new(&self.params, bark);
             self.materials_key = key;
         }
         let detail = match self.shown {
@@ -144,7 +159,8 @@ impl TreeEditor {
             Shown::Lod2 => Detail::Low,
             Shown::Lod0 | Shown::Billboard => Detail::Full,
         };
-        let mesh = generate(&self.params, detail);
+        let mut mesh = generate(&self.params, detail);
+        mesh.tile_bark(self.materials.tiling());
         (self.mesh, self.billboard) = if self.shown == Shown::Billboard {
             let (quad, atlas) = billboard_view(&mesh, &self.materials);
             (quad, Some(atlas))
@@ -173,7 +189,8 @@ impl TreeEditor {
 
     /// Writes the tree, as the export settings have it, to a `.usdz` file.
     pub fn export_to(&mut self, path: &Path) -> Result<(), String> {
-        let package = write_usdz(&self.params, self.export, path)?;
+        let content = self.content.as_deref();
+        let package = write_usdz(&self.params, content, self.export, path)?;
         let levels: Vec<String> = package
             .levels
             .iter()
@@ -191,13 +208,16 @@ impl TreeEditor {
     }
 }
 
-/// Writes a tree to a `.usdz` file, as `settings` say.
+/// Writes a tree to a `.usdz` file, as `settings` say, with the materials of the content
+/// folder `content` on its bark.
 pub fn write_usdz(
     params: &ConiferParams,
+    content: Option<&Path>,
     settings: ExportSettings,
     path: &Path,
 ) -> Result<usd::Package, String> {
-    let package = usd::package(params, settings).map_err(|error| error.to_string())?;
+    let bark = Assigned::of(content, params).map(|bark| bark.map(Assigned::bark));
+    let package = usd::package(params, bark, settings).map_err(|error| error.to_string())?;
     // Beside the file first, so that a failure does not lose the old one.
     let partial = path.with_extension("partial");
     fs::write(&partial, &package.bytes)

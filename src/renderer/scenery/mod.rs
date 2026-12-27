@@ -14,7 +14,7 @@ use self::meshes::{outer_ranges, GpuMesh};
 use super::models::{picture_levels, Models, Scattered};
 use crate::{
     biomes::biome::{Biome, TreeKind},
-    cache,
+    cache, content,
     ecs::id::ModelId,
     gpu::{transition, uav_barrier, Descriptors},
     models::model::{Distances, Model, TREE_LEVELS},
@@ -435,6 +435,8 @@ pub(super) struct Landscape {
     distances: Vec<LodDistances>,
     scenery: Scenery,
     last_view: Option<ForestView>,
+    /// Whether a material that one of the conifers wears has changed since it was grown.
+    stale: bool,
     /// Whether any water may be on screen in the frame that is recorded.
     water_visible: bool,
     /// The patches of lakes and rivers that it draws.
@@ -466,7 +468,8 @@ impl Landscape {
             .iter()
             .map(|tree| match tree.kind {
                 TreeKind::Conifer { params, .. } => {
-                    let (model, _) = cache::conifer(&params, cooked.as_deref());
+                    let content = content::root();
+                    let (model, _) = cache::conifer(&params, content.as_deref(), cooked.as_deref());
                     Grown::Conifer(params, Arc::new(model))
                 }
                 TreeKind::Model { id, .. } => Grown::Model(id),
@@ -485,6 +488,7 @@ impl Landscape {
                 .collect(),
             pipes,
             last_view: None,
+            stale: false,
             water_visible: false,
             inland_patches: InlandPatches::default(),
         };
@@ -495,7 +499,8 @@ impl Landscape {
     /// Whether the trees on screen are those of `biome`: the conifers grown from its
     /// parameters, and its models.
     pub(super) fn shows(&self, biome: &Biome) -> bool {
-        self.sets.len() == biome.trees.len()
+        !self.stale
+            && self.sets.len() == biome.trees.len()
             && self
                 .sets
                 .iter()
@@ -559,7 +564,16 @@ impl Landscape {
         }
         // The commands that cull the forest hold the parts of the models.
         self.last_view = None;
+        self.stale = false;
         Ok(())
+    }
+
+    /// Takes note that the materials of the library changed: a conifer that wears one is
+    /// no longer what the biome shows.
+    pub(super) fn materials_changed(&mut self) {
+        self.stale |= self.sets.iter().any(
+            |set| matches!(set, Species::Conifer(params, _) if params.materials() != [None, None]),
+        );
     }
 
     /// Draws each tree as far as its own distances say, from the next frame. They

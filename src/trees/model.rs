@@ -76,6 +76,8 @@ impl Detail {
 pub struct TreeMesh {
     pub vertices: Vec<Vertex>,
     pub indices: Vec<u32>,
+    /// Where the triangles of the branches start in `indices`, after those of the trunk.
+    pub branch_start: usize,
     /// Where the triangles of the needles start in `indices`.
     pub needle_start: usize,
     /// The trunk and the branches as lines, for the skeleton view.
@@ -87,6 +89,18 @@ pub struct TreeMesh {
 impl TreeMesh {
     pub fn triangle_count(&self) -> usize {
         self.indices.len() / 3
+    }
+
+    /// Stretches the coordinates of the bark by how many times the pictures of the trunk
+    /// and of the branches repeat (`Materials::tiling`).
+    pub fn tile_bark(&mut self, [trunk, branches]: [[f32; 2]; 2]) {
+        let end = |indices: &[u32]| indices.iter().max().map_or(0, |&last| last as usize + 1);
+        let trunk_end = end(&self.indices[..self.branch_start]);
+        let bark_end = end(&self.indices[..self.needle_start]);
+        for (i, vertex) in self.vertices[..bark_end].iter_mut().enumerate() {
+            let tiling = if i < trunk_end { trunk } else { branches };
+            vertex.uv *= Vec2::from(tiling);
+        }
     }
 
     /// The cards of needles, two triangles each.
@@ -302,6 +316,7 @@ pub fn generate(params: &ConiferParams, detail: Detail) -> TreeMesh {
         |_| 1.0,
     );
     skeleton.push(trunk);
+    let branch_start = bark.indices.len();
 
     let golden = 2.399_963;
     let steps = 8usize;
@@ -441,6 +456,7 @@ pub fn generate(params: &ConiferParams, detail: Detail) -> TreeMesh {
     TreeMesh {
         vertices,
         indices,
+        branch_start,
         needle_start,
         skeleton,
         min,

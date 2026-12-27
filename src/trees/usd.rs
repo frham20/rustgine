@@ -7,6 +7,7 @@
 //! written with its row 0 at the bottom.
 
 use super::{
+    bark::{Bark, BRANCHES, TRUNK},
     billboard::billboard,
     model::{generate, Detail, TreeMesh},
     params::ConiferParams,
@@ -216,7 +217,8 @@ impl Scene {
                 format_args!("token inputs:sourceColorSpace = \"{color_space}\""),
             );
             // The bark repeats round a branch and along it.
-            let wrap = if name == "Bark" { "repeat" } else { "clamp" };
+            let bark = matches!(name, "Bark" | "Trunk" | "Branches");
+            let wrap = if bark { "repeat" } else { "clamp" };
             self.line(depth + 2, format_args!("token inputs:wrapS = \"{wrap}\""));
             self.line(depth + 2, format_args!("token inputs:wrapT = \"{wrap}\""));
             if let Input::Normal = input {
@@ -299,15 +301,23 @@ impl Scene {
 /// The package of the trees that `params` and `settings` describe.
 pub fn package(
     params: &ConiferParams,
+    bark: [Option<Bark>; 2],
     settings: ExportSettings,
 ) -> Result<Package, png::EncodingError> {
     let count = settings.variations.clamp(1, MAX_VARIATIONS);
-    let materials = Materials::new(params);
+    let materials = Materials::new(params, bark);
+    // The trunk and the branches are one mesh while they wear the same.
+    let split = params.trunk_material != params.branch_material;
+    let grown = |tree: &ConiferParams, detail| {
+        let mut mesh = generate(tree, detail);
+        mesh.tile_bark(materials.tiling());
+        mesh
+    };
     let trees: Vec<(ConiferParams, TreeMesh)> = (0..count)
         .map(|i| {
             let mut tree = params.clamped();
             tree.seed = tree.seed.wrapping_add(i);
-            (tree, generate(&tree, Detail::Full))
+            (tree, grown(&tree, Detail::Full))
         })
         .collect();
     let root = if count == 1 { "Tree" } else { "Trees" };
@@ -346,25 +356,35 @@ pub fn package(
     scene.line(0, "{");
     scene.line(1, "def Scope \"Materials\"");
     scene.line(1, "{");
-    scene.material(
-        2,
-        &scope,
-        "Bark",
+    let barks: &[(&str, &str, usize)] = if split {
         &[
-            (
-                Input::Color { cut_out: false },
-                "bark_color",
-                &materials.bark.color,
-            ),
-            (Input::Normal, "bark_normal", &materials.bark.normal),
-            (
-                Input::Roughness,
-                "bark_roughness",
-                &materials.bark_roughness,
-            ),
-        ],
-        1.0,
-    )?;
+            ("Trunk", "trunk", TRUNK),
+            ("Branches", "branches", BRANCHES),
+        ]
+    } else {
+        &[("Bark", "bark", TRUNK)]
+    };
+    for &(name, file, at) in barks {
+        let bark = &materials.bark[at];
+        // A file has the upper end of a picture first.
+        let [color, normal, roughness] =
+            [&bark.maps.color, &bark.maps.normal, &bark.roughness].map(Texture::flipped);
+        scene.material(
+            2,
+            &scope,
+            name,
+            &[
+                (
+                    Input::Color { cut_out: false },
+                    &format!("{file}_color"),
+                    &color,
+                ),
+                (Input::Normal, &format!("{file}_normal"), &normal),
+                (Input::Roughness, &format!("{file}_roughness"), &roughness),
+            ],
+            1.0,
+        )?;
+    }
     scene.material(
         2,
         &scope,
@@ -429,13 +449,21 @@ pub fn package(
             let mesh = if detail == Detail::Full {
                 full
             } else {
-                reduced = generate(tree_params, detail);
+                reduced = grown(tree_params, detail);
                 &reduced
             };
             scene.line(depth + 1, format_args!("\"{name}\" {{"));
             let (bark, needles) = mesh.indices.split_at(mesh.needle_start);
-            let material = format!("{scope}/Bark");
-            scene.mesh(depth + 2, "Bark", &material, mesh, bark, false);
+            if split {
+                let (trunk, branches) = bark.split_at(mesh.branch_start);
+                for (name, indices) in [("Trunk", trunk), ("Branches", branches)] {
+                    let material = format!("{scope}/{name}");
+                    scene.mesh(depth + 2, name, &material, mesh, indices, false);
+                }
+            } else {
+                let material = format!("{scope}/Bark");
+                scene.mesh(depth + 2, "Bark", &material, mesh, bark, false);
+            }
             let material = format!("{scope}/Needles");
             scene.mesh(depth + 2, "Foliage", &material, mesh, needles, true);
             scene.line(depth + 1, "}");
