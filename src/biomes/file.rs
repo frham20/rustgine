@@ -10,7 +10,7 @@
 //! [[trees]]
 //! name = "Pine"
 //! tree = "5be0447ac1d2903f"
-//! density = 0.6
+//! forest_density = 0.6
 //! height_min = 11.0
 //!
 //! [[trees]]
@@ -46,7 +46,7 @@ pub const OLD_EXTENSION: &str = "rgbiome";
 const VERSION: u32 = 1;
 /// The keys of the numbers of a conifer that a biome holds when it names its tree. The
 /// others are those of the tree.
-const SOWING: [&str; 3] = ["density", "height_min", "height_max"];
+const SOWING: [&str; 3] = ["forest_density", "height_min", "height_max"];
 
 /// The key of a number of a tree, `tree.N.key`, as the tree and the key.
 fn of_tree(key: &str) -> Option<(usize, &str)> {

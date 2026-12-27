@@ -492,7 +492,7 @@ impl Biome {
         v("grass_blue", Number(blue, 0.0, 1.0));
         for (i, tree) in self.trees.iter_mut().enumerate() {
             v(
-                &format!("tree.{i}.density"),
+                &format!("tree.{i}.forest_density"),
                 Number(&mut tree.density, 0.0, MAX_TREE_DENSITY),
             );
             match &mut tree.kind {
@@ -629,6 +629,20 @@ mod tests {
         assert_eq!(biome.density(), 0.75);
         assert_eq!(with_densities(&[0.75, 0.5]).density(), 1.0);
         assert_eq!(Biome::default().density(), 0.0);
+    }
+
+    /// A file holds the numbers of a tree in one table with those of its shape: no two
+    /// may have the same key.
+    #[test]
+    fn no_two_numbers_of_a_biome_have_the_same_key() {
+        let mut biome = with_densities(&[0.5]);
+        let mut keys = Vec::new();
+        biome.visit(&mut |key, _| keys.push(key.to_owned()));
+        biome.visit_lod(&mut |key, _| keys.push(key.to_owned()));
+        let count = keys.len();
+        keys.sort();
+        keys.dedup();
+        assert_eq!(keys.len(), count);
     }
 
     #[test]
