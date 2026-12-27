@@ -16,9 +16,6 @@ static const uint LOOK_SCREE = 4;
 static const uint LOOK_SNOW = 5;
 
 // The layers, each at its slot, whatever its place in the stack.
-static const uint GROUND_LAYERS = 16;
-static const uint GROUND_VECTORS = 6;
-
 float4 layerData(uint slot, uint at) { return groundLayers[GROUND_VECTORS * slot + at]; }
 uint layerLook(uint slot) { return uint(layerData(slot, 5).w); }
 bool layerGrass(uint slot) { return (groundGrass >> slot) & 1; }

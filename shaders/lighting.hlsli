@@ -1,5 +1,10 @@
 #pragma once
 
+// A layer of the ground has a slot, and `GROUND_VECTORS` vectors of the frame say what
+// it is, as many as `GROUND_VECTORS` of `src/scene.rs`.
+static const uint GROUND_LAYERS = 16;
+static const uint GROUND_VECTORS = 6;
+
 cbuffer Frame : register(b0) {
     column_major float4x4 viewProjection;
     column_major float4x4 lightProjection[5]; // The four cascades, then the layer of what moves.
@@ -37,9 +42,9 @@ cbuffer Frame : register(b0) {
     // Three float4 per light: place and range; colour times intensity and the cosine
     // of the inner cone; direction and the cosine of the outer cone (-2: a point).
     float4 lights[96];
-    // The layers of the ground of the map, as `GroundConstants` of `src/scene.rs`: seven
-    // vectors for each of the sixteen slots, then the slots of the stack from the bottom up.
-    float4 groundLayers[112];
+    // The layers of the ground of the map, as `GroundConstants` of `src/scene.rs`: the
+    // vectors of each slot, then the slots of the stack from the bottom up.
+    float4 groundLayers[GROUND_VECTORS * GROUND_LAYERS];
     uint4 groundOrder[4];
     uint groundCount;     // Layers in the stack.
     uint groundGrass;     // Bit of each slot whose layer grass grows on.
