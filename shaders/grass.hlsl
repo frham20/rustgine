@@ -417,7 +417,7 @@ GBuffer plainBlade(GrassVertex input, bool front) {
     float3 base = meadowBladeColor(variation);
     base *= lerp(0.30, 1.0, pow(saturate(input.bladeHeight), 1.5));
     if (input.groundBlend > 0.0) {
-        base = lerp(base, meadowCanopyColor(meadowVariation(input.world.xz, 0)), input.groundBlend);
+        base = lerp(base, MEADOW_CANOPY_COLOR, input.groundBlend);
     }
     float material = lerp(MATERIAL_GRASS, MATERIAL_MATTE_GROUND, input.groundBlend);
     float3 color = grassBiomes[2 * biomeIn(input.kind)].rgb;
@@ -519,8 +519,8 @@ GBuffer grass_ps(GrassVertex input, bool front : SV_IsFrontFace) {
         base *= part == PART_LEAF ? lerp(0.6, 1.0, along) : lerp(0.30, 1.0, pow(along, 1.5));
     }
     if (input.groundBlend > 0.0) {
-        float3 canopy = meadowCanopyColor(meadowVariation(input.world.xz, 0));
-        base = lerp(base, green ? canopy : lerp(canopy, base, 0.5), input.groundBlend);
+        base = lerp(base, green ? MEADOW_CANOPY_COLOR : lerp(MEADOW_CANOPY_COLOR, base, 0.5),
+                    input.groundBlend);
     }
     float material = lerp(MATERIAL_GRASS, MATERIAL_MATTE_GROUND, input.groundBlend);
     base = green ? tintMeadow(base, grassBiomes[2 * biome].rgb) : base;

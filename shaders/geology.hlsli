@@ -63,11 +63,9 @@ float3 sampleFamily(uint firstLayer, float selector, float repeatMeters, float2 
                 sampleTile(firstLayer + variant + 1, uv, dx / repeatMeters, dy / repeatMeters), t);
 }
 
-// The ground at a place with a unit normal: the layers that lie there, composed. From
-// far, the looks of the program of the meadow, the forest floor, the earth and the
-// tiles of the rock turn into `farColor`, `farBlend` of the way. A pixel shader calls
-// it outside any branch, as it takes the derivatives of `p`.
-GeologySurface groundSurfaceAt(float3 p, float3 n, float3 farColor, float farBlend, bool painted) {
+// The ground at a place with a unit normal: the layers that lie there, composed. A pixel
+// shader calls it outside any branch, as it takes the derivatives of `p`.
+GeologySurface groundSurfaceAt(float3 p, float3 n, bool painted) {
     float3 dx = ddx(p), dy = ddy(p);
     float footprint = max(length(dx.xz), length(dy.xz));
     float2 xz = p.xz;
@@ -89,11 +87,10 @@ GeologySurface groundSurfaceAt(float3 p, float3 n, float3 farColor, float farBle
     float distanceBlend = smoothstep(8.0, 38.0, distance(camera.xyz, p));
     // This blend stands for the blades at a distance, and goes with them.
     float canopyGrass = grassOff != 0 ? 0 : 0.58 * distanceBlend * grass;
-    float3 canopyColor = meadowCanopyColor(meadowVariation(xz, footprint));
 
     // The looks of the program that are tiles, their share, and the materials and colours.
     float3 base = 0, own = 0, gradient = 0;
-    float baseShare = 0, roughness = 0;
+    float roughness = 0;
     // What the program draws of the rock, the scree and the snow, weighted by the tint
     // of their layers, and their shares.
     float3 rockTint = 0, screeTint = 0, snowTint = 0;
@@ -109,30 +106,24 @@ GeologySurface groundSurfaceAt(float3 p, float3 n, float3 farColor, float farBle
         // Of a look of the program: how much larger than its own its pictures repeat.
         float scale = layerData(slot, 1).x;
         if (look == LOOK_MEADOW) {
-            float3 meadow = 0;
-            float variation = meadowVariation(xz, footprint);
-            [branch] if (farBlend < 1) {
-                float selector = 0.55 * (1.0 - place.moisture) + 1.3 * variation - 0.30;
-                meadow = sampleFamily(0, selector, 2.0 * scale, xz, dx.xz, dy.xz);
-            }
-            // The same meadow palette as the blades as their coverage thins.
-            meadow = lerp(meadow, meadowCanopyColor(variation), canopyGrass);
+            // One picture, so that a meadow is of one colour all over.
+            float repeat = 2.0 * scale;
+            float3 meadow = sampleTile(0, xz / repeat, dx.xz / repeat, dy.xz / repeat);
+            // The same colour as the blades as their coverage thins.
+            meadow = lerp(meadow, MEADOW_CANOPY_COLOR, canopyGrass);
             base += share * tint * tintMeadow(meadow, layerGrassColor(slot));
-            baseShare += share;
             roughness += share * 0.97;
         } else if (look == LOOK_FOREST_FLOOR) {
             float variation = filteredMottling(xz * 0.069 + float2(75, 29), footprint * 0.069);
             float litter = 1.45 * variation + 0.45 * (1.0 - place.moisture) - 0.25;
-            [branch] if (farBlend < 1) base += share * tint * sampleFamily(4, litter, 1.7 * scale, xz, dx.xz, dy.xz);
-            baseShare += share;
+            base += share * tint * sampleFamily(4, litter, 1.7 * scale, xz, dx.xz, dy.xz);
             roughness += share * 0.98;
         } else if (look == LOOK_EARTH) {
             float variation = filteredMottling(xz * 0.058 + float2(34, 12), footprint * 0.058);
             float selector = 1.4 * variation + 0.42 * slope - 0.24;
             // Under the water, the sand and the gravel only: not the compacted earth.
             selector = lerp(lerp(0.34, 1.0, saturate(selector)), selector, dry);
-            [branch] if (farBlend < 1) base += share * tint * sampleFamily(8, selector, 1.35 * scale, xz, dx.xz, dy.xz);
-            baseShare += share;
+            base += share * tint * sampleFamily(8, selector, 1.35 * scale, xz, dx.xz, dy.xz);
             roughness += share * 0.94;
         } else if (look == LOOK_ROCK) {
             // Some of the ground of the slope shows through the rock.
@@ -140,8 +131,7 @@ GeologySurface groundSurfaceAt(float3 p, float3 n, float3 farColor, float farBle
             // Under the water, the limestone and the shale only: not the lichen.
             float selector = 1.5 * variation - 0.25;
             selector = lerp(min(selector, 0.30), selector, dry);
-            [branch] if (farBlend < 1) base += 0.2 * share * tint * sampleFamily(12, selector, 3.6 * scale, xz, dx.xz, dy.xz);
-            baseShare += 0.2 * share;
+            base += 0.2 * share * tint * sampleFamily(12, selector, 3.6 * scale, xz, dx.xz, dy.xz);
             rockTint += 0.8 * share * tint;
             rockShare += 0.8 * share;
         } else if (look == LOOK_SCREE) {
@@ -153,23 +143,15 @@ GeologySurface groundSurfaceAt(float3 p, float3 n, float3 farColor, float farBle
             snowShare += share;
         } else {
             LayerSample one = layerTriplanar(slot, p, dx, dy, w);
-            // The broad masses of a cliff, which one repeating picture does not have.
-            one.color *= lerp(1, lerp(0.82, 1.18, mass), smoothstep(30.0, 50.0, place.slope));
             // Where grass grows on it, it takes the green of the blades as they thin.
             if (layerGrass(slot)) {
-                one.color = tintMeadow(lerp(one.color, canopyColor, canopyGrass), layerGrassColor(slot));
+                one.color = tintMeadow(lerp(one.color, MEADOW_CANOPY_COLOR, canopyGrass), layerGrassColor(slot));
             }
             own += share * one.color;
             gradient += share * one.gradient;
             roughness += share * one.roughness;
         }
     }
-
-    // Retain broad color variation past the distance where the texture mips average out.
-    float broadVariation = lerp(0.78, 1.12, filteredMottling(xz * 0.007 + 7, footprint * 0.007));
-    // Distant slopes resolve into forest floor and broad rock faces as the individual
-    // tile variations become too small to distinguish. What was painted keeps its look.
-    base = lerp(base * broadVariation, farColor * baseShare, farBlend * (1 - paint.coverage));
 
     // Only what a pixel shows is worked out: the rock for a cliff, the gravel for a
     // scree, the snow for a snow field.
@@ -180,7 +162,7 @@ GeologySurface groundSurfaceAt(float3 p, float3 n, float3 farColor, float farBle
     float4 foldField = 0;
     [branch] if (rockShare > 0 || snowShare > 0) foldField = geologyNoise(strike * 0.014, bed * 0.014, dx, dy);
     float fold = foldField.w;
-    float3 color = base + own * broadVariation;
+    float3 color = base + own;
     [branch] if (rockShare > 0) {
         float4 beds = geologyNoise(strike * 0.012 + 1.3*foldField, bed * 0.051 + 2.6*foldField, dx, dy);
         float4 joint = geologyNoise((strike + 0.34*y)*0.035 + foldField*1.9, (bed - 0.15*strike)*0.009 + massField*1.9, dx, dy);

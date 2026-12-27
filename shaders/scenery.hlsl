@@ -27,24 +27,9 @@ Surface land_vs(Vertex v) {
     return projectSurface(v.p, v.n, 0);
 }
 
+// The layers of the map go on beyond it.
 GeologySurface mountainSurface(Surface input) {
-    float3 n = normalize(input.normal);
-    float mountain = smoothstep(lakeLevel + 315, lakeLevel + 835, input.world.y) + 0.7 * (1 - n.y);
-    float2 grainUV = input.world.xz * 0.0045;
-    float grain = filteredMottling(grainUV, max(length(ddx(grainUV)),length(ddy(grainUV))));
-    float3 green = float3(0.043, 0.083, 0.043), stony = float3(0.24, 0.23, 0.195);
-    float3 base = lerp(green, stony, smoothstep(0.25, 0.85, mountain + 0.18 * grain));
-    base *= 0.8 + 0.4 * grain;
-    // Start from the terrain's palette at the edge of the map, so that its border
-    // does not show.
-    float footprint = max(length(ddx(input.world.xz)), length(ddy(input.world.xz)));
-    float beyond = length(max(abs(input.world.xz) - mapExtent.w, 0));
-    float join = 1 - smoothstep(600, 2500, beyond);
-    if (join > 0) base = lerp(base, distantHillside(input.world, n, footprint), join);
-    base = lerp(SUBMERGED_GROUND, base, dryGround(input.world.y));
-    // The layers of the map go on beyond it; those that have the look of the program
-    // for their ground take the colours of the mountains.
-    return groundSurfaceAt(input.world, n, base, 1, false);
+    return groundSurfaceAt(input.world, normalize(input.normal), false);
 }
 
 GBuffer land_ps(Surface input) {

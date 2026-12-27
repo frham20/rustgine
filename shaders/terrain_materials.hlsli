@@ -41,20 +41,13 @@ float canopyBlend(float crownPixels) { return 1 - smoothstep(0.8, 4.0, crownPixe
 // it from 4.5 m.
 static const float SHORE_WET_M = 0.3;
 float dryGround(float y) { return smoothstep(lakeLevel + SHORE_WET_M, lakeLevel + 4.5, y); }
-// What a bed looks like from afar, once its sand and gravel are too small to see.
-static const float3 SUBMERGED_GROUND = float3(0.24, 0.215, 0.165);
-
 float3 meadowBladeColor(float variation) {
     return lerp(float3(0.024, 0.068, 0.016), float3(0.103, 0.175, 0.038), variation);
 }
 
-float meadowVariation(float2 xz, float footprint) {
-    return filteredMottling(xz * 0.051 + float2(14, 91), footprint * 0.051);
-}
-
-float3 meadowCanopyColor(float variation) {
-    return meadowBladeColor(lerp(0.25, 0.75, variation)) * 0.68;
-}
+// The colour of a meadow seen from too far for its blades: the middle of their palette,
+// shaded by one another.
+static const float3 MEADOW_CANOPY_COLOR = float3(0.0432, 0.0826, 0.0184);
 
 float3 tintMeadow(float3 base, float3 scale) {
     [branch] if (all(scale == 1.0)) return base;
@@ -74,15 +67,3 @@ float3 tintMeadow(float3 base, float3 scale) {
     return tinted;
 }
 
-// The colour that slopes take once the individual tiles are too small to see.
-float3 distantHillside(float3 world, float3 n, float footprint) {
-    float2 xz = world.xz;
-    float timber = 1 - smoothstep(lakeLevel + 350, lakeLevel + 510, world.y);
-    float grain = filteredMottling(xz * 0.004, footprint * 0.004);
-    float3 rock = lerp(float3(0.15,0.155,0.145), float3(0.31,0.30,0.255), grain);
-    float bare = smoothstep(0.32, 0.78, length(n.xz) + 0.45 * (1 - timber));
-    float3 hillside = lerp(float3(0.086, 0.141, 0.042), rock, bare);
-    hillside = lerp(hillside, float3(0.030,0.068,0.039), timber * (1 - bare) * 0.86);
-    hillside = lerp(SUBMERGED_GROUND, hillside, dryGround(world.y));
-    return hillside * (0.86 + 0.25 * grain);
-}

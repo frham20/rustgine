@@ -43,10 +43,7 @@ TerrainOutput terrain_vs(uint vertex : SV_VertexID, uint instance : SV_InstanceI
 // and their colour. A pixel shader calls it outside any branch, as it takes the
 // derivatives of `world`.
 GBuffer terrainSurface(float3 world, float3 n) {
-    float footprint = max(length(ddx(world.xz)), length(ddy(world.xz)));
-    float range = distance(camera.xyz, world);
-    GeologySurface ground = groundSurfaceAt(world, n, distantHillside(world, n, footprint),
-                                            0.94 * smoothstep(140, 750, range), true);
+    GeologySurface ground = groundSurfaceAt(world, n, true);
     return materialSample(ground.color, ground.normal, 0, ground.roughness, MATERIAL_MATTE_GROUND);
 }
 
