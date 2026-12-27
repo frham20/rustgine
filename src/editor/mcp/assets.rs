@@ -1,11 +1,12 @@
 //! The tools of the Asset Library: its trees, biomes, models, materials and textures,
-//! and the biome of the map. What they change is written at once, as the library does
+//! and the biomes of the map. What they change is written at once, as the library does
 //! for what the user changes in it, but for a tree or a biome that is open with edits of
 //! the user's, which they leave alone unless told to lose them.
 
 use super::{
     args::{described, rounded, Args, Setter},
     scene::absolute,
+    terrain::find_layer,
     Answer, Context, Outcome, Pending,
 };
 use crate::{
@@ -31,6 +32,7 @@ use crate::{
         model::{Model, MAX_LEVELS},
         settings,
     },
+    terrain::ground::Ground,
     textures::{self, Compression, Kind, KINDS},
     trees::{
         file::Tree,
@@ -449,8 +451,10 @@ fn model_users(state: &EditorState, id: ModelId) -> Vec<String> {
         })
         .map(|name| format!("biome {name}"))
         .collect();
-    if state.map.biome.models().any(|model| model == id) {
-        users.push("the biome of the map".into());
+    for biome in &state.map.ground.biomes {
+        if biome.models().any(|model| model == id) {
+            users.push(format!("biome {} of the map", biome.name));
+        }
     }
     let entities = state.entities.components::<ModelComponent>();
     let shown = entities.filter(|(_, component)| component.model == Some(id));
@@ -509,8 +513,10 @@ fn tree_users(state: &EditorState, name: &str) -> Vec<String> {
         .filter(|biome| (state.current_biome(biome)).is_ok_and(|biome| grows(&biome)))
         .map(|biome| format!("biome {biome}"))
         .collect();
-    if grows(&state.map.biome) {
-        users.push("the biome of the map".into());
+    for biome in &state.map.ground.biomes {
+        if grows(biome) {
+            users.push(format!("biome {} of the map", biome.name));
+        }
     }
     users
 }
@@ -1045,19 +1051,48 @@ pub fn export_tree(context: &mut Context, args: Args) -> Answer {
     ))
 }
 
+/// The place among the biomes of the ground of the one that a tool means: that of the
+/// layer it names, if it has one, or else the only one of the map.
+fn meant(ground: &Ground, layer: Option<u8>) -> Result<Option<usize>, String> {
+    if let Some(slot) = layer {
+        return Ok(ground.biome_on(slot).map(|(at, _)| at));
+    }
+    let grown: Vec<usize> = ground.grown().map(|(at, _)| at).collect();
+    match grown[..] {
+        [at] => Ok(Some(at)),
+        [] if ground.biomes.len() == 1 => Ok(Some(0)),
+        _ => Err("The map does not have one biome only: give `layer`.".into()),
+    }
+}
+
+/// A biome of the map, with the layers that grow it.
+fn map_biome_value(state: &EditorState, at: usize) -> Value {
+    let ground = &state.map.ground;
+    let biome = &ground.biomes[at];
+    let layers: Vec<&str> = (ground.layers.iter())
+        .filter(|layer| layer.biome.as_deref() == Some(&biome.name))
+        .map(|layer| layer.name.as_str())
+        .collect();
+    let mut value = biome_value(state, biome);
+    value["layers"] = json!(layers);
+    value
+}
+
 pub fn get_biome(context: &mut Context, args: Args) -> Answer {
-    args.only(&["asset"])?;
+    args.only(&["asset", "layer"])?;
     let state = &*context.state;
-    let biome = match args.text("asset")? {
-        Some(name) => {
-            let Asset::Biome(name) = find(state, "biome", name)? else {
-                return Err("It is not a biome.".into());
-            };
-            state.current_biome(&name)?
-        }
-        None => state.map.biome.clone(),
-    };
-    Ok(Outcome::json(&biome_value(state, &biome)))
+    if let Some(name) = args.text("asset")? {
+        let Asset::Biome(name) = find(state, "biome", name)? else {
+            return Err("It is not a biome.".into());
+        };
+        let biome = state.current_biome(&name)?;
+        return Ok(Outcome::json(&biome_value(state, &biome)));
+    }
+    let ground = &state.map.ground;
+    let layer = args.text("layer")?;
+    let layer = layer.map(|name| find_layer(ground, name)).transpose()?;
+    let at = meant(ground, layer)?.ok_or("That layer grows no biome.")?;
+    Ok(Outcome::json(&map_biome_value(state, at)))
 }
 
 /// Sets the sizes and the share of an entry of a biome.
@@ -1191,6 +1226,7 @@ fn edit_biome(state: &EditorState, biome: &mut Biome, args: Args) -> Result<(), 
 pub fn set_biome(context: &mut Context, args: Args) -> Answer {
     args.only(&[
         "asset",
+        "layer",
         "load",
         "forest_density",
         "grass",
@@ -1201,10 +1237,10 @@ pub fn set_biome(context: &mut Context, args: Args) -> Answer {
     ])?;
     let state = &mut *context.state;
     let load = args.text("load")?;
-    let biome = match args.text("asset")? {
+    let value = match args.text("asset")? {
         Some(name) => {
-            if load.is_some() {
-                return Err("`load` is for the biome of the map.".into());
+            if load.is_some() || args.has("layer") {
+                return Err("`load` and `layer` are for the biomes of the map.".into());
             }
             let asset = find(state, "biome", name)?;
             let Asset::Biome(name) = &asset else {
@@ -1217,25 +1253,46 @@ pub fn set_biome(context: &mut Context, args: Args) -> Answer {
             };
             edit_biome(state, &mut biome, args)?;
             state.write_biome(name, biome.clone())?;
-            biome
+            biome_value(state, &biome)
         }
         None => {
-            let mut biome = match load {
-                Some(name) => {
-                    let Asset::Biome(name) = find(state, "biome", name)? else {
-                        return Err("It is not a biome.".into());
-                    };
-                    state.current_biome(&name)?
-                }
-                None => state.map.biome.clone(),
-            };
-            edit_biome(state, &mut biome, args)?;
-            if biome != state.map.biome {
-                state.history.replace_biome(&mut state.map, biome.clone());
-                state.unsaved = true;
+            // Everything is worked out first, so that a mistake leaves the map as it was.
+            let mut ground = state.map.ground.clone();
+            let layer = args.text("layer")?;
+            let layer = layer.map(|name| find_layer(&ground, name)).transpose()?;
+            if let Some(name) = load {
+                let Asset::Biome(name) = find(state, "biome", name)? else {
+                    return Err("It is not a biome.".into());
+                };
+                let biome = state.current_biome(&name)?;
+                let mut grown = ground.layers.iter().filter(|layer| layer.biome.is_some());
+                let only = match (grown.next(), grown.next()) {
+                    (Some(only), None) => Some(only.slot),
+                    _ => None,
+                };
+                let slot = layer.or(only);
+                let slot = slot.ok_or("Give `layer`, the layer that takes the biome.")?;
+                ground.grow(slot, biome, &state.map.trees.placed)?;
             }
-            biome
+            let at = match (meant(&ground, layer)?, layer) {
+                (Some(at), _) => at,
+                // A layer that grew nothing takes a biome of its own.
+                (None, Some(slot)) => {
+                    let mut bare = ground.bare_biome();
+                    // A call that says what the grass is like wants some.
+                    if args.has("grass") {
+                        bare.grass = GrassLook::default();
+                    }
+                    let name = bare.name.clone();
+                    ground.grow(slot, bare, &state.map.trees.placed)?;
+                    ground.biome_named(&name).ok_or("The biome is missing.")?
+                }
+                (None, None) => return Err("Give `layer`.".into()),
+            };
+            edit_biome(state, &mut ground.biomes[at], args)?;
+            state.replace_ground(ground);
+            map_biome_value(state, at)
         }
     };
-    Ok(Outcome::json(&biome_value(state, &biome)))
+    Ok(Outcome::json(&value))
 }

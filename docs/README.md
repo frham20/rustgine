@@ -9,7 +9,7 @@ Written for whoever changes the engine next. The rules of work (language, tests,
 | [RENDERING.md](RENDERING.md) | Passes of a frame, targets, root signatures and registers, shaders, values shared between Rust and HLSL |
 | [TERRAIN.md](TERRAIN.md) | The map, level of detail, surroundings, water, forest, grass, generator, map files |
 | [ROADS.md](ROADS.md) | Roads: points and curves, the ground under them, the tools, the file |
-| [BIOMES.md](BIOMES.md) | The biome of a map: its trees and the look of its grass, `.biome.toml` |
+| [BIOMES.md](BIOMES.md) | Biomes: the trees and the look of the grass of a layer of the ground, `.biome.toml` |
 | [TREES.md](TREES.md) | The tree editor: the generator, levels of detail, `.usdz` export, saved trees, the preview |
 | [ENTITIES.md](ENTITIES.md) | Entities of a scene: identity, names, hierarchy, transform, camera, light and model components |
 | [MODELS.md](MODELS.md) | Models: the USD import, levels of detail and materials, its files, the library |

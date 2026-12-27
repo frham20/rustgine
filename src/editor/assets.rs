@@ -402,7 +402,12 @@ impl EditorState {
     /// says which trees of the map have just gone from it.
     pub fn follow_trees(&mut self) {
         let library = &self.tree_editor.library;
-        let gone = resolve(library, &mut self.map.biome);
+        let mut gone = Vec::new();
+        for biome in &mut self.map.ground.biomes {
+            gone.extend(resolve(library, biome));
+        }
+        gone.sort();
+        gone.dedup();
         resolve(library, &mut self.biomes.edited);
         self.biomes.library.amend(|biome| {
             resolve(library, biome);
@@ -466,15 +471,16 @@ impl EditorState {
         biome
     }
 
-    /// The asset of the biome of the map: the one of its name, or else a new one that
-    /// holds it.
-    pub fn asset_of_map(&mut self) -> Result<Asset, String> {
-        let biome = &self.map.biome;
-        if let Some(name) = self.biomes.library.find(&biome.name) {
+    /// The asset of a biome of the map: the one of its name, or else a new one that holds
+    /// it.
+    pub fn asset_of_map(&mut self, name: &str) -> Result<Asset, String> {
+        if let Some(name) = self.biomes.library.find(name) {
             return Ok(Asset::Biome(name.to_owned()));
         }
-        self.map.biome = self.referred(self.map.biome.clone());
-        let biome = &self.map.biome;
+        let at = self.map.ground.biome_named(name);
+        let at = at.ok_or_else(|| format!("The map no longer has the biome {name}."))?;
+        let biome = self.referred(self.map.ground.biomes[at].clone());
+        self.map.ground.biomes[at] = biome.clone();
         let name = self.biomes.library.add(&biome.name, biome.clone())?;
         Ok(Asset::Biome(name))
     }

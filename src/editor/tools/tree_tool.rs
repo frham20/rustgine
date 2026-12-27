@@ -4,7 +4,6 @@
 //! deletes the placed trees under the disc and hides the automatic forest there.
 
 use super::gizmo;
-use crate::biomes::biome::Biome;
 use crate::editor::{
     ui::{
         form::{Scale, Ui},
@@ -14,6 +13,7 @@ use crate::editor::{
     EditorState, ViewState,
 };
 use crate::interface::Sketch;
+use crate::terrain::ground::Ground;
 use crate::terrain::trees::{
     Area, PlacedTree, TreeLayer, ANY_SPECIES, MAX_HEIGHT_M, MAX_PLACED, MIN_HEIGHT_M,
 };
@@ -62,7 +62,8 @@ pub struct Settings {
     pub min_height_m: f32,
     pub max_height_m: f32,
     pub random_rotation: bool,
-    /// The tree of the biome that is planted, or `ANY_SPECIES` for the mix.
+    /// The tree of a biome that is planted, or `ANY_SPECIES` for the mix of the biome
+    /// of each place.
     pub species: u8,
 }
 
@@ -211,8 +212,8 @@ pub fn finish_stroke(state: &mut EditorState) {
 }
 
 pub(in crate::editor) fn plant_at(state: &mut EditorState, center: Vec2) {
-    // A map with no tree in its biome has nothing to plant.
-    if state.map.biome.trees.is_empty() {
+    // A map with no tree in its biomes has nothing to plant.
+    if !state.map.ground.has_trees() {
         return;
     }
     let settings = state.trees.settings;
@@ -303,7 +304,7 @@ pub fn settings(ui: &Ui, state: &mut EditorState) {
     let column = value_column(ui, &["Spacing", "Max size", "Random turn"]);
     let settings = &mut state.trees.settings;
     label(ui, column, "Tree");
-    species_menu(ui, &state.map.biome, &mut settings.species);
+    species_menu(ui, &state.map.ground, &mut settings.species);
     label(ui, column, "Radius");
     logarithmic(
         ui,
@@ -359,28 +360,33 @@ fn height_slider(ui: &Ui, id: &str, value: &mut f32) {
     );
 }
 
-/// The trees of the biome of the map, and the mix of them all, to plant from.
-fn species_menu(ui: &Ui, biome: &Biome, species: &mut u8) {
-    if biome.trees.is_empty() {
-        ui.text_dim("Add a tree to the biome first");
+/// The trees of the biomes of the map, and the mix of the biome of each place, to plant
+/// from.
+fn species_menu(ui: &Ui, ground: &Ground, species: &mut u8) {
+    if !ground.has_trees() {
+        ui.text_dim("Add a tree to a biome first");
         ui.tooltip(
-            "The biome of the map has no tree. Drag one from the Asset Library into the view, \
-                 or a biome that has trees.",
+            "No biome of the map has a tree. Drag one from the Asset Library into the view, \
+             or a biome that has trees.",
         );
         return;
     }
-    let mut names = vec!["Mix of the biome"];
-    names.extend(biome.trees.iter().map(|tree| tree.name.as_str()));
-    // A tree that the biome no longer has is the mix.
-    let mut choice = match usize::from(*species) {
-        i if i < biome.trees.len() => i + 1,
-        _ => 0,
-    };
+    let trees: Vec<(u8, String)> = ground
+        .planted_choices()
+        .map(|(species, biome, tree)| (species, format!("{} ({})", tree.name, biome.name)))
+        .collect();
+    let mut names = vec!["Mix of the biome there"];
+    names.extend(trees.iter().map(|(_, name)| name.as_str()));
+    // A tree that its biome no longer has is the mix.
+    let found = trees.iter().position(|(other, _)| other == species);
+    let mut choice = found.map_or(0, |at| at + 1);
     if ui.combo("##tree_species", &mut choice, &names) {
-        *species = choice.checked_sub(1).map_or(ANY_SPECIES, |tree| tree as u8);
+        let picked = choice.checked_sub(1).and_then(|at| trees.get(at));
+        *species = picked.map_or(ANY_SPECIES, |&(species, _)| species);
     }
     ui.tooltip(
-        "The tree or the model to plant: one of the biome of the map, or all of them. A model \
-         takes its scale from the biome, whatever the heights set here.",
+        "The tree or the model to plant: one of a biome of the map, or one picked from the \
+         biome of the layer of each place. A model takes its scale from the biome, whatever \
+         the heights set here.",
     );
 }

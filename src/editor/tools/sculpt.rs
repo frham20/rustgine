@@ -140,12 +140,9 @@ pub(in crate::editor) fn travel(
     if let Some(rect) = state.history.take_paint_change() {
         state.mark_paint(rect);
     }
-    // The renderer follows the biome of the map and the layers of its ground by itself,
-    // every frame.
-    if state.history.take_biome_change()
-        || state.history.take_entities_change()
-        || state.history.take_ground_change()
-    {
+    // The renderer follows the layers of the ground and their biomes by itself, every
+    // frame.
+    if state.history.take_entities_change() || state.history.take_ground_change() {
         state.unsaved = true;
     }
 }

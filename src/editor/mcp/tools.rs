@@ -12,11 +12,14 @@ to the south, so north is -z. y is the elevation.
 
 Look before and after an edit: get_status and get_terrain describe the map, screenshot \
 shows the 3D view, and set_camera moves it. Edits of the terrain, the trees, the ground \
-and the biome of the map can be undone with undo. Edits of the atmosphere and of the \
+and the biomes of the map can be undone with undo. Edits of the atmosphere and of the \
 assets of the library cannot; the answer of set_atmosphere gives the previous values.
 
-The Asset Library holds trees (procedural conifers), biomes (which trees and grass a map \
-grows), models (USD files), materials and textures. They are files of the content folder, \
+Each layer of the ground may have a biome: the trees and grass that grow where it lies. A \
+map holds its own copy of the biomes that its layers name.
+
+The Asset Library holds trees (procedural conifers), biomes (which trees and grass a \
+layer of the ground grows), models (USD files), materials and textures. They are files of the content folder, \
 and are written as soon as they are changed.";
 
 /// The tools that change nothing of the map or of the content.
@@ -216,8 +219,8 @@ pub fn list_all() -> Value {
     };
     let layer_keys = "\"look\" (meadow, forest_floor, earth, rock, scree, snow or color), \
                       \"material\" (library material name, or null), \"repeat_m\" (metres of one \
-                      repeat, 0.25 to 64), \"tint\" ([r, g, b] linear), \"grass\" and \"trees\" \
-                      (whether they grow on it), \"automatic\" (whether its rules place it, or only \
+                      repeat, 0.25 to 64), \"tint\" ([r, g, b] linear), \"biome\" (a biome of the \
+                      map or of the library, whose trees and grass grow on it, or null), \"automatic\" (whether its rules place it, or only \
                       the brush), \"amount\" (0 to 1), \"altitude\" (metres above the water), \
                       \"slope\" (degrees), \"moisture\" and \"relief\" (0 to 1; relief is 0 on \
                       crests, 1 in hollows and at the foot of cliffs), each {\"from\", \"to\", \
@@ -229,7 +232,7 @@ pub fn list_all() -> Value {
     json!([
         tool(
             "get_status",
-            "What is open in the editor: the map, its biome, the camera, unsaved changes and \
+            "What is open in the editor: the map, its biomes, the camera, unsaved changes and \
              how many assets the library has.",
             json!({}),
             &[],
@@ -285,7 +288,7 @@ pub fn list_all() -> Value {
         ),
         tool(
             "save_map",
-            "Saves the map, with its atmosphere, biome, ground, roads and entities.",
+            "Saves the map, with its atmosphere, ground, biomes, roads and entities.",
             json!({
                 "path": text("Absolute path of a .map.toml; omit to save over the open file."),
                 "overwrite": flag("Set it to replace another file that is there."),
@@ -314,7 +317,7 @@ pub fn list_all() -> Value {
         tool(
             "generate_terrain",
             "Generates a new relief with erosion and rivers, which takes seconds to minutes. It \
-             keeps the biome, the ground, the atmosphere and the roads, and the paint if the \
+             keeps the ground, its biomes, the atmosphere and the roads, and the paint if the \
              size is the same. What is omitted is as in the Terrain panel.",
             json!({
                 "preset": choice(&["high_mountains", "hills", "plateau"], "Also sets the relief."),
@@ -352,7 +355,7 @@ pub fn list_all() -> Value {
              the map.",
             json!({
                 "water_level": number("Metres."),
-                "forest": flag("Whether the forest of the biome grows by itself."),
+                "forest": flag("Whether the forest of the biomes grows by itself."),
                 "vista": object("As in generate_terrain."),
             }),
             &[],
@@ -419,8 +422,8 @@ pub fn list_all() -> Value {
         ),
         tool(
             "edit_trees",
-            "Places trees by hand, or erases them. The trees are those of the biome of the \
-             map (see set_biome), which decides what each species is.",
+            "Places trees by hand, or erases them. The trees are those of the biomes of the \
+             map (see set_biome).",
             json!({
                 "action": choice(
                     &["plant", "place", "erase"],
@@ -433,7 +436,8 @@ pub fn list_all() -> Value {
                 "spacing_m": number("plant: least distance between trees; 4 by default."),
                 "height_min_m": number("plant: 12 by default."),
                 "height_max_m": number("plant: 24 by default."),
-                "species": text("plant: a tree of the biome by name; the mix of them all by default."),
+                "species": text("plant: a tree of a biome of the map by name; by default, each is picked \
+                                from the biome of the layer where it stands."),
                 "trees": list(
                     object("One tree."),
                     "place: each {\"position\": [x, z], \"height_m\": number, \"species\": name}.",
@@ -443,17 +447,24 @@ pub fn list_all() -> Value {
         ),
         tool(
             "get_biome",
-            "The biome of the map, or one of the library: forest density, grass and trees.",
-            json!({ "asset": text("Library biome; omit for the biome of the map.") }),
+            "A biome of the map, or one of the library: forest density, grass and trees.",
+            json!({
+                "asset": text("Library biome; omit for a biome of the map."),
+                "layer": text("The layer of the ground whose biome of the map is meant; not \
+                               needed while the map has one only."),
+            }),
             &[],
         ),
         tool(
             "set_biome",
-            "Changes the biome of the map, or a biome of the library. A new map has no tree: \
+            "Changes the biome of a layer of the ground, or a biome of the library. A change \
+             of a biome of the map shows on every layer that grows it. A new map has no tree: \
              add some here before the forest can grow or trees can be placed.",
             json!({
-                "asset": text("Library biome to change; omit to change the biome of the map."),
-                "load": text("Library biome that the map takes, before the other changes."),
+                "asset": text("Library biome to change; omit to change a biome of the map."),
+                "layer": text("The layer of the ground whose biome changes; one without a biome \
+                               takes a new one. Not needed while the map has one biome only."),
+                "load": text("Library biome that the layer takes, before the other changes."),
                 "forest_density": number("0 to 2."),
                 "grass": object(
                     "density_percent (0-500), height_percent (10-300), color ([r, g, b]), \

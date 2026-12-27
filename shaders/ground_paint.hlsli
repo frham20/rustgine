@@ -17,11 +17,15 @@ static const uint LOOK_SNOW = 5;
 
 // The layers, each at its slot, whatever its place in the stack.
 static const uint GROUND_LAYERS = 16;
-static const uint GROUND_VECTORS = 7;
+static const uint GROUND_VECTORS = 8;
 
 float4 layerData(uint slot, uint at) { return groundLayers[GROUND_VECTORS * slot + at]; }
 uint layerLook(uint slot) { return uint(layerData(slot, 6).w); }
 bool layerGrass(uint slot) { return (groundGrass >> slot) & 1; }
+// What the biome of a layer multiplies the green of the grass by, and the place of the
+// biome among those of the map, or -1.
+float3 layerGrassTint(uint slot) { return layerData(slot, 7).rgb; }
+int layerBiome(uint slot) { return int(layerData(slot, 7).w); }
 
 struct GroundPaint {
     float coverage; // The share of the ground that is painted, by any layer,

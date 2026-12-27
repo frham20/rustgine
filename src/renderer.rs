@@ -296,10 +296,12 @@ impl Renderer {
         })
     }
 
-    /// Makes the world of the test patch. Its trees come with the first `update_biome`.
+    /// Makes the world of the test patch. Its trees come with the first `update_ground`.
     pub unsafe fn open_patch(&mut self, map: &TerrainMap) -> Result<()> {
         let mut bare = map.clone();
-        bare.biome.trees.clear();
+        for biome in &mut bare.ground.biomes {
+            biome.trees.clear();
+        }
         let heap = world::texture_heap(&self.gpu.device)?;
         self.patch = Some(World::new(&mut self.gpu, heap, &bare)?);
         Ok(())

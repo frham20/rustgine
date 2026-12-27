@@ -15,7 +15,9 @@ use crate::{
         tools::paint_tool::{Mode, MAX_RADIUS_M, MAX_STRENGTH, MIN_RADIUS_M, MIN_STRENGTH},
         EditorState,
     },
-    terrain::ground::{Layer, Look, BUILT_IN, LAYERS, PATCH_SIZE_RANGE, REPEAT_RANGE, RULES},
+    terrain::ground::{
+        Ground, Layer, Look, BUILT_IN, LAYERS, PATCH_SIZE_RANGE, REPEAT_RANGE, RULES,
+    },
 };
 
 /// The gamma that the colour of the picker is shown with.
@@ -186,27 +188,94 @@ fn look(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
         layer.tint = shown.map(|value| value.powf(GAMMA));
     }
     tooltip(ui, "Multiplies the look.");
-    toggle(
-        ui,
-        column,
-        "Grass",
-        &format!("##layer_grass{slot}"),
-        &mut layer.grass,
-    );
-    tooltip(ui, "Whether the grass of the biome grows on this layer.");
-    toggle(
-        ui,
-        column,
-        "Trees",
-        &format!("##layer_trees{slot}"),
-        &mut layer.trees,
-    );
+    biome_choice(ui, state, shell, &mut ground, slot, column);
+    state.edit_ground(ground);
+}
+
+/// The choice of the biome whose grass and trees grow on a layer: none, one of the map,
+/// or one of the Asset Library, which the map takes a copy of.
+fn biome_choice(
+    ui: &Ui,
+    state: &mut EditorState,
+    shell: &mut Shell,
+    ground: &mut Ground,
+    slot: u8,
+    column: f32,
+) {
+    let Some(layer) = ground.layer(slot) else {
+        return;
+    };
+    let of_map = ground.biomes.len();
+    let mut names = vec!["None".to_owned()];
+    names.extend(ground.biomes.iter().map(|biome| biome.name.clone()));
+    let in_library: Vec<String> = state
+        .biomes
+        .library
+        .names()
+        .iter()
+        .filter(|name| ground.biome_named(name).is_none())
+        .cloned()
+        .collect();
+    names.extend(in_library.iter().map(|name| format!("Library: {name}")));
+    let own = ground.biome_of(layer);
+    let mut chosen = own.map_or(0, |at| at + 1);
+    label(ui, column, "Biome");
+    let combo = ui.combo(&format!("##layer_biome{slot}"), &mut chosen, &names);
     tooltip(
         ui,
-        "Whether the automatic forest grows where this layer is painted. Trees placed by hand \
-         stay.",
+        "The grass and the trees that grow where this layer lies. A biome of the Asset \
+         Library is copied into the map.",
     );
-    state.edit_ground(ground);
+    if combo && chosen != own.map_or(0, |at| at + 1) {
+        if chosen <= of_map {
+            let name = chosen
+                .checked_sub(1)
+                .map(|at| ground.biomes[at].name.clone());
+            if let Some(layer) = ground.layer_mut(slot) {
+                layer.biome = name;
+            }
+        } else if let Some(name) = in_library.get(chosen - of_map - 1) {
+            let taken = state
+                .current_biome(name)
+                .and_then(|biome| ground.grow(slot, biome, &state.map.trees.placed));
+            if let Err(error) = taken {
+                state.files.report(error);
+            }
+        }
+    }
+    let grown = ground.biome_on(slot).map(|(_, biome)| {
+        (
+            biome.name.clone(),
+            biome.trees.len(),
+            biome.grass.density_percent,
+        )
+    });
+    if let Some((name, trees, grass)) = grown {
+        label(ui, column, "");
+        let trees = match trees {
+            0 => "no tree".to_owned(),
+            1 => "1 tree".to_owned(),
+            count => format!("{count} trees"),
+        };
+        ui.text_dim(format!("{trees}, grass {grass} %"));
+        label(ui, column, "");
+        if ui.button("Edit the biome") {
+            match state.asset_of_map(&name) {
+                Ok(asset) => shell.library.show_asset(state, asset),
+                Err(error) => state.files.report(error),
+            }
+        }
+        tooltip(
+            ui,
+            "Opens the biome of this name in the Asset Library, or adds this one to it if it \
+             has none. \"Use on the map\" there brings the changes back.",
+        );
+    }
+    label(ui, column, "");
+    if ui.button("From a file...") {
+        state.files.ask_open_biome();
+    }
+    tooltip(ui, "Gives this layer the biome of a .biome.toml file.");
 }
 
 /// Where the rules place the picked layer.

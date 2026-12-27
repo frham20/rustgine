@@ -305,7 +305,7 @@ pub fn sculpt(context: &mut Context, args: Args) -> Answer {
     })))
 }
 
-fn find_layer(ground: &Ground, wanted: &str) -> Result<u8, String> {
+pub(super) fn find_layer(ground: &Ground, wanted: &str) -> Result<u8, String> {
     (ground.layers.iter())
         .find(|layer| same_name(&layer.name, wanted))
         .map(|layer| layer.slot)
@@ -327,8 +327,7 @@ fn layer_value(state: &EditorState, layer: &Layer) -> Value {
         "material": material,
         "repeat_m": rounded(layer.repeat_m),
         "tint": layer.tint.map(rounded),
-        "grass": layer.grass,
-        "trees": layer.trees,
+        "biome": layer.biome,
         "automatic": layer.automatic,
         "amount": rounded(layer.amount),
         "patches": {
@@ -373,13 +372,12 @@ pub fn get_ground(context: &mut Context, args: Args) -> Answer {
 }
 
 /// The keys of a layer that `set_ground` takes, the names of the layers aside.
-const LAYER_KEYS: [&str; 13] = [
+const LAYER_KEYS: [&str; 12] = [
     "look",
     "material",
     "repeat_m",
     "tint",
-    "grass",
-    "trees",
+    "biome",
     "automatic",
     "amount",
     "patches",
@@ -420,8 +418,6 @@ fn set_layer(state: &EditorState, layer: &mut Layer, args: Args) -> Result<(), S
     }
     layer.repeat_m = args.within("repeat_m", REPEAT_RANGE, layer.repeat_m)?;
     layer.tint = args.color("tint")?.unwrap_or(layer.tint);
-    layer.grass = args.flag("grass")?.unwrap_or(layer.grass);
-    layer.trees = args.flag("trees")?.unwrap_or(layer.trees);
     layer.automatic = args.flag("automatic")?.unwrap_or(layer.automatic);
     layer.amount = args.within("amount", [0.0, 1.0], layer.amount)?;
     if let Some(patches) = args.object("patches")? {
@@ -447,6 +443,34 @@ fn set_layer(state: &EditorState, layer: &mut Layer, args: Args) -> Result<(), S
     }
     *layer = layer.clone().clamped();
     Ok(())
+}
+
+/// Gives the layer of a slot the biome that `args` name, if they do: one of the map, or
+/// else one of the library, which the map takes a copy of.
+fn set_grown(state: &EditorState, ground: &mut Ground, slot: u8, args: Args) -> Result<(), String> {
+    if !args.has("biome") {
+        return Ok(());
+    }
+    let wanted = args.text("biome")?;
+    let of_map = wanted.and_then(|wanted| {
+        let mut biomes = ground.biomes.iter();
+        let found = biomes.find(|biome| same_name(&biome.name, wanted));
+        found.map(|biome| biome.name.clone())
+    });
+    match wanted {
+        Some(wanted) if of_map.is_none() => {
+            let name = state.biomes.library.find(wanted);
+            let name = name.ok_or_else(|| format!("There is no biome named {wanted}."))?;
+            let biome = state.current_biome(name)?;
+            ground.grow(slot, biome, &state.map.trees.placed)
+        }
+        _ => {
+            if let Some(layer) = ground.layer_mut(slot) {
+                layer.biome = of_map;
+            }
+            Ok(())
+        }
+    }
 }
 
 /// Moves the layer of a slot to the place in the stack that `args` give, if they do.
@@ -492,6 +516,7 @@ pub fn set_ground(context: &mut Context, args: Args) -> Answer {
         let mut layer = Layer::new(slot, name.to_owned());
         set_layer(state, &mut layer, added)?;
         ground.layers.push(layer);
+        set_grown(state, &mut ground, slot, added)?;
         set_place(&mut ground, slot, added)?;
     }
     for change in args.list("layers")? {
@@ -508,6 +533,7 @@ pub fn set_ground(context: &mut Context, args: Args) -> Answer {
         }
         let layer = ground.layer_mut(slot).ok_or("The layer is missing.")?;
         set_layer(state, layer, change)?;
+        set_grown(state, &mut ground, slot, change)?;
         set_place(&mut ground, slot, change)?;
     }
     for slot in removed {
@@ -541,17 +567,16 @@ pub fn paint(context: &mut Context, args: Args) -> Answer {
     Ok(Outcome::json(&json!({ "painted": true })))
 }
 
-/// The tree of the biome of the map of that name, as a placed tree refers to it.
+/// The tree of a biome of the map of that name, as a placed tree refers to it.
 fn species(map: &TerrainMap, name: Option<&str>) -> Result<u8, String> {
     let Some(name) = name else {
         return Ok(ANY_SPECIES);
     };
-    map.biome
-        .trees
-        .iter()
-        .position(|tree| same_name(&tree.name, name))
-        .map(|at| at as u8)
-        .ok_or_else(|| format!("The biome of the map has no tree named {name}."))
+    map.ground
+        .planted_choices()
+        .find(|(_, _, tree)| same_name(&tree.name, name))
+        .map(|(species, ..)| species)
+        .ok_or_else(|| format!("No biome of the map has a tree named {name}."))
 }
 
 pub fn edit_trees(context: &mut Context, args: Args) -> Answer {
@@ -568,8 +593,8 @@ pub fn edit_trees(context: &mut Context, args: Args) -> Answer {
     ])?;
     let state = &mut *context.state;
     let action = args.name("action")?;
-    if action != "erase" && state.map.biome.trees.is_empty() {
-        return Err("The biome of the map has no tree: add one with set_biome.".into());
+    if action != "erase" && !state.map.ground.has_trees() {
+        return Err("No biome of the map has a tree: add one with set_biome.".into());
     }
     let before = state.map.trees.placed.len();
     let radius_m = args.within("radius_m", [1.0, tree_tool::MAX_RADIUS_M], 40.0)?;

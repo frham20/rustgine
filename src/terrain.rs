@@ -1,3 +1,4 @@
+pub mod cover;
 pub mod floor;
 pub mod generator;
 pub mod ground;
@@ -19,7 +20,6 @@ pub use surface::SurfaceViews;
 pub use update::Changes;
 
 use crate::{
-    biomes::biome::Biome,
     gpu::buffer,
     pipeline::{TERRAIN_PATCHES_ROOT, TERRAIN_SURFACE_ROOT},
     roads::{layer::RoadLayer, shape::Shape},
@@ -104,7 +104,6 @@ impl Terrain {
             map: TerrainMap {
                 heights: Default::default(),
                 trees: Default::default(),
-                biome: map.biome.clone(),
                 roads: RoadLayer::shown(map.roads.shape()),
                 ground: map.ground.clone(),
                 paint: Default::default(),
@@ -148,7 +147,6 @@ impl Terrain {
         self.map.heights = Arc::new(map.heights.par_iter().copied().collect());
         self.map.trees.clone_from(&map.trees);
         self.set_roads(map.roads.shape());
-        self.map.biome.clone_from(&map.biome);
         self.map.rivers = map.rivers;
         self.map.ground.clone_from(&map.ground);
         self.map.paint.clone_from(&map.paint);
@@ -194,18 +192,10 @@ impl Terrain {
         self.map.roads = RoadLayer::shown(shape);
     }
 
-    /// Follows a change of the biome. Returns whether the forest has to be sown
-    /// again, because its trees, their shares or heights, or its density changed.
-    pub fn set_biome(&mut self, biome: &Biome) -> bool {
-        let changed = !self.map.biome.sows_like(biome);
-        self.map.biome.clone_from(biome);
-        changed
-    }
-
-    /// Follows a change of the layers of the ground. Returns whether it changed where
-    /// the paint keeps the forest off.
+    /// Follows a change of the layers of the ground or of their biomes. Returns whether
+    /// the forest has to be sown again: see `Ground::sows_like`.
     pub fn set_ground(&mut self, ground: &Ground) -> bool {
-        let changed = !self.map.paint.is_empty() && self.map.ground.treeless() != ground.treeless();
+        let changed = !self.map.ground.sows_like(ground);
         self.map.ground.clone_from(ground);
         changed
     }

@@ -15,7 +15,7 @@ pub fn draw(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
         SceneItem::Atmosphere => atmosphere(ui, state),
         SceneItem::Terrain => terrain(ui, state),
         SceneItem::Ground => ground_panel::draw(ui, state, shell),
-        SceneItem::Biomes => biomes(ui, state, shell),
+        SceneItem::Biomes => trees(ui, state),
         SceneItem::Roads => road_panel::draw(ui, state, shell),
         SceneItem::Entity => entity_panel::draw(ui, state, shell),
         SceneItem::None => nothing_selected(ui),
@@ -51,21 +51,11 @@ fn terrain(ui: &Ui, state: &mut EditorState) {
     }
 }
 
-fn biomes(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
+fn trees(ui: &Ui, state: &mut EditorState) {
     if section(ui, "Tools", true) {
         planting_tools(ui, state);
     }
-    if section(ui, "Biome", true) {
+    if section(ui, "Biomes of the layers", true) {
         biome_group::draw(ui, state);
-        if ui.wide_button("Edit in the Asset Library") {
-            match state.asset_of_map() {
-                Ok(asset) => shell.library.show_asset(state, asset),
-                Err(error) => state.files.report(error),
-            }
-        }
-        ui.tooltip(
-            "Opens the biome of this name, on a test patch, or adds this one to the library if it \
-             has none.",
-        );
     }
 }

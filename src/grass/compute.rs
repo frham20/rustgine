@@ -1,4 +1,5 @@
 use super::{GrassGround, GrassSettings, LODS, LOD_COUNT, MAX_BLADES, MESH_BLADES};
+use crate::terrain::ground::Ground;
 use crate::{
     gpu::{buffer, buffer_with_flags, transition, uav_barrier, upload, COPY_SOURCE, SRV, UAV},
     pipeline::{root_descriptor, serialize_signature, shader, terrain_surface_table},
@@ -35,14 +36,20 @@ pub(super) struct GrassWork {
 }
 
 impl GrassWork {
-    pub(super) fn new(settings: &GrassSettings, full_density: bool, mesh: bool) -> Self {
+    pub(super) fn new(
+        settings: &GrassSettings,
+        ground: &Ground,
+        full_density: bool,
+        mesh: bool,
+    ) -> Self {
+        let [density, height] = super::largest(ground);
         let draw_distance = settings.draw_distance.min(settings.lod_ends[LOD_COUNT - 1]);
         let mut groups = 0;
         let mut patch_capacity = 0;
         let mut grid_sides = [0; LOD_COUNT];
         let mut group_ends = [0; LOD_COUNT];
         // Round up density here to bound floating-point blade counts in the shader.
-        let density_ceiling = settings.look.density_percent.div_ceil(100);
+        let density_ceiling = density.div_ceil(100);
         // The blades of one patch: what a mesh group or an instance draws.
         let patch_blades = if mesh { MESH_BLADES } else { MAX_BLADES };
         if settings.enabled && density_ceiling != 0 {
@@ -79,18 +86,15 @@ impl GrassWork {
             grid_sides,
             group_ends,
             draw_distance,
-            density: settings.look.density_percent as f32 / 100.0,
-            height_scale: settings.look.height_percent as f32 / 100.0,
+            density: density as f32 / 100.0,
+            height_scale: height as f32 / 100.0,
             mesh_path: u32::from(mesh),
             full_density: u32::from(full_density),
             groups,
             patch_capacity,
             // A plant is up to a quarter taller than its height, and leans and spreads.
-            plant_reach: settings
-                .look
-                .plants
-                .iter()
-                .flatten()
+            plant_reach: super::grown(ground)
+                .flat_map(|look| look.plants.iter().flatten())
                 .map(|plant| 1.3 * plant.height_m + 2.5 * plant.width_m)
                 .fold(0.0, f32::max),
         }

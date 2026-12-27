@@ -65,6 +65,7 @@ use crate::ecs::{binary as entity_binary, world::World};
 use crate::roads::{binary as road_binary, layer::RoadLayer, network::RoadNetwork};
 use crate::terrain::{
     generator::hydrology::RiverParams,
+    ground::{older_growth, Ground},
     map::{grid_for, TerrainMap, CELL_BLOCK, MAX_SIDE_M, MAX_STEP_M, MIN_SIDE_M, MIN_STEP_M},
     trees::{
         ErasedDisc, PlacedTree, TreeLayer, ANY_SPECIES, MAX_ERASED, MAX_HEIGHT_M, MAX_PLACED,
@@ -128,7 +129,7 @@ pub(super) fn check(map: &TerrainMap, entities: &World) -> Result<()> {
     }
     check_finite(map.natural())?;
     check_trees(&map.trees)?;
-    check_biome(&map.biome)?;
+    map.ground.biomes.iter().try_for_each(check_biome)?;
     if let Some(rivers) = &map.rivers {
         check_finite(&[rivers.size, rivers.source_km2])?;
     }
@@ -150,7 +151,7 @@ fn save_binary(map: &TerrainMap, entities: &World, path: &Path) -> Result<()> {
     }
     check_finite(map.natural())?;
     check_trees(&map.trees)?;
-    check_biome(&map.biome)?;
+    check_biome(&first_biome(map))?;
     let entity_bytes = encode_entities(entities)?;
     let road_bytes = encode_roads(map.roads.network())?;
     let mut name = path
@@ -167,21 +168,28 @@ fn save_binary(map: &TerrainMap, entities: &World, path: &Path) -> Result<()> {
     result
 }
 
+/// The biome that a binary file holds: it had one for all of the ground of a map.
+#[cfg(test)]
+fn first_biome(map: &TerrainMap) -> Biome {
+    map.ground.biomes.first().cloned().unwrap_or_default()
+}
+
 #[cfg(test)]
 fn write(map: &TerrainMap, road_bytes: &[u8], entity_bytes: &[u8], path: &Path) -> Result<()> {
+    let biome = first_biome(map);
     let flags = if map.rivers.is_some() { RIVERS } else { 0 }
         | if map.trees.is_empty() { 0 } else { TREES }
         | if map.forest { 0 } else { NO_FOREST }
         // Always written: a file without a vista is one of the maps that were made
         // before the sea was the default, and has mountains.
         | VISTA
-        | if map.biome == Biome::default() {
+        | if biome == Biome::default() {
             0
         } else {
             BIOME
         }
-        | if binary::has_lods(&map.biome) { LODS } else { 0 }
-        | if binary::has_models(&map.biome) {
+        | if binary::has_lods(&biome) { LODS } else { 0 }
+        | if binary::has_models(&biome) {
             MODELS
         } else {
             0
@@ -273,7 +281,7 @@ fn write(map: &TerrainMap, road_bytes: &[u8], entity_bytes: &[u8], path: &Path) 
         file.write_all(&bytes)?;
     }
     if flags & BIOME != 0 {
-        let bytes = binary::encode(&map.biome, flags & LODS != 0, flags & MODELS != 0);
+        let bytes = binary::encode(&biome, flags & LODS != 0, flags & MODELS != 0);
         checksum.add(&bytes);
         file.write_all(&bytes)?;
     }
@@ -526,6 +534,10 @@ fn load_binary(path: &Path) -> Result<(TerrainMap, World)> {
     if u64::from_le_bytes(stored) != checksum.0 {
         return Err(invalid("the file is damaged: its checksum does not match"));
     }
+    // The format predates the layers of the ground: its one biome goes to those of a
+    // new map that it grew on.
+    let mut ground = Ground::default();
+    ground.adopt(biome, older_growth);
     let mut map = TerrainMap {
         cells,
         step_m,
@@ -535,11 +547,9 @@ fn load_binary(path: &Path) -> Result<(TerrainMap, World)> {
         rivers,
         trees,
         vista,
-        biome,
         atmosphere,
         roads: RoadLayer::default(),
-        // The format predates them.
-        ground: Default::default(),
+        ground,
         paint: Default::default(),
     };
     check_finite(&map.heights)?;
@@ -785,6 +795,20 @@ mod tests {
         std::env::temp_dir().join(format!("rustgine-{}-{name}.rgterrain", std::process::id()))
     }
 
+    fn test_biome() -> Biome {
+        Biome {
+            name: "Test".into(),
+            ..Biome::default()
+        }
+    }
+
+    /// Gives the ground of a map the biome, as reading a map that had one biome for all
+    /// of its ground does, so that a binary file gives it back.
+    fn give(map: &mut TerrainMap, biome: Biome) {
+        map.ground = Ground::default();
+        map.ground.adopt(biome, older_growth);
+    }
+
     /// Saves a map and its entities as text, reads them back and checks all of it.
     /// Saving what was read changes neither file, and keeps a comment.
     fn text_keeps(map: &TerrainMap, world: &World, name: &str) {
@@ -797,7 +821,7 @@ mod tests {
         assert_eq!(back.water_level, map.water_level);
         assert_eq!((back.forest, back.rivers), (map.forest, map.rivers));
         assert!(back.vista == map.vista && back.atmosphere == map.atmosphere);
-        assert_eq!(back.biome, map.biome);
+        assert!(back.ground == map.ground);
         assert_eq!(back.trees, map.trees);
         assert!(back.roads.network() == map.roads.network());
         let close = |(a, b): (&f32, &f32)| (a - b).abs() <= 1.0 / 1024.0;
@@ -829,12 +853,12 @@ mod tests {
             height: 12.0,
             species: ANY_SPECIES,
         });
-        map.biome.name = "Test".into();
-        map.biome.grass.density_percent = 250;
-        map.biome
+        let mut biome = test_biome();
+        biome.grass.density_percent = 250;
+        biome
             .trees
             .push(BiomeTree::new("Pine", ConiferParams::PINE));
-        map.biome.trees.push(BiomeTree {
+        biome.trees.push(BiomeTree {
             name: "Spruce".into(),
             kind: TreeKind::Conifer {
                 source: Source::Own,
@@ -848,7 +872,8 @@ mod tests {
             share: 30.0,
         });
         let rock = crate::ecs::id::ModelId::from_bits(7).unwrap();
-        map.biome.trees.push(BiomeTree::model("Rock", rock));
+        biome.trees.push(BiomeTree::model("Rock", rock));
+        give(&mut map, biome);
         let path = temporary("biome");
         map.forest = false;
         map.water_level = 12.5;
@@ -857,7 +882,7 @@ mod tests {
         save_binary(&map, &World::default(), &path).unwrap();
         let back = load(&path).unwrap().0;
         let _ = fs::remove_file(&path);
-        assert_eq!(back.biome, map.biome);
+        assert!(back.ground == map.ground);
         assert_eq!(back.trees, map.trees);
     }
 
@@ -871,7 +896,7 @@ mod tests {
             height: 15.0,
             species: ANY_SPECIES,
         });
-        map.biome.name = "Test".into();
+        give(&mut map, test_biome());
         map.atmosphere.look.sun_elevation = 12.5;
         map.atmosphere.look.haze = 2.5;
         map.atmosphere.god_rays_enabled = false;
@@ -880,7 +905,7 @@ mod tests {
         save_binary(&map, &World::default(), &path).unwrap();
         let back = load(&path).unwrap().0;
         assert!(back.atmosphere == map.atmosphere);
-        assert_eq!(back.biome, map.biome);
+        assert!(back.ground == map.ground);
         assert_eq!(back.trees, map.trees);
         map.atmosphere = Atmosphere::default();
         save_binary(&map, &World::default(), &path).unwrap();
@@ -898,8 +923,8 @@ mod tests {
         save_binary(&map, &World::default(), &path).unwrap();
         let back = load(&path).unwrap().0;
         let _ = fs::remove_file(&path);
-        assert_eq!(back.biome, Biome::default());
-        assert!(back.biome.trees.is_empty());
+        assert!(back.ground == Ground::default());
+        assert!(!back.ground.has_trees());
     }
 
     /// A file written before biomes, with the flag of the tree, reads as a biome
@@ -924,7 +949,7 @@ mod tests {
         fs::write(&path, bytes).unwrap();
         let map = load(&path);
         let _ = fs::remove_file(&path);
-        let biome = map.unwrap().0.biome;
+        let biome = map.unwrap().0.ground.biomes[0].clone();
         assert_eq!(biome.trees.len(), 1);
         assert!(matches!(
             biome.trees[0].kind,
@@ -978,7 +1003,7 @@ mod tests {
             height: 15.0,
             species: ANY_SPECIES,
         });
-        map.biome.name = "Test".into();
+        give(&mut map, test_biome());
         map.atmosphere.look.sun_elevation = 12.5;
         let mut world = World::default();
         // Made in the order of the file, since a world also compares its slots.
@@ -1035,7 +1060,7 @@ mod tests {
         let (back, entities) = load(&path).unwrap();
         assert!(entities == world);
         assert_eq!(entities.ids(), world.ids());
-        assert_eq!(back.biome, map.biome);
+        assert!(back.ground == map.ground);
         assert_eq!(back.trees, map.trees);
         assert!(back.atmosphere == map.atmosphere);
         save_binary(&map, &World::default(), &path).unwrap();
@@ -1051,7 +1076,7 @@ mod tests {
         use crate::ecs::transform::Transform;
         use crate::roads::network::{Height, Place, Style, Surface};
         let mut map = TerrainMap::from_fn(1024.0, 16.0, 0.0, |p| 90.0 + 0.05 * p.x);
-        map.biome.name = "Test".into();
+        give(&mut map, test_biome());
         map.atmosphere.look.sun_elevation = 12.5;
         let natural = map.heights.clone();
         let mut roads = RoadNetwork::default();
@@ -1077,7 +1102,7 @@ mod tests {
         assert!(back.roads.network() == map.roads.network());
         assert!(back.heights == map.heights);
         assert!(back.natural() == &natural[..]);
-        assert_eq!(back.biome, map.biome);
+        assert!(back.ground == map.ground);
         assert!(back.atmosphere == map.atmosphere);
         assert!(entities == world);
     }

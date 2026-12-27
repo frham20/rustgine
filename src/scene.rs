@@ -3,9 +3,10 @@ use crate::{
     camera::{frustum_planes, Camera},
     clouds::CloudSettings,
     ecs::id::ModelId,
+    grass::color_scale,
     renderer::MovingShadow,
     terrain::{
-        ground::{Band, Ground, Look, Rule, LAYERS, RULES},
+        ground::{edges, Ground, Look, LAYERS, MAX_BIOMES, RULES},
         quadtree::{Lod, View},
         TerrainConstants,
     },
@@ -365,7 +366,7 @@ pub struct Frame {
     lights: [[f32; 4]; 3 * MAX_LIGHTS],
     pub ground: GroundConstants,
     /// The blades of grass, then the plants among them.
-    pub grass_species: [GrassSpecies; GRASS_SPECIES],
+    pub grass_species: [GrassSpecies; GRASS_SPECIES * MAX_BIOMES],
     /// How the textures are sampled: the scale of their derivatives, then the bias of
     /// their mip level (`upscale::texture_detail`). Then the pixels of the picture for one
     /// of the scene, along a side, and one unused.
@@ -391,7 +392,7 @@ pub struct CloudPast {
 
 /// The vectors that say what one layer of the ground is: `GROUND_VECTORS` of
 /// ground_paint.hlsli.
-pub const GROUND_VECTORS: usize = 7;
+pub const GROUND_VECTORS: usize = 8;
 /// The looks past those of the program, as ground_paint.hlsli numbers them.
 const LOOK_COLOR: u32 = 6;
 const LOOK_MATERIAL: u32 = 7;
@@ -404,8 +405,9 @@ const PLAIN_ROUGHNESS: f32 = 0.95;
 pub struct GroundConstants {
     /// By slot: the colour and roughness of the layer; its repeats per metre, the
     /// strength of its relief and its flags, or for a look of the program how much
-    /// larger its pictures repeat; the edges of each of the `RULES`; then its amount,
-    /// its patches per metre, their strength and its look.
+    /// larger its pictures repeat; the edges of each of the `RULES`; its amount, its
+    /// patches per metre, their strength and its look; then the tint of the grass of
+    /// its biome and the place of the biome among those of the map, or -1.
     pub layers: [[f32; 4]; GROUND_VECTORS * LAYERS],
     /// The slots of the stack, from the bottom up.
     order: [[u32; 4]; LAYERS / 4],
@@ -415,31 +417,6 @@ pub struct GroundConstants {
     /// Texels per side of the paint on the GPU, zero without any.
     pub paint_side: u32,
     _padding: u32,
-}
-
-/// Where a layer comes and where it goes, for one of the `RULES`. A bound at the end of
-/// the range of the rule bounds nothing.
-fn edges(band: Option<Band>, rule: &Rule) -> [f32; 4] {
-    // Far past anything that a rule knows.
-    const BELOW: [f32; 2] = [-2e5, -1e5];
-    const ABOVE: [f32; 2] = [1e5, 2e5];
-    let [least, most] = rule.range;
-    let [from, to] = match band {
-        Some(Band { from, to, fade }) => [
-            if from > least {
-                [from - fade, from + fade]
-            } else {
-                BELOW
-            },
-            if to < most {
-                [to - fade, to + fade]
-            } else {
-                ABOVE
-            },
-        ],
-        None => [BELOW, ABOVE],
-    };
-    [from[0], from[1], to[0], to[1]]
 }
 
 impl GroundConstants {
@@ -457,7 +434,6 @@ impl GroundConstants {
         for (place, layer) in ground.layers.iter().take(LAYERS).enumerate() {
             let slot = usize::from(layer.slot);
             constants.order[place / 4][place % 4] = slot as u32;
-            constants.grass |= u32::from(layer.grass) << slot;
             let out = &mut constants.layers[GROUND_VECTORS * slot..][..GROUND_VECTORS];
             let [r, g, b] = layer.tint;
             let look = match layer.look {
@@ -495,6 +471,11 @@ impl GroundConstants {
                 layer.patches.strength,
                 look as f32,
             ];
+            let biome = ground.biome_of(layer);
+            let grass = biome.map(|index| &ground.biomes[index].grass);
+            let [r, g, b] = grass.map_or([1.0; 3], color_scale);
+            out[7] = [r, g, b, biome.map_or(-1.0, |index| index as f32)];
+            constants.grass |= u32::from(grass.is_some_and(|g| g.density_percent > 0)) << slot;
         }
         constants
     }
@@ -512,6 +493,8 @@ impl GroundConstants {
 
 /// The blades of grass and each plant that can grow among them.
 pub const GRASS_SPECIES: usize = 1 + MAX_PLANTS;
+/// The most materials that the grass and its plants wear on one map.
+pub const GRASS_SKINS: usize = 16;
 
 /// What `grassSpecies` in lighting.hlsli holds of one of them. Zeros are the plain blades.
 #[repr(C)]
@@ -586,7 +569,7 @@ impl Frame {
             lights: [[0.0; 4]; 3 * MAX_LIGHTS],
             // The ground of a new map, until the frame takes that of the map on screen.
             ground: GroundConstants::new(&Ground::default()),
-            grass_species: Default::default(),
+            grass_species: [GrassSpecies::default(); GRASS_SPECIES * MAX_BIOMES],
             texture_detail: [1.0, 0.0, 1.0, 0.0],
             cloud_previous: [0.0; 16],
             cloud_reuse: [0.0, 0.0, 0.0, -1.0],

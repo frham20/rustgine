@@ -183,7 +183,7 @@ unsafe fn signature(device: &ID3D12Device) -> Result<ID3D12RootSignature> {
         (22, 4),
         (32, 48),
         (80, 1),
-        (81, 15),
+        (81, 48),
         (26, 4),
         (21, 1),
     ]

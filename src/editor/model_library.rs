@@ -21,6 +21,7 @@ use crate::{
     },
     renderer::Models,
     scene::ModelInstance,
+    terrain::ground::Ground,
 };
 use glam::Vec3;
 use std::{
@@ -612,14 +613,14 @@ impl ModelLibrary {
         models: &mut Models,
         patch: Option<(&mut Models, &Biome)>,
         shown: &[ModelInstance],
-        biome: &Biome,
+        ground: &Ground,
         previewed: Option<ModelId>,
     ) {
         let renewed = std::mem::take(&mut self.renewed);
         let shown = shown.iter().map(|instance| instance.model);
         let wanted = self.load(
             models,
-            shown.chain(biome.models()).chain(previewed),
+            shown.chain(ground.models()).chain(previewed),
             &renewed,
         );
         self.failures = wanted

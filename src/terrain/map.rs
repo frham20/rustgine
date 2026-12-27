@@ -6,7 +6,7 @@ use super::{
     generator::hydrology::RiverParams, ground::Ground, paint::Paint, trees::TreeLayer,
     vista::VistaParams,
 };
-use crate::{atmosphere::Atmosphere, biomes::biome::Biome, roads::layer::RoadLayer};
+use crate::{atmosphere::Atmosphere, roads::layer::RoadLayer};
 use glam::{UVec2, Vec2};
 use rayon::prelude::*;
 use std::sync::Arc;
@@ -53,16 +53,13 @@ pub struct TerrainMap {
     pub trees: TreeLayer,
     /// What lies beyond the edge of the map.
     pub vista: VistaParams,
-    /// The flora of the map: the trees of the forest, automatic and placed by
-    /// hand, and the look of the grass. The forest scales a tree to the height of
-    /// each one that it grows.
-    pub biome: Biome,
     /// The Sun, the sky and the lens of the scene. The renderer does not
     /// read it from the map: the editor gives it to the renderer.
     pub atmosphere: Atmosphere,
     /// The roads, and the relief as it is without them.
     pub roads: RoadLayer,
-    /// The layers of the ground: what each looks like and where the ground places it.
+    /// The layers of the ground: what each looks like, the biome that grows on it and
+    /// where the ground places it.
     pub ground: Ground,
     /// Where layers were painted over the ground.
     pub paint: Paint,
@@ -121,7 +118,6 @@ impl TerrainMap {
             rivers: None,
             trees: TreeLayer::default(),
             vista: VistaParams::default(),
-            biome: Biome::default(),
             atmosphere: Atmosphere::default(),
             roads: RoadLayer::default(),
             ground: Ground::default(),

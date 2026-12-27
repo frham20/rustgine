@@ -5,7 +5,7 @@ cbuffer Frame : register(b0) {
     column_major float4x4 lightProjection[5]; // The four cascades, then the layer of what moves.
     float4 camera;
     float4 sun;       // Surface-to-light direction and incident irradiance.
-    float4 grassParams; // Wind time in seconds, followed by the linear RGB grass color scale.
+    float4 grassParams; // Wind time in seconds; the rest is unused.
     float4 outputParams; // Exposure multiplier, HDR flag, paper white and peak in nits.
     float4 terrainParams; // Grid spacing, viewport height, pixel scale and viewport width.
     uint2 terrainGrid; // Grid cells per side and coarsest level of the quadtree.
@@ -37,18 +37,21 @@ cbuffer Frame : register(b0) {
     // Three float4 per light: place and range; colour times intensity and the cosine
     // of the inner cone; direction and the cosine of the outer cone (-2: a point).
     float4 lights[96];
-    // The layers of the ground of the map, as `GroundConstants` of `src/scene.rs`: seven
+    // The layers of the ground of the map, as `GroundConstants` of `src/scene.rs`: eight
     // vectors for each of the sixteen slots, then the slots of the stack from the bottom up.
-    float4 groundLayers[112];
+    float4 groundLayers[128];
     uint4 groundOrder[4];
     uint groundCount;     // Layers in the stack.
     uint groundGrass;     // Bit of each slot whose layer grass grows on.
     uint groundPaintSide; // Texels per side of the paint, zero without any.
-    // The blades of grass, then the plants among them, five rows each, as `GrassSpecies` in
-    // scene.rs: the shape, share, cover and patch size; the height, width and the cells of the
-    // atlas across and down; the colour and the roughness; the colour of the heart of a
-    // flower and the strength of the relief; the flags of the material and its cutout.
-    float4 grassSpecies[25];
+    // For each of the sixteen biomes of the map, the blades of grass, then the plants among
+    // them, five rows each, as `GrassSpecies` in scene.rs: the shape, share, cover and patch
+    // size; the height, width and the cells of the atlas across and down; the colour and the
+    // roughness; the colour of the heart of a flower and the strength of the relief; the flags
+    // of the material, its cutout and its place among the pictures. The blades of grass have
+    // no patches, height or heart: theirs are the share of the densest grass that the biome
+    // keeps, the share of the tallest, and the tint of its colour.
+    float4 grassSpecies[400];
     // The scale of the derivatives that the textures are sampled with, then the bias of
     // their mip level: sharper when the scene is upscaled. Then the pixels of the picture
     // for one of the scene, along a side, and one unused.

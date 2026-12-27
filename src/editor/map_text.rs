@@ -18,7 +18,6 @@
 //! [vista]
 //! kind = "water"            # mountains, hills, flat or water
 //!
-//! [biome]                   # the keys of a `.biome.toml`, and `name`
 //! [atmosphere]              # the keys of `Atmosphere::visit`
 //!
 //! [planted]
@@ -29,6 +28,9 @@
 //!     [0.0, 0.0, 25.0],     # x, z, radius
 //! ]
 //!
+//! [[biomes]]                # the keys of a `.biome.toml`, and `name`: what the
+//!                           # layers of the ground grow; none on an unchanged ground
+//!
 //! [ground]                  # none on a map whose ground was not changed
 //! paint = true              # read the `.paint` file
 //!
@@ -38,8 +40,7 @@
 //! look = "rock"             # a key of `ground::BUILT_IN` or "color", else `material`
 //! repeat_m = 3.6
 //! tint = [1.0, 1.0, 1.0]
-//! grass = false
-//! trees = false
+//! biome = "Pine forest"     # one of `[[biomes]]`, or none for bare ground
 //! automatic = true          # placed by the rules, and not only by the brush
 //! amount = 1.0
 //! slope = [38.0, 90.0, 6.0] # from, to and fade, of each rule that bounds the layer
@@ -78,7 +79,10 @@ use crate::{
     roads::network::{Height, Point, PointId, Road, RoadId, RoadNetwork, Style, Surface, HEIGHT_M},
     terrain::{
         generator::hydrology::RiverParams,
-        ground::{Band, Ground, Layer, Look, Patches, BUILT_IN, LAYERS, PLAIN_LOOK, RULES},
+        ground::{
+            older_growth, Band, Ground, Layer, Look, Patches, BUILT_IN, LAYERS, MAX_BIOMES,
+            PLAIN_LOOK, RULES,
+        },
         map::TerrainMap,
         paint::Paint,
         trees::{ErasedDisc, PlacedTree, TreeLayer, ANY_SPECIES},
@@ -218,8 +222,9 @@ fn layer_table(layer: &Layer) -> Table {
     }
     table["repeat_m"] = text_file::number(layer.repeat_m);
     table["tint"] = text_file::numbers(&layer.tint);
-    table["grass"] = text_file::flag(layer.grass);
-    table["trees"] = text_file::flag(layer.trees);
+    if let Some(biome) = &layer.biome {
+        table["biome"] = text_file::text(biome);
+    }
     table["automatic"] = text_file::flag(layer.automatic);
     table["amount"] = text_file::number(layer.amount);
     for (band, rule) in layer.rules.iter().zip(&RULES) {
@@ -234,23 +239,27 @@ fn layer_table(layer: &Layer) -> Table {
     table
 }
 
-/// The ground of a map and whether it has paint, unless it is as a new map has it.
-fn ground_table(map: &TerrainMap) -> Option<Table> {
-    let ground = &map.ground;
+/// Writes the biomes of the ground of a map, its layers and whether it has paint. A
+/// ground as a new map has it writes nothing.
+fn write_ground(out: &mut DocumentMut, map: &TerrainMap) {
+    let mut ground = map.ground.clone();
+    ground.trim(&map.trees.placed);
     let painted = map.paint.covers_ground();
-    let changed = *ground != Ground::default();
+    let changed = ground != Ground::default();
     if !changed && !painted {
-        return None;
+        return;
     }
     let mut table = Table::new();
     if painted {
         table["paint"] = text_file::flag(true);
     }
     if changed {
+        let biomes: ArrayOfTables = ground.biomes.iter().map(biome_table).collect();
+        out["biomes"] = Item::ArrayOfTables(biomes);
         let layers: ArrayOfTables = ground.layers.iter().map(layer_table).collect();
         table["layers"] = Item::ArrayOfTables(layers);
     }
-    Some(table)
+    out["ground"] = Item::Table(table);
 }
 
 /// The look that a file names, if it names one.
@@ -285,8 +294,7 @@ fn read_layer(mut table: Reader, ground: &Ground) -> Result<Layer, String> {
     }
     table.number("repeat_m", &mut layer.repeat_m)?;
     table.numbers("tint", &mut layer.tint)?;
-    table.flag("grass", &mut layer.grass)?;
-    table.flag("trees", &mut layer.trees)?;
+    layer.biome = table.text("biome")?.map(clean_name);
     table.flag("automatic", &mut layer.automatic)?;
     table.number("amount", &mut layer.amount)?;
     for (band, rule) in layer.rules.iter_mut().zip(&RULES) {
@@ -305,19 +313,52 @@ fn read_layer(mut table: Reader, ground: &Ground) -> Result<Layer, String> {
     Ok(layer.clamped())
 }
 
-/// The ground of a map, and whether it has paint.
+/// `[[biomes]]`, the biomes that the layers of the ground name.
+fn read_biomes(file: &mut Reader) -> Result<Vec<Biome>, String> {
+    let tables = file.tables("biomes")?;
+    if tables.len() > MAX_BIOMES {
+        return Err(format!("It has more than {MAX_BIOMES} biomes."));
+    }
+    let mut biomes: Vec<Biome> = Vec::new();
+    for table in tables {
+        let biome = read_biome(table)?;
+        if biomes.iter().any(|other| other.name == biome.name) {
+            return Err(format!("It has two biomes named \"{}\".", biome.name));
+        }
+        biomes.push(biome);
+    }
+    Ok(biomes)
+}
+
+/// The ground of a map, and whether it has paint. A map that says nothing of its layers
+/// but has a `[biome]`, saved while a map had one for all of its ground, grows that biome
+/// on the layers where something grew.
 fn read_ground(file: &mut Reader) -> Result<(Ground, bool), String> {
+    let older = file.table("biome")?.map(read_biome).transpose()?;
+    let biomes = read_biomes(file)?;
     let mut paint = false;
     let mut ground = Ground::default();
+    if let Some(biome) = older {
+        ground.adopt(biome, older_growth);
+    }
     let Some(mut table) = file.table("ground")? else {
         return Ok((ground, paint));
     };
     table.flag("paint", &mut paint)?;
     let layers = table.tables("layers")?;
     if !layers.is_empty() {
-        ground.layers.clear();
+        ground = Ground {
+            layers: Vec::new(),
+            biomes,
+        };
         for layer in layers {
             let layer = read_layer(layer, &ground)?;
+            if layer.biome.is_some() && ground.biome_of(&layer).is_none() {
+                let name = &layer.name;
+                return Err(format!(
+                    "The layer \"{name}\" names a biome that is not in `[[biomes]]`."
+                ));
+            }
             ground.layers.push(layer);
         }
     }
@@ -435,18 +476,13 @@ fn document(map: &TerrainMap, entities: &World) -> DocumentMut {
         out["rivers"] = Item::Table(table);
     }
     out["vista"] = Item::Table(vista_table(&map.vista));
-    if map.biome != Biome::default() {
-        out["biome"] = Item::Table(biome_table(&map.biome));
-    }
     if map.atmosphere != Atmosphere::default() {
         out["atmosphere"] = Item::Table(atmosphere_table(&map.atmosphere));
     }
     if !map.trees.is_empty() {
         out["planted"] = Item::Table(planted_table(&map.trees));
     }
-    if let Some(table) = ground_table(map) {
-        out["ground"] = Item::Table(table);
-    }
+    write_ground(&mut out, map);
     let (points, roads) = road_tables(map.roads.network());
     out["road_points"] = Item::ArrayOfTables(points);
     out["roads"] = Item::ArrayOfTables(roads);
@@ -489,10 +525,8 @@ fn read_vista(file: &mut Reader) -> Result<VistaParams, String> {
     Ok(vista.clamped())
 }
 
-fn read_biome(file: &mut Reader) -> Result<Biome, String> {
-    let Some(mut table) = file.table("biome")? else {
-        return Ok(Biome::default());
-    };
+/// A biome of a map, with its name.
+fn read_biome(mut table: Reader) -> Result<Biome, String> {
     let name = table.text("name")?.map(clean_name);
     let mut biome = biomes::file::decode(table)?;
     biome.name = name.unwrap_or(biome.name);
@@ -705,7 +739,6 @@ fn decode(document: &DocumentMut) -> Result<Decoded, String> {
         rivers = Some(params);
     }
     let vista = read_vista(&mut file)?;
-    let biome = read_biome(&mut file)?;
     let atmosphere = read_atmosphere(&mut file)?;
     let trees = read_planted(&mut file)?;
     let roads = read_roads(&mut file)?;
@@ -724,7 +757,6 @@ fn decode(document: &DocumentMut) -> Result<Decoded, String> {
         rivers,
         trees,
         vista,
-        biome,
         atmosphere,
         roads: Default::default(),
         ground,
@@ -793,7 +825,7 @@ mod tests {
     use crate::{
         ecs::id::MaterialId,
         terrain::{
-            ground::{EARTH_SLOT, MOISTURE},
+            ground::{EARTH_SLOT, MEADOW_SLOT, MOISTURE, ROCK_SLOT},
             map::DirtyRect,
         },
     };
@@ -819,7 +851,7 @@ mod tests {
         });
         let mut track = Layer::new(9, "Track".to_owned());
         track.tint = [0.5, 0.25, 0.125];
-        track.grass = true;
+        track.biome = Some("Default".to_owned());
         map.ground.layers.insert(2, track);
         map.paint = Paint::blank(map.side_m());
         let rect = DirtyRect {
@@ -832,5 +864,25 @@ mod tests {
         assert!(read.ground == map.ground);
         assert!(read.paint == map.paint);
         fs::remove_dir_all(&folder).unwrap();
+    }
+
+    /// A map saved while it had one biome for all of its ground keeps it on the layers
+    /// where it grew.
+    #[test]
+    fn the_biome_of_a_whole_map_goes_to_its_layers() {
+        let text = "version = 1\n\
+                    [biome]\nname = \"Old\"\n\
+                    [[biome.trees]]\nname = \"Pine\"\n";
+        let document = text.parse().unwrap();
+        let mut file = Reader::new(&document);
+        file.count("version", &mut 0).unwrap();
+        let (ground, _) = read_ground(&mut file).unwrap();
+        let grown = |slot| {
+            let biome = ground.biome_of(ground.layer(slot).unwrap());
+            biome.map(|at| ground.biomes[at].name.as_str())
+        };
+        assert_eq!(grown(MEADOW_SLOT), Some("Old"));
+        assert_eq!(grown(EARTH_SLOT), Some("Old trees"));
+        assert_eq!(grown(ROCK_SLOT), None);
     }
 }

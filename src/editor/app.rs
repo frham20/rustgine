@@ -23,7 +23,7 @@ use crate::{
     interface::{Glyphs, Input, Picture, Sketch},
     renderer::{EditorFrame, ModelPreview, Preview, Renderer},
     scene::Animation,
-    terrain::{floor::Floor, trees::Area, vista::VistaParams},
+    terrain::{floor::Floor, ground::older_growth, trees::Area, vista::VistaParams},
     textures,
     window::DisplayCheck,
     AppResult,
@@ -216,7 +216,7 @@ impl Follow {
         }
     }
 
-    /// Gives it what else changed in the map. Returns whether the trees of the biome are
+    /// Gives it what else changed in the map. Returns whether the trees of the biomes are
     /// still growing, or have just come.
     unsafe fn edits(
         &mut self,
@@ -241,7 +241,7 @@ impl Follow {
             }
         }
         renderer.map().update_roads(state.map.roads.shape())?;
-        renderer.map().update_ground(&state.map.ground)?;
+        let growing = renderer.map().update_ground(&state.map.ground)?;
         if let Some(rect) = state.paint_change.take() {
             renderer.map().update_paint(&state.map.paint, rect)?;
         }
@@ -254,7 +254,7 @@ impl Follow {
         if let Some(area) = state.tree_change.take() {
             renderer.map().update_trees(&state.map.trees, area)?;
         }
-        Ok(renderer.map().update_biome(&state.map.biome)?)
+        Ok(growing)
     }
 }
 
@@ -297,7 +297,7 @@ pub unsafe fn run(host: Host, renderer: &mut Renderer) -> AppResult<()> {
     // `RG_BIOME=file.biome.toml` gives the first map that biome.
     if let Some(path) = std::env::var_os("RG_BIOME") {
         match crate::biomes::file::load(Path::new(&path)) {
-            Ok(biome) => state.map.biome = biome,
+            Ok(biome) => state.map.ground.adopt(biome, older_growth),
             Err(error) => eprintln!("RG_BIOME: {error}"),
         }
     }
@@ -545,7 +545,7 @@ pub unsafe fn run(host: Host, renderer: &mut Renderer) -> AppResult<()> {
                     .as_deref_mut()
                     .map(|of_patch| (of_patch, &state.biomes.edited)),
                 &models,
-                &state.map.biome,
+                &state.map.ground,
                 previewed,
             );
             // The material that the preview shows on its sphere.
@@ -556,7 +556,6 @@ pub unsafe fn run(host: Host, renderer: &mut Renderer) -> AppResult<()> {
                 of_map,
                 of_patch.map(|of_patch| (of_patch, &state.biomes.edited.grass)),
                 &state.map.ground,
-                &state.map.biome.grass,
                 worn,
                 &state.textures,
             );
@@ -655,7 +654,9 @@ pub unsafe fn run(host: Host, renderer: &mut Renderer) -> AppResult<()> {
                     patch
                         .update_trees(trees, Area::around(Vec2::ZERO, preview::FOREST_RADIUS_M))?;
                 }
-                refining |= patch.update_biome(&state.biomes.edited)?;
+                if let Some(ground) = state.biomes.ground() {
+                    refining |= patch.update_ground(ground)?;
+                }
             }
             refining |= follow.edits(&mut state, &mut shell, renderer)?;
             // The scenery follows an edit after a pause, and a capture waits for it.

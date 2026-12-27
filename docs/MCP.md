@@ -1,6 +1,6 @@
 # MCP server: the editor in Claude Code
 
-The editor listens for clients of the [Model Context Protocol](https://modelcontextprotocol.io) such as Claude Code, which can then read and edit what is open in it: the terrain, its ground, trees, biome and atmosphere, and everything of the Asset Library.
+The editor listens for clients of the [Model Context Protocol](https://modelcontextprotocol.io) such as Claude Code, which can then read and edit what is open in it: the terrain, its ground, trees, biomes and atmosphere, and everything of the Asset Library.
 
 ## Connecting Claude Code
 
@@ -22,7 +22,7 @@ There is no password: any program of this computer can connect, and so act on th
 | `get_ground`, `set_ground`, `paint_ground` | The stack of layers of the ground, their looks, the rules that place them, their order, painting |
 | `edit_trees` | Trees placed by hand: plant, place one by one, erase |
 | `get_atmosphere`, `set_atmosphere` | Sun, haze, lens, clouds (with their presets), god rays |
-| `get_biome`, `set_biome` | The biome of the map or of the library |
+| `get_biome`, `set_biome` | The biome of a layer of the ground or of the library |
 | `list_assets`, `get_asset`, `show_asset` | What the library holds, all about an asset, opening it in its window |
 | `create_asset`, `update_asset`, `rename_asset`, `duplicate_asset`, `delete_asset`, `move_asset`, `edit_folder` | Trees, biomes and materials, the settings of textures (type, compression, mipmaps) and of models (distances, materials), folders |
 | `import_texture`, `replace_texture_picture`, `import_model`, `reimport_model`, `export_tree` | Pictures and USD files in, `.usdz` trees out |
@@ -35,7 +35,7 @@ Paths are absolute paths of this computer. `tools/list` gives the arguments of e
 
 * A call is carried out on the thread of the engine, between two frames, one at a time: the user watches it happen. A generation or an import answers when it has ended; the editor stays usable, with the dialog that it shows for them.
 * An edit is refused while Play runs, while a map is generated, and while the user is in the middle of a stroke or of a drag.
-* Edits of the relief, the ground, the paint, the placed trees and the biome of the map are undo steps, as those of the user. Those of the atmosphere, the water level excepted, are not.
+* Edits of the relief, the ground, the paint, the placed trees and the biomes of the map are undo steps, as those of the user. Those of the atmosphere, the water level excepted, are not.
 * The assets are written at once. A tree or a biome that is open with unsaved edits, and a map with unsaved changes, are only thrown away with `discard_unsaved`; files are only replaced or deleted with `overwrite` or `force`. No Windows message box is shown.
 * A biome and a map only name the trees of the library, and grow them as they are saved: `update_asset` on a tree changes every forest that has it, and `delete_asset` asks for `force` while one does. `get_biome` names the library asset of each entry in `tree` or `model`, as renaming it leaves the `name` of the entry, and marks a tree that is gone with `missing`.
 * A screenshot waits for the scene to settle. A minimised editor draws none. In an HDR window, what is brighter than the white of the interface is clipped to it, so a bright sky can look flatter than on screen.

@@ -8,6 +8,7 @@ use crate::{
     biomes::biome::{Biome, BiomeTree, Source, TreeKind, MAX_TREES},
     ecs::id::TreeId,
     editor::tree_editor::TreeEditor,
+    terrain::{ground::Ground, trees::PlacedTree},
     trees::{
         lod::{LodDistances, LEVEL_NAMES},
         params::{
@@ -20,9 +21,15 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 const BUTTON_HEIGHT: f32 = 26.0;
 
-/// The window of the parameters. `on_map` is the biome of the map, whose tree
-/// the panel can replace; the result says whether it did.
-pub fn parameters(ui: &Ui, editor: &mut TreeEditor, on_map: &mut Biome) -> bool {
+/// The window of the parameters. `on_map` is the ground of the map, whose trees the
+/// panel can replace; the result says whether it did. `planted` are the trees placed by
+/// hand on the map.
+pub fn parameters(
+    ui: &Ui,
+    editor: &mut TreeEditor,
+    on_map: &mut Ground,
+    planted: &[PlacedTree],
+) -> bool {
     let mut replaced = false;
     ui.panel(Panel::Tree, || {
         if editor.library.opened().is_none() {
@@ -34,7 +41,7 @@ pub fn parameters(ui: &Ui, editor: &mut TreeEditor, on_map: &mut Biome) -> bool 
             species(ui, column, editor);
         }
         if section(ui, "On the map", true) {
-            replaced = use_on_map(ui, editor, on_map);
+            replaced = use_on_map(ui, editor, on_map, planted);
         }
         if section(ui, "Trunk", true) {
             trunk(ui, column, &mut editor.params);
@@ -55,10 +62,10 @@ pub fn parameters(ui: &Ui, editor: &mut TreeEditor, on_map: &mut Biome) -> bool 
     replaced
 }
 
-/// The tree of the forest, and the button that makes it the one being edited.
-/// The biome keeps the rest of what it has: the grass, the models, the heights and the
-/// share. It names a tree of the library, so only a saved tree can go on the map.
-fn use_on_map(ui: &Ui, editor: &TreeEditor, on_map: &mut Biome) -> bool {
+/// The trees of the forest, and the button that makes them the one being edited. Each
+/// biome keeps the rest of what it has: the grass, the models, the heights and the
+/// shares. It names a tree of the library, so only a saved tree can go on the map.
+fn use_on_map(ui: &Ui, editor: &TreeEditor, on_map: &mut Ground, planted: &[PlacedTree]) -> bool {
     let edited = editor.tree();
     let library = &editor.library;
     let opened = library.opened().and_then(|name| {
@@ -66,30 +73,48 @@ fn use_on_map(ui: &Ui, editor: &TreeEditor, on_map: &mut Biome) -> bool {
         Some((name, TreeId::from_bits(id)?))
     });
     let unsaved = library.is_unsaved(&edited);
-    let is_conifer = |tree: &&BiomeTree| tree.model_id().is_none();
-    let current = on_map.trees.iter().find(is_conifer);
-    match current {
-        Some(tree) => ui.text_wrapped(format!("The forest of the map grows: {}.", tree.name)),
-        None => ui.text_wrapped("The map has no tree of the tree editor."),
+    fn conifer(biome: &Biome) -> Option<&BiomeTree> {
+        biome.trees.iter().find(|tree| tree.model_id().is_none())
+    }
+    let current: Vec<&BiomeTree> = on_map.biomes.iter().filter_map(conifer).collect();
+    let mut names: Vec<&str> = current.iter().map(|tree| tree.name.as_str()).collect();
+    names.sort_unstable();
+    names.dedup();
+    if names.is_empty() {
+        ui.text_wrapped("The map has no tree of the tree editor.");
+    } else {
+        ui.text_wrapped(format!(
+            "The forest of the map grows: {}.",
+            names.join(", ")
+        ));
     }
     if unsaved {
         ui.text_dim("Save the tree to use it on the map.");
     }
-    let same = |tree: &BiomeTree| {
+    let same = |tree: &&BiomeTree| {
         matches!(
             tree.kind,
             TreeKind::Conifer { source, .. }
                 if opened.is_some_and(|(_, id)| source == Source::Library(id))
         )
     };
-    let full = current.is_none() && on_map.trees.len() >= MAX_TREES;
-    let _same = ui.disabled(unsaved || opened.is_none() || current.is_some_and(same) || full);
+    let used = !current.is_empty() && current.iter().all(same);
+    // A map without a tree of the tree editor takes it on the bottom layer, which covers
+    // what the others leave, or else in the first biome that grows.
+    let bottom = on_map.layers.first().map(|layer| layer.slot);
+    let taker = bottom
+        .and_then(|slot| on_map.biome_on(slot))
+        .or_else(|| on_map.grown().next())
+        .map(|(at, _)| at);
+    let full =
+        current.is_empty() && taker.is_some_and(|at| on_map.biomes[at].trees.len() >= MAX_TREES);
+    let _same = ui.disabled(unsaved || opened.is_none() || used || full);
     let pressed = ui.wide_button("Use on the map##tree");
     tooltip(
         ui,
-        "Every tree of the map, grown by the forest or planted, becomes this tree of the \
-         library, and follows it when it is saved again. Each keeps its own height, and the \
-         models stay. Save the map to keep it.",
+        "The trees of the tree editor on the map, grown by the forest or planted, become this \
+         tree of the library, and follow it when it is saved again. Each keeps its own \
+         height, and the models stay. Save the map to keep it.",
     );
     let Some((name, id)) = opened.filter(|_| pressed) else {
         return false;
@@ -108,17 +133,32 @@ fn use_on_map(ui: &Ui, editor: &TreeEditor, on_map: &mut Biome) -> bool {
             tree.name = name.to_owned();
         }
     };
-    let mut tree = current
-        .cloned()
-        .unwrap_or_else(|| BiomeTree::new(name, edited.params));
-    follow(&mut tree);
-    if on_map.models().next().is_none() {
-        on_map.trees = vec![tree];
-    } else if current.is_none() {
-        on_map.trees.push(tree);
-    } else {
-        // In their places, which the planted trees and models are known by.
-        on_map.trees.iter_mut().for_each(follow);
+    let mut new = BiomeTree::new(name, edited.params);
+    follow(&mut new);
+    if current.is_empty() {
+        match (taker, bottom) {
+            (Some(at), _) => on_map.biomes[at].trees.push(new),
+            (None, Some(slot)) => {
+                let mut biome = on_map.bare_biome();
+                biome.trees.push(new);
+                return on_map.grow(slot, biome, planted).is_ok();
+            }
+            (None, None) => return false,
+        }
+        return true;
+    }
+    for biome in &mut on_map.biomes {
+        let Some(tree) = conifer(biome) else {
+            continue;
+        };
+        if biome.models().next().is_none() {
+            let mut tree = tree.clone();
+            follow(&mut tree);
+            biome.trees = vec![tree];
+        } else {
+            // In their places, which the planted trees and models are known by.
+            biome.trees.iter_mut().for_each(follow);
+        }
     }
     true
 }

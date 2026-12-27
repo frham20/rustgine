@@ -3,7 +3,7 @@
 
 use super::{scene_panel, view_panel::Area, Shell};
 use crate::{
-    biomes::biome::TreeKind,
+    biomes::biome::{BiomeTree, TreeKind},
     editor::{
         assets::{tree_for, Asset},
         tools::{gizmo, pick::pick},
@@ -11,7 +11,11 @@ use crate::{
     },
     interface::{Sketch, LINE_HEIGHT},
     scene::ModelInstance,
-    terrain::trees::{Area as TreeArea, PlacedTree, MAX_PLACED},
+    terrain::{
+        cover,
+        ground::species_at,
+        trees::{Area as TreeArea, PlacedTree, MAX_PLACED},
+    },
 };
 use glam::{Mat4, Vec2};
 
@@ -77,10 +81,21 @@ pub fn over(
                 None => Ok(()),
             }
         }
-        Asset::Biome(name) if held.dropped => use_biome(state, name),
         Asset::Biome(name) => {
-            whole_map(sketch, area, name);
-            Ok(())
+            // It goes on the layer of the ground that lies under the mouse.
+            let (eye, direction) = view.ray_through(mouse);
+            let hit = pick(&state.map, eye, direction, view.curve);
+            let slot = hit.map(|hit| cover::layer_at(&state.map, Vec2::new(hit.x, hit.z)));
+            match slot {
+                Some(slot) if held.dropped => use_biome(state, name, slot),
+                Some(slot) => {
+                    if let Some(layer) = state.map.ground.layer(slot) {
+                        onto_layer(sketch, area, name, &layer.name);
+                    }
+                    Ok(())
+                }
+                None => Ok(()),
+            }
         }
         // A material goes on a model, and a texture in a material, in the library.
         Asset::Material(_) | Asset::Texture(_) => Ok(()),
@@ -96,49 +111,64 @@ fn grows(state: &EditorState, at: Vec2) -> bool {
     at.abs().max_element() <= 0.5 * map.side_m() && map.height_at(at) >= map.water_level
 }
 
-/// Plants a tree of the library at `at`. The biome of the map takes it in if it lacks it,
-/// without a share of the forest.
+/// Plants a tree of the library at `at`. A map that lacks it takes it in the biome of
+/// the layer there, or else in its first one, without a share of the forest.
 fn plant(state: &mut EditorState, name: &str, at: Vec2) -> Result<(), String> {
     if state.map.trees.placed.len() >= MAX_PLACED {
         return Err(format!("A map has at most {MAX_PLACED} planted trees."));
     }
     let (id, tree) = state.saved_tree(name)?;
     let height = tree.params.clamped().height_m;
-    let mut biome = state.map.biome.clone();
-    let known = biome.trees.iter().position(
-        |kept| matches!(kept.kind, TreeKind::Conifer { source, .. } if source.id() == Some(id)),
-    );
+    let mut ground = state.map.ground.clone();
+    let of_it = |kept: &BiomeTree| matches!(kept.kind, TreeKind::Conifer { source, .. } if source.id() == Some(id));
+    let known = ground
+        .planted_choices()
+        .find(|(_, _, kept)| of_it(kept))
+        .map(|(species, ..)| species);
     let species = match known {
         Some(species) => species,
         None => {
-            biome.trees.push(tree_for(&biome, name, (id, tree), 0.0)?);
-            biome.trees.len() - 1
+            let slot = cover::layer_at(&state.map, at);
+            let there = ground.biome_on(slot).map(|(at, _)| at);
+            let taker = there.or_else(|| (!ground.biomes.is_empty()).then_some(0));
+            let taker = match taker {
+                Some(taker) => taker,
+                // A map without any biome takes one for the layer there.
+                None => {
+                    let biome = ground.bare_biome();
+                    ground.grow(slot, biome, &state.map.trees.placed)?;
+                    0
+                }
+            };
+            let entry = tree_for(&ground.biomes[taker], name, (id, tree), 0.0)?;
+            ground.biomes[taker].trees.push(entry);
+            species_at(taker, ground.biomes[taker].trees.len() - 1)
         }
     };
-    let placed = PlacedTree::with_seed(at, height, state.trees.random(), species as u8);
+    let placed = PlacedTree::with_seed(at, height, state.trees.random(), species);
     let area = TreeArea::around(at, PLANTED_M);
-    let biome = known.is_none().then_some(biome);
-    state.history.plant(&mut state.map, area, placed, biome);
+    let ground = known.is_none().then_some(ground);
+    state.history.plant(&mut state.map, area, placed, ground);
+    state.unsaved = true;
     state.mark_trees(area);
     Ok(())
 }
 
-/// Gives the map a biome of the library.
-fn use_biome(state: &mut EditorState, name: &str) -> Result<(), String> {
+/// Gives the layer of `slot` of the ground a biome of the library.
+fn use_biome(state: &mut EditorState, name: &str, slot: u8) -> Result<(), String> {
     let biome = state.current_biome(name)?;
-    if biome != state.map.biome {
-        state.history.replace_biome(&mut state.map, biome);
-        state.unsaved = true;
-    }
+    let mut ground = state.map.ground.clone();
+    ground.grow(slot, biome, &state.map.trees.placed)?;
+    state.replace_ground(ground);
     Ok(())
 }
 
-/// The frame and the label that show that a biome goes to all of the map.
-fn whole_map(sketch: &Sketch, area: &Area, name: &str) {
+/// The frame and the label that show which layer a biome goes to.
+fn onto_layer(sketch: &Sketch, area: &Area, name: &str, layer: &str) {
     let inset = Vec2::splat(1.5);
     let (min, max) = (area.min + inset, area.max() - inset);
     sketch.rect(min.to_array(), max.to_array(), FRAME, 3.0);
-    let label = format!("{name}: the biome of the whole map");
+    let label = format!("{name}: the biome of the layer {layer}");
     let padding = Vec2::new(12.0, 8.0);
     let size = Vec2::new(sketch.text_size(&label).x, LINE_HEIGHT) + 2.0 * padding;
     let corner = area.min + 0.5 * (area.size - size);

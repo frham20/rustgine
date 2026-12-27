@@ -6,6 +6,7 @@
 
 use super::biome::Biome;
 use crate::terrain::{
+    ground::{Ground, MEADOW_SLOT},
     map::{TerrainMap, FLAT_HEIGHT_M, FLAT_WATER_M},
     math::mix,
     trees::{PlacedTree, TreeLayer},
@@ -29,18 +30,31 @@ const MIN_DENSITY: f32 = 0.05;
 
 /// The patch with the forest of `biome` on it.
 pub fn patch(biome: &Biome) -> TerrainMap {
-    let mut map = TerrainMap::from_fn(SIDE_M, STEP_M, FLAT_WATER_M, ground);
+    let mut map = TerrainMap::from_fn(SIDE_M, STEP_M, FLAT_WATER_M, elevation);
     // The forest of the patch is made of placed trees.
     map.forest = false;
     // Mountains in the distance, as the patch always had.
     map.vista = VistaParams::mountains();
     map.trees = forest(biome);
-    map.biome = biome.clone();
+    map.ground = ground(biome);
     map
 }
 
+/// The ground of the patch: that of a new map, with `biome` as its one biome, on the
+/// meadow that covers the plain.
+pub fn ground(biome: &Biome) -> Ground {
+    let mut ground = Ground {
+        biomes: vec![biome.clone()],
+        ..Ground::default()
+    };
+    if let Some(meadow) = ground.layer_mut(MEADOW_SLOT) {
+        meadow.biome = Some(biome.name.clone());
+    }
+    ground
+}
+
 /// The elevation of the plain at `p`.
-fn ground(p: Vec2) -> f32 {
+fn elevation(p: Vec2) -> f32 {
     FLAT_HEIGHT_M
         + 4.0 * (p.x * 0.012).sin() * (p.y * 0.009).cos()
         + 2.0 * ((p.x + p.y) * 0.03).sin()
@@ -48,7 +62,7 @@ fn ground(p: Vec2) -> f32 {
 
 /// The elevation at the middle of the patch, where the forest stands.
 pub fn middle_m() -> f32 {
-    ground(Vec2::ZERO)
+    elevation(Vec2::ZERO)
 }
 
 /// The trees of the forest of `biome`: the same ones for the same shares, heights

@@ -352,8 +352,7 @@ pub fn take_in(state: &mut EditorState) {
     };
     match job.worker.join() {
         Ok(Some(mut map)) => {
-            // A new relief keeps the biome and the ground.
-            map.biome = state.map.biome.clone();
+            // A new relief keeps the ground, with its biomes.
             map.ground = state.map.ground.clone();
             // The paint stays where it is on a map of the same size.
             if map.side_m() == state.map.side_m() {

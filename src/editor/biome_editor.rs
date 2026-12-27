@@ -5,7 +5,12 @@ use super::asset_folder::AssetFolder;
 use crate::{
     biomes::{biome::Biome, preview},
     camera::{Camera, Lens},
-    terrain::{floor::Floor, map::TerrainMap, trees::TreeLayer},
+    terrain::{
+        floor::Floor,
+        ground::{Ground, MEADOW_SLOT},
+        map::TerrainMap,
+        trees::TreeLayer,
+    },
 };
 use glam::Vec3;
 use std::path::PathBuf;
@@ -15,6 +20,8 @@ pub struct BiomeEditor {
     pub edited: Biome,
     /// The tree of `edited` whose numbers the panel shows.
     pub selected: usize,
+    /// The layer of the ground of the map that the panel offers to give `edited` to.
+    pub layer: u8,
     pub library: AssetFolder<Biome>,
     /// The camera of the preview, apart from the one that looks over the map.
     pub camera: Camera,
@@ -30,6 +37,7 @@ impl BiomeEditor {
         Self {
             edited: Biome::default(),
             selected: 0,
+            layer: MEADOW_SLOT,
             library: AssetFolder::new(content),
             camera: Self::start_camera(),
             pivot: Self::start_pivot(),
@@ -83,12 +91,22 @@ impl BiomeEditor {
     /// where they stand.
     pub fn forest_change(&mut self) -> Option<&TreeLayer> {
         let patch = self.patch.as_mut()?;
-        if patch.biome.sows_like(&self.edited) {
+        let biome = patch.ground.biomes.first();
+        if biome.is_some_and(|biome| biome.sows_like(&self.edited)) {
             return None;
         }
-        patch.biome.clone_from(&self.edited);
+        patch.ground = preview::ground(&self.edited);
         patch.trees = preview::forest(&self.edited);
         Some(&patch.trees)
+    }
+
+    /// The ground of the patch with the biome as it is now.
+    pub fn ground(&mut self) -> Option<&Ground> {
+        let patch = self.patch.as_mut()?;
+        if patch.ground.biomes.first() != Some(&self.edited) {
+            patch.ground = preview::ground(&self.edited);
+        }
+        Some(&patch.ground)
     }
 
     /// Keeps the camera above the ground of the patch.

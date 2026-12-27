@@ -5,7 +5,7 @@ use crate::{
     biomes::biome::{GrassLook, DEFAULT_GRASS_COLOR},
     gpu::{buffer, upload},
     pipeline::{SurfacePass, SurfacePipelines, GRASS_PATCHES_ROOT, GRASS_STATS_ROOT},
-    terrain::Terrain,
+    terrain::{ground::Ground, Terrain},
 };
 use std::fmt;
 use windows::{
@@ -146,6 +146,8 @@ pub struct Grass {
     shading: GrassShading,
     indexed: Option<IndexedGrass>,
     full_density: bool,
+    /// Whether no grass on screen has plants or material, which a smaller shader draws.
+    plain: bool,
     pub settings: GrassSettings,
 }
 
@@ -153,8 +155,6 @@ pub struct Grass {
 pub struct GrassSettings {
     /// Off, no blade is generated or drawn.
     pub enabled: bool,
-    /// What the grass looks like, which the biome of the map decides.
-    pub look: GrassLook,
     pub draw_distance: f32,
     lod_ends: [f32; LOD_COUNT],
 }
@@ -163,7 +163,6 @@ impl Default for GrassSettings {
     fn default() -> Self {
         Self {
             enabled: true,
-            look: GrassLook::default(),
             draw_distance: MAX_DRAW_DISTANCE,
             lod_ends: LODS.map(|lod| lod.default_end),
         }
@@ -171,11 +170,6 @@ impl Default for GrassSettings {
 }
 
 impl GrassSettings {
-    /// These settings with another look: the look belongs to a biome, the rest to the user.
-    pub fn with_look(self, look: GrassLook) -> Self {
-        Self { look, ..self }
-    }
-
     pub fn lod_ends(&self) -> [f32; LOD_COUNT] {
         self.lod_ends
     }
@@ -197,10 +191,33 @@ impl GrassSettings {
         let [min, max] = self.lod_end_bounds(level);
         self.lod_ends[level] = end.clamp(min, max);
     }
+}
 
-    pub fn color_scale(&self) -> [f32; 3] {
-        std::array::from_fn(|i| linear(self.look.color[i]) / linear(DEFAULT_GRASS_COLOR[i]))
-    }
+/// What the colour of the grass of a look multiplies the colours of the grass shader
+/// and of the meadows by.
+pub fn color_scale(look: &GrassLook) -> [f32; 3] {
+    std::array::from_fn(|i| linear(look.color[i]) / linear(DEFAULT_GRASS_COLOR[i]))
+}
+
+/// The looks of the grass that grows on the ground: those of the biomes that a layer
+/// names, with some density.
+pub fn grown(ground: &Ground) -> impl Iterator<Item = &GrassLook> {
+    ground
+        .grown()
+        .map(|(_, biome)| &biome.grass)
+        .filter(|look| look.density_percent > 0)
+}
+
+/// The largest density and height of the grass that grows on the ground, in percent.
+/// The blades are made for those, and each biome keeps its share of them and shortens
+/// them to its own.
+pub fn largest(ground: &Ground) -> [u32; 2] {
+    grown(ground).fold([0, 0], |[density, height], look| {
+        [
+            density.max(look.density_percent),
+            height.max(look.height_percent),
+        ]
+    })
 }
 
 /// A channel of an sRGB colour as linear light.
@@ -268,6 +285,7 @@ impl Grass {
             shading,
             indexed,
             full_density,
+            plain: true,
             settings: GrassSettings::default(),
         })
     }
@@ -298,7 +316,10 @@ impl Grass {
         constants: u64,
         ground: GrassGround,
     ) -> Result<()> {
-        let work = GrassWork::new(&self.settings, self.full_density, self.indexed.is_none());
+        let grass = &ground.terrain.map().ground;
+        self.plain = grown(grass).all(GrassLook::is_plain);
+        let mesh = self.indexed.is_none();
+        let work = GrassWork::new(&self.settings, grass, self.full_density, mesh);
         self.compute
             .record(device, list, frame_index, constants, ground, &work)
     }
@@ -312,7 +333,7 @@ impl Grass {
         let Some(output) = self.compute.output(frame_index) else {
             return;
         };
-        let pipelines = if self.settings.look.is_plain() {
+        let pipelines = if self.plain {
             &self.shading.plain
         } else {
             &self.shading.full

@@ -79,13 +79,6 @@ impl Paint {
         self.texels[z * self.side as usize + x]
     }
 
-    /// Whether the automatic forest is kept off a place: it is painted mostly with a
-    /// layer of `treeless`, which holds a bit for each such layer.
-    pub fn keeps_trees_off(&self, map_side_m: f32, treeless: u32, p: Vec2) -> bool {
-        let [layer, cover] = self.at(map_side_m, p);
-        cover >= 128 && treeless & (1 << layer) != 0
-    }
-
     /// The texels of `rect`, row by row.
     pub fn read(&self, rect: DirtyRect) -> Vec<Texel> {
         let width = (rect.max.x - rect.min.x) as usize;

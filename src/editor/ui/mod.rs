@@ -90,7 +90,7 @@ impl Workspace {
         match self {
             Self::Scene => "Scene",
             Self::Trees => "Trees",
-            Self::Biomes => "Biomes",
+            Self::Biomes => "Trees",
             Self::Models => "Models",
             Self::Materials => "Materials",
             Self::Textures => "Textures",

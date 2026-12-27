@@ -288,6 +288,14 @@ impl EditorState {
         }
     }
 
+    /// Gives the ground of the map other layers and biomes, as one undo step of its own.
+    pub fn replace_ground(&mut self, ground: Ground) {
+        if ground != self.map.ground {
+            self.history.replace_ground(&mut self.map, ground);
+            self.unsaved = true;
+        }
+    }
+
     /// Whether a tool that edits the terrain is selected.
     pub fn tool_active(&self) -> bool {
         self.brush.enabled
