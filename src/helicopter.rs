@@ -42,8 +42,10 @@ const DRAG_SQUARE: f32 = 0.0015;
 /// The power at which the rotor pushes one weight, which holds a level helicopter. All of
 /// it pushes two.
 const HOLD_POWER: f32 = 0.5;
-/// The climb at full power, level, and the descent with none, in m/s.
+/// The climb at full power, level, and the fall with nothing from the rotor, in m/s. The
+/// air holds back a rotor that carries the helicopter far more than one that does not.
 const MOST_CLIMB: f32 = 12.0;
+const MOST_FALL: f32 = 45.0;
 /// How fast W and S move the power as they are pressed, then held, a part of all of it a
 /// second, and how long that takes.
 const POWER_RATES: (f32, f32) = (0.15, 0.4);
@@ -148,10 +150,10 @@ fn eased(from: f32, to: f32, seconds: f32) -> f32 {
 }
 
 /// The part of its push that the rotor keeps, its mast leaning so that `up` is the cosine
-/// of the tilt: the cosine itself, and no less than half. So it loses the square of the
-/// cosine of what holds it up, more than by the lean alone, so that a lean is felt.
+/// of the tilt: the square of the cosine, and no less than a quarter. So what holds the
+/// helicopter up goes by the cube of the cosine, far more than the lean alone would take.
 fn kept(up: f32) -> f32 {
-    up.abs().max(0.5)
+    (up * up).max(0.25)
 }
 
 pub struct Helicopter {
@@ -378,8 +380,11 @@ impl Helicopter {
         let drag = nose * along * (ahead + DRAG_SQUARE * along.abs())
             + aside * (DRAG_SIDE + DRAG_SQUARE * aside.length());
 
-        // A climb or a descent settles where the air takes what is left of the weight.
-        let air = self.velocity.y * GRAVITY_M_S2 / MOST_CLIMB;
+        // A rotor that carries the helicopter settles its climb or its descent quickly.
+        // With the power cut or the mast leaned over, little holds it back: it falls.
+        let carried = (axis.y * push / GRAVITY_M_S2).clamp(0.0, 1.0).powi(2);
+        let settled = carried / MOST_CLIMB + (1.0 - carried) / MOST_FALL;
+        let air = self.velocity.y * GRAVITY_M_S2 * settled;
         self.velocity += (axis * push - drag - Vec3::Y * (GRAVITY_M_S2 + air)) * STEP;
     }
 
@@ -637,9 +642,18 @@ mod tests {
         assert!(climb.abs() < 0.1 && speed > 15.0, "{climb} {speed}");
         let (climb, speed) = leaned(30.0, None);
         assert!(climb.abs() < 0.1 && speed > 30.0, "{climb} {speed}");
-        assert!(leaned(30.0, Some(HOLD_POWER)).0 < -2.0);
-        assert!(leaned(45.0, Some(HOLD_POWER)).0 < -5.0);
-        assert!(leaned(80.0, Some(1.0)).0 < -9.0);
+        assert!(leaned(30.0, Some(HOLD_POWER)).0 < -6.0);
+        assert!(leaned(45.0, Some(HOLD_POWER)).0 < -15.0);
+        assert!(leaned(80.0, Some(1.0)).0 < -30.0);
+    }
+
+    /// With the power cut it drops: 15 m/s down after two seconds.
+    #[test]
+    fn it_drops_with_the_power_cut() {
+        let mut helicopter = at(500.0, true);
+        helicopter.power = 0.0;
+        fly(&mut helicopter, 2.0, NONE, Vec2::ZERO);
+        assert!(helicopter.climb() < -14.0, "{}", helicopter.climb());
     }
 
     /// There is no limit to the tilt: it rolls and loops all the way round, and upside
