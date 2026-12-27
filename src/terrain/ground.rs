@@ -336,9 +336,14 @@ impl Default for Ground {
             biome: Some(0),
             ..layer(MEADOW_SLOT, 0)
         };
-        let forest_floor = layer(FOREST_FLOOR_SLOT, 1)
-            .band(MOISTURE, 0.76, 1.0, 0.14)
-            .patched(38.0, 0.8);
+        // Only the brush places it on a new map: flat ground is moist nearly everywhere, and
+        // the patches that its rules would make there stand out on the meadow.
+        let forest_floor = Layer {
+            automatic: false,
+            ..layer(FOREST_FLOOR_SLOT, 1)
+        }
+        .band(MOISTURE, 0.76, 1.0, 0.14)
+        .patched(38.0, 0.8);
         // Above the line where the forest of the meadow ends.
         let alpine = Layer {
             name: "Alpine meadow".to_owned(),
