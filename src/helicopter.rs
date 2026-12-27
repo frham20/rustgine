@@ -1,6 +1,6 @@
 //! The Huey that Play flies, as an arcade helicopter: the mouse tilts it, the tilt moves
-//! it, W and S set its power, which only makes it climb or sink, and A and D turn its
-//! tail. Nothing couples one of these with another.
+//! it and takes from what holds it up, W and S set its power, and A and D turn its tail.
+//! Nothing corrects the player: the height is the player's to hold.
 //!
 //! Metres, seconds and radians. In the space of the fuselage the origin is the center of
 //! mass, -Z is forward, +X is right and +Y is up. No Direct3D.
@@ -22,11 +22,6 @@ const DEGREE: f32 = PI / 180.0;
 
 /// The tilt for each count of the mouse, at sensitivity 1.
 const TILT_PER_COUNT: f32 = 0.06 * DEGREE;
-/// Up to this tilt the rotor still holds the height. Past it, it sinks, and on its side or
-/// upside down the rotor gives nothing, so that a roll or a loop loses little height.
-const MOST_HELD: f32 = 60.0 * DEGREE;
-/// The most that the rotor pushes, in weights.
-const MOST_PUSH: f32 = 2.5;
 /// Touching the ground more tilted than this, it crashes.
 const TIPPED: f32 = 40.0 * DEGREE;
 /// A tilt under this does not move it, so that it can be held in one place by hand.
@@ -38,18 +33,17 @@ const YAW_SECONDS: f32 = 0.15;
 /// The turn with A or D held, in rad/s.
 const YAW_RATE: f32 = 70.0 * DEGREE;
 /// What the air takes from the speed ahead, back and to the side: a part of it each
-/// second, and a part of it for each m/s of it. A nose 30° down gives 55 m/s.
+/// second, and a part of it for each m/s of it. Level flight with a nose 30° down is at 47 m/s.
 const DRAG_AHEAD: f32 = 0.06;
 const DRAG_BACK: f32 = 0.25;
 const DRAG_SIDE: f32 = 0.25;
-const DRAG_SQUARE: f32 = 0.0008;
+const DRAG_SQUARE: f32 = 0.0015;
 
-/// The power at which it holds its height.
-pub const HOLD_POWER: f32 = 0.5;
-/// The climb at full power and the descent with none, in m/s, and how soon they come.
+/// The power at which the rotor pushes one weight, which holds a level helicopter. All of
+/// it pushes two.
+const HOLD_POWER: f32 = 0.5;
+/// The climb at full power, level, and the descent with none, in m/s.
 const MOST_CLIMB: f32 = 12.0;
-const MOST_SINK: f32 = 8.0;
-const CLIMB_SECONDS: f32 = 0.6;
 /// How fast W and S move the power as they are pressed, then held, a part of all of it a
 /// second, and how long that takes.
 const POWER_RATES: (f32, f32) = (0.15, 0.4);
@@ -153,6 +147,13 @@ fn eased(from: f32, to: f32, seconds: f32) -> f32 {
     to + (from - to) * (-STEP / seconds).exp()
 }
 
+/// The share of the rotor's push that holds it up, tilted so that `up` is the cosine of the
+/// tilt. It is the square of the cosine, more than the real loss, so that a lean is felt.
+/// On its side or upside down there is none.
+fn holding(up: f32) -> f32 {
+    up.max(0.0).powi(2)
+}
+
 pub struct Helicopter {
     start: Start,
     position: Vec3,
@@ -169,8 +170,6 @@ pub struct Helicopter {
     power: f32,
     /// How long W or S has been held.
     held: f32,
-    /// The power stopped where it holds the height, until the key is let go.
-    caught: bool,
     grounded: bool,
     /// Where the blades of the two rotors are.
     azimuth: f32,
@@ -200,7 +199,6 @@ impl Helicopter {
             turn: 0.0,
             power: 0.0,
             held: 0.0,
-            caught: false,
             grounded: true,
             azimuth: 0.0,
             tail_azimuth: 0.0,
@@ -240,7 +238,6 @@ impl Helicopter {
         self.pending = Vec2::ZERO;
         self.turn = 0.0;
         self.held = 0.0;
-        self.caught = false;
         self.time = 0.0;
         self.previous = self.stepped();
     }
@@ -294,23 +291,16 @@ impl Helicopter {
         false
     }
 
-    /// W and S move the power, which stays where it is left. In the air it stops where it
-    /// holds the height, until the key is let go.
+    /// W and S move the power, all the way while they are held. It stays where it is left.
     fn work_power(&mut self, key: f32) {
         if key == 0.0 {
-            (self.held, self.caught) = (0.0, false);
-            return;
-        }
-        if self.caught {
+            self.held = 0.0;
             return;
         }
         self.held += STEP;
         let (tapped, held) = POWER_RATES;
         let rate = tapped + (held - tapped) * (self.held / POWER_SECONDS).min(1.0);
-        let power = (self.power + key * rate * STEP).clamp(0.0, 1.0);
-        let crosses = (self.power - HOLD_POWER) * (power - HOLD_POWER) < 0.0;
-        self.caught = crosses && !self.grounded;
-        self.power = if self.caught { HOLD_POWER } else { power };
+        self.power = (self.power + key * rate * STEP).clamp(0.0, 1.0);
     }
 
     fn step(&mut self, controls: &Controls, under: &impl Fn(Vec2) -> Under) -> Option<Crash> {
@@ -372,18 +362,8 @@ impl Helicopter {
     /// What the rotor, the air and the weight make of the speed.
     fn push(&mut self) {
         let up = self.attitude * Vec3::Y;
-        // The height is that of the power, whatever the tilt, as long as the rotor can
-        // hold it: what leans only moves it.
-        let off = 2.0 * (self.power - HOLD_POWER);
-        let climb = off * if off > 0.0 { MOST_CLIMB } else { MOST_SINK };
-        let wanted = GRAVITY_M_S2 + (climb - self.velocity.y) / CLIMB_SECONDS;
-        let held = MOST_HELD.cos();
-        let share = if up.y >= held {
-            1.0 / up.y
-        } else {
-            up.y.max(0.0) / (held * held)
-        };
-        let lift = (wanted * share).clamp(0.0, MOST_PUSH * GRAVITY_M_S2);
+        // The rotor pushes along its mast, as hard as the power says.
+        let thrust = self.power / HOLD_POWER * GRAVITY_M_S2;
         let lean = Vec3::new(up.x, 0.0, up.z);
         let lean = lean * (lean.length() - LEVEL.sin()).max(0.0) / lean.length().max(1.0e-6);
 
@@ -397,7 +377,10 @@ impl Helicopter {
         let drag = nose * along * (ahead + DRAG_SQUARE * along.abs())
             + aside * (DRAG_SIDE + DRAG_SQUARE * aside.length());
 
-        self.velocity += (lean * lift - drag + Vec3::Y * (up.y * lift - GRAVITY_M_S2)) * STEP;
+        // A climb or a descent settles where the air takes what is left of the weight.
+        let air = self.velocity.y * GRAVITY_M_S2 / MOST_CLIMB;
+        let rise = thrust * holding(up.y) - GRAVITY_M_S2 - air;
+        self.velocity += (lean * thrust - drag + Vec3::Y * rise) * STEP;
     }
 
     /// Meets the ground, and says what broke on it, if anything did.
@@ -460,6 +443,12 @@ impl Helicopter {
     /// The heading of the nose.
     pub fn yaw(&self) -> f32 {
         self.heading
+    }
+
+    /// The power that holds its height at this tilt, if any does.
+    pub fn hold_power(&self) -> Option<f32> {
+        let power = HOLD_POWER / holding((self.attitude * Vec3::Y).y);
+        (power <= 1.0).then_some(power)
     }
 
     /// The speed, in m/s.
@@ -555,7 +544,7 @@ mod tests {
     const NONE: (f32, f32) = (0.0, 0.0);
 
     /// The mouse away leans it ahead and it goes, back it slows it, then takes it back,
-    /// and aside it rolls it and takes it that way. The height and the heading stay.
+    /// and aside it rolls it and takes it that way. The heading stays.
     #[test]
     fn the_mouse_tilts_it_and_the_tilt_moves_it() {
         let mut helicopter = at(100.0, true);
@@ -563,7 +552,7 @@ mod tests {
         assert!(helicopter.tilt().y < -0.2 && helicopter.velocity.z < -8.0);
         fly(&mut helicopter, 4.0, NONE, Vec2::new(0.0, 500.0));
         assert!(helicopter.tilt().y > 0.2 && helicopter.velocity.z > 0.0);
-        assert!((helicopter.position.y - 100.0).abs() < 0.1 && helicopter.yaw().abs() < 1.0e-3);
+        assert!(helicopter.yaw().abs() < 1.0e-3);
 
         let mut helicopter = at(100.0, true);
         fly(&mut helicopter, 4.0, NONE, Vec2::new(250.0, 0.0));
@@ -575,8 +564,8 @@ mod tests {
         assert!(helicopter.tilt().x.abs() < 1.0e-3 && helicopter.speed() < 0.3 * speed);
     }
 
-    /// W and S only climb and sink, and A and D only turn the nose, which takes the
-    /// flight with it. The power stops where it holds the height.
+    /// Level, W and S only climb and sink, all the way from one end of the power to the
+    /// other. A and D only turn the nose, which takes the flight with it.
     #[test]
     fn the_keys_do_one_thing_each() {
         let mut helicopter = at(100.0, true);
@@ -585,11 +574,15 @@ mod tests {
         assert!(helicopter.velocity.x == 0.0 && helicopter.velocity.z == 0.0);
         assert_eq!((helicopter.tilt(), helicopter.yaw()), (Vec2::ZERO, 0.0));
         fly(&mut helicopter, 0.1, NONE, Vec2::ZERO);
-        fly(&mut helicopter, 4.0, (-1.0, 0.0), Vec2::ZERO);
-        assert_eq!(helicopter.power(), HOLD_POWER);
-        assert!(helicopter.climb().abs() < 0.1, "{}", helicopter.climb());
+        assert_eq!(helicopter.power(), 1.0);
+        fly(&mut helicopter, 3.0, (-1.0, 0.0), Vec2::ZERO);
+        assert_eq!(helicopter.power(), 0.0);
+        assert!(helicopter.climb() < 0.0);
 
-        fly(&mut helicopter, 6.0, NONE, Vec2::new(0.0, -200.0));
+        helicopter.power = HOLD_POWER;
+        fly(&mut helicopter, 1.0, NONE, Vec2::new(0.0, -200.0));
+        helicopter.power = helicopter.hold_power().unwrap();
+        fly(&mut helicopter, 8.0, NONE, Vec2::ZERO);
         let (speed, height) = (-helicopter.velocity.z, helicopter.position.y);
         fly(&mut helicopter, 1.3, (0.0, 1.0), Vec2::ZERO);
         let yaw = helicopter.yaw();
@@ -598,7 +591,7 @@ mod tests {
         let nose = Vec3::new(yaw.sin(), 0.0, -yaw.cos());
         assert!(helicopter.velocity.dot(nose) >= speed - 0.1);
         assert!(helicopter.velocity.cross(nose).length() < 0.1);
-        assert!((helicopter.position.y - height).abs() < 0.01);
+        assert!((helicopter.position.y - height).abs() < 0.05);
         assert!((helicopter.tilt().y + 12.0 * DEGREE).abs() < 0.01);
         fly(&mut helicopter, 2.0, NONE, Vec2::ZERO);
         assert!((helicopter.yaw() - yaw).abs() < 0.25);
@@ -613,14 +606,30 @@ mod tests {
         assert!(!fly(&mut helicopter, 4.0, (1.0, 0.0), Vec2::ZERO));
         assert!(!helicopter.grounded && helicopter.position.y > 10.0);
 
-        // Down to the height hold, then a little under it.
-        fly(&mut helicopter, 0.1, NONE, Vec2::ZERO);
-        fly(&mut helicopter, 3.0, (-1.0, 0.0), Vec2::ZERO);
-        fly(&mut helicopter, 0.1, NONE, Vec2::ZERO);
-        fly(&mut helicopter, 0.7, (-1.0, 0.0), Vec2::ZERO);
-        assert!(helicopter.climb() < 0.0);
-        assert!(!fly(&mut helicopter, 30.0, NONE, Vec2::ZERO));
+        helicopter.power = 0.4;
+        assert!(!fly(&mut helicopter, 60.0, NONE, Vec2::ZERO));
         assert!(helicopter.grounded && helicopter.speed() == 0.0);
+    }
+
+    /// The more it leans, the more power it takes to hold its height, and it sinks without.
+    #[test]
+    fn a_lean_takes_height_unless_the_power_makes_up_for_it() {
+        // The climb and the speed with the nose `degrees` down and this power.
+        let leaned = |degrees: f32, power: Option<f32>| {
+            let mut helicopter = at(2000.0, true);
+            let counts = degrees * DEGREE / TILT_PER_COUNT;
+            fly(&mut helicopter, 1.0, NONE, Vec2::new(0.0, -counts));
+            helicopter.power = power.unwrap_or_else(|| helicopter.hold_power().unwrap());
+            fly(&mut helicopter, 10.0, NONE, Vec2::ZERO);
+            (helicopter.climb(), -helicopter.velocity.z)
+        };
+        let (climb, speed) = leaned(15.0, None);
+        assert!(climb.abs() < 0.1 && speed > 15.0, "{climb} {speed}");
+        let (climb, speed) = leaned(30.0, None);
+        assert!(climb.abs() < 0.1 && speed > 30.0, "{climb} {speed}");
+        assert!(leaned(30.0, Some(HOLD_POWER)).0 < -2.0);
+        assert!(leaned(45.0, Some(HOLD_POWER)).0 < -5.0);
+        assert!(leaned(80.0, Some(1.0)).0 < -10.0);
     }
 
     /// There is no limit to the tilt: it rolls and loops all the way round, and upside
@@ -646,6 +655,6 @@ mod tests {
 
         let mut helicopter = at(2000.0, true);
         fly(&mut helicopter, 3.0, NONE, Vec2::new(0.5 * turn, 0.0));
-        assert!(helicopter.tilt().x.abs() > 3.0 && helicopter.climb() < -15.0);
+        assert!(helicopter.tilt().x.abs() > 3.0 && helicopter.climb() < -9.0);
     }
 }

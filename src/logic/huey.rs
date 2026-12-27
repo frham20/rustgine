@@ -8,7 +8,7 @@ use crate::{
     ecs::{component::Model, id::ModelId, transform::Transform},
     helicopter::{
         chase::{Chase, DISTANCE_M, PILOT_EYE},
-        looks, rig, spec, Controls, Crash, Helicopter, Start, Under, HOLD_POWER,
+        looks, rig, spec, Controls, Crash, Helicopter, Start, Under,
     },
     interface::{
         Input, MouseButton, VK_A, VK_C, VK_D, VK_DOWN, VK_LEFT, VK_RIGHT, VK_S, VK_UP, VK_V, VK_W,
@@ -289,12 +289,16 @@ impl GameLogic for Huey {
         let tilt = helicopter.tilt();
         let nose = tilt.y.to_degrees().round();
         let bank = tilt.x.to_degrees().round();
+        let hold = match helicopter.hold_power() {
+            Some(power) => format!("{:.0} %", power * 100.0),
+            None => "no power".to_owned(),
+        };
         Some(format!(
-            "{warning}Power {:.0} % ({:.0} % holds the height)   {:.0} km/h   {:+.1} m/s   \
+            "{warning}Power {:.0} % ({} holds the height)   {:.0} km/h   {:+.1} m/s   \
              {:.0} m above ground   Nose {:.0}° {}   Roll {:.0}° {}   |   W/S power   \
              A/D tail   Mouse or arrows: tilt   V: look   C: view   Right button: zoom",
             helicopter.power() * 100.0,
-            HOLD_POWER * 100.0,
+            hold,
             helicopter.speed() * KMH,
             helicopter.climb(),
             flying.height,

@@ -20,7 +20,7 @@ Each does one thing, the same in a hover and at any speed.
 |---|---|
 | Mouse away, toward you | tilts the nose down and up: it goes ahead, slows, then goes back |
 | Mouse left, right | rolls it: it goes to that side |
-| W, S | the power: up and down. It only makes it climb or sink |
+| W, S | the power: up and down, all the way while held |
 | A, D | the tail: turns the nose at 70°/s for as long as they are held |
 | Arrows | the same as the mouse: Up raises the nose, Down lowers it, Left and Right roll |
 | V or middle button held, mouse | looks around, the tilt left as it is |
@@ -32,7 +32,17 @@ Each does one thing, the same in a hover and at any speed.
 
 - **Tilt.** A count of the mouse is 0.06°, about the helicopter's own axes, with no limit: it rolls and loops all the way round. Banked, pulling the mouse back turns it. The tilt stays where the mouse leaves it: nothing levels it. Under 1.5° it does not move the helicopter.
 - **Speed.** It comes from the tilt alone, and the air takes it back. At 30° nose down, about 55 m/s (200 km/h). It goes slower backward and sideways.
-- **Height.** It comes from the power alone, up to 60° of tilt. Past that it sinks, and on its side or upside down the rotor gives nothing. 50 % holds the height, 100 % climbs at 12 m/s, 0 % sinks at 8 m/s. The power stays where it is left. In the air it stops at 50 % on its way up or down, until the key is let go: hold S against a climb and it stops climbing.
+- **Height.** It comes from the power and the tilt together. The rotor pushes along the mast as hard as the power says, and what holds the helicopter up is that push times the square of the cosine of the tilt, more than the real loss so that a lean is felt. Level, 50 % holds the height, 100 % climbs at 12 m/s and 0 % sinks at 12 m/s. Leaning, holding the height takes more power, and with less it sinks:
+
+  | Tilt | Power that holds the height |
+  |---|---|
+  | 15° | 54 % |
+  | 30° | 67 % |
+  | 45° | 100 % |
+  | more | none: it sinks |
+
+  The status line shows that power for the tilt of the moment. The power stays where it is left, from 0 to 100 % with no stop between.
+- **Speed.** The push of the rotor that leans is what moves it, so more power also goes faster, and with none a tilt does not move it.
 - **Turning.** A and D turn the nose about the vertical, and the flight goes with it. Rolling alone does not turn it.
 - **Taking off and landing.** Hold W. To land, bring it back level, stop over the place and take a little power away: with 30 % to 45 %, it sinks softly. On the ground the mouse and A and D do nothing.
 
