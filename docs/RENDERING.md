@@ -56,7 +56,7 @@ What each shader does, briefly:
 * `clouds_ps`: each layer is marched with a few samples toward the Sun; `silverLining` then adds, from the ray's transmittance alone, the light that a thin fringe sends on near the Sun.
 * `water_ps`: refraction of the bed, Fresnel, screen-space reflection with the sky as fallback for every ray that touches nothing, clouds, Sun glitter, shore fade, foam, horizon blend.
 * `output_ps`: the only place with tone mapping.
-* `terrain_ps`: materials from height, slope and the landform maps (`terrain_materials.hlsli`), the materials of the layers and the paint ([TERRAIN](TERRAIN.md#layers-terraingroundrs-rendererground.rs-ground_layershlsli)), rock detail (`geology.hlsli`), meadow tint shared with the blades.
+* `terrain_ps`: the stack of layers of the ground, placed from height, slope and the landform maps, with the paint over it ([TERRAIN](TERRAIN.md#ground-materials-terraingroundrs-renderergroundrs-ground_stackhlsli)), rock detail (`geology.hlsli`), meadow tint shared with the blades.
 * `road_ps` (`road.hlsl`): asphalt, gravel or dirt on the deck, then the shoulder, which goes into the colour that `terrain_ps` gives the ground there ([ROADS](ROADS.md#the-picture-roadsmeshrs-rendererroadsrs)).
 
 ### Clouds over frames

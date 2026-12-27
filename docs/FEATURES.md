@@ -81,7 +81,7 @@ Max FPS 30 to 2 000 (60), shadow map 512 to 4096 (2048), terrain detail 256 to 7
 | Feature | Where | Page |
 |---|---|---|
 | Sculpt brushes, undo/redo | `editor/tools/` | [EDITOR](EDITOR.md) |
-| Materials of the ground: a material of the library for each layer, rules that place them, paint layers and a brush | `terrain/ground.rs`, `terrain/paint.rs`, `renderer/ground.rs`, `editor/ui/ground_panel.rs` | [TERRAIN](TERRAIN.md#layers-terraingroundrs-rendererground.rs-ground_layershlsli) |
+| Materials of the ground: one stack of layers with the same look and placement settings, and a brush for any of them | `terrain/ground.rs`, `terrain/paint.rs`, `renderer/ground.rs`, `editor/ui/ground_panel.rs` | [TERRAIN](TERRAIN.md#ground-materials-terraingroundrs-renderergroundrs-ground_stackhlsli) |
 | Plant and erase trees | `editor/tools/tree_tool.rs`, `terrain/trees.rs` | [EDITOR](EDITOR.md) |
 | Roads: draw, connect, level ground under them | `roads/`, `editor/tools/road_tool.rs` | [ROADS](ROADS.md) |
 | Generate: presets, erosion, rivers, lakes | `terrain/generator/` | [TERRAIN](TERRAIN.md) |

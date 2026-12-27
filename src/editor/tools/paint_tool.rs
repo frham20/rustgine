@@ -5,7 +5,7 @@ use crate::{
     editor::{EditorState, ViewState},
     interface::Sketch,
     terrain::{
-        ground::AUTOMATIC_LAYERS,
+        ground::SNOW_SLOT,
         map::DirtyRect,
         paint::{Paint, Texel},
     },
@@ -30,9 +30,9 @@ pub enum Mode {
 #[derive(Clone, Copy)]
 pub struct Settings {
     pub mode: Mode,
-    /// The layer of the ground that the brush paints with, by its place among all of
+    /// The layer of the ground that the brush paints with, by its slot among all of
     /// them.
-    pub layer: usize,
+    pub layer: u8,
     pub radius_m: f32,
     /// The share of the cover that the centre gives, or takes, in a second.
     pub strength: f32,
@@ -44,7 +44,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             mode: Mode::Off,
-            layer: AUTOMATIC_LAYERS - 1,
+            layer: SNOW_SLOT,
             radius_m: 10.0,
             strength: 4.0,
             falloff: 0.5,
@@ -124,7 +124,7 @@ impl Stamp {
 /// without one, and `amount` is the cover that the centre gives or takes, out of 1.
 pub(in crate::editor) fn paint_at(
     state: &mut EditorState,
-    layer: Option<usize>,
+    layer: Option<u8>,
     center: Vec2,
     radius: f32,
     falloff: f32,
@@ -142,7 +142,7 @@ pub(in crate::editor) fn paint_at(
         radius: radius.max(side_m / state.map.paint.side() as f32),
         falloff: falloff.clamp(0.0, 1.0),
         amount,
-        layer: layer.map(|layer| layer as u8),
+        layer,
     };
     let rect = stamp.footprint(state.map.paint.side(), side_m);
     if !rect.is_empty() {

@@ -19,7 +19,7 @@ There is no password: any program of this computer can connect, and so act on th
 | `get_status`, `screenshot`, `set_camera`, `undo` | What is open, a picture of the 3D view or of the preview of an asset, the camera, undo and redo |
 | `new_map`, `open_map`, `save_map` | The files of maps |
 | `generate_terrain`, `get_terrain`, `set_terrain`, `sculpt_terrain` | Generate as the Terrain panel does; heights and a map seen from above; water level, automatic forest, vista; the brushes |
-| `get_ground`, `set_ground`, `paint_ground` | The layers of the ground, their materials, the rules that place them, painting |
+| `get_ground`, `set_ground`, `paint_ground` | The stack of layers of the ground, their looks, the rules that place them, their order, painting |
 | `edit_trees` | Trees placed by hand: plant, place one by one, erase |
 | `get_atmosphere`, `set_atmosphere` | Sun, haze, lens, clouds (with their presets), god rays |
 | `get_biome`, `set_biome` | The biome of the map or of the library |

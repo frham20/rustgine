@@ -214,9 +214,15 @@ pub fn list_all() -> Value {
         entries.extend(asset_values());
         properties(entries)
     };
-    let layer_look = "\"material\" (library material name, or null), \"repeat_m\" (metres of one \
+    let layer_keys = "\"look\" (meadow, forest_floor, earth, rock, scree, snow or color), \
+                      \"material\" (library material name, or null), \"repeat_m\" (metres of one \
                       repeat, 0.25 to 64), \"tint\" ([r, g, b] linear), \"grass\" and \"trees\" \
-                      (whether they grow on it)";
+                      (whether they grow on it), \"automatic\" (whether its rules place it, or only \
+                      the brush), \"amount\" (0 to 1), \"altitude\" (metres above the water), \
+                      \"slope\" (degrees), \"moisture\" and \"relief\" (0 to 1; relief is 0 on \
+                      crests, 1 in hollows and at the foot of cliffs), each {\"from\", \"to\", \
+                      \"fade\"} or null to bound nothing, \"patches\" {\"size_m\", \"strength\"}, \
+                      \"position\" (place in the stack, 0 at the bottom)";
     let tree_of_biome = "Each entry: \"tree\" or \"model\" (library asset name), \"share\" (0 to \
                          100, relative), \"height_min_m\"/\"height_max_m\" for trees, \
                          \"scale_min\"/\"scale_max\" for models.";
@@ -370,37 +376,39 @@ pub fn list_all() -> Value {
         ),
         tool(
             "get_ground",
-            "The layers of the ground (those that place themselves and the painted ones) and \
-             the rules that place them.",
+            "The stack of layers of the ground, from the bottom up: each covers those before \
+             it where its rules place it or where it is painted, and the first covers all that \
+             is left. Also the ranges of the rules.",
             json!({}),
             &[],
         ),
         tool(
             "set_ground",
-            "Changes the materials of the ground, and where the automatic layers are placed.",
+            "Changes the layers of the ground: what each looks like, where it lies and their \
+             order.",
             json!({
                 "layers": list(
                     object("A change of one layer."),
-                    &format!("Each entry: \"layer\" (key or name from get_ground), and any of \
-                              {layer_look}; \"name\" renames a painted layer."),
+                    &format!("Each entry: \"layer\" (name from get_ground), and any of \
+                              \"name\", {layer_keys}."),
                 ),
                 "add_layers": list(
-                    object("A new painted layer."),
-                    &format!("Each entry: \"name\", and any of {layer_look}. At most 10."),
+                    object("A new layer, on top and only painted unless said otherwise."),
+                    &format!("Each entry: \"name\", and any of {layer_keys}. At most 16 \
+                              layers."),
                 ),
                 "remove_layers": list(
-                    text("Name of a painted layer."),
-                    "Takes painted layers away, with what they painted.",
+                    text("Name of a layer."),
+                    "Takes layers away, with what they painted.",
                 ),
-                "rules": object("Rules by key, as get_ground lists them."),
             }),
             &[],
         ),
         tool(
             "paint_ground",
-            "Paints a painted layer of the ground over it, or erases paint.",
+            "Paints a layer of the ground over it, or erases paint.",
             json!({
-                "layer": text("Name of a painted layer; not needed to erase."),
+                "layer": text("Name of a layer; not needed to erase."),
                 "points": points("[x, z] in metres. Space them about half a radius apart."),
                 "radius_m": number("10 by default."),
                 "amount": number("Cover given at the centre, 0 to 1; 1 by default."),

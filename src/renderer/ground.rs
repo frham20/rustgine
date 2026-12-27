@@ -10,7 +10,7 @@ use crate::{
     gpu::{buffer, texture, transition, upload, Descriptors},
     scene::GroundConstants,
     terrain::{
-        ground::{Ground, AUTOMATIC_LAYERS, LAYERS},
+        ground::{Ground, Look, LAYERS},
         map::DirtyRect,
         paint::{Paint, Texel},
     },
@@ -22,8 +22,6 @@ use windows::{
 };
 
 const PAINT_FORMAT: DXGI_FORMAT = DXGI_FORMAT_R8G8_UINT;
-/// The roughness of a paint layer of a plain colour.
-const PLAIN_ROUGHNESS: f32 = 0.95;
 /// Both kinds of shader read the paint: the grass in its vertices.
 const READ: D3D12_RESOURCE_STATES = D3D12_RESOURCE_STATES(
     D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE.0 | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE.0,
@@ -283,8 +281,11 @@ impl GroundLayers {
         constants.paint_side = self.paint.as_ref().map_or(0, |paint| paint.side);
         let table = GROUND_PICTURES_SRV + slot * GROUND_PICTURES;
         for index in 0..LAYERS {
-            let layer = ground.layer(index);
-            let worn = layer.and_then(|layer| models.ground_material(layer.material?));
+            let layer = ground.layer(index as u8);
+            let worn = layer.and_then(|layer| match layer.look {
+                Look::Material(id) => models.ground_material(id),
+                _ => None,
+            });
             for picture in 0..3 {
                 let srv = heap.cpu(table + picture * LAYERS + index);
                 match worn.as_ref().and_then(|worn| worn.views[picture]) {
@@ -297,29 +298,20 @@ impl GroundLayers {
                     None => write_nothing(device, DXGI_FORMAT_R8G8B8A8_UNORM, srv),
                 }
             }
-            let Some(layer) = layer else {
-                continue;
-            };
-            let (color, roughness, repeats, strength, bits) = match worn {
-                Some(worn) => (
-                    std::array::from_fn(|c| worn.color[c] * layer.tint[c]),
-                    worn.roughness,
-                    worn.tiling.map(|times| times / layer.repeat_m),
-                    worn.normal_strength,
-                    worn.bits,
-                ),
-                // A paint layer without a material is its colour.
-                None if index >= AUTOMATIC_LAYERS => {
-                    (layer.tint, PLAIN_ROUGHNESS, [1.0; 2], 0.0, 0)
-                }
-                // An automatic one keeps the look of the program.
-                None => continue,
-            };
-            let [r, g, b]: [f32; 3] = color;
-            constants.layers[2 * index] = [r, g, b, roughness];
-            constants.layers[2 * index + 1] =
-                [repeats[0], repeats[1], strength, f32::from_bits(bits)];
-            constants.own |= 1 << index;
+            if let (Some(layer), Some(worn)) = (layer, worn) {
+                let [r, g, b]: [f32; 3] = std::array::from_fn(|c| worn.color[c] * layer.tint[c]);
+                let [across, down] = worn.tiling.map(|times| times / layer.repeat_m);
+                constants.wear(
+                    layer.slot,
+                    [r, g, b, worn.roughness],
+                    [
+                        across,
+                        down,
+                        worn.normal_strength,
+                        f32::from_bits(worn.bits),
+                    ],
+                );
+            }
         }
         constants
     }

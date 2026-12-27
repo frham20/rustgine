@@ -37,15 +37,12 @@ cbuffer Frame : register(b0) {
     // Three float4 per light: place and range; colour times intensity and the cosine
     // of the inner cone; direction and the cosine of the outer cone (-2: a point).
     float4 lights[96];
-    // The ground of the map, as `GroundConstants` of `src/scene.rs`. The numbers that
-    // place its layers, as `Rules::constants` of `src/terrain/ground.rs` orders them.
-    float4 groundRules[3];
-    // Per layer of the ground that wears its own material or colour: that colour, linear,
-    // and its roughness; then the repeats of its pictures per metre across and down, the
-    // strength of their relief and their flags.
-    float4 groundLayers[32];
-    uint groundOwn;       // Bit of each layer that wears its own look.
-    uint groundGrass;     // Bit of each layer that grass grows on.
+    // The layers of the ground of the map, as `GroundConstants` of `src/scene.rs`: seven
+    // vectors for each of the sixteen slots, then the slots of the stack from the bottom up.
+    float4 groundLayers[112];
+    uint4 groundOrder[4];
+    uint groundCount;     // Layers in the stack.
+    uint groundGrass;     // Bit of each slot whose layer grass grows on.
     uint groundPaintSide; // Texels per side of the paint, zero without any.
     // The blades of grass, then the plants among them, five rows each, as `GrassSpecies` in
     // scene.rs: the shape, share, cover and patch size; the height, width and the cells of the

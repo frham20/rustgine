@@ -1,7 +1,7 @@
 #include "terrain_surface.hlsli"
 #include "gbuffer.hlsli"
 #include "grass_common.hlsli"
-#include "ground_paint.hlsli"
+#include "ground_stack.hlsli"
 
 
 // The pictures of the materials of the blades and of the plants among them, see
@@ -137,14 +137,12 @@ bool growBlade(Patch patch, uint bladeIndex, out Blade blade) {
     blade.root = float3(root.x, ground.x, root.y);
     // Thin the blades across mixed materials using a seed that stays fixed as the camera moves.
     float3 groundNormal = normalize(ground.yzw);
-    float placed = meadowCoverage(terrainMaterials(blade.root, groundNormal, 0));
-    if (placed > 0) {
-        // Grass roots stay fixed to the local basin, independently of camera LOD.
-        float4 mask = landforms.SampleLevel(landformSampler, float3(root * mapExtent.x + 0.5, 0), 0);
-        float2 deposit = depositsAt(blade.root, groundNormal, mask.rg, 0);
-        placed *= (1 - deposit.x) * (1 - deposit.y) * (1 - smoothstep(0.1, 0.5, mask.a));
-    }
-    float coverage = grassCoverage(placed, groundPaintAt(root, 0), blade.root.y);
+    // Grass roots stay fixed to the local basin, independently of camera LOD.
+    float4 land = landforms.SampleLevel(landformSampler, float3(root * mapExtent.x + 0.5, 0), 0);
+    float shares[GROUND_LAYERS];
+    groundShares(groundPlace(blade.root, groundNormal, land, 0), groundPaintAt(root, 0), shares);
+    float coverage = grassShare(shares) * (1 - smoothstep(0.1, 0.5, land.a))
+                   * smoothstep(lakeLevel + SHORE_WET_M, lakeLevel + 1.0, blade.root.y);
     if (coverage < 1.0 && random01(seed + 7) >= coverage) {
         blade = (Blade)0;
         return false;

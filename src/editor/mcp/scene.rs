@@ -55,7 +55,7 @@ pub fn status(context: &mut Context, args: Args) -> Answer {
     let count = |workspace| state.assets(workspace).len();
     let camera = context.shell.view_camera(&state.entities);
     let trees: Vec<&str> = map.biome.trees.iter().map(|t| t.name.as_str()).collect();
-    let layers: Vec<&str> = (map.ground.painted.iter().flatten())
+    let layers: Vec<&str> = (map.ground.layers.iter())
         .map(|layer| layer.name.as_str())
         .collect();
     Ok(Outcome::json(&json!({
@@ -68,7 +68,7 @@ pub fn status(context: &mut Context, args: Args) -> Answer {
             "forest": map.forest,
             "vista": vista_name(map.vista.kind),
             "trees_placed_by_hand": map.trees.placed.len(),
-            "painted_layers": layers,
+            "ground_layers": layers,
         },
         "biome": { "name": map.biome.name, "trees": trees },
         "camera": {

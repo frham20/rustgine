@@ -1,346 +1,391 @@
-//! What the ground of a map is made of: its layers, each with what it looks like, and the
-//! rules that place those that the ground places by itself. Where a layer is painted is
-//! in `paint`.
+//! What the ground of a map is made of: a stack of layers, all with the same properties,
+//! each with what it looks like, what grows on it and the rules that place it. A layer
+//! higher in the stack covers those under it where its rules say so. Where a layer is
+//! painted is in `paint`.
 
 use crate::ecs::id::MaterialId;
 
-/// The layers that the ground places by itself, by their place among all layers. As
-/// `LAYER_...` in ground.hlsli.
-pub const MEADOW: usize = 0;
-pub const FOREST_FLOOR: usize = 1;
-pub const EARTH: usize = 2;
-pub const ROCK: usize = 3;
-pub const SCREE: usize = 4;
-pub const SNOW: usize = 5;
-pub const AUTOMATIC_LAYERS: usize = 6;
-/// The layers that only the brush places.
-pub const PAINT_LAYERS: usize = 10;
-pub const LAYERS: usize = AUTOMATIC_LAYERS + PAINT_LAYERS;
+/// The most layers that a map has. A layer keeps a slot from 0 up to this, by which
+/// the paint and the shaders know it wherever it is in the stack.
+pub const LAYERS: usize = 16;
 
-/// What an automatic layer is called, in the interface and in a file, and the size in
-/// metres of one repeat of its material until another is chosen.
-pub struct Automatic {
+/// The slots of the layers of a new map. The first six are those of the looks of the
+/// program, and are what the paint of an older map refers to.
+pub const MEADOW_SLOT: u8 = 0;
+pub const FOREST_FLOOR_SLOT: u8 = 1;
+pub const EARTH_SLOT: u8 = 2;
+pub const ROCK_SLOT: u8 = 3;
+pub const SCREE_SLOT: u8 = 4;
+pub const SNOW_SLOT: u8 = 5;
+const HIGH_ROCK_SLOT: u8 = 14;
+pub const SHORE_SLOT: u8 = 15;
+
+/// A look that the program draws by itself.
+pub struct BuiltIn {
     pub name: &'static str,
     pub key: &'static str,
-    repeat_m: f32,
+    /// The size of one repeat of its pictures, in metres.
+    pub repeat_m: f32,
 }
 
-pub const AUTOMATIC: [Automatic; AUTOMATIC_LAYERS] = [
-    Automatic {
+/// The looks of the program, by their numbers in ground_layers.hlsli.
+/// What files and tools call `Look::Color`, as they call the others by their keys.
+pub const PLAIN_LOOK: &str = "color";
+pub const BUILT_IN: [BuiltIn; 6] = [
+    BuiltIn {
         name: "Meadow",
         key: "meadow",
         repeat_m: 2.0,
     },
-    Automatic {
+    BuiltIn {
         name: "Forest floor",
         key: "forest_floor",
         repeat_m: 1.7,
     },
-    Automatic {
+    BuiltIn {
         name: "Earth and gravel",
         key: "earth",
         repeat_m: 1.35,
     },
-    Automatic {
+    BuiltIn {
         name: "Rock",
         key: "rock",
         repeat_m: 3.6,
     },
-    Automatic {
+    BuiltIn {
         name: "Scree and pebbles",
         key: "scree",
         repeat_m: 3.2,
     },
-    Automatic {
+    BuiltIn {
         name: "Snow",
         key: "snow",
         repeat_m: 4.0,
     },
 ];
 
-/// The least and the most metres that one repeat of a material covers.
+/// What a layer looks like.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Look {
+    /// One of `BUILT_IN`.
+    BuiltIn(usize),
+    /// Its plain tint.
+    Color,
+    /// A material of the library, times the tint.
+    Material(MaterialId),
+}
+
+impl Look {
+    /// The look of the program that the layer of `slot` takes while it has a material
+    /// that the library lacks: that of the layer which a new map has at the slot.
+    pub fn fallback(slot: u8) -> Self {
+        match slot {
+            0..=SNOW_SLOT => Self::BuiltIn(usize::from(slot)),
+            HIGH_ROCK_SLOT => Self::BuiltIn(usize::from(ROCK_SLOT)),
+            SHORE_SLOT => Self::BuiltIn(usize::from(EARTH_SLOT)),
+            _ => Self::Color,
+        }
+    }
+
+    /// The size of one repeat until another is chosen, in metres.
+    pub fn repeat_m(self) -> f32 {
+        match self {
+            Self::BuiltIn(look) => BUILT_IN[look].repeat_m,
+            Self::Color | Self::Material(_) => 2.0,
+        }
+    }
+}
+
+/// The least and the most metres that one repeat of a look covers.
 pub const REPEAT_RANGE: [f32; 2] = [0.25, 64.0];
-/// The colour of a new paint layer: dry sand.
-const PAINT_COLOR: [f32; 3] = [0.42, 0.34, 0.21];
+/// The colour of a new layer: dry sand.
+const NEW_COLOR: [f32; 3] = [0.42, 0.34, 0.21];
 
-/// What one layer looks like and what grows on it.
+/// The part of the values of a rule where a layer lies: all of it between `from` and
+/// `to`, none of it `fade` beyond them. A bound at the end of the range of the rule
+/// bounds nothing.
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub struct Layer {
-    /// Without one, an automatic layer keeps the look that the program gives it, and
-    /// a paint layer is its plain `tint`.
-    pub material: Option<MaterialId>,
-    /// The metres that one repeat of the material covers.
-    pub repeat_m: f32,
-    /// Linear. Multiplies the material.
-    pub tint: [f32; 3],
-    /// Whether the grass of the biome grows where the layer is painted; for the
-    /// meadow, also where the ground places it.
-    pub grass: bool,
-    /// Whether the automatic forest grows where the layer is painted.
-    pub trees: bool,
+pub struct Band {
+    pub from: f32,
+    pub to: f32,
+    /// Half of the width over which the layer comes and goes at each bound.
+    pub fade: f32,
 }
 
-impl Layer {
-    /// The layer at `index` as a new map has it.
-    pub fn automatic(index: usize) -> Self {
-        Self {
-            material: None,
-            repeat_m: AUTOMATIC[index].repeat_m,
-            tint: [1.0; 3],
-            grass: index == MEADOW,
-            trees: matches!(index, MEADOW | FOREST_FLOOR),
-        }
-    }
-
-    fn paint() -> Self {
-        Self {
-            material: None,
-            repeat_m: 2.0,
-            tint: PAINT_COLOR,
-            grass: false,
-            trees: false,
-        }
-    }
-
-    pub fn clamped(mut self) -> Self {
-        let [least, most] = REPEAT_RANGE;
-        self.repeat_m = self.repeat_m.clamp(least, most);
-        self.tint = self.tint.map(|value| value.clamp(0.0, 1.0));
-        self
-    }
-}
-
-#[derive(Clone, PartialEq, Debug)]
-pub struct PaintLayer {
-    pub name: String,
-    pub look: Layer,
-}
-
-impl PaintLayer {
-    pub fn new(name: String) -> Self {
-        Self {
-            name,
-            look: Layer::paint(),
-        }
-    }
-}
-
-/// A number that places an automatic layer.
+/// Something of a place of the ground that a layer is placed by.
 pub struct Rule {
     pub key: &'static str,
     pub name: &'static str,
     pub help: &'static str,
-    /// The layer whose properties show it.
-    pub layer: usize,
     pub range: [f32; 2],
-    pub default: f32,
+    pub fade_range: [f32; 2],
     pub format: &'static str,
+    /// The band that the rule starts with when it is turned on.
+    pub start: Band,
 }
 
-const MEADOW_AMOUNT: usize = 0;
-const FOREST_AMOUNT: usize = 1;
-const FOREST_MOISTURE: usize = 2;
-const EARTH_SLOPE: usize = 3;
-const SHORE_WIDTH: usize = 4;
-const CLIFF_SLOPE: usize = 5;
-const SCREE_ALTITUDE: usize = 6;
-const SCREE_SLOPE: usize = 7;
-const SNOW_ALTITUDE: usize = 8;
-const SNOW_SLOPE: usize = 9;
+pub const ALTITUDE: usize = 0;
+pub const SLOPE: usize = 1;
+pub const MOISTURE: usize = 2;
+pub const RELIEF: usize = 3;
 
-/// Their defaults are the numbers of terrain_materials.hlsli, so that the ground of a
-/// map that changes none of them is placed as those numbers say.
-pub const RULES: [Rule; 10] = [
+/// The rules that every layer has, in the order of `Layer::rules`.
+pub const RULES: [Rule; 4] = [
     Rule {
-        key: "meadow_amount",
-        name: "Amount",
-        help: "Below 1, bare earth takes part of the meadow; above 1, the meadow takes \
-               part of the forest floor and of the earth.",
-        layer: MEADOW,
-        range: [0.0, 2.0],
-        default: 1.0,
-        format: "%.2f",
+        key: "altitude",
+        name: "Altitude",
+        help: "The height above the water, in metres. The banks of the rivers are at 0.",
+        range: [-50.0, 3000.0],
+        fade_range: [0.5, 500.0],
+        format: "%.0f m",
+        start: Band {
+            from: 200.0,
+            to: 3000.0,
+            fade: 100.0,
+        },
     },
     Rule {
-        key: "forest_amount",
-        name: "Amount",
-        help: "How much of the moist ground turns to forest floor rather than meadow.",
-        layer: FOREST_FLOOR,
-        range: [0.0, 3.0],
-        default: 1.0,
-        format: "%.2f",
+        key: "slope",
+        name: "Slope",
+        help: "The slope of the ground: 0 is flat, 90 a wall.",
+        range: [0.0, 90.0],
+        fade_range: [0.5, 30.0],
+        format: "%.0f deg",
+        start: Band {
+            from: 30.0,
+            to: 90.0,
+            fade: 6.0,
+        },
     },
     Rule {
-        key: "forest_moisture",
+        key: "moisture",
         name: "Moisture",
-        help: "How moist the ground has to be.",
-        layer: FOREST_FLOOR,
+        help: "0 is dry: high, steep, facing the Sun. 1 is moist: low, flat, in the shade.",
         range: [0.0, 1.0],
-        default: 0.62,
+        fade_range: [0.01, 0.5],
         format: "%.2f",
+        start: Band {
+            from: 0.7,
+            to: 1.0,
+            fade: 0.15,
+        },
     },
     Rule {
-        key: "earth_slope_deg",
-        name: "Start slope",
-        help: "The slope from which earth and gravel show through.",
-        layer: EARTH,
-        range: [10.0, 70.0],
-        default: 30.0,
-        format: "%.0f deg",
-    },
-    Rule {
-        key: "shore_width_m",
-        name: "Shore height",
-        help: "How high above the water the sand and pebbles of its banks go.",
-        layer: EARTH,
-        range: [0.5, 30.0],
-        default: 4.5,
-        format: "%.1f m",
-    },
-    Rule {
-        key: "cliff_slope_deg",
-        name: "Cliff slope",
-        help: "The slope from which the ground is bare rock.",
-        layer: ROCK,
-        range: [10.0, 70.0],
-        default: 35.0,
-        format: "%.0f deg",
-    },
-    Rule {
-        key: "scree_altitude_m",
-        name: "Altitude",
-        help: "The height above the water from which loose stones gather under the cliffs.",
-        layer: SCREE,
-        range: [0.0, 3000.0],
-        default: 220.0,
-        format: "%.0f m",
-    },
-    Rule {
-        key: "scree_slope_deg",
-        name: "Steepest slope",
-        help: "Steeper than this, loose stones do not stay.",
-        layer: SCREE,
-        range: [20.0, 70.0],
-        default: 47.0,
-        format: "%.0f deg",
-    },
-    Rule {
-        key: "snow_altitude_m",
-        name: "Altitude",
-        help: "The height above the water from which snow lingers.",
-        layer: SNOW,
-        range: [0.0, 3000.0],
-        default: 430.0,
-        format: "%.0f m",
-    },
-    Rule {
-        key: "snow_slope_deg",
-        name: "Steepest slope",
-        help: "Steeper than this, snow does not stay.",
-        layer: SNOW,
-        range: [20.0, 70.0],
-        default: 46.0,
-        format: "%.0f deg",
+        key: "relief",
+        name: "Relief",
+        help: "0 is a crest or open ground, up to 0.7 a hollow, above that the foot of a \
+               cliff.",
+        range: [0.0, 1.0],
+        fade_range: [0.01, 0.5],
+        format: "%.2f",
+        start: Band {
+            from: 0.45,
+            to: 1.0,
+            fade: 0.15,
+        },
     },
 ];
 
-/// The value of each of the `RULES`.
+/// Breaks a layer into patches.
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub struct Rules(pub [f32; RULES.len()]);
-
-impl Default for Rules {
-    fn default() -> Self {
-        Self(std::array::from_fn(|rule| RULES[rule].default))
-    }
+pub struct Patches {
+    /// About how far apart the patches are, in metres.
+    pub size_m: f32,
+    /// 0 leaves the layer whole, 1 leaves only the patches.
+    pub strength: f32,
 }
 
-impl Rules {
-    pub fn clamped(mut self) -> Self {
-        for (value, rule) in self.0.iter_mut().zip(&RULES) {
-            *value = value.clamp(rule.range[0], rule.range[1]);
+pub const PATCH_SIZE_RANGE: [f32; 2] = [2.0, 500.0];
+
+/// One layer of the stack.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Layer {
+    pub slot: u8,
+    pub name: String,
+    pub look: Look,
+    /// The metres that one repeat of the look covers.
+    pub repeat_m: f32,
+    /// Linear. Multiplies the look.
+    pub tint: [f32; 3],
+    /// Whether the grass of the biome grows on the layer.
+    pub grass: bool,
+    /// Whether the automatic forest grows where the layer is painted.
+    pub trees: bool,
+    /// Whether the rules place the layer. Without it, only the brush does. The layer
+    /// at the bottom of the stack is everywhere that no other is.
+    pub automatic: bool,
+    /// The share of the ground that the layer takes where all its rules hold.
+    pub amount: f32,
+    /// By `RULES`. Without a band, the rule holds everywhere.
+    pub rules: [Option<Band>; RULES.len()],
+    pub patches: Patches,
+}
+
+impl Layer {
+    fn built_in(slot: u8, look: usize) -> Self {
+        Self {
+            slot,
+            name: BUILT_IN[look].name.to_owned(),
+            look: Look::BuiltIn(look),
+            repeat_m: BUILT_IN[look].repeat_m,
+            tint: [1.0; 3],
+            grass: false,
+            trees: true,
+            automatic: true,
+            amount: 1.0,
+            rules: [None; RULES.len()],
+            patches: Patches {
+                size_m: 40.0,
+                strength: 0.0,
+            },
         }
+    }
+
+    /// A layer as it is added: only the brush places it.
+    pub fn new(slot: u8, name: String) -> Self {
+        Self {
+            slot,
+            name,
+            look: Look::Color,
+            repeat_m: Look::Color.repeat_m(),
+            tint: NEW_COLOR,
+            grass: false,
+            trees: false,
+            automatic: false,
+            ..Self::built_in(slot, 0)
+        }
+    }
+
+    fn band(mut self, rule: usize, from: f32, to: f32, fade: f32) -> Self {
+        self.rules[rule] = Some(Band { from, to, fade });
         self
     }
 
-    /// `groundRules` of lighting.hlsli. A rule left as it is gives exactly the number
-    /// that changes nothing: 1 for a scale, 0 for a shift.
-    pub fn constants(&self) -> [[f32; 4]; 3] {
-        let sine = |degrees: f32| degrees.to_radians().sin();
-        // Slopes are multiplied, so that a threshold that was at the default slope is
-        // at the chosen one.
-        let scale = |rule: usize| sine(RULES[rule].default) / sine(self.0[rule]);
-        let shift = |rule: usize| self.0[rule] - RULES[rule].default;
-        let sine_shift = |rule: usize| sine(self.0[rule]) - sine(RULES[rule].default);
-        [
-            [
-                self.0[MEADOW_AMOUNT],
-                self.0[FOREST_AMOUNT],
-                shift(FOREST_MOISTURE),
-                scale(EARTH_SLOPE),
-            ],
-            [
-                self.0[SHORE_WIDTH],
-                scale(CLIFF_SLOPE),
-                shift(SCREE_ALTITUDE),
-                sine_shift(SCREE_SLOPE),
-            ],
-            [shift(SNOW_ALTITUDE), sine_shift(SNOW_SLOPE), 0.0, 0.0],
-        ]
+    fn patched(mut self, size_m: f32, strength: f32) -> Self {
+        self.patches = Patches { size_m, strength };
+        self
+    }
+
+    /// Every number within its range.
+    pub fn clamped(mut self) -> Self {
+        let clamp = |value: f32, [least, most]: [f32; 2]| value.clamp(least, most);
+        self.repeat_m = clamp(self.repeat_m, REPEAT_RANGE);
+        self.tint = self.tint.map(|value| value.clamp(0.0, 1.0));
+        self.amount = self.amount.clamp(0.0, 1.0);
+        for (band, rule) in self.rules.iter_mut().zip(&RULES) {
+            if let Some(band) = band {
+                band.from = clamp(band.from, rule.range);
+                band.to = clamp(band.to, rule.range);
+                band.fade = clamp(band.fade, rule.fade_range);
+            }
+        }
+        self.patches.size_m = clamp(self.patches.size_m, PATCH_SIZE_RANGE);
+        self.patches.strength = self.patches.strength.clamp(0.0, 1.0);
+        self
     }
 }
 
 #[derive(Clone, PartialEq, Debug)]
 pub struct Ground {
-    pub automatic: [Layer; AUTOMATIC_LAYERS],
-    /// By slot: the paint refers to a layer by it, so one that is removed leaves its
-    /// place empty.
-    pub painted: [Option<PaintLayer>; PAINT_LAYERS],
-    pub rules: Rules,
+    /// From the bottom of the stack to the top, at most `LAYERS`, each with its own
+    /// slot, and never none.
+    pub layers: Vec<Layer>,
 }
 
 impl Default for Ground {
+    /// The stack of a new map.
     fn default() -> Self {
+        let layer = Layer::built_in;
+        let meadow = Layer {
+            grass: true,
+            ..layer(MEADOW_SLOT, 0)
+        };
+        let forest_floor = layer(FOREST_FLOOR_SLOT, 1)
+            .band(MOISTURE, 0.76, 1.0, 0.14)
+            .patched(38.0, 0.8);
+        let earth = layer(EARTH_SLOT, 2)
+            .band(SLOPE, 34.0, 90.0, 8.0)
+            .patched(38.0, 0.5);
+        let shore = Layer {
+            name: "Shore".to_owned(),
+            trees: false,
+            ..layer(SHORE_SLOT, 2)
+        }
+        .band(ALTITUDE, -50.0, 2.4, 2.1);
+        let rock = Layer {
+            trees: false,
+            ..layer(ROCK_SLOT, 3)
+        }
+        .band(SLOPE, 38.0, 90.0, 6.0)
+        .patched(38.0, 0.2);
+        let high_rock = Layer {
+            name: "High rock".to_owned(),
+            trees: false,
+            ..layer(HIGH_ROCK_SLOT, 3)
+        }
+        .band(ALTITUDE, 460.0, 3000.0, 150.0)
+        .band(SLOPE, 24.0, 90.0, 7.0)
+        .patched(60.0, 0.3);
+        let scree = Layer {
+            trees: false,
+            ..layer(SCREE_SLOT, 4)
+        }
+        .band(ALTITUDE, 365.0, 3000.0, 145.0)
+        .band(SLOPE, 12.0, 42.0, 6.0)
+        .band(RELIEF, 0.8, 1.0, 0.15)
+        .patched(21.0, 0.5);
+        let snow = Layer {
+            trees: false,
+            ..layer(SNOW_SLOT, 5)
+        }
+        .band(ALTITUDE, 570.0, 3000.0, 140.0)
+        .band(SLOPE, 0.0, 47.0, 10.0)
+        .band(RELIEF, 0.42, 1.0, 0.15)
+        .patched(90.0, 0.6);
         Self {
-            automatic: std::array::from_fn(Layer::automatic),
-            painted: Default::default(),
-            rules: Rules::default(),
+            layers: vec![
+                meadow,
+                forest_floor,
+                earth,
+                shore,
+                rock,
+                high_rock,
+                scree,
+                snow,
+            ],
         }
     }
 }
 
 impl Ground {
-    /// The layer at `index` among all of them, if there is one there.
-    pub fn layer(&self, index: usize) -> Option<&Layer> {
-        match index.checked_sub(AUTOMATIC_LAYERS) {
-            None => Some(&self.automatic[index]),
-            Some(slot) => Some(&self.painted.get(slot)?.as_ref()?.look),
-        }
+    /// The layer of `slot`, if there is one.
+    pub fn layer(&self, slot: u8) -> Option<&Layer> {
+        self.layers.iter().find(|layer| layer.slot == slot)
     }
 
-    pub fn layer_mut(&mut self, index: usize) -> Option<&mut Layer> {
-        match index.checked_sub(AUTOMATIC_LAYERS) {
-            None => Some(&mut self.automatic[index]),
-            Some(slot) => Some(&mut self.painted.get_mut(slot)?.as_mut()?.look),
-        }
+    pub fn layer_mut(&mut self, slot: u8) -> Option<&mut Layer> {
+        self.layers.iter_mut().find(|layer| layer.slot == slot)
     }
 
-    pub fn name(&self, index: usize) -> Option<&str> {
-        match index.checked_sub(AUTOMATIC_LAYERS) {
-            None => Some(AUTOMATIC[index].name),
-            Some(slot) => Some(&self.painted.get(slot)?.as_ref()?.name),
-        }
+    /// A slot that no layer has, the lowest, if the stack is not full.
+    pub fn free_slot(&self) -> Option<u8> {
+        (0..LAYERS as u8).find(|&slot| self.layer(slot).is_none())
     }
 
     /// The materials that the layers wear.
     pub fn materials(&self) -> impl Iterator<Item = MaterialId> + '_ {
-        (0..LAYERS).filter_map(|index| self.layer(index)?.material)
+        self.layers.iter().filter_map(|layer| match layer.look {
+            Look::Material(id) => Some(id),
+            _ => None,
+        })
     }
 
     /// Which layers the automatic forest does not grow on where they are painted, as
-    /// bits by their places. A layer that is not there keeps nothing off.
+    /// bits by their slots. A layer that is not there keeps nothing off.
     pub fn treeless(&self) -> u32 {
-        (0..LAYERS)
-            .filter(|&index| self.layer(index).is_some_and(|layer| !layer.trees))
-            .fold(0, |bits, index| bits | 1 << index)
+        self.layers
+            .iter()
+            .filter(|layer| !layer.trees)
+            .fold(0, |bits, layer| bits | 1 << layer.slot)
     }
 }

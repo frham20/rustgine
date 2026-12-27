@@ -32,17 +32,18 @@
 //! [ground]                  # none on a map whose ground was not changed
 //! paint = true              # read the `.paint` file
 //!
-//! [ground.rules]            # the keys of `ground::RULES` that were changed
-//! cliff_slope_deg = 40.0
-//!
-//! [ground.rock]             # an automatic layer that was changed
-//! material = "4be1c07a99d2305f"
-//! repeat_m = 6.0
-//! tint = [1.0, 0.9, 0.8]
-//!
-//! [[ground.painted]]        # the keys of a layer, its slot and its name
-//! slot = 0
-//! name = "Sand"
+//! [[ground.layers]]         # the whole stack, from the bottom up
+//! slot = 3                  # what the paint knows the layer by
+//! name = "Rock"
+//! look = "rock"             # a key of `ground::BUILT_IN` or "color", else `material`
+//! repeat_m = 3.6
+//! tint = [1.0, 1.0, 1.0]
+//! grass = false
+//! trees = false
+//! automatic = true          # placed by the rules, and not only by the brush
+//! amount = 1.0
+//! slope = [38.0, 90.0, 6.0] # from, to and fade, of each rule that bounds the layer
+//! patches = [38.0, 0.2]     # their size and strength, if it has any
 //!
 //! [[road_points]]
 //! id = 1
@@ -77,7 +78,11 @@ use crate::{
     roads::network::{Height, Point, PointId, Road, RoadId, RoadNetwork, Style, Surface, HEIGHT_M},
     terrain::{
         generator::hydrology::RiverParams,
-        ground::{Ground, Layer, PaintLayer, AUTOMATIC, PAINT_LAYERS, RULES},
+        ground::{
+            Band, Ground, Layer, Look, Patches, ALTITUDE, BUILT_IN, EARTH_SLOT, FOREST_FLOOR_SLOT,
+            LAYERS, MOISTURE, PLAIN_LOOK, ROCK_SLOT, RULES, SCREE_SLOT, SHORE_SLOT, SLOPE,
+            SNOW_SLOT,
+        },
         map::TerrainMap,
         paint::Paint,
         trees::{ErasedDisc, PlacedTree, TreeLayer, ANY_SPECIES},
@@ -206,111 +211,196 @@ fn planted_table(trees: &TreeLayer) -> Table {
     table
 }
 
-fn layer_table(layer: &Layer, default: &Layer, table: &mut Table) {
-    if let Some(material) = layer.material {
-        table["material"] = text_file::identity(material.bits());
+fn layer_table(layer: &Layer) -> Table {
+    let mut table = Table::new();
+    table["slot"] = text_file::integer(u32::from(layer.slot));
+    table["name"] = text_file::text(&layer.name);
+    match layer.look {
+        Look::Material(id) => table["material"] = text_file::identity(id.bits()),
+        Look::BuiltIn(look) => table["look"] = text_file::text(BUILT_IN[look].key),
+        Look::Color => table["look"] = text_file::text(PLAIN_LOOK),
     }
-    if layer.repeat_m != default.repeat_m {
-        table["repeat_m"] = text_file::number(layer.repeat_m);
+    table["repeat_m"] = text_file::number(layer.repeat_m);
+    table["tint"] = text_file::numbers(&layer.tint);
+    table["grass"] = text_file::flag(layer.grass);
+    table["trees"] = text_file::flag(layer.trees);
+    table["automatic"] = text_file::flag(layer.automatic);
+    table["amount"] = text_file::number(layer.amount);
+    for (band, rule) in layer.rules.iter().zip(&RULES) {
+        if let Some(Band { from, to, fade }) = *band {
+            table[rule.key] = text_file::numbers(&[from, to, fade]);
+        }
     }
-    if layer.tint != default.tint {
-        table["tint"] = text_file::numbers(&layer.tint);
+    if layer.patches.strength > 0.0 {
+        let Patches { size_m, strength } = layer.patches;
+        table["patches"] = text_file::numbers(&[size_m, strength]);
     }
-    if layer.grass != default.grass {
-        table["grass"] = text_file::flag(layer.grass);
-    }
-    if layer.trees != default.trees {
-        table["trees"] = text_file::flag(layer.trees);
-    }
+    table
 }
 
 /// The ground of a map and whether it has paint, unless it is as a new map has it.
 fn ground_table(map: &TerrainMap) -> Option<Table> {
     let ground = &map.ground;
     let painted = map.paint.covers_ground();
-    if *ground == Ground::default() && !painted {
+    let changed = *ground != Ground::default();
+    if !changed && !painted {
         return None;
     }
     let mut table = Table::new();
     if painted {
         table["paint"] = text_file::flag(true);
     }
-    let mut rules = Table::new();
-    for (rule, value) in RULES.iter().zip(ground.rules.0) {
-        if value != rule.default {
-            rules[rule.key] = text_file::number(value);
-        }
-    }
-    if !rules.is_empty() {
-        table["rules"] = Item::Table(rules);
-    }
-    for (index, (layer, automatic)) in ground.automatic.iter().zip(&AUTOMATIC).enumerate() {
-        let default = Layer::automatic(index);
-        if *layer != default {
-            let mut own = Table::new();
-            layer_table(layer, &default, &mut own);
-            table[automatic.key] = Item::Table(own);
-        }
-    }
-    let paint_layers: ArrayOfTables = (ground.painted.iter().enumerate())
-        .filter_map(|(slot, layer)| {
-            let layer = layer.as_ref()?;
-            let mut own = Table::new();
-            own["slot"] = text_file::integer(slot as u32);
-            own["name"] = text_file::text(&layer.name);
-            layer_table(&layer.look, &PaintLayer::new(String::new()).look, &mut own);
-            Some(own)
-        })
-        .collect();
-    if !paint_layers.is_empty() {
-        table["painted"] = Item::ArrayOfTables(paint_layers);
+    if changed {
+        let layers: ArrayOfTables = ground.layers.iter().map(layer_table).collect();
+        table["layers"] = Item::ArrayOfTables(layers);
     }
     Some(table)
 }
 
-fn read_layer(table: &mut Reader, layer: &mut Layer) -> Result<(), String> {
-    layer.material = table.identity("material")?.and_then(MaterialId::from_bits);
+/// The look that a file names, if it names one.
+fn read_look(table: &mut Reader) -> Result<Option<Look>, String> {
+    if let Some(id) = table.identity("material")?.and_then(MaterialId::from_bits) {
+        return Ok(Some(Look::Material(id)));
+    }
+    let Some(key) = table.text("look")? else {
+        return Ok(None);
+    };
+    let built_in = BUILT_IN.iter().position(|look| look.key == key);
+    match built_in {
+        Some(look) => Ok(Some(Look::BuiltIn(look))),
+        None if key == PLAIN_LOOK => Ok(Some(Look::Color)),
+        None => Err(table.wrong("look", "the key of a look, or \"color\"")),
+    }
+}
+
+/// What a layer looks like and what grows on it, over what `layer` has.
+fn read_appearance(table: &mut Reader, layer: &mut Layer) -> Result<(), String> {
+    if let Some(look) = read_look(table)? {
+        layer.look = look;
+    }
     table.number("repeat_m", &mut layer.repeat_m)?;
     table.numbers("tint", &mut layer.tint)?;
     table.flag("grass", &mut layer.grass)?;
     table.flag("trees", &mut layer.trees)?;
-    *layer = layer.clamped();
     Ok(())
 }
 
-/// The ground of a map, and whether it has paint.
-fn read_ground(file: &mut Reader) -> Result<(Ground, bool), String> {
-    let mut ground = Ground::default();
-    let mut paint = false;
-    let Some(mut table) = file.table("ground")? else {
-        return Ok((ground, paint));
-    };
-    table.flag("paint", &mut paint)?;
-    if let Some(mut rules) = table.table("rules")? {
-        for (rule, value) in RULES.iter().zip(&mut ground.rules.0) {
-            rules.number(rule.key, value)?;
-        }
-        rules.finish()?;
-        ground.rules = ground.rules.clamped();
+/// One layer of the stack, at a slot that `ground` does not have yet.
+fn read_layer(mut table: Reader, ground: &Ground) -> Result<Layer, String> {
+    let mut slot = LAYERS as u32;
+    table.count("slot", &mut slot)?;
+    if slot >= LAYERS as u32 || ground.layer(slot as u8).is_some() {
+        return Err(table.wrong("slot", "a free one from 0 to 15"));
     }
-    for (layer, automatic) in ground.automatic.iter_mut().zip(&AUTOMATIC) {
-        if let Some(mut own) = table.table(automatic.key)? {
-            read_layer(&mut own, layer)?;
+    let name = table.text("name")?.unwrap_or("Layer").to_owned();
+    let mut layer = Layer::new(slot as u8, name);
+    // What a layer of a file does not say bounds nothing.
+    layer.automatic = true;
+    read_appearance(&mut table, &mut layer)?;
+    table.flag("automatic", &mut layer.automatic)?;
+    table.number("amount", &mut layer.amount)?;
+    for (band, rule) in layer.rules.iter_mut().zip(&RULES) {
+        let mut numbers = [f32::NAN; 3];
+        table.numbers(rule.key, &mut numbers)?;
+        if !numbers[0].is_nan() {
+            let [from, to, fade] = numbers;
+            *band = Some(Band { from, to, fade });
+        }
+    }
+    let mut patches = [layer.patches.size_m, layer.patches.strength];
+    table.numbers("patches", &mut patches)?;
+    let [size_m, strength] = patches;
+    layer.patches = Patches { size_m, strength };
+    table.finish()?;
+    Ok(layer.clamped())
+}
+
+/// The ground as maps kept it before the stack: the layers that placed themselves, the
+/// numbers that placed them and the painted layers. Each number moves the rule that
+/// took its place by as much as it differs from what it was, and the rest is as a new
+/// map has it.
+fn read_fixed_layers(table: &mut Reader) -> Result<Ground, String> {
+    let mut ground = Ground::default();
+    if let Some(mut rules) = table.table("rules")? {
+        // The key, the number that it was, then the rule of the layer that it moves.
+        let moves = [
+            ("earth_slope_deg", 30.0, EARTH_SLOT, SLOPE, false),
+            ("cliff_slope_deg", 35.0, ROCK_SLOT, SLOPE, false),
+            ("shore_width_m", 4.5, SHORE_SLOT, ALTITUDE, true),
+            ("scree_altitude_m", 220.0, SCREE_SLOT, ALTITUDE, false),
+            ("scree_slope_deg", 47.0, SCREE_SLOT, SLOPE, true),
+            ("snow_altitude_m", 430.0, SNOW_SLOT, ALTITUDE, false),
+            ("snow_slope_deg", 46.0, SNOW_SLOT, SLOPE, true),
+            ("forest_moisture", 0.62, FOREST_FLOOR_SLOT, MOISTURE, false),
+        ];
+        for (key, was, slot, rule, upper) in moves {
+            let mut value = was;
+            rules.number(key, &mut value)?;
+            let band = (ground.layer_mut(slot)).and_then(|layer| layer.rules[rule].as_mut());
+            if let Some(band) = band {
+                if upper {
+                    band.to += value - was;
+                } else {
+                    band.from += value - was;
+                }
+            }
+        }
+        let mut amount = 1.0;
+        rules.number("forest_amount", &mut amount)?;
+        if let Some(layer) = ground.layer_mut(FOREST_FLOOR_SLOT) {
+            layer.amount = amount;
+        }
+        // Nothing of the stack is what this was.
+        rules.number("meadow_amount", &mut amount)?;
+        rules.finish()?;
+    }
+    for (slot, look) in (0..).zip(&BUILT_IN) {
+        if let Some(mut own) = table.table(look.key)? {
+            if let Some(layer) = ground.layer_mut(slot) {
+                read_appearance(&mut own, layer)?;
+            }
             own.finish()?;
         }
     }
     for mut own in table.tables("painted")? {
-        let mut slot = PAINT_LAYERS as u32;
-        own.count("slot", &mut slot)?;
+        // The paint of these layers is at 6 and up.
+        let mut place = 10;
+        own.count("slot", &mut place)?;
+        if place >= 10 {
+            return Err(own.wrong("slot", "one from 0 to 9"));
+        }
+        let slot = 6 + place as u8;
         let name = own.text("name")?.unwrap_or("Paint").to_owned();
-        let mut layer = PaintLayer::new(name);
-        read_layer(&mut own, &mut layer.look)?;
-        let place = (ground.painted.get_mut(slot as usize))
-            .filter(|place| place.is_none())
-            .ok_or_else(|| own.wrong("slot", "a free one from 0 to 9"))?;
+        let mut layer = Layer::new(slot, name);
+        read_appearance(&mut own, &mut layer)?;
         own.finish()?;
-        *place = Some(layer);
+        ground.layers.retain(|other| other.slot != slot);
+        ground.layers.push(layer);
     }
+    for layer in &mut ground.layers {
+        *layer = layer.clone().clamped();
+    }
+    Ok(ground)
+}
+
+/// The ground of a map, and whether it has paint.
+fn read_ground(file: &mut Reader) -> Result<(Ground, bool), String> {
+    let mut paint = false;
+    let Some(mut table) = file.table("ground")? else {
+        return Ok((Ground::default(), paint));
+    };
+    table.flag("paint", &mut paint)?;
+    let layers = table.tables("layers")?;
+    let ground = if layers.is_empty() {
+        read_fixed_layers(&mut table)?
+    } else {
+        let mut ground = Ground { layers: Vec::new() };
+        for layer in layers {
+            let layer = read_layer(layer, &ground)?;
+            ground.layers.push(layer);
+        }
+        ground
+    };
     table.finish()?;
     Ok((ground, paint))
 }
@@ -780,13 +870,10 @@ pub fn load(path: &Path) -> io::Result<(TerrainMap, World)> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{
-        ecs::id::MaterialId,
-        terrain::{ground::EARTH, map::DirtyRect},
-    };
+    use crate::{ecs::id::MaterialId, terrain::map::DirtyRect};
 
-    /// The layers, their rules and their paint come back as they were saved, and a map
-    /// whose ground was not changed says nothing of it.
+    /// The stack and its paint come back as they were saved, and a map whose ground was
+    /// not changed says nothing of it.
     #[test]
     fn the_ground_and_its_paint_are_saved_and_read_back() {
         let folder = std::env::temp_dir().join(format!("rustgine-ground-{}", std::process::id()));
@@ -796,13 +883,18 @@ mod tests {
         save(&map, &World::default(), &path).unwrap();
         assert!(!fs::read_to_string(&path).unwrap().contains("[ground"));
 
-        map.ground.automatic[EARTH].material = Some(MaterialId::random());
-        map.ground.automatic[EARTH].repeat_m = 3.5;
-        map.ground.rules.0[2] = 0.25;
-        let mut track = PaintLayer::new("Track".to_owned());
-        track.look.tint = [0.5, 0.25, 0.125];
-        track.look.grass = true;
-        map.ground.painted[3] = Some(track);
+        let earth = map.ground.layer_mut(EARTH_SLOT).unwrap();
+        earth.look = Look::Material(MaterialId::random());
+        earth.repeat_m = 3.5;
+        earth.rules[MOISTURE] = Some(Band {
+            from: 0.25,
+            to: 0.5,
+            fade: 0.125,
+        });
+        let mut track = Layer::new(9, "Track".to_owned());
+        track.tint = [0.5, 0.25, 0.125];
+        track.grass = true;
+        map.ground.layers.insert(2, track);
         map.paint = Paint::blank(map.side_m());
         let rect = DirtyRect {
             min: glam::UVec2::new(3, 5),
@@ -814,5 +906,26 @@ mod tests {
         assert!(read.ground == map.ground);
         assert!(read.paint == map.paint);
         fs::remove_dir_all(&folder).unwrap();
+    }
+
+    /// A ground that a map saved before the stack keeps its layers, its rules and its
+    /// paint layers.
+    #[test]
+    fn the_ground_of_an_older_map_is_read_into_the_stack() {
+        let text = "version = 1\n\
+                    [ground.rules]\ncliff_slope_deg = 40.0\n\
+                    [ground.meadow]\ntint = [0.5, 0.5, 0.5]\n\
+                    [[ground.painted]]\nslot = 2\nname = \"Sand\"\n";
+        let document = text.parse().unwrap();
+        let mut file = Reader::new(&document);
+        file.count("version", &mut 0).unwrap();
+        let (ground, painted) = read_ground(&mut file).unwrap();
+        assert!(!painted);
+        let new = Ground::default();
+        let slope = |ground: &Ground| ground.layer(ROCK_SLOT).unwrap().rules[SLOPE].unwrap().from;
+        assert_eq!(slope(&ground), slope(&new) + 5.0);
+        assert_eq!(ground.layer(0).unwrap().tint, [0.5; 3]);
+        assert_eq!(ground.layers.last().unwrap().name, "Sand");
+        assert_eq!(ground.layers.last().unwrap().slot, 8);
     }
 }

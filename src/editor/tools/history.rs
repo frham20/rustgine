@@ -365,16 +365,16 @@ impl History {
         }
     }
 
-    /// Takes a paint layer away, with what it painted, as one undo step.
-    pub fn remove_paint_layer(&mut self, map: &mut TerrainMap, slot: usize) {
+    /// Takes a layer of the ground away, with what was painted with it, as one undo
+    /// step.
+    pub fn remove_layer(&mut self, map: &mut TerrainMap, slot: u8) {
         self.commit(map);
         self.commit_ground(map);
         let other = Box::new(map.ground.clone());
-        map.ground.painted[slot] = None;
+        map.ground.layers.retain(|layer| layer.slot != slot);
         let paint = (!map.paint.is_empty()).then(|| {
             let before = Box::new(map.paint.clone());
-            map.paint
-                .clear_layer(crate::terrain::ground::AUTOMATIC_LAYERS + slot);
+            map.paint.clear_layer(usize::from(slot));
             before
         });
         if paint.is_some() {

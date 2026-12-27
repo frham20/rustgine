@@ -5,7 +5,7 @@ use crate::{
     ecs::id::ModelId,
     renderer::MovingShadow,
     terrain::{
-        ground::{Ground, LAYERS},
+        ground::{Band, Ground, Look, Rule, LAYERS, RULES},
         quadtree::{Lod, View},
         TerrainConstants,
     },
@@ -389,37 +389,124 @@ pub struct CloudPast {
     phase: u32,
 }
 
-/// `groundRules` to `groundPaintSide` of `lighting.hlsli`.
+/// The vectors that say what one layer of the ground is: `GROUND_VECTORS` of
+/// ground_paint.hlsli.
+pub const GROUND_VECTORS: usize = 7;
+/// The looks past those of the program, as ground_paint.hlsli numbers them.
+const LOOK_COLOR: u32 = 6;
+const LOOK_MATERIAL: u32 = 7;
+/// The roughness of a layer of a plain colour.
+const PLAIN_ROUGHNESS: f32 = 0.95;
+
+/// `groundLayers` to `groundPaintSide` of `lighting.hlsli`.
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct GroundConstants {
-    rules: [[f32; 4]; 3],
-    /// Per layer: its colour and roughness, then its repeats per metre, the strength
-    /// of its relief and its flags.
-    pub layers: [[f32; 4]; 2 * LAYERS],
-    /// Bit of each layer that wears its own look, and not the one of the program.
-    pub own: u32,
-    /// Bit of each layer that grass grows on.
+    /// By slot: the colour and roughness of the layer; its repeats per metre, the
+    /// strength of its relief and its flags, or for a look of the program how much
+    /// larger its pictures repeat; the edges of each of the `RULES`; then its amount,
+    /// its patches per metre, their strength and its look.
+    pub layers: [[f32; 4]; GROUND_VECTORS * LAYERS],
+    /// The slots of the stack, from the bottom up.
+    order: [[u32; 4]; LAYERS / 4],
+    count: u32,
+    /// Bit of each slot whose layer grass grows on.
     grass: u32,
     /// Texels per side of the paint on the GPU, zero without any.
     pub paint_side: u32,
     _padding: u32,
 }
 
+/// Where a layer comes and where it goes, for one of the `RULES`. A bound at the end of
+/// the range of the rule bounds nothing.
+fn edges(band: Option<Band>, rule: &Rule) -> [f32; 4] {
+    // Far past anything that a rule knows.
+    const BELOW: [f32; 2] = [-2e5, -1e5];
+    const ABOVE: [f32; 2] = [1e5, 2e5];
+    let [least, most] = rule.range;
+    let [from, to] = match band {
+        Some(Band { from, to, fade }) => [
+            if from > least {
+                [from - fade, from + fade]
+            } else {
+                BELOW
+            },
+            if to < most {
+                [to - fade, to + fade]
+            } else {
+                ABOVE
+            },
+        ],
+        None => [BELOW, ABOVE],
+    };
+    [from[0], from[1], to[0], to[1]]
+}
+
 impl GroundConstants {
-    /// What `ground` says without its materials: its rules, and where grass grows.
+    /// What `ground` says without its materials, whose layers take the look that
+    /// they have without one.
     pub fn new(ground: &Ground) -> Self {
-        let grass = (0..LAYERS)
-            .filter(|&index| ground.layer(index).is_some_and(|layer| layer.grass))
-            .fold(0, |bits, index| bits | 1 << index);
-        Self {
-            rules: ground.rules.constants(),
-            layers: [[0.0; 4]; 2 * LAYERS],
-            own: 0,
-            grass,
+        let mut constants = Self {
+            layers: [[0.0; 4]; GROUND_VECTORS * LAYERS],
+            order: [[0; 4]; LAYERS / 4],
+            count: ground.layers.len().min(LAYERS) as u32,
+            grass: 0,
             paint_side: 0,
             _padding: 0,
+        };
+        for (place, layer) in ground.layers.iter().take(LAYERS).enumerate() {
+            let slot = usize::from(layer.slot);
+            constants.order[place / 4][place % 4] = slot as u32;
+            constants.grass |= u32::from(layer.grass) << slot;
+            let out = &mut constants.layers[GROUND_VECTORS * slot..][..GROUND_VECTORS];
+            let [r, g, b] = layer.tint;
+            let look = match layer.look {
+                Look::BuiltIn(look) => {
+                    out[0] = [r, g, b, 0.0];
+                    out[1] = [layer.repeat_m / layer.look.repeat_m(), 0.0, 0.0, 0.0];
+                    look as u32
+                }
+                // A material that is not there yet, or not any more, leaves the layer
+                // as the program draws the slot, or its plain colour.
+                Look::Material(_) if Look::fallback(layer.slot) != Look::Color => {
+                    let Look::BuiltIn(look) = Look::fallback(layer.slot) else {
+                        unreachable!()
+                    };
+                    out[0] = [r, g, b, 0.0];
+                    out[1] = [1.0, 0.0, 0.0, 0.0];
+                    look as u32
+                }
+                Look::Color | Look::Material(_) => {
+                    out[0] = [r, g, b, PLAIN_ROUGHNESS];
+                    out[1] = [1.0, 1.0, 0.0, 0.0];
+                    LOOK_COLOR
+                }
+            };
+            for (rule, (band, spec)) in layer.rules.iter().zip(&RULES).enumerate() {
+                out[2 + rule] = edges(*band, spec);
+            }
+            let amount = match layer.automatic {
+                true => layer.amount,
+                false => 0.0,
+            };
+            out[6] = [
+                amount,
+                1.0 / layer.patches.size_m,
+                layer.patches.strength,
+                look as f32,
+            ];
         }
+        constants
+    }
+
+    /// Gives the layer of `slot` the material of the constants of a model: its colour
+    /// and roughness, then its repeats per metre, the strength of its relief and its
+    /// flags.
+    pub fn wear(&mut self, slot: u8, color: [f32; 4], maps: [f32; 4]) {
+        let out = &mut self.layers[GROUND_VECTORS * usize::from(slot)..][..GROUND_VECTORS];
+        out[0] = color;
+        out[1] = maps;
+        out[6][3] = LOOK_MATERIAL as f32;
     }
 }
 

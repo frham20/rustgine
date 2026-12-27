@@ -1,30 +1,32 @@
-// Where the brush painted layers over the ground: a layer and how much of the ground it
-// covers for each texel of a square over the map, as `src/terrain/paint.rs` keeps them.
+// The layers of the ground as the constants of the frame hold them, and where the brush
+// painted them over the ground: a layer and how much of the ground it covers for each
+// texel of a square over the map, as `src/terrain/paint.rs` keeps them.
 #pragma once
 #include "terrain_materials.hlsli"
 
 Texture2D<uint2> groundPaintMap : register(t80);
 
-// The layers of the ground by their places, as `src/terrain/ground.rs` has them.
-static const uint LAYER_MEADOW = 0;
-static const uint LAYER_FOREST_FLOOR = 1;
-static const uint LAYER_EARTH = 2;
-static const uint LAYER_ROCK = 3;
-static const uint LAYER_SCREE = 4;
-static const uint LAYER_SNOW = 5;
-static const uint AUTOMATIC_LAYERS = 6;
+// The looks, as `GroundConstants` of `src/scene.rs` numbers them: those of the program,
+// then a plain colour and a material.
+static const uint LOOK_MEADOW = 0;
+static const uint LOOK_FOREST_FLOOR = 1;
+static const uint LOOK_EARTH = 2;
+static const uint LOOK_ROCK = 3;
+static const uint LOOK_SCREE = 4;
+static const uint LOOK_SNOW = 5;
 
-bool layerOwn(uint layer) { return (groundOwn >> layer) & 1; }
-bool layerGrass(uint layer) { return (groundGrass >> layer) & 1; }
+// The layers, each at its slot, whatever its place in the stack.
+static const uint GROUND_LAYERS = 16;
+static const uint GROUND_VECTORS = 7;
+
+float4 layerData(uint slot, uint at) { return groundLayers[GROUND_VECTORS * slot + at]; }
+uint layerLook(uint slot) { return uint(layerData(slot, 6).w); }
+bool layerGrass(uint slot) { return (groundGrass >> slot) & 1; }
 
 struct GroundPaint {
-    float coverage;  // The share of the ground that is painted, by any layer:
-    float4 families; // meadow, forest floor, earth and rock,
-    float2 deposits; // scree and snow,
-    float extra;     // and the paint layers together.
-    float grass;     // The share that is painted with a layer that grass grows on.
-    uint4 layers;    // The paint layers under the pixel, and
-    float4 weights;  // the share of each.
+    float coverage; // The share of the ground that is painted, by any layer,
+    uint4 slots;    // the layers under the pixel, and
+    float4 weights; // the share of each.
 };
 
 // The paint at a place of the map, seen with `footprint` metres to a pixel.
@@ -47,32 +49,16 @@ GroundPaint groundPaintAt(float2 xz, float footprint) {
         float2 share = float2(corner.x ? f.x : 1 - f.x, corner.y ? f.y : 1 - f.y);
         float weight = share.x * share.y * texel.y / 255.0;
         if (weight <= 0) continue;
-        uint layer = texel.x;
         paint.coverage += weight;
-        if (layerGrass(layer)) paint.grass += weight;
-        if (layer < LAYER_SCREE) {
-            paint.families[layer] += weight;
-        } else if (layer < AUTOMATIC_LAYERS) {
-            paint.deposits[layer - LAYER_SCREE] += weight;
-        } else {
-            paint.extra += weight;
-            // The first place that holds this layer, or that holds none yet.
-            bool placed = false;
-            [unroll] for (uint k = 0; k < 4; ++k) {
-                if (!placed && (paint.weights[k] == 0 || paint.layers[k] == layer)) {
-                    paint.layers[k] = layer;
-                    paint.weights[k] += weight;
-                    placed = true;
-                }
+        // The first place that holds this layer, or that holds none yet.
+        bool placed = false;
+        [unroll] for (uint k = 0; k < 4; ++k) {
+            if (!placed && (paint.weights[k] == 0 || paint.slots[k] == texel.x)) {
+                paint.slots[k] = texel.x;
+                paint.weights[k] += weight;
+                placed = true;
             }
         }
     }
     return paint;
-}
-
-// The share of the ground that grass grows on: `placed` as the ground has it, then
-// what the paint covers it with.
-float grassCoverage(float placed, GroundPaint paint, float y) {
-    float own = layerGrass(LAYER_MEADOW) ? placed : 0;
-    return own * (1 - paint.coverage) + paint.grass * dryGround(y);
 }

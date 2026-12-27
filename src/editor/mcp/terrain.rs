@@ -21,8 +21,8 @@ use crate::{
     terrain::{
         generator::Preset,
         ground::{
-            Ground, Layer, PaintLayer, AUTOMATIC, AUTOMATIC_LAYERS, PAINT_LAYERS, REPEAT_RANGE,
-            RULES,
+            Ground, Layer, Look, Patches, BUILT_IN, LAYERS, PATCH_SIZE_RANGE, PLAIN_LOOK,
+            REPEAT_RANGE, RULES,
         },
         map::{TerrainMap, MAX_SIDE_M, MAX_STEP_M, MIN_SIDE_M, MIN_STEP_M},
         trees::{Area, PlacedTree, ANY_SPECIES, MAX_PLACED},
@@ -305,57 +305,60 @@ pub fn sculpt(context: &mut Context, args: Args) -> Answer {
     })))
 }
 
-/// The key by which a layer is told from the others.
-fn layer_key(ground: &Ground, index: usize) -> &str {
-    match AUTOMATIC.get(index) {
-        Some(automatic) => automatic.key,
-        None => ground.name(index).unwrap_or_default(),
-    }
-}
-
-fn find_layer(ground: &Ground, wanted: &str) -> Result<usize, String> {
-    (0..AUTOMATIC_LAYERS + PAINT_LAYERS)
-        .filter(|&index| ground.layer(index).is_some())
-        .find(|&index| {
-            same_name(layer_key(ground, index), wanted)
-                || ground
-                    .name(index)
-                    .is_some_and(|name| same_name(name, wanted))
-        })
+fn find_layer(ground: &Ground, wanted: &str) -> Result<u8, String> {
+    (ground.layers.iter())
+        .find(|layer| same_name(&layer.name, wanted))
+        .map(|layer| layer.slot)
         .ok_or_else(|| format!("There is no layer of the ground named {wanted}."))
 }
 
-fn layer_value(state: &EditorState, index: usize) -> Option<Value> {
-    let ground = &state.map.ground;
-    let layer = ground.layer(index)?;
-    let material = layer.material.map(|id| {
-        let name = state.materials.name(id);
-        name.unwrap_or("(a material that is missing)")
-    });
-    Some(json!({
-        "layer": layer_key(ground, index),
-        "name": ground.name(index),
-        "painted": index >= AUTOMATIC_LAYERS,
+fn layer_value(state: &EditorState, layer: &Layer) -> Value {
+    let (look, material) = match layer.look {
+        Look::BuiltIn(look) => (Some(BUILT_IN[look].key), None),
+        Look::Color => (Some(PLAIN_LOOK), None),
+        Look::Material(id) => {
+            let name = state.materials.name(id);
+            (None, Some(name.unwrap_or("(a material that is missing)")))
+        }
+    };
+    let mut value = json!({
+        "name": layer.name,
+        "look": look,
         "material": material,
         "repeat_m": rounded(layer.repeat_m),
         "tint": layer.tint.map(rounded),
         "grass": layer.grass,
         "trees": layer.trees,
-    }))
+        "automatic": layer.automatic,
+        "amount": rounded(layer.amount),
+        "patches": {
+            "size_m": rounded(layer.patches.size_m),
+            "strength": rounded(layer.patches.strength),
+        },
+    });
+    for (band, rule) in layer.rules.iter().zip(&RULES) {
+        value[rule.key] = match band {
+            None => Value::Null,
+            Some(band) => json!({
+                "from": rounded(band.from),
+                "to": rounded(band.to),
+                "fade": rounded(band.fade),
+            }),
+        };
+    }
+    value
 }
 
 fn ground_value(state: &EditorState) -> Value {
-    let layers: Vec<Value> = (0..AUTOMATIC_LAYERS + PAINT_LAYERS)
-        .filter_map(|index| layer_value(state, index))
+    let layers: Vec<Value> = (state.map.ground.layers.iter())
+        .map(|layer| layer_value(state, layer))
         .collect();
     let rules: Map<String, Value> = RULES
         .iter()
-        .zip(state.map.ground.rules.0)
-        .map(|(rule, value)| {
+        .map(|rule| {
             let about = json!({
-                "value": rounded(value),
                 "range": rule.range.map(rounded),
-                "layer": AUTOMATIC[rule.layer].key,
+                "fade_range": rule.fade_range.map(rounded),
                 "help": rule.help,
             });
             (rule.key.to_owned(), about)
@@ -369,90 +372,146 @@ pub fn get_ground(context: &mut Context, args: Args) -> Answer {
     Ok(Outcome::json(&ground_value(context.state)))
 }
 
-/// Changes what a layer looks like, as `args` say.
-fn set_look(state: &EditorState, layer: &mut Layer, args: Args) -> Result<(), String> {
-    if args.has("material") {
-        layer.material = match args.text("material")? {
-            None => None,
-            Some(name) => Some(
-                state
-                    .materials
-                    .entries()
-                    .iter()
-                    .find(|entry| same_name(&entry.name, name))
-                    .map(|entry| entry.id)
-                    .ok_or_else(|| format!("There is no material named {name}."))?,
-            ),
+/// The keys of a layer that `set_ground` takes, the names of the layers aside.
+const LAYER_KEYS: [&str; 13] = [
+    "look",
+    "material",
+    "repeat_m",
+    "tint",
+    "grass",
+    "trees",
+    "automatic",
+    "amount",
+    "patches",
+    "altitude",
+    "slope",
+    "moisture",
+    "relief",
+];
+
+/// Changes a layer as `args` say.
+fn set_layer(state: &EditorState, layer: &mut Layer, args: Args) -> Result<(), String> {
+    let before = layer.look;
+    if let Some(name) = args.text("look")? {
+        layer.look = match BUILT_IN.iter().position(|look| look.key == name) {
+            Some(look) => Look::BuiltIn(look),
+            None if name == PLAIN_LOOK => Look::Color,
+            None => return Err(format!("There is no look named {name}.")),
         };
+    }
+    if args.has("material") {
+        match args.text("material")? {
+            None => {
+                if matches!(layer.look, Look::Material(_)) {
+                    layer.look = Look::fallback(layer.slot);
+                }
+            }
+            Some(name) => {
+                let entries = state.materials.entries();
+                let entry = entries.iter().find(|entry| same_name(&entry.name, name));
+                let entry = entry.ok_or_else(|| format!("There is no material named {name}."))?;
+                layer.look = Look::Material(entry.id);
+            }
+        }
+    }
+    // A layer that keeps its repeat takes that of its new look.
+    if layer.repeat_m == before.repeat_m() {
+        layer.repeat_m = layer.look.repeat_m();
     }
     layer.repeat_m = args.within("repeat_m", REPEAT_RANGE, layer.repeat_m)?;
     layer.tint = args.color("tint")?.unwrap_or(layer.tint);
     layer.grass = args.flag("grass")?.unwrap_or(layer.grass);
     layer.trees = args.flag("trees")?.unwrap_or(layer.trees);
+    layer.automatic = args.flag("automatic")?.unwrap_or(layer.automatic);
+    layer.amount = args.within("amount", [0.0, 1.0], layer.amount)?;
+    if let Some(patches) = args.object("patches")? {
+        patches.only(&["size_m", "strength"])?;
+        let Patches { size_m, strength } = &mut layer.patches;
+        *size_m = patches.within("size_m", PATCH_SIZE_RANGE, *size_m)?;
+        *strength = patches.within("strength", [0.0, 1.0], *strength)?;
+    }
+    for (band, rule) in layer.rules.iter_mut().zip(&RULES) {
+        if !args.has(rule.key) {
+            continue;
+        }
+        let Some(given) = args.object(rule.key)? else {
+            *band = None;
+            continue;
+        };
+        given.only(&["from", "to", "fade"])?;
+        let mut new = band.unwrap_or(rule.start);
+        new.from = given.within("from", rule.range, new.from)?;
+        new.to = given.within("to", rule.range, new.to)?;
+        new.fade = given.within("fade", rule.fade_range, new.fade)?;
+        *band = Some(new);
+    }
+    *layer = layer.clone().clamped();
+    Ok(())
+}
+
+/// Moves the layer of a slot to the place in the stack that `args` give, if they do.
+fn set_place(ground: &mut Ground, slot: u8, args: Args) -> Result<(), String> {
+    let Some(place) = args.count("position")? else {
+        return Ok(());
+    };
+    if let Some(at) = ground.layers.iter().position(|layer| layer.slot == slot) {
+        let layer = ground.layers.remove(at);
+        let place = (place as usize).min(ground.layers.len());
+        ground.layers.insert(place, layer);
+    }
     Ok(())
 }
 
 pub fn set_ground(context: &mut Context, args: Args) -> Answer {
-    args.only(&["layers", "add_layers", "remove_layers", "rules"])?;
+    args.only(&["layers", "add_layers", "remove_layers"])?;
     let state = &mut *context.state;
     // Everything is worked out first, so that a mistake leaves the ground as it was.
     let mut ground = state.map.ground.clone();
     let mut removed = Vec::new();
     for name in args.list("remove_layers")? {
         let name = name.as_str().ok_or("`remove_layers` is a list of names.")?;
-        let index = find_layer(&ground, name)?;
-        let slot = index
-            .checked_sub(AUTOMATIC_LAYERS)
-            .ok_or_else(|| format!("{name} places itself: it cannot be removed."))?;
-        ground.painted[slot] = None;
+        let slot = find_layer(&ground, name)?;
+        if ground.layers.len() == 1 {
+            return Err("The ground keeps at least one layer.".into());
+        }
+        ground.layers.retain(|layer| layer.slot != slot);
         removed.push(slot);
     }
     for added in args.list("add_layers")? {
         let added = Args::new(added)?;
-        added.only(&["name", "material", "repeat_m", "tint", "grass", "trees"])?;
+        added.only(&[&["name", "position"][..], &LAYER_KEYS].concat())?;
         let name = added.name("name")?;
         if find_layer(&ground, name).is_ok() {
             return Err(format!("There is already a layer named {name}."));
         }
-        let slot = ground
-            .painted
-            .iter()
-            .position(Option::is_none)
-            .ok_or_else(|| format!("The ground has its {PAINT_LAYERS} painted layers."))?;
-        let mut layer = PaintLayer::new(name.to_owned());
-        set_look(state, &mut layer.look, added)?;
-        ground.painted[slot] = Some(layer);
+        // The slot of a removed layer is not taken again in the same call, as its paint
+        // is still there.
+        let slot = (0..LAYERS as u8)
+            .find(|slot| ground.layer(*slot).is_none() && !removed.contains(slot))
+            .ok_or_else(|| format!("The ground has its {LAYERS} layers."))?;
+        let mut layer = Layer::new(slot, name.to_owned());
+        set_layer(state, &mut layer, added)?;
+        ground.layers.push(layer);
+        set_place(&mut ground, slot, added)?;
     }
     for change in args.list("layers")? {
         let change = Args::new(change)?;
-        change.only(&[
-            "layer", "name", "material", "repeat_m", "tint", "grass", "trees",
-        ])?;
-        let index = find_layer(&ground, change.name("layer")?)?;
-        let layer = ground.layer_mut(index).ok_or("The layer is missing.")?;
-        set_look(state, layer, change)?;
+        change.only(&[&["layer", "name", "position"][..], &LAYER_KEYS].concat())?;
+        let slot = find_layer(&ground, change.name("layer")?)?;
         if let Some(name) = change.text("name")? {
-            let slot = index
-                .checked_sub(AUTOMATIC_LAYERS)
-                .ok_or("Only a painted layer can be renamed.")?;
-            if find_layer(&ground, name).is_ok_and(|other| other != index) {
+            if find_layer(&ground, name).is_ok_and(|other| other != slot) {
                 return Err(format!("There is already a layer named {name}."));
             }
-            if let Some(painted) = &mut ground.painted[slot] {
-                name.clone_into(&mut painted.name);
+            if let Some(layer) = ground.layer_mut(slot) {
+                name.clone_into(&mut layer.name);
             }
         }
-    }
-    if let Some(rules) = args.object("rules")? {
-        let mut setter = Setter::new(rules);
-        for (rule, value) in RULES.iter().zip(&mut ground.rules.0) {
-            let [min, max] = rule.range;
-            setter.field(rule.key, Field::Number(value, min, max));
-        }
-        setter.finish()?;
+        let layer = ground.layer_mut(slot).ok_or("The layer is missing.")?;
+        set_layer(state, layer, change)?;
+        set_place(&mut ground, slot, change)?;
     }
     for slot in removed {
-        state.history.remove_paint_layer(&mut state.map, slot);
+        state.history.remove_layer(&mut state.map, slot);
         if let Some(rect) = state.history.take_paint_change() {
             state.mark_paint(rect);
         }
@@ -469,11 +528,7 @@ pub fn paint(context: &mut Context, args: Args) -> Answer {
     let layer = if args.flag("erase")? == Some(true) {
         None
     } else {
-        let index = find_layer(&state.map.ground, args.name("layer")?)?;
-        if index < AUTOMATIC_LAYERS {
-            return Err("Only painted layers are painted: add one with set_ground.".into());
-        }
-        Some(index)
+        Some(find_layer(&state.map.ground, args.name("layer")?)?)
     };
     let points = disc_points(args, &state.map)?;
     let radius = args.within("radius_m", [1.0, MAX_RADIUS_M], 10.0)?;

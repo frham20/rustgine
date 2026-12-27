@@ -69,19 +69,28 @@ Changing the type on an existing map only changes what lies beyond it; `shore_m`
 
 Blades are generated on the GPU every frame around the camera: four LOD grids (cells of 0.56 m and multiples), classify → scan → commands → scatter → indirect draw with mesh shaders or instancing. Settings: draw distance and the end of each LOD; density, height, colour, material and plants come from the biome of the map ([BIOMES](BIOMES.md#plants-and-materials)). The normal of a blade is mostly up, with a part of the side of the ribbon that the camera sees (the triangles turn counterclockwise seen from their normal, so `SV_IsFrontFace` is false on that side); how the lights of the entities fall on it is in [RENDERING](RENDERING.md#lights-of-the-entities). Off, nothing is generated and the ground stops blending toward the blade colour (`grassOff`). `terrain_surface.hlsli` puts blades on the drawn triangles. The classification leaves out the patches that a road touches (`road_cover.hlsli`).
 
-## Ground materials (`landforms.rs`, `terrain_materials.hlsli`)
+## Ground materials (`terrain/ground.rs`, `renderer/ground.rs`, `ground_stack.hlsli`)
 
-Two RGBA8 maps with mips (inner: the map; outer: `outer_span`), channels shelter, scree sources, forest density, water. The terrain shader chooses meadow, soil, mineral and rock from them, height and slope; snow and talus come from `depositsAt`. Tiles are 16 sRGB BC1 textures plus three slope textures for rock relief.
+`TerrainMap::ground` (`Ground`) is one stack of at most 16 layers, from the bottom up. All have the same properties:
 
-### Layers (`terrain/ground.rs`, `renderer/ground.rs`, `ground_layers.hlsli`)
+| Property | What it is |
+|---|---|
+| Look | One that the program draws (`BUILT_IN`: meadow, forest floor, earth and gravel, rock, scree and pebbles, snow), a plain colour, or a material of the library |
+| Repeat, tint | The metres that one repeat covers, and what multiplies the look (the colour itself of a plain one) |
+| Grass, trees | Whether the grass of the biome grows on it, and whether the automatic forest grows where it is painted |
+| Automatic, amount | Whether the rules place it, or only the brush, and the share that it takes where they all hold |
+| Rules (`RULES`) | Altitude above the water, slope in degrees, moisture, relief (0 on crests and open ground, over hollows to 1 at the foot of cliffs). Each is `from`, `to` and `fade`, and a rule that a layer does not have bounds nothing |
+| Patches | A size and a strength, from whole (0) to patches only (1) |
 
-`TerrainMap::ground` (`Ground`) names six layers that the ground places by itself (meadow, forest floor, earth and gravel, rock, scree and pebbles, snow) and up to ten that only the brush places. A layer has a material of the library or none (the look above), the metres that a repeat of it covers, a tint, and whether grass and trees grow where it is painted. `Ground::rules` holds the ten numbers of `RULES`, which move the placement: the amounts of meadow and forest floor, how moist the ground is, the slopes of earth, rock and scree, the heights of the shore, of the scree and of the snow, and the steepest slope that keeps snow. The defaults give back the formulas of the shader as they were: `Rules::constants` sends each as a shift or a scale of them.
+`groundShares` (`ground_stack.hlsli`, for the ground and for the blades of grass) goes from the top of the stack down: each layer takes, of what the layers above left, its amount times the weight of each rule and of its patches, and the bottom layer takes all that is left. The paint then goes over the result, by the slot of its layer. A layer has a slot (0 to 15) that stays when the stack is reordered: the paint and the tables of the GPU are by slot.
 
-With a material, a layer takes its colour, normals and roughness (`layer(Picture)`, two shifted copies blended by noise to hide the repeat; rock and painted layers from three sides). Far off it is the mean colour of its pictures. A map whose layers have no material draws as before. A material that the library no longer has leaves the layer as it was. The metal and the cut out of a material are not used.
+`groundSurfaceAt` (`geology.hlsli`) composes the shares: meadow, forest floor, earth and rock are BC1 tiles (16, plus three slope textures for rock relief), rock, scree and snow are worked out, and a material or a plain colour takes its colour, normals and roughness (`layer(Picture)`, two shifted copies blended by noise to hide the repeat, from three sides). Far off, what the program draws goes to the colour of the landscape, and a material to the mean colour of its pictures. A material that the library no longer has leaves the layer with the look of its slot (`Look::fallback`). The metal and the cut out of a material are not used.
+
+The rules read two RGBA8 maps with mips (`landforms.rs`; inner: the map; outer: `outer_span`), channels shelter, scree sources, forest density, water.
 
 ### Paint (`terrain/paint.rs`, `ground_paint.hlsli`, `editor/tools/paint_tool.rs`)
 
-`TerrainMap::paint` keeps for each texel a layer and how much of the ground it covers. It is a square over the map, 1 m a texel, up to 4 096 (about 4 m on a map of 16 km), blank until the first stroke. It goes to the GPU as `R8G8_UINT` with mips, and only the region that a stroke changed is uploaded. The paint takes the place of the automatic materials by its coverage; grass grows where the layer lets it, and the automatic forest (not the trees placed by hand) leaves the ground where a layer keeps it off (`Paint::keeps_trees_off`, `forest.rs`, `landforms.rs`).
+`TerrainMap::paint` keeps for each texel a layer and how much of the ground it covers. It is a square over the map, 1 m a texel, up to 4 096 (about 4 m on a map of 16 km), blank until the first stroke. It goes to the GPU as `R8G8_UINT` with mips, and only the region that a stroke changed is uploaded. Any layer can be painted. The paint takes the place of what the rules give by its coverage; grass grows where the layer lets it, and the automatic forest (not the trees placed by hand) leaves the ground where a layer keeps it off (`Paint::keeps_trees_off`, `forest.rs`, `landforms.rs`).
 
 ## Generator (`terrain/generator/`)
 
@@ -109,13 +118,13 @@ A map is saved as two files: `Name.map.toml`, a text ([rules](CONTENT.md#text-fi
 | `[biome]` | `name` and the keys of a [`.biome.toml`](BIOMES.md#files). Absent for the default one |
 | `[atmosphere]` | The keys of `Atmosphere::visit`. Absent for the default one |
 | `[ground]` | `paint`, set when the ground is painted. Absent when the ground is as a new map has it |
-| `[ground.rules]` | The rules of `RULES` that are not at their default, by key |
-| `[ground.meadow]` and the like | `material` (the identity of a material, 16 hexadecimal digits), `repeat_m`, `tint`, `grass`, `trees`, for the layers `meadow`, `forest_floor`, `earth`, `rock`, `scree`, `snow`; only what differs from the default |
-| `[[ground.painted]]` | The paint layers: `slot` (0 to 9), `name`, and the keys of a layer |
+| `[[ground.layers]]` | The whole stack from the bottom up, unless it is that of a new map: `slot` (0 to 15), `name`, `look` (a key of `BUILT_IN` or `color`) or `material` (the identity of a material, 16 hexadecimal digits), `repeat_m`, `tint`, `grass`, `trees`, `automatic`, `amount`, `altitude`, `slope`, `moisture` and `relief` (each `[from, to, fade]`, absent where it bounds nothing), `patches` (`[size, strength]`) |
 | `[planted]` | `trees`, a list of `[x, z, height]` with the index of the tree in the biome after it if one was picked, and `erased`, a list of `[x, z, radius]` |
 | `[[road_points]]` | `id`, `x`, `z`, and `height` for one that is not on the ground |
 | `[[roads]]` | `id`, `name`, `width_m`, `shoulder_m`, `slope`, `surface` (`asphalt`, `gravel` or `dirt`), `points` |
 | `[[entities]]` | Parents before children: `id`, `parent`, `name`, `position`, `rotation` (a quaternion, x y z w), `scale`, `folder`, and the tables `camera`, `light`, `model` and `logic` |
+
+A map saved before the stack has `[ground.rules]`, a table for each look that was changed and `[[ground.painted]]`. It is read into the stack (`map_text.rs` `read_fixed_layers`): each rule that was changed moves that of the layer that took its place, and the paint layers go on top.
 
 `Name.paint` is the layer of each texel and then its coverage, each in deflate, with a version, the side and a checksum (`editor/paint_file.rs`). A save that has no paint removes one that is beside the map.
 

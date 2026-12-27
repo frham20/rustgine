@@ -1,8 +1,8 @@
-// The look of the layers of the ground that wear their own instead of the one of the
-// program: the pictures of their materials, in the table of the frame, and
-// `groundLayers`. Include it after `terrainSampler`.
+// The look of the layers of the ground that wear a material or a plain colour: the
+// pictures of their materials, in the table of the frame, and `layerData`. Include it
+// after `terrainSampler`.
 #pragma once
-#include "ground_paint.hlsli"
+#include "ground_stack.hlsli"
 
 Texture2D<float4> groundColors[16] : register(t32);
 Texture2D<float4> groundNormals[16] : register(t48);
@@ -27,7 +27,7 @@ struct LayerSample {
 // other, so that it does not show that they repeat.
 void layerPictures(uint layer, float2 uv, float2 dx, float2 dy,
                    out float3 color, out float roughness, out float2 slope) {
-    float4 look = groundLayers[2 * layer], maps = groundLayers[2 * layer + 1];
+    float4 look = layerData(layer, 0), maps = layerData(layer, 1);
     uint bits = asuint(maps.w);
     color = look.rgb;
     roughness = look.a;
@@ -62,21 +62,10 @@ void layerPictures(uint layer, float2 uv, float2 dx, float2 dy,
     }
 }
 
-// A layer laid flat on the ground: its pictures run along +X, their tops toward -Z.
-LayerSample layerFlat(uint layer, float2 xz, float2 dx, float2 dy) {
-    float2 repeats = groundLayers[2 * layer + 1].xy;
-    LayerSample s;
-    float2 slope;
-    layerPictures(layer, xz * repeats, dx * repeats, dy * repeats, s.color, s.roughness, slope);
-    s.roughness = clamp(s.roughness, 0.05, 1);
-    s.gradient = float3(-slope.x, 0, slope.y);
-    return s;
-}
-
 // A layer laid on the three planes of the world, as slopes and cliffs take it: the
 // pictures stand upright on the sides. `w` is the share of each plane.
 LayerSample layerTriplanar(uint layer, float3 p, float3 dx, float3 dy, float3 w) {
-    float2 repeats = groundLayers[2 * layer + 1].xy;
+    float2 repeats = layerData(layer, 1).xy;
     LayerSample s = (LayerSample)0;
     float total = 0;
     float3 color;
@@ -109,15 +98,6 @@ LayerSample layerTriplanar(uint layer, float3 p, float3 dx, float3 dy, float3 w)
     s.roughness = clamp(s.roughness / total, 0.05, 1);
     s.gradient /= total;
     return s;
-}
-
-// The colour of a layer from so far that its pictures are not seen: their mean.
-float3 layerMean(uint layer) {
-    float3 color = groundLayers[2 * layer].rgb;
-    if (asuint(groundLayers[2 * layer + 1].w) & GROUND_HAS_COLOR) {
-        color *= groundColors[NonUniformResourceIndex(layer)].SampleLevel(terrainSampler, 0.5, 16).rgb;
-    }
-    return color;
 }
 
 // How much of each plane of the world a surface of unit normal `n` is seen on.
