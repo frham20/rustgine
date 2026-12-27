@@ -281,15 +281,10 @@ pub fn panels(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
 
 /// The windows of the tree editor. Returns the material that they ask to open.
 fn trees(ui: &Ui, state: &mut EditorState) -> Option<MaterialId> {
-    let mut ground = state.map.ground.clone();
-    let done = tree_panel::parameters(ui, &mut state.tree_editor, &mut ground, &state.materials);
-    if done.replaced {
-        // Taking the tree for the map is one step that Undo takes back.
-        state.edit_ground(ground);
-    }
+    let asked = tree_panel::parameters(ui, &mut state.tree_editor, &state.materials);
     tree_export::draw(ui, &mut state.tree_editor);
     tree_preview::toolbar(ui, &mut state.tree_editor);
-    done.open
+    asked
 }
 
 /// The view of the open asset, and the keys, once per frame. `patch` says whether the
