@@ -94,7 +94,7 @@ The colour of a voxel is the mean of that of the surface in it, weighted by area
 **The level** is one box around the grid, 12 triangles, however many voxels there are. Its pixel shader walks the grid along the ray of its pixel up to the first voxel (`shaders/voxels.hlsli`), and writes the colour, the normal and the depth of the face that it meets, so the level hides and is hidden as a mesh is. The pictures of the level are the grid: its slices side by side, the alpha 1 in a voxel. All the copies of a level are one draw, and each costs the pixels that its box covers, not its voxels.
 
 * **Shadows:** the box casts them with the same walk, along the light (`model_voxel_shadow_ps`), and the voxels receive them as any surface does. The bias that the rasterizer gives the meshes is given by that shader.
-* **The camera inside the box** sees it from within: the vertex shader mirrors the box, which turns its faces inward.
+* **The camera inside the box** sees it from within: the vertex shader mirrors the box, which turns its faces inward; from within a voxel it sees out of the voxels around it.
 * A normal of **Model surface** that leans behind its face is bent out, so that the face does not take its own shadow.
 * **Bones** do not move the voxels: the box follows the model, not its pose. Moving copies have no motion vectors of their own, as billboards.
 * **Wireframe** shows the edges of the box.

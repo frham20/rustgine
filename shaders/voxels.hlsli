@@ -27,6 +27,8 @@ bool marched(Texture2D<float4> colours, float3 least, float3 most, uint4 grid, f
     float enter = max(max(entries.x, entries.y), max(entries.z, first));
     float leave = min(exits.x, min(exits.y, exits.z));
     if (!(enter < leave)) return false;
+    // A ray that starts in a voxel, as that of a camera which is in one, sees out of it.
+    bool buried = enter > max(entries.x, max(entries.y, entries.z));
 
     int3 toward = int3(sign(d));
     int3 at = clamp(int3(floor(o + d * enter)), 0, counts - 1);
@@ -38,10 +40,12 @@ bool marched(Texture2D<float4> colours, float3 least, float3 most, uint4 grid, f
     uint boxes = grid.x + grid.y + grid.z + 1;
     [loop] for (uint i = 0; i < boxes; i++) {
         texel = int2(at.x + counts.x * (at.z % int(grid.w)), at.y + counts.y * (at.z / int(grid.w)));
-        if (colours.Load(int3(texel, 0)).a > 0.5) {
+        bool voxel = colours.Load(int3(texel, 0)).a > 0.5;
+        if (voxel && !buried) {
             face = -float3(toward) * axis;
             return true;
         }
+        buried = buried && voxel;
         axis = next.x <= next.y && next.x <= next.z ? float3(1, 0, 0)
             : (next.y <= next.z ? float3(0, 1, 0) : float3(0, 0, 1));
         t = dot(next, axis);
