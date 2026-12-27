@@ -13,16 +13,8 @@ use crate::{
 /// the paint and the shaders know it wherever it is in the stack.
 pub const LAYERS: usize = 16;
 
-/// The slots of the layers of a new map.
-pub const MEADOW_SLOT: u8 = 0;
-pub const FOREST_FLOOR_SLOT: u8 = 1;
-pub const EARTH_SLOT: u8 = 2;
-pub const ROCK_SLOT: u8 = 3;
-pub const SCREE_SLOT: u8 = 4;
-pub const SNOW_SLOT: u8 = 5;
-const ALPINE_SLOT: u8 = 13;
-const HIGH_ROCK_SLOT: u8 = 14;
-pub const SHORE_SLOT: u8 = 15;
+/// The slot of the one layer of a new map.
+pub const BASE_SLOT: u8 = 0;
 
 /// A look that the program draws by itself.
 pub struct BuiltIn {
@@ -254,11 +246,6 @@ impl Layer {
         }
     }
 
-    fn band(mut self, rule: usize, from: f32, to: f32, fade: f32) -> Self {
-        self.rules[rule] = Some(Band { from, to, fade });
-        self
-    }
-
     /// Every number within its range.
     pub fn clamped(mut self) -> Self {
         let clamp = |value: f32, [least, most]: [f32; 2]| value.clamp(least, most);
@@ -287,61 +274,20 @@ pub struct Ground {
 }
 
 impl Default for Ground {
-    /// The stack of a new map.
+    /// The stack of a new map: one layer, which grows the grass of a meadow.
     fn default() -> Self {
-        // The tints tell the layers apart on their checker.
-        let layer = Layer::of_new_map;
-        let meadow = Layer {
+        let base = Layer {
             biome: Some(0),
-            ..layer(MEADOW_SLOT, "Meadow", [0.054, 0.104, 0.023])
+            ..Layer::of_new_map(BASE_SLOT, "Base", [0.054, 0.104, 0.023])
         };
-        // Only the brush places it on a new map.
-        let forest_floor = Layer {
-            automatic: false,
-            ..layer(FOREST_FLOOR_SLOT, "Forest floor", [0.083, 0.049, 0.019])
-        };
-        // Above the line where the forest of the meadow ends.
-        let alpine = Layer {
-            biome: Some(1),
-            ..layer(ALPINE_SLOT, "Alpine meadow", [0.11, 0.14, 0.045])
-        }
-        .band(ALTITUDE, 500.0, 3000.0, 110.0);
-        let earth =
-            layer(EARTH_SLOT, "Earth and gravel", [0.26, 0.16, 0.082]).band(SLOPE, 34.0, 90.0, 8.0);
-        let shore = layer(SHORE_SLOT, "Shore", [0.45, 0.33, 0.16]).band(ALTITUDE, -50.0, 2.4, 2.1);
-        let rock = layer(ROCK_SLOT, "Rock", [0.19, 0.18, 0.17]).band(SLOPE, 38.0, 90.0, 6.0);
-        let high_rock = layer(HIGH_ROCK_SLOT, "High rock", [0.3, 0.31, 0.33])
-            .band(ALTITUDE, 460.0, 3000.0, 150.0)
-            .band(SLOPE, 24.0, 90.0, 7.0);
-        // Only the brush places it on a new map: its rules would cover whole mountain sides.
-        let scree = Layer {
-            automatic: false,
-            ..layer(SCREE_SLOT, "Scree and pebbles", [0.43, 0.38, 0.3])
-        }
-        .band(ALTITUDE, 365.0, 3000.0, 145.0)
-        .band(SLOPE, 12.0, 42.0, 6.0);
-        let snow = layer(SNOW_SLOT, "Snow", [1.0; 3])
-            .band(ALTITUDE, 570.0, 3000.0, 140.0)
-            .band(SLOPE, 0.0, 47.0, 10.0);
+        let mut biomes: [Option<Biome>; MAX_BIOMES] = Default::default();
+        biomes[0] = Some(Biome {
+            name: "Meadow".to_owned(),
+            ..Biome::default()
+        });
         Self {
-            layers: vec![
-                meadow,
-                forest_floor,
-                alpine,
-                earth,
-                shore,
-                rock,
-                high_rock,
-                scree,
-                snow,
-            ],
-            biomes: std::array::from_fn(|slot| {
-                let name = *["Meadow", "Alpine"].get(slot)?;
-                Some(Biome {
-                    name: name.to_owned(),
-                    ..Biome::default()
-                })
-            }),
+            layers: vec![base],
+            biomes,
         }
     }
 }

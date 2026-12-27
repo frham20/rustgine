@@ -807,10 +807,7 @@ mod tests {
     use super::*;
     use crate::{
         ecs::id::MaterialId,
-        terrain::{
-            ground::{EARTH_SLOT, SLOPE},
-            map::DirtyRect,
-        },
+        terrain::{ground::SLOPE, map::DirtyRect},
     };
 
     /// The stack and its paint come back as they were saved, and a map whose ground was
@@ -824,7 +821,8 @@ mod tests {
         save(&map, &World::default(), &path).unwrap();
         assert!(!fs::read_to_string(&path).unwrap().contains("[ground"));
 
-        let earth = map.ground.layer_mut(EARTH_SLOT).unwrap();
+        map.ground.layers.push(Layer::new(2, "Earth".to_owned()));
+        let earth = map.ground.layer_mut(2).unwrap();
         earth.look = Look::Material(MaterialId::random());
         earth.repeat_m = 3.5;
         earth.rules[SLOPE] = Some(Band {
@@ -841,7 +839,7 @@ mod tests {
         };
         heath.grass.height_percent = 50;
         map.ground.biomes[5] = Some(heath);
-        map.ground.layers.insert(2, track);
+        map.ground.layers.insert(1, track);
         map.paint = Paint::blank(map.side_m());
         let rect = DirtyRect {
             min: glam::UVec2::new(3, 5),

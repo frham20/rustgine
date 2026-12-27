@@ -40,7 +40,7 @@ pub fn patch(biome: &Biome) -> TerrainMap {
     map
 }
 
-/// The ground of the patch: that of a new map, whose meadow grows `biome`.
+/// The ground of the patch: that of a new map, whose base layer grows `biome`.
 fn ground_of(biome: &Biome) -> Ground {
     let mut ground = Ground::default();
     ground.biomes[0] = Some(biome.clone());

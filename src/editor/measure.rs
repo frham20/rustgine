@@ -17,7 +17,6 @@ use crate::{
     biomes::biome::BiomeTree,
     renderer::{RenderMode, Renderer},
     roads::network::{Place, RoadNetwork, Style, Surface},
-    terrain::ground::{EARTH_SLOT, FOREST_FLOOR_SLOT},
     terrain::{
         generator::{generate, GeneratorParams, Progress},
         map::TerrainMap,
@@ -348,19 +347,14 @@ impl Measure {
             let mut generated =
                 generate(&params, &Progress::default()).expect("generation was cancelled");
             // A generated map has no tree: the forest that is measured is the Pine preset of
-            // the tree editor, with the heights that forests have always had, on the meadow
-            // and the layers where the forest grew before layers had biomes of their own.
+            // the tree editor, with the heights that forests have always had, on the base
+            // layer of the ground.
             let ground = &mut generated.ground;
             if let Some(biome) = &mut ground.biomes[0] {
                 biome.trees = vec![BiomeTree::new(
                     "Pine",
                     crate::trees::params::ConiferParams::PINE,
                 )];
-            }
-            for slot in [FOREST_FLOOR_SLOT, EARTH_SLOT] {
-                if let Some(layer) = ground.layer_mut(slot) {
-                    layer.biome = Some(0);
-                }
             }
             generated
         };

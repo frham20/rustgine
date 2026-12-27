@@ -34,7 +34,7 @@ The code is `editor/measure.rs`. `RG_MEASURE=1` with a release build: the editor
 | `RG_FILE=path`, `RG_KEEP` | Time save and load of the map as `.map.toml` and `.heights`; keep the files |
 | `RG_SHADOWS_EVERY_FRAME` | Every shadow cascade drawn at every frame, none kept (works without `RG_MEASURE`) |
 
-A generated map has no tree, as every new map: its biomes have no tree. The measurement gives the meadow biome the Pine preset of the tree editor (`BiomeTree::new`, the heights 11 to 26 m that forests have always had) and puts that biome on the meadow, the forest floor and the earth, so that there is a forest to cull and draw; `RG_LOAD` keeps the ground of the file.
+A generated map has no tree, as every new map: its biomes have no tree. The measurement gives the meadow biome the Pine preset of the tree editor (`BiomeTree::new`, the heights 11 to 26 m that forests have always had) and puts that biome on the base layer, so that there is a forest to cull and draw; `RG_LOAD` keeps the ground of the file.
 
 Output lines: `CONFIG`, `MEMPOINT`, `GENERATE`, `GEN_STAGE`, `MAP_HASH` (same hash = same generated map), `LOAD_MAP`, `FOREST`, `WATER_JOB`, `VIEW`, `PHASE`, `RESULT` (wall, GPU total and per pass, `patch`, record, update, settle, interface), `BRUSH_APPLY`, `PLANT_APPLY`, `SETTLE_LAG`. Build with `--features alloc-stats` for allocations per frame.
 

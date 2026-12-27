@@ -90,7 +90,7 @@ impl BiomeEditor {
     /// where they stand.
     pub fn forest_change(&mut self) -> Option<&TreeLayer> {
         let patch = self.patch.as_mut()?;
-        // The biome of the patch is that of its meadow.
+        // The biome of the patch is that of its base layer.
         let shown = patch.ground.biomes[0].as_mut()?;
         if shown.sows_like(&self.edited) {
             return None;
