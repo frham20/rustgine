@@ -124,8 +124,6 @@ A map is saved as two files: `Name.map.toml`, a text ([rules](CONTENT.md#text-fi
 | `[[roads]]` | `id`, `name`, `width_m`, `shoulder_m`, `slope`, `surface` (`asphalt`, `gravel` or `dirt`), `points` |
 | `[[entities]]` | Parents before children: `id`, `parent`, `name`, `position`, `rotation` (a quaternion, x y z w), `scale`, `folder`, and the tables `camera`, `light`, `model` and `logic` |
 
-A map saved before the stack has `[ground.rules]`, a table for each look that was changed and `[[ground.painted]]`. It is read into the stack (`map_text.rs` `read_fixed_layers`): each rule that was changed moves that of the layer that took its place, and the paint layers go on top.
-
 `Name.paint` is the layer of each texel and then its coverage, each in deflate, with a version, the side and a checksum (`editor/paint_file.rs`). A save that has no paint removes one that is beside the map.
 
 The heights are those of the relief without the roads, which are laid when it is read. `.heights` keeps them to 1/1024 m, so a map that was generated moves by less than 0.5 mm the first time that it is saved, and not after. Each height is written as what it differs by from the plane through its neighbours, in deflate, by runs of 128 rows, with a version, the number of cells and a checksum. A large map can give a file over the 100 MB that GitHub accepts; such a file needs Git LFS.

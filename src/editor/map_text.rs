@@ -78,11 +78,7 @@ use crate::{
     roads::network::{Height, Point, PointId, Road, RoadId, RoadNetwork, Style, Surface, HEIGHT_M},
     terrain::{
         generator::hydrology::RiverParams,
-        ground::{
-            Band, Ground, Layer, Look, Patches, ALTITUDE, BUILT_IN, EARTH_SLOT, FOREST_FLOOR_SLOT,
-            LAYERS, MOISTURE, PLAIN_LOOK, ROCK_SLOT, RULES, SCREE_SLOT, SHORE_SLOT, SLOPE,
-            SNOW_SLOT,
-        },
+        ground::{Band, Ground, Layer, Look, Patches, BUILT_IN, LAYERS, PLAIN_LOOK, RULES},
         map::TerrainMap,
         paint::Paint,
         trees::{ErasedDisc, PlacedTree, TreeLayer, ANY_SPECIES},
@@ -273,18 +269,6 @@ fn read_look(table: &mut Reader) -> Result<Option<Look>, String> {
     }
 }
 
-/// What a layer looks like and what grows on it, over what `layer` has.
-fn read_appearance(table: &mut Reader, layer: &mut Layer) -> Result<(), String> {
-    if let Some(look) = read_look(table)? {
-        layer.look = look;
-    }
-    table.number("repeat_m", &mut layer.repeat_m)?;
-    table.numbers("tint", &mut layer.tint)?;
-    table.flag("grass", &mut layer.grass)?;
-    table.flag("trees", &mut layer.trees)?;
-    Ok(())
-}
-
 /// One layer of the stack, at a slot that `ground` does not have yet.
 fn read_layer(mut table: Reader, ground: &Ground) -> Result<Layer, String> {
     let mut slot = LAYERS as u32;
@@ -296,7 +280,13 @@ fn read_layer(mut table: Reader, ground: &Ground) -> Result<Layer, String> {
     let mut layer = Layer::new(slot as u8, name);
     // What a layer of a file does not say bounds nothing.
     layer.automatic = true;
-    read_appearance(&mut table, &mut layer)?;
+    if let Some(look) = read_look(&mut table)? {
+        layer.look = look;
+    }
+    table.number("repeat_m", &mut layer.repeat_m)?;
+    table.numbers("tint", &mut layer.tint)?;
+    table.flag("grass", &mut layer.grass)?;
+    table.flag("trees", &mut layer.trees)?;
     table.flag("automatic", &mut layer.automatic)?;
     table.number("amount", &mut layer.amount)?;
     for (band, rule) in layer.rules.iter_mut().zip(&RULES) {
@@ -315,92 +305,22 @@ fn read_layer(mut table: Reader, ground: &Ground) -> Result<Layer, String> {
     Ok(layer.clamped())
 }
 
-/// The ground as maps kept it before the stack: the layers that placed themselves, the
-/// numbers that placed them and the painted layers. Each number moves the rule that
-/// took its place by as much as it differs from what it was, and the rest is as a new
-/// map has it.
-fn read_fixed_layers(table: &mut Reader) -> Result<Ground, String> {
-    let mut ground = Ground::default();
-    if let Some(mut rules) = table.table("rules")? {
-        // The key, the number that it was, then the rule of the layer that it moves.
-        let moves = [
-            ("earth_slope_deg", 30.0, EARTH_SLOT, SLOPE, false),
-            ("cliff_slope_deg", 35.0, ROCK_SLOT, SLOPE, false),
-            ("shore_width_m", 4.5, SHORE_SLOT, ALTITUDE, true),
-            ("scree_altitude_m", 220.0, SCREE_SLOT, ALTITUDE, false),
-            ("scree_slope_deg", 47.0, SCREE_SLOT, SLOPE, true),
-            ("snow_altitude_m", 430.0, SNOW_SLOT, ALTITUDE, false),
-            ("snow_slope_deg", 46.0, SNOW_SLOT, SLOPE, true),
-            ("forest_moisture", 0.62, FOREST_FLOOR_SLOT, MOISTURE, false),
-        ];
-        for (key, was, slot, rule, upper) in moves {
-            let mut value = was;
-            rules.number(key, &mut value)?;
-            let band = (ground.layer_mut(slot)).and_then(|layer| layer.rules[rule].as_mut());
-            if let Some(band) = band {
-                if upper {
-                    band.to += value - was;
-                } else {
-                    band.from += value - was;
-                }
-            }
-        }
-        let mut amount = 1.0;
-        rules.number("forest_amount", &mut amount)?;
-        if let Some(layer) = ground.layer_mut(FOREST_FLOOR_SLOT) {
-            layer.amount = amount;
-        }
-        // Nothing of the stack is what this was.
-        rules.number("meadow_amount", &mut amount)?;
-        rules.finish()?;
-    }
-    for (slot, look) in (0..).zip(&BUILT_IN) {
-        if let Some(mut own) = table.table(look.key)? {
-            if let Some(layer) = ground.layer_mut(slot) {
-                read_appearance(&mut own, layer)?;
-            }
-            own.finish()?;
-        }
-    }
-    for mut own in table.tables("painted")? {
-        // The paint of these layers is at 6 and up.
-        let mut place = 10;
-        own.count("slot", &mut place)?;
-        if place >= 10 {
-            return Err(own.wrong("slot", "one from 0 to 9"));
-        }
-        let slot = 6 + place as u8;
-        let name = own.text("name")?.unwrap_or("Paint").to_owned();
-        let mut layer = Layer::new(slot, name);
-        read_appearance(&mut own, &mut layer)?;
-        own.finish()?;
-        ground.layers.retain(|other| other.slot != slot);
-        ground.layers.push(layer);
-    }
-    for layer in &mut ground.layers {
-        *layer = layer.clone().clamped();
-    }
-    Ok(ground)
-}
-
 /// The ground of a map, and whether it has paint.
 fn read_ground(file: &mut Reader) -> Result<(Ground, bool), String> {
     let mut paint = false;
+    let mut ground = Ground::default();
     let Some(mut table) = file.table("ground")? else {
-        return Ok((Ground::default(), paint));
+        return Ok((ground, paint));
     };
     table.flag("paint", &mut paint)?;
     let layers = table.tables("layers")?;
-    let ground = if layers.is_empty() {
-        read_fixed_layers(&mut table)?
-    } else {
-        let mut ground = Ground { layers: Vec::new() };
+    if !layers.is_empty() {
+        ground.layers.clear();
         for layer in layers {
             let layer = read_layer(layer, &ground)?;
             ground.layers.push(layer);
         }
-        ground
-    };
+    }
     table.finish()?;
     Ok((ground, paint))
 }
@@ -870,7 +790,13 @@ pub fn load(path: &Path) -> io::Result<(TerrainMap, World)> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{ecs::id::MaterialId, terrain::map::DirtyRect};
+    use crate::{
+        ecs::id::MaterialId,
+        terrain::{
+            ground::{EARTH_SLOT, MOISTURE},
+            map::DirtyRect,
+        },
+    };
 
     /// The stack and its paint come back as they were saved, and a map whose ground was
     /// not changed says nothing of it.
@@ -906,26 +832,5 @@ mod tests {
         assert!(read.ground == map.ground);
         assert!(read.paint == map.paint);
         fs::remove_dir_all(&folder).unwrap();
-    }
-
-    /// A ground that a map saved before the stack keeps its layers, its rules and its
-    /// paint layers.
-    #[test]
-    fn the_ground_of_an_older_map_is_read_into_the_stack() {
-        let text = "version = 1\n\
-                    [ground.rules]\ncliff_slope_deg = 40.0\n\
-                    [ground.meadow]\ntint = [0.5, 0.5, 0.5]\n\
-                    [[ground.painted]]\nslot = 2\nname = \"Sand\"\n";
-        let document = text.parse().unwrap();
-        let mut file = Reader::new(&document);
-        file.count("version", &mut 0).unwrap();
-        let (ground, painted) = read_ground(&mut file).unwrap();
-        assert!(!painted);
-        let new = Ground::default();
-        let slope = |ground: &Ground| ground.layer(ROCK_SLOT).unwrap().rules[SLOPE].unwrap().from;
-        assert_eq!(slope(&ground), slope(&new) + 5.0);
-        assert_eq!(ground.layer(0).unwrap().tint, [0.5; 3]);
-        assert_eq!(ground.layers.last().unwrap().name, "Sand");
-        assert_eq!(ground.layers.last().unwrap().slot, 8);
     }
 }
