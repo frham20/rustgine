@@ -93,7 +93,7 @@ The colour of a voxel is the mean of that of the surface in it, weighted by area
 
 **The mesh** has as few triangles as the shape of the voxels allows:
 
-* Only the faces that the outside reaches: none between two voxels, and none that look into a hollow that is closed.
+* Only the faces that can be seen from outside: none between two voxels, none that look into a hollow that is closed, and none that lie so deep in a hollow that no straight line reaches the outside from them (`models/voxels/sight.rs`: up to 4096 rays from each face). A face that could only be seen through a very narrow gap can be left out too, which shows as a hole through it.
 * The faces of one plane are joined into rectangles whatever their colours (in a model with bones, those that follow the same bones): pictures have one texel for each face, up to 2048 pixels a side, which the shaders read whole (`modelTexel`, `model.hlsl`). Each plane is covered row by row and column by column, and the fewer rectangles are kept, which is within a fraction of a percent of the fewest there can be.
 * The normals of **Model surface** are a picture too, so they cost no triangle. A normal that leans behind its face is bent out, so that the face does not take its own shadow.
 

@@ -1,8 +1,10 @@
 //! A level of detail made of voxels: the surface of the finest level is cut into the boxes
 //! of a grid, each box that holds enough of it becomes a voxel of one colour, and the
-//! faces of the voxels that can be seen from outside become the mesh. The faces of a plane
+//! faces of the voxels that can be seen from outside (`sight.rs`) become the mesh. The faces of a plane
 //! are joined into rectangles whatever their colours: pictures have one texel for each
 //! face, read as it is (`modelTexel`, `model.hlsl`). CPU only, no Direct3D.
+
+mod sight;
 
 use super::{
     impostor::{sample, texel, Surface},
@@ -12,6 +14,8 @@ use super::{
 };
 use crate::trees::texture::srgb_byte;
 use glam::{UVec3, Vec2, Vec3};
+use rayon::prelude::*;
+use sight::Sight;
 
 /// The most voxels along a side of a grid.
 pub const MOST_A_SIDE: u32 = 256;
@@ -414,6 +418,26 @@ pub fn voxelize(
         }
     }
 
+    // The faces that are seen from outside: for each voxel, a bit for each of its sides.
+    let solid: Vec<bool> = boxes.iter().map(|&b| b != 0 && b != OUTSIDE).collect();
+    let sight = Sight::new(&solid, dims, size);
+    let open: Vec<u8> = (filled.par_iter())
+        .map(|&(index, _)| {
+            let place = [index % across, index / across % up, index / across / up].map(|p| p + 1);
+            (0..6).fold(0, |bits, side| {
+                let (axis, forward) = (side / 2, side % 2 == 1);
+                let mut front = place;
+                front[axis] = if forward {
+                    place[axis] + 1
+                } else {
+                    place[axis] - 1
+                };
+                let seen = boxes[at(front)] == OUTSIDE && sight.sees(place, axis, forward);
+                bits | u8::from(seen) << side
+            })
+        })
+        .collect();
+
     // The visible faces of each plane, joined.
     let counts = [across, up, along];
     // The voxel whose face looks `forward` along `axis` at this place of the plane
@@ -424,9 +448,9 @@ pub fn voxelize(
         place[(axis + 1) % 3] = x + 1;
         place[(axis + 2) % 3] = y + 1;
         let here = boxes[at(place)];
-        place[axis] = if forward { slice + 2 } else { slice };
-        let seen = here != 0 && here != OUTSIDE && boxes[at(place)] == OUTSIDE;
-        seen.then(|| here as usize - 1)
+        let side = 1 << (axis * 2 + usize::from(forward));
+        let voxel = (here != 0 && here != OUTSIDE).then(|| here as usize - 1);
+        voxel.filter(|&voxel| open[voxel] & side != 0)
     };
     let mut rectangles = Vec::new();
     for axis in 0..3 {

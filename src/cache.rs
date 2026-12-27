@@ -53,7 +53,7 @@ const BILLBOARD_EXTENSION: &str = "billboard.png";
 const MESH_VERSION: u32 = 1;
 const MESH_EXTENSION: &str = "mesh.rgmodel";
 /// Changes when the same model is cut into voxels otherwise.
-const VOXEL_VERSION: u32 = 2;
+const VOXEL_VERSION: u32 = 3;
 const VOXEL_EXTENSION: &str = "voxels.rgmodel";
 /// The formats, by the number that an entry gives them.
 const FORMATS: [Format; 7] = [
