@@ -828,9 +828,9 @@ mod tests {
         earth.look = Look::Material(MaterialId::random());
         earth.repeat_m = 3.5;
         earth.rules[SLOPE] = Some(Band {
-            from: 0.25,
-            to: 0.5,
-            fade: 0.125,
+            from: 25.0,
+            to: 50.0,
+            fade: 1.25,
         });
         let mut track = Layer::new(9, "Track".to_owned());
         track.tint = [0.5, 0.25, 0.125];
