@@ -71,6 +71,9 @@ pub(super) struct World {
     pub(super) lights_skipped: usize,
     /// Whether the scene keeps the depth of its ground, for the marks of the roads.
     pub(super) keeps_ground: bool,
+    /// The layer of the ground that the view lights up: the grass, which would hide it,
+    /// is not drawn then.
+    pub(super) ground_highlight: Option<u8>,
     /// Whether the depth of field applies to it: to the map, not to the test patch.
     pub(super) depth_of_field: bool,
     pub(super) shadows: shadow_cache::ShadowCache,
@@ -197,6 +200,7 @@ impl World {
             cloud_past: None,
             lights_skipped: 0,
             keeps_ground: false,
+            ground_highlight: None,
             depth_of_field: false,
             shadows: shadow_cache::ShadowCache::new(),
             map_sync: MapSync::new(device)?,

@@ -218,6 +218,8 @@ pub struct Line {
     pub depth: u16,
     /// Before the name.
     pub picture: Option<Picture>,
+    /// A square of this sRGB colour before the name.
+    pub swatch: Option<[f32; 3]>,
     pub name: String,
     /// At the right end, dimmed.
     pub detail: String,

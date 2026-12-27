@@ -41,6 +41,8 @@ pub struct SceneView<'a> {
     pub guides: &'a [Guide],
     /// The marks of the road tools, faint behind the land.
     pub road_marks: &'a [RoadMark],
+    /// The layer of the ground to light up, by its slot.
+    pub ground_highlight: Option<u8>,
 }
 
 /// What the windows of the editor show in one frame.
@@ -70,6 +72,7 @@ impl World {
         view: &SceneView<'_>,
         timer: Option<&SceneTimer>,
     ) -> AppResult<bool> {
+        self.ground_highlight = view.ground_highlight;
         self.keeps_ground = !view.road_marks.is_empty();
         if self.keeps_ground {
             let targets = self.targets.as_mut().unwrap();

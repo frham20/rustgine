@@ -162,6 +162,8 @@ pub struct Shell {
     pub guides: Vec<Guide>,
     /// The lines and the dots that the view draws for the road tools.
     pub road_marks: Vec<RoadMark>,
+    /// The layer of the ground that the view lights up, by its slot.
+    pub ground_highlight: Option<u8>,
     /// How many times the layout of the panels was reset, for the interface to follow.
     pub layout_resets: u32,
 }
@@ -194,6 +196,7 @@ impl Shell {
             lights_skipped: 0,
             guides: Vec::new(),
             road_marks: Vec::new(),
+            ground_highlight: None,
         }
     }
 
@@ -236,6 +239,7 @@ pub fn panels(ui: &Ui, state: &mut EditorState, shell: &mut Shell, renderer: &mu
 pub fn views(sketch: &Sketch, state: &mut EditorState, shell: &mut Shell, renderer: &mut Renderer) {
     shell.guides.clear();
     shell.road_marks.clear();
+    shell.ground_highlight = None;
     shell.dropping = None;
     if shell.stop_play {
         play::stop(state, shell);
@@ -289,6 +293,8 @@ fn scene_view(
     renderer: &mut Renderer,
 ) {
     forget_missing(state, shell);
+    let shown = shell.selection == SceneItem::Ground && state.ground.shown;
+    shell.ground_highlight = shown.then_some(state.ground.layer);
     // Before the view, so that all of this frame sees the camera where it goes.
     view_panel::frame_key(sketch, state, shell, renderer.models());
     let curve = renderer.look().drop_per_square_metre();

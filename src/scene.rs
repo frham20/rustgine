@@ -420,7 +420,9 @@ pub struct GroundConstants {
     pub paint_side: u32,
     /// Four bits for each slot: the biome of its layer, or `NO_BIOME`.
     biomes: [u32; 2],
-    _padding: [u32; 3],
+    /// The slot of the layer that the view lights up, `LAYERS` for none.
+    pub highlight: u32,
+    _padding: [u32; 2],
 }
 
 impl GroundConstants {
@@ -434,7 +436,8 @@ impl GroundConstants {
             grass: ground.grassy(),
             paint_side: 0,
             biomes: [u32::MAX; 2],
-            _padding: [0; 3],
+            highlight: LAYERS as u32,
+            _padding: [0; 2],
         };
         for (place, layer) in ground.layers.iter().take(LAYERS).enumerate() {
             let slot = usize::from(layer.slot);

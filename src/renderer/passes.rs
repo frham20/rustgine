@@ -402,7 +402,8 @@ impl World {
         if let Some(timer) = timer {
             timer.mark(list, GpuMark::SurfacesReady);
         }
-        if let Some(grass) = &self.scene.grass {
+        if let Some(grass) = (self.scene.grass.as_ref()).filter(|_| self.ground_highlight.is_none())
+        {
             grass.draw(list, frame_index, base_pass);
         }
         if let Some(timer) = timer {
@@ -441,7 +442,9 @@ impl World {
             self.scene.draw_ground(list, SurfacePass::Wireframe);
             self.scene
                 .draw_objects(list, &self.srv, SurfacePass::Wireframe);
-            if let Some(grass) = &self.scene.grass {
+            if let Some(grass) =
+                (self.scene.grass.as_ref()).filter(|_| self.ground_highlight.is_none())
+            {
                 grass.draw(list, frame_index, SurfacePass::Wireframe);
             }
         }
@@ -578,6 +581,9 @@ impl World {
             &self.scene.terrain.map().ground,
             &self.scene.models,
         );
+        if let Some(slot) = self.ground_highlight {
+            frame.ground.highlight = u32::from(slot);
+        }
         frame.configure_scenery(gpu.shadow_size);
         let marches = gpu.effects.clouds && mode != RenderMode::WireframeOnly;
         let past = self.cloud_past.filter(|_| marches);
@@ -604,7 +610,7 @@ impl World {
         self.moving_drawn = layer;
         if let Some(grass) = &self.scene.grass {
             frame.grass_biomes = grass.settings.biomes();
-            frame.grass_off = u32::from(!grass.settings.enabled);
+            frame.grass_off = u32::from(!grass.settings.enabled || self.ground_highlight.is_some());
             frame.grass_species = grass_looks::prepare(
                 &gpu.device,
                 &self.srv,
@@ -656,7 +662,8 @@ impl World {
         if let Some(timer) = timer {
             timer.mark(list, GpuMark::TerrainReady);
         }
-        if let Some(grass) = &mut self.scene.grass {
+        if let Some(grass) = (self.scene.grass.as_mut()).filter(|_| self.ground_highlight.is_none())
+        {
             grass.prepare(
                 &gpu.device,
                 list,

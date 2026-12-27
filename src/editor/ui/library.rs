@@ -329,6 +329,7 @@ pub fn patch_view<'a>(
         models: &[],
         guides: &[],
         road_marks: &[],
+        ground_highlight: None,
     })
 }
 

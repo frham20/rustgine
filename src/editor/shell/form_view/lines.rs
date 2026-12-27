@@ -17,6 +17,8 @@ const LONG: usize = 80;
 /// The lines that are built over and under those that show.
 const SPARE: usize = 16;
 const INDENT: f32 = 14.0;
+/// The side of the square of colour of a line.
+const SWATCH: f32 = 12.0;
 
 impl FormView {
     /// `row` is the place of the list in the form.
@@ -112,6 +114,15 @@ impl FormView {
                 .flex_none()
                 .text_color(cx.theme().muted_foreground)
         });
+        let swatch = line.swatch.map(|[r, g, b]| {
+            div()
+                .flex_none()
+                .size(px(SWATCH))
+                .rounded(px(3.0))
+                .border_1()
+                .border_color(cx.theme().border)
+                .bg(Rgba { r, g, b, a: 1.0 })
+        });
         let row = div()
             .id(("line", id))
             .h_flex()
@@ -130,6 +141,7 @@ impl FormView {
                 )
             })
             .children(picture)
+            .children(swatch)
             .child(div().flex_1().min_w_0().truncate().child(line.name.clone()))
             .child(
                 div()

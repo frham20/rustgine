@@ -47,6 +47,7 @@ cbuffer Frame : register(b0) {
     // Four bits for each slot: the biome of its layer, 15 without any.
     uint groundBiomesLow;
     uint groundBiomesHigh;
+    uint groundHighlight; // The slot of the layer that the editor lights up, 16 for none.
     // Of each of the eight biomes, as `GrassBiome` in scene.rs: the linear scale of the
     // colour of its grass and how dense it is next to the densest, then how tall.
     float4 grassBiomes[16];

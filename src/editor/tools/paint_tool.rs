@@ -38,6 +38,8 @@ pub struct Settings {
     pub strength: f32,
     /// 0 gives a hard edge, 1 fades out from the centre.
     pub falloff: f32,
+    /// Whether the view lights up where the layer is.
+    pub shown: bool,
 }
 
 impl Default for Settings {
@@ -48,6 +50,7 @@ impl Default for Settings {
             radius_m: 10.0,
             strength: 4.0,
             falloff: 0.5,
+            shown: false,
         }
     }
 }

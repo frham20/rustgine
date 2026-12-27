@@ -467,6 +467,7 @@ pub fn scene_view<'a>(
         models,
         guides: &shell.guides,
         road_marks: &shell.road_marks,
+        ground_highlight: shell.ground_highlight,
     })
 }
 

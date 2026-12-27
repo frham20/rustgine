@@ -239,5 +239,11 @@ GeologySurface groundSurfaceAt(float3 p, float3 n, float3 farColor, float farBle
     float canopy = land.b * canopyBlend(crownPixels) * (1 - snowShare) * dry;
     s.color = lerp(s.color, CANOPY_COLOR, canopy * 0.90);
     s.normal = normalize(lerp(s.normal, float3(0,1,0), canopy * 0.65));
+    // Where the layer that the editor lights up is, bright; the rest, grey. The land
+    // beyond the map has none.
+    [branch] if (painted && groundHighlight < GROUND_LAYERS) {
+        float grey = dot(s.color, float3(0.2126, 0.7152, 0.0722));
+        s.color = lerp(grey.xxx * 0.5, float3(0.9, 0.2, 0.02), saturate(shares[groundHighlight]));
+    }
     return s;
 }

@@ -3,7 +3,7 @@
 
 use super::{
     biome_group,
-    form::{Line, Scale, Ui},
+    form::{Line, Picture, Scale, Ui},
     icons::Icon,
     panels::{
         button_grid, label, logarithmic, planting_tools, section, slider, toggle, tooltip,
@@ -17,11 +17,22 @@ use crate::{
         tools::paint_tool::{Mode, MAX_RADIUS_M, MAX_STRENGTH, MIN_RADIUS_M, MIN_STRENGTH},
         EditorState,
     },
-    terrain::ground::{Layer, Look, BUILT_IN, LAYERS, PATCH_SIZE_RANGE, REPEAT_RANGE, RULES},
+    terrain::ground::{
+        Ground, Layer, Look, BUILT_IN, LAYERS, PATCH_SIZE_RANGE, REPEAT_RANGE, RULES,
+    },
 };
 
 /// The gamma that the colour of the picker is shown with.
 const GAMMA: f32 = 2.2;
+/// The sRGB colour of each of the `BUILT_IN` looks, seen from afar.
+const SWATCHES: [[f32; 3]; BUILT_IN.len()] = [
+    [0.38, 0.47, 0.20],
+    [0.29, 0.23, 0.15],
+    [0.49, 0.39, 0.29],
+    [0.47, 0.45, 0.43],
+    [0.62, 0.58, 0.52],
+    [0.91, 0.93, 0.95],
+];
 /// The height of a button of the brushes, in interface units.
 const TOOL_HEIGHT: f32 = 40.0;
 
@@ -57,19 +68,39 @@ fn layers(ui: &Ui, state: &mut EditorState) {
             Look::Color => "Plain colour",
             Look::Material(id) => state.materials.name(id).unwrap_or("Missing material"),
         };
-        let help = if place == 0 {
-            "The bottom of the stack: it covers all that the layers above leave."
-        } else if layer.automatic {
-            "Covers the layers under it where its rules hold, and where it is painted."
-        } else {
-            "Only the brush places this layer."
+        let biome = ground.biome_of(layer).map(|biome| biome.name.as_str());
+        let lies = place_of(layer, place == 0);
+        let help = format!(
+            "{worn}, {}. {}",
+            biome.map_or("no biome".to_owned(), |name| format!("biome {name}")),
+            if place == 0 {
+                "The bottom of the stack: it covers all that the layers above leave."
+            } else if layer.automatic {
+                "Covers the layers under it where its rules hold, and where it is painted."
+            } else {
+                "Only the brush places this layer."
+            }
+        );
+        // A material has no one colour: it shows the sign of materials.
+        let tinted = |base: [f32; 3]| {
+            std::array::from_fn(|c| (base[c] * layer.tint[c].powf(1.0 / GAMMA)).min(1.0))
+        };
+        let (swatch, picture) = match layer.look {
+            Look::BuiltIn(look) => (Some(tinted(SWATCHES[look])), None),
+            Look::Color => (Some(tinted([1.0; 3])), None),
+            Look::Material(_) => (None, Some(Picture::Material)),
         };
         let actions = ui.line(
             ("ground layer", layer.slot),
             Line {
                 name: layer.name.clone(),
-                detail: worn.to_owned(),
-                help: help.to_owned(),
+                detail: match biome {
+                    Some(biome) => format!("{lies} \u{b7} {biome}"),
+                    None => lies,
+                },
+                help,
+                swatch,
+                picture,
                 selected: state.ground.layer == layer.slot,
                 ..Default::default()
             },
@@ -136,6 +167,14 @@ fn layers(ui: &Ui, state: &mut EditorState) {
         state.ground.layer = slot;
         changed = Some(ground);
     }
+    ui.same_line();
+    let help = "Gives back the look and the placement that a new map gives the layer of this \
+                name, or else those of a new layer. Its name, biome and paint stay.";
+    if button("Reset", true, help) {
+        let mut ground = ground.clone();
+        ground.layers[place] = reset(&ground.layers[place]);
+        changed = Some(ground);
+    }
     if let Some(ground) = changed {
         state.edit_ground(ground);
         return;
@@ -149,6 +188,52 @@ fn layers(ui: &Ui, state: &mut EditorState) {
             state.mark_paint(rect);
         }
         state.unsaved = true;
+        return;
+    }
+    let column = value_column(ui, &["Show where it is"]);
+    toggle(
+        ui,
+        column,
+        "Show where it is",
+        "##layer_shown",
+        &mut state.ground.shown,
+    );
+    tooltip(
+        ui,
+        "Lights up the picked layer on the terrain and greys the rest, without the grass.",
+    );
+}
+
+/// Where a layer lies, in a few words: its first rule.
+fn place_of(layer: &Layer, bottom: bool) -> String {
+    if bottom {
+        return "everywhere".to_owned();
+    }
+    if !layer.automatic {
+        return "painted".to_owned();
+    }
+    let first = (layer.rules.iter().zip(&RULES)).find_map(|(band, rule)| {
+        let band = (*band)?;
+        Some(match rule.key {
+            "altitude" => format!("{:.0}-{:.0} m", band.from, band.to),
+            "slope" => format!("{:.0}-{:.0} deg", band.from, band.to),
+            _ => rule.name.to_lowercase(),
+        })
+    });
+    first.unwrap_or_else(|| "everywhere".to_owned())
+}
+
+/// The layer with the look and the placement that a new map gives the one of its name,
+/// or else with those of a new layer.
+fn reset(layer: &Layer) -> Layer {
+    let new = Ground::default();
+    let found = (new.layers.into_iter()).find(|new| new.name.eq_ignore_ascii_case(&layer.name));
+    let new = found.unwrap_or_else(|| Layer::new(layer.slot, layer.name.clone()));
+    Layer {
+        slot: layer.slot,
+        name: layer.name.clone(),
+        biome: layer.biome,
+        ..new
     }
 }
 
