@@ -167,7 +167,7 @@ fn layers(ui: &Ui, state: &mut EditorState) {
         state.ground.layer = slot;
         changed = Some(ground);
     }
-    ui.same_line();
+    // On a second row: the panel is too narrow for all the buttons in one.
     let help = "Gives back the look and the placement that a new map gives the layer of this \
                 name, or else those of a new layer. Its name, biome and paint stay.";
     if button("Reset", true, help) {

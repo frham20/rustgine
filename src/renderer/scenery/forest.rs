@@ -103,7 +103,7 @@ fn seed_of(tree: &PlacedTree) -> u32 {
 /// the forest that the ground can take it grows there.
 fn grown_at(map: &TerrainMap, p: Vec2, water_level: f32) -> [f32; MAX_BIOMES] {
     let ground = &map.ground;
-    let shares = ground.biome_shares(map, &Place::of_map(map, p, water_level));
+    let shares = ground.forest_shares(map, &Place::of_map(map, p, water_level));
     std::array::from_fn(|i| match &ground.biomes[i] {
         Some(biome) if !biome.trees.is_empty() => shares[i] * biome.forest_density,
         _ => 0.0,

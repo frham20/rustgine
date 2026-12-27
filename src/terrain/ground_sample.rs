@@ -139,8 +139,10 @@ impl Ground {
             .expect("a ground has a layer")
     }
 
-    /// The share of the ground at a place of `map` that the layers of each biome cover.
-    pub fn biome_shares(&self, map: &TerrainMap, place: &Place) -> [f32; MAX_BIOMES] {
+    /// How much of the forest of each biome a place of `map` takes: the share of the
+    /// ground that its layers cover there, thinned across mixed ground as the grass is,
+    /// so that a little of a layer on a rock wall grows no tree.
+    pub fn forest_shares(&self, map: &TerrainMap, place: &Place) -> [f32; MAX_BIOMES] {
         let shares = self.shares(place, map.paint.at(map.side_m(), place.xz));
         let mut biomes = [0.0; MAX_BIOMES];
         for layer in &self.layers {
@@ -148,12 +150,12 @@ impl Ground {
                 *biome += shares[usize::from(layer.slot)];
             }
         }
-        biomes
+        biomes.map(|share| smoothstep(0.22, 0.82, share))
     }
 
     /// How much of the forest that the ground can take grows as conifers at a place.
     pub fn canopy_at(&self, map: &TerrainMap, place: &Place) -> f32 {
-        let shares = self.biome_shares(map, place);
+        let shares = self.forest_shares(map, place);
         (self.biomes.iter().zip(shares))
             .filter_map(|(biome, share)| {
                 let biome = biome.as_ref().filter(|biome| biome.has_conifer())?;
