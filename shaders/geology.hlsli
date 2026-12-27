@@ -90,12 +90,11 @@ GeologySurface groundSurfaceAt(float3 p, float3 n, bool painted) {
             float2 qx = above ? dx.xz : alongX ? dx.zy : dx.xy;
             float2 qy = above ? dy.xz : alongX ? dy.zy : dy.xy;
             float white = checker(q / scale, qx / scale, qy / scale);
-            // Every other square of ten by ten of those is lighter, to count the tens: by
-            // less than the small squares differ, so that no two neighbours look alike
-            // across the edge of a large one.
+            // Every other square of ten by ten of those is darker, to count the tens. The
+            // grey is dark enough that no two neighbours look alike across their edges.
             float tens = 10 * scale;
             float lighter = checker(q / tens, qx / tens, qy / tens);
-            base += share * tint * lerp(0.5, 1.0, white) * lerp(0.95, 1.2, lighter);
+            base += share * tint * lerp(0.33, 1.0, white) * lerp(0.6, 1.2, lighter);
             roughness += share * 0.95;
         } else if (look == LOOK_MEADOW) {
             float repeat = 2.0 * scale;
