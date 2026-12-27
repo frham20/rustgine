@@ -1,5 +1,5 @@
-//! The Huey that Play flies, as an arcade helicopter: the mouse tilts it, the tilt moves
-//! it and takes from what holds it up, W and S set its power, and A and D turn its tail.
+//! The Huey that Play flies, as an arcade helicopter: the mouse tilts it, W and S set the
+//! power of its rotor, which pushes along the mast, and A and D turn it about the mast.
 //! Nothing corrects the player: the height is the player's to hold.
 //!
 //! Metres, seconds and radians. In the space of the fuselage the origin is the center of
@@ -33,7 +33,7 @@ const YAW_SECONDS: f32 = 0.15;
 /// The turn with A or D held, in rad/s.
 const YAW_RATE: f32 = 70.0 * DEGREE;
 /// What the air takes from the speed ahead, back and to the side: a part of it each
-/// second, and a part of it for each m/s of it. Level flight with a nose 30° down is at 47 m/s.
+/// second, and a part of it for each m/s of it. Level flight with a nose 30° down is at 45 m/s.
 const DRAG_AHEAD: f32 = 0.06;
 const DRAG_BACK: f32 = 0.25;
 const DRAG_SIDE: f32 = 0.25;
@@ -147,11 +147,11 @@ fn eased(from: f32, to: f32, seconds: f32) -> f32 {
     to + (from - to) * (-STEP / seconds).exp()
 }
 
-/// The share of the rotor's push that holds it up, tilted so that `up` is the cosine of the
-/// tilt. It is the square of the cosine, more than the real loss, so that a lean is felt.
-/// On its side or upside down there is none.
-fn holding(up: f32) -> f32 {
-    up.max(0.0).powi(2)
+/// The part of its push that the rotor keeps, its mast leaning so that `up` is the cosine
+/// of the tilt: the cosine itself, and no less than half. So it loses the square of the
+/// cosine of what holds it up, more than by the lean alone, so that a lean is felt.
+fn kept(up: f32) -> f32 {
+    up.abs().max(0.5)
 }
 
 pub struct Helicopter {
@@ -337,11 +337,10 @@ impl Helicopter {
         let part = self.pending * (1.0 - (-STEP / TILT_SECONDS).exp());
         self.pending -= part;
         let mouse = Quat::from_rotation_x(part.y) * Quat::from_rotation_z(-part.x);
-        // The tail turns it about the vertical, and the flight with it.
+        // The tail turns it about the mast: leaning on its side, that raises or lowers
+        // the nose.
         let tail = level(self.turn * STEP);
-        self.attitude = (tail * self.attitude * mouse).normalize();
-        self.velocity = tail * self.velocity;
-        self.heading = (self.heading + self.turn * STEP).rem_euclid(TAU);
+        self.attitude = (self.attitude * tail * mouse).normalize();
     }
 
     /// Takes the heading from the nose, or from the tail while it is looped over, so that
@@ -362,10 +361,12 @@ impl Helicopter {
     /// What the rotor, the air and the weight make of the speed.
     fn push(&mut self) {
         let up = self.attitude * Vec3::Y;
-        // The rotor pushes along its mast, as hard as the power says.
-        let thrust = self.power / HOLD_POWER * GRAVITY_M_S2;
-        let lean = Vec3::new(up.x, 0.0, up.z);
-        let lean = lean * (lean.length() - LEVEL.sin()).max(0.0) / lean.length().max(1.0e-6);
+        // The rotor pushes along its mast, as hard as the power says. That push is all
+        // that moves it, with the weight and the air. Leaning very little, it goes
+        // straight up, so that it can be held in one place.
+        let push = self.power / HOLD_POWER * GRAVITY_M_S2 * kept(up.y);
+        let steady = up.y > 0.0 && Vec2::new(up.x, up.z).length() < LEVEL.sin();
+        let axis = if steady { Vec3::Y } else { up };
 
         // The air takes more sideways than ahead, so that the flight follows the nose.
         let flight = Vec3::new(self.velocity.x, 0.0, self.velocity.z);
@@ -379,8 +380,7 @@ impl Helicopter {
 
         // A climb or a descent settles where the air takes what is left of the weight.
         let air = self.velocity.y * GRAVITY_M_S2 / MOST_CLIMB;
-        let rise = thrust * holding(up.y) - GRAVITY_M_S2 - air;
-        self.velocity += (lean * thrust - drag + Vec3::Y * rise) * STEP;
+        self.velocity += (axis * push - drag - Vec3::Y * (GRAVITY_M_S2 + air)) * STEP;
     }
 
     /// Meets the ground, and says what broke on it, if anything did.
@@ -447,7 +447,8 @@ impl Helicopter {
 
     /// The power that holds its height at this tilt, if any does.
     pub fn hold_power(&self) -> Option<f32> {
-        let power = HOLD_POWER / holding((self.attitude * Vec3::Y).y);
+        let up = (self.attitude * Vec3::Y).y;
+        let power = HOLD_POWER / (up.max(0.0) * kept(up));
         (power <= 1.0).then_some(power)
     }
 
@@ -565,7 +566,7 @@ mod tests {
     }
 
     /// Level, W and S only climb and sink, all the way from one end of the power to the
-    /// other. A and D only turn the nose, which takes the flight with it.
+    /// other. A and D turn it about the mast, so that the rotor goes on pushing the same way.
     #[test]
     fn the_keys_do_one_thing_each() {
         let mut helicopter = at(100.0, true);
@@ -583,18 +584,27 @@ mod tests {
         fly(&mut helicopter, 1.0, NONE, Vec2::new(0.0, -200.0));
         helicopter.power = helicopter.hold_power().unwrap();
         fly(&mut helicopter, 8.0, NONE, Vec2::ZERO);
-        let (speed, height) = (-helicopter.velocity.z, helicopter.position.y);
+        let (up, height) = (helicopter.attitude * Vec3::Y, helicopter.position.y);
         fly(&mut helicopter, 1.3, (0.0, 1.0), Vec2::ZERO);
         let yaw = helicopter.yaw();
         assert!((1.2..1.8).contains(&yaw), "{yaw}");
-        // The flight has gone round with the nose.
-        let nose = Vec3::new(yaw.sin(), 0.0, -yaw.cos());
-        assert!(helicopter.velocity.dot(nose) >= speed - 0.1);
-        assert!(helicopter.velocity.cross(nose).length() < 0.1);
+        assert!((helicopter.attitude * Vec3::Y - up).length() < 1.0e-3);
         assert!((helicopter.position.y - height).abs() < 0.05);
-        assert!((helicopter.tilt().y + 12.0 * DEGREE).abs() < 0.01);
         fly(&mut helicopter, 2.0, NONE, Vec2::ZERO);
         assert!((helicopter.yaw() - yaw).abs() < 0.25);
+    }
+
+    /// On its side, A and D point the nose at the ground or at the sky.
+    #[test]
+    fn the_tail_turns_it_about_its_mast() {
+        for (side, key) in [(1.0, 1.0), (1.0, -1.0), (-1.0, 1.0)] {
+            let mut helicopter = at(2000.0, true);
+            let counts = side * 90.0 * DEGREE / TILT_PER_COUNT;
+            fly(&mut helicopter, 1.0, NONE, Vec2::new(counts, 0.0));
+            fly(&mut helicopter, 0.5, (0.0, key), Vec2::ZERO);
+            let nose = helicopter.attitude * Vec3::NEG_Z;
+            assert!(nose.y * side * key < -0.3, "{side} {key} {nose}");
+        }
     }
 
     /// It takes off with W and lands with a little less than the power that holds it.
@@ -629,7 +639,7 @@ mod tests {
         assert!(climb.abs() < 0.1 && speed > 30.0, "{climb} {speed}");
         assert!(leaned(30.0, Some(HOLD_POWER)).0 < -2.0);
         assert!(leaned(45.0, Some(HOLD_POWER)).0 < -5.0);
-        assert!(leaned(80.0, Some(1.0)).0 < -10.0);
+        assert!(leaned(80.0, Some(1.0)).0 < -9.0);
     }
 
     /// There is no limit to the tilt: it rolls and loops all the way round, and upside

@@ -290,11 +290,11 @@ impl GameLogic for Huey {
         let nose = tilt.y.to_degrees().round();
         let bank = tilt.x.to_degrees().round();
         let hold = match helicopter.hold_power() {
-            Some(power) => format!("{:.0} %", power * 100.0),
-            None => "no power".to_owned(),
+            Some(power) => format!("{:.0} % holds the height", power * 100.0),
+            None => "too tilted to hold the height".to_owned(),
         };
         Some(format!(
-            "{warning}Power {:.0} % ({} holds the height)   {:.0} km/h   {:+.1} m/s   \
+            "{warning}Power {:.0} % ({})   {:.0} km/h   {:+.1} m/s   \
              {:.0} m above ground   Nose {:.0}° {}   Roll {:.0}° {}   |   W/S power   \
              A/D tail   Mouse or arrows: tilt   V: look   C: view   Right button: zoom",
             helicopter.power() * 100.0,

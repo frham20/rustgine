@@ -21,7 +21,7 @@ Each does one thing, the same in a hover and at any speed.
 | Mouse away, toward you | tilts the nose down and up: it goes ahead, slows, then goes back |
 | Mouse left, right | rolls it: it goes to that side |
 | W, S | the power: up and down, all the way while held |
-| A, D | the tail: turns the nose at 70°/s for as long as they are held |
+| A, D | the tail: turns the helicopter about its mast at 70°/s for as long as they are held |
 | Arrows | the same as the mouse: Up raises the nose, Down lowers it, Left and Right roll |
 | V or middle button held, mouse | looks around, the tilt left as it is |
 | C | cockpit or camera behind |
@@ -31,8 +31,7 @@ Each does one thing, the same in a hover and at any speed.
 ## How it flies
 
 - **Tilt.** A count of the mouse is 0.06°, about the helicopter's own axes, with no limit: it rolls and loops all the way round. Banked, pulling the mouse back turns it. The tilt stays where the mouse leaves it: nothing levels it. Under 1.5° it does not move the helicopter.
-- **Speed.** It comes from the tilt alone, and the air takes it back. At 30° nose down, about 55 m/s (200 km/h). It goes slower backward and sideways.
-- **Height.** It comes from the power and the tilt together. The rotor pushes along the mast as hard as the power says, and what holds the helicopter up is that push times the square of the cosine of the tilt, more than the real loss so that a lean is felt. Level, 50 % holds the height, 100 % climbs at 12 m/s and 0 % sinks at 12 m/s. Leaning, holding the height takes more power, and with less it sinks:
+- **Height.** It comes from the power and the tilt together. The rotor pushes along the mast as hard as the power says, times the cosine of the tilt and no less than half of it. What holds the helicopter up is thus the square of the cosine, more than the real loss, so that a lean is felt. Level, 50 % holds the height, 100 % climbs at 12 m/s and 0 % sinks at 12 m/s. Leaning, holding the height takes more power, and with less it sinks:
 
   | Tilt | Power that holds the height |
   |---|---|
@@ -42,8 +41,8 @@ Each does one thing, the same in a hover and at any speed.
   | more | none: it sinks |
 
   The status line shows that power for the tilt of the moment. The power stays where it is left, from 0 to 100 % with no stop between.
-- **Speed.** The push of the rotor that leans is what moves it, so more power also goes faster, and with none a tilt does not move it.
-- **Turning.** A and D turn the nose about the vertical, and the flight goes with it. Rolling alone does not turn it.
+- **Speed.** The push of the rotor is all that moves it, with the weight and the air. It goes where the mast leans, and faster with more power. Holding its height with the nose 30° down, about 45 m/s (160 km/h). The air slows it more backward and sideways.
+- **Turning.** A and D turn it about the mast, not about the vertical: banked, they also raise or lower the nose, and the rotor goes on pushing the same way. Turning the nose does not turn the flight by itself: the air against the side of the fuselage brings it round in a few seconds. Rolling alone does not turn it.
 - **Taking off and landing.** Hold W. To land, bring it back level, stop over the place and take a little power away: with 30 % to 45 %, it sinks softly. On the ground the mouse and A and D do nothing.
 
 The other parameters are the start (at the camera or at the entity, on the ground or in a hover), the mouse (sensitivity, inverted), the turn of the model and the distance of the camera.
