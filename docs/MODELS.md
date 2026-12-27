@@ -13,7 +13,7 @@ A model is a mesh with materials, levels of detail and maybe a skeleton, made in
 | `Material` | the name that the file gives it, and the identity of a material of the library. Without one, what the model holds itself: linear colour, metal, roughness, alpha cutoff (0 cuts nothing), two-sided, and up to three pictures: colour with alpha (sRGB), normal (green up), surface (roughness in the green, metal in the blue) |
 | `Distances` | where levels 0, 1 and 2 give way to the next, and where the model is no longer drawn (or never) |
 
-A level can be a [billboard](#billboards-modelsimpostorrs): its `Material` has the `Shading` `Billboard` and wears an atlas.
+A level can be a [billboard](#billboards-modelsimpostorrs): its `Material` has the `Shading` `Billboard` and wears an atlas. It can be made of [voxels](#voxels-modelsvoxelsrs): its `Material` has the `Shading` `Voxels` and wears a picture of their colours.
 
 There are no tangents: the basis of a normal map comes from the derivatives of the position and the texture coordinates in the pixel shader (`bumped`, `model.hlsl`).
 
@@ -62,6 +62,7 @@ Levels can be added and removed by hand in the Model panel, up to four in all. L
 | Nothing yet | the level before |
 | **Auto-generated**, **Mesh** | LOD 0 simplified, as `simplify.rs` does, to stay within a pixel of it at the distance where this level begins. Moving that distance makes it again |
 | **Auto-generated**, **Billboard** | a [billboard](#billboards-modelsimpostorrs) of LOD 0, with an atlas of the width chosen |
+| **Auto-generated**, **Voxels** | LOD 0 cut into [voxels](#voxels-modelsvoxelsrs), with the settings chosen |
 
 A level that cannot be had (a file that is missing or cannot be read, a mesh of which nothing is left) is drawn as the one before, and the Model panel says why. So is a level from a file whose size is very unlike that of LOD 0, to catch a wrong unit, though it is drawn. A new level is added after the last, as a made mesh; removing one gives its distance to the level before and deletes the copy of its file. Ticking **Auto-generated** keeps the file of a level, so that unticking it brings it back.
 
@@ -76,6 +77,22 @@ A level of a model can be a billboard: one quad (2 triangles) that the vertex sh
 * **Cache:** the atlas of a model of the library is a `.billboard.png` file (the three pictures one above the other) of the [cache](CONTENT.md#the-cache-cachers), named by the width, by the finest level and by the colours and pictures of its materials. It is not an asset. A material that changes while the model is loaded shows in the billboard once the model is read again (the level changed again, or a restart).
 * **Drawing** (`billboard.hlsli`): the view is chosen in the space of the model, so a turned or tipped copy shows the right side. The quad stands at the middle of the cylinder, perpendicular to the direction of the camera; in the shadow pass it turns to the Sun, as a card that leans back 40 degrees at most (`BILLBOARD_CARD_LEAN`), so that under a high Sun it still has a height to shade a neighbour with. It is matte, lit with the normal of its atlas; its colour is scaled by 0.8 to 1 with the share of the light from above that reaches the texel, and the light from the Sun by 0.45 to 1.2 with the share of the Sun that does (`billboardSunFactor`), so that the side of a crown away from the Sun is darker than the one toward it. A leaning card stands toward the Sun from the axis of the model by what keeps it out of the ground, which leaves its shadow in place. The quad that the camera sees of a model of the library is brought nearer by the radius of the model along the lines to the eye, so that the ground does not hide its foot. A point of that quad looks for its shadow just past its own card and no farther (`billboardLift`), so that the card does not cut across it and whatever stands nearer the Sun still shades it; the G-buffer marks it with `MATERIAL_BILLBOARD` and keeps that distance where the roughness would be, and the share of the Sun where the metal would be. Bones do not move it, and it does not wear a material that is put on the whole model. Below the horizon of the model the level views are used.
 * **Limits:** no blend between views; the shape is flat, so it intersects the ground and other objects as a plane does. Seen from a height between two of the atlas, a wide and low model is taller or shorter on screen than its mesh, by up to about a third.
+
+## Voxels (`models/voxels.rs`)
+
+A level of a model can be made of voxels: the boxes of a grid that the surface of LOD 0 passes through, each of one colour, as a pixel is. Choose it as the **Type** of a generated level in the Model panel.
+
+| Setting (panel; text) | What it does | At first |
+|---|---|---|
+| **Cubic voxels**, **Longest side**; `voxels` | cubes, so many of them (2 to 256) along the longest side of the model; the other sides get as many as they need | 32 |
+| **Cubic voxels** unticked, **Width**, **Height**, **Depth**; `voxel_grid` | so many voxels (1 to 256) across, up and along, whatever their shape | |
+| **Coverage**; `coverage` | a box is a voxel if the surface in it has at least this share of the area of a face of the voxel, in percent. Low keeps thin parts and makes the model fatter; high removes them | 15 |
+| **Colours**; `colors` | how many colours the voxels have between them, at most (0 for each its own). Fewer join more faces | 64 |
+| **Lighting**; `smooth` | lit as the boxes that they are, or as the surface of LOD 0 that they stand for | Voxel faces |
+
+The colour of a voxel is the mean of that of the surface in it, weighted by area, with the colour, the texture, the tiling and the cutout of each material (those of the library included); so are its roughness and its metal, rounded to sixteenths. The colours are brought to the number asked for by median cut. The surface is looked at every quarter of a voxel, and a face that lies between two boxes counts for the one that it closes.
+
+The mesh has the faces that can be seen from outside: none between two voxels, and none that look into a hollow that is closed. Faces of one plane that look alike are joined into rectangles. The colours, and the roughness and metal, are two small pictures of one texel for each, so the level is drawn as any surface, casts its shadow, and in a model with bones follows with each voxel the bones of the part of it that is the largest. It is made on the CPU and kept in the [cache](CONTENT.md#the-cache-cachers). A material that changes while the model is loaded shows once the model is read again. A level of which no voxel is left, or that needs too many triangles, is drawn as the one before, and the panel says why.
 
 ## Drawing (`renderer/models/`, `shaders/model.hlsl`)
 
@@ -112,6 +129,13 @@ auto = "mesh"             # made from LOD 0
 [[lods]]
 auto = "billboard"
 atlas = 1024              # the width of its atlas in pixels, 2048 if left out
+# A level of voxels, in place of one of those above, has:
+#   auto = "voxels"
+#   voxels = 32             # cubes along the longest side, or else
+#   voxel_grid = [32, 16, 24]  # so many across, up and along
+#   coverage = 15           # percent
+#   colors = 64             # 0 for each voxel its own
+#   smooth = false          # true: lit as the surface of LOD 0
 
 [[materials]]             # one per material of the source, in its order
 name = "Paint"            # its name in the source
@@ -139,7 +163,7 @@ The window and its tree of assets are described in [EDITOR](EDITOR.md#asset-libr
 | Panel | What it does |
 |---|---|
 | Model preview (centre) | The chosen model, one level at a time: **Lit** or **Wireframe**, **LOD 0** to **LOD 3** (a billboard turns to the camera of the preview), **Ground**, **Turntable**, **Frame the model**. Middle button to turn, Shift + middle button to slide, wheel to go closer, F to frame |
-| Model (right) | **Levels of detail**: for each, its triangles; **Auto-generated**, then **Type** (**Mesh** or **Billboard**, with the size of its **Atlas**), or else where it comes from and **Import...**; **Until**, where it ends, and for the last whether the model is hidden when far and past which distance (1 m to 100 km); **Remove**. Then **Add LOD** and **Default distances**; source, size, the names of the **Bones**, the remarks of the import; **Materials**: for each, the material of the library that it wears, which can be changed, and **Edit** to open it; and **Import again** |
+| Model (right) | **Levels of detail**: for each, its triangles; **Auto-generated**, then **Type** (**Mesh**, **Billboard**, with the size of its **Atlas**, or **Voxels**, with [their settings](#voxels-modelsvoxelsrs)), or else where it comes from and **Import...**; **Until**, where it ends, and for the last whether the model is hidden when far and past which distance (1 m to 100 km); **Remove**. Then **Add LOD** and **Default distances**; source, size, the names of the **Bones**, the remarks of the import; **Materials**: for each, the material of the library that it wears, which can be changed, and **Edit** to open it; and **Import again** |
 
 A distance is measured from the camera to the middle of the model, whatever the scale of the entity. The scene follows a slider at once; the file is written when it is let go. A model that is being imported again cannot be edited, renamed or deleted meanwhile. None of this is in the undo history, which belongs to the map.
 

@@ -58,7 +58,11 @@ pub fn draw(sketch: &Sketch, state: &mut EditorState, models: &Models, pane: &mu
             if facts.lods.get(view.level).and_then(|lod| lod.auto) == Some(Auto::Billboard) {
                 "billboard".into()
             } else {
-                format!("{} triangles", facts.levels[view.level][1])
+                let triangles = format!("{} triangles", facts.levels[view.level][1]);
+                match facts.voxels.get(view.level) {
+                    Some(&count) if count > 0 => format!("{count} voxels, {triangles}"),
+                    _ => triangles,
+                }
             },
             from.unwrap_or(0.0),
             until.map_or("on".into(), |until| format!("to {until:.0} m")),

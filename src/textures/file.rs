@@ -22,7 +22,7 @@ use crate::{
     ecs::id::TextureId,
     models::{
         file::{checksum, write},
-        model::MAX_PICTURE_SIDE,
+        model::{Picture, MAX_PICTURE_SIDE},
         picture,
     },
     text_file::{self, Reader},
@@ -190,6 +190,11 @@ impl Source {
         hasher.update(&self.picture);
     }
 
+    /// The pixels of its picture.
+    pub fn pixels(&self) -> Result<Picture, String> {
+        picture::decode(&self.picture)
+    }
+
     /// The texture, its picture decoded.
     pub fn texture(self) -> Result<(TextureId, Texture), String> {
         let decoded =
@@ -258,7 +263,6 @@ pub fn save(id: TextureId, texture: &Texture, path: &Path) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::models::model::Picture;
 
     #[test]
     fn a_texture_is_saved_and_read_back() {

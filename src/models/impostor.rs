@@ -131,7 +131,7 @@ pub struct Atlas {
 }
 
 /// The texel of `picture` at `uv`, which repeats.
-fn sample(picture: &Picture, uv: Vec2) -> &[u8] {
+pub(super) fn sample(picture: &Picture, uv: Vec2) -> &[u8] {
     let [width, height] = picture.size.map(|side| side as usize);
     let uv = uv - uv.floor();
     let x = ((uv.x * width as f32) as usize).min(width - 1);
@@ -141,7 +141,12 @@ fn sample(picture: &Picture, uv: Vec2) -> &[u8] {
 
 /// The colour of the triangle of the corners `at` at the barycentric `weights`, or
 /// nothing where the picture of its material is clear.
-fn texel(level: &Level, surface: &Surface, at: [usize; 3], weights: [f32; 3]) -> Option<Vec3> {
+pub(super) fn texel(
+    level: &Level,
+    surface: &Surface,
+    at: [usize; 3],
+    weights: [f32; 3],
+) -> Option<Vec3> {
     let color = Vec3::from(surface.color);
     let Some(map) = surface.map else {
         return Some(color);
@@ -590,8 +595,7 @@ pub fn material(picture: u32, roughness: f32) -> Material {
 pub fn append(model: &mut Model, frame: &Frame, atlas: Atlas) {
     // One roughness stands for all: the one of the surfaces, or else that of a matte one.
     let roughness = model
-        .materials
-        .iter()
+        .own_materials()
         .map(|material| material.roughness)
         .reduce(f32::max)
         .unwrap_or(1.0);

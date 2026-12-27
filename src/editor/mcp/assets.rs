@@ -32,6 +32,7 @@ use crate::{
         lods::{self, Auto, Lod, Origin},
         model::{Model, MAX_LEVELS},
         settings,
+        voxels::Grid,
     },
     terrain::ground::Ground,
     textures::{self, Compression, Kind, KINDS},
@@ -489,6 +490,13 @@ fn lod_value(lod: &Lod) -> String {
     match (lod.auto, &lod.origin) {
         (Some(Auto::Mesh), _) => "simplified from LOD 0".into(),
         (Some(Auto::Billboard), _) => format!("billboard, atlas {} wide", lod.atlas),
+        (Some(Auto::Voxels), _) => {
+            let grid = match lod.voxels.grid {
+                Grid::Cubes(most) => format!("{most} cubes along the longest side"),
+                Grid::Counts([across, up, along]) => format!("{across} x {up} x {along}"),
+            };
+            format!("voxels, {grid}")
+        }
         (None, Origin::Level(level)) => format!("level {level} of the file of the model"),
         (None, Origin::File(name)) => name.clone(),
         (None, Origin::None) => "nothing yet: the level before".into(),

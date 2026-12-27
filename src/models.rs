@@ -15,3 +15,4 @@ pub mod shapes;
 pub mod simplify;
 mod triangulate;
 pub mod usd;
+pub mod voxels;

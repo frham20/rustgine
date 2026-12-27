@@ -2,7 +2,10 @@
 //! one that is made from the finest level. A model whose owner chose nothing has those of
 //! its file. CPU only, no Direct3D.
 
-use super::model::{Distances, Level, Model, Shading, Skin, MAX_DISTANCE_M, MAX_LEVELS};
+use super::{
+    model::{Distances, Level, Model, Skin, MAX_DISTANCE_M, MAX_LEVELS},
+    voxels::{self, Voxelized, Voxels},
+};
 
 /// The widths that the atlas of a billboard can have, in pixels; it is half as high.
 pub const ATLAS_WIDTHS: [u32; 4] = [512, 1024, 2048, 4096];
@@ -14,6 +17,8 @@ pub enum Auto {
     Mesh,
     /// One quad turned to the camera, which wears views of the finest level.
     Billboard,
+    /// Boxes of a grid, each of one colour.
+    Voxels,
 }
 
 /// Where the mesh of a level comes from when it is not made.
@@ -34,6 +39,8 @@ pub struct Lod {
     pub origin: Origin,
     /// The width of the atlas of a billboard.
     pub atlas: u32,
+    /// How a level of voxels is cut.
+    pub voxels: Voxels,
 }
 
 impl Lod {
@@ -42,6 +49,7 @@ impl Lod {
             auto: None,
             origin,
             atlas: super::impostor::WIDTH,
+            voxels: Voxels::DEFAULT,
         }
     }
 
@@ -50,6 +58,7 @@ impl Lod {
             auto: Some(auto),
             origin: Origin::None,
             atlas: super::impostor::WIDTH,
+            voxels: Voxels::DEFAULT,
         }
     }
 
@@ -141,6 +150,24 @@ pub fn without(mut distances: Distances, levels: usize, at: usize) -> Distances 
     distances.fitted(levels - 1)
 }
 
+/// Gives `model` one more level, of voxels.
+pub fn append_voxels(model: &mut Model, made: Voxelized) {
+    let place = model.materials.len() as u32;
+    model
+        .materials
+        .push(voxels::material(model.pictures.len() as u32));
+    model.pictures.extend([made.color, made.surface]);
+    let mut level = made.level;
+    for part in &mut level.parts {
+        part.material = place;
+    }
+    // A model with bones has what moves every vertex of every level.
+    if !model.bones.is_empty() && level.skins.is_empty() {
+        level.skins = vec![Skin::NONE; level.vertices.len()];
+    }
+    model.levels.push(level);
+}
+
 /// The finest level of `other`, made to be a level of `model`: it wears the materials of
 /// `model` that have the names of its own, the others are added to `model`, and its bones
 /// are those of `model` that have the names of its own.
@@ -151,11 +178,11 @@ pub fn taken(model: &mut Model, mut other: Model) -> Level {
         let from = part.material as usize;
         part.material = *places[from].get_or_insert_with(|| {
             let material = &other.materials[from];
-            // The material of a billboard is no surface to wear, whatever its name.
+            // The material of a billboard or of voxels is none to wear, whatever its name.
             let found = model
                 .materials
                 .iter()
-                .position(|own| own.shading != Shading::Billboard && own.name == material.name);
+                .position(|own| !own.shading.of_a_made_level() && own.name == material.name);
             let at = found.unwrap_or_else(|| {
                 let mut material = material.clone();
                 let maps = [

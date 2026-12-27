@@ -909,7 +909,8 @@ impl Look {
         };
         // Its surface has the roughness in the green and the metal in the blue.
         let mut look = Self::of_library(&params, worn, [1, 2], slot);
-        if material.shading != Shading::Surface {
+        // The voxels of a level are a surface like any other.
+        if !matches!(material.shading, Shading::Surface | Shading::Voxels) {
             // A billboard of a model that is not a conifer has shaders of its own.
             look.faces = match tree_height_m {
                 Some(_) => ModelFaces::Tree,

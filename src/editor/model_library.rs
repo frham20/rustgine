@@ -16,7 +16,7 @@ use crate::{
     models::{
         file,
         lods::{Auto, Lod, Origin},
-        model::{Distances, Material, Model},
+        model::{Distances, Material, Model, Shading},
         settings::{self, Settings, Worn},
         usd,
     },
@@ -134,6 +134,8 @@ pub struct Facts {
     pub lods: Vec<Lod>,
     /// How many levels the file of the model has of its own.
     pub source_levels: usize,
+    /// How many voxels each level is made of, 0 for one that is not of voxels.
+    pub voxels: Vec<usize>,
     pub distances: Distances,
     /// The name of each material, and the one of the library that it refers to.
     pub materials: Vec<(String, Option<MaterialId>)>,
@@ -148,6 +150,7 @@ impl From<Built> for Facts {
         Self {
             lods: built.lods,
             source_levels: built.source_levels,
+            voxels: built.voxels,
             min: model.min,
             max: model.max,
             levels: model
@@ -159,13 +162,26 @@ impl From<Built> for Facts {
                 .own_materials()
                 .map(|m| (m.name.clone(), m.link))
                 .collect(),
+            pictures: shown_pictures(&model),
             bones: model.bones.into_iter().map(|b| b.name).collect(),
-            pictures: model.pictures.iter().map(|p| p.size).collect(),
             source: model.source,
             warnings: model.warnings,
             distances: model.distances,
         }
     }
+}
+
+/// The sizes of the pictures of a model, without the colours of its voxels.
+fn shown_pictures(model: &Model) -> Vec<[u32; 2]> {
+    let palettes: BTreeSet<u32> = (model.materials.iter())
+        .filter(|material| material.shading == Shading::Voxels)
+        .flat_map(|material| [material.color_map, material.surface_map])
+        .flatten()
+        .collect();
+    (model.pictures.iter().enumerate())
+        .filter(|(at, _)| !palettes.contains(&(*at as u32)))
+        .map(|(_, picture)| picture.size)
+        .collect()
 }
 
 struct Selection {
@@ -240,6 +256,8 @@ pub struct ModelLibrary {
     pub assign_asked: Option<(usize, MaterialId)>,
     /// Asks for the levels of the chosen model to be these, this far, between frames.
     pub lods_asked: Option<(Vec<Lod>, Distances)>,
+    /// The settings of a level of the chosen model are not in its file yet.
+    pub lods_edited: bool,
     /// Asks for the dialog that chooses the file of this level of the chosen model,
     /// between frames.
     pub level_file_asked: Option<usize>,
@@ -265,6 +283,7 @@ impl ModelLibrary {
             again_asked: false,
             assign_asked: None,
             lods_asked: None,
+            lods_edited: false,
             level_file_asked: None,
             distances_changed: false,
             save_asked: false,
@@ -355,6 +374,7 @@ impl ModelLibrary {
         let known = self.name(id).is_some();
         self.selection = known.then_some(Selection { id, facts: None });
         self.distances_changed = false;
+        self.lods_edited = false;
     }
 
     pub fn selected(&self) -> Option<ModelId> {
@@ -381,6 +401,25 @@ impl ModelLibrary {
         if let Some(Ok(facts)) = facts {
             facts.distances = distances.fitted(facts.levels.len());
             self.distances_changed = true;
+        }
+    }
+
+    /// Changes the settings of the levels of the chosen model, which stay as many as
+    /// they are. The model is made anew once `save_lods` is called.
+    pub fn edit_lods(&mut self, lods: Vec<Lod>) {
+        let facts = self.selection.as_mut().and_then(|s| s.facts.as_mut());
+        if let Some(Ok(facts)) = facts {
+            facts.lods = lods;
+            self.lods_edited = true;
+        }
+    }
+
+    /// Asks for the levels that were edited to be made.
+    pub fn save_lods(&mut self) {
+        self.lods_edited = false;
+        let facts = self.selection.as_ref().and_then(|s| s.facts.as_ref());
+        if let Some(Ok(facts)) = facts {
+            self.lods_asked = Some((facts.lods.clone(), facts.distances));
         }
     }
 

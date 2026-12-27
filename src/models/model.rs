@@ -129,16 +129,28 @@ pub enum Shading {
     Billboard,
     /// The far triangle, which turns to the camera.
     Facing,
+    /// The colours of a level of voxels (`models/voxels.rs`): a surface like any other,
+    /// which the program made.
+    Voxels,
+}
+
+impl Shading {
+    /// Whether a material of this kind is one that the program made for a level of a
+    /// model of the library, which is no material of the model.
+    pub fn of_a_made_level(self) -> bool {
+        matches!(self, Self::Billboard | Self::Voxels)
+    }
 }
 
 impl Shading {
     /// Each by the number that a file and the shaders give it.
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::Surface,
         Self::Bark,
         Self::Needles,
         Self::Billboard,
         Self::Facing,
+        Self::Voxels,
     ];
 }
 
@@ -291,9 +303,10 @@ pub struct Model {
 }
 
 impl Model {
-    /// The materials that the model was made with: all but that of its billboard.
+    /// The materials that the model was made with: all but those of its billboard and of
+    /// its voxels.
     pub fn own_materials(&self) -> impl Iterator<Item = &Material> {
-        let made = |material: &&Material| material.shading != Shading::Billboard;
+        let made = |material: &&Material| !material.shading.of_a_made_level();
         self.materials.iter().filter(made)
     }
 

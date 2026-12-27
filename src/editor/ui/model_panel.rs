@@ -18,8 +18,10 @@ use crate::{
         lods::{self, Auto, Lod, Origin, ATLAS_WIDTHS},
         model::{Distances, MAX_DISTANCE_M, MAX_LEVELS},
         usd,
+        voxels::{Grid, Voxels, COLOURS, MOST_A_SIDE},
     },
 };
+use glam::Vec3;
 use windows::Win32::Foundation::HWND;
 
 /// The least distance that can be set, in metres.
@@ -66,11 +68,15 @@ pub fn draw(
         }
         match asked_level {
             Some(AskedLevel::Lods(lods, distances)) => library.lods_asked = Some((lods, distances)),
+            Some(AskedLevel::Settings(lods)) => library.edit_lods(lods),
             Some(AskedLevel::File(at)) => library.level_file_asked = Some(at),
             None => {}
         }
         // Once the slider is let go.
         library.save_asked |= library.distances_changed && ui.held.get().is_none();
+        if library.lods_edited && ui.held.get().is_none() {
+            library.save_lods();
+        }
         ui.space();
         let again = {
             let _busy = ui.disabled(working);
@@ -151,6 +157,8 @@ fn material_rows(ui: &Ui, facts: &Facts, library: &MaterialLibrary, busy: bool) 
 enum AskedLevel {
     /// The model is to have this list of levels, drawn this far.
     Lods(Vec<Lod>, Distances),
+    /// The levels are to be made otherwise, once the slider that says how is let go.
+    Settings(Vec<Lod>),
     /// The file of the level at this place is to be chosen.
     File(usize),
 }
@@ -210,16 +218,19 @@ fn levels(ui: &Ui, column: f32, facts: &Facts) -> (Option<Distances>, Option<Ask
     for (at, (lod, &[vertices, triangles])) in facts.lods.iter().zip(&facts.levels).enumerate() {
         ui.separator(&format!("LOD {at}"));
         label(ui, column, "Mesh");
-        ui.text_wrapped(match lod.auto {
-            Some(Auto::Billboard) => "One quad turned to the camera".into(),
+        ui.text_wrapped(match (lod.auto, facts.voxels[at]) {
+            (Some(Auto::Billboard), _) => "One quad turned to the camera".into(),
+            (Some(Auto::Voxels), count) if count > 0 => {
+                format!("{count} voxels, {triangles} triangles")
+            }
             _ => format!("{triangles} triangles, {vertices} vertices"),
         });
         // The finest level is the one that the others are made from.
         if at > 0 {
-            if let Some(changed) = made_rows(ui, column, at, lod) {
+            if let Some(changed) = made_rows(ui, column, at, lod, [facts.min, facts.max]) {
                 let mut lods = facts.lods.clone();
                 lods[at] = changed;
-                asked = Some(AskedLevel::Lods(lods, facts.distances));
+                asked = Some(AskedLevel::Settings(lods));
             }
         }
         if lod.auto.is_none() {
@@ -291,7 +302,7 @@ fn levels(ui: &Ui, column: f32, facts: &Facts) -> (Option<Distances>, Option<Ask
 
 /// Whether the level `at` is made by the program, and as what. Returns the level as it is
 /// asked to be, if that changed.
-fn made_rows(ui: &Ui, column: f32, at: usize, lod: &Lod) -> Option<Lod> {
+fn made_rows(ui: &Ui, column: f32, at: usize, lod: &Lod, bounds: [Vec3; 2]) -> Option<Lod> {
     let mut asked = lod.clone();
     let mut auto = lod.auto.is_some();
     toggle(
@@ -309,20 +320,25 @@ fn made_rows(ui: &Ui, column: f32, at: usize, lod: &Lod) -> Option<Lod> {
         asked.auto = auto.then_some(Auto::Mesh);
     }
     if let Some(kind) = lod.auto {
-        let mut current = usize::from(kind == Auto::Billboard);
+        const KINDS: [Auto; 3] = [Auto::Mesh, Auto::Billboard, Auto::Voxels];
+        let mut current = KINDS.iter().position(|&k| k == kind).unwrap_or(0);
         label(ui, column, "Type");
         if ui.combo(
             &format!("##model_type{at}"),
             &mut current,
-            &["Mesh", "Billboard"],
+            &["Mesh", "Billboard", "Voxels"],
         ) {
-            asked.auto = Some([Auto::Mesh, Auto::Billboard][current.min(1)]);
+            asked.auto = Some(KINDS[current.min(KINDS.len() - 1)]);
         }
         tooltip(
             ui,
             "Mesh: LOD 0 with fewer triangles, simplified for the distance where this level \
-             begins. Billboard: one quad turned to the camera, which wears views of LOD 0.",
+             begins. Billboard: one quad turned to the camera, which wears views of LOD 0. \
+             Voxels: LOD 0 cut into the boxes of a grid, each of one colour.",
         );
+    }
+    if lod.auto == Some(Auto::Voxels) {
+        voxel_rows(ui, column, at, &mut asked.voxels, bounds);
     }
     if lod.auto == Some(Auto::Billboard) {
         let names = ATLAS_WIDTHS.map(|width| format!("{width} x {}", width / 2));
@@ -341,6 +357,106 @@ fn made_rows(ui: &Ui, column: f32, at: usize, lod: &Lod) -> Option<Lod> {
         );
     }
     (asked != *lod).then_some(asked)
+}
+
+/// How the voxels of the level `at` of a model in the box `bounds` are cut.
+fn voxel_rows(ui: &Ui, column: f32, at: usize, voxels: &mut Voxels, [min, max]: [Vec3; 2]) {
+    let mut cubes = matches!(voxels.grid, Grid::Cubes(_));
+    toggle(
+        ui,
+        column,
+        "Cubic voxels",
+        &format!("##model_cubes{at}"),
+        &mut cubes,
+    );
+    tooltip(
+        ui,
+        "Cubes of one size, or else a count across, up and along, whatever the shape of the \
+         voxels that it gives.",
+    );
+    let counts = voxels.grid.layout(min, max).counts;
+    if cubes != matches!(voxels.grid, Grid::Cubes(_)) {
+        // The other way of saying it starts from the grid that there is.
+        let longest = counts.into_iter().max().unwrap_or(1).max(2);
+        voxels.grid = if cubes {
+            Grid::Cubes(longest)
+        } else {
+            Grid::Counts(counts)
+        };
+    }
+    match &mut voxels.grid {
+        Grid::Cubes(most) => {
+            label(ui, column, "Longest side");
+            ui.count(
+                &format!("##model_voxels{at}"),
+                [2, MOST_A_SIDE],
+                "%u voxels",
+                most,
+            );
+            tooltip(
+                ui,
+                "How many voxels there are along the longest side of the model. The other \
+                 sides get as many cubes of that size as they need.",
+            );
+            let [width, height, depth] = voxels.grid.layout(min, max).counts;
+            label(ui, column, "Grid");
+            ui.text(format!("{width} x {height} x {depth}"));
+        }
+        Grid::Counts(counts) => {
+            for (name, count) in ["Width", "Height", "Depth"].into_iter().zip(counts) {
+                label(ui, column, name);
+                ui.count(
+                    &format!("##model_voxel_{name}{at}"),
+                    [1, MOST_A_SIDE],
+                    "%u voxels",
+                    count,
+                );
+            }
+        }
+    }
+    label(ui, column, "Coverage");
+    ui.count(
+        &format!("##model_coverage{at}"),
+        [0, 100],
+        "%u %%",
+        &mut voxels.coverage,
+    );
+    tooltip(
+        ui,
+        "How much of the face of a voxel the surface in it must cover for the voxel to be \
+         there. Low keeps thin parts and makes the model fatter, high removes them.",
+    );
+    let names = COLOURS.map(|count| match count {
+        0 => "Each its own".to_owned(),
+        count => count.to_string(),
+    });
+    let mut current = COLOURS
+        .iter()
+        .position(|&count| count == voxels.colours)
+        .unwrap_or(0);
+    label(ui, column, "Colours");
+    if ui.combo(&format!("##model_colours{at}"), &mut current, &names) {
+        voxels.colours = COLOURS[current.min(COLOURS.len() - 1)];
+    }
+    tooltip(
+        ui,
+        "How many colours the voxels have between them, at most. With fewer, more faces of \
+         one colour are joined and the mesh is lighter.",
+    );
+    let mut current = usize::from(voxels.smooth);
+    label(ui, column, "Lighting");
+    if ui.combo(
+        &format!("##model_lighting{at}"),
+        &mut current,
+        &["Voxel faces", "Model surface"],
+    ) {
+        voxels.smooth = current == 1;
+    }
+    tooltip(
+        ui,
+        "Voxel faces: lit as the boxes that they are. Model surface: lit as LOD 0, which \
+         changes less where this level takes over, with more triangles.",
+    );
 }
 
 /// Where the level `at`, of `count`, ends.

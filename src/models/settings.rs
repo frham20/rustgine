@@ -22,6 +22,14 @@
 //! auto = "billboard"
 //! atlas = 1024              # the width of its atlas, in pixels
 //!
+//! # A level of voxels:
+//! # auto = "voxels"
+//! # voxels = 32             # cubes, along the longest side of the model
+//! # voxel_grid = [32, 16, 24]  # or else so many across, up and along
+//! # coverage = 15           # percent of a voxel face that the surface must cover
+//! # colors = 64             # 0 for each voxel its own
+//! # smooth = true           # lit as the surface instead of as boxes
+//!
 //! [[materials]]
 //! name = "Paint"            # its name in the source file
 //! material = "9f3a61c2d07b4e18"
@@ -33,6 +41,7 @@ use super::{
     impostor,
     lods::{Auto, Lod, Origin, ATLAS_WIDTHS},
     model::{Distances, Model, MAX_LEVELS},
+    voxels::{Grid, Voxels, MOST_A_SIDE},
 };
 use crate::{
     ecs::id::{MaterialId, ModelId},
@@ -185,10 +194,21 @@ fn lod_table(lod: &Lod) -> Table {
         table["auto"] = text_file::text(match auto {
             Auto::Mesh => "mesh",
             Auto::Billboard => "billboard",
+            Auto::Voxels => "voxels",
         });
     }
     if lod.auto == Some(Auto::Billboard) || lod.atlas != impostor::WIDTH {
         table["atlas"] = text_file::integer(lod.atlas);
+    }
+    let voxels = lod.voxels;
+    if lod.auto == Some(Auto::Voxels) || voxels != Voxels::default() {
+        match voxels.grid {
+            Grid::Cubes(most) => table["voxels"] = text_file::integer(most),
+            Grid::Counts(counts) => table["voxel_grid"] = text_file::counts(&counts),
+        }
+        table["coverage"] = text_file::integer(voxels.coverage);
+        table["colors"] = text_file::integer(voxels.colours);
+        table["smooth"] = text_file::flag(voxels.smooth);
     }
     match &lod.origin {
         Origin::None => {}
@@ -216,7 +236,8 @@ fn decode_lod(mut table: Reader) -> Result<Lod, String> {
         None => None,
         Some("mesh") => Some(Auto::Mesh),
         Some("billboard") => Some(Auto::Billboard),
-        Some(_) => return Err(table.wrong("auto", "\"mesh\" or \"billboard\"")),
+        Some("voxels") => Some(Auto::Voxels),
+        Some(_) => return Err(table.wrong("auto", "\"mesh\", \"billboard\" or \"voxels\"")),
     };
     let mut atlas = impostor::WIDTH;
     table.count("atlas", &mut atlas)?;
@@ -237,12 +258,35 @@ fn decode_lod(mut table: Reader) -> Result<Lod, String> {
         None if level != u32::MAX => Origin::Level(level as usize),
         None => Origin::None,
     };
+    let voxels = decode_voxels(&mut table)?;
     table.finish()?;
     Ok(Lod {
         auto,
         origin,
         atlas,
+        voxels,
     })
+}
+
+fn decode_voxels(table: &mut Reader) -> Result<Voxels, String> {
+    let mut voxels = Voxels::default();
+    let side = |count: u32| count.clamp(1, MOST_A_SIDE);
+    let mut most = u32::MAX;
+    table.count("voxels", &mut most)?;
+    let counts = table.counts("voxel_grid")?;
+    match counts[..] {
+        [] if most != u32::MAX => voxels.grid = Grid::Cubes(side(most)),
+        [] => {}
+        [across, up, along] => voxels.grid = Grid::Counts([across, up, along].map(side)),
+        _ => return Err(table.wrong("voxel_grid", "three numbers")),
+    }
+    table.count("coverage", &mut voxels.coverage)?;
+    voxels.coverage = voxels.coverage.min(100);
+    table.count("colors", &mut voxels.colours)?;
+    // Any number of colours can be asked for in the text.
+    voxels.colours = voxels.colours.min(1 << 16);
+    table.flag("smooth", &mut voxels.smooth)?;
+    Ok(voxels)
 }
 
 fn decode(document: &DocumentMut) -> Result<Settings, String> {
@@ -343,6 +387,12 @@ mod tests {
                     auto: Some(Auto::Billboard),
                     origin: Origin::File("Rock.lod2.usdz".into()),
                     atlas: 512,
+                    voxels: Voxels {
+                        grid: Grid::Counts([8, 4, 6]),
+                        coverage: 30,
+                        colours: 0,
+                        smooth: true,
+                    },
                 },
                 Lod::from_file(Origin::None),
             ],
