@@ -75,7 +75,6 @@ pub fn status(context: &mut Context, args: Args) -> Answer {
             "side_m": metres(map.side_m()),
             "spacing_m": map.step_m,
             "water_level": metres(map.water_level),
-            "forest": map.forest,
             "vista": vista_name(map.vista.kind),
             "trees_placed_by_hand": map.trees.placed.len(),
             "ground_layers": layers,

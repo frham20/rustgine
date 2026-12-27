@@ -364,7 +364,6 @@ mod tests {
     /// The trees that the forest sows for each tree of `biome`, on a plain.
     fn sown(biome: Biome) -> Vec<usize> {
         let mut map = TerrainMap::flat(2048.0, 16.0);
-        map.forest = true;
         // The plain stands 50 m above the water, where the forest grows.
         map.water_level = map.heights[0] - 50.0;
         map.ground = meadow_of(biome);
@@ -407,7 +406,6 @@ mod tests {
             ..tree(100.0)
         };
         let mut map = TerrainMap::flat(2048.0, 16.0);
-        map.forest = true;
         map.water_level = map.heights[0] - 50.0;
         map.ground = meadow_of(Biome {
             trees: vec![rock],

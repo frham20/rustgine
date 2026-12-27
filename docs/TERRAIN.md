@@ -8,7 +8,7 @@
 * A sample takes 4 bytes in the map, 4 in the copy of the renderer and about 9.3 of video memory (heights, normals and their mips), and 4 more while there are roads. There is no streaming: the largest maps take about 540 MB of memory and 630 MB of video memory.
 * `TerrainMap::with_spacing` (`resample.rs`) gives a map another spacing: cubic interpolation of the natural relief, or the mean around each sample for a coarser grid, then the roads are carved again.
 * `flow_factor`: water is followed on a grid of at most 2 048 cells, of 3 m or more, because that work is sequential. A dense map gives it one sample in 2, 4 or 8.
-* Default map (`TerrainMap::default`): flat, dry, 1 km, 1 024 cells (0.98 m), ground 200 m, water level 165 m, no automatic forest, with the default vista, the sea (the ground sinks into the water beyond its edge). New and the generator start from the same vista.
+* Default map (`TerrainMap::default`): flat, dry, 1 km, 1 024 cells (0.98 m), ground 200 m, water level 165 m, with the default vista, the sea (the ground sinks into the water beyond its edge). New and the generator start from the same vista.
 * `height_at` is bilinear and clamped. `floor::Floor::ground` is the highest of the bilinear surface and both triangulations, and uses `Surroundings` outside the map. On a road it is the deck or the shoulder.
 * **Every write returns a `DirtyRect`** (`min` included, `max` excluded); readers refresh only that. A change of `cells` or `step_m` needs a full rebuild.
 
@@ -111,7 +111,7 @@ A map is saved as two files: `Name.map.toml`, a text ([rules](CONTENT.md#text-fi
 
 | In the text | What it holds |
 |---|---|
-| `[terrain]` | `cells`, `step_m`, `water_level`, `forest` |
+| `[terrain]` | `cells`, `step_m`, `water_level` |
 | `[rivers]` | `size`, `source_km2`. Absent on a map without rivers |
 | `[vista]` | `kind` (`mountains`, `hills`, `flat` or `water`), `seed` and the other numbers of `VistaParams` |
 | `[atmosphere]` | The keys of `Atmosphere::visit`. Absent for the default one |
@@ -141,7 +141,7 @@ Magic `RGTERRAN`, `u32` version, `u32` cells, `f32` spacing, `f32` water level, 
 | 2 | sediment, the same | none |
 | 4 | river size and source (2 × `f32`): the map has rivers | no river, or the default ones with flag 1 |
 | 8 | placed trees and erased discs | none |
-| 16 | no automatic forest | forest |
+| 16 | no automatic forest; read, never written, and not followed | |
 | 32 | vista (2 × `u32`, 7 × `f32`). Always written | mountains (`VistaParams::mountains()`): a file without it was made before the sea was the default |
 | 64 | tree of the forest, as maps kept it before biomes: the 20 parameters of `ConiferParams::visit`, one word each (`f32`, or `u32` for a count). Read, never written | no tree |
 | 128 | the biome, after the trees placed by hand (and their species) and up to the checksum: a `u32` count of trees, the names, the models with flag 16384, then the numbers of `Biome::visit` (`biomes/binary.rs`) | no biome, or the one-tree biome of flag 64. It is read as the biome of the layer of the default ground |

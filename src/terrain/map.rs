@@ -43,8 +43,8 @@ pub struct TerrainMap {
     /// write copies them first if one still does (`Arc::make_mut`).
     pub heights: Arc<Vec<f32>>,
     pub water_level: f32,
-    /// The automatic forest grows where the ground allows it. The trees placed by
-    /// hand do not depend on it.
+    /// The forest of the biomes is sown by itself. Off only on the test patch of the
+    /// biome editor, whose trees are all placed by hand; no map file keeps it.
     pub forest: bool,
     /// The settings of the rivers and lakes above the water level. None for a map without
     /// any, as a flat one.
@@ -131,11 +131,9 @@ impl TerrainMap {
         map
     }
 
-    /// A level plain above its water level, without automatic forest.
+    /// A level plain above its water level.
     pub fn flat(side_m: f32, step_m: f32) -> Self {
-        let mut map = Self::from_fn(side_m, step_m, FLAT_WATER_M, |_| FLAT_HEIGHT_M);
-        map.forest = false;
-        map
+        Self::from_fn(side_m, step_m, FLAT_WATER_M, |_| FLAT_HEIGHT_M)
     }
 
     /// Height samples per side.

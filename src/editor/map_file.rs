@@ -13,7 +13,7 @@
 //! - with bit 3, the trees placed by hand: a `u32` count of trees, a `u32` count
 //!   of erased discs, then each tree as world X, world Z and height and each disc
 //!   as world X, world Z and radius, all `f32`. Files without it have none;
-//! - bit 4 says that the map has no automatic forest;
+//! - bit 4 said that the map had no automatic forest: read, never written;
 //! - with bit 5, the vista, after the river settings: its kind and seed as two
 //!   `u32`, then its height, scale, roughness, blend, foot, depth and shore width
 //!   as seven `f32`. Files without it have the mountains that maps had before the sea became the
@@ -182,7 +182,6 @@ fn write(map: &TerrainMap, road_bytes: &[u8], entity_bytes: &[u8], path: &Path) 
     let biome = binary_biome(map);
     let flags = if map.rivers.is_some() { RIVERS } else { 0 }
         | if map.trees.is_empty() { 0 } else { TREES }
-        | if map.forest { 0 } else { NO_FOREST }
         // Always written: a file without a vista is one of the maps that were made
         // before the sea was the default, and has mountains.
         | VISTA
@@ -547,7 +546,7 @@ fn load_binary(path: &Path) -> Result<(TerrainMap, World)> {
         step_m,
         heights: std::sync::Arc::new(heights),
         water_level,
-        forest: flags & NO_FOREST == 0,
+        forest: true,
         rivers,
         trees,
         vista,
@@ -873,7 +872,6 @@ mod tests {
         let rock = crate::ecs::id::ModelId::from_bits(7).unwrap();
         biome.trees.push(BiomeTree::model("Rock", rock));
         let path = temporary("biome");
-        map.forest = false;
         map.water_level = 12.5;
         map.rivers = Some(RiverParams::default());
         text_keeps(&map, &World::default(), "biome");

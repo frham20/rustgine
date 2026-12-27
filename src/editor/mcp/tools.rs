@@ -356,11 +356,10 @@ pub fn list_all() -> Value {
         ),
         tool(
             "set_terrain",
-            "Changes the water level, the automatic forest and what lies beyond the edge of \
+            "Changes the water level and what lies beyond the edge of \
              the map.",
             json!({
                 "water_level": number("Metres."),
-                "forest": flag("Whether the forests of the biomes grow by themselves."),
                 "vista": object("As in generate_terrain."),
             }),
             &[],

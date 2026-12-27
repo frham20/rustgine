@@ -214,10 +214,9 @@ pub fn get(context: &mut Context, args: Args) -> Answer {
 }
 
 pub fn set(context: &mut Context, args: Args) -> Answer {
-    args.only(&["water_level", "forest", "vista"])?;
+    args.only(&["water_level", "vista"])?;
     let state = &mut *context.state;
     let water = args.number("water_level")?.map(|w| w.clamp(0.0, 5_000.0));
-    let forest = args.flag("forest")?;
     let mut vista = state.map.vista;
     if let Some(given) = args.object("vista")? {
         set_vista(&mut vista, given)?;
@@ -228,17 +227,14 @@ pub fn set(context: &mut Context, args: Args) -> Answer {
         state.unsaved = true;
     }
     let water = water.unwrap_or(state.map.water_level);
-    let forest = forest.unwrap_or(state.map.forest);
-    if water != state.map.water_level || forest != state.map.forest {
+    if water != state.map.water_level {
         let mut map = state.map.clone();
         map.water_level = water;
-        map.forest = forest;
         state.history.replace(&mut state.map, map);
         state.mark_replaced();
     }
     Ok(Outcome::json(&json!({
         "water_level": rounded(state.map.water_level),
-        "forest": state.map.forest,
         "vista": vista_name(state.map.vista.kind),
     })))
 }

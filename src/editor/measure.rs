@@ -339,7 +339,6 @@ impl Measure {
                     let waves = (p.x * 0.0061).sin() + (p.y * 0.0073 + p.x * 0.002).cos();
                     200.0 + high * (1.0 + 0.5 * waves)
                 });
-                m.forest = false;
             }
             // The grass that is measured.
             m.ground.wear_on_base(Biome::default());

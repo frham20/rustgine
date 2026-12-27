@@ -9,7 +9,6 @@
 //! cells = 2560
 //! step_m = 1.953125
 //! water_level = 0.0
-//! forest = true
 //!
 //! [rivers]                  # none on a map without rivers
 //! size = 1.0
@@ -159,7 +158,6 @@ fn terrain_table(map: &TerrainMap) -> Table {
     table["cells"] = text_file::integer(map.cells);
     table["step_m"] = text_file::number(map.step_m);
     table["water_level"] = text_file::number(map.water_level);
-    table["forest"] = text_file::flag(map.forest);
     table
 }
 
@@ -709,9 +707,10 @@ fn decode(document: &DocumentMut) -> Result<Decoded, String> {
     let mut cells = 0;
     terrain.count("cells", &mut cells)?;
     let step_m = required(&mut terrain, "step_m")?;
-    let (mut water_level, mut forest) = (0.0, true);
+    let mut water_level = 0.0;
     terrain.number("water_level", &mut water_level)?;
-    terrain.flag("forest", &mut forest)?;
+    // Older maps could switch the automatic forest off.
+    terrain.flag("forest", &mut true)?;
     terrain.finish()?;
     let mut rivers = None;
     if let Some(mut table) = file.table("rivers")? {
@@ -736,7 +735,7 @@ fn decode(document: &DocumentMut) -> Result<Decoded, String> {
         step_m,
         heights: Default::default(),
         water_level,
-        forest,
+        forest: true,
         rivers,
         trees,
         vista,
