@@ -22,7 +22,6 @@ const VIEW_MODES: [(ViewMode, &str, &str); 2] = [
         "The lit model, dimmed, under the edges of its triangles.",
     ),
 ];
-const LEVELS: [&str; crate::models::model::MAX_LEVELS] = ["LOD 0", "LOD 1", "LOD 2", "LOD 3"];
 
 /// Draws the preview in the view of the workspace.
 pub fn draw(sketch: &Sketch, state: &mut EditorState, models: &Models, pane: &mut Pane) {
@@ -90,9 +89,12 @@ pub fn toolbar(ui: &Ui, library: &mut ModelLibrary, view: &mut ModelView) {
             }
             ui.tooltip(help);
         }
-        for (level, name) in LEVELS.into_iter().enumerate().take(facts.levels.len()) {
+        // Numbers alone, so that a model with all the levels it can have fits in the bar.
+        ui.same_line();
+        ui.text("LOD");
+        for level in 0..facts.levels.len() {
             ui.same_line();
-            if ui.toggle_button(name, view.level == level) {
+            if ui.toggle_button(&format!("{level}##preview_lod"), view.level == level) {
                 view.level = level;
             }
             ui.tooltip("This level of detail, whatever the distance.");

@@ -5,7 +5,7 @@
 //! pieces cannot be simplified: there are fewer of them, each larger, which keeps
 //! what they cover.
 
-use super::model::{Distances, Level, Material, Part, Vertex, MAX_LEVELS};
+use super::model::{Distances, Level, Material, Part, Vertex};
 use glam::Vec3;
 use meshopt::{simplify_with_attributes_and_locks_decoder, SimplifyOptions};
 use rayon::prelude::*;
@@ -25,8 +25,9 @@ const MIN_AREA: f32 = 0.7;
 /// triangles on average.
 const MIN_PIECES: usize = 64;
 const PIECE_TRIANGLES: usize = 32;
-/// Of how many scattered pieces one is left, for each level that is made.
-const ONE_IN: [usize; MAX_LEVELS - 1] = [2, 5, 9];
+/// Of how many scattered pieces one is left, for each level that is made of a source that
+/// has only one.
+const ONE_IN: [usize; 3] = [2, 5, 9];
 
 /// The levels that can follow `finest`, each with the distance where it begins.
 pub fn coarser(finest: &Level, materials: &[Material], radius_m: f32) -> Vec<(f32, Level)> {

@@ -13,7 +13,7 @@
 // The list of a view is one run of `treeCount` indices, the levels one after the other, so that a
 // tree is in at most one level and the list always has the room.
 //
-// A model has at most four levels of detail, which end as its own file says.
+// A model has at most eight levels of detail, which end as its own file says.
 struct Stand {
     float3 center;
     uint first;
@@ -30,13 +30,13 @@ StructuredBuffer<uint3> parts : register(t9);
 RWStructuredBuffer<uint> counts : register(u0);
 RWStructuredBuffer<uint> treeList : register(u1);
 RWByteAddressBuffer draws : register(u2);
-// The distances at which the levels of the model give way to the next: the ends of the first
-// two, then those of the last two.
+// The distances at which the levels of the model give way to the next, come first: the ends
+// of the first four, then those of the last four.
 cbuffer ForestCull : register(b1) {
+    float4 nearEnds;
+    float4 farEnds;
     uint standCount;
     uint treeCount;
-    float2 nearEnds;
-    float2 farEnds;
     // What a tree takes of space, for each unit of the last number of its instance: half its width
     // and half its height, and how far above its foot its middle is.
     float halfWidth;
@@ -55,7 +55,7 @@ static const uint FIRST_SHADOW_VIEW = 1;
 static const uint VIEWS = 5;
 // A tree is CULLED, or the number of its level plus one.
 static const uint CULLED = 0;
-static const uint LODS = 4;
+static const uint LODS = 8;
 // The farthest shadow cascade reaches over the whole map, and its texels are
 // wider than a crown. Trees beyond this distance cast no shadow.
 static const uint LAST_CASCADE = 3;
@@ -110,7 +110,8 @@ uint classify(float4 tree, uint view, float4x4 projection) {
     float3 offset = center - camera.xyz;
     float distanceSquared = dot(offset, offset);
     if (view >= FIRST_SHADOW_VIEW && beyondShadowReach(view, distanceSquared)) return CULLED;
-    float ends[LODS] = { nearEnds.x, nearEnds.y, farEnds.x, farEnds.y };
+    float ends[LODS] = { nearEnds.x, nearEnds.y, nearEnds.z, nearEnds.w,
+        farEnds.x, farEnds.y, farEnds.z, farEnds.w };
     [unroll] for (uint level = 0; level < LODS; ++level) {
         if (distanceSquared < ends[level] * ends[level]) return level + 1;
     }

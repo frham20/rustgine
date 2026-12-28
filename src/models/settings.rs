@@ -68,7 +68,8 @@ pub struct Worn {
 #[derive(Clone, PartialEq, Debug)]
 pub struct Settings {
     pub id: ModelId,
-    pub levels_end_m: Option<[f32; 3]>,
+    /// Where the first levels of the model end, at most `MAX_LEVELS - 1` of them.
+    pub levels_end_m: Option<Vec<f32>>,
     /// 0 for never.
     pub hide_m: Option<f32>,
     /// The level that is a billboard made of the finest one, in place of it and of
@@ -86,7 +87,9 @@ impl Settings {
     pub fn of(model: &Model) -> Self {
         Self {
             id: model.id,
-            levels_end_m: Some(model.distances.ends_m),
+            levels_end_m: Some(
+                model.distances.ends_m[..model.levels.len().saturating_sub(1)].to_vec(),
+            ),
             hide_m: Some(model.distances.hide_m.unwrap_or(0.0)),
             // A model does not say which of its levels was asked for.
             billboard_lod: None,
@@ -129,7 +132,10 @@ impl Settings {
     /// the others those of `own`.
     pub fn distances(&self, own: Distances, levels: usize) -> Distances {
         let mut distances = own;
-        distances.ends_m = self.levels_end_m.unwrap_or(distances.ends_m);
+        let said = self.levels_end_m.iter().flatten();
+        for (end, &said) in distances.ends_m.iter_mut().zip(said) {
+            *end = said;
+        }
         if let Some(hide) = self.hide_m {
             distances.hide_m = (hide > 0.0).then_some(hide);
         }
@@ -154,8 +160,12 @@ impl Settings {
 fn document(settings: &Settings, name_of: &dyn Fn(MaterialId) -> Option<String>) -> DocumentMut {
     let mut out = text_file::new(VERSION);
     out["id"] = text_file::identity(settings.id.bits());
-    if let Some(ends) = settings.levels_end_m {
-        out["levels_end_m"] = text_file::numbers(&ends);
+    if let Some(ends) = settings
+        .levels_end_m
+        .as_ref()
+        .filter(|ends| !ends.is_empty())
+    {
+        out["levels_end_m"] = text_file::numbers(ends);
     }
     if let Some(hide) = settings.hide_m {
         out["hide_m"] = text_file::number(hide);
@@ -292,8 +302,7 @@ fn decode(document: &DocumentMut) -> Result<Settings, String> {
         .identity("id")?
         .and_then(ModelId::from_bits)
         .ok_or("It has no `id`.")?;
-    let mut ends = [f32::NAN; 3];
-    file.numbers("levels_end_m", &mut ends)?;
+    let ends = file.number_list("levels_end_m", MAX_LEVELS - 1)?;
     let mut hide = f32::NAN;
     file.number("hide_m", &mut hide)?;
     let mut billboard = 0;
@@ -324,7 +333,7 @@ fn decode(document: &DocumentMut) -> Result<Settings, String> {
     Ok(Settings {
         id,
         // A number that was read is finite.
-        levels_end_m: ends[0].is_finite().then_some(ends),
+        levels_end_m: ends,
         hide_m: hide.is_finite().then_some(hide),
         // The finest level is never a billboard.
         billboard_lod: (billboard > 0).then_some(billboard.min(MAX_LEVELS as u32 - 1)),
@@ -374,7 +383,7 @@ mod tests {
     fn the_settings_of_a_model_are_read_back() {
         let settings = Settings {
             id: ModelId::random(),
-            levels_end_m: Some([10.0, 20.0, 30.0]),
+            levels_end_m: Some(vec![10.0, 20.0, 30.0]),
             hide_m: Some(0.0),
             billboard_lod: Some(2),
             lods: vec![

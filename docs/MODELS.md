@@ -17,7 +17,7 @@ A level can be a [billboard](#billboards-modelsimpostorrs): its `Material` has t
 
 There are no tangents: the basis of a normal map comes from the derivatives of the position and the texture coordinates in the pixel shader (`bumped`, `model.hlsl`).
 
-A new model of radius r (half the diagonal of its box) gets 20 r, 50 r and 120 r for its levels and is not drawn past 400 r, where it is about five pixels high on a screen of 1080 lines. `Distances::ordered` keeps each distance at least as far as the one before; `fitted` does so for the levels that the model has, when they are edited.
+A new model of radius r (half the diagonal of its box) gets 20 r, 50 r, 120 r, 180 r, 240 r, 300 r and 350 r for its levels, as many of them as it has, and is not drawn past 400 r, where it is about five pixels high on a screen of 1080 lines. `Distances::ordered` keeps each distance at least as far as the one before; `fitted` does so for the levels that the model has, when they are edited.
 
 Limits: 5 million triangles per level, 256 materials, 255 bones, pictures of 2048 pixels a side (larger ones are halved at the import, colours in linear light).
 
@@ -53,7 +53,7 @@ Left out, with a remark that the Model window shows: shapes that are not meshes 
 
 ## The levels of a model (`models/lods.rs`)
 
-Levels can be added and removed by hand in the Model panel, up to four in all. LOD 0 is the file of the model. Each of the others is, as chosen:
+Levels can be added and removed by hand in the Model panel, up to eight in all (those of the file included). LOD 0 is the file of the model. Each of the others is, as chosen:
 
 | Level | What is drawn |
 |---|---|
@@ -64,7 +64,7 @@ Levels can be added and removed by hand in the Model panel, up to four in all. L
 | **Auto-generated**, **Billboard** | a [billboard](#billboards-modelsimpostorrs) of LOD 0, with an atlas of the width chosen |
 | **Auto-generated**, **Voxels** | LOD 0 cut into [voxels](#voxels-modelsvoxelsrs), with the settings chosen |
 
-A level that cannot be had (a file that is missing or cannot be read, a mesh of which nothing is left) is drawn as the one before, and the Model panel says why. So is a level from a file whose size is very unlike that of LOD 0, to catch a wrong unit, though it is drawn. A new level is added after the last, as a made mesh; removing one gives its distance to the level before and deletes the copy of its file. Ticking **Auto-generated** keeps the file of a level, so that unticking it brings it back.
+A level that cannot be had (a file that is missing or cannot be read, a mesh of which nothing is left) is drawn as the one before, and the Model panel says why. So is a level from a file whose size is very unlike that of LOD 0, to catch a wrong unit, though it is drawn. A new level is added after the last, as a made mesh, before the distance where the model is hidden; removing one gives its distance to the level before and deletes the copy of its file. Ticking **Auto-generated** keeps the file of a level, so that unticking it brings it back.
 
 The changes are made on a thread of their own (`ModelLibrary::change`): the file is copied, what the list asks for is made and cached, and then the text is written, with every level under `[[lods]]`. A model without that list has the levels of its file, those that were made among them.
 
@@ -121,7 +121,7 @@ The editor gives the renderer, each frame, the copies that the entities show: `S
 ```toml
 version = 1
 id = "4be1c07a99d2305f"
-levels_end_m = [45.0, 110.0, 240.0]
+levels_end_m = [45.0, 110.0, 240.0] # where each level but the last ends, at most 7
 hide_m = 900.0            # 0 for a model that is never hidden
 billboard_lod = 2         # LOD 2 is a billboard; left out without one
 
@@ -152,9 +152,9 @@ A distance that the file lacks is the one that the size of the model gives. A ma
 
 The geometry is cooked from the source into the [cache](CONTENT.md#the-cache-cachers) as an `.rgmodel` when it is first asked for. Writing over the USD file in the content folder, as by exporting to it, cooks it again and shows on its own.
 
-## File `.rgmodel` (`models/file.rs`, version 6, little-endian)
+## File `.rgmodel` (`models/file.rs`, version 7, little-endian)
 
-Magic `RGMODEL\0`, `u32` version, `u64` identity, `u64` length and FNV-1a checksum (over words of 8 bytes) of the rest; then the source, the remarks, the distances, the box, the materials, the bones, the levels and the pictures as PNG. The head of the file gives the layout. Version 3 adds to each material the identity of the material of the library. Version 4 adds the `Shading` of each material. Version 5 adds how many of the last levels were made by simplification. Versions 4 and 5 also hold a height and an optional shade for each vertex of a level, which the conifers that the forest once grew had: version 6 leaves them out, and they are read past in the older ones. It is the form of a cooked model, and the source of a model that has no USD file to keep. Versions 1 (without bones) to 5 are still read. A model has at most four levels. `load` checks the length, the checksum, the counts, the indices and that every number is finite; `save` writes a temporary file and renames it.
+Magic `RGMODEL\0`, `u32` version, `u64` identity, `u64` length and FNV-1a checksum (over words of 8 bytes) of the rest; then the source, the remarks, the distances, the box, the materials, the bones, the levels and the pictures as PNG. The head of the file gives the layout. Version 3 adds to each material the identity of the material of the library. Version 4 adds the `Shading` of each material. Version 5 adds how many of the last levels were made by simplification. Versions 4 and 5 also hold a height and an optional shade for each vertex of a level, which the conifers that the forest once grew had: version 6 leaves them out, and they are read past in the older ones. It is the form of a cooked model, and the source of a model that has no USD file to keep. Version 7 holds seven distances, the older ones three. Versions 1 (without bones) to 6 are still read. A model has at most eight levels. `load` checks the length, the checksum, the counts, the indices and that every number is finite; `save` writes a temporary file and renames it.
 
 ## Library (`editor/model_library.rs`)
 

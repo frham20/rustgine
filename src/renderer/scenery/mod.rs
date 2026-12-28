@@ -340,7 +340,7 @@ impl Scenery {
 /// What culling needs to know of the copies of a grove, besides where they are.
 struct Cull {
     /// Where each level gives way to the next.
-    ends: [f32; 4],
+    ends: [f32; MAX_LEVELS],
     /// As `ForestCull` in forest_cull.hlsl.
     half_width: f32,
     center_height: f32,
@@ -362,15 +362,15 @@ impl Cull {
 
     fn constants(&self, stands: u32, trees: u32) -> [u32; FOREST_CONSTANTS as usize] {
         let mut params = [0; FOREST_CONSTANTS as usize];
-        params[..2].copy_from_slice(&[stands, trees]);
-        params[2..6].copy_from_slice(&self.ends.map(f32::to_bits));
+        params[..MAX_LEVELS].copy_from_slice(&self.ends.map(f32::to_bits));
+        params[MAX_LEVELS..MAX_LEVELS + 2].copy_from_slice(&[stands, trees]);
         let space = [
             self.half_width,
             self.center_height,
             self.half_height,
             self.stand_reach,
         ];
-        params[6..].copy_from_slice(&space.map(f32::to_bits));
+        params[MAX_LEVELS + 2..].copy_from_slice(&space.map(f32::to_bits));
         params
     }
 }

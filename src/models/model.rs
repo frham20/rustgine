@@ -4,7 +4,7 @@ use crate::ecs::id::{MaterialId, ModelId};
 use glam::{Mat4, Vec3};
 
 /// The most levels of detail of a model.
-pub const MAX_LEVELS: usize = 4;
+pub const MAX_LEVELS: usize = 8;
 /// The most triangles that a level may have, and the most materials and pictures
 /// of a model: a file that goes past them is refused rather than fill the memory.
 pub const MAX_TRIANGLES: usize = 5_000_000;
@@ -200,7 +200,7 @@ impl Distances {
     pub fn for_radius(radius_m: f32) -> Self {
         let at = |radii: f32| (radii * radius_m).clamp(1.0, MAX_DISTANCE_M);
         Self {
-            ends_m: [20.0, 50.0, 120.0].map(at),
+            ends_m: [20.0, 50.0, 120.0, 180.0, 240.0, 300.0, 350.0].map(at),
             hide_m: Some(at(400.0)),
         }
         .ordered()
@@ -238,7 +238,7 @@ impl Distances {
 
     /// The distances as the culling of the forest takes them, for a model of `levels`
     /// levels: the level of a copy is the first whose end it is nearer than, and past the
-    /// fourth it is not drawn.
+    /// last it is not drawn.
     pub fn level_ends(&self, levels: usize) -> [f32; MAX_LEVELS] {
         // Far enough for any map, and its square is still a number.
         let mut ends = [self.hide_m.unwrap_or(1.0e9); MAX_LEVELS];
@@ -350,7 +350,7 @@ mod tests {
     fn the_ends_of_the_culling_give_the_same_levels() {
         for hide_m in [Some(300.0), None] {
             let distances = Distances {
-                ends_m: [50.0, 100.0, 200.0],
+                ends_m: [50.0, 100.0, 200.0, 210.0, 220.0, 250.0, 260.0],
                 hide_m,
             };
             for levels in 1..=MAX_LEVELS {

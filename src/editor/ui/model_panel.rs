@@ -283,7 +283,7 @@ fn levels(ui: &Ui, column: f32, facts: &Facts) -> (Option<Distances>, Option<Ask
     };
     tooltip(
         ui,
-        "One more level after the last, up to four in all. It starts as a mesh made from \
+        "One more level after the last, up to eight in all. It starts as a mesh made from \
          LOD 0.",
     );
     if add && count < MAX_LEVELS {

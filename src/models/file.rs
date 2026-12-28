@@ -38,7 +38,7 @@ use std::{fs, io, path::Path};
 
 pub const EXTENSION: &str = "rgmodel";
 const MAGIC: [u8; 8] = *b"RGMODEL\0";
-const VERSION: u32 = 6;
+const VERSION: u32 = 7;
 /// The first version with bones.
 const BONES_VERSION: u32 = 2;
 /// The first version whose materials can be those of the library.
@@ -49,6 +49,8 @@ const SHADING_VERSION: u32 = 4;
 const MADE_VERSION: u32 = 5;
 /// The first version without the height and the shades of the trees that the program grew.
 const PLAIN_VERSION: u32 = 6;
+/// The first version with eight levels: before it, three distances were held.
+const EIGHT_VERSION: u32 = 7;
 const HEADER_BYTES: usize = 36;
 const NO_PICTURE: u32 = u32::MAX;
 const NO_PARENT: u32 = u32::MAX;
@@ -379,7 +381,15 @@ fn read_materials(reader: &mut Reader, version: u32) -> Result<Vec<Material>, St
 fn decode(bytes: &[u8]) -> Result<Model, String> {
     let (version, id, mut reader) = open(bytes)?;
     let (source, warnings) = read_origin(&mut reader)?;
-    let ends_m = reader.floats()?;
+    let ends_m = if version >= EIGHT_VERSION {
+        reader.floats()?
+    } else {
+        let [first, second, third] = reader.floats()?;
+        // Those past them are of no level that such a model has.
+        let mut ends = [third; MAX_LEVELS - 1];
+        ends[..2].copy_from_slice(&[first, second]);
+        ends
+    };
     let [hide] = reader.floats()?;
     let distances = Distances {
         ends_m,

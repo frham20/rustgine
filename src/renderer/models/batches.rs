@@ -208,7 +208,7 @@ mod tests {
                 center: Vec3::ZERO,
                 radius: 2.0,
                 distances: Distances {
-                    ends_m: [100.0, 200.0, 300.0],
+                    ends_m: [100.0, 200.0, 300.0, 400.0, 500.0, 600.0, 700.0],
                     hide_m: Some(1000.0),
                 },
                 levels: 3,

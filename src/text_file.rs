@@ -132,6 +132,15 @@ impl<'a> Reader<'a> {
         Ok(())
     }
 
+    /// A list of at most `most` numbers.
+    pub fn number_list(&mut self, key: &str, most: usize) -> Result<Option<Vec<f32>>, String> {
+        let expected = format!("a list of at most {most} numbers");
+        self.take(key, &expected, |item| {
+            let numbers: Option<Vec<f32>> = item.as_array()?.iter().map(to_number).collect();
+            numbers.filter(|numbers| numbers.len() <= most)
+        })
+    }
+
     pub fn text(&mut self, key: &str) -> Result<Option<&'a str>, String> {
         self.take(key, "a text in quotes", Item::as_str)
     }

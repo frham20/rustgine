@@ -178,7 +178,10 @@ fn asset_values() -> Vec<(&'static str, Value)> {
         ),
         (
             "levels_end_m",
-            color("Model: distances in metres at which its first three levels of detail end."),
+            color(
+                "Model: distances in metres at which its levels of detail end, the finest \
+                 first, at most 7. Those left out stay.",
+            ),
         ),
         (
             "hide_m",
@@ -187,7 +190,7 @@ fn asset_values() -> Vec<(&'static str, Value)> {
         (
             "billboard_lod",
             number(
-                "Model: level of detail, 1 to 3, that is a billboard turned to the camera with \
+                "Model: level of detail, 1 to 7, that is a billboard turned to the camera with \
                  views of the finest level; 0 for none.",
             ),
         ),

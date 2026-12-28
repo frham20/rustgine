@@ -67,10 +67,10 @@ pub const HORIZON_ROOT: u32 = 23;
 /// The root constant of the passes that have no cascade to name: the size of a
 /// bloom level, or the number of levels that the output adds.
 pub const PASS_CONSTANT_ROOT: u32 = 1;
-/// The root constants of the forest's culling: the number of stands and of trees, the distances
-/// at which the levels of a tree end and the space that a tree takes, as `ForestCull` in
-/// `forest_cull.hlsl`.
-pub const FOREST_CONSTANTS: u32 = 10;
+/// The root constants of the forest's culling: the distances at which the levels of a tree
+/// end, the number of stands and of trees and the space that a tree takes, as `ForestCull`
+/// in `forest_cull.hlsl`.
+pub const FOREST_CONSTANTS: u32 = 14;
 
 pub const INDEXED_INSTANCE_STRIDE: u32 =
     (size_of::<u32>() + size_of::<D3D12_DRAW_INDEXED_ARGUMENTS>()) as u32;

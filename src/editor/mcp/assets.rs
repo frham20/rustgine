@@ -493,7 +493,11 @@ fn model_value(state: &EditorState, asset: &Asset) -> Result<Value, String> {
         "source": model.source,
         "size_m": (model.max - model.min).to_array().map(rounded),
         "levels": levels,
-        "levels_end_m": model.distances.ends_m.map(rounded),
+        "levels_end_m": model.distances.ends_m[..model.levels.len().saturating_sub(1)]
+            .iter()
+            .copied()
+            .map(rounded)
+            .collect::<Vec<_>>(),
         "hide_m": rounded(model.distances.hide_m.unwrap_or(0.0)),
         "billboard_lod": model.billboard_level().unwrap_or(0),
         "materials": materials,
@@ -703,10 +707,17 @@ fn edit_model(state: &mut EditorState, asset: &Asset, args: Args) -> Result<(), 
     let ends = args.list("levels_end_m")?;
     if !ends.is_empty() {
         let ends: Option<Vec<f32>> = ends.iter().map(super::args::number).collect();
-        let Some(&[first, second, third]) = ends.as_deref() else {
-            return Err("`levels_end_m` is three distances.".into());
+        let Some(ends) = ends.filter(|ends| ends.len() < MAX_LEVELS) else {
+            let most = MAX_LEVELS - 1;
+            return Err(format!("`levels_end_m` is at most {most} distances."));
         };
-        settings.levels_end_m = Some([first, second, third].map(|end| end.max(0.0)));
+        // The levels whose distance is not given keep theirs.
+        let mut all = model.distances.ends_m;
+        for (end, given) in all.iter_mut().zip(&ends) {
+            *end = given.max(0.0);
+        }
+        let used = model.levels.len().saturating_sub(1).max(ends.len());
+        settings.levels_end_m = Some(all[..used].to_vec());
     }
     if let Some(hide) = args.number("hide_m")? {
         settings.hide_m = Some(hide.max(0.0));

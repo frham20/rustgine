@@ -120,7 +120,11 @@ pub fn with_one_more(mut distances: Distances, levels: usize, radius_m: f32) -> 
     if last < distances.ends_m.len() {
         let start = last.checked_sub(1).map_or(0.0, |at| distances.ends_m[at]);
         let usual = Distances::for_radius(radius_m).ends_m[last];
-        let end = usual.max(start * 1.5).min(MAX_DISTANCE_M);
+        let mut end = usual.max(start * 1.5).min(MAX_DISTANCE_M);
+        // Halfway to where the model is hidden, rather than past it.
+        if let Some(hide) = distances.hide_m.filter(|&hide| start < hide && end >= hide) {
+            end = (start + hide) * 0.5;
+        }
         distances.ends_m[last] = end;
         distances.hide_m = distances.hide_m.map(|hide| {
             if hide > end {
@@ -228,7 +232,7 @@ mod tests {
     #[test]
     fn a_level_is_added_and_removed_with_its_distance() {
         let distances = Distances {
-            ends_m: [20.0, 50.0, 120.0],
+            ends_m: [20.0, 50.0, 120.0, 180.0, 240.0, 300.0, 350.0],
             hide_m: Some(400.0),
         };
         let more = with_one_more(distances, 2, 1.0);
@@ -243,6 +247,17 @@ mod tests {
         assert_eq!(less.ends_m[0], 20.0);
         assert_eq!(less.hide_m, Some(400.0));
         assert_eq!(less.level_at(399.0, 2), Some(1));
+    }
+
+    #[test]
+    fn a_model_takes_levels_up_to_the_most_without_being_drawn_farther() {
+        let mut distances = Distances::for_radius(1.0);
+        for levels in 1..MAX_LEVELS {
+            distances = with_one_more(distances.fitted(levels), levels, 1.0);
+        }
+        assert_eq!(distances.hide_m, Some(400.0));
+        assert!(distances.ends_m.windows(2).all(|pair| pair[0] < pair[1]));
+        assert_eq!(distances.level_at(399.0, MAX_LEVELS), Some(MAX_LEVELS - 1));
     }
 
     #[test]

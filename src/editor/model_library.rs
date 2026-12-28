@@ -438,20 +438,23 @@ impl ModelLibrary {
         else {
             return Ok(());
         };
-        let (id, distances) = (*id, facts.distances);
+        let (id, distances, levels) = (*id, facts.distances, facts.lods.len());
         let path = self.path(id).ok_or("The model is missing.")?;
         let mut settings = settings::load(&path)?;
         // A level of the list that is simplified for where it begins is made again
         // when that moves.
         let remade = settings.lods.iter().enumerate().skip(1).any(|(at, lod)| {
-            let before = settings.levels_end_m.map(|ends| ends[at - 1]);
-            lod.auto == Some(Auto::Mesh) && before != Some(distances.ends_m[at - 1])
+            let before = settings
+                .levels_end_m
+                .as_ref()
+                .and_then(|ends| ends.get(at - 1));
+            lod.auto == Some(Auto::Mesh) && before != Some(&distances.ends_m[at - 1])
         });
         if remade {
             let lods = settings.lods.clone();
             return self.set_lods(lods, distances);
         }
-        settings.levels_end_m = Some(distances.ends_m);
+        settings.levels_end_m = Some(distances.ends_m[..levels.saturating_sub(1)].to_vec());
         settings.hide_m = Some(distances.hide_m.unwrap_or(0.0));
         // The materials do not change, so the comments that name them stay.
         write_settings(&settings, &path, &|_| None)?;
@@ -1008,9 +1011,9 @@ fn deposited(
 
 /// Has the text have this list of levels, drawn this far.
 fn list(settings: &mut Settings, lods: Vec<Lod>, distances: Distances) {
+    settings.levels_end_m = Some(distances.ends_m[..lods.len().saturating_sub(1)].to_vec());
     settings.lods = lods;
     settings.billboard_lod = None;
-    settings.levels_end_m = Some(distances.ends_m);
     settings.hide_m = Some(distances.hide_m.unwrap_or(0.0));
 }
 
