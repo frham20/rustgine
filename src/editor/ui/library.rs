@@ -248,7 +248,7 @@ pub fn panels(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
             biome_panel::draw(ui, state, &mut library.error);
         }
         Workspace::Models => {
-            let asked = model_panel::draw(ui, &mut state.models, &state.materials);
+            let asked = model_panel::draw(ui, &mut state.models, &state.materials, &state.textures);
             model_preview::toolbar(ui, &mut state.models, &mut state.model_view);
             if let Some(material) = asked {
                 library.open(state, Asset::Material(material));
@@ -281,7 +281,12 @@ pub fn panels(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
 
 /// The windows of the tree editor. Returns the material that they ask to open.
 fn trees(ui: &Ui, state: &mut EditorState) -> Option<MaterialId> {
-    let asked = tree_panel::parameters(ui, &mut state.tree_editor, &state.materials);
+    let asked = tree_panel::parameters(
+        ui,
+        &mut state.tree_editor,
+        &state.materials,
+        &state.textures,
+    );
     tree_preview::toolbar(ui, &mut state.tree_editor);
     asked
 }

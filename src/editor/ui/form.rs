@@ -11,6 +11,7 @@ use super::icons::Icon;
 use crate::{
     ecs::id::EntityId,
     editor::{asset_tree::FolderId, assets::Asset},
+    textures::TextureFile,
 };
 use std::{
     cell::{Cell, RefCell},
@@ -180,6 +181,28 @@ impl Number {
     }
 }
 
+/// A small square that shows what a control or a line refers to.
+#[derive(Clone, PartialEq, Debug)]
+pub enum Thumbnail {
+    /// Nothing is referred to, or it has no picture.
+    Empty,
+    /// The sRGB colour of a look without a texture.
+    Color([f32; 3]),
+    /// The picture of a texture of the library.
+    Texture(TextureFile),
+}
+
+/// A small button at the right end of a line, about what the line names.
+#[derive(Clone, PartialEq, Debug)]
+pub struct LineButton {
+    pub picture: Picture,
+    pub help: String,
+    pub active: bool,
+    pub enabled: bool,
+    /// What the line answers in `chosen` when the button is pressed.
+    pub choice: usize,
+}
+
 /// A button of a row of tools.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Tool {
@@ -219,6 +242,10 @@ pub struct Line {
     pub picture: Option<Picture>,
     /// A square of this sRGB colour before the name.
     pub swatch: Option<[f32; 3]>,
+    /// What the line refers to, before the name.
+    pub thumbnail: Option<Thumbnail>,
+    /// Buttons after the detail.
+    pub buttons: Vec<LineButton>,
     pub name: String,
     /// At the right end, dimmed.
     pub detail: String,
@@ -292,6 +319,8 @@ pub enum Control {
     Choice {
         names: Vec<String>,
         current: usize,
+        /// One for each name, or none at all.
+        thumbnails: Vec<Thumbnail>,
     },
     Color([f32; 3]),
     Tools {
@@ -326,6 +355,19 @@ pub enum Picture {
     Folder,
     FolderOpen,
     NewFolder,
+    /// What acts on the element of a row.
+    Trash,
+    Clear,
+    Edit,
+    Import,
+    Open,
+    Up,
+    Down,
+    Duplicate,
+    Reset,
+    Eye,
+    Unlink,
+    Dice,
     /// The kinds of assets.
     Tree,
     Biome,
@@ -787,8 +829,30 @@ impl Ui {
         picked.filter(|&index| index < count)
     }
 
+    /// A button with a symbol, for what acts on the element of its row. The part of
+    /// `label` before `##` is its name for the screen readers.
+    pub fn icon_button(&self, label: &str, picture: Picture) -> bool {
+        self.push_button(label, false, false, Some(picture))
+    }
+
+    /// The same that stands out while `on`.
+    pub fn toggle_picture(&self, label: &str, picture: Picture, on: bool) -> bool {
+        self.push_button(label, false, on, Some(picture))
+    }
+
     /// One of `names`. Returns whether the user chose one.
     pub fn combo<T: AsRef<str>>(&self, label: &str, current: &mut usize, names: &[T]) -> bool {
+        self.pictured_combo(label, current, names, Vec::new())
+    }
+
+    /// The same, with a small picture of what is chosen and of each choice.
+    pub fn pictured_combo<T: AsRef<str>>(
+        &self,
+        label: &str,
+        current: &mut usize,
+        names: &[T],
+        thumbnails: Vec<Thumbnail>,
+    ) -> bool {
         let id = self.id(label);
         let picked = self.picked(id, names.len());
         *current = picked.unwrap_or(*current);
@@ -797,6 +861,7 @@ impl Ui {
             Control::Choice {
                 names: names.iter().map(|name| name.as_ref().to_owned()).collect(),
                 current: *current,
+                thumbnails,
             },
         );
         picked.is_some()

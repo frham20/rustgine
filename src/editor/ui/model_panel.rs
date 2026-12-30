@@ -3,8 +3,9 @@
 
 use super::{
     file_menu::{choose_path, Dialog},
-    form::{Panel, Ui},
+    form::{Panel, Picture, Thumbnail, Ui},
     panels::{label, logarithmic, section, toggle, tooltip, value_column},
+    thumbnails,
 };
 use crate::{
     ecs::id::MaterialId,
@@ -12,6 +13,7 @@ use crate::{
         assets::Asset,
         material_library::MaterialLibrary,
         model_library::{Facts, ModelLibrary},
+        texture_library::TextureLibrary,
         EditorState,
     },
     models::{
@@ -33,6 +35,7 @@ pub fn draw(
     ui: &Ui,
     library: &mut ModelLibrary,
     materials: &MaterialLibrary,
+    textures: &TextureLibrary,
 ) -> Option<MaterialId> {
     let mut open = None;
     ui.panel(Panel::Model, || {
@@ -57,7 +60,7 @@ pub fn draw(
             None => return,
         };
         let (changed, asked_level) = sections(ui, facts, busy || working);
-        let asked = material_rows(ui, facts, materials, busy);
+        let asked = material_rows(ui, facts, materials, textures, busy);
         if let Some(Asked::Open(material)) = asked {
             open = Some(material);
         } else if let Some(Asked::Assign(index, material)) = asked {
@@ -102,7 +105,13 @@ enum Asked {
 }
 
 /// The material of the library that each material of the model refers to.
-fn material_rows(ui: &Ui, facts: &Facts, library: &MaterialLibrary, busy: bool) -> Option<Asked> {
+fn material_rows(
+    ui: &Ui,
+    facts: &Facts,
+    library: &MaterialLibrary,
+    textures: &TextureLibrary,
+    busy: bool,
+) -> Option<Asked> {
     /// A longer name is cut off, so that the choices keep their room.
     const WIDEST_COLUMN: f32 = 150.0;
     if !section(ui, "Materials##model_materials", true) {
@@ -126,12 +135,20 @@ fn material_rows(ui: &Ui, facts: &Facts, library: &MaterialLibrary, busy: bool) 
             .chain(entries.iter().map(|entry| &*entry.name))
             .collect();
         let mut current = found.unwrap_or(0);
+        let pictures = other
+            .map(|_| Thumbnail::Empty)
+            .into_iter()
+            .chain(
+                entries
+                    .iter()
+                    .map(|entry| thumbnails::material(library, textures, entry.id)),
+            )
+            .collect();
         label(ui, column, name);
         {
             let _busy = ui.disabled(busy);
-            if ui.combo(&format!("##model_material{index}"), &mut current, &choices)
-                && current >= first
-            {
+            let id = format!("##model_material{index}");
+            if ui.pictured_combo(&id, &mut current, &choices, pictures) && current >= first {
                 asked = Some(Asked::Assign(index, entries[current - first].id));
             }
         }
@@ -140,11 +157,11 @@ fn material_rows(ui: &Ui, facts: &Facts, library: &MaterialLibrary, busy: bool) 
             "The material of the library that this part of the model wears.",
         );
         if let Some(found) = found {
-            label(ui, column, "");
-            if ui.button(&format!("Edit##model_material{index}")) {
+            ui.same_line();
+            if ui.icon_button(&format!("Edit##model_material{index}"), Picture::Edit) {
                 asked = Some(Asked::Open(entries[found].id));
             }
-            tooltip(ui, "Opens the material.");
+            tooltip(ui, "Open the material.");
         }
     }
     if facts.materials.iter().any(|(_, link)| link.is_none()) {
@@ -217,6 +234,20 @@ fn levels(ui: &Ui, column: f32, facts: &Facts) -> (Option<Distances>, Option<Ask
     let count = facts.lods.len();
     for (at, (lod, &[vertices, triangles])) in facts.lods.iter().zip(&facts.levels).enumerate() {
         ui.separator(&format!("LOD {at}"));
+        if at > 0 {
+            ui.same_line();
+            if ui.icon_button(&format!("Remove##model_lod{at}"), Picture::Trash) {
+                let mut lods = facts.lods.clone();
+                lods.remove(at);
+                let distances = lods::without(facts.distances, count, at);
+                asked = Some(AskedLevel::Lods(lods, distances));
+            }
+            tooltip(
+                ui,
+                "Remove this level, and the copy of its file if it has one. The level \
+                 before is drawn in its place.",
+            );
+        }
         label(ui, column, "Mesh");
         ui.text_wrapped(match (lod.auto, facts.voxels[at]) {
             (Some(Auto::Billboard), _) => "One quad turned to the camera".into(),
@@ -245,36 +276,22 @@ fn levels(ui: &Ui, column: f32, facts: &Facts) -> (Option<Distances>, Option<Ask
                     format!("Nothing yet: LOD {} is drawn", at - 1)
                 }
             });
-            label(ui, column, "");
-            if ui.button(&format!("Import...##model_lod{at}")) {
+            ui.same_line();
+            if ui.icon_button(&format!("Import##model_lod{at}"), Picture::Import) {
                 asked = Some(AskedLevel::File(at));
             }
             tooltip(
                 ui,
                 if at == 0 {
-                    "Reads another .usd, .usda, .usdc or .usdz file in place of that of the \
+                    "Read another .usd, .usda, .usdc or .usdz file in place of that of the \
                      model."
                 } else {
-                    "Chooses a .usd, .usda, .usdc or .usdz file for this level, whose finest \
+                    "Choose a .usd, .usda, .usdc or .usdz file for this level, whose finest \
                      mesh is taken. A copy is kept beside the model."
                 },
             );
         }
         distance_rows(ui, column, at, count, &mut distances, defaults);
-        if at > 0 {
-            label(ui, column, "");
-            if ui.button(&format!("Remove##model_lod{at}")) {
-                let mut lods = facts.lods.clone();
-                lods.remove(at);
-                let distances = lods::without(facts.distances, count, at);
-                asked = Some(AskedLevel::Lods(lods, distances));
-            }
-            tooltip(
-                ui,
-                "Removes this level, and the copy of its file if it has one. The level \
-                 before is drawn in its place.",
-            );
-        }
     }
     ui.space();
     let add = {

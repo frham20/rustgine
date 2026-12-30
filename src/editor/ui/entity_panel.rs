@@ -1,7 +1,7 @@
 //! The Properties of an entity: its name and identity, its transform, and its
 //! components.
 
-use super::form::{Scale, Ui};
+use super::form::{Picture, Scale, Ui};
 use super::{
     panels::{label, logarithmic, section, slider, toggle, tooltip, value_column},
     scene_panel::{self, selected_entity},
@@ -210,7 +210,28 @@ fn camera(ui: &Ui, state: &mut EditorState, shell: &mut Shell, id: EntityId) {
     let Some(old) = state.entities.get::<Camera>(id) else {
         return;
     };
-    if !section(ui, "Camera##entity_camera", true) {
+    let open = section(ui, "Camera##entity_camera", true);
+    let through = shell.through == Some(id);
+    ui.same_line();
+    let name = if through {
+        "Leave the camera view##entity_camera"
+    } else {
+        "View through camera##entity_camera"
+    };
+    if ui.toggle_picture(name, Picture::Eye, through) {
+        shell.through = (!through).then_some(id);
+    }
+    tooltip(
+        ui,
+        "View through camera: shows the viewport as this camera sees it, with its field of \
+         view and near plane. The editor's camera stays where it is. Escape or the camera's \
+         button leaves; the tools are off meanwhile.",
+    );
+    if remove_button(ui, "Camera") {
+        state.edit_entities().remove_component::<Camera>(id);
+        return;
+    }
+    if !open {
         return;
     }
     let mut camera = old;
@@ -253,30 +274,26 @@ fn camera(ui: &Ui, state: &mut EditorState, shell: &mut Shell, id: EntityId) {
     if camera != old {
         state.edit_entities().insert(id, camera);
     }
-    let through = shell.through == Some(id);
-    if ui.wide_button(if through {
-        "Leave the camera view"
-    } else {
-        "View through camera"
-    }) {
-        shell.through = (!through).then_some(id);
-    }
-    tooltip(
-        ui,
-        "Shows the viewport as this camera sees it, with its field of view and near \
-         plane. The editor's camera stays where it is. Escape or the camera's button \
-         leaves; the tools are off meanwhile.",
-    );
-    if ui.wide_button("Remove Camera") {
-        state.edit_entities().remove_component::<Camera>(id);
-    }
+}
+
+/// The button at the right of the header of a component that removes it.
+fn remove_button(ui: &Ui, component: &str) -> bool {
+    ui.same_line();
+    let pressed = ui.icon_button(&format!("Remove {component}"), Picture::Trash);
+    tooltip(ui, &format!("Remove {component}"));
+    pressed
 }
 
 fn light(ui: &Ui, state: &mut EditorState, id: EntityId) {
     let Some(old) = state.entities.get::<Light>(id) else {
         return;
     };
-    if !section(ui, "Light##entity_light", true) {
+    let open = section(ui, "Light##entity_light", true);
+    if remove_button(ui, "Light") {
+        state.edit_entities().remove_component::<Light>(id);
+        return;
+    }
+    if !open {
         return;
     }
     let mut light = old;
@@ -332,16 +349,18 @@ fn light(ui: &Ui, state: &mut EditorState, id: EntityId) {
     if light != old {
         state.edit_entities().insert(id, light);
     }
-    if ui.wide_button("Remove Light") {
-        state.edit_entities().remove_component::<Light>(id);
-    }
 }
 
 fn model(ui: &Ui, state: &mut EditorState, shell: &mut Shell, id: EntityId) {
     let Some(old) = state.entities.get::<Model>(id) else {
         return;
     };
-    if !section(ui, "Model##entity_model", true) {
+    let open = section(ui, "Model##entity_model", true);
+    if remove_button(ui, "Model") {
+        state.edit_entities().remove_component::<Model>(id);
+        return;
+    }
+    if !open {
         return;
     }
     let mut model = old;
@@ -362,6 +381,18 @@ fn model(ui: &Ui, state: &mut EditorState, shell: &mut Shell, id: EntityId) {
         model.model = choice.checked_sub(1).map(|index| entries[index].id);
     }
     tooltip(ui, "One of the models of the library.");
+    ui.same_line();
+    if ui.icon_button("Open the library", Picture::Open) {
+        match model.model.filter(|_| !missing) {
+            Some(id) => shell.library.show_asset(state, Asset::Model(id)),
+            None => shell.library.show(),
+        }
+    }
+    tooltip(
+        ui,
+        "Open the library: the Asset Library, where models are imported, and dragged into \
+         the scene.",
+    );
     if missing {
         ui.text_wrapped("The library has no model with the identity that the scene keeps.");
     }
@@ -378,26 +409,34 @@ fn model(ui: &Ui, state: &mut EditorState, shell: &mut Shell, id: EntityId) {
     if model != old {
         state.edit_entities().insert(id, model);
     }
-    if ui.wide_button("Open the library") {
-        match model.model.filter(|_| !missing) {
-            Some(id) => shell.library.show_asset(state, Asset::Model(id)),
-            None => shell.library.show(),
-        }
-    }
-    tooltip(
-        ui,
-        "The Asset Library, where models are imported, and dragged into the scene.",
-    );
-    if ui.wide_button("Remove Model") {
-        state.edit_entities().remove_component::<Model>(id);
-    }
 }
 
 fn logic(ui: &Ui, state: &mut EditorState, id: EntityId) {
     let Some(old) = state.entities.get::<Logic>(id) else {
         return;
     };
-    if !section(ui, "Logic##entity_logic", true) {
+    let open = section(ui, "Logic##entity_logic", true);
+    ui.same_line();
+    let reset = {
+        let _none = ui.disabled(old.params.is_empty());
+        ui.icon_button("Reset parameters", Picture::Reset)
+    };
+    tooltip(ui, "Reset parameters: give back those of the code.");
+    if remove_button(ui, "Logic") {
+        state.edit_entities().remove_component::<Logic>(id);
+        return;
+    }
+    if reset {
+        state.edit_entities().insert(
+            id,
+            Logic {
+                name: old.name.clone(),
+                params: Vec::new(),
+            },
+        );
+        return;
+    }
+    if !open {
         return;
     }
     let mut logic = old.clone();
@@ -445,16 +484,9 @@ fn logic(ui: &Ui, state: &mut EditorState, id: EntityId) {
                 logic: &mut logic,
             });
         }
-        let _disabled = ui.disabled(logic.params.is_empty());
-        if ui.wide_button("Reset parameters") {
-            logic.params.clear();
-        }
     }
     if logic != old {
         state.edit_entities().insert(id, logic);
-    }
-    if ui.wide_button("Remove Logic") {
-        state.edit_entities().remove_component::<Logic>(id);
     }
 }
 

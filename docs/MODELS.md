@@ -57,7 +57,7 @@ Levels can be added and removed by hand in the Model panel, up to eight in all (
 
 | Level | What is drawn |
 |---|---|
-| From a file | the finest mesh of a `.usd`, `.usda`, `.usdc` or `.usdz` chosen with **Import...**. A copy is kept beside the model as `Name.lod1.usdz`; other levels that the file has are left out. Its materials are those of the model that have the same names, and the others go to the library. Its bones are those of the model that have the same names |
+| From a file | the finest mesh of a `.usd`, `.usda`, `.usdc` or `.usdz` chosen with the import button of the level. A copy is kept beside the model as `Name.lod1.usdz`; other levels that the file has are left out. Its materials are those of the model that have the same names, and the others go to the library. Its bones are those of the model that have the same names |
 | From the file of the model | the level of that number, when the file has several |
 | Nothing yet | the level before |
 | **Auto-generated**, **Mesh** | LOD 0 simplified, as `simplify.rs` does, to stay within a pixel of it at the distance where this level begins. Moving that distance makes it again |
@@ -169,7 +169,7 @@ The window and its tree of assets are described in [EDITOR](EDITOR.md#asset-libr
 | Panel | What it does |
 |---|---|
 | Model preview (centre) | The chosen model, one level at a time: **Lit** or **Wireframe**, **LOD 0** to **LOD 3** (a billboard turns to the camera of the preview), **Ground**, **Turntable**, **Frame the model**. Middle button to turn, Shift + middle button to slide, wheel to go closer, F to frame |
-| Model (right) | **Levels of detail**: for each, its triangles; **Auto-generated**, then **Type** (**Mesh**, **Billboard**, with the size of its **Atlas**, or **Voxels**, with [their settings](#voxels-modelsvoxelsrs)), or else where it comes from and **Import...**; **Until**, where it ends, and for the last whether the model is hidden when far and past which distance (1 m to 100 km); **Remove**. Then **Add LOD** and **Default distances**; source, size, the names of the **Bones**, the remarks of the import; **Materials**: for each, the material of the library that it wears, which can be changed, and **Edit** to open it; and **Import again** |
+| Model (right) | **Levels of detail**: for each, its triangles; **Auto-generated**, then **Type** (**Mesh**, **Billboard**, with the size of its **Atlas**, or **Voxels**, with [their settings](#voxels-modelsvoxelsrs)), or else where it comes from, with a button that imports another file; **Until**, where it ends, and for the last whether the model is hidden when far and past which distance (1 m to 100 km); a button on the line of each level but the first removes it. Then **Add LOD** and **Default distances**; source, size, the names of the **Bones**, the remarks of the import; **Materials**: for each, the material of the library that it wears, with its thumbnail, which can be changed, and a button that opens it; and **Import again** |
 
 A distance is measured from the camera to the middle of the model, whatever the scale of the entity. The scene follows a slider at once; the file is written when it is let go. A model that is being imported again cannot be edited, renamed or deleted meanwhile. None of this is in the undo history, which belongs to the map.
 

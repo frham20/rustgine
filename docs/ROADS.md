@@ -54,7 +54,7 @@ At most 20 000 points and 2 000 roads.
 
 ## In the editor
 
-**Roads** is under Terrain in the Scene panel, with a row for each road. The right button has New road, Duplicate and Delete; F2 or a double click renames. Selecting a road takes the Edit tool.
+**Roads** is under Terrain in the Scene panel, with a row for each road. The right button has New road, Duplicate and Delete; F2 or a double click renames. Selecting a road takes the Edit tool. In Properties, the header of the road has a button that deletes it, and that of the selected point has one that deletes it and, where roads meet, one that disconnects them.
 
 | Tool | Gesture | Does |
 |---|---|---|

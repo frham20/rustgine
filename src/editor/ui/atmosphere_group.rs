@@ -2,7 +2,7 @@
 //! of the Sun and the look of the sky and the lens, the clouds and the god rays. They are
 //! saved in the map; how well the clouds are drawn is not, and stays in Settings.
 
-use super::form::Ui;
+use super::form::{Picture, Ui};
 use super::panels::{count, label, logarithmic, section, slider, toggle, tooltip, value_column};
 use crate::{
     atmosphere::Atmosphere,
@@ -303,7 +303,10 @@ fn cloud_wind_and_light(ui: &Ui, column: f32, sky: &mut CloudSettings) {
         &mut sky.seed,
     );
     tooltip(ui, "Another seed gives another sky of the same kind.");
-    if ui.wide_button("Random seed") {
+    ui.same_line();
+    let random = ui.icon_button("Random seed##cloud", Picture::Dice);
+    tooltip(ui, "Draw another seed.");
+    if random {
         let nanos = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |time| time.subsec_nanos());

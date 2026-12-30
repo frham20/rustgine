@@ -5,15 +5,20 @@ mod field;
 mod icons;
 mod lines;
 mod number;
+mod thumbnails;
 
-pub use icons::init;
+/// Makes room for the pictures of the forms. Goes before the first form shows.
+pub fn init(cx: &mut App) {
+    icons::init(cx);
+    thumbnails::init(cx);
+}
 
 use super::{
     help::{help, Dragged},
     pixel_rect, Command, Shared,
 };
 use crate::editor::ui::form::{
-    Action, Choice, Control, Event, Form, Id, Item, Panel, Row, Tone, Tool,
+    Action, Choice, Control, Event, Form, Id, Item, Panel, Row, Thumbnail, Tone, Tool,
 };
 use component::{
     button::Button,
@@ -31,6 +36,9 @@ use std::{collections::HashMap, rc::Rc, sync::Arc, time::Duration};
 
 /// The height of a control and of a line of a list.
 const ROW: f32 = 24.0;
+/// The side of the square beside a list of choices, and of those inside it.
+const THUMBNAIL: f32 = 32.0;
+const CHOICE_THUMBNAIL: f32 = 24.0;
 /// A colour counts as one edit until it has stood this long.
 const COLOR_PAUSE: Duration = Duration::from_millis(700);
 
@@ -270,7 +278,22 @@ impl FormView {
                     .disabled(!enabled)
                     .into_any_element()
             }
-            Control::Choice { names, current } => self.choice(id, names, *current, enabled, cx),
+            Control::Choice {
+                names,
+                current,
+                thumbnails,
+            } => {
+                let list = self.choice(id, names, *current, thumbnails, enabled, cx);
+                match thumbnails.get(*current) {
+                    Some(chosen) => div()
+                        .h_flex()
+                        .gap_1p5()
+                        .child(thumbnails::thumbnail(chosen, THUMBNAIL, window, cx))
+                        .child(div().flex_1().min_w_0().child(list))
+                        .into_any_element(),
+                    None => list,
+                }
+            }
             Control::Color(color) => self.color(id, *color, window, cx),
             Control::Tools { tools, side } => self.tools(id, tools, *side, enabled, cx),
             Control::Menu { name, choices } => {
@@ -332,11 +355,13 @@ impl FormView {
         id: Id,
         names: &[String],
         current: usize,
+        thumbnails: &[Thumbnail],
         enabled: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let shown = names.get(current).cloned().unwrap_or_default();
         let names: Rc<[SharedString]> = names.iter().cloned().map(SharedString::from).collect();
+        let thumbnails: Rc<[Thumbnail]> = thumbnails.into();
         let link = self.shared.link.clone();
         let button = Button::new(("choice", id))
             .small()
@@ -365,16 +390,31 @@ impl FormView {
                     .enumerate()
                     .fold(menu.scrollable(true), |menu, (index, name)| {
                         let link = link.clone();
-                        menu.item(
-                            PopupMenuItem::new(name.clone())
-                                .checked(index == current)
-                                .on_click(move |_, _, _| {
-                                    link.event(Event {
-                                        id,
-                                        action: Action::Index(index),
-                                    });
-                                }),
-                        )
+                        let item = match thumbnails.get(index) {
+                            Some(thumbnail) => {
+                                let (thumbnail, name) = (thumbnail.clone(), name.clone());
+                                PopupMenuItem::element(move |window, cx| {
+                                    div()
+                                        .h_flex()
+                                        .gap_2()
+                                        .py_0p5()
+                                        .child(thumbnails::thumbnail(
+                                            &thumbnail,
+                                            CHOICE_THUMBNAIL,
+                                            window,
+                                            cx,
+                                        ))
+                                        .child(name.clone())
+                                })
+                            }
+                            None => PopupMenuItem::new(name.clone()),
+                        };
+                        menu.item(item.checked(index == current).on_click(move |_, _, _| {
+                            link.event(Event {
+                                id,
+                                action: Action::Index(index),
+                            });
+                        }))
                     })
             })
             .on_open_change(self.unfold(id, cx))

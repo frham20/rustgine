@@ -3,8 +3,9 @@
 
 use super::{
     file_menu::{choose_path, Dialog},
-    form::{Panel, Ui},
+    form::{Panel, Picture, Thumbnail, Ui},
     panels::{label, logarithmic, section, slider, toggle, tooltip, value_column},
+    thumbnails,
 };
 use crate::{
     ecs::id::TextureId,
@@ -96,30 +97,49 @@ fn slots(ui: &Ui, column: f32, material: &Pbr, textures: &TextureLibrary) -> Opt
         };
         label(ui, column, name);
         let current = chosen;
-        if ui.combo(&format!("##{name}_texture"), &mut chosen, &names) && chosen != current {
+        let mut pictures = vec![Thumbnail::Empty];
+        pictures.extend(
+            entries
+                .iter()
+                .map(|entry| thumbnails::texture(textures, entry.id)),
+        );
+        if missing {
+            pictures.push(Thumbnail::Empty);
+        }
+        let id = format!("##{name}_texture");
+        if ui.pictured_combo(&id, &mut chosen, &names, pictures) && chosen != current {
             let texture = chosen.checked_sub(1).and_then(|at| entries.get(at));
             asked = Some(Asked::Set(slot, texture.map(|entry| entry.id)));
         }
         tooltip(ui, "The texture of the library that the material wears.");
-        label(ui, column, "");
-        if ui.button(&format!("Import...##{name}")) {
+        ui.same_line();
+        if ui.icon_button(&format!("Import##{name}"), Picture::Import) {
             asked = Some(Asked::Choose(slot));
         }
         tooltip(
             ui,
-            "A PNG or JPEG picture, which becomes a texture of the library.",
+            "Import a PNG or JPEG picture, which becomes a texture of the library and \
+             goes here.",
         );
         ui.same_line();
         {
             let _none = ui.disabled(known.is_none());
-            if ui.button(&format!("Open##{name}")) {
+            if ui.icon_button(&format!("Open##{name}"), Picture::Open) {
                 asked = map.map(|map| Asked::Open(map.texture));
             }
         }
         tooltip(
             ui,
-            "Opens the texture: its type, compression and mip levels.",
+            "Open the texture: its type, compression and mip levels.",
         );
+        ui.same_line();
+        {
+            let _none = ui.disabled(map.is_none());
+            if ui.icon_button(&format!("Remove##{name}"), Picture::Clear) {
+                asked = Some(Asked::Set(slot, None));
+            }
+        }
+        tooltip(ui, "Take the texture out of this slot.");
         let kind = known.map(|at| entries[at].kind);
         if let (true, Some(map)) = (slot.is_single() && kind != Some(Kind::Grayscale), map) {
             label(ui, column, "Channel");

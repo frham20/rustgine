@@ -40,6 +40,8 @@ pub struct Entry {
     content: u64,
     /// The textures that it wears.
     textures: Vec<TextureId>,
+    /// The texture of its base color, and the colour that multiplies it, linear.
+    base_color: (Option<TextureId>, [f32; 3]),
     path: PathBuf,
     /// Its file as it was when it was last read or written.
     stamp: Stamp,
@@ -126,6 +128,7 @@ impl Deposit {
             id,
             content,
             textures: worn(material),
+            base_color: base_color(material),
             stamp: content::stamp(&path),
             path,
         });
@@ -141,6 +144,12 @@ fn worn(material: &Pbr) -> Vec<TextureId> {
         .flatten()
         .map(|map| map.texture)
         .collect()
+}
+
+/// The texture of the base color of a material, and the colour that multiplies it.
+fn base_color(material: &Pbr) -> (Option<TextureId>, [f32; 3]) {
+    let map = material.map(Slot::Color).map(|map| map.texture);
+    (map, material.params.color)
 }
 
 /// What the texture `id` of the content is called.
@@ -212,6 +221,7 @@ impl MaterialLibrary {
                         id,
                         content: material.content(),
                         textures: worn(&material),
+                        base_color: base_color(&material),
                         path,
                         stamp,
                     }),
@@ -258,6 +268,12 @@ impl MaterialLibrary {
     pub fn name(&self, id: MaterialId) -> Option<&str> {
         let entry = self.entries.iter().find(|entry| entry.id == id)?;
         Some(&entry.name)
+    }
+
+    /// The texture of the base color of a material, and the colour that multiplies it.
+    pub fn base_color(&self, id: MaterialId) -> Option<(Option<TextureId>, [f32; 3])> {
+        let entry = self.entries.iter().find(|entry| entry.id == id)?;
+        Some(entry.base_color)
     }
 
     pub fn path(&self, id: MaterialId) -> Option<PathBuf> {
@@ -359,9 +375,11 @@ impl MaterialLibrary {
         })
         .map_err(|error| format!("Could not save {}\n\n{error}", path.display()))?;
         let (content, textures) = (material.content(), worn(material));
+        let base_color = base_color(material);
         if let Some(entry) = self.entries.iter_mut().find(|entry| entry.id == id) {
             entry.content = content;
             entry.textures = textures;
+            entry.base_color = base_color;
             entry.stamp = content::stamp(&path);
         }
         self.renewed.push(id);

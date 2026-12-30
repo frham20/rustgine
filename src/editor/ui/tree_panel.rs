@@ -1,15 +1,19 @@
 //! The panel of the tree editor: the parameters of the tree, and its export to `.usdz`.
 
-use super::form::{Panel, Ui};
+use super::form::{Panel, Picture, Thumbnail, Ui};
 use super::{
     file_menu::{choose_path, Dialog},
     panels::{
         button_grid, count, label, section, slider, tooltip, value_column, ToolButton, MAX_SEED,
     },
+    thumbnails,
 };
 use crate::{
     ecs::id::MaterialId,
-    editor::{material_library::MaterialLibrary, tree_editor::TreeEditor, EditorState},
+    editor::{
+        material_library::MaterialLibrary, texture_library::TextureLibrary,
+        tree_editor::TreeEditor, EditorState,
+    },
     trees::params::{
         ConiferParams, MAX_BRANCHES, MAX_HEIGHT_M, MAX_SPRAYS, MAX_WHORLS, MIN_HEIGHT_M, PRESETS,
     },
@@ -27,6 +31,7 @@ pub fn parameters(
     ui: &Ui,
     editor: &mut TreeEditor,
     materials: &MaterialLibrary,
+    textures: &TextureLibrary,
 ) -> Option<MaterialId> {
     let mut open = None;
     ui.panel(Panel::Tree, || {
@@ -40,13 +45,13 @@ pub fn parameters(
         }
         if section(ui, "Trunk", true) {
             let worn = &mut editor.params.trunk_material;
-            let asked = bark_material(ui, column, "trunk", worn, materials);
+            let asked = bark_material(ui, column, "trunk", worn, materials, textures);
             open = open.or(asked);
             trunk(ui, column, &mut editor.params);
         }
         if section(ui, "Branches", true) {
             let worn = &mut editor.params.branch_material;
-            let asked = bark_material(ui, column, "branch", worn, materials);
+            let asked = bark_material(ui, column, "branch", worn, materials, textures);
             open = open.or(asked);
             branches(ui, column, &mut editor.params);
         }
@@ -66,6 +71,7 @@ fn bark_material(
     part: &str,
     worn: &mut Option<MaterialId>,
     library: &MaterialLibrary,
+    textures: &TextureLibrary,
 ) -> Option<MaterialId> {
     let entries = library.entries();
     let found = worn.and_then(|id| entries.iter().position(|entry| entry.id == id));
@@ -77,8 +83,16 @@ fn bark_material(
     let first = choices.len();
     choices.extend(entries.iter().map(|entry| &*entry.name));
     let mut current = found.map_or(usize::from(worn.is_some()), |found| first + found);
+    // Nothing to show for the bark that the tree grows, nor for a missing one.
+    let mut pictures = vec![Thumbnail::Empty; first];
+    pictures.extend(
+        entries
+            .iter()
+            .map(|entry| thumbnails::material(library, textures, entry.id)),
+    );
     label(ui, column, "Material");
-    if ui.combo(&format!("##tree_{part}_material"), &mut current, &choices) {
+    let id = format!("##tree_{part}_material");
+    if ui.pictured_combo(&id, &mut current, &choices, pictures) {
         if current == 0 {
             *worn = None;
         } else if current >= first {
@@ -91,9 +105,17 @@ fn bark_material(
          bark of its own.",
     );
     let id = entries[found?].id;
-    label(ui, column, "");
-    let pressed = ui.button(&format!("Edit##tree_{part}_material"));
-    tooltip(ui, "Opens the material.");
+    ui.same_line();
+    let pressed = ui.icon_button(&format!("Edit##tree_{part}_material"), Picture::Edit);
+    tooltip(ui, "Open the material.");
+    ui.same_line();
+    if ui.icon_button(&format!("Remove##tree_{part}_material"), Picture::Clear) {
+        *worn = None;
+    }
+    tooltip(
+        ui,
+        "Take the material off: the tree grows a bark of its own.",
+    );
     pressed.then_some(id)
 }
 
@@ -115,8 +137,10 @@ fn species(ui: &Ui, column: f32, editor: &mut TreeEditor) {
         ui,
         "Every random choice follows from it: the same seed grows the same tree.",
     );
-    label(ui, column, "");
-    if ui.wide_button("Random seed##tree") {
+    ui.same_line();
+    let random = ui.icon_button("Random seed##tree", Picture::Dice);
+    tooltip(ui, "Draw another seed.");
+    if random {
         // Any number that changes from one click to the next.
         let time = SystemTime::now().duration_since(UNIX_EPOCH);
         params.seed = time.map_or(0, |time| time.subsec_nanos() % 1_000_000);

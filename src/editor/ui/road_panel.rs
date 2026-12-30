@@ -2,7 +2,7 @@
 //! like, and the height of the selected point.
 
 use super::{
-    form::{ContextEntry, ContextMenu, Line, Scale, Ui},
+    form::{ContextEntry, ContextMenu, Line, Picture, Scale, Ui},
     panels::{button_grid, label, section, slider, value_column, ToolButton},
     SceneItem, Shell,
 };
@@ -287,7 +287,15 @@ pub fn draw(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
         return;
     };
     let (id, name, mut own) = (road.id, road.name.clone(), road.style);
-    if section(ui, "Road", true) {
+    let open = section(ui, "Road", true);
+    ui.same_line();
+    let removed = ui.icon_button("Delete the road", Picture::Trash);
+    ui.tooltip("Delete the road. Del does it too.");
+    if removed {
+        delete(state, id);
+        return;
+    }
+    if open {
         let column = value_column(ui, &["Shoulder"]);
         label(ui, column, "Name");
         let mut text = shell.road_ui.name_edit.take().unwrap_or(name.clone());
@@ -308,9 +316,7 @@ pub fn draw(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
         facts(ui, state, id, column);
     }
     if let Some(point) = state.roads.point {
-        if section(ui, "Point", true) {
-            point_properties(ui, state, point);
-        }
+        point_properties(ui, state, point);
     }
 }
 
@@ -385,6 +391,26 @@ fn point_properties(ui: &Ui, state: &mut EditorState, id: PointId) {
         return;
     };
     let uses = network.uses().get(&id).map_or(0, Vec::len);
+    let open = section(ui, "Point", true);
+    if uses > 1 {
+        ui.same_line();
+        let disconnected = ui.icon_button("Disconnect", Picture::Unlink);
+        ui.tooltip("Disconnect: gives each road that meets here an end of its own.");
+        if disconnected {
+            state.edit_roads(|network| network.disconnect(id));
+            return;
+        }
+    }
+    ui.same_line();
+    let removed = ui.icon_button("Delete the point", Picture::Trash);
+    ui.tooltip("Delete the point. Del does it too.");
+    if removed {
+        delete_point(state, id);
+        return;
+    }
+    if !open {
+        return;
+    }
     let y = (network.roads().iter().zip(&state.map.roads.shape().lines))
         .find_map(|(road, line)| {
             let at = road.points.iter().position(|&other| other == id)?;
@@ -419,14 +445,5 @@ fn point_properties(ui: &Ui, state: &mut EditorState, id: PointId) {
                 point.height = height;
             }
         });
-    }
-    if uses > 1 {
-        if ui.wide_button("Disconnect") {
-            state.edit_roads(|network| network.disconnect(id));
-        }
-        ui.tooltip("Gives each road that meets here an end of its own.");
-    }
-    if ui.wide_button("Delete the point") {
-        delete_point(state, id);
     }
 }

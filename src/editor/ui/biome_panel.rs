@@ -1,8 +1,9 @@
 //! The panel of the biome editor: the biome, its models and their densities, and the
 //! grass.
 
-use super::form::{Drag, Line, Panel, Scale, Takes, Ui};
+use super::form::{Drag, Line, LineButton, Panel, Picture, Scale, Takes, Thumbnail, Ui};
 use super::panels::{label, section, slider, tooltip, value_column};
+use super::thumbnails;
 use crate::{
     biomes::biome::{
         GrassLook, Plant, PlantShape, Skin, DEFAULT_TREE_DENSITY, MAX_ATLAS_CELLS,
@@ -12,7 +13,8 @@ use crate::{
     },
     editor::{
         assets::{model_for, Asset},
-        material_library::Entry as MaterialEntry,
+        material_library::MaterialLibrary,
+        texture_library::TextureLibrary,
         EditorState,
     },
 };
@@ -34,7 +36,8 @@ pub fn draw(ui: &Ui, state: &mut EditorState, error: &mut Option<String>) {
         }
         if section(ui, "Grass", true) {
             let look = &mut state.biomes.edited.grass;
-            grass(ui, column, look, state.materials.entries());
+            let libraries = (&state.materials, &state.textures);
+            grass(ui, column, look, libraries);
         }
         added = added.or(ui.drop_room("a model", Takes::Flora, None).dropped);
         if let Some(Drag::Asset(asset)) = added {
@@ -101,7 +104,7 @@ fn models(ui: &Ui, column: f32, state: &mut EditorState) -> Option<Drag> {
         ui.text_wrapped("No models: the forest grows nothing.");
         return added;
     }
-    let mut picked = None;
+    let (mut picked, mut removed) = (None, None);
     for (i, tree) in editor.edited.trees.iter().enumerate() {
         let missing = state.models.name(tree.model).is_none();
         let actions = ui.line(
@@ -115,13 +118,33 @@ fn models(ui: &Ui, column: f32, state: &mut EditorState) -> Option<Drag> {
                 },
                 selected: i == editor.selected,
                 takes: Takes::Flora,
+                buttons: vec![LineButton {
+                    picture: Picture::Trash,
+                    help: "Remove from the biome".into(),
+                    active: false,
+                    enabled: true,
+                    choice: 0,
+                }],
                 ..Default::default()
             },
         );
         if actions.clicked {
             picked = Some(i);
         }
+        if actions.chosen.is_some() {
+            removed = Some(i);
+        }
         added = added.or(actions.dropped);
+    }
+    if let Some(removed) = removed {
+        editor.edited.trees.remove(removed);
+        // The one that is picked stays picked.
+        if removed < editor.selected {
+            editor.selected -= 1;
+        }
+        editor.clamp_selection();
+        // The list is drawn again without it.
+        return added;
     }
     if let Some(i) = picked {
         editor.selected = i;
@@ -161,10 +184,6 @@ fn models(ui: &Ui, column: f32, state: &mut EditorState) -> Option<Drag> {
         ui,
         "The forest grows the model at a scale between the two. 1 is the size that it has.",
     );
-    if ui.wide_button("Remove from the biome") {
-        editor.edited.trees.remove(selected);
-        editor.clamp_selection();
-    }
     added
 }
 
@@ -178,7 +197,10 @@ fn scale_slider(ui: &Ui, id: &str, value: &mut f32) {
     );
 }
 
-fn grass(ui: &Ui, column: f32, look: &mut GrassLook, materials: &[MaterialEntry]) {
+/// Where the materials and their pictures are.
+type Libraries<'a> = (&'a MaterialLibrary, &'a TextureLibrary);
+
+fn grass(ui: &Ui, column: f32, look: &mut GrassLook, libraries: Libraries) {
     label(ui, column, "Grass density");
     ui.count(
         "##grass_density",
@@ -199,15 +221,16 @@ fn grass(ui: &Ui, column: f32, look: &mut GrassLook, materials: &[MaterialEntry]
         ui,
         "How far the grass is drawn is a quality setting of the renderer, in Settings.",
     );
-    skin(ui, column, "##grass", &mut look.skin, materials);
+    skin(ui, column, "##grass", &mut look.skin, libraries);
     for (place, plant) in look.plants.iter_mut().enumerate() {
         ui.space();
-        plant_controls(ui, column, place, plant, materials);
+        plant_controls(ui, column, place, plant, libraries);
     }
 }
 
 /// The material that the blades or a plant wear, and the cells of its atlas.
-fn skin(ui: &Ui, column: f32, id: &str, skin: &mut Skin, materials: &[MaterialEntry]) {
+fn skin(ui: &Ui, column: f32, id: &str, skin: &mut Skin, (library, textures): Libraries) {
+    let materials = library.entries();
     let mut names = vec!["None"];
     names.extend(materials.iter().map(|entry| entry.name.as_str()));
     let mut current = match skin.material {
@@ -220,8 +243,17 @@ fn skin(ui: &Ui, column: f32, id: &str, skin: &mut Skin, materials: &[MaterialEn
             }
         },
     };
+    let mut pictures = vec![Thumbnail::Empty];
+    pictures.extend(
+        materials
+            .iter()
+            .map(|entry| thumbnails::material(library, textures, entry.id)),
+    );
+    // The place of a missing one.
+    pictures.resize(names.len(), Thumbnail::Empty);
     label(ui, column, "Material");
-    if ui.combo(&format!("{id}_material"), &mut current, &names) && current <= materials.len() {
+    let combo = format!("{id}_material");
+    if ui.pictured_combo(&combo, &mut current, &names, pictures) && current <= materials.len() {
         skin.material = current.checked_sub(1).map(|at| materials[at].id);
     }
     tooltip(
@@ -229,6 +261,14 @@ fn skin(ui: &Ui, column: f32, id: &str, skin: &mut Skin, materials: &[MaterialEn
         "A material of the library: its colour, whose alpha cuts the shape out, its \
          normals and its roughness.",
     );
+    ui.same_line();
+    {
+        let _none = ui.disabled(skin.material.is_none());
+        if ui.icon_button(&format!("Remove{id}_material"), Picture::Clear) {
+            skin.material = None;
+        }
+    }
+    tooltip(ui, "Take the material off.");
     if skin.material.is_none() {
         return;
     }
@@ -258,7 +298,7 @@ fn plant_controls(
     column: f32,
     place: usize,
     plant: &mut Option<Plant>,
-    materials: &[MaterialEntry],
+    libraries: Libraries,
 ) {
     let id = format!("##plant{place}");
     let shapes = ["None", "Blade", "Leaf", "Flower"];
@@ -283,6 +323,14 @@ fn plant_controls(
         ui,
         "A plant that grows in patches in place of some of the blades of grass.",
     );
+    ui.same_line();
+    {
+        let _none = ui.disabled(plant.is_none());
+        if ui.icon_button(&format!("Remove{id}"), Picture::Trash) {
+            *plant = None;
+        }
+    }
+    tooltip(ui, "Remove the plant.");
     let Some(plant) = plant else {
         return;
     };
@@ -343,5 +391,5 @@ fn plant_controls(
         label(ui, column, "Heart color");
         ui.color(&format!("{id}_heart"), &mut plant.heart);
     }
-    skin(ui, column, &id, &mut plant.skin, materials);
+    skin(ui, column, &id, &mut plant.skin, libraries);
 }

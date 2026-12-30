@@ -57,7 +57,7 @@ Every grove is culled by the same compute passes (`forest_cull.hlsl`, [RENDERING
 
 The panels of the Asset Library while a biome is open (`ui/library.rs`, `shell/docks.rs`; the state is in `editor/biome_editor.rs`):
 
-* **Biome** (`ui/biome_panel.rs`): forest density; **Add a model** (a model of the library, with scales of 0.8 to 1.2), which can also be dragged onto the panel and gets a density of 0.25; the list of models with the density of each and, for the selected one, name, density, the two scales, and a button that removes it; and the grass (density, height, colour).
+* **Biome** (`ui/biome_panel.rs`): forest density; **Add a model** (a model of the library, with scales of 0.8 to 1.2), which can also be dragged onto the panel and gets a density of 0.25; the list of models with the density of each, a button on each line that removes it and, for the selected one, name, density and the two scales; and the grass (density, height, colour).
 * **Biome preview** (`ui/biome_preview.rs`): the scene drawn by the renderer, with its sky, its light and its grass, seen from a camera of its own that flies like the one over the map (right button, WASD, Q/E, wheel for the speed) or, with the middle button, Shift + middle button and the wheel, moves around the middle of the patch as the [Orbit camera](EDITOR.md#camera-and-viewport) of the scene does (Home puts it back, the three rendering modes of the Viewport).
 
 The biomes are the `Name.biome.toml` files of the [content folder](CONTENT.md) (`editor/asset_folder.rs`). The name of a biome is that of its file. A map refers to its copies by their names: giving a layer a biome of a name that the map has already takes the new copy for every layer of that name.
