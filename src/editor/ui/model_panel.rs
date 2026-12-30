@@ -140,13 +140,6 @@ fn material_rows(
                 asked = Some(Asked::Assign(index, entries[picked].id));
             }
         }
-        {
-            let _busy = ui.disabled(busy);
-            let id = format!("##model_material{index}");
-            if let Some(picked) = ui.reference(&id, "Select a material", &candidates, current) {
-                asked = Some(Asked::Assign(index, entries[picked].id));
-            }
-        }
         tooltip(
             ui,
             "The material of the library that this part of the model wears.",
