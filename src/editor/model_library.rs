@@ -1007,12 +1007,17 @@ impl ModelLibrary {
                 Keep::Copy => settings::beside(&target, extension),
                 Keep::Chosen => {
                     let folder = target.parent().unwrap_or(&root);
+                    let of_another =
+                        |copy: &Path| content::is_of_another(copy, settings::SUFFIX, &target);
                     if whole {
-                        content::bring_in(&root, &source, folder)?
+                        content::bring_in(&root, &source, folder, of_another)?
                     } else {
                         let stem = source.file_stem().unwrap_or_default().to_string_lossy();
                         let suffix = format!(".{extension}");
-                        free_path(folder, &stem, &suffix, |_| false)?.1
+                        free_path(folder, &stem, &suffix, |name| {
+                            of_another(&folder.join(format!("{name}{suffix}")))
+                        })?
+                        .1
                     }
                 }
             };

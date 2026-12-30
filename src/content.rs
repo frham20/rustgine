@@ -91,8 +91,14 @@ pub fn typed(root: &Path, text: &str) -> PathBuf {
 
 /// `file` as a file of the content under `root`: where it is if it is in it already, or
 /// else a copy of it in `folder`, under its own name or the first one after it that no
-/// other file has. Nothing is written over.
-pub fn bring_in(root: &Path, file: &Path, folder: &Path) -> Result<PathBuf, String> {
+/// other file has and that `taken` does not keep for another asset. Nothing is written
+/// over.
+pub fn bring_in(
+    root: &Path,
+    file: &Path,
+    folder: &Path,
+    taken: impl Fn(&Path) -> bool,
+) -> Result<PathBuf, String> {
     if let Some(inside) = relative(root, file).and_then(|path| within(root, &path)) {
         return Ok(inside);
     }
@@ -111,10 +117,11 @@ pub fn bring_in(root: &Path, file: &Path, folder: &Path) -> Result<PathBuf, Stri
         match fs::read(&copy) {
             Ok(there) if there == bytes => return Ok(copy),
             Ok(_) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound && !taken(&copy) => {
                 fs::write(&copy, &bytes).map_err(failed)?;
                 return Ok(copy);
             }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
             Err(error) => return Err(failed(error)),
         }
     }
@@ -122,6 +129,14 @@ pub fn bring_in(root: &Path, file: &Path, folder: &Path) -> Result<PathBuf, Stri
         "There are too many files named {stem} in {}.",
         folder.display()
     ))
+}
+
+/// Whether a text of the kind `suffix` other than `text` would take `file` for its own,
+/// as it has the name of that text. A copy under such a name would change that asset.
+pub fn is_of_another(file: &Path, suffix: &str, text: &Path) -> bool {
+    let stem = file.file_stem().unwrap_or_default().to_string_lossy();
+    let other = file.with_file_name(format!("{stem}{suffix}"));
+    other.is_file() && !other.as_os_str().eq_ignore_ascii_case(text)
 }
 
 /// Whether a file or a folder is one that the content leaves out.
@@ -224,10 +239,10 @@ mod tests {
         fs::write(root.join("Props/rock.png"), "inside").unwrap();
         fs::write(folder.join("rock.png"), "outside").unwrap();
 
-        let inside = bring_in(&root, &root.join("Props/rock.png"), &root).unwrap();
+        let inside = bring_in(&root, &root.join("Props/rock.png"), &root, |_| false).unwrap();
         assert_eq!(relative(&root, &inside).as_deref(), Some("Props/rock.png"));
         let into = root.join("Props");
-        let copy = bring_in(&root, &folder.join("rock.png"), &into).unwrap();
+        let copy = bring_in(&root, &folder.join("rock.png"), &into, |_| false).unwrap();
         assert_eq!(relative(&root, &copy).as_deref(), Some("Props/rock-2.png"));
         assert_eq!(
             fs::read_to_string(root.join("Props/rock.png")).unwrap(),
@@ -235,9 +250,22 @@ mod tests {
         );
         // The same file again is the same copy.
         assert_eq!(
-            bring_in(&root, &folder.join("rock.png"), &into).unwrap(),
+            bring_in(&root, &folder.join("rock.png"), &into, |_| false).unwrap(),
             copy
         );
+
+        // A name that another asset would take for its own file is passed over.
+        fs::write(into.join("moss.texture.toml"), "").unwrap();
+        fs::write(folder.join("moss.png"), "outside").unwrap();
+        let moss = |text: &Path| {
+            bring_in(&root, &folder.join("moss.png"), &into, |copy| {
+                is_of_another(copy, ".texture.toml", text)
+            })
+        };
+        let other = moss(&into.join("rock.texture.toml")).unwrap();
+        assert_eq!(relative(&root, &other).as_deref(), Some("Props/moss-2.png"));
+        let own = moss(&into.join("Moss.texture.toml")).unwrap();
+        assert_eq!(relative(&root, &own).as_deref(), Some("Props/moss.png"));
 
         assert_eq!(
             within(&root, "Props\\rock.png"),
