@@ -1,12 +1,15 @@
 //! The lists and the trees. A long one only has elements for the lines that show.
 
-use super::{arrow, help, icons, Dragged, FormView, Kind, ROW};
+use super::{arrow, help, icons, thumbnails, Dragged, FormView, Kind, ROW};
 use crate::editor::{
     shell::menus::fill_context_menu,
-    ui::form::{Action, ContextMenu, Drag, Event, Id, Line, Takes},
+    ui::form::{Action, ContextMenu, Drag, Event, Id, Line, LineButton, Takes},
 };
 use component::{
-    input::Input, menu::ContextMenuExt as _, ActiveTheme as _, Icon as Symbol, Sizable as _,
+    button::{Button, ButtonVariants as _},
+    input::Input,
+    menu::ContextMenuExt as _,
+    ActiveTheme as _, Disableable as _, Icon as Symbol, Selectable as _, Sizable as _,
     StyledExt as _,
 };
 use gpui_kit::{prelude::FluentBuilder as _, *};
@@ -19,6 +22,8 @@ const SPARE: usize = 16;
 const INDENT: f32 = 14.0;
 /// The side of the square of colour of a line.
 const SWATCH: f32 = 12.0;
+/// The side of the picture of what a line refers to.
+const THUMBNAIL: f32 = 20.0;
 
 impl FormView {
     /// `row` is the place of the list in the form.
@@ -123,6 +128,15 @@ impl FormView {
                 .border_color(cx.theme().border)
                 .bg(Rgba { r, g, b, a: 1.0 })
         });
+        let thumbnail = line
+            .thumbnail
+            .as_ref()
+            .map(|thumbnail| thumbnails::thumbnail(thumbnail, THUMBNAIL, window, cx));
+        let buttons: Vec<AnyElement> = line
+            .buttons
+            .iter()
+            .map(|button| self.line_button(id, button))
+            .collect();
         let row = div()
             .id(("line", id))
             .h_flex()
@@ -142,6 +156,7 @@ impl FormView {
             })
             .children(picture)
             .children(swatch)
+            .children(thumbnail)
             .child(div().flex_1().min_w_0().truncate().child(line.name.clone()))
             .child(
                 div()
@@ -150,6 +165,7 @@ impl FormView {
                     .text_color(cx.theme().muted_foreground)
                     .child(line.detail.clone()),
             )
+            .children(buttons)
             .on_click(move |event: &ClickEvent, _, _| {
                 let action = if event.click_count() == 2 {
                     Action::DoubleClick
@@ -187,6 +203,36 @@ impl FormView {
             }
             None => row.into_any_element(),
         }
+    }
+
+    /// A button of the line `id`, which does not press the line.
+    fn line_button(&self, id: Id, button: &LineButton) -> AnyElement {
+        let link = self.shared.link.clone();
+        let choice = button.choice;
+        let element = Button::new(("line button", choice))
+            .ghost()
+            .xsmall()
+            .icon(Symbol::empty().path(icons::path(button.picture)))
+            .accessibility_label(button.help.clone())
+            .selected(button.active)
+            .disabled(!button.enabled)
+            .on_click(move |_: &ClickEvent, _, cx| {
+                cx.stop_propagation();
+                link.event(Event {
+                    id,
+                    action: Action::Index(choice),
+                });
+            });
+        div()
+            .id(("line button room", choice))
+            .flex_none()
+            // A click on a button that cannot be used is not one on the line either.
+            .on_click(|_, _, cx| cx.stop_propagation())
+            .when(self.context_menu.is_none(), |div| {
+                div.tooltip(help(button.help.clone()))
+            })
+            .child(element)
+            .into_any_element()
     }
 
     /// Lets the right button open `menu` on `element`, for the control `id`.

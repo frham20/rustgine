@@ -29,6 +29,7 @@ pub mod scene_panel;
 pub mod settings_panel;
 pub mod texture_panel;
 mod texture_preview;
+mod thumbnails;
 mod toolbar;
 pub mod tree_panel;
 pub mod tree_preview;

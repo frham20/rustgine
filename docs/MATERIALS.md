@@ -63,7 +63,7 @@ One file per material. The name of a material is the name of its file and may ch
 | Panel | What it does |
 |---|---|
 | Material preview (centre) | A sphere that wears the chosen material, its textures twice around and once from pole to pole. **Ground**, **Turntable**, **Frame the sphere**; middle button to turn, Shift + middle button to slide, wheel to go closer, F to frame |
-| Material (right) | The kind; for each slot the texture of the library that it wears or **None**, **Import...** (a PNG or JPEG picture becomes a texture of the type of the slot), **Open** to see the texture, and the channel for roughness and metallic (not asked of a grayscale); then the numbers |
+| Material (right) | The kind; for each slot the texture of the library that it wears or **None**, with its thumbnail, and on the same line the buttons that import a PNG or JPEG picture (it becomes a texture of the type of the slot), open the texture and take it out; the channel for roughness and metallic (not asked of a grayscale); then the numbers |
 
 A change shows at once, on the sphere and on every model in the scene that wears the material, and is written to the file when the control is let go. There is nothing to save, and none of it is in the undo history.
 

@@ -54,7 +54,7 @@ compression = "bc7"       # bc1, bc3, bc4, bc5 or bc7, one that suits the type
 
 One text file and one picture per texture. The name of a texture is the name of its files and may change; its identity does not, and is what the materials keep. A damaged file, or a copy of another made outside the editor, is not listed, and the library says so.
 
-Textures come from **Add > Texture**, from the **Import...** button of a slot of a material, and with the materials of an imported model, under the name of the material and of the slot (`Rock color`, `Rock normal`). A picture that the library already has, with the same type and coverage, is that texture: materials share it.
+Textures come from **Add > Texture**, from the import button of a slot of a material, and with the materials of an imported model, under the name of the material and of the slot (`Rock color`, `Rock normal`). A picture that the library already has, with the same type and coverage, is that texture: materials share it.
 
 Each file that is written gets a new revision (`TextureFile`), by which the materials that wear the texture, and the preview, load it again. Deleting a texture leaves the materials with an empty slot that says it is missing.
 
@@ -66,6 +66,8 @@ Each file that is written gets a new revision (`TextureFile`), by which the mate
 |---|---|
 | Texture preview (centre) | What the GPU holds, decoded by it, so the loss of the compression shows. One level, as large as the view takes, or **All levels** side by side; **Larger level**, **Smaller level**; all the channels, or R, G, B or A alone; middle button to slide, wheel to go closer around the mouse, **Fit** or F for the whole. A transparent colour shows a checkerboard |
 | Texture (right) | **Settings**: type, compression, mipmaps, cutout coverage; **Replace the picture...**, which keeps the identity and the settings; **On the GPU**: format, video memory, alpha, source; **Mip levels**: the size and the memory of each |
+
+Where a panel refers to a texture, or to a material by its base color, a small picture of it shows (`thumbnail.rs`, `editor/shell/form_view/thumbnails.rs`): the whole picture is decoded and averaged down on a background thread of the interface the first time that it shows, then kept until the file changes. A material without a base color texture shows its colour.
 
 A change is written to the file as it is made (a slider when it is let go), and the materials that wear the texture load it again. There is nothing to save, and none of it is in the undo history.
 

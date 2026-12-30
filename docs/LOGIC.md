@@ -30,7 +30,7 @@ At each frame of the game, every `start` runs once, before the first `update`; t
 
 ## In the editor
 
-**Add component › Logic**, then choose the logic in the **Logic** section of Properties. Under it are its description and a control for each parameter. Only the values that differ from those of the code are kept, so a new default in the code reaches the entities that did not change that parameter; **Reset parameters** drops them all. Choosing another logic drops them too. A logic that the program does not have is shown as **Missing logic**, and the scene keeps it. An edit is one undo step, as for any component.
+**Add component › Logic**, then choose the logic in the **Logic** section of Properties. Under it are its description and a control for each parameter. Only the values that differ from those of the code are kept, so a new default in the code reaches the entities that did not change that parameter; the reset button in the header of the section drops them all. Choosing another logic drops them too. A logic that the program does not have is shown as **Missing logic**, and the scene keeps it. An edit is one undo step, as for any component.
 
 An entity has one logic at most.
 

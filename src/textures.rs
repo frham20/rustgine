@@ -5,6 +5,7 @@
 
 pub mod cook;
 pub mod file;
+pub mod thumbnail;
 
 use crate::{
     ecs::id::TextureId,

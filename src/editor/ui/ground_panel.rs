@@ -3,13 +3,13 @@
 
 use super::{
     biome_group,
-    form::{Line, Picture, Scale, Ui},
+    form::{Line, LineButton, Picture, Scale, Thumbnail, Ui},
     icons::Icon,
     panels::{
         button_grid, label, logarithmic, planting_tools, section, slider, toggle, tooltip,
         value_column, ToolButton,
     },
-    Shell,
+    thumbnails, Shell,
 };
 use crate::{
     editor::{
@@ -26,6 +26,13 @@ const GAMMA: f32 = 2.2;
 const CHECKER_SWATCH: [f32; 3] = [0.90, 0.90, 0.90];
 /// The height of a button of the brushes, in interface units.
 const TOOL_HEIGHT: f32 = 40.0;
+/// What the buttons of the line of a layer answer.
+const SHOW: usize = 0;
+const UP: usize = 1;
+const DOWN: usize = 2;
+const DUPLICATE: usize = 3;
+const RESET: usize = 4;
+const REMOVE: usize = 5;
 
 pub fn draw(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
     // A layer that an undo took away is no longer the one in hand.
@@ -52,7 +59,9 @@ pub fn draw(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
 /// The stack, from the top down, where a layer is picked, and what changes the stack.
 fn layers(ui: &Ui, state: &mut EditorState) {
     let ground = &state.map.ground;
-    let mut picked = None;
+    let (count, free) = (ground.layers.len(), ground.free_slot());
+    let full = format!("A map has at most {LAYERS} layers.");
+    let (mut picked, mut asked) = (None, None);
     for (place, layer) in ground.layers.iter().enumerate().rev() {
         let worn = match layer.look {
             Look::Checker => "Checker",
@@ -62,7 +71,7 @@ fn layers(ui: &Ui, state: &mut EditorState) {
         let biome = ground.biome_of(layer).map(|biome| biome.name.as_str());
         let lies = place_of(layer, place == 0);
         let help = format!(
-            "{worn}, {}. {}",
+            "{worn}, {}, {lies}. {}",
             biome.map_or("no biome".to_owned(), |name| format!("biome {name}")),
             if place == 0 {
                 "The bottom of the stack: it covers all that the layers above leave."
@@ -72,127 +81,132 @@ fn layers(ui: &Ui, state: &mut EditorState) {
                 "Only the brush places this layer."
             }
         );
-        // A material has no one colour: it shows the sign of materials.
-        let tinted = |base: [f32; 3]| {
-            std::array::from_fn(|c| (base[c] * layer.tint[c].powf(1.0 / GAMMA)).min(1.0))
+        let thumbnail = match layer.look {
+            Look::Checker => Thumbnail::Color(tinted(CHECKER_SWATCH, layer.tint)),
+            Look::Color => Thumbnail::Color(tinted([1.0; 3], layer.tint)),
+            Look::Material(id) => thumbnails::material(&state.materials, &state.textures, id),
         };
-        let (swatch, picture) = match layer.look {
-            Look::Checker => (Some(tinted(CHECKER_SWATCH)), None),
-            Look::Color => (Some(tinted([1.0; 3])), None),
-            Look::Material(_) => (None, Some(Picture::Material)),
+        let selected = state.ground.layer == layer.slot;
+        let button = |picture, choice, enabled: bool, help: &str| LineButton {
+            picture,
+            help: help.to_owned(),
+            active: false,
+            enabled,
+            choice,
+        };
+        let mut buttons = Vec::new();
+        // The picked layer has all that can be done with it, the others can be removed.
+        if selected {
+            buttons.push(LineButton {
+                active: state.ground.shown,
+                ..button(
+                    Picture::Eye,
+                    SHOW,
+                    true,
+                    "Show where it is: light up the layer on the terrain and grey the rest, \
+                     without the grass.",
+                )
+            });
+            let help = "Up: higher in the stack, this layer covers more of the others.";
+            buttons.push(button(Picture::Up, UP, place + 1 < count, help));
+            let help = "Down: lower in the stack, the other layers cover more of this one.";
+            buttons.push(button(Picture::Down, DOWN, place > 0, help));
+            let help = if free.is_some() {
+                "Duplicate: the same layer again, above this one. The paint stays with this one."
+            } else {
+                &full
+            };
+            buttons.push(button(Picture::Duplicate, DUPLICATE, free.is_some(), help));
+            let help = "Reset: give back the look and the placement that a new map gives the \
+                        layer of this name, or else those of a new layer. Its name, biome and \
+                        paint stay.";
+            buttons.push(button(Picture::Reset, RESET, true, help));
+        }
+        let help_remove = "Remove the layer, with all that was painted with it.";
+        buttons.push(button(Picture::Trash, REMOVE, count > 1, help_remove));
+        let detail = match biome {
+            Some(biome) => format!("{lies} \u{b7} {biome}"),
+            None => lies,
         };
         let actions = ui.line(
             ("ground layer", layer.slot),
             Line {
                 name: layer.name.clone(),
-                detail: match biome {
-                    Some(biome) => format!("{lies} \u{b7} {biome}"),
-                    None => lies,
-                },
+                // The buttons of the picked layer leave no room for it.
+                detail: if selected { String::new() } else { detail },
                 help,
-                swatch,
-                picture,
-                selected: state.ground.layer == layer.slot,
+                thumbnail: Some(thumbnail),
+                buttons,
+                selected,
                 ..Default::default()
             },
         );
         if actions.clicked {
             picked = Some(layer.slot);
         }
+        if let Some(choice) = actions.chosen {
+            asked = Some((place, choice));
+        }
+    }
+    let mut changed = None;
+    {
+        let _full = ui.disabled(free.is_none());
+        let added = ui.wide_button("Add layer");
+        ui.tooltip(if free.is_some() {
+            "A new layer on top, which only the brush places at first."
+        } else {
+            &full
+        });
+        if let (true, Some(slot)) = (added, free) {
+            let mut ground = ground.clone();
+            ground
+                .layers
+                .push(Layer::new(slot, format!("Layer {}", slot + 1)));
+            state.ground.layer = slot;
+            changed = Some(ground);
+        }
     }
     if let Some(slot) = picked {
         state.ground.layer = slot;
     }
-    let Some(place) = (ground.layers.iter()).position(|layer| layer.slot == state.ground.layer)
-    else {
-        return;
-    };
-    let (count, free) = (ground.layers.len(), ground.free_slot());
-    let mut changed = None;
-    let button = |name: &str, on: bool, help: &str| {
-        let _off = ui.disabled(!on);
-        let pressed = ui.button(name);
-        ui.tooltip(help);
-        pressed
-    };
-    let help = "Higher in the stack: this layer covers more of the others.";
-    if button("Up", place + 1 < count, help) {
-        let mut ground = ground.clone();
-        ground.layers.swap(place, place + 1);
-        changed = Some(ground);
-    }
-    ui.same_line();
-    let help = "Lower in the stack: the other layers cover more of this one.";
-    if button("Down", place > 0, help) {
-        let mut ground = ground.clone();
-        ground.layers.swap(place, place - 1);
-        changed = Some(ground);
-    }
-    let full = format!("A map has at most {LAYERS} layers.");
-    let add = if free.is_some() {
-        "A new layer on top, which only the brush places at first."
-    } else {
-        &full
-    };
-    ui.same_line();
-    if let (true, Some(slot)) = (button("Add", free.is_some(), add), free) {
-        let mut ground = ground.clone();
-        ground
-            .layers
-            .push(Layer::new(slot, format!("Layer {}", slot + 1)));
-        state.ground.layer = slot;
-        changed = Some(ground);
-    }
-    let copy = if free.is_some() {
-        "The same layer again, above this one. The paint stays with this one."
-    } else {
-        &full
-    };
-    ui.same_line();
-    if let (true, Some(slot)) = (button("Duplicate", free.is_some(), copy), free) {
-        let mut ground = ground.clone();
-        let mut layer = ground.layers[place].clone();
-        layer.slot = slot;
-        layer.name = format!("{} copy", layer.name);
-        ground.layers.insert(place + 1, layer);
-        state.ground.layer = slot;
-        changed = Some(ground);
-    }
-    // On a second row: the panel is too narrow for all the buttons in one.
-    let help = "Gives back the look and the placement that a new map gives the layer of this \
-                name, or else those of a new layer. Its name, biome and paint stay.";
-    if button("Reset", true, help) {
-        let mut ground = ground.clone();
-        ground.layers[place] = reset(&ground.layers[place]);
-        changed = Some(ground);
+    match asked {
+        Some((_, SHOW)) => state.ground.shown = !state.ground.shown,
+        Some((place, REMOVE)) if count > 1 => {
+            let slot = ground.layers[place].slot;
+            state.history.remove_layer(&mut state.map, slot);
+            if let Some(rect) = state.history.take_paint_change() {
+                state.mark_paint(rect);
+            }
+            state.unsaved = true;
+            return;
+        }
+        Some((place, choice)) => {
+            let mut ground = ground.clone();
+            match (choice, free) {
+                (UP, _) if place + 1 < count => ground.layers.swap(place, place + 1),
+                (DOWN, _) if place > 0 => ground.layers.swap(place, place - 1),
+                (DUPLICATE, Some(slot)) => {
+                    let mut layer = ground.layers[place].clone();
+                    layer.slot = slot;
+                    layer.name = format!("{} copy", layer.name);
+                    ground.layers.insert(place + 1, layer);
+                    state.ground.layer = slot;
+                }
+                (RESET, _) => ground.layers[place] = reset(&ground.layers[place]),
+                _ => return,
+            }
+            changed = Some(ground);
+        }
+        None => {}
     }
     if let Some(ground) = changed {
         state.edit_ground(ground);
-        return;
     }
-    ui.same_line();
-    let help = "Takes the layer away, with all that was painted with it.";
-    if button("Remove", count > 1, help) {
-        let slot = state.ground.layer;
-        state.history.remove_layer(&mut state.map, slot);
-        if let Some(rect) = state.history.take_paint_change() {
-            state.mark_paint(rect);
-        }
-        state.unsaved = true;
-        return;
-    }
-    let column = value_column(ui, &["Show where it is"]);
-    toggle(
-        ui,
-        column,
-        "Show where it is",
-        "##layer_shown",
-        &mut state.ground.shown,
-    );
-    tooltip(
-        ui,
-        "Lights up the picked layer on the terrain and greys the rest, without the grass.",
-    );
+}
+
+/// The sRGB colour of a look, multiplied by the linear tint of its layer.
+fn tinted(base: [f32; 3], tint: [f32; 3]) -> [f32; 3] {
+    std::array::from_fn(|c| (base[c] * tint[c].powf(1.0 / GAMMA)).min(1.0))
 }
 
 /// Where a layer lies, in a few words: its first rule.
@@ -398,6 +412,16 @@ fn biome(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
          the Asset Library changes it on the map too.",
     );
     let kept = layer.biome;
+    let mut edit = false;
+    if kept.is_some() {
+        ui.same_line();
+        edit = ui.icon_button("Edit in the Asset Library", Picture::Edit);
+        tooltip(
+            ui,
+            "Edit in the Asset Library: opens the biome of this name, on a test patch, or adds \
+             this one to the library if it has none.",
+        );
+    }
     if let Some(biome) = ground.biome_of(layer) {
         biome_group::summary(ui, column, biome);
     }
@@ -411,17 +435,11 @@ fn biome(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
             state.files.report(error);
         }
     }
-    if let Some(kept) = kept {
-        if ui.wide_button("Edit in the Asset Library") {
-            match state.asset_of_biome(kept) {
-                Ok(asset) => shell.library.show_asset(state, asset),
-                Err(error) => state.files.report(error),
-            }
+    if let Some(kept) = kept.filter(|_| edit) {
+        match state.asset_of_biome(kept) {
+            Ok(asset) => shell.library.show_asset(state, asset),
+            Err(error) => state.files.report(error),
         }
-        ui.tooltip(
-            "Opens the biome of this name, on a test patch, or adds this one to the library if \
-             it has none.",
-        );
     }
     ui.space();
     ui.separator("Planted by hand");
@@ -439,20 +457,31 @@ fn look_choice(
     let entries = state.materials.entries();
     let mut looks = vec![Look::Checker, Look::Color];
     let mut names = vec!["Checker".to_owned(), "Plain colour".to_owned()];
+    let mut pictures = vec![
+        Thumbnail::Color(tinted(CHECKER_SWATCH, layer.tint)),
+        Thumbnail::Color(tinted([1.0; 3], layer.tint)),
+    ];
     for entry in entries {
         looks.push(Look::Material(entry.id));
         names.push(entry.name.clone());
+        pictures.push(thumbnails::material(
+            &state.materials,
+            &state.textures,
+            entry.id,
+        ));
     }
     let known = looks.iter().position(|&look| look == layer.look);
     if known.is_none() {
         looks.push(layer.look);
         names.push("Missing material".to_owned());
+        pictures.push(Thumbnail::Empty);
     }
     let mut chosen = known.unwrap_or(looks.len() - 1);
     label(ui, column, "Look");
     let before = chosen;
     let slot = layer.slot;
-    if ui.combo(&format!("##layer_look{slot}"), &mut chosen, &names) && chosen != before {
+    let id = format!("##layer_look{slot}");
+    if ui.pictured_combo(&id, &mut chosen, &names, pictures) && chosen != before {
         // The tint that colours a checker would darken pictures, which take white.
         let own = layer.default_tint();
         match (layer.look.is_bare(), looks[chosen].is_bare()) {
@@ -466,18 +495,18 @@ fn look_choice(
         ui,
         "A checker of the tint, a plain colour or a material of the Asset Library. The metalness and the cut out of a material are not used on the ground.",
     );
-    if known.is_none() {
-        ui.text_warning("The layer shows its checker until the material is back.");
-    }
     if let (Look::Material(id), Some(_)) = (layer.look, known) {
-        label(ui, column, "");
-        if ui.button("Edit the material") {
+        ui.same_line();
+        if ui.icon_button("Edit the material", Picture::Edit) {
             shell.library.show_asset(state, Asset::Material(id));
         }
         tooltip(
             ui,
-            "Opens it in the Asset Library; the ground follows its changes.",
+            "Edit the material: opens it in the Asset Library; the ground follows its changes.",
         );
+    }
+    if known.is_none() {
+        ui.text_warning("The layer shows its checker until the material is back.");
     }
 }
 
