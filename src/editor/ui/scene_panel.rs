@@ -1,10 +1,12 @@
 //! The Scene panel: the elements of the scene in a tree. The one that is
 //! selected is what the Properties panel shows. The entities follow the atmosphere
 //! and the terrain with its ground and its roads, nested by parent and grouped in folders. Buttons add them, and the
-//! menu of the right button adds under a row, copies and deletes.
+//! menu of the right button adds under a row, copies and deletes. A filter beside the
+//! buttons keeps the rows whose names hold what is typed there, and those that hold
+//! them.
 
 use super::{
-    form::{ContextEntry, ContextMenu, Drag, Line, Panel, Picture, Takes, Ui},
+    form::{is_listed, ContextEntry, ContextMenu, Drag, Line, Panel, Picture, Takes, Ui},
     road_panel, SceneItem, Shell,
 };
 use crate::{
@@ -31,6 +33,8 @@ const PLACE_REACH: f32 = 3.0;
 pub struct EntityUi {
     /// The entity whose name is being typed in the tree.
     rename: Option<EntityId>,
+    /// Only the names that hold this are listed.
+    filter: String,
     /// Why the last change was refused, until the next one.
     pub notice: Option<String>,
     /// What is being typed as a name in the Properties panel.
@@ -146,7 +150,25 @@ impl Menus {
 /// entities.
 pub fn draw(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
     ui.panel(Panel::Scene, || {
+        // The row whose name is being typed has to show.
+        if let Some(id) = shell
+            .entity_ui
+            .rename
+            .filter(|&id| state.entities.contains(id))
+        {
+            reveal(ui, state, shell, id);
+        }
+        if shell.road_ui.is_renaming() {
+            shell.entity_ui.filter.clear();
+            ui.open_line("Terrain");
+            ui.open_line("Roads");
+        }
         buttons(ui, state, shell);
+        let filter = ui.filter("##scene_filter", &mut shell.entity_ui.filter);
+        if let Some(notice) = &shell.entity_ui.notice {
+            ui.text_warning(notice);
+        }
+        ui.scroll_below();
         let mut asked = Asked::default();
         let menus = Menus::new(state.entities.len() >= MAX_ENTITIES);
         let mut picked = None;
@@ -176,22 +198,32 @@ pub fn draw(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
                 asked.reparent = Some((id, None));
             }
         };
-        row(
-            SceneItem::Atmosphere,
-            0,
-            "Atmosphere",
-            "The Sun, the air, the clouds and the lens.",
-            None,
-        );
-        let open = ui.is_line_open("Terrain");
-        row(
-            SceneItem::Terrain,
-            0,
-            "Terrain",
-            "The ground: sculpting, generation and the facts of the map.",
-            Some(open),
-        );
-        if open {
+        let listed = |name: &str| is_listed(name, &filter);
+        if listed("Atmosphere") {
+            row(
+                SceneItem::Atmosphere,
+                0,
+                "Atmosphere",
+                "The Sun, the air, the clouds and the lens.",
+                None,
+            );
+        }
+        // What is found shows, whatever was closed.
+        let filtered = !filter.is_empty();
+        let open = filtered || ui.is_line_open("Terrain");
+        let network = state.map.roads.network();
+        let roads_listed = listed("Roads") || network.roads().iter().any(|road| listed(&road.name));
+        let terrain_listed = listed("Terrain") || listed("Ground") || roads_listed;
+        if terrain_listed {
+            row(
+                SceneItem::Terrain,
+                0,
+                "Terrain",
+                "The ground: sculpting, generation and the facts of the map.",
+                Some(open),
+            );
+        }
+        if open && listed("Ground") {
             row(
                 SceneItem::Ground,
                 1,
@@ -200,9 +232,10 @@ pub fn draw(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
                  the brushes that paint them and plant trees.",
                 None,
             );
-            let roads = &state.map.roads;
-            let open_roads = (!roads.network().is_empty()).then(|| ui.is_line_open("Roads"));
-            road_asked = road_panel::rows(ui, state, shell, open_roads);
+        }
+        if open && roads_listed {
+            let open_roads = (!network.is_empty()).then(|| filtered || ui.is_line_open("Roads"));
+            road_asked = road_panel::rows(ui, state, shell, open_roads, &filter);
         }
         if let Some(item) = picked.filter(|&item| item != shell.selection) {
             shell.selection = item;
@@ -212,11 +245,11 @@ pub fn draw(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
         for asked in road_asked {
             road_panel::answer(ui, state, shell, asked);
         }
-        entities(ui, state, shell, &menus, asked);
+        entities(ui, state, shell, &menus, &filter, asked);
     });
 }
 
-/// Add and New folder, above the tree.
+/// Add and New folder, above the tree, at the start of the row of the filter.
 fn buttons(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
     let full = state.entities.len() >= MAX_ENTITIES;
     let added = {
@@ -229,7 +262,7 @@ fn buttons(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
         "Add an entity where the middle of the view meets the ground."
     });
     if let Some(index) = added {
-        add(state, shell, KINDS[index].0, None);
+        add(ui, state, shell, KINDS[index].0, None);
     }
     ui.same_line();
     let folder = {
@@ -240,9 +273,6 @@ fn buttons(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
     if folder {
         add_folder(state, shell, None);
     }
-    if let Some(notice) = &shell.entity_ui.notice {
-        ui.text_warning(notice);
-    }
 }
 
 /// The entity whose properties are shown, if there is one.
@@ -250,6 +280,16 @@ pub fn selected_entity(state: &EditorState, shell: &Shell) -> Option<EntityId> {
     shell
         .entity
         .filter(|&id| shell.selection == SceneItem::Entity && state.entities.contains(id))
+}
+
+/// Has the row of an entity show: the filter is cleared and what holds it is opened.
+fn reveal(ui: &Ui, state: &EditorState, shell: &mut Shell, id: EntityId) {
+    shell.entity_ui.filter.clear();
+    let mut up = state.entities.parent(id);
+    while let Some(parent) = up {
+        ui.open_line(parent.bits());
+        up = state.entities.parent(parent);
+    }
 }
 
 /// Selects an entity. A brush is put down, like at any change of selection, but the
@@ -319,7 +359,7 @@ pub fn add_model(state: &mut EditorState, shell: &mut Shell, model: ModelId, at:
 
 /// Adds an entity under `parent`, or at the top of the tree. It goes where its parent is,
 /// or in the middle of the view if it has none or is in a folder.
-fn add(state: &mut EditorState, shell: &mut Shell, kind: Kind, parent: Option<EntityId>) {
+fn add(ui: &Ui, state: &mut EditorState, shell: &mut Shell, kind: Kind, parent: Option<EntityId>) {
     let placed = parent.is_some_and(|parent| !state.entities.is_folder(parent));
     let transform = if placed {
         Transform::IDENTITY
@@ -342,6 +382,7 @@ fn add(state: &mut EditorState, shell: &mut Shell, kind: Kind, parent: Option<En
                 Kind::Model => drop(world.insert(id, Model::default())),
             }
             select(state, shell, id);
+            reveal(ui, state, shell, id);
         }
         Err(error) => shell.entity_ui.notice = Some(error.to_string()),
     }
@@ -378,7 +419,14 @@ fn delete(state: &mut EditorState, shell: &mut Shell, id: EntityId) {
 }
 
 /// The entities, at the top of the tree or under their parent.
-fn entities(ui: &Ui, state: &mut EditorState, shell: &mut Shell, menus: &Menus, mut asked: Asked) {
+fn entities(
+    ui: &Ui,
+    state: &mut EditorState,
+    shell: &mut Shell,
+    menus: &Menus,
+    filter: &str,
+    mut asked: Asked,
+) {
     let world = &state.entities;
     let tree = Tree {
         ui,
@@ -386,6 +434,7 @@ fn entities(ui: &Ui, state: &mut EditorState, shell: &mut Shell, menus: &Menus, 
         selected: selected_entity(state, shell),
         renaming: shell.entity_ui.rename,
         menus,
+        filter,
     };
     tree.rows(&world.roots().collect::<Vec<_>>(), 0, &mut asked);
     let room = Some(menus.room.clone());
@@ -412,17 +461,30 @@ struct Tree<'a> {
     selected: Option<EntityId>,
     renaming: Option<EntityId>,
     menus: &'a Menus,
+    /// Only the names that hold this are listed, if it is not empty.
+    filter: &'a str,
 }
 
 impl Tree<'_> {
+    /// Whether an entity is listed: its name is found, or that of one under it.
+    fn listed(&self, id: EntityId) -> bool {
+        self.filter.is_empty()
+            || is_listed(self.world.name(id).unwrap_or_default(), self.filter)
+            || self.world.children(id).any(|child| self.listed(child))
+    }
+
     /// The entities of a level, the folders first, each with its children under it.
     fn rows(&self, siblings: &[EntityId], depth: u16, asked: &mut Asked) {
         let (folders, others): (Vec<_>, Vec<_>) =
             siblings.iter().partition(|&&id| self.world.is_folder(id));
         for id in folders.into_iter().chain(others) {
+            if !self.listed(id) {
+                continue;
+            }
             let children: Vec<_> = self.world.children(id).collect();
             let leaf = children.is_empty();
-            let open = !leaf && self.ui.is_line_open(id.bits());
+            // What is found shows, whatever was closed.
+            let open = !leaf && (!self.filter.is_empty() || self.ui.is_line_open(id.bits()));
             let name = self.world.name(id).unwrap_or_default();
             let folder = self.world.is_folder(id);
             let actions = self.ui.line(
@@ -548,7 +610,7 @@ fn choose(
             if choice == NEW_FOLDER {
                 add_folder(state, shell, target);
             } else if let Some(&(kind, _)) = KINDS.get(choice) {
-                add(state, shell, kind, target);
+                add(ui, state, shell, kind, target);
             }
         }
     }

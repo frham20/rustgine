@@ -2,7 +2,7 @@
 //! like, and the height of the selected point.
 
 use super::{
-    form::{ContextEntry, ContextMenu, Line, Picture, Scale, Ui},
+    form::{is_listed, ContextEntry, ContextMenu, Line, Picture, Scale, Ui},
     panels::{button_grid, label, section, slider, value_column, ToolButton},
     SceneItem, Shell,
 };
@@ -26,6 +26,12 @@ pub struct RoadUi {
     rename: Option<RoadId>,
     /// What is being typed as a name in the Properties panel.
     name_edit: Option<String>,
+}
+
+impl RoadUi {
+    pub fn is_renaming(&self) -> bool {
+        self.rename.is_some()
+    }
 }
 
 const NEW: usize = 0;
@@ -84,7 +90,13 @@ fn menus(room: bool) -> [ContextMenu; 2] {
 }
 
 /// The row of the roads and, if it is open, one for each of them.
-pub fn rows(ui: &Ui, state: &EditorState, shell: &Shell, open: Option<bool>) -> Vec<Asked> {
+pub fn rows(
+    ui: &Ui,
+    state: &EditorState,
+    shell: &Shell,
+    open: Option<bool>,
+    filter: &str,
+) -> Vec<Asked> {
     let network = state.map.roads.network();
     let [of_all, of_one] = menus(network.has_room(2));
     let selected = (shell.selection == SceneItem::Roads).then_some(state.roads.road);
@@ -121,7 +133,8 @@ pub fn rows(ui: &Ui, state: &EditorState, shell: &Shell, open: Option<bool>) -> 
     };
     row(None, all);
     if open == Some(true) {
-        for road in network.roads() {
+        let found = network.roads().iter();
+        for road in found.filter(|road| is_listed(&road.name, filter)) {
             let line = Line {
                 depth: 2,
                 name: road.name.clone(),

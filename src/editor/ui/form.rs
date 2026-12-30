@@ -493,6 +493,11 @@ fn print(format: &str, value: f64) -> String {
     text + rest
 }
 
+/// Whether a tree lists a name under what `Ui::filter` returned.
+pub fn is_listed(name: &str, filter: &str) -> bool {
+    name.to_lowercase().contains(filter)
+}
+
 /// The part of a label that is shown.
 fn shown(label: &str) -> String {
     label.split("##").next().unwrap_or_default().to_owned()
@@ -704,6 +709,15 @@ impl Ui {
 
     pub fn separator(&self, title: &str) {
         self.put(DISMISS, Control::Separator(title.to_owned()));
+    }
+
+    /// The field at the end of the row of the buttons over a tree: only the names that
+    /// hold what is typed there are listed. Returns that, as `is_listed` takes it.
+    pub fn filter(&self, label: &str, text: &mut String) -> String {
+        self.same_line();
+        self.field(label, "Filter", text);
+        self.tooltip("List only the names that hold this.");
+        text.trim().to_lowercase()
     }
 
     /// What was named stays at the top of the panel; what follows scrolls under it, with
