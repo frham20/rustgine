@@ -2,7 +2,10 @@
 //! content folder. The one that is chosen is edited in memory, and written as soon as a
 //! change is made; the renderer then loads its file again.
 
-use super::file_name::{file_name, fit_name, free_path, same_name};
+use super::{
+    file_name::{file_name, fit_name, free_path, same_name},
+    references,
+};
 use crate::{
     content::{self, Stamp},
     ecs::id::TextureId,
@@ -25,9 +28,21 @@ pub struct Entry {
     pub name: String,
     pub id: TextureId,
     pub kind: Kind,
+    /// The path of its picture from the content folder.
+    pub picture: String,
     path: PathBuf,
     /// Its two files as they were when they were last read or written.
     stamp: Stamps,
+}
+
+/// The path of the picture of the text at `path` from the content folder `root`, as
+/// the text names it or as the file beside it is.
+fn picture_written(root: Option<&Path>, path: &Path) -> String {
+    let own = || {
+        let picture = file::picture_path(path)?;
+        content::lexical(root?, &picture)
+    };
+    file::named_picture(path).or_else(own).unwrap_or_default()
 }
 
 /// The stamps of the text of a texture and of its picture.
@@ -64,7 +79,10 @@ pub struct TextureLibrary {
     /// Asks for the dialog that chooses a picture to make a texture of, between frames.
     pub import_asked: bool,
     /// Asks for the dialog that chooses another picture for the chosen texture.
-    pub replace_asked: bool,
+    pub choose_asked: bool,
+    /// Asks for the picture of the chosen texture to be the file of this typed path,
+    /// between frames.
+    pub path_typed: Option<(TextureId, String)>,
 }
 
 /// Where an import puts the textures that it makes, on its own thread.
@@ -131,6 +149,8 @@ impl Deposit {
             name,
             id,
             kind: texture.kind,
+            // Read when the library looks at the files again.
+            picture: String::new(),
             stamp: stamps(&path),
             path,
         });
@@ -150,7 +170,8 @@ impl TextureLibrary {
             changed: false,
             save_asked: false,
             import_asked: false,
-            replace_asked: false,
+            choose_asked: false,
+            path_typed: None,
         };
         library.scan();
         library
@@ -179,13 +200,21 @@ impl TextureLibrary {
         let mut files = TextureFiles::new();
         for (name, path) in found {
             let entry = match file::load_header(&path) {
-                Ok((id, kind)) => Entry {
-                    name,
-                    id,
-                    kind,
-                    stamp: stamps(&path),
-                    path,
-                },
+                Ok((id, kind)) => {
+                    let picture = picture_written(root, &path);
+                    if file::picture_path(&path).is_none() {
+                        let missing = format!("{name}: Its picture, {picture}, is missing.");
+                        self.ignored.push(missing);
+                    }
+                    Entry {
+                        name,
+                        id,
+                        kind,
+                        picture,
+                        stamp: stamps(&path),
+                        path,
+                    }
+                }
                 Err(error) => {
                     self.ignored.push(format!("{name}: {error}"));
                     let kept = before.iter().find(|entry| entry.path == path);
@@ -246,12 +275,19 @@ impl TextureLibrary {
         Some(entry.path.clone())
     }
 
-    /// The files of a texture: its text and its picture.
+    /// The path of the picture of a texture from the content folder.
+    pub fn picture(&self, id: TextureId) -> Option<&str> {
+        let entry = self.entries.iter().find(|entry| entry.id == id)?;
+        Some(&entry.picture)
+    }
+
+    /// The files of a texture: its text, and its picture if that is its own.
     pub fn files_of(&self, id: TextureId) -> Vec<PathBuf> {
         let Some(path) = self.path(id) else {
             return Vec::new();
         };
-        let picture = file::picture_path(&path);
+        let named = file::named_picture(&path);
+        let picture = file::picture_path(&path).filter(|_| named.is_none());
         [Some(path), picture].into_iter().flatten().collect()
     }
 
@@ -315,22 +351,46 @@ impl TextureLibrary {
         Ok(())
     }
 
-    /// Gives the chosen texture the picture of another file. It keeps its identity and
-    /// its settings, so the materials wear the new picture.
-    pub fn replace(&mut self, source: &Path) -> Result<(), String> {
-        let Some(Ok(old)) = self.texture() else {
-            return Ok(());
-        };
-        let (kind, compression) = (old.kind, old.compression);
-        let (mipmaps, coverage) = (old.mipmaps, old.coverage);
-        let mut texture = Texture::read(source, |_| kind).map_err(|error| {
+    /// Has the picture of the chosen texture be the file `source`: where it is if it is
+    /// in the content folder, or else a copy of it beside the text. It keeps its
+    /// identity and its settings, so the materials wear the new picture.
+    pub fn set_picture(&mut self, source: &Path) -> Result<(), String> {
+        let id = self.selected().ok_or("No texture is chosen.")?;
+        let path = self.path(id).ok_or("The texture is missing.")?;
+        let extension = source.extension().unwrap_or_default().to_string_lossy();
+        if !file::PICTURE_EXTENSIONS
+            .iter()
+            .any(|known| known.eq_ignore_ascii_case(&extension))
+        {
+            return Err(format!(
+                "{} is not a PNG or JPEG picture.",
+                source.display()
+            ));
+        }
+        if !source.is_file() {
+            return Err(format!("There is no file {}.", source.display()));
+        }
+        // Nothing changes for a file that is not a picture.
+        Texture::read(source, |_| Kind::Color).map_err(|error| {
             format!("Could not read the picture {}\n\n{error}", source.display())
         })?;
-        texture.compression = compression;
-        texture.mipmaps = mipmaps;
-        texture.coverage = coverage;
-        self.set(texture);
-        self.save()
+        let root = self
+            .root
+            .clone()
+            .ok_or("There is no folder for textures.")?;
+        let kept = content::bring_in(&root, source, path.parent().unwrap_or(&root))?;
+        // The file of its name beside the text needs no path.
+        let own = file::own_picture(&path);
+        let named = if own.is_some_and(|own| references::same_file(&own, &kept)) {
+            None
+        } else {
+            Some(content::lexical(&root, &kept).ok_or("The picture is not there.")?)
+        };
+        let origin = source.file_name().unwrap_or_default().to_string_lossy();
+        file::name_picture(&path, named.as_deref(), Some(&origin))?;
+        self.scan();
+        self.select(id);
+        Ok(())
     }
 
     /// What an import needs to add textures.
@@ -392,13 +452,13 @@ impl TextureLibrary {
         if taken || (!cased && is_there()) {
             return Err(format!("There is already a texture named {name}."));
         }
-        let failed = |error| format!("Could not rename {}\n\n{error}", old.display());
-        // Its picture has the name of its file.
-        if let Some(from) = file::picture_path(&old) {
+        // A picture of its own has the name of its file.
+        let own = file::picture_path(&old).filter(|_| file::named_picture(&old).is_none());
+        if let Some(from) = own {
             let extension = from.extension().unwrap_or_default().to_string_lossy();
-            fs::rename(&from, picture(&extension)).map_err(failed)?;
+            references::rename(self.root.as_deref(), &from, &picture(&extension))?;
         }
-        fs::rename(&old, &new).map_err(failed)?;
+        references::rename(self.root.as_deref(), &old, &new)?;
         // The renderer finds the file under its new name.
         Arc::make_mut(&mut self.files).remove(&id);
         self.scan();
@@ -419,11 +479,8 @@ impl TextureLibrary {
     /// Deletes the files of a texture. The materials that have it are then drawn
     /// without it.
     pub fn delete(&mut self, id: TextureId) -> Result<(), String> {
-        self.path(id).ok_or("The texture is missing.")?;
-        for file in self.files_of(id) {
-            fs::remove_file(&file)
-                .map_err(|error| format!("Could not delete {}\n\n{error}", file.display()))?;
-        }
+        let path = self.path(id).ok_or("The texture is missing.")?;
+        references::delete(self.root.as_deref(), &path, self.files_of(id))?;
         self.scan();
         Ok(())
     }

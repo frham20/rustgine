@@ -1,5 +1,6 @@
 //! `.model.toml`: a model as text. Its geometry comes from the file of the same name
-//! beside it, a USD file, or an `.rgmodel` when there is no USD file to keep. The text
+//! beside it, or from the one of the content that `source` names: a USD file, or an
+//! `.rgmodel` when there is no USD file to keep. The text
 //! says what the library adds to it: its identity, how far each level of detail is
 //! drawn, what each level is made of, and the materials of the library that it wears.
 //!
@@ -9,6 +10,8 @@
 //! levels_end_m = [45.0, 110.0, 240.0]
 //! hide_m = 900.0            # 0 for a model that is never hidden
 //! billboard_lod = 2         # LOD 2 is a billboard; left out without one
+//! source = "Props/rock.usdz"  # from the content folder; left out for the file of
+//!                           # the same name beside this one
 //!
 //! # Or, in place of `billboard_lod`, every level, as the editor writes them once one
 //! # of them is changed. Left out, the levels are those of the source.
@@ -18,6 +21,7 @@
 //! auto = "mesh"             # made from LOD 0
 //! [[lods]]
 //! file = "Rock.lod2.usdz"   # a file of its own, beside this one
+//! # path = "Props/boulder.usdz"  # or any file of the content folder
 //! [[lods]]
 //! auto = "billboard"
 //! atlas = 1024              # the width of its atlas, in pixels
@@ -43,6 +47,7 @@ use super::{
     voxels::{Grid, Voxels, MOST_A_SIDE},
 };
 use crate::{
+    content,
     ecs::id::{MaterialId, ModelId},
     text_file::{self, Reader},
 };
@@ -78,6 +83,9 @@ pub struct Settings {
     /// What each level of detail is made of, the finest first; empty for the levels
     /// of the source. With a list, `billboard_lod` says nothing.
     pub lods: Vec<Lod>,
+    /// The path of the file of the geometry from the content folder, if it is not the
+    /// file of the same name beside the text.
+    pub source: Option<String>,
     /// In the order of the source.
     pub materials: Vec<Worn>,
 }
@@ -94,6 +102,7 @@ impl Settings {
             // A model does not say which of its levels was asked for.
             billboard_lod: None,
             lods: Vec::new(),
+            source: None,
             materials: model
                 .own_materials()
                 .map(|material| Worn {
@@ -173,6 +182,9 @@ fn document(settings: &Settings, name_of: &dyn Fn(MaterialId) -> Option<String>)
     if let Some(level) = settings.billboard_lod {
         out["billboard_lod"] = text_file::integer(level);
     }
+    if let Some(source) = &settings.source {
+        out["source"] = text_file::text(source);
+    }
     if !settings.lods.is_empty() {
         let lods: ArrayOfTables = settings.lods.iter().map(lod_table).collect();
         out["lods"] = Item::ArrayOfTables(lods);
@@ -222,21 +234,25 @@ fn lod_table(lod: &Lod) -> Table {
         Origin::None => {}
         Origin::Level(level) => table["level"] = text_file::integer(*level as u32),
         Origin::File(name) => table["file"] = text_file::text(name),
+        Origin::Path(path) => table["path"] = text_file::text(path),
     }
     table
+}
+
+/// Whether the end of `name` is that of a file of geometry.
+fn is_geometry(name: &str) -> bool {
+    let extension = name.rsplit_once('.').map(|(_, extension)| extension);
+    extension.is_some_and(|extension| {
+        SOURCES
+            .iter()
+            .any(|source| source.eq_ignore_ascii_case(extension))
+    })
 }
 
 /// Whether `name` is that of a file of geometry in the folder of the text: it cannot
 /// lead anywhere else.
 fn is_beside(name: &str) -> bool {
-    let extension = name.rsplit_once('.').map(|(_, extension)| extension);
-    !name.contains(['/', '\\', ':'])
-        && !name.starts_with('.')
-        && extension.is_some_and(|extension| {
-            SOURCES
-                .iter()
-                .any(|source| source.eq_ignore_ascii_case(extension))
-        })
+    !name.contains(['/', '\\', ':']) && !name.starts_with('.') && is_geometry(name)
 }
 
 fn decode_lod(mut table: Reader) -> Result<Lod, String> {
@@ -261,10 +277,15 @@ fn decode_lod(mut table: Reader) -> Result<Lod, String> {
     if file.is_some_and(|name| !is_beside(name)) {
         return Err(table.wrong("file", "the name of a USD file beside this one"));
     }
-    let origin = match file {
-        Some(name) => Origin::File(name.to_owned()),
-        None if level != u32::MAX => Origin::Level(level as usize),
-        None => Origin::None,
+    let path = table.text("path")?;
+    if path.is_some_and(|path| !content::is_written(path) || !is_geometry(path)) {
+        return Err(table.wrong("path", "the path of a USD file in the content folder"));
+    }
+    let origin = match (file, path) {
+        (Some(name), _) => Origin::File(name.to_owned()),
+        (None, Some(path)) => Origin::Path(path.to_owned()),
+        (None, None) if level != u32::MAX => Origin::Level(level as usize),
+        (None, None) => Origin::None,
     };
     let voxels = decode_voxels(&mut table)?;
     table.finish()?;
@@ -319,6 +340,11 @@ fn decode(document: &DocumentMut) -> Result<Settings, String> {
     if lods.first().is_some_and(|lod| *lod != finest) {
         return Err("The first `[[lods]]` is the finest of the source: `level = 0`.".into());
     }
+    let source = file.text("source")?;
+    if source.is_some_and(|source| !content::is_written(source) || !is_geometry(source)) {
+        return Err(file.wrong("source", "the path of a USD file in the content folder"));
+    }
+    let source = source.map(str::to_owned);
     let mut materials = Vec::new();
     for mut table in file.tables("materials")? {
         let name = table
@@ -338,6 +364,7 @@ fn decode(document: &DocumentMut) -> Result<Settings, String> {
         // The finest level is never a billboard.
         billboard_lod: (billboard > 0).then_some(billboard.min(MAX_LEVELS as u32 - 1)),
         lods,
+        source,
         materials,
     })
 }
@@ -365,8 +392,21 @@ pub fn beside(path: &Path, extension: &str) -> PathBuf {
     path.with_file_name(format!("{}.{extension}", name_of(path)))
 }
 
+/// The path that the text at `path` names the file of its geometry by, if it names it.
+pub fn named_source(path: &Path) -> Option<String> {
+    load(path).ok()?.source
+}
+
 /// The file that the geometry of the model of `path` comes from, if it is there.
 pub fn source_path(path: &Path) -> Option<PathBuf> {
+    match named_source(path) {
+        Some(named) => content::file_of(&named).filter(|source| source.is_file()),
+        None => own_source(path),
+    }
+}
+
+/// The file of geometry that has the name of the text at `path`, if there is one.
+pub fn own_source(path: &Path) -> Option<PathBuf> {
     SOURCES
         .iter()
         .map(|extension| beside(path, extension))
@@ -386,6 +426,7 @@ mod tests {
             levels_end_m: Some(vec![10.0, 20.0, 30.0]),
             hide_m: Some(0.0),
             billboard_lod: Some(2),
+            source: Some("Props/rock.usdz".into()),
             lods: vec![
                 Lod::from_file(Origin::Level(0)),
                 Lod::made(Auto::Mesh),
@@ -399,6 +440,7 @@ mod tests {
                         smooth: true,
                     },
                 },
+                Lod::from_file(Origin::Path("Props/boulder.usdc".into())),
                 Lod::from_file(Origin::None),
             ],
             materials: vec![

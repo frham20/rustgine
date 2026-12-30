@@ -2,7 +2,7 @@
 //! draw with.
 
 use super::{
-    form::{Scale, Tool, Ui},
+    form::{Picture, Scale, Tool, Ui},
     icons::Icon,
 };
 use crate::editor::{
@@ -254,6 +254,36 @@ pub(in crate::editor) fn label(ui: &Ui, column: f32, name: &str) {
 /// `same_line`, and stand at the right end.
 pub(in crate::editor) fn heading(ui: &Ui, name: &str) {
     ui.text_wrapped(name);
+}
+
+/// What the line of a file was asked for.
+pub(in crate::editor) enum FileAsked {
+    /// Another file is to be chosen in a dialog.
+    Choose,
+    /// The path was typed over with this one.
+    Typed(String),
+}
+
+/// The line of a file that an asset refers to: its path from the content folder, which
+/// can be typed over, and the button with three dots. `id` names the two controls and
+/// `hint` shows while there is no path.
+pub(in crate::editor) fn file_row(
+    ui: &Ui,
+    id: &str,
+    path: &str,
+    hint: &str,
+    help: &str,
+) -> Option<FileAsked> {
+    let typed = ui.committed_field(&format!("##path_{id}"), hint, path);
+    ui.tooltip("The path of the file from the content folder. Enter applies what is typed.");
+    ui.same_line();
+    let chosen = ui.icon_button(&format!("Choose a file##{id}"), Picture::Browse);
+    ui.tooltip(help);
+    if chosen {
+        Some(FileAsked::Choose)
+    } else {
+        typed.map(FileAsked::Typed)
+    }
 }
 
 fn row(ui: &Ui, column: f32, name: &str, value: &str) {

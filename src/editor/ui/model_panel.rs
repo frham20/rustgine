@@ -4,11 +4,14 @@
 use super::{
     file_menu::{choose_path, Dialog},
     form::{Candidate, Panel, Picture, Ui},
-    panels::{heading, label, logarithmic, section, toggle, tooltip, value_column},
+    panels::{
+        file_row, heading, label, logarithmic, section, toggle, tooltip, value_column, FileAsked,
+    },
     thumbnails,
 };
 use crate::{
-    ecs::id::MaterialId,
+    content,
+    ecs::id::{MaterialId, ModelId},
     editor::{
         assets::Asset,
         material_library::MaterialLibrary,
@@ -40,16 +43,38 @@ pub fn draw(
     let mut open = None;
     ui.panel(Panel::Model, || {
         let chosen = library.selected();
-        let Some(name) = chosen.and_then(|id| library.name(id)) else {
+        let Some((id, name)) = chosen.and_then(|id| Some((id, library.name(id)?))) else {
             ui.text_dim("No model is open.");
             return;
         };
         ui.text(name);
         ui.space();
-        let busy = chosen.is_some_and(|id| library.is_busy(id));
+        let busy = library.is_busy(id);
         let working = library.working().is_some();
         if busy {
             ui.text_dim("The model is being changed...");
+        }
+        let source = library.source(id).unwrap_or_default().to_owned();
+        let folder = library.folder_written(id);
+        // Before the model is read, for a path that leads nowhere to be set right.
+        heading(ui, "Model file");
+        let file_asked = {
+            let _busy = ui.disabled(working);
+            file_row(
+                ui,
+                &format!("model{}", id.bits()),
+                &source,
+                "",
+                "Choose a .usd, .usda, .usdc or .usdz file for the model, or the same one \
+                 to read it again. One from outside the content folder is copied beside \
+                 the model. The entities that show the model keep it, and its distances \
+                 stay.",
+            )
+        };
+        match file_asked {
+            Some(FileAsked::Choose) => library.source_asked = true,
+            Some(FileAsked::Typed(text)) => library.path_typed = Some((id, 0, text)),
+            None => {}
         }
         let facts = match library.facts() {
             Some(Ok(facts)) => facts,
@@ -59,7 +84,7 @@ pub fn draw(
             }
             None => return,
         };
-        let (changed, asked_level) = sections(ui, facts, busy || working);
+        let (changed, asked_level) = sections(ui, facts, (id, &folder), busy || working);
         let asked = material_rows(ui, facts, materials, textures, busy);
         if let Some(Asked::Open(material)) = asked {
             open = Some(material);
@@ -73,25 +98,13 @@ pub fn draw(
             Some(AskedLevel::Lods(lods, distances)) => library.lods_asked = Some((lods, distances)),
             Some(AskedLevel::Settings(lods)) => library.edit_lods(lods),
             Some(AskedLevel::File(at)) => library.level_file_asked = Some(at),
+            Some(AskedLevel::Typed(at, text)) => library.path_typed = Some((id, at, text)),
             None => {}
         }
         // Once the slider is let go.
         library.save_asked |= library.distances_changed && ui.held.get().is_none();
         if library.lods_edited && ui.held.get().is_none() {
             library.save_lods();
-        }
-        ui.space();
-        let again = {
-            let _busy = ui.disabled(working);
-            ui.wide_button("Import again")
-        };
-        tooltip(
-            ui,
-            "Reads the USD file again. The entities that show the model keep it, and its \
-                 distances stay.",
-        );
-        if again {
-            library.again_asked = true;
         }
     });
     open
@@ -146,7 +159,7 @@ fn material_rows(
         );
     }
     if facts.materials.iter().any(|(_, link)| link.is_none()) {
-        ui.text_wrapped("Import again puts the materials of the model in the library.");
+        ui.text_wrapped("Choosing the file again puts the materials of the model in the library.");
     }
     asked
 }
@@ -159,12 +172,19 @@ enum AskedLevel {
     Settings(Vec<Lod>),
     /// The file of the level at this place is to be chosen.
     File(usize),
+    /// The path of the file of the level at this place was typed over with this one.
+    Typed(usize, String),
 }
 
 /// The groups of the Model window. Returns the distances if a slider changed them, and
 /// what was asked of the levels; both are held while `busy`, as an import is about to
 /// write them.
-fn sections(ui: &Ui, facts: &Facts, busy: bool) -> (Option<Distances>, Option<AskedLevel>) {
+fn sections(
+    ui: &Ui,
+    facts: &Facts,
+    model: (ModelId, &str),
+    busy: bool,
+) -> (Option<Distances>, Option<AskedLevel>) {
     let column = value_column(ui, &["Auto-generated"]);
     let row = |name: &str, value: String| {
         label(ui, column, name);
@@ -174,11 +194,10 @@ fn sections(ui: &Ui, facts: &Facts, busy: bool) -> (Option<Distances>, Option<As
     let mut asked = None;
     if section(ui, "Levels of detail##model_levels", true) {
         let _busy = ui.disabled(busy);
-        (changed, asked) = levels(ui, column, facts);
+        (changed, asked) = levels(ui, column, facts, model);
     }
     if section(ui, "Facts##model_facts", true) {
         let [width, height, depth] = (facts.max - facts.min).to_array();
-        row("Source", facts.source.clone());
         row(
             "Size",
             format!("{width:.2} x {height:.2} x {depth:.2} m (width, height, depth)"),
@@ -206,8 +225,14 @@ fn sections(ui: &Ui, facts: &Facts, busy: bool) -> (Option<Distances>, Option<As
     (changed, asked)
 }
 
-/// Each level of detail: its mesh, what it is made of and where it ends.
-fn levels(ui: &Ui, column: f32, facts: &Facts) -> (Option<Distances>, Option<AskedLevel>) {
+/// Each level of detail: its mesh, what it is made of and where it ends. `model` is the
+/// identity of the model and the path of its folder.
+fn levels(
+    ui: &Ui,
+    column: f32,
+    facts: &Facts,
+    (id, folder): (ModelId, &str),
+) -> (Option<Distances>, Option<AskedLevel>) {
     let radius = 0.5 * (facts.max - facts.min).length();
     let defaults = Distances::for_radius(radius);
     let mut distances = facts.distances;
@@ -245,32 +270,33 @@ fn levels(ui: &Ui, column: f32, facts: &Facts) -> (Option<Distances>, Option<Ask
                 asked = Some(AskedLevel::Settings(lods));
             }
         }
-        if lod.auto.is_none() {
-            label(ui, column, "From");
-            ui.text_wrapped(match &lod.origin {
-                Origin::File(name) => name.clone(),
-                Origin::Level(0) => facts.source.clone(),
+        // The file of the finest level is that of the model, at the top of the panel.
+        if at > 0 && lod.auto.is_none() {
+            let (path, hint) = match &lod.origin {
+                Origin::File(name) => (format!("{folder}{name}"), String::new()),
+                Origin::Path(path) => (path.clone(), String::new()),
                 Origin::Level(level) if *level < facts.source_levels => {
-                    format!("Level {level} of {}", facts.source)
+                    (String::new(), format!("Level {level} of {}", facts.source))
                 }
-                Origin::Level(_) | Origin::None => {
-                    format!("Nothing yet: LOD {} is drawn", at - 1)
-                }
-            });
-            ui.same_line();
-            if ui.icon_button(&format!("Import##model_lod{at}"), Picture::Import) {
-                asked = Some(AskedLevel::File(at));
-            }
-            tooltip(
+                Origin::Level(_) | Origin::None => (
+                    String::new(),
+                    format!("Nothing yet: LOD {} is drawn", at - 1),
+                ),
+            };
+            heading(ui, "From");
+            match file_row(
                 ui,
-                if at == 0 {
-                    "Read another .usd, .usda, .usdc or .usdz file in place of that of the \
-                     model."
-                } else {
-                    "Choose a .usd, .usda, .usdc or .usdz file for this level, whose finest \
-                     mesh is taken. A copy is kept beside the model."
-                },
-            );
+                &format!("lod{at}_{}", id.bits()),
+                &path,
+                &hint,
+                "Choose a .usd, .usda, .usdc or .usdz file for this level, whose finest \
+                 mesh is taken. One from outside the content folder is copied beside the \
+                 model.",
+            ) {
+                Some(FileAsked::Choose) => asked = Some(AskedLevel::File(at)),
+                Some(FileAsked::Typed(text)) => asked = Some(AskedLevel::Typed(at, text)),
+                None => {}
+            }
         }
         distance_rows(ui, column, at, count, &mut distances, defaults);
     }
@@ -511,23 +537,39 @@ pub fn perform(hwnd: HWND, state: &mut EditorState) -> Result<(), String> {
     if let Some((index, material)) = models.assign_asked.take() {
         result = result.and(models.assign(index, material, materials));
     }
-    if std::mem::take(&mut models.again_asked) {
-        let deposit = materials.deposit(&state.textures);
-        result = result.and(deposit.and_then(|deposit| models.import_again(deposit)));
-    }
     let kind = ("USD model", usd::EXTENSIONS.as_slice());
-    if let Some(at) = models.level_file_asked.take() {
-        let chosen = choose_path(hwnd, Dialog::Open, None, kind);
+    if std::mem::take(&mut models.source_asked) {
+        let current = models
+            .selected()
+            .and_then(|id| content::file_of(models.source(id)?));
+        let chosen = choose_path(hwnd, Dialog::Open, current.as_deref(), kind);
         result = result.and(chosen.and_then(|path| match path {
-            Some(path) => {
-                let deposit = materials.deposit(&state.textures)?;
-                if at == 0 {
-                    models.replace_source(&path, deposit)
-                } else {
-                    models.import_level(at, &path, deposit)
-                }
-            }
+            Some(path) => models.set_source(&path, materials.deposit(&state.textures)?),
             None => Ok(()),
+        }));
+    }
+    if let Some(at) = models.level_file_asked.take() {
+        // The folder of the model, for a level that has no file yet.
+        let current = models.selected().and_then(|id| models.path(id));
+        let chosen = choose_path(hwnd, Dialog::Open, current.as_deref(), kind);
+        result = result.and(chosen.and_then(|path| match path {
+            Some(path) => models.import_level(at, &path, materials.deposit(&state.textures)?),
+            None => Ok(()),
+        }));
+    }
+    let typed = models.path_typed.take();
+    // Not for another model that was chosen meanwhile.
+    if let Some((_, at, text)) = typed.filter(|(id, ..)| models.selected() == Some(*id)) {
+        let deposit = materials.deposit(&state.textures);
+        result = result.and(deposit.and_then(|deposit| {
+            match at {
+                // A model is not without its file.
+                0 if text.trim().is_empty() => Ok(()),
+                0 => models
+                    .typed(&text)
+                    .and_then(|file| models.set_source(&file, deposit)),
+                _ => models.set_level_path(at, &text, deposit),
+            }
         }));
     }
     if std::mem::take(&mut models.import_asked) {

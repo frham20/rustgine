@@ -30,6 +30,9 @@ pub enum Origin {
     Level(usize),
     /// A file of its own, beside the text of the model: its name.
     File(String),
+    /// A file of the content folder that is not of this level alone: its path from
+    /// there. It stays where it is when the model is renamed, moved or deleted.
+    Path(String),
 }
 
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -66,7 +69,7 @@ impl Lod {
     pub fn file(&self) -> Option<&str> {
         match &self.origin {
             Origin::File(name) => Some(name),
-            Origin::None | Origin::Level(_) => None,
+            Origin::None | Origin::Level(_) | Origin::Path(_) => None,
         }
     }
 }

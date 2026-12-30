@@ -16,8 +16,10 @@ use crate::{
     ecs::{component::Model, id::MaterialId},
     editor::{asset_tree::FolderId, assets::Asset, EditorState},
     interface::{Sketch, VK_D, VK_DELETE, VK_F2, VK_HOME, VK_S},
+    models::settings,
     renderer::{RenderMode, Renderer, SceneView},
     scene::Animation,
+    textures,
 };
 use std::collections::HashMap;
 use windows::{
@@ -1020,7 +1022,14 @@ fn delete_dialog(
                 if grown {
                     ui.text_wrapped("A biome of the map grows it, and would no longer.");
                 }
-                ui.text_dim("The USD file that it came from is not deleted.");
+                let named = state
+                    .models
+                    .path(*id)
+                    .and_then(|path| settings::named_source(&path));
+                match named {
+                    Some(named) => ui.text_dim(format!("Its file, {named}, stays.")),
+                    None => ui.text_dim("The USD file that it came from is not deleted."),
+                }
             }
             Asset::Material(_) => {
                 if users > 0 {
@@ -1035,7 +1044,7 @@ fn delete_dialog(
                 }
                 ui.text_dim("The textures that it wears stay in the library.");
             }
-            Asset::Texture(_) => {
+            Asset::Texture(id) => {
                 if users > 0 {
                     let wear = match users {
                         1 => "material wears",
@@ -1043,7 +1052,14 @@ fn delete_dialog(
                     };
                     ui.text_wrapped(format!("{users} {wear} it, and would be drawn without it."));
                 }
-                ui.text_dim("The picture file that it came from is not deleted.");
+                let named = state
+                    .textures
+                    .path(*id)
+                    .and_then(|path| textures::file::named_picture(&path));
+                match named {
+                    Some(named) => ui.text_dim(format!("Its picture, {named}, stays.")),
+                    None => ui.text_dim("The picture file that it came from is not deleted."),
+                }
             }
         }
         let delete = ui.button("Delete");

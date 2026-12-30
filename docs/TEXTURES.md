@@ -1,6 +1,6 @@
 # Textures
 
-A texture is a picture with what it holds, which says how the GPU keeps it: its mip levels and its compression. The library keeps each one as a `.texture.toml` file with its picture beside it, in the [content folder](CONTENT.md), and the materials refer to them ([MATERIALS](MATERIALS.md)). The data, the file and the compression are in `src/textures.rs` and `src/textures/` (no Direct3D).
+A texture is a picture with what it holds, which says how the GPU keeps it: its mip levels and its compression. The library keeps each one as a `.texture.toml` file with its picture, beside it or [named by it](CONTENT.md#files-that-an-asset-refers-to-editorreferencesrs), in the [content folder](CONTENT.md), and the materials refer to them ([MATERIALS](MATERIALS.md)). The data, the file and the compression are in `src/textures.rs` and `src/textures/` (no Direct3D).
 
 ## The data (`textures.rs`)
 
@@ -33,7 +33,7 @@ With its levels, a texture of 2048 x 2048 takes 2.8 MB of video memory in BC1 or
 
 ## Files `Name.texture.toml` and its picture (`textures/file.rs`)
 
-[TOML](CONTENT.md#text-files-text_filers), for every platform; the format that a platform uses is in a table of its own. The picture is `Name.png`, `Name.jpg` or `Name.jpeg` in the same folder: rename both files together.
+[TOML](CONTENT.md#text-files-text_filers), for every platform; the format that a platform uses is in a table of its own. The picture is `Name.png`, `Name.jpg` or `Name.jpeg` in the same folder (rename both files together), or else the file of the content that `picture = "Rocks/limestone.png"` names. A picture that the text names is never written over.
 
 ```toml
 version = 1
@@ -65,7 +65,7 @@ Each file that is written gets a new revision (`TextureFile`), by which the mate
 | Panel | What it does |
 |---|---|
 | Texture preview (centre) | What the GPU holds, decoded by it, so the loss of the compression shows. One level, as large as the view takes, or **All levels** side by side; **Larger level**, **Smaller level**; all the channels, or R, G, B or A alone; middle button to slide, wheel to go closer around the mouse, **Fit** or F for the whole. A transparent colour shows a checkerboard |
-| Texture (right) | **Settings**: type, compression, mipmaps, cutout coverage; **Replace the picture...**, which keeps the identity and the settings; **On the GPU**: format, video memory, alpha, source; **Mip levels**: the size and the memory of each |
+| Texture (right) | **Settings**: type, compression, mipmaps, cutout coverage; **Picture**, the [path of its file](CONTENT.md#files-that-an-asset-refers-to-editorreferencesrs), typed over or chosen with its three dots among PNG and JPEG files, which keeps the identity and the settings; **On the GPU**: format, video memory, alpha; **Mip levels**: the size and the memory of each |
 
 Where a panel refers to a texture, or to a material by its base color, a small picture of it shows (`thumbnail.rs`, `editor/shell/form_view/thumbnails.rs`): the whole picture is decoded and averaged down on a background thread of the interface the first time that it shows, then kept until the file changes. A material without a base color texture shows its colour.
 

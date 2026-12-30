@@ -27,6 +27,7 @@ pub fn path(picture: Picture) -> &'static str {
         Picture::Clear => "icons/close.svg",
         Picture::Edit => "icons/pencil.svg",
         Picture::Import => "icons/import.svg",
+        Picture::Browse => "icons/ellipsis.svg",
         Picture::Open => "icons/external-link.svg",
         Picture::Up => "icons/arrow-up.svg",
         Picture::Down => "icons/arrow-down.svg",

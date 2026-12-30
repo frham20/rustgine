@@ -2,7 +2,10 @@
 //! asset is in the folder that holds its files. A folder is known by a number that stays
 //! while the program runs, whatever is renamed or moved through here.
 
-use super::file_name::{file_name, same_name};
+use super::{
+    file_name::{file_name, same_name},
+    references,
+};
 use crate::content;
 use std::{
     fs, io,
@@ -157,7 +160,7 @@ impl AssetTree {
             .ok_or("The folder is missing.")?
             .path
             .clone();
-        move_path(&from, &path)?;
+        references::rename(self.root.as_deref(), &from, &path)?;
         for folder in &mut self.folders {
             if let Ok(inside) = folder.path.strip_prefix(&from) {
                 folder.path = if inside.as_os_str().is_empty() {
@@ -250,7 +253,10 @@ impl AssetTree {
                     let name = self.free_name(parent, &name, Some(child));
                     self.relocate(child, within.join(name))?;
                 }
-                None => move_path(&from, &within.join(name.as_ref()))?,
+                None => {
+                    let to = within.join(name.as_ref());
+                    references::rename(self.root.as_deref(), &from, &to)?;
+                }
             }
         }
         fs::remove_dir(&path).map_err(failed)?;

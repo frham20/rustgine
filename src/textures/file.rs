@@ -1,5 +1,5 @@
-//! `.texture.toml`: a texture as text, and its picture in the PNG or JPEG file of the
-//! same name beside it.
+//! `.texture.toml`: a texture as text, and its picture in a PNG or JPEG file: the one
+//! of the same name beside it, or the one of the content that the text names.
 //!
 //! ```toml
 //! version = 1
@@ -9,6 +9,8 @@
 //! mipmaps = true
 //! cutout_coverage = 0.0
 //! source = "limestone.png"  # where it came from; not read again
+//! picture = "Rocks/limestone.png"  # from the content folder; left out for the
+//!                                  # file of the same name beside this one
 //!
 //! [windows]
 //! compression = "bc7"       # bc1, bc3, bc4, bc5 or bc7, instead of auto
@@ -19,6 +21,7 @@
 
 use super::{has_alpha, Compression, Kind, Texture, KINDS};
 use crate::{
+    content,
     ecs::id::TextureId,
     models::{
         file::{checksum, write},
@@ -69,9 +72,12 @@ struct Settings {
     mipmaps: bool,
     coverage: f32,
     source: String,
+    /// The path of its picture from the content folder, if it is not the file of the
+    /// same name beside the text.
+    picture: Option<String>,
 }
 
-fn document(id: TextureId, texture: &Texture) -> DocumentMut {
+fn document(id: TextureId, texture: &Texture, named: Option<&str>) -> DocumentMut {
     let mut out = text_file::new(VERSION);
     out["id"] = text_file::identity(id.bits());
     out["type"] = text_file::text(kind_key(texture.kind));
@@ -82,6 +88,9 @@ fn document(id: TextureId, texture: &Texture) -> DocumentMut {
     out["mipmaps"] = text_file::flag(texture.mipmaps);
     out["cutout_coverage"] = text_file::number(texture.coverage);
     out["source"] = text_file::text(&texture.source);
+    if let Some(named) = named {
+        out["picture"] = text_file::text(named);
+    }
     if let Some(format) = format_key(texture.compression) {
         let mut platform = Table::new();
         platform["compression"] = text_file::text(format);
@@ -111,6 +120,10 @@ fn settings(document: &DocumentMut) -> Result<Settings, String> {
     let mut coverage = 0.0;
     file.number("cutout_coverage", &mut coverage)?;
     let source = file.text("source")?.unwrap_or_default();
+    let picture = file.text("picture")?;
+    if picture.is_some_and(|written| !content::is_written(written)) {
+        return Err(file.wrong("picture", "a path in the content folder"));
+    }
     if let Some(mut platform) = file.table(PLATFORM)? {
         if let Some(format) = platform.text("compression")? {
             compression = kind
@@ -130,6 +143,7 @@ fn settings(document: &DocumentMut) -> Result<Settings, String> {
         mipmaps,
         coverage: coverage.clamp(0.0, 1.0),
         source: source.to_owned(),
+        picture: picture.map(str::to_owned),
     })
 }
 
@@ -138,27 +152,71 @@ fn name_of(path: &Path) -> &str {
     crate::content::name_of(path, SUFFIX).unwrap_or("texture")
 }
 
-/// The picture of the file at `path`: the one that has its name, if there is one.
-pub fn picture_path(path: &Path) -> Option<PathBuf> {
+/// The path that the text at `path` names its picture by, if it names it.
+pub fn named_picture(path: &Path) -> Option<String> {
+    let document = text_file::read(path, VERSION).ok()?;
+    settings(&document).ok()?.picture
+}
+
+/// The picture that has the name of the text at `path`, if there is one.
+pub fn own_picture(path: &Path) -> Option<PathBuf> {
     PICTURE_EXTENSIONS
         .iter()
         .map(|extension| path.with_file_name(format!("{}.{extension}", name_of(path))))
         .find(|picture| picture.is_file())
 }
 
+fn resolve(path: &Path, named: Option<&str>) -> Option<PathBuf> {
+    match named {
+        Some(named) => content::file_of(named).filter(|picture| picture.is_file()),
+        None => own_picture(path),
+    }
+}
+
+/// The picture of the texture of the text at `path`, if it is there.
+pub fn picture_path(path: &Path) -> Option<PathBuf> {
+    resolve(path, named_picture(path).as_deref())
+}
+
 /// The settings of the file at `path`, and where its picture is.
 fn open(path: &Path) -> Result<(Settings, PathBuf), String> {
     let settings = settings(&text_file::read(path, VERSION)?)?;
-    let picture = picture_path(path).ok_or_else(|| {
+    let picture = resolve(path, settings.picture.as_deref()).ok_or_else(|| {
         let name = name_of(path);
-        format!("Its picture, {name}.png or {name}.jpg, is missing.")
+        match &settings.picture {
+            Some(named) => format!("Its picture, {named}, is missing."),
+            None => format!("Its picture, {name}.png or {name}.jpg, is missing."),
+        }
     })?;
     Ok((settings, picture))
 }
 
-/// What a file says of its texture without its picture being read.
+/// What a file says of its texture without its picture being read, which may be
+/// missing where the text names it: the path can then be set right.
 pub fn load_header(path: &Path) -> Result<(TextureId, Kind), String> {
-    open(path).map(|(settings, _)| (settings.id, settings.kind))
+    let settings = settings(&text_file::read(path, VERSION)?)?;
+    if settings.picture.is_none() {
+        open(path)?;
+    }
+    Ok((settings.id, settings.kind))
+}
+
+/// Has the text at `path` name its picture by `named`, or take the file of the same
+/// name beside it. `source` is the file that the picture came from.
+pub fn name_picture(path: &Path, named: Option<&str>, source: Option<&str>) -> Result<(), String> {
+    let mut document = text_file::read(path, VERSION)?;
+    settings(&document)?;
+    match named {
+        Some(named) => document["picture"] = text_file::text(named),
+        None => {
+            document.remove("picture");
+        }
+    }
+    if let Some(source) = source {
+        document["source"] = text_file::text(source);
+    }
+    text_file::save(path, &document)
+        .map_err(|error| format!("Could not save {}\n\n{error}", path.display()))
 }
 
 /// What the files of a texture hold, its picture not decoded.
@@ -235,10 +293,15 @@ pub fn load(path: &Path) -> Result<(TextureId, Texture), String> {
 }
 
 /// Writes the text of a texture, over its file if it has one, and its picture if that
-/// is not the one of the file already.
+/// is not the one of the file already. A picture that the text names is not its own,
+/// and is not written.
 pub fn save(id: TextureId, texture: &Texture, path: &Path) -> io::Result<()> {
-    text_file::save(path, &document(id, texture))?;
-    let before = picture_path(path);
+    let named = named_picture(path);
+    text_file::save(path, &document(id, texture, named.as_deref()))?;
+    if named.is_some() {
+        return Ok(());
+    }
+    let before = own_picture(path);
     let same = |there: Vec<u8>| there == *texture.picture;
     if before
         .as_ref()

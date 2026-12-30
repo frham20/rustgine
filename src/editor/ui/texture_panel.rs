@@ -4,14 +4,14 @@
 use super::{
     file_menu::{choose_path, Dialog},
     form::{Panel, Ui},
-    panels::{label, section, slider, toggle, tooltip, value_column},
+    panels::{file_row, heading, label, section, slider, toggle, tooltip, value_column, FileAsked},
 };
 use crate::{
+    content,
     editor::{assets::Asset, texture_library::TextureLibrary, EditorState},
     materials::PICTURE_EXTENSIONS,
     textures::{Compression, Format, Kind, Texture, KINDS},
 };
-use std::path::Path;
 use windows::Win32::Foundation::HWND;
 
 fn memory(bytes: u64) -> String {
@@ -56,12 +56,28 @@ pub fn summary(texture: &Texture) -> String {
 pub fn draw(ui: &Ui, library: &mut TextureLibrary) {
     ui.panel(Panel::Texture, || {
         let chosen = library.selected();
-        let Some(name) = chosen.and_then(|id| library.name(id)).map(str::to_owned) else {
+        let Some((id, name)) = chosen.and_then(|id| Some((id, library.name(id)?.to_owned())))
+        else {
             ui.text_dim("No texture is open.");
             return;
         };
         ui.text(name);
         ui.space();
+        // Before the texture is read, for a path that leads nowhere to be set right.
+        let picture = library.picture(id).unwrap_or_default().to_owned();
+        heading(ui, "Picture");
+        match file_row(
+            ui,
+            &format!("texture{}", id.bits()),
+            &picture,
+            "",
+            "Choose another PNG or JPEG picture. One from outside the content folder is \
+             copied beside the texture. The materials that have the texture then wear it.",
+        ) {
+            Some(FileAsked::Choose) => library.choose_asked = true,
+            Some(FileAsked::Typed(text)) => library.path_typed = Some((id, text)),
+            None => {}
+        }
         let old = match library.texture() {
             Some(Ok(texture)) => texture.clone(),
             Some(Err(error)) => {
@@ -73,14 +89,6 @@ pub fn draw(ui: &Ui, library: &mut TextureLibrary) {
         let mut texture = old.clone();
         let column = value_column(ui, &["Cutout coverage"]);
         settings(ui, column, &mut texture);
-        if ui.wide_button("Replace the picture...##texture") {
-            library.replace_asked = true;
-        }
-        tooltip(
-            ui,
-            "A PNG or JPEG picture in place of this one. The materials that have the \
-             texture then wear it.",
-        );
         facts(ui, column, &texture);
         if texture != old {
             library.set(texture);
@@ -177,11 +185,6 @@ fn facts(ui: &Ui, column: f32, texture: &Texture) {
         row("Format", format!("{}{srgb}", format.name()));
         row("Video memory", memory(texture.gpu_bytes()));
         row("Alpha", if texture.has_alpha { "Yes" } else { "No" }.into());
-        let file = Path::new(&texture.source)
-            .file_name()
-            .map_or_else(Default::default, |file| file.to_string_lossy());
-        row("Source", file.into_owned());
-        tooltip(ui, &texture.source);
     }
     if section(ui, "Mip levels##texture_levels", true) {
         for level in 0..texture.levels() {
@@ -207,12 +210,25 @@ pub fn perform(hwnd: HWND, state: &mut EditorState) -> Result<(), String> {
         result = textures.save();
     }
     let kind = ("Picture", PICTURE_EXTENSIONS.as_slice());
-    if std::mem::take(&mut textures.replace_asked) {
-        let chosen = choose_path(hwnd, Dialog::Open, None, kind);
+    if std::mem::take(&mut textures.choose_asked) {
+        let current = textures
+            .selected()
+            .and_then(|id| content::file_of(textures.picture(id)?));
+        let chosen = choose_path(hwnd, Dialog::Open, current.as_deref(), kind);
         result = result.and(chosen.and_then(|path| match path {
-            Some(path) => textures.replace(&path),
+            Some(path) => textures.set_picture(&path),
             None => Ok(()),
         }));
+    }
+    let typed = textures.path_typed.take();
+    if let Some((_, text)) = typed.filter(|(id, text)| {
+        // Not for another texture that was chosen meanwhile, and no path at all
+        // leaves the one that is there.
+        textures.selected() == Some(*id) && !text.trim().is_empty()
+    }) {
+        let root = content::root().ok_or_else(|| "There is no content folder.".into());
+        result =
+            result.and(root.and_then(|root| textures.set_picture(&content::typed(&root, &text))));
     }
     if std::mem::take(&mut textures.import_asked) {
         let folder = state.texture_into.take();
