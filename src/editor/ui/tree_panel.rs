@@ -4,7 +4,8 @@ use super::form::{Panel, Picture, Thumbnail, Ui};
 use super::{
     file_menu::{choose_path, Dialog},
     panels::{
-        button_grid, count, label, section, slider, tooltip, value_column, ToolButton, MAX_SEED,
+        button_grid, count, heading, label, section, slider, tooltip, value_column, ToolButton,
+        MAX_SEED,
     },
     thumbnails,
 };
@@ -45,13 +46,13 @@ pub fn parameters(
         }
         if section(ui, "Trunk", true) {
             let worn = &mut editor.params.trunk_material;
-            let asked = bark_material(ui, column, "trunk", worn, materials, textures);
+            let asked = bark_material(ui, "trunk", worn, materials, textures);
             open = open.or(asked);
             trunk(ui, column, &mut editor.params);
         }
         if section(ui, "Branches", true) {
             let worn = &mut editor.params.branch_material;
-            let asked = bark_material(ui, column, "branch", worn, materials, textures);
+            let asked = bark_material(ui, "branch", worn, materials, textures);
             open = open.or(asked);
             branches(ui, column, &mut editor.params);
         }
@@ -67,7 +68,6 @@ pub fn parameters(
 /// asked to be opened.
 fn bark_material(
     ui: &Ui,
-    column: f32,
     part: &str,
     worn: &mut Option<MaterialId>,
     library: &MaterialLibrary,
@@ -90,7 +90,23 @@ fn bark_material(
             .iter()
             .map(|entry| thumbnails::material(library, textures, entry.id)),
     );
-    label(ui, column, "Material");
+    heading(ui, "Material");
+    let mut open = None;
+    if let Some(found) = found {
+        ui.same_line();
+        if ui.icon_button(&format!("Edit##tree_{part}_material"), Picture::Edit) {
+            open = Some(entries[found].id);
+        }
+        tooltip(ui, "Open the material.");
+        ui.same_line();
+        if ui.icon_button(&format!("Remove##tree_{part}_material"), Picture::Clear) {
+            *worn = None;
+        }
+        tooltip(
+            ui,
+            "Take the material off: the tree grows a bark of its own.",
+        );
+    }
     let id = format!("##tree_{part}_material");
     if ui.pictured_combo(&id, &mut current, &choices, pictures) {
         if current == 0 {
@@ -104,19 +120,7 @@ fn bark_material(
         "The material of the library that this bark wears. Without one, the tree grows a \
          bark of its own.",
     );
-    let id = entries[found?].id;
-    ui.same_line();
-    let pressed = ui.icon_button(&format!("Edit##tree_{part}_material"), Picture::Edit);
-    tooltip(ui, "Open the material.");
-    ui.same_line();
-    if ui.icon_button(&format!("Remove##tree_{part}_material"), Picture::Clear) {
-        *worn = None;
-    }
-    tooltip(
-        ui,
-        "Take the material off: the tree grows a bark of its own.",
-    );
-    pressed.then_some(id)
+    open
 }
 
 fn species(ui: &Ui, column: f32, editor: &mut TreeEditor) {
