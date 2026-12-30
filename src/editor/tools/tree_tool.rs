@@ -8,7 +8,7 @@ use super::gizmo;
 use crate::biomes::biome::MAX_TREES;
 use crate::editor::{
     ui::{
-        form::Ui,
+        form::{Candidate, Picture, Ui},
         icons::Icon,
         panels::{label, logarithmic, value_column},
     },
@@ -327,21 +327,30 @@ fn species_menu(ui: &Ui, ground: &Ground, species: &mut u8) {
         ui.tooltip("No biome of the map has a model. Give a layer of the Ground one that has.");
         return;
     }
-    let mut names = vec!["Mix of the place".to_owned()];
+    let mut candidates = vec![Candidate::named("Mix of the place")];
     let mut ids = vec![ANY_SPECIES];
     for (id, tree) in ground.species() {
         // A biome that no layer has only holds what was planted: it is not named.
         let slot = usize::from(id) / MAX_TREES;
         let worn = (ground.layers.iter()).any(|layer| layer.biome.map(usize::from) == Some(slot));
         match ground.biomes[slot].as_ref().filter(|_| worn) {
-            Some(biome) => names.push(format!("{} ({})", tree.name, biome.name)),
-            None => names.push(tree.name.clone()),
+            Some(biome) => candidates.push(Candidate::pictured(
+                format!("{} ({})", tree.name, biome.name),
+                Picture::Model,
+            )),
+            None => candidates.push(Candidate::pictured(&*tree.name, Picture::Model)),
         }
         ids.push(id);
     }
     // A model that the biomes no longer have is the mix.
-    let mut choice = ids.iter().position(|&id| id == *species).unwrap_or(0);
-    if ui.combo("##tree_species", &mut choice, &names) {
-        *species = ids[choice];
+    let choice = ids.iter().position(|&id| id == *species).unwrap_or(0);
+    let picked = ui.reference(
+        "##tree_species",
+        "Select what to plant",
+        &candidates,
+        Ok(choice),
+    );
+    if let Some(picked) = picked {
+        *species = ids[picked];
     }
 }
