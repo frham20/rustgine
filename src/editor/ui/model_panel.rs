@@ -3,7 +3,7 @@
 
 use super::{
     file_menu::{choose_path, Dialog},
-    form::{Panel, Picture, Thumbnail, Ui},
+    form::{Candidate, Panel, Picture, Ui},
     panels::{
         file_row, heading, label, logarithmic, section, toggle, tooltip, value_column, FileAsked,
     },
@@ -129,30 +129,15 @@ fn material_rows(
         return None;
     }
     let entries = library.entries();
+    let candidates: Vec<Candidate> = thumbnails::materials(library, textures).collect();
     let mut asked = None;
     for (index, (name, link)) in facts.materials.iter().enumerate() {
         let found = link.and_then(|id| entries.iter().position(|entry| entry.id == id));
-        // What the list says while the material is none of the library.
-        let other = match (link, found) {
-            (None, _) => Some("In the model"),
-            (Some(_), None) => Some("Missing material"),
-            (Some(_), Some(_)) => None,
-        };
-        let first = usize::from(other.is_some());
-        let choices: Vec<&str> = other
-            .into_iter()
-            .chain(entries.iter().map(|entry| &*entry.name))
-            .collect();
-        let mut current = found.unwrap_or(0);
-        let pictures = other
-            .map(|_| Thumbnail::Empty)
-            .into_iter()
-            .chain(
-                entries
-                    .iter()
-                    .map(|entry| thumbnails::material(library, textures, entry.id)),
-            )
-            .collect();
+        // What shows while the material is none of the library.
+        let current = found.ok_or(match link {
+            None => "In the model",
+            Some(_) => "Missing material",
+        });
         heading(ui, name);
         if let Some(found) = found {
             ui.same_line();
@@ -164,8 +149,8 @@ fn material_rows(
         {
             let _busy = ui.disabled(busy);
             let id = format!("##model_material{index}");
-            if ui.pictured_combo(&id, &mut current, &choices, pictures) && current >= first {
-                asked = Some(Asked::Assign(index, entries[current - first].id));
+            if let Some(picked) = ui.reference(&id, "Select a material", &candidates, current) {
+                asked = Some(Asked::Assign(index, entries[picked].id));
             }
         }
         tooltip(

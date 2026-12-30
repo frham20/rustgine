@@ -1,6 +1,6 @@
 //! What the panels show of the textures and materials that they refer to.
 
-use super::form::Thumbnail;
+use super::form::{Candidate, Thumbnail};
 use crate::{
     ecs::id::{MaterialId, TextureId},
     editor::{material_library::MaterialLibrary, texture_library::TextureLibrary},
@@ -29,4 +29,22 @@ pub fn material(
         Some(file) => Thumbnail::Texture(file.clone()),
         None => Thumbnail::Color(color.map(|value| value.powf(1.0 / GAMMA))),
     }
+}
+
+/// The textures of the library, to choose one from.
+pub fn textures(textures: &TextureLibrary) -> impl Iterator<Item = Candidate> + '_ {
+    textures
+        .entries()
+        .iter()
+        .map(move |entry| Candidate::thumbnailed(&*entry.name, texture(textures, entry.id)))
+}
+
+/// The materials of the library, to choose one from.
+pub fn materials<'a>(
+    materials: &'a MaterialLibrary,
+    textures: &'a TextureLibrary,
+) -> impl Iterator<Item = Candidate> + 'a {
+    materials.entries().iter().map(move |entry| {
+        Candidate::thumbnailed(&*entry.name, material(materials, textures, entry.id))
+    })
 }

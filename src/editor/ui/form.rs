@@ -81,6 +81,7 @@ impl Takes {
 /// What the user did to a control.
 #[derive(Clone, PartialEq, Debug)]
 pub enum Action {
+    /// A click, or Enter in a search field.
     Press,
     DoubleClick,
     /// The arrow of a row, which opens and closes what is under it.
@@ -203,6 +204,39 @@ pub struct LineButton {
     pub choice: usize,
 }
 
+/// What a reference can be set to, as the control and the list to choose from show it.
+#[derive(Clone, PartialEq, Default, Debug)]
+pub struct Candidate {
+    pub name: String,
+    /// The sign of its kind, where it has no thumbnail.
+    pub picture: Option<Picture>,
+    pub thumbnail: Option<Thumbnail>,
+}
+
+impl Candidate {
+    /// A name alone, such as "None".
+    pub fn named(name: impl Into<String>) -> Self {
+        Self {
+            name: name.into(),
+            ..Default::default()
+        }
+    }
+
+    pub fn pictured(name: impl Into<String>, picture: Picture) -> Self {
+        Self {
+            picture: Some(picture),
+            ..Self::named(name)
+        }
+    }
+
+    pub fn thumbnailed(name: impl Into<String>, thumbnail: Thumbnail) -> Self {
+        Self {
+            thumbnail: Some(thumbnail),
+            ..Self::named(name)
+        }
+    }
+}
+
 /// A button of a row of tools.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Tool {
@@ -319,8 +353,20 @@ pub enum Control {
     Choice {
         names: Vec<String>,
         current: usize,
-        /// One for each name, or none at all.
-        thumbnails: Vec<Thumbnail>,
+    },
+    /// What is referred to, and a button that opens the list to choose it from.
+    Reference(Candidate),
+    /// A field that takes the keys when it shows. Enter presses it.
+    Search(String),
+    /// The list to choose from. It shows a part and scrolls.
+    Gallery {
+        /// Those that the search keeps, each with its place among all of them.
+        items: Vec<(usize, Candidate)>,
+        current: Option<usize>,
+        /// How many there are with no search, which sets the height of the list.
+        total: usize,
+        /// The lines are tall enough for thumbnails.
+        tall: bool,
     },
     Color([f32; 3]),
     Tools {
@@ -458,6 +504,17 @@ fn shown(label: &str) -> String {
 /// dialog.
 pub const DISMISS: Id = 0;
 
+/// The list to choose from that a control has open.
+struct Picking {
+    /// The control that chooses.
+    owner: Id,
+    /// Tells the controls of this opening from those of the ones before.
+    serial: u32,
+    search: String,
+    /// Its control was named in this frame.
+    named: bool,
+}
+
 /// Builds the forms of a frame.
 #[derive(Default)]
 pub struct Ui {
@@ -476,6 +533,9 @@ pub struct Ui {
     /// The next control goes on the row of the last one.
     same_row: Cell<bool>,
     disabled: Cell<u32>,
+    picking: RefCell<Option<Picking>>,
+    /// How many lists to choose from were opened.
+    openings: Cell<u32>,
 }
 
 /// What is named while this lives cannot be used.
@@ -497,11 +557,19 @@ impl Ui {
     pub fn begin(&self, events: Vec<Event>) {
         *self.events.borrow_mut() = events;
         *self.forms.borrow_mut() = Forms::default();
+        if let Some(picking) = self.picking.borrow_mut().as_mut() {
+            picking.named = false;
+        }
     }
 
     /// Ends the frame. An event that no control took is forgotten: its control is gone.
     pub fn finish(&self) -> Forms {
         self.events.borrow_mut().clear();
+        // The list of a control that is gone is closed.
+        let mut picking = self.picking.borrow_mut();
+        if picking.as_ref().is_some_and(|picking| !picking.named) {
+            *picking = None;
+        }
         self.forms.take()
     }
 
@@ -869,17 +937,6 @@ impl Ui {
 
     /// One of `names`. Returns whether the user chose one.
     pub fn combo<T: AsRef<str>>(&self, label: &str, current: &mut usize, names: &[T]) -> bool {
-        self.pictured_combo(label, current, names, Vec::new())
-    }
-
-    /// The same, with a small picture of what is chosen and of each choice.
-    pub fn pictured_combo<T: AsRef<str>>(
-        &self,
-        label: &str,
-        current: &mut usize,
-        names: &[T],
-        thumbnails: Vec<Thumbnail>,
-    ) -> bool {
         let id = self.id(label);
         let picked = self.picked(id, names.len());
         *current = picked.unwrap_or(*current);
@@ -888,10 +945,161 @@ impl Ui {
             Control::Choice {
                 names: names.iter().map(|name| name.as_ref().to_owned()).collect(),
                 current: *current,
-                thumbnails,
             },
         );
         picked.is_some()
+    }
+
+    /// What is referred to, with a button that opens the list of what it can be, under
+    /// `title`. `current` is its place among the candidates, or what stands for it when
+    /// it is none of them. Returns the candidate that the user chose.
+    pub fn reference(
+        &self,
+        label: &str,
+        title: &'static str,
+        candidates: &[Candidate],
+        current: Result<usize, &str>,
+    ) -> Option<usize> {
+        let id = self.id(label);
+        let pressed = self.pressed(id);
+        let shown = match current {
+            Ok(at) => candidates.get(at).cloned().unwrap_or_default(),
+            // With a thumbnail like the others, so that the rows line up.
+            Err(name) => Candidate {
+                name: name.to_owned(),
+                thumbnail: candidates
+                    .iter()
+                    .any(|candidate| candidate.thumbnail.is_some())
+                    .then_some(Thumbnail::Empty),
+                picture: None,
+            },
+        };
+        self.put(id, Control::Reference(shown));
+        self.pick(id, pressed, title, candidates, current.ok())
+    }
+
+    /// A button that opens the same list, to add one of the candidates to something.
+    pub fn reference_button(
+        &self,
+        label: &str,
+        title: &'static str,
+        candidates: &[Candidate],
+    ) -> Option<usize> {
+        let id = self.id(label);
+        let pressed = self.button(label);
+        self.pick(id, pressed, title, candidates, None)
+    }
+
+    /// The dialog of the list of `owner`, while it is open. It opens when `opened`.
+    fn pick(
+        &self,
+        owner: Id,
+        opened: bool,
+        title: &'static str,
+        candidates: &[Candidate],
+        current: Option<usize>,
+    ) -> Option<usize> {
+        if opened {
+            let serial = self.openings.get().wrapping_add(1);
+            self.openings.set(serial);
+            *self.picking.borrow_mut() = Some(Picking {
+                owner,
+                serial,
+                search: String::new(),
+                named: true,
+            });
+        }
+        let (serial, mut search) = {
+            let mut picking = self.picking.borrow_mut();
+            let picking = picking.as_mut().filter(|picking| picking.owner == owner)?;
+            picking.named = true;
+            (picking.serial, picking.search.clone())
+        };
+        // Another dialog goes first: the list waits for it to close.
+        if self.forms.borrow().dialog.is_some() {
+            return None;
+        }
+        let disabled = self.disabled.replace(0);
+        let (chosen, cancelled) = self.dialog(title, || {
+            let entered = self.search(&format!("##search{serial}"), &mut search);
+            let wanted = search.trim().to_lowercase();
+            let found: Vec<(usize, Candidate)> = candidates
+                .iter()
+                .enumerate()
+                .filter(|(_, candidate)| candidate.name.to_lowercase().contains(&wanted))
+                .map(|(at, candidate)| (at, candidate.clone()))
+                .collect();
+            let first = found.first().map(|&(at, _)| at).filter(|_| entered);
+            let tall = candidates
+                .iter()
+                .any(|candidate| candidate.thumbnail.is_some());
+            let clicked = self.gallery(
+                &format!("##gallery{serial}"),
+                found,
+                current,
+                candidates.len(),
+                tall,
+            );
+            let cancelled = self.button("Cancel") || self.dismissed();
+            (clicked.or(first), cancelled)
+        });
+        self.disabled.set(disabled);
+        let chosen = chosen.filter(|&at| at < candidates.len());
+        if chosen.is_some() || cancelled {
+            *self.picking.borrow_mut() = None;
+            let mut forms = self.forms.borrow_mut();
+            forms.dialog = None;
+            forms.panels.remove(&Panel::Dialog);
+        } else if let Some(picking) = self.picking.borrow_mut().as_mut() {
+            picking.search = search;
+        }
+        chosen
+    }
+
+    /// The field of a search. Returns whether Enter was typed in it.
+    fn search(&self, label: &str, text: &mut String) -> bool {
+        let id = self.id(label);
+        let mut entered = false;
+        self.take(id, |action| {
+            match action {
+                Action::Text(typed) => text.clone_from(typed),
+                Action::Press => entered = true,
+                _ => return false,
+            }
+            true
+        });
+        self.put(id, Control::Search(text.clone()));
+        entered
+    }
+
+    /// The list to choose from. Returns the place of the candidate that was clicked.
+    fn gallery(
+        &self,
+        label: &str,
+        items: Vec<(usize, Candidate)>,
+        current: Option<usize>,
+        total: usize,
+        tall: bool,
+    ) -> Option<usize> {
+        let id = self.id(label);
+        let mut clicked = None;
+        self.take(id, |action| match action {
+            Action::Index(index) => {
+                clicked = Some(*index);
+                true
+            }
+            _ => false,
+        });
+        self.put(
+            id,
+            Control::Gallery {
+                items,
+                current,
+                total,
+                tall,
+            },
+        );
+        clicked
     }
 
     /// A button that opens a menu. Returns the choice that was made.
