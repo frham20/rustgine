@@ -27,7 +27,7 @@ A map (`Name.map.toml` and `Name.heights`, [TERRAIN](TERRAIN.md#map-files-editor
 
 A texture has a picture, a model has the file of its geometry, and a level of detail of a model can have a file of its own. Each shows in the panel of the asset as a **path from the content folder**, in a field that can be typed over (Enter applies, Escape does not), with a button with three dots that opens a dialog limited to the extensions that suit it.
 
-* A file that is chosen or typed in the content folder is referred to where it is. One from elsewhere is **copied** beside the asset, under its own name, or with a number after it (`rock-2.png`) if another file has that name; the same file again is the same copy. Nothing is written over.
+* A file that is chosen or typed in the content folder is referred to where it is. One from elsewhere is **copied** beside the asset, under its own name, or with a number after it (`rock-2.png`) if another file has that name or another texture or model would take it for its own file; the same file again is the same copy. Nothing is written over.
 * The text of an asset names a file only when it is not the one of the same name beside it: `picture` in a texture, `source` and `path` in a model. They are written with `/`, and cannot leave the content folder.
 * A file that a text names does not go with the asset: renaming, moving or deleting the asset leaves it, and copying the asset shares it. Its own files, of the same name, do go with it, except one that another asset names, which is not deleted.
 * What the editor moves or renames, a folder included, is followed by the texts that name it. What another program moves is not: the library says that the file is missing, and its path can be set right in the panel.

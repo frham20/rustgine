@@ -378,7 +378,10 @@ impl TextureLibrary {
             .root
             .clone()
             .ok_or("There is no folder for textures.")?;
-        let kept = content::bring_in(&root, source, path.parent().unwrap_or(&root))?;
+        let folder = path.parent().unwrap_or(&root);
+        let kept = content::bring_in(&root, source, folder, |copy| {
+            content::is_of_another(copy, file::SUFFIX, &path)
+        })?;
         // The file of its name beside the text needs no path.
         let own = file::own_picture(&path);
         let named = if own.is_some_and(|own| references::same_file(&own, &kept)) {
