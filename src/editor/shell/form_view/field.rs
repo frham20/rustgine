@@ -45,7 +45,8 @@ impl FormView {
             let input = field.input.clone();
             let theirs = field.known != text && self.has_seen(field.sent);
             let live = matches!(field.kind, Kind::Live);
-            if live && theirs && !input.focus_handle(cx).is_focused(window) {
+            // A text that the engine emptied, like a filter that was cleared, shows at once.
+            if live && theirs && (text.is_empty() || !input.focus_handle(cx).is_focused(window)) {
                 if let Some(field) = self.fields.get_mut(&id) {
                     text.clone_into(&mut field.known);
                 }

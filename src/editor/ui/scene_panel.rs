@@ -271,7 +271,7 @@ fn buttons(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
     };
     ui.tooltip("New folder. Drag entities onto it to group them; they do not move.");
     if folder {
-        add_folder(state, shell, None);
+        add_folder(ui, state, shell, None);
     }
 }
 
@@ -341,6 +341,8 @@ pub fn placement_along(state: &EditorState, eye: Vec3, direction: Vec3) -> Vec3 
 /// Adds an entity that shows a model at `at`, under its name.
 pub fn add_model(state: &mut EditorState, shell: &mut Shell, model: ModelId, at: Vec3) {
     let name = state.models.name(model).unwrap_or("Model").to_owned();
+    // The new row has to show.
+    shell.entity_ui.filter.clear();
     let world = state.edit_entities();
     match world.spawn(&name, Transform::at(at), None) {
         Ok(id) => {
@@ -390,11 +392,13 @@ fn add(ui: &Ui, state: &mut EditorState, shell: &mut Shell, kind: Kind, parent: 
 
 /// Adds a folder in the folder `parent`, or at the top of the tree. Its name is typed at
 /// once.
-fn add_folder(state: &mut EditorState, shell: &mut Shell, parent: Option<EntityId>) {
+fn add_folder(ui: &Ui, state: &mut EditorState, shell: &mut Shell, parent: Option<EntityId>) {
     match state.edit_entities().spawn_folder(parent) {
         Ok(id) => {
             select(state, shell, id);
             shell.entity_ui.rename = Some(id);
+            // Now: a row that the filter keeps out of this frame would lose its rename.
+            reveal(ui, state, shell, id);
         }
         Err(error) => shell.entity_ui.notice = Some(error.to_string()),
     }
@@ -608,7 +612,7 @@ fn choose(
                 ui.open_line(id.bits());
             }
             if choice == NEW_FOLDER {
-                add_folder(state, shell, target);
+                add_folder(ui, state, shell, target);
             } else if let Some(&(kind, _)) = KINDS.get(choice) {
                 add(ui, state, shell, kind, target);
             }
