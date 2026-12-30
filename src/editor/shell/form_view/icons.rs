@@ -21,6 +21,8 @@ pub fn path(picture: Picture) -> &'static str {
         Picture::Folder => "icons/folder.svg",
         Picture::FolderOpen => "icons/folder-open.svg",
         Picture::NewFolder => "icons/folder-plus.svg",
+        Picture::Back => "icons/arrow-left.svg",
+        Picture::Forward => "icons/arrow-right.svg",
         Picture::Trash => "icons/trash.svg",
         Picture::Clear => "icons/close.svg",
         Picture::Edit => "icons/pencil.svg",
