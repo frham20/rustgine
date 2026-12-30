@@ -214,7 +214,7 @@ pub fn perform(hwnd: HWND, state: &mut EditorState) -> Result<(), String> {
         let current = textures
             .selected()
             .and_then(|id| content::file_of(textures.picture(id)?));
-        let chosen = choose_path(hwnd, Dialog::Open, current.as_deref(), kind);
+        let chosen = choose_path(hwnd, Dialog::Choose, current.as_deref(), kind);
         result = result.and(chosen.and_then(|path| match path {
             Some(path) => textures.set_picture(&path),
             None => Ok(()),
