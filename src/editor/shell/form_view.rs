@@ -26,6 +26,7 @@ use component::{
     color_picker::{ColorPicker, ColorPickerEvent, ColorPickerState},
     input::Input,
     menu::{DropdownMenu as _, PopupMenuItem},
+    scroll::{Scrollbar, ScrollbarMode},
     ActiveTheme as _, Disableable as _, Icon as Symbol, Selectable as _, Sizable as _,
     StyledExt as _,
 };
@@ -319,6 +320,7 @@ impl FormView {
                 wide = false;
                 self.patch(id, *room)
             }
+            Control::ScrollStart => div().into_any_element(),
         };
         div()
             .id(("item", place.0 * 64 + place.1))
@@ -625,11 +627,15 @@ impl Render for FormView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let form = self.form().unwrap_or_default();
         self.forget(&form);
-        let rows: Vec<AnyElement> = form
+        let mut rows: Vec<AnyElement> = form
             .iter()
             .enumerate()
             .map(|(index, row)| self.row(index, row, window, cx))
             .collect();
+        let pinned = form.iter().position(|row| {
+            let mut controls = row.items.iter().map(|item| &item.control);
+            controls.any(|control| *control == Control::ScrollStart)
+        });
         let base = div()
             .id("form")
             .track_focus(&self.focus)
@@ -638,13 +644,54 @@ impl Render for FormView {
         if self.bar {
             return base.h_flex().px_1p5().gap_1p5().py_1().children(rows);
         }
-        base.v_flex()
+        let Some(pinned) = pinned else {
+            return base
+                .v_flex()
+                .size_full()
+                .overflow_y_scroll()
+                .track_scroll(&self.scroll)
+                .p_2()
+                .gap_1()
+                .children(rows);
+        };
+        let below = rows.split_off(pinned + 1);
+        // The mark itself takes no room.
+        rows.pop();
+        let scrolled = div()
+            .id("scrolled")
+            .v_flex()
             .size_full()
             .overflow_y_scroll()
             .track_scroll(&self.scroll)
-            .p_2()
+            .px_2()
+            .pb_2()
+            // The scrollbar is over the right edge.
+            .pr(Scrollbar::width())
             .gap_1()
-            .children(rows)
+            .children(below);
+        // It shows at all times, whatever the system says of scrollbars.
+        let scrollbar = Scrollbar::vertical(&self.scroll)
+            .mode(ScrollbarMode::Always)
+            .viewport_from_layout();
+        base.v_flex()
+            .size_full()
+            .child(
+                div()
+                    .v_flex()
+                    .flex_none()
+                    .p_2()
+                    .pb_1()
+                    .gap_1()
+                    .children(rows),
+            )
+            .child(
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .child(scrolled)
+                    .child(div().absolute().inset_0().child(scrollbar)),
+            )
     }
 }
 

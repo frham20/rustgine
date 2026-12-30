@@ -60,7 +60,7 @@ Each file that is written gets a new revision (`TextureFile`), by which the mate
 
 ## In the Asset Library (`editor/ui/texture_panel.rs`, `editor/ui/texture_preview.rs`)
 
-**Textures** is a kind of the tree of assets. **Rename**, **Duplicate** and **Delete...** work as for the other kinds; the question before a delete says how many materials wear the texture.
+**Textures** is a kind of the tree of assets. Renaming, copying and deleting work as for the other kinds; the question before a delete says how many materials wear the texture.
 
 | Panel | What it does |
 |---|---|

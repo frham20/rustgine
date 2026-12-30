@@ -335,6 +335,8 @@ pub enum Control {
     },
     Progress(f32),
     Lines(Vec<Line>),
+    /// Where what scrolls starts: the rows above stay.
+    ScrollStart,
     /// The height that is left in the panel, where something can be dropped.
     DropRoom {
         takes: Takes,
@@ -634,6 +636,12 @@ impl Ui {
 
     pub fn separator(&self, title: &str) {
         self.put(DISMISS, Control::Separator(title.to_owned()));
+    }
+
+    /// What was named stays at the top of the panel; what follows scrolls under it, with
+    /// a scrollbar that always shows.
+    pub fn scroll_below(&self) {
+        self.put(DISMISS, Control::ScrollStart);
     }
 
     pub fn space(&self) {

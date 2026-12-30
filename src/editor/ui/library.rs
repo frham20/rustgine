@@ -5,8 +5,8 @@
 use super::{
     biome_panel, biome_preview,
     form::{ContextEntry, ContextMenu, Drag, Line, Panel, Picture, Takes, Ui},
-    material_panel, material_preview, model_panel, model_preview, orbit, scene_panel,
-    texture_panel, texture_preview, tree_panel, tree_preview,
+    material_panel, material_preview, model_panel, model_preview, orbit, texture_panel,
+    texture_preview, tree_panel, tree_preview,
     view_panel::{self, Pane, ViewInput},
     Shell, Workspace,
 };
@@ -215,7 +215,7 @@ impl Library {
         self.folder.filter(|&folder| state.folders.contains(folder))
     }
 
-    /// What Rename, Duplicate and Delete act on: the selected folder, or the open asset.
+    /// What F2, Del and Ctrl+D act on: the selected folder, or the open asset.
     fn selected(&self, state: &EditorState) -> Option<Target> {
         match self.selected_folder(state) {
             Some(folder) => Some(Target::Folder(folder)),
@@ -425,16 +425,17 @@ impl Menus {
     }
 }
 
-/// The tree of the assets and their folders, and the buttons that add to it and that act
-/// on the selected row.
+/// The tree of the assets and their folders, under the search and the buttons that add
+/// to it, which stay when it scrolls.
 fn assets(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
     ui.panel(Panel::Assets, || {
-        buttons(ui, state, shell);
         let library = &mut shell.library;
         ui.field("##asset_search", "Search", &mut library.search);
+        buttons(ui, state, library);
         if let Some(doing) = state.models.working() {
             ui.text_dim(doing);
         }
+        ui.scroll_below();
         if let Some(target) = library.reveal.take() {
             reveal(ui, state, &target);
         }
@@ -752,55 +753,18 @@ fn choose(
     }
 }
 
-/// Add and New folder, above the tree, and what acts on the selected row.
-fn buttons(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
+/// Add and New folder, above the tree. What acts on a row is in its menu.
+fn buttons(ui: &Ui, state: &mut EditorState, library: &mut Library) {
     let added = ui.menu_button("Add", &NEW.map(|(_, name, help)| (name, help)));
     ui.tooltip("Add an asset at the top of the tree. The right button on a folder adds in it.");
     if let Some(&(workspace, ..)) = added.and_then(|index| NEW.get(index)) {
-        shell.library.add(state, workspace, None);
+        library.add(state, workspace, None);
     }
     ui.same_line();
     let folder = ui.picture_button("New folder", Picture::NewFolder, false);
     ui.tooltip("New folder. Drag assets onto it to group them.");
     if folder {
-        shell.library.add_folder(state, None);
-    }
-    let selected = shell.library.selected(state);
-    let is_asset = matches!(selected, Some(Target::Asset(_)));
-    let (mut renamed, mut copied, mut deleted) = (false, false, false);
-    {
-        let _none = ui.disabled(selected.is_none());
-        renamed |= ui.button("Rename");
-        ui.tooltip("Give what is selected another name. F2, or a double click on its name");
-        ui.same_line();
-        {
-            let _folder = ui.disabled(!is_asset);
-            copied |= ui.button("Duplicate");
-            ui.tooltip("Copy the open asset. Ctrl+D");
-        }
-        ui.same_line();
-        deleted |= ui.button("Delete...");
-        ui.tooltip(
-            "Delete the file of the open asset, after asking. A folder goes at once, and what \
-             it holds goes up. Del",
-        );
-    }
-    match selected {
-        Some(target) if renamed => shell.library.begin_rename(state, target),
-        Some(target) if deleted => shell.library.delete(state, target),
-        Some(Target::Asset(asset)) if copied => shell.library.duplicate(state, &asset),
-        _ => {}
-    }
-    let model = match state.opened(shell.library.workspace) {
-        Some(Asset::Model(id)) => Some(id),
-        _ => None,
-    };
-    // Always there: the tree under it does not move between the two clicks that rename a model.
-    let _none = ui.disabled(model.is_none());
-    let added = ui.wide_button("Add to the scene");
-    ui.tooltip("Puts an entity with the open model where the middle of the view meets the ground");
-    if let Some(id) = model.filter(|_| added) {
-        scene_panel::add_model(state, shell, id, None);
+        library.add_folder(state, None);
     }
 }
 

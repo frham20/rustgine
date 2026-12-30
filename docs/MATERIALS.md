@@ -58,7 +58,7 @@ One file per material. The name of a material is the name of its file and may ch
 
 ## In the Asset Library (`editor/ui/material_panel.rs`, `editor/ui/material_preview.rs`)
 
-**Materials** is the fourth kind of the tree of assets. **Add > Material** makes one without textures. **Rename**, **Duplicate** and **Delete...** work as for the other kinds; the question before a delete says how many models and trees refer to the material. A material is not dragged into the scene.
+**Materials** is the fourth kind of the tree of assets. **Add > Material** makes one without textures. Renaming, copying and deleting work as for the other kinds; the question before a delete says how many models and trees refer to the material. A material is not dragged into the scene.
 
 | Panel | What it does |
 |---|---|

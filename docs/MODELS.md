@@ -164,7 +164,7 @@ An import runs on a thread of its own (`ModelLibrary::import`), and `model_panel
 
 ## In the Asset Library (`editor/ui/model_panel.rs`, `editor/ui/model_preview.rs`)
 
-The window and its tree of assets are described in [EDITOR](EDITOR.md#asset-library-uilibraryrs). The **+** of Models imports one USD file. **Add to the scene** puts the open model in the middle of the view of the main window. Delete says how many entities of the open scene show the model, and removes the file for good; those entities then have a **Missing model**. `RG_WORKSPACE=models` opens the window on a model, that of `RG_MODEL` if there is one.
+The window and its tree of assets are described in [EDITOR](EDITOR.md#asset-library-uilibraryrs). The **+** of Models imports one USD file. A model goes into the scene by dragging it onto the view of the main window. Delete says how many entities of the open scene show the model, and removes the file for good; those entities then have a **Missing model**. `RG_WORKSPACE=models` opens the window on a model, that of `RG_MODEL` if there is one.
 
 | Panel | What it does |
 |---|---|

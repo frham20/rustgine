@@ -298,10 +298,8 @@ pub fn placement_along(state: &EditorState, eye: Vec3, direction: Vec3) -> Vec3 
     }
 }
 
-/// Adds an entity that shows a model, under its name: at `at`, or else in the middle of
-/// the view.
-pub fn add_model(state: &mut EditorState, shell: &mut Shell, model: ModelId, at: Option<Vec3>) {
-    let at = at.unwrap_or_else(|| placement(state, &shell.camera));
+/// Adds an entity that shows a model at `at`, under its name.
+pub fn add_model(state: &mut EditorState, shell: &mut Shell, model: ModelId, at: Vec3) {
     let name = state.models.name(model).unwrap_or("Model").to_owned();
     let world = state.edit_entities();
     match world.spawn(&name, Transform::at(at), None) {

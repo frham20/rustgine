@@ -1,8 +1,9 @@
-//! The panels around the view of each workspace, which the user moves, hides and
-//! shows, and their layout in the settings file.
+//! The panels of each window, which the user moves, hides and shows, and their layout
+//! in the settings file. The Asset Library has one layout for the tree of the assets and
+//! the panels of every kind of asset, of which those of the open one show.
 
 use super::{form_view::FormView, view::Viewport, Published, Shared};
-use crate::editor::ui::{form::Panel, Workspace, WORKSPACES};
+use crate::editor::ui::{form::Panel, Workspace};
 use component::{
     button::{Button, ButtonVariants as _},
     dock::{
@@ -18,43 +19,83 @@ use std::{rc::Rc, sync::Arc};
 /// what is in it, which is the view if it has no form.
 type Entry = (&'static str, &'static str, Option<Panel>);
 
-/// The columns of a workspace as it opens at first, from left to right: the part of the
-/// width that they share, and the panels, one behind the other.
-type Column = (f32, &'static [Entry]);
+/// The columns of the window of the scene as it opens at first, from left to right: the
+/// part of the width that they share, and the panels, one behind the other.
+const SCENE: [(f32, &[Entry]); 3] = [
+    (0.16, &[("scene", "Scene", Some(Panel::Scene))]),
+    (0.62, &[("viewport", "Viewport", None)]),
+    (
+        0.22,
+        &[
+            ("properties", "Properties", Some(Panel::Properties)),
+            ("settings", "Settings", Some(Panel::Settings)),
+        ],
+    ),
+];
 
-fn columns(workspace: Workspace) -> Vec<Column> {
-    match workspace {
-        Workspace::Scene => vec![
-            (0.16, &[("scene", "Scene", Some(Panel::Scene))]),
-            (0.62, &[("viewport", "Viewport", None)]),
-            (
-                0.22,
-                &[
-                    ("properties", "Properties", Some(Panel::Properties)),
-                    ("settings", "Settings", Some(Panel::Settings)),
-                ],
-            ),
-        ],
-        Workspace::Trees => vec![
-            (0.72, &[("tree_preview", "Preview", None)]),
-            (0.28, &[("tree", "Tree", Some(Panel::Tree))]),
-        ],
-        Workspace::Biomes => vec![
-            (0.72, &[("biome_preview", "Biome preview", None)]),
-            (0.28, &[("biome", "Biome", Some(Panel::Biome))]),
-        ],
-        Workspace::Models => vec![
-            (0.7, &[("model_preview", "Model preview", None)]),
-            (0.3, &[("model", "Model", Some(Panel::Model))]),
-        ],
-        Workspace::Materials => vec![
-            (0.7, &[("material_preview", "Material preview", None)]),
-            (0.3, &[("material", "Material", Some(Panel::Material))]),
-        ],
-        Workspace::Textures => vec![
-            (0.7, &[("texture_preview", "Texture preview", None)]),
-            (0.3, &[("texture", "Texture", Some(Panel::Texture))]),
-        ],
+/// The tree of the assets, on the left of the library whatever is open.
+const ASSETS: Entry = ("assets", "Assets", Some(Panel::Assets));
+/// Its width as the library opens at first.
+const ASSETS_WIDTH: f32 = 280.0;
+/// The part of the rest that the views take, and the forms after them.
+const VIEW_PART: f32 = 0.7;
+
+/// The view and the form of each kind of asset, which share the two columns beside the
+/// tree.
+const KINDS: [(Workspace, Entry, Entry); 5] = [
+    (
+        Workspace::Trees,
+        ("tree_preview", "Preview", None),
+        ("tree", "Tree", Some(Panel::Tree)),
+    ),
+    (
+        Workspace::Biomes,
+        ("biome_preview", "Biome preview", None),
+        ("biome", "Biome", Some(Panel::Biome)),
+    ),
+    (
+        Workspace::Models,
+        ("model_preview", "Model preview", None),
+        ("model", "Model", Some(Panel::Model)),
+    ),
+    (
+        Workspace::Materials,
+        ("material_preview", "Material preview", None),
+        ("material", "Material", Some(Panel::Material)),
+    ),
+    (
+        Workspace::Textures,
+        ("texture_preview", "Texture preview", None),
+        ("texture", "Texture", Some(Panel::Texture)),
+    ),
+];
+
+/// Which window the panels are those of. Also the place of its layout in
+/// `Layouts::panels`.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum DockSet {
+    Scene,
+    Library,
+}
+
+impl DockSet {
+    /// Its panels, each with the kind of asset that it is of, if it shows with that kind
+    /// alone.
+    fn entries(self) -> Vec<(Entry, Option<Workspace>)> {
+        match self {
+            Self::Scene => SCENE
+                .iter()
+                .flat_map(|(_, entries)| entries.iter())
+                .map(|&entry| (entry, None))
+                .collect(),
+            Self::Library => std::iter::once((ASSETS, None))
+                .chain(
+                    KINDS
+                        .iter()
+                        .flat_map(|&(kind, view, form)| [(view, Some(kind)), (form, Some(kind))]),
+                )
+                .collect(),
+        }
     }
 }
 
@@ -63,7 +104,12 @@ pub struct DockPanel {
     name: &'static str,
     title: &'static str,
     content: Content,
+    /// The user has not hidden it.
     visible: bool,
+    /// The kind of asset that it is of, if it shows with that kind alone.
+    kind: Option<Workspace>,
+    /// The open asset is of that kind.
+    current: bool,
     /// The tabs that it is one of.
     group: Option<WeakEntity<TabGroup>>,
 }
@@ -77,7 +123,12 @@ enum Content {
 }
 
 impl DockPanel {
-    fn new((name, title, panel): Entry, shared: &Rc<Shared>, cx: &mut Context<Self>) -> Self {
+    fn new(
+        (name, title, panel): Entry,
+        kind: Option<Workspace>,
+        shared: &Rc<Shared>,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let content = match panel {
             Some(panel) => Content::Form(cx.new(|cx| FormView::new(panel, shared.clone(), cx))),
             None => Content::View {
@@ -90,6 +141,9 @@ impl DockPanel {
             title,
             content,
             visible: true,
+            kind,
+            // The library opens on the trees until the engine says otherwise.
+            current: kind.is_none_or(|kind| kind == Workspace::Trees),
             group: None,
         }
     }
@@ -100,6 +154,15 @@ impl DockPanel {
 
     pub fn is_visible(&self) -> bool {
         self.visible
+    }
+
+    /// Whether the View menu has it for what is open.
+    pub fn is_current(&self) -> bool {
+        self.current
+    }
+
+    fn shows(&self) -> bool {
+        self.visible && self.current
     }
 
     pub fn set_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
@@ -147,7 +210,7 @@ impl dock::BasePanel for DockPanel {
     }
 
     fn visible(&self, _: &App) -> bool {
-        self.visible
+        self.shows()
     }
 
     /// It is hidden instead, so that it comes back to its place.
@@ -193,16 +256,16 @@ impl dock::Panel for DockPanel {
     }
 }
 
-/// The panels of a workspace, and where they are.
+/// The panels of a window, and where they are.
 pub struct Docks {
-    pub workspace: Workspace,
+    pub set: DockSet,
     pub area: Entity<DockArea>,
     pub panels: Vec<Entity<DockPanel>>,
 }
 
 impl Docks {
     pub fn new(
-        workspace: Workspace,
+        set: DockSet,
         saved: Option<&str>,
         width: Pixels,
         shared: &Rc<Shared>,
@@ -210,39 +273,53 @@ impl Docks {
         cx: &mut App,
     ) -> Self {
         let mut panels = Vec::new();
-        for (_, entries) in columns(workspace) {
-            for &entry in entries {
-                let panel = cx.new(|cx| DockPanel::new(entry, shared, cx));
-                panels.push(panel.clone());
-                dock::register_panel(cx, entry.0, move |context, _, cx| {
-                    if let PanelInfo::Panel(visible) = context.info() {
-                        let visible = visible.as_bool().unwrap_or(true);
-                        panel.update(cx, |panel, _| panel.visible = visible);
-                    }
-                    dock::panel_handle(panel.clone())
-                });
-            }
+        for (entry, kind) in set.entries() {
+            let panel = cx.new(|cx| DockPanel::new(entry, kind, shared, cx));
+            panels.push(panel.clone());
+            dock::register_panel(cx, entry.0, move |context, _, cx| {
+                if let PanelInfo::Panel(visible) = context.info() {
+                    let visible = visible.as_bool().unwrap_or(true);
+                    panel.update(cx, |panel, _| panel.visible = visible);
+                }
+                dock::panel_handle(panel.clone())
+            });
         }
         let area = cx.new(|cx| {
             let skin = Rc::new(ViewSkin(DockSkin::new(cx)));
-            DockArea::new(workspace.name(), None, window, cx).with_renderer(skin)
+            let name = match set {
+                DockSet::Scene => "Scene",
+                DockSet::Library => "Library",
+            };
+            DockArea::new(name, None, window, cx).with_renderer(skin)
         });
-        let docks = Self {
-            workspace,
-            area,
-            panels,
-        };
+        let docks = Self { set, area, panels };
         if !docks.load(saved, window, cx) {
             docks.reset(width, window, cx);
         }
         docks
     }
 
+    /// Shows the panels of the kind of asset that is open, in place of those of the other
+    /// kinds.
+    pub fn show_kind(&self, kind: Workspace, cx: &mut App) {
+        // The engine has not said yet which one it is when the window opens.
+        if kind == Workspace::Scene {
+            return;
+        }
+        for panel in &self.panels {
+            panel.update(cx, |panel, cx| {
+                let current = panel.kind.is_none_or(|of| of == kind);
+                if panel.current != current {
+                    panel.current = current;
+                    cx.emit(dock::PanelEvent::LayoutChanged);
+                    cx.notify();
+                }
+            });
+        }
+    }
+
     /// Puts the panels where the settings file has them, if it has them all.
     fn load(&self, saved: Option<&str>, window: &mut Window, cx: &mut App) -> bool {
-        // A layout with the Export panel that the tree editor had would keep an empty tab
-        // for it: the panels are laid out afresh instead.
-        let saved = saved.filter(|saved| !saved.contains("\"tree_export\""));
         let Some(state) = saved.and_then(|saved| serde_json::from_str(saved).ok()) else {
             return false;
         };
@@ -277,11 +354,22 @@ impl Docks {
                 .filter_map(|entry| handle(entry, cx))
                 .fold(DockLayout::tabs(), |tabs, panel| tabs.panel_view(panel, cx))
         };
-        let layout = columns(self.workspace)
-            .into_iter()
-            .fold(DockLayout::h_split(), |layout, (part, entries)| {
-                layout.child(tabs(entries, cx), Some(width * part))
-            });
+        let layout = match self.set {
+            DockSet::Scene => SCENE
+                .iter()
+                .fold(DockLayout::h_split(), |layout, &(part, entries)| {
+                    layout.child(tabs(entries, cx), Some(width * part))
+                }),
+            DockSet::Library => {
+                let rest = (width - px(ASSETS_WIDTH)).max(px(0.0));
+                let views = KINDS.map(|(_, view, _)| view);
+                let forms = KINDS.map(|(_, _, form)| form);
+                DockLayout::h_split()
+                    .child(tabs(&[ASSETS], cx), Some(px(ASSETS_WIDTH)))
+                    .child(tabs(&views, cx), Some(rest * VIEW_PART))
+                    .child(tabs(&forms, cx), Some(rest * (1.0 - VIEW_PART)))
+            }
+        };
         self.area
             .update(cx, |area, cx| area.set_center(layout, window, cx));
     }
@@ -297,7 +385,7 @@ impl Docks {
             let group = panel.group.as_ref()?.upgrade()?;
             let shown = group.read(cx).active_panel(cx)?.panel_id(cx);
             let place = view.read(cx).place();
-            place.filter(|_| panel.visible && shown == entity.entity_id().into())
+            place.filter(|_| panel.shows() && shown == entity.entity_id().into())
         })
     }
 
@@ -320,7 +408,8 @@ impl Docks {
     /// Shows the view, wherever it was hidden, and gives it the keys.
     pub fn show_view(&self, window: &mut Window, cx: &mut App) {
         for panel in &self.panels {
-            if !matches!(panel.read(cx).content, Content::View { .. }) {
+            let other = !panel.read(cx).current;
+            if other || !matches!(panel.read(cx).content, Content::View { .. }) {
                 continue;
             }
             if !panel.read(cx).visible {
@@ -336,9 +425,12 @@ impl Docks {
     /// Gives the keys to the view, if it shows.
     pub fn focus_view(&self, window: &mut Window, cx: &mut App) {
         for panel in &self.panels {
-            if let Content::View { view, .. } = &panel.read(cx).content {
-                view.focus_handle(cx).focus(window, cx);
-                return;
+            let panel = panel.read(cx);
+            if let Content::View { view, .. } = &panel.content {
+                if panel.current {
+                    view.focus_handle(cx).focus(window, cx);
+                    return;
+                }
             }
         }
     }
@@ -464,12 +556,8 @@ impl TabGroupRenderer for ViewTabs {
 
 /// Whether the panel of that name is a view, which the engine draws.
 fn is_view(name: &str) -> bool {
-    WORKSPACES
+    [DockSet::Scene, DockSet::Library]
         .into_iter()
-        .flat_map(columns)
-        .any(|(_, entries)| {
-            entries
-                .iter()
-                .any(|&(entry, _, form)| entry == name && form.is_none())
-        })
+        .flat_map(DockSet::entries)
+        .any(|((entry, _, form), _)| entry == name && form.is_none())
 }

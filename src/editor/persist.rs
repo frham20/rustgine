@@ -15,7 +15,7 @@ use super::{
         camera_mode::CameraMode,
         panels::{MAX_RADIUS_M, MAX_STRENGTH, MIN_RADIUS_M, MIN_STRENGTH},
         view_panel::{MAX_CAMERA_SPEED_KMH, MIN_CAMERA_SPEED_KMH},
-        SceneItem, Shell, Workspace, WORKSPACES,
+        SceneItem, Shell, Workspace,
     },
     EditorState,
 };
@@ -431,11 +431,8 @@ pub struct Persist {
     placements: [Option<String>; 2],
 }
 
-fn layout_key(workspace: Workspace) -> String {
-    format!("panels_{}", workspace.name().to_lowercase())
-}
-
-const ASSETS_WIDTH: &str = "library_assets_width";
+/// The layout of the panels of the main window and of the Asset Library.
+const LAYOUTS: [&str; 2] = ["panels_scene", "panels_library"];
 /// The placement of the main window and of the Asset Library.
 const WINDOWS: [&str; 2] = ["window", "library_window"];
 
@@ -456,8 +453,7 @@ impl Persist {
         Some(Self {
             path,
             layouts: Layouts {
-                panels: WORKSPACES.map(|workspace| saved.get(&layout_key(workspace)).cloned()),
-                assets_width: saved.get(ASSETS_WIDTH).and_then(|width| width.parse().ok()),
+                panels: LAYOUTS.map(|key| saved.get(key).cloned()),
             },
             placements: WINDOWS.map(|key| saved.get(key).cloned()),
             saved,
@@ -515,13 +511,10 @@ impl Persist {
                 writer.line(key, placement);
             }
         }
-        for (workspace, layout) in WORKSPACES.into_iter().zip(&self.layouts.panels) {
+        for (key, layout) in LAYOUTS.into_iter().zip(&self.layouts.panels) {
             if let Some(layout) = layout {
-                writer.line(&layout_key(workspace), layout);
+                writer.line(key, layout);
             }
-        }
-        if let Some(width) = self.layouts.assets_width {
-            writer.line(ASSETS_WIDTH, width);
         }
         format!("{SECTION}\n{}", writer.0)
     }

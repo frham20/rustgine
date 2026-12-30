@@ -2,24 +2,24 @@
 //! toolbar, the panels, the status bar, and what goes over them.
 
 use super::{
-    docks::Docks, form_view::FormView, link::Layouts, menus::fill_menu, open_library, window,
-    Command, Link, Places, Shared,
+    docks::{DockSet, Docks},
+    form_view::FormView,
+    link::Layouts,
+    menus::fill_menu,
+    open_library, window, Command, Link, Places, Shared,
 };
 use crate::editor::{
     assets::Asset,
     ui::{
         drop_asset::HeldAsset,
         form::{Action, Drag, Event, Panel, DISMISS},
-        Workspace,
     },
 };
 use component::{
     button::{Button, ButtonVariants as _},
-    h_resizable,
     menu::{DropdownMenu as _, PopupMenuItem},
-    resizable_panel,
     status_bar::StatusBar,
-    ActiveTheme as _, ResizableState, Sizable as _, StyledExt as _,
+    ActiveTheme as _, Sizable as _, StyledExt as _,
 };
 use gpui_kit::{prelude::FluentBuilder as _, *};
 use std::{
@@ -37,9 +37,6 @@ const POLL_PERIOD: Duration = Duration::from_millis(15);
 const LAYOUT_POLLS: u32 = 64;
 const DIALOG_WIDTH: f32 = 420.0;
 const CALIBRATION_WIDTH: f32 = 440.0;
-/// The width of the tree of the assets, as it opens at first, and its ends.
-const ASSETS_WIDTH: f32 = 280.0;
-const ASSETS_WIDTHS: [f32; 2] = [200.0, 700.0];
 /// What takes the keys from the engine while it has the focus.
 const TYPING: [&str; 4] = ["Input", "PopupMenu", "PopoverContent", DIALOG];
 const DIALOG: &str = "EditorDialog";
@@ -85,9 +82,6 @@ impl Role {
 
 pub struct LibraryRole {
     hwnd: HWND,
-    assets: Entity<FormView>,
-    /// The tree of the assets and the rest, side by side.
-    columns: Entity<ResizableState>,
     /// The asset that is dragged.
     carried: Option<Asset>,
     /// The main window was last told that it is over it.
@@ -98,8 +92,7 @@ pub struct Editor {
     shared: Rc<Shared>,
     main: MainWindow,
     role: Role,
-    /// One for each workspace of the window.
-    docks: Vec<Docks>,
+    docks: Docks,
     toolbar: Entity<FormView>,
     dialog: Entity<FormView>,
     calibration: Entity<FormView>,
@@ -127,7 +120,7 @@ impl Editor {
         super::form_view::init(cx);
         let shared = Shared::new(main.link.clone());
         let role = Role::main(engine);
-        Self::with_role(role, &[Workspace::Scene], main, shared, window, cx)
+        Self::with_role(role, DockSet::Scene, main, shared, window, cx)
     }
 
     /// The window of the Asset Library.
@@ -141,38 +134,23 @@ impl Editor {
         let shared = Shared::new(link);
         let role = Role::Library(Box::new(LibraryRole {
             hwnd,
-            assets: cx.new(|cx| FormView::new(Panel::Assets, shared.clone(), cx)),
-            columns: cx.new(|_| ResizableState::default()),
             carried: None,
             over: false,
         }));
-        let kinds = [
-            Workspace::Trees,
-            Workspace::Biomes,
-            Workspace::Models,
-            Workspace::Materials,
-            Workspace::Textures,
-        ];
-        Self::with_role(role, &kinds, main, shared, window, cx)
+        Self::with_role(role, DockSet::Library, main, shared, window, cx)
     }
 
     fn with_role(
         role: Role,
-        workspaces: &[Workspace],
+        set: DockSet,
         main: MainWindow,
         shared: Rc<Shared>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let width = docks_width(&role, &main, window);
-        let layouts = main.layouts.borrow().clone();
-        let docks = workspaces
-            .iter()
-            .map(|&workspace| {
-                let saved = layouts.panels[workspace as usize].as_deref();
-                Docks::new(workspace, saved, width, &shared, window, cx)
-            })
-            .collect();
+        let width = window.viewport_size().width;
+        let saved = main.layouts.borrow().panels[set as usize].clone();
+        let docks = Docks::new(set, saved.as_deref(), width, &shared, window, cx);
         let poll = cx.spawn_in(window, async move |this, cx| loop {
             cx.background_executor().timer(POLL_PERIOD).await;
             if this
@@ -220,8 +198,7 @@ impl Editor {
         }
         if self.playing {
             // The keys are the game's, but Tab still gives them to a control of the panels.
-            let workspace = self.shared.published.borrow().workspace;
-            self.docks_of(workspace).focus_view(window, cx);
+            self.docks.focus_view(window, cx);
         }
         let typing = window
             .context_stack()
@@ -237,15 +214,8 @@ impl Editor {
             self.version = version;
             let published = link.published();
             let before = self.shared.published.replace(published.clone());
-            self.docks_of(published.workspace)
-                .follow(&before, &published, cx);
-            if let Role::Library(library) = &self.role {
-                let same = before.forms.panels.get(&Panel::Assets)
-                    == published.forms.panels.get(&Panel::Assets);
-                if !same || before.seen != published.seen {
-                    library.assets.update(cx, |_, cx| cx.notify());
-                }
-            }
+            self.docks.show_kind(published.workspace, cx);
+            self.docks.follow(&before, &published, cx);
             self.follow(window, cx);
             self.follow_library(published.library_requests, cx);
             cx.notify();
@@ -267,10 +237,10 @@ impl Editor {
             self.playing = published.playing;
             link.playing.store(self.playing, Relaxed);
             if self.playing {
-                self.docks_of(published.workspace).show_view(window, cx);
+                self.docks.show_view(window, cx);
             } else {
                 window::end_look(link);
-                self.docks_of(published.workspace).focus_view(window, cx);
+                self.docks.focus_view(window, cx);
             }
         }
         let dialog = published.forms.dialog.is_some();
@@ -279,13 +249,13 @@ impl Editor {
             if dialog {
                 window.focus(&self.dialog_focus, cx);
             } else {
-                self.docks_of(published.workspace).focus_view(window, cx);
+                self.docks.focus_view(window, cx);
             }
         }
         if published.layout_resets != self.layout_resets {
             self.layout_resets = published.layout_resets;
-            let width = docks_width(&self.role, &self.main, window);
-            self.docks_of(published.workspace).reset(width, window, cx);
+            let width = window.viewport_size().width;
+            self.docks.reset(width, window, cx);
         }
     }
 
@@ -373,31 +343,16 @@ impl Editor {
         }
     }
 
-    fn docks_of(&self, workspace: Workspace) -> &Docks {
-        // The engine has not said yet which one it is when the window opens.
-        self.docks
-            .iter()
-            .find(|docks| docks.workspace == workspace)
-            .unwrap_or(&self.docks[0])
-    }
-
     fn view_place(&self, cx: &App) -> Option<[f32; 4]> {
-        let workspace = self.shared.published.borrow().workspace;
-        self.docks_of(workspace).view_place(cx)
+        self.docks.view_place(cx)
     }
 
     /// Hands the layouts to the engine, which keeps the settings file.
     fn save_layouts(&mut self, cx: &App) {
-        // The panels that were never shown have no sizes yet.
-        let docks = self.docks_of(self.shared.published().workspace);
-        let state = serde_json::to_string(&docks.state(cx)).ok();
+        let state = serde_json::to_string(&self.docks.state(cx)).ok();
         let mut layouts = self.main.layouts.borrow_mut();
         let before = layouts.clone();
-        layouts.panels[docks.workspace as usize] = state;
-        if let Role::Library(library) = &self.role {
-            let width = library.columns.read(cx).sizes().first().copied();
-            layouts.assets_width = width.map(f32::from).or(layouts.assets_width);
-        }
+        layouts.panels[self.docks.set as usize] = state;
         if *layouts != before {
             self.shared.link.send(Command::Layouts(layouts.clone()));
         }
@@ -405,7 +360,8 @@ impl Editor {
 
     fn menu_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let published = self.shared.published();
-        let panels = self.docks_of(published.workspace).panels.clone();
+        let mut panels = self.docks.panels.clone();
+        panels.retain(|panel| panel.read(cx).is_current());
         let buttons = published.forms.menus.iter().map(|menu| {
             let (link, menu) = (self.shared.link.clone(), menu.clone());
             // The interface knows best which panels show.
@@ -557,21 +513,6 @@ impl Editor {
     }
 }
 
-fn assets_width(main: &MainWindow) -> f32 {
-    let [least, most] = ASSETS_WIDTHS;
-    let saved = main.layouts.borrow().assets_width;
-    saved.unwrap_or(ASSETS_WIDTH).clamp(least, most)
-}
-
-/// The width that is left for the docks.
-fn docks_width(role: &Role, main: &MainWindow, window: &Window) -> Pixels {
-    let whole = window.viewport_size().width;
-    match role {
-        Role::Main { .. } => whole,
-        Role::Library(_) => whole - px(assets_width(main)),
-    }
-}
-
 fn boxed(cx: &App) -> Div {
     div()
         .v_flex()
@@ -615,37 +556,7 @@ impl Render for Editor {
         // This frame says again where the patches are.
         *self.shared.places.borrow_mut() = Places::default();
         let published = self.shared.published();
-        let docks = self.docks_of(published.workspace).area.clone();
-        let body = match &self.role {
-            Role::Main { .. } => docks.into_any_element(),
-            Role::Library(library) => {
-                let [least, most] = ASSETS_WIDTHS.map(px);
-                let assets = div()
-                    .v_flex()
-                    .size_full()
-                    .bg(cx.theme().background)
-                    .child(
-                        div()
-                            .flex_none()
-                            .px_2()
-                            .py_1p5()
-                            .text_sm()
-                            .font_semibold()
-                            .child("Assets"),
-                    )
-                    .child(div().flex_1().min_h_0().child(library.assets.clone()));
-                h_resizable("library")
-                    .with_state(&library.columns)
-                    .child(
-                        resizable_panel()
-                            .size(px(assets_width(&self.main)))
-                            .size_range(least..most)
-                            .child(assets),
-                    )
-                    .child(resizable_panel().child(docks))
-                    .into_any_element()
-            }
-        };
+        let body = self.docks.area.clone();
         let toolbar = published.forms.panels.contains_key(&Panel::Toolbar);
         let border = cx.theme().border;
         let content = div()

@@ -40,7 +40,7 @@ pub fn over(
             let (eye, direction) = view.ray_through(mouse);
             let at = scene_panel::placement_along(state, eye, direction);
             if held.dropped {
-                scene_panel::add_model(state, shell, *model, Some(at));
+                scene_panel::add_model(state, shell, *model, at);
             } else {
                 // The view shows it where it would go.
                 shell.dropping = Some(ModelInstance {

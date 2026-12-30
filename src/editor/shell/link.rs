@@ -5,7 +5,7 @@ use crate::editor::ui::{
     camera_mode::CameraMode,
     drop_asset::HeldAsset,
     form::{Event, Forms, Id},
-    Workspace, WORKSPACES,
+    Workspace,
 };
 use glam::{IVec2, Vec2};
 use std::{
@@ -24,10 +24,8 @@ use windows::Win32::Foundation::HWND;
 /// Where the panels are, as the interface has them.
 #[derive(Clone, Default, PartialEq)]
 pub struct Layouts {
-    /// Of each workspace, as the interface writes it.
-    pub panels: [Option<String>; WORKSPACES.len()],
-    /// The width of the tree of the assets, in interface units.
-    pub assets_width: Option<f32>,
+    /// Of the main window and of the Asset Library, as the interface writes them.
+    pub panels: [Option<String>; 2],
 }
 
 /// A window that the interface opened for the Asset Library, for the engine to draw in.
