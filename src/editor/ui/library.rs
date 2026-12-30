@@ -4,7 +4,7 @@
 
 use super::{
     biome_panel, biome_preview,
-    form::{ContextEntry, ContextMenu, Drag, Line, Panel, Picture, Takes, Ui},
+    form::{is_listed, ContextEntry, ContextMenu, Drag, Line, Panel, Picture, Takes, Ui},
     material_panel, material_preview, model_panel, model_preview, orbit, texture_panel,
     texture_preview, tree_panel, tree_preview,
     view_panel::{self, Pane, ViewInput},
@@ -69,7 +69,7 @@ pub struct Library {
     /// Shown in a dialog until it is dismissed.
     pub error: Option<String>,
     /// Only the names that hold this are listed.
-    search: String,
+    filter: String,
     /// The folder that is selected, in place of the open asset.
     folder: Option<FolderId>,
     /// The row whose name is being typed.
@@ -97,7 +97,7 @@ impl Default for Library {
             render_mode: RenderMode::default(),
             layout_resets: 0,
             error: None,
-            search: String::new(),
+            filter: String::new(),
             folder: None,
             rename: None,
             reveal: None,
@@ -185,7 +185,7 @@ impl Library {
         }
         match state.new_asset(workspace) {
             Ok(Some(asset)) => {
-                self.search.clear();
+                self.filter.clear();
                 let placed = state.place_asset(&asset, folder);
                 self.open(state, asset.clone());
                 self.rename = Some(Target::Asset(asset));
@@ -212,7 +212,7 @@ impl Library {
     fn add_folder(&mut self, state: &mut EditorState, parent: Option<FolderId>) {
         match state.folders.create(parent) {
             Ok(id) => {
-                self.search.clear();
+                self.filter.clear();
                 self.folder = Some(id);
                 self.rename = Some(Target::Folder(id));
                 self.reveal = Some(Target::Folder(id));
@@ -231,7 +231,7 @@ impl Library {
     fn begin_rename(&mut self, state: &EditorState, target: Target) {
         if !matches!(&target, Target::Asset(asset) if is_busy(state, asset)) {
             // The row has to be there for the name to be typed.
-            self.search.clear();
+            self.filter.clear();
             self.reveal = Some(target.clone());
             self.rename = Some(target);
         }
@@ -502,13 +502,13 @@ impl Menus {
     }
 }
 
-/// The tree of the assets and their folders, under the search and the buttons that add
-/// to it, which stay when it scrolls.
+/// The tree of the assets and their folders, under the buttons that add to it and its
+/// filter, which stay when it scrolls.
 fn assets(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
     ui.panel(Panel::Assets, || {
         let library = &mut shell.library;
-        ui.field("##asset_search", "Search", &mut library.search);
         buttons(ui, state, library);
+        ui.filter("##asset_filter", &mut library.filter);
         if let Some(doing) = state.models.working() {
             ui.text_dim(doing);
         }
@@ -570,7 +570,7 @@ struct Tree<'a> {
     /// What each folder holds, `None` being the top, by name.
     assets: HashMap<Option<FolderId>, Vec<(Asset, String)>>,
     /// Only the names that hold this are listed, if it is not empty.
-    search: String,
+    filter: String,
     selected: Option<Target>,
     menus: Menus,
 }
@@ -590,7 +590,7 @@ impl<'a> Tree<'a> {
             ui,
             state,
             assets,
-            search: library.search.trim().to_lowercase(),
+            filter: library.filter.trim().to_lowercase(),
             selected,
             menus: Menus::new(state.models.working().is_some()),
         }
@@ -617,13 +617,13 @@ impl<'a> Tree<'a> {
     }
 
     fn found(&self, name: &str) -> bool {
-        name.to_lowercase().contains(&self.search)
+        is_listed(name, &self.filter)
     }
 
     /// Whether a folder is listed: its name is found, or that of something that it holds.
     fn listed(&self, id: FolderId) -> bool {
         let found = |assets: &Vec<(Asset, String)>| assets.iter().any(|(_, name)| self.found(name));
-        self.search.is_empty()
+        self.filter.is_empty()
             || self
                 .state
                 .folders
@@ -651,7 +651,7 @@ impl<'a> Tree<'a> {
                 + self.assets.get(&Some(id)).map_or(0, Vec::len);
             // What is found shows, whatever was closed.
             let open =
-                count > 0 && (!self.search.is_empty() || self.ui.is_line_open(folder_key(id)));
+                count > 0 && (!self.filter.is_empty() || self.ui.is_line_open(folder_key(id)));
             let name = folder.name.clone();
             self.row(
                 library,
