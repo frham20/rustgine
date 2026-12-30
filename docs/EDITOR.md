@@ -22,7 +22,7 @@
 | Viewport, Orbit camera, an entity selected | Middle button held; Shift + middle button held; wheel | Turn around the entity; slide the view, and the point that it turns around; go toward the entity, as far as its middle, or away |
 | Viewport, Orbit camera, no entity selected | Middle button held; Shift + middle button held; wheel | Look around; slide the view; move forward or back, by the camera speed (Shift doubles it) |
 | Viewport | Wheel (brush active, no camera button held) | Brush radius |
-| Viewport | Left button | Apply the tool; Shift smooths (or erases with a tree or a paint tool) |
+| Viewport | Left button | Apply the tool; with Shift, Raise / Dig digs, the other sculpting tools smooth, and a tree or a paint tool erases |
 | Anywhere | Home | Frame the map |
 | Anywhere (not typing, not flying), or its button in the toolbar of the Viewport | X | Frame the selection: move the camera to see the whole selected entity |
 | Anywhere | F1 | Standard → Wireframe → Wireframe only |
@@ -85,7 +85,7 @@ Windows sends the messages of a drag to the window where it began, so the librar
 
 The editor starts with no tool; clicking the active tool again puts it down. Tool choice is not saved; brush size, strength and falloff are, for sculpting and for painting.
 
-* **Sculpt** (`tools/brush.rs`, `tools/sculpt.rs`): Raise, Lower, Noise move ground (m/s); Smooth and Flatten blend (per second). Flatten aims at the height where the stroke starts. Radius 5 to 2 000 m (default 100), strength 0.1 to 200 (20), falloff 0 to 1 (0.5). Results depend only on map, brush, centre and time step.
+* **Sculpt** (`tools/brush.rs`, `tools/sculpt.rs`): Raise / Dig lifts the ground and, while Shift is held, digs into it (Shift may change during a stroke; the colour and the icon of the gizmo follow). It and Noise move ground (m/s); Smooth and Flatten blend (per second). Flatten aims at the height where the stroke starts. Radius 5 to 2 000 m (default 100), strength 0.1 to 200 (20), falloff 0 to 1 (0.5). Results depend only on map, brush, centre and time step.
 * **Plant / Erase** (`tools/tree_tool.rs`): Plant fills the disc with the models of the biomes up to a density (per 100 m²) with a minimum spacing; Erase deletes what was planted and clears the automatic forest under the disc. Radius 5 to 500 m. With no model in any biome of the map Plant plants nothing and the Model row says so; Erase works. Limits in `terrain/trees.rs` (200 000 placed, 4 096 discs). The line Model of the tool settings is what Plant sows: a model of one of the biomes, or the mix of the place (that of the biome of the layer there, by the densities of its models). The scale of each comes from the range of its biome. Giving a layer a biome is one undo step, and so is the change that saving a biome makes to the map ([BIOMES](BIOMES.md#the-biome-editor)).
 * **Paint / Erase paint** (`tools/paint_tool.rs`, `ui/ground_panel.rs`): under the Ground element. Paint covers the picked layer over what the rules place; Erase (or Shift) gives it back. Radius 1 to 500 m (default 10), strength 0.5 to 20 per second (4), falloff 0 to 1 (0.5). See [TERRAIN](TERRAIN.md#paint-terrainpaintrs-ground_painthlsli-editortoolspaint_toolrs).
 * **Edit / Draw a road** (`tools/road_tool.rs`): the roads of the map, under Terrain in the Scene panel. See [ROADS](ROADS.md#in-the-editor).

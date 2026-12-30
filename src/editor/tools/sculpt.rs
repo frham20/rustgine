@@ -1,8 +1,7 @@
 //! Applies the active brush to the map under the mouse, and undo and redo.
 
 use super::{
-    brush::{self, BrushTool},
-    gizmo,
+    brush, gizmo,
     history::History,
     paint_tool::{self, Mode},
     pick::pick,
@@ -66,7 +65,7 @@ pub fn update(sketch: &Sketch, state: &mut EditorState) {
     }
     let mut brush = state.brush;
     if sketch.input.shift() {
-        brush.tool = BrushTool::Smooth;
+        brush.tool = brush.tool.with_shift();
     }
     if view.pressed {
         let area = brush::footprint(&state.map, &brush, center);

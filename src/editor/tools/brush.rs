@@ -27,6 +27,14 @@ pub enum BrushTool {
 }
 
 impl BrushTool {
+    /// What this tool does while Shift is held: Raise digs, the others smooth.
+    pub fn with_shift(self) -> Self {
+        match self {
+            Self::Raise => Self::Lower,
+            _ => Self::Smooth,
+        }
+    }
+
     /// What the strength of this tool is measured in.
     pub fn strength_unit(self) -> &'static str {
         match self {

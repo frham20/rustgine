@@ -15,16 +15,12 @@ use crate::editor::{
 };
 use crate::terrain::map::{grid_for, MAX_STEP_M, MIN_STEP_M};
 
-const TOOLS: [(BrushTool, &str, &str); 5] = [
+/// The buttons of the sculpting tools. `Lower` has none: it is `Raise` with Shift.
+const TOOLS: [(BrushTool, &str, &str); 4] = [
     (
         BrushTool::Raise,
-        "Raise",
-        "Lift the ground under the brush.",
-    ),
-    (
-        BrushTool::Lower,
-        "Lower",
-        "Dig into the ground under the brush.",
+        "Raise / Dig",
+        "Lift the ground under the brush. Hold Shift to dig into it.",
     ),
     (
         BrushTool::Smooth,

@@ -20,7 +20,7 @@ A 16 km map takes about 4.5 to 6.5 ms of GPU time per frame on an RTX 3080.
 ## Editing
 
 - **Generate** a landscape (high mountains, hills or plateau) from a seed, with erosion, rivers and lakes, and choose what lies beyond its edges.
-- **Sculpt** with Raise, Lower, Smooth, Flatten and Noise brushes, with radius, strength and falloff.
+- **Sculpt** with Raise / Dig (Shift digs), Smooth, Flatten and Noise brushes, with radius, strength and falloff.
 - **Plant and erase** the models of the biomes with a brush.
 - **Asset Library:** a second window where you make trees, biomes and PBR materials, import textures (mip levels, GPU compression) and models with their materials and textures, sort them all into your own folders, and drag them into the scene.
 - **Claude Code:** the editor has an [MCP server](docs/MCP.md), so that Claude can sculpt and generate terrain, change the sky and the ground, and make and import assets in the map that you watch.
