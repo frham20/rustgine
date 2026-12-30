@@ -321,13 +321,13 @@ fn toolbar(ui: &Ui, state: &mut EditorState, library: &mut Library) {
     library.remember(state);
     ui.panel(Panel::Toolbar, || {
         let buttons = [
-            (Way::Back, "Back", Picture::Back, ui.mouse_back(), 5),
+            (Way::Back, "Back", Picture::Back, ui.mouse_back(), 4),
             (
                 Way::Forward,
                 "Forward",
                 Picture::Forward,
                 ui.mouse_forward(),
-                4,
+                5,
             ),
         ];
         for (way, label, picture, clicked, mouse) in buttons {

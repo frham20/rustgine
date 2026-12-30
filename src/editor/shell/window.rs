@@ -120,13 +120,12 @@ unsafe extern "system" fn hooked(
             }
         }
         // The window loses the mouse or the keys: nothing stays held.
-        // The side buttons, for Back and Forward in the Asset Library; nothing else
-        // answers to them. The first one, which a browser takes for Back, goes forward
-        // here, as the owner asked. A second quick press comes as a double click.
+        // The side buttons, for Back and Forward in the Asset Library, as in a browser;
+        // nothing else answers to them. A second quick press comes as a double click.
         WM_XBUTTONDOWN | WM_XBUTTONDBLCLK => {
             let id = match (w.0 >> 16) as u16 {
-                XBUTTON1 => MOUSE_FORWARD,
-                _ => MOUSE_BACK,
+                XBUTTON1 => MOUSE_BACK,
+                _ => MOUSE_FORWARD,
             };
             link.event(Event {
                 id,
