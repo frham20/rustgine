@@ -34,6 +34,7 @@ mod toolbar;
 pub mod tree_panel;
 pub mod tree_preview;
 pub mod view_panel;
+mod visits;
 
 use super::{
     tools::{

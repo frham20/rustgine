@@ -5,6 +5,7 @@ use super::{
     link::Link,
     view::{MIDDLE, RIGHT},
 };
+use crate::editor::ui::form::{Action, Event, MOUSE_BACK, MOUSE_FORWARD};
 use glam::{IVec2, Vec2};
 use gpui_kit::App;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
@@ -119,6 +120,18 @@ unsafe extern "system" fn hooked(
             }
         }
         // The window loses the mouse or the keys: nothing stays held.
+        // The side buttons, for Back and Forward in the Asset Library, as in a browser;
+        // nothing else answers to them. A second quick press comes as a double click.
+        WM_XBUTTONDOWN | WM_XBUTTONDBLCLK => {
+            let id = match (w.0 >> 16) as u16 {
+                XBUTTON1 => MOUSE_BACK,
+                _ => MOUSE_FORWARD,
+            };
+            link.event(Event {
+                id,
+                action: Action::Press,
+            });
+        }
         WM_KILLFOCUS | WM_CANCELMODE => {
             end_look(link);
             if link.buttons.swap(0, Relaxed) != 0 {
