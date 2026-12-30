@@ -4,7 +4,7 @@
 use super::{
     file_menu::{choose_path, Dialog},
     form::{Panel, Picture, Thumbnail, Ui},
-    panels::{label, logarithmic, section, toggle, tooltip, value_column},
+    panels::{heading, label, logarithmic, section, toggle, tooltip, value_column},
     thumbnails,
 };
 use crate::{
@@ -112,13 +112,9 @@ fn material_rows(
     textures: &TextureLibrary,
     busy: bool,
 ) -> Option<Asked> {
-    /// A longer name is cut off, so that the choices keep their room.
-    const WIDEST_COLUMN: f32 = 150.0;
     if !section(ui, "Materials##model_materials", true) {
         return None;
     }
-    let names: Vec<&str> = facts.materials.iter().map(|(name, _)| &**name).collect();
-    let column = value_column(ui, &names).min(WIDEST_COLUMN);
     let entries = library.entries();
     let mut asked = None;
     for (index, (name, link)) in facts.materials.iter().enumerate() {
@@ -144,7 +140,14 @@ fn material_rows(
                     .map(|entry| thumbnails::material(library, textures, entry.id)),
             )
             .collect();
-        label(ui, column, name);
+        heading(ui, name);
+        if let Some(found) = found {
+            ui.same_line();
+            if ui.icon_button(&format!("Edit##model_material{index}"), Picture::Edit) {
+                asked = Some(Asked::Open(entries[found].id));
+            }
+            tooltip(ui, "Open the material.");
+        }
         {
             let _busy = ui.disabled(busy);
             let id = format!("##model_material{index}");
@@ -156,13 +159,6 @@ fn material_rows(
             ui,
             "The material of the library that this part of the model wears.",
         );
-        if let Some(found) = found {
-            ui.same_line();
-            if ui.icon_button(&format!("Edit##model_material{index}"), Picture::Edit) {
-                asked = Some(Asked::Open(entries[found].id));
-            }
-            tooltip(ui, "Open the material.");
-        }
     }
     if facts.materials.iter().any(|(_, link)| link.is_none()) {
         ui.text_wrapped("Import again puts the materials of the model in the library.");

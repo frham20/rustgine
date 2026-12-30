@@ -253,6 +253,13 @@ pub(in crate::editor) fn label(ui: &Ui, column: f32, name: &str) {
     ui.label(column, name);
 }
 
+/// Names on a line of its own an element whose choice needs the width under it, as a
+/// list with a thumbnail does in a narrow panel. The buttons of the element go
+/// `same_line`, and stand at the right end.
+pub(in crate::editor) fn heading(ui: &Ui, name: &str) {
+    ui.text_wrapped(name);
+}
+
 fn row(ui: &Ui, column: f32, name: &str, value: &str) {
     ui.label(column, name);
     ui.text(value);

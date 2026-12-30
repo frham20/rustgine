@@ -2,7 +2,7 @@
 //! grass.
 
 use super::form::{Drag, Line, LineButton, Panel, Picture, Scale, Takes, Thumbnail, Ui};
-use super::panels::{label, section, slider, tooltip, value_column};
+use super::panels::{heading, label, section, slider, tooltip, value_column};
 use super::thumbnails;
 use crate::{
     biomes::biome::{
@@ -251,7 +251,15 @@ fn skin(ui: &Ui, column: f32, id: &str, skin: &mut Skin, (library, textures): Li
     );
     // The place of a missing one.
     pictures.resize(names.len(), Thumbnail::Empty);
-    label(ui, column, "Material");
+    heading(ui, "Material");
+    ui.same_line();
+    {
+        let _none = ui.disabled(skin.material.is_none());
+        if ui.icon_button(&format!("Remove{id}_material"), Picture::Clear) {
+            skin.material = None;
+        }
+    }
+    tooltip(ui, "Take the material off.");
     let combo = format!("{id}_material");
     if ui.pictured_combo(&combo, &mut current, &names, pictures) && current <= materials.len() {
         skin.material = current.checked_sub(1).map(|at| materials[at].id);
@@ -261,14 +269,6 @@ fn skin(ui: &Ui, column: f32, id: &str, skin: &mut Skin, (library, textures): Li
         "A material of the library: its colour, whose alpha cuts the shape out, its \
          normals and its roughness.",
     );
-    ui.same_line();
-    {
-        let _none = ui.disabled(skin.material.is_none());
-        if ui.icon_button(&format!("Remove{id}_material"), Picture::Clear) {
-            skin.material = None;
-        }
-    }
-    tooltip(ui, "Take the material off.");
     if skin.material.is_none() {
         return;
     }

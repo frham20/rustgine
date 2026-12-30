@@ -4,7 +4,7 @@
 use super::{
     file_menu::{choose_path, Dialog},
     form::{Panel, Picture, Thumbnail, Ui},
-    panels::{label, logarithmic, section, slider, toggle, tooltip, value_column},
+    panels::{heading, label, logarithmic, section, slider, toggle, tooltip, value_column},
     thumbnails,
 };
 use crate::{
@@ -95,23 +95,7 @@ fn slots(ui: &Ui, column: f32, material: &Pbr, textures: &TextureLibrary) -> Opt
             (Some(_), Some(at)) => at + 1,
             (Some(_), None) => names.len() - 1,
         };
-        label(ui, column, name);
-        let current = chosen;
-        let mut pictures = vec![Thumbnail::Empty];
-        pictures.extend(
-            entries
-                .iter()
-                .map(|entry| thumbnails::texture(textures, entry.id)),
-        );
-        if missing {
-            pictures.push(Thumbnail::Empty);
-        }
-        let id = format!("##{name}_texture");
-        if ui.pictured_combo(&id, &mut chosen, &names, pictures) && chosen != current {
-            let texture = chosen.checked_sub(1).and_then(|at| entries.get(at));
-            asked = Some(Asked::Set(slot, texture.map(|entry| entry.id)));
-        }
-        tooltip(ui, "The texture of the library that the material wears.");
+        heading(ui, name);
         ui.same_line();
         if ui.icon_button(&format!("Import##{name}"), Picture::Import) {
             asked = Some(Asked::Choose(slot));
@@ -140,6 +124,22 @@ fn slots(ui: &Ui, column: f32, material: &Pbr, textures: &TextureLibrary) -> Opt
             }
         }
         tooltip(ui, "Take the texture out of this slot.");
+        let current = chosen;
+        let mut pictures = vec![Thumbnail::Empty];
+        pictures.extend(
+            entries
+                .iter()
+                .map(|entry| thumbnails::texture(textures, entry.id)),
+        );
+        if missing {
+            pictures.push(Thumbnail::Empty);
+        }
+        let id = format!("##{name}_texture");
+        if ui.pictured_combo(&id, &mut chosen, &names, pictures) && chosen != current {
+            let texture = chosen.checked_sub(1).and_then(|at| entries.get(at));
+            asked = Some(Asked::Set(slot, texture.map(|entry| entry.id)));
+        }
+        tooltip(ui, "The texture of the library that the material wears.");
         let kind = known.map(|at| entries[at].kind);
         if let (true, Some(map)) = (slot.is_single() && kind != Some(Kind::Grayscale), map) {
             label(ui, column, "Channel");
