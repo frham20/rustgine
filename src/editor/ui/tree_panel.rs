@@ -1,6 +1,6 @@
 //! The panel of the tree editor: the parameters of the tree, and its export to `.usdz`.
 
-use super::form::{Panel, Picture, Thumbnail, Ui};
+use super::form::{Candidate, Panel, Picture, Thumbnail, Ui};
 use super::{
     file_menu::{choose_path, Dialog},
     panels::{
@@ -75,21 +75,15 @@ fn bark_material(
 ) -> Option<MaterialId> {
     let entries = library.entries();
     let found = worn.and_then(|id| entries.iter().position(|entry| entry.id == id));
-    let mut choices = vec!["Generated bark"];
-    if worn.is_some() && found.is_none() {
-        choices.push("Missing material");
-    }
-    // The materials of the library follow these.
-    let first = choices.len();
-    choices.extend(entries.iter().map(|entry| &*entry.name));
-    let mut current = found.map_or(usize::from(worn.is_some()), |found| first + found);
-    // Nothing to show for the bark that the tree grows, nor for a missing one.
-    let mut pictures = vec![Thumbnail::Empty; first];
-    pictures.extend(
-        entries
-            .iter()
-            .map(|entry| thumbnails::material(library, textures, entry.id)),
-    );
+    // The bark that the tree grows, which has nothing to show, then the materials.
+    let generated = Candidate::thumbnailed("Generated bark", Thumbnail::Empty);
+    let candidates: Vec<Candidate> = std::iter::once(generated)
+        .chain(thumbnails::materials(library, textures))
+        .collect();
+    let current = match worn {
+        None => Ok(0),
+        Some(_) => found.map(|found| found + 1).ok_or("Missing material"),
+    };
     heading(ui, "Material");
     let mut open = None;
     if let Some(found) = found {
@@ -108,12 +102,8 @@ fn bark_material(
         );
     }
     let id = format!("##tree_{part}_material");
-    if ui.pictured_combo(&id, &mut current, &choices, pictures) {
-        if current == 0 {
-            *worn = None;
-        } else if current >= first {
-            *worn = Some(entries[current - first].id);
-        }
+    if let Some(picked) = ui.reference(&id, "Select a material", &candidates, current) {
+        *worn = picked.checked_sub(1).map(|at| entries[at].id);
     }
     tooltip(
         ui,

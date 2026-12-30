@@ -10,6 +10,8 @@ use gpui_kit::*;
 pub enum Kind {
     /// The engine follows it as it is typed.
     Live,
+    /// A search, which the engine follows as it is typed. Enter presses it.
+    Search,
     /// The new name of a line.
     Rename,
     /// The value of a number.
@@ -29,7 +31,7 @@ pub struct Field {
 
 impl FormView {
     /// The field of a control, which holds `text` unless the user is typing in it. The
-    /// name of a line and a number take the keys as soon as they become fields.
+    /// name of a line, a number and a search take the keys as soon as they show.
     pub fn field(
         &mut self,
         id: Id,
@@ -89,9 +91,11 @@ impl FormView {
         };
         let text = field.input.read(cx).value().to_string();
         match event {
+            // A search changes nothing that would have to wait for its end.
+            InputEvent::Focus if matches!(field.kind, Kind::Search) => {}
             InputEvent::Focus => self.hold(Some(id)),
             InputEvent::Change => {
-                if matches!(field.kind, Kind::Live) && field.known != text {
+                if matches!(field.kind, Kind::Live | Kind::Search) && field.known != text {
                     let sent = self.send(id, Action::Text(text.clone()));
                     if let Some(field) = self.fields.get_mut(&id) {
                         (field.known, field.sent) = (text, sent);
@@ -99,6 +103,9 @@ impl FormView {
                 }
             }
             // The rest follows from the loss of the keys.
+            InputEvent::PressEnter { .. } if matches!(field.kind, Kind::Search) => {
+                self.send(id, Action::Press);
+            }
             InputEvent::PressEnter { .. } => window.focus(&self.focus, cx),
             InputEvent::Blur => {
                 self.leave(id, text);
@@ -114,6 +121,7 @@ impl FormView {
         };
         let cancelled = std::mem::take(&mut field.cancelled);
         match &field.kind {
+            Kind::Search => {}
             Kind::Live => {
                 let action = if cancelled {
                     Action::Cancel

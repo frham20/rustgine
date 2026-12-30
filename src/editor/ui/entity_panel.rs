@@ -1,7 +1,7 @@
 //! The Properties of an entity: its name and identity, its transform, and its
 //! components.
 
-use super::form::{Picture, Scale, Ui};
+use super::form::{Candidate, Picture, Scale, Ui};
 use super::{
     panels::{label, logarithmic, section, slider, toggle, tooltip, value_column},
     scene_panel::{self, selected_entity},
@@ -369,16 +369,20 @@ fn model(ui: &Ui, state: &mut EditorState, shell: &mut Shell, id: EntityId) {
     let known = model.model.map(|id| state.models.name(id));
     let missing = known == Some(None);
     let entries = state.models.entries();
-    let mut names = vec!["None"];
-    names.extend(entries.iter().map(|entry| entry.name.as_str()));
+    let candidates: Vec<Candidate> = std::iter::once(Candidate::named("None"))
+        .chain(
+            entries
+                .iter()
+                .map(|entry| Candidate::pictured(&*entry.name, Picture::Model)),
+        )
+        .collect();
     let listed = |id| entries.iter().position(|entry| entry.id == id);
-    let mut choice = model.model.and_then(listed).map_or(0, |index| index + 1);
-    if missing {
-        choice = names.len();
-        names.push("Missing model");
-    }
-    if ui.combo("##model", &mut choice, &names) && choice <= entries.len() {
-        model.model = choice.checked_sub(1).map(|index| entries[index].id);
+    let current = match model.model {
+        None => Ok(0),
+        Some(id) => listed(id).map(|at| at + 1).ok_or("Missing model"),
+    };
+    if let Some(picked) = ui.reference("##model", "Select a model", &candidates, current) {
+        model.model = picked.checked_sub(1).map(|index| entries[index].id);
     }
     tooltip(ui, "One of the models of the library.");
     ui.same_line();

@@ -1,7 +1,7 @@
 //! The panel of the biome editor: the biome, its models and their densities, and the
 //! grass.
 
-use super::form::{Drag, Line, LineButton, Panel, Picture, Scale, Takes, Thumbnail, Ui};
+use super::form::{Candidate, Drag, Line, LineButton, Panel, Picture, Scale, Takes, Thumbnail, Ui};
 use super::panels::{heading, label, section, slider, tooltip, value_column};
 use super::thumbnails;
 use crate::{
@@ -85,12 +85,12 @@ fn add(state: &mut EditorState, asset: &Asset) -> Result<(), String> {
 /// Returns what is to be added.
 fn models(ui: &Ui, column: f32, state: &mut EditorState) -> Option<Drag> {
     let models = state.models.entries();
-    let choices: Vec<_> = (models.iter())
-        .map(|model| (model.name.as_str(), ""))
+    let candidates: Vec<Candidate> = (models.iter())
+        .map(|model| Candidate::pictured(&*model.name, Picture::Model))
         .collect();
     let picked = {
-        let _none = ui.disabled(choices.is_empty());
-        ui.menu_button("Add a model", &choices)
+        let _none = ui.disabled(candidates.is_empty());
+        ui.reference_button("Add a model", "Add a model", &candidates)
     };
     tooltip(
         ui,
@@ -231,26 +231,18 @@ fn grass(ui: &Ui, column: f32, look: &mut GrassLook, libraries: Libraries) {
 /// The material that the blades or a plant wear, and the cells of its atlas.
 fn skin(ui: &Ui, column: f32, id: &str, skin: &mut Skin, (library, textures): Libraries) {
     let materials = library.entries();
-    let mut names = vec!["None"];
-    names.extend(materials.iter().map(|entry| entry.name.as_str()));
-    let mut current = match skin.material {
-        None => 0,
-        Some(worn) => match materials.iter().position(|entry| entry.id == worn) {
-            Some(at) => at + 1,
-            None => {
-                names.push("Missing material");
-                names.len() - 1
-            }
-        },
-    };
-    let mut pictures = vec![Thumbnail::Empty];
-    pictures.extend(
-        materials
+    let none = Candidate::thumbnailed("None", Thumbnail::Empty);
+    let candidates: Vec<Candidate> = std::iter::once(none)
+        .chain(thumbnails::materials(library, textures))
+        .collect();
+    let current = match skin.material {
+        None => Ok(0),
+        Some(worn) => materials
             .iter()
-            .map(|entry| thumbnails::material(library, textures, entry.id)),
-    );
-    // The place of a missing one.
-    pictures.resize(names.len(), Thumbnail::Empty);
+            .position(|entry| entry.id == worn)
+            .map(|at| at + 1)
+            .ok_or("Missing material"),
+    };
     heading(ui, "Material");
     ui.same_line();
     {
@@ -260,9 +252,9 @@ fn skin(ui: &Ui, column: f32, id: &str, skin: &mut Skin, (library, textures): Li
         }
     }
     tooltip(ui, "Take the material off.");
-    let combo = format!("{id}_material");
-    if ui.pictured_combo(&combo, &mut current, &names, pictures) && current <= materials.len() {
-        skin.material = current.checked_sub(1).map(|at| materials[at].id);
+    let chooser = format!("{id}_material");
+    if let Some(picked) = ui.reference(&chooser, "Select a material", &candidates, current) {
+        skin.material = picked.checked_sub(1).map(|at| materials[at].id);
     }
     tooltip(
         ui,

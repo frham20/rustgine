@@ -3,7 +3,7 @@
 
 use super::{
     file_menu::{choose_path, Dialog},
-    form::{Panel, Picture, Thumbnail, Ui},
+    form::{Candidate, Panel, Picture, Thumbnail, Ui},
     panels::{heading, label, logarithmic, section, slider, toggle, tooltip, value_column},
     thumbnails,
 };
@@ -79,22 +79,14 @@ fn slots(ui: &Ui, column: f32, material: &Pbr, textures: &TextureLibrary) -> Opt
         return asked;
     }
     let entries = textures.entries();
+    let none = Candidate::thumbnailed("None", Thumbnail::Empty);
+    let candidates: Vec<Candidate> = std::iter::once(none)
+        .chain(thumbnails::textures(textures))
+        .collect();
     for slot in SLOTS {
         let name = slot.name();
         let map = material.map(slot);
         let known = map.and_then(|map| entries.iter().position(|e| e.id == map.texture));
-        let mut names = vec!["None"];
-        names.extend(entries.iter().map(|entry| entry.name.as_str()));
-        // One that the library no longer has is named as such.
-        let missing = map.is_some() && known.is_none();
-        if missing {
-            names.push("Missing texture");
-        }
-        let mut chosen = match (map, known) {
-            (None, _) => 0,
-            (Some(_), Some(at)) => at + 1,
-            (Some(_), None) => names.len() - 1,
-        };
         heading(ui, name);
         ui.same_line();
         if ui.icon_button(&format!("Import##{name}"), Picture::Import) {
@@ -124,19 +116,15 @@ fn slots(ui: &Ui, column: f32, material: &Pbr, textures: &TextureLibrary) -> Opt
             }
         }
         tooltip(ui, "Take the texture out of this slot.");
-        let current = chosen;
-        let mut pictures = vec![Thumbnail::Empty];
-        pictures.extend(
-            entries
-                .iter()
-                .map(|entry| thumbnails::texture(textures, entry.id)),
-        );
-        if missing {
-            pictures.push(Thumbnail::Empty);
-        }
+        // One that the library no longer has is named as such.
+        let current = match map {
+            None => Ok(0),
+            Some(_) => known.map(|at| at + 1).ok_or("Missing texture"),
+        };
         let id = format!("##{name}_texture");
-        if ui.pictured_combo(&id, &mut chosen, &names, pictures) && chosen != current {
-            let texture = chosen.checked_sub(1).and_then(|at| entries.get(at));
+        let picked = ui.reference(&id, "Select a texture", &candidates, current);
+        if let Some(picked) = picked.filter(|&picked| Ok(picked) != current) {
+            let texture = picked.checked_sub(1).and_then(|at| entries.get(at));
             asked = Some(Asked::Set(slot, texture.map(|entry| entry.id)));
         }
         tooltip(ui, "The texture of the library that the material wears.");

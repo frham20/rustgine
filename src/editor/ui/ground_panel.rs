@@ -3,7 +3,7 @@
 
 use super::{
     biome_group,
-    form::{Line, LineButton, Picture, Scale, Thumbnail, Ui},
+    form::{Candidate, Line, LineButton, Picture, Scale, Thumbnail, Ui},
     icons::Icon,
     panels::{
         button_grid, label, logarithmic, planting_tools, section, slider, toggle, tooltip,
@@ -386,26 +386,28 @@ fn biome(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
     };
     // None, then the biomes of the library.
     let worn = ground.biome_of(layer);
-    let mut names = vec!["None".to_owned()];
+    let mut candidates = vec![Candidate::named("None")];
     let mut choices = vec![None];
-    let mut chosen = 0;
+    let mut chosen = worn.is_none().then_some(0);
     for name in state.biomes.library.names() {
         if worn.is_some_and(|biome| biome.name.eq_ignore_ascii_case(name)) {
-            chosen = names.len();
+            chosen = Some(candidates.len());
         }
-        names.push(name.clone());
+        candidates.push(Candidate::pictured(name, Picture::Biome));
         choices.push(Some(name.clone()));
     }
     // An undo can bring back one that has left the library since.
-    if let Some(biome) = worn.filter(|_| chosen == 0) {
-        chosen = names.len();
-        names.push(format!("{} (not in the library)", biome.name));
-        choices.push(Some(biome.name.clone()));
-    }
-    let shown = chosen;
+    let gone = worn.map_or_else(String::new, |biome| {
+        format!("{} (not in the library)", biome.name)
+    });
     let column = value_column(ui, &["Automatic"]);
     label(ui, column, "Biome");
-    let picked = ui.combo(&format!("##layer_biome{slot}"), &mut chosen, &names);
+    let picked = ui.reference(
+        &format!("##layer_biome{slot}"),
+        "Select a biome",
+        &candidates,
+        chosen.ok_or(gone.as_str()),
+    );
     tooltip(
         ui,
         "The grass, the plants and the trees that grow where the layer is. Saving a biome in \
@@ -425,8 +427,8 @@ fn biome(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
     if let Some(biome) = ground.biome_of(layer) {
         biome_group::summary(ui, column, biome);
     }
-    if picked && chosen != shown {
-        let given = match &choices[chosen] {
+    if let Some(picked) = picked.filter(|&picked| Some(picked) != chosen) {
+        let given = match &choices[picked] {
             None => state.set_layer_biome(slot, None),
             Some(name) => (state.current_biome(name))
                 .and_then(|biome| state.set_layer_biome(slot, Some(biome))),
@@ -456,40 +458,36 @@ fn look_choice(
 ) {
     let entries = state.materials.entries();
     let mut looks = vec![Look::Checker, Look::Color];
-    let mut names = vec!["Checker".to_owned(), "Plain colour".to_owned()];
-    let mut pictures = vec![
-        Thumbnail::Color(tinted(CHECKER_SWATCH, layer.tint)),
-        Thumbnail::Color(tinted([1.0; 3], layer.tint)),
+    let mut candidates = vec![
+        Candidate::thumbnailed(
+            "Checker",
+            Thumbnail::Color(tinted(CHECKER_SWATCH, layer.tint)),
+        ),
+        Candidate::thumbnailed(
+            "Plain colour",
+            Thumbnail::Color(tinted([1.0; 3], layer.tint)),
+        ),
     ];
-    for entry in entries {
-        looks.push(Look::Material(entry.id));
-        names.push(entry.name.clone());
-        pictures.push(thumbnails::material(
-            &state.materials,
-            &state.textures,
-            entry.id,
-        ));
-    }
+    looks.extend(entries.iter().map(|entry| Look::Material(entry.id)));
+    candidates.extend(thumbnails::materials(&state.materials, &state.textures));
     let known = looks.iter().position(|&look| look == layer.look);
-    if known.is_none() {
-        looks.push(layer.look);
-        names.push("Missing material".to_owned());
-        pictures.push(Thumbnail::Empty);
-    }
-    let mut chosen = known.unwrap_or(looks.len() - 1);
     label(ui, column, "Look");
-    let before = chosen;
     let slot = layer.slot;
-    let id = format!("##layer_look{slot}");
-    if ui.pictured_combo(&id, &mut chosen, &names, pictures) && chosen != before {
+    let picked = ui.reference(
+        &format!("##layer_look{slot}"),
+        "Select a look",
+        &candidates,
+        known.ok_or("Missing material"),
+    );
+    if let Some(picked) = picked.filter(|&picked| Some(picked) != known) {
         // The tint that colours a checker would darken pictures, which take white.
         let own = layer.default_tint();
-        match (layer.look.is_bare(), looks[chosen].is_bare()) {
+        match (layer.look.is_bare(), looks[picked].is_bare()) {
             (true, false) if layer.tint == own => layer.tint = [1.0; 3],
             (false, true) if layer.tint == [1.0; 3] => layer.tint = own,
             _ => {}
         }
-        layer.look = looks[chosen];
+        layer.look = looks[picked];
     }
     tooltip(
         ui,
