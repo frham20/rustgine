@@ -294,25 +294,28 @@ fn assemble(
                 ));
                 before(model)
             }
-            (None, Origin::File(name)) => match level_file(path, name, settings, cache) {
-                Ok((other, imported)) => {
-                    made |= imported;
-                    let size = (other.max - other.min).length() * 0.5;
-                    if size > 1.5 * radius || radius > 1.5 * size {
-                        model.warnings.push(format!(
-                            "LOD {at}: {name} is not the size of LOD 0. Check its unit and \
+            (None, origin @ (Origin::File(name) | Origin::Path(name))) => {
+                let named = matches!(origin, Origin::Path(_));
+                match level_file(path, name, named, settings, cache) {
+                    Ok((other, imported)) => {
+                        made |= imported;
+                        let size = (other.max - other.min).length() * 0.5;
+                        if size > 1.5 * radius || radius > 1.5 * size {
+                            model.warnings.push(format!(
+                                "LOD {at}: {name} is not the size of LOD 0. Check its unit and \
                              its up axis."
-                        ));
+                            ));
+                        }
+                        lods::taken(model, other)
                     }
-                    lods::taken(model, other)
+                    Err(error) => {
+                        model
+                            .warnings
+                            .push(format!("LOD {at}: {error} LOD {} is drawn.", at - 1));
+                        before(model)
+                    }
                 }
-                Err(error) => {
-                    model
-                        .warnings
-                        .push(format!("LOD {at}: {error} LOD {} is drawn.", at - 1));
-                    before(model)
-                }
-            },
+            }
             (None, Origin::None) => before(model),
         };
         model.levels.push(level);
@@ -320,17 +323,23 @@ fn assemble(
     made
 }
 
-/// The model of the file `name` of a level, which is beside the text at `path`.
+/// The model of the file `name` of a level: a file beside the text at `path`, or if
+/// `named` the one of the content that `name` is the path of.
 fn level_file(
     path: &Path,
     name: &str,
+    named: bool,
     settings: &Settings,
     cache: Option<&Path>,
 ) -> Result<(Model, bool), String> {
-    let file = path.with_file_name(name);
-    if !file.is_file() {
+    let file = if named {
+        content::file_of(name)
+    } else {
+        Some(path.with_file_name(name))
+    };
+    let Some(file) = file.filter(|file| file.is_file()) else {
         return Err(format!("The file {name} is missing."));
-    }
+    };
     geometry(path, &file, settings, cache)
 }
 

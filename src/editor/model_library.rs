@@ -5,7 +5,7 @@
 use super::{
     file_name::{file_name, free_path, same_name},
     material_library::{Deposit, MaterialLibrary},
-    persist,
+    persist, references,
 };
 use crate::{
     biomes::biome::Biome,
@@ -41,6 +41,8 @@ pub struct Entry {
     /// The name of the file, without its extension.
     pub name: String,
     pub id: ModelId,
+    /// The path of the file of its geometry from the content folder.
+    pub source: String,
     path: PathBuf,
     /// Its files as they were when they were last read or written.
     stamp: Stamps,
@@ -56,9 +58,15 @@ fn stamps(path: &Path) -> Stamps {
     let levels = settings::load(path).map_or_else(
         |_| Vec::new(),
         |settings| {
-            let files = settings.lods.iter().filter_map(Lod::file);
-            files
-                .map(|file| content::stamp(&path.with_file_name(file)))
+            settings
+                .lods
+                .iter()
+                .filter_map(|lod| match &lod.origin {
+                    Origin::File(name) => Some(path.with_file_name(name)),
+                    Origin::Path(written) => content::file_of(written),
+                    Origin::None | Origin::Level(_) => None,
+                })
+                .map(|file| content::stamp(&file))
                 .collect()
         },
     );
@@ -119,6 +127,15 @@ fn free_level_file(path: &Path, at: usize, extension: &str) -> String {
         file = format!("{name}.lod{at}-{number}.{extension}");
     }
     file
+}
+
+/// The path of the file of the geometry of the text at `path` from the content folder
+/// `root`, as the text names it or as the file beside it is.
+fn source_written(root: Option<&Path>, path: &Path) -> String {
+    let own = || content::lexical(root?, &settings::own_source(path)?);
+    settings::named_source(path)
+        .or_else(own)
+        .unwrap_or_default()
 }
 
 /// What the interface says about a model, read from its file when it is chosen.
@@ -206,6 +223,31 @@ struct Job {
     worker: JoinHandle<Result<(), String>>,
 }
 
+/// Where an import puts the file of the geometry of its model.
+#[derive(Clone, Copy)]
+enum Keep {
+    /// In a file of its own, beside its text.
+    Copy,
+    /// Where it is if it is in the content folder, or else in a copy beside the text
+    /// under its own name, which writes over nothing.
+    Chosen,
+}
+
+/// Whether `file` is a USD file that is there.
+fn check_usd(file: &Path) -> Result<(), String> {
+    let extension = file.extension().unwrap_or_default().to_string_lossy();
+    if !usd::EXTENSIONS
+        .iter()
+        .any(|known| known.eq_ignore_ascii_case(&extension))
+    {
+        return Err(format!("{} is not a USD file.", file.display()));
+    }
+    if !file.is_file() {
+        return Err(format!("There is no file {}.", file.display()));
+    }
+    Ok(())
+}
+
 /// What is told while another job is at work.
 const BUSY: &str = "A model is being imported or changed. Try again after it.";
 
@@ -220,7 +262,12 @@ fn origin_file(folder: &Path, id: ModelId) -> PathBuf {
     folder.join(format!("{:016x}.txt", id.bits()))
 }
 
-/// Keeps where a model came from, for Import again. Nothing else depends on it.
+fn forget_origin(folder: &Path, id: ModelId) {
+    // There is mostly none.
+    let _ = fs::remove_file(origin_file(folder, id));
+}
+
+/// Keeps where a model came from, to import it again from there. Nothing else depends on it.
 pub fn remember_origin(folder: &Path, id: ModelId, source: &Path) {
     let written = fs::create_dir_all(folder).and_then(|()| {
         fs::write(
@@ -255,8 +302,11 @@ pub struct ModelLibrary {
     failures: Vec<(ModelId, String)>,
     /// Asks for the dialog that chooses a file to import, between frames.
     pub import_asked: bool,
-    /// Asks for the chosen model to be imported again, between frames.
-    pub again_asked: bool,
+    /// Asks for the dialog that chooses the file of the chosen model, between frames.
+    pub source_asked: bool,
+    /// Asks for the file of a level of the chosen model to be that of this typed path,
+    /// between frames: the level, and the path, which is empty for none.
+    pub path_typed: Option<(ModelId, usize, String)>,
     /// Asks for a material of the chosen model to be one of the library, between
     /// frames: its place among the materials, and the material.
     pub assign_asked: Option<(usize, MaterialId)>,
@@ -286,7 +336,8 @@ impl ModelLibrary {
             renewed: Vec::new(),
             failures: Vec::new(),
             import_asked: false,
-            again_asked: false,
+            source_asked: false,
+            path_typed: None,
             assign_asked: None,
             lods_asked: None,
             lods_edited: false,
@@ -316,15 +367,24 @@ impl ModelLibrary {
         // Their files may be sound now.
         self.renewed.extend(self.failures.iter().map(|(id, _)| *id));
         for (name, path) in found {
-            let read =
-                settings::load(&path).and_then(|settings| match settings::source_path(&path) {
-                    Some(_) => Ok(settings.id),
-                    None => Err("The file of its geometry is missing.".into()),
-                });
+            let read = settings::load(&path).and_then(|settings| {
+                match (settings::source_path(&path), &settings.source) {
+                    (Some(_), _) => Ok(settings.id),
+                    // Listed all the same, for the path to be set right.
+                    (None, Some(named)) => {
+                        let missing =
+                            format!("{name}: The file of its geometry, {named}, is missing.");
+                        self.ignored.push(missing);
+                        Ok(settings.id)
+                    }
+                    (None, None) => Err("The file of its geometry is missing.".into()),
+                }
+            });
             let entry = match read {
                 Ok(id) => Entry {
                     name,
                     id,
+                    source: source_written(self.root.as_deref(), &path),
                     stamp: stamps(&path),
                     path,
                 },
@@ -373,6 +433,23 @@ impl ModelLibrary {
     pub fn path(&self, id: ModelId) -> Option<PathBuf> {
         let entry = self.entries.iter().find(|entry| entry.id == id)?;
         Some(entry.path.clone())
+    }
+
+    /// The path of the file of the geometry of a model from the content folder.
+    pub fn source(&self, id: ModelId) -> Option<&str> {
+        let entry = self.entries.iter().find(|entry| entry.id == id)?;
+        Some(&entry.source)
+    }
+
+    /// The path of the text of a model, to say where its levels' own files are.
+    pub fn folder_written(&self, id: ModelId) -> String {
+        let path = self.path(id);
+        let written = self
+            .root
+            .as_deref()
+            .zip(path.as_deref().and_then(Path::parent))
+            .and_then(|(root, folder)| content::lexical(root, folder));
+        written.map_or_else(String::new, |folder| format!("{folder}/"))
     }
 
     /// Chooses the model that the interface shows, if the library has it.
@@ -474,8 +551,8 @@ impl ModelLibrary {
     }
 
     /// Has the level `at` of the chosen model be the finest level of the USD file
-    /// `source`, a copy of which is kept beside the model. The materials that the model
-    /// does not have yet go to `deposit`.
+    /// `source`: that file if it is in the content folder, or else a copy of it beside
+    /// the model. The materials that the model does not have yet go to `deposit`.
     pub fn import_level(
         &mut self,
         at: usize,
@@ -490,6 +567,7 @@ impl ModelLibrary {
         let (mut lods, distances) = (facts.lods.clone(), facts.distances);
         let known: Vec<String> = facts.materials.iter().map(|(n, _)| n.clone()).collect();
         let cache = self.cache.clone();
+        let root = self.root.clone().ok_or("There is no folder for models.")?;
         let source = source.to_owned();
         self.change(move |settings, path| {
             let failed = |error| format!("Could not import {}\n\n{error}", source.display());
@@ -517,30 +595,86 @@ impl ModelLibrary {
                     material: Some(link),
                 });
             }
-            // A file that takes meshes from other files cannot be kept alone.
-            let extension = if alone {
-                let extension = source.extension().unwrap_or_default();
-                extension.to_string_lossy().to_ascii_lowercase()
-            } else {
-                file::EXTENSION.to_owned()
+            let inside = content::relative(&root, &source)
+                .and_then(|written| Some((content::within(&root, &written)?, written)));
+            let origin = match inside {
+                // One of the content is used where it is.
+                Some((file, written)) => {
+                    cache::keep_model(&file, &model, cache.as_deref());
+                    let name = file.file_name().unwrap_or_default().to_string_lossy();
+                    let here = file.parent() == path.parent() && is_own(&model_name, &name);
+                    if here {
+                        Origin::File(name.into_owned())
+                    } else {
+                        Origin::Path(written)
+                    }
+                }
+                None => {
+                    // A file that takes meshes from other files cannot be kept alone.
+                    let extension = if alone {
+                        let extension = source.extension().unwrap_or_default();
+                        extension.to_string_lossy().to_ascii_lowercase()
+                    } else {
+                        file::EXTENSION.to_owned()
+                    };
+                    let name = free_level_file(path, at, &extension);
+                    let kept = path.with_file_name(&name);
+                    let written = if alone {
+                        fs::copy(&source, &kept).map(drop)
+                    } else {
+                        file::save(&model, &kept)
+                    };
+                    written
+                        .map_err(|error| format!("Could not save {}\n\n{error}", kept.display()))?;
+                    if alone {
+                        cache::keep_model(&kept, &model, cache.as_deref());
+                    }
+                    Origin::File(name)
+                }
             };
-            let name = free_level_file(path, at, &extension);
-            let kept = path.with_file_name(&name);
-            let written = if alone {
-                fs::copy(&source, &kept).map(drop)
-            } else {
-                file::save(&model, &kept)
-            };
-            written.map_err(|error| format!("Could not save {}\n\n{error}", kept.display()))?;
-            if alone {
-                cache::keep_model(&kept, &model, cache.as_deref());
-            }
             let lod = lods.get_mut(at).ok_or("The model has no such level.")?;
             lod.auto = None;
-            lod.origin = Origin::File(name);
+            lod.origin = origin;
             list(settings, lods, distances);
             Ok(added)
         })
+    }
+
+    /// Has the level `at`, past the finest, be of the file that `text` is the path of
+    /// from the content folder, or of no file of its own if `text` is empty.
+    pub fn set_level_path(
+        &mut self,
+        at: usize,
+        text: &str,
+        deposit: Deposit,
+    ) -> Result<(), String> {
+        if !text.trim().is_empty() {
+            let file = self.typed(text)?;
+            return self.import_level(at, &file, deposit);
+        }
+        let Some(Ok(facts)) = self.facts() else {
+            return Err("The model cannot be read.".into());
+        };
+        let (mut lods, distances) = (facts.lods.clone(), facts.distances);
+        let own = facts.source_levels;
+        let lod = lods.get_mut(at).ok_or("The model has no such level.")?;
+        lod.origin = if at < own {
+            Origin::Level(at)
+        } else {
+            Origin::None
+        };
+        self.set_lods(lods, distances)
+    }
+
+    /// The USD file that a typed path means.
+    pub fn typed(&self, text: &str) -> Result<PathBuf, String> {
+        let root = self
+            .root
+            .as_deref()
+            .ok_or("There is no folder for models.")?;
+        let file = content::typed(root, text);
+        check_usd(&file)?;
+        Ok(file)
     }
 
     /// Changes the chosen model on a thread of its own: `change` edits what its text says,
@@ -560,6 +694,7 @@ impl ModelLibrary {
         let path = self.path(id).ok_or("The model is missing.")?;
         let doing = format!("Changing {}...", self.name(id).unwrap_or_default());
         let cache = self.cache.clone();
+        let root = self.root.clone();
         self.work(id, doing, false, move || {
             let mut settings = settings::load(&path)?;
             let before = level_files(&path, &settings);
@@ -567,11 +702,9 @@ impl ModelLibrary {
             cache::build(&path, &settings, cache.as_deref())?;
             write_settings(&settings, &path, &|id| added.get(&id).cloned())?;
             let after = level_files(&path, &settings);
-            for file in before.into_iter().filter(|file| !after.contains(file)) {
-                fs::remove_file(&file)
-                    .map_err(|error| format!("Could not delete {}\n\n{error}", file.display()))?;
-            }
-            Ok(())
+            let left = before.into_iter().filter(|file| !after.contains(file));
+            // No text is left out: the model itself may name one of them by its path.
+            references::delete(root.as_deref(), Path::new(""), left.collect())
         })
     }
 
@@ -610,12 +743,11 @@ impl ModelLibrary {
             .entries
             .iter()
             .any(|entry| entry.id != id && same_name(&entry.name, name));
-        let is_there = || new.exists() || settings::source_path(&new).is_some();
+        let is_there = || new.exists() || settings::own_source(&new).is_some();
         // Windows takes a change of letter case alone for the same file.
         if taken || (!cased && is_there()) {
             return Err(format!("There is already a model named {name}."));
         }
-        let failed = |error| format!("Could not rename {}\n\n{error}", old.display());
         // The files of its levels have its name too.
         let mut settings = settings::load(&old)?;
         let renames = renamed_levels(&mut settings, current, name);
@@ -626,21 +758,23 @@ impl ModelLibrary {
         {
             return Err(format!("There are already files of a model named {name}."));
         }
+        let root = self.root.as_deref();
+        if !renames.is_empty() {
+            write_settings(&settings, &old, &|_| None)?;
+        }
         for (from, to) in &renames {
             let from = old.with_file_name(from);
             if from.is_file() {
-                fs::rename(&from, new.with_file_name(to)).map_err(failed)?;
+                references::rename(root, &from, &new.with_file_name(to))?;
             }
         }
-        // The file of its geometry has its name.
-        if let Some(source) = settings::source_path(&old) {
+        // A file of geometry of its own has its name.
+        let own = settings::own_source(&old).filter(|_| settings.source.is_none());
+        if let Some(source) = own {
             let extension = source.extension().unwrap_or_default().to_string_lossy();
-            fs::rename(&source, settings::beside(&new, &extension)).map_err(failed)?;
+            references::rename(root, &source, &settings::beside(&new, &extension))?;
         }
-        fs::rename(&old, &new).map_err(failed)?;
-        if !renames.is_empty() {
-            write_settings(&settings, &new, &|_| None)?;
-        }
+        references::rename(root, &old, &new)?;
         self.scan();
         Ok(())
     }
@@ -652,10 +786,14 @@ impl ModelLibrary {
         let to = self.new_path(&name)?;
         let mut settings = settings::load(&from)?;
         settings.id = ModelId::random();
-        let source = settings::source_path(&from).ok_or("The file of its geometry is missing.")?;
-        let extension = source.extension().unwrap_or_default().to_string_lossy();
         let failed = |error| format!("Could not copy {}\n\n{error}", from.display());
-        fs::copy(&source, settings::beside(&to, &extension)).map_err(failed)?;
+        // A file that the text names by its path is shared by the two.
+        if settings.source.is_none() {
+            let source =
+                settings::own_source(&from).ok_or("The file of its geometry is missing.")?;
+            let extension = source.extension().unwrap_or_default().to_string_lossy();
+            fs::copy(&source, settings::beside(&to, &extension)).map_err(failed)?;
+        }
         let new_name = content::name_of(&to, settings::SUFFIX).unwrap_or_default();
         for (old, new) in renamed_levels(&mut settings, &name, new_name) {
             let old = from.with_file_name(old);
@@ -679,17 +817,19 @@ impl ModelLibrary {
             self.entries
                 .iter()
                 .any(|entry| same_name(&entry.name, name))
-                || settings::source_path(&text).is_some()
+                || settings::own_source(&text).is_some()
         };
         free_path(folder, name, settings::SUFFIX, taken).map(|(_, path)| path)
     }
 
-    /// The files of a model, its text first.
+    /// The files of a model, its text first: those that are its own, not those that it
+    /// names by their paths.
     pub fn files_of(&self, id: ModelId) -> Vec<PathBuf> {
         let Some(path) = self.path(id) else {
             return Vec::new();
         };
-        let source = settings::source_path(&path);
+        let source =
+            settings::own_source(&path).filter(|_| settings::named_source(&path).is_none());
         let levels = settings::load(&path)
             .map_or_else(|_| Vec::new(), |settings| level_files(&path, &settings));
         let mut files: Vec<PathBuf> = [Some(path), source].into_iter().flatten().collect();
@@ -699,11 +839,8 @@ impl ModelLibrary {
 
     /// Deletes the files of a model.
     pub fn delete(&mut self, id: ModelId) -> Result<(), String> {
-        self.path(id).ok_or("The model is missing.")?;
-        for file in self.files_of(id) {
-            fs::remove_file(&file)
-                .map_err(|error| format!("Could not delete {}\n\n{error}", file.display()))?;
-        }
+        let path = self.path(id).ok_or("The model is missing.")?;
+        references::delete(self.root.as_deref(), &path, self.files_of(id))?;
         self.scan();
         Ok(())
     }
@@ -785,42 +922,46 @@ impl ModelLibrary {
             .map_err(|error| format!("Could not make {}\n\n{error}", folder.display()))?;
         let stem = source.file_stem().unwrap_or_default().to_string_lossy();
         let target = self.new_path(&stem)?;
-        self.start(source.to_owned(), target, ModelId::random(), deposit)
+        let source = source.to_owned();
+        self.start(source, target, ModelId::random(), deposit, Keep::Copy)
     }
 
-    /// Reads the USD file of the chosen model again: the one that it was imported
-    /// from, if it is still there, or else the one of the content. It keeps its
-    /// identity, its name and its distances, and the materials of the library that it
-    /// refers to.
+    /// Reads the USD file of the chosen model again: the one that it names, or else
+    /// the one that it was imported from, if it is still there, or else its own. It
+    /// keeps its identity, its name and its distances, and the materials of the
+    /// library that it refers to.
     pub fn import_again(&mut self, deposit: Deposit) -> Result<(), String> {
         let id = self.selected().ok_or("No model is chosen.")?;
         if self.job.is_some() {
             return Err(BUSY.into());
         }
         let path = self.path(id).ok_or("The model is missing.")?;
+        let named = settings::named_source(&path).is_some();
         let origin = (self.origins.as_deref())
             .and_then(|folder| fs::read_to_string(origin_file(folder, id)).ok())
             .map(PathBuf::from)
-            .filter(|origin| origin.is_file());
+            .filter(|origin| !named && origin.is_file());
         let source = origin
             .or_else(|| {
                 let source = settings::source_path(&path)?;
-                let extension = source.extension()?.to_str()?;
-                usd::EXTENSIONS.contains(&extension).then_some(source)
+                check_usd(&source).is_ok().then_some(source)
             })
             .ok_or("There is no USD file of this model to read again.")?;
-        self.start(source, path, id, deposit)
+        let keep = if named { Keep::Chosen } else { Keep::Copy };
+        self.start(source, path, id, deposit, keep)
     }
 
     /// Has the finest level of the chosen model, and with it the levels that come from
-    /// its file, be those of the USD file `source`, as an import again from it.
-    pub fn replace_source(&mut self, source: &Path, deposit: Deposit) -> Result<(), String> {
+    /// its file, be those of the USD file `source`: that file if it is in the content
+    /// folder, or else a copy of it beside the model.
+    pub fn set_source(&mut self, source: &Path, deposit: Deposit) -> Result<(), String> {
         let id = self.selected().ok_or("No model is chosen.")?;
         if self.job.is_some() {
             return Err(BUSY.into());
         }
+        check_usd(source)?;
         let path = self.path(id).ok_or("The model is missing.")?;
-        self.start(source.to_owned(), path, id, deposit)
+        self.start(source.to_owned(), path, id, deposit, Keep::Chosen)
     }
 
     fn start(
@@ -829,7 +970,9 @@ impl ModelLibrary {
         target: PathBuf,
         id: ModelId,
         mut deposit: Deposit,
+        keep: Keep,
     ) -> Result<(), String> {
+        let root = self.root.clone().ok_or("There is no folder for models.")?;
         let file = source.file_name().unwrap_or_default().to_string_lossy();
         let file = file.into_owned();
         let cache = self.cache.clone();
@@ -844,33 +987,61 @@ impl ModelLibrary {
             let name = content::name_of(&target, settings::SUFFIX).unwrap_or("model");
             share_materials(&mut model, name, worn.unwrap_or_default(), &mut deposit)?;
             let failed = |error| format!("Could not save {}\n\n{error}", target.display());
-            // The file of its geometry is kept beside its text.
-            let kept = if alone {
-                let extension = source.extension().unwrap_or_default().to_string_lossy();
-                settings::beside(&target, &extension.to_ascii_lowercase())
-            } else {
+            let extension = source.extension().unwrap_or_default().to_string_lossy();
+            let extension = extension.to_ascii_lowercase();
+            let inside = content::relative(&root, &source).is_some();
+            // A file that was chosen in the content folder is read where it is, with
+            // the files that it takes meshes from.
+            let in_place = matches!(keep, Keep::Chosen) && inside;
+            let whole = alone || in_place;
+            if !whole {
                 model.warnings.push(
                     "The file takes meshes from other files, so only what was imported \
                      is kept. A .usdz file can be kept as it is."
                         .into(),
                 );
-                settings::beside(&target, file::EXTENSION)
+            }
+            let extension = if whole { &extension } else { file::EXTENSION };
+            let kept = match keep {
+                // Its own file, beside its text.
+                Keep::Copy => settings::beside(&target, extension),
+                Keep::Chosen => {
+                    let folder = target.parent().unwrap_or(&root);
+                    if whole {
+                        content::bring_in(&root, &source, folder)?
+                    } else {
+                        let stem = source.file_stem().unwrap_or_default().to_string_lossy();
+                        let suffix = format!(".{extension}");
+                        free_path(folder, &stem, &suffix, |_| false)?.1
+                    }
+                }
             };
-            for extension in settings::SOURCES {
-                let other = settings::beside(&target, extension);
-                if other != kept && other != source && other.is_file() {
-                    fs::remove_file(other).map_err(failed)?;
+            if matches!(keep, Keep::Copy) {
+                let named = references::named_by_others(&root, None);
+                for extension in settings::SOURCES {
+                    let other = settings::beside(&target, extension);
+                    let is_named = named
+                        .iter()
+                        .any(|named| references::same_file(named, &other));
+                    if other != kept && other != source && !is_named && other.is_file() {
+                        fs::remove_file(other).map_err(failed)?;
+                    }
                 }
             }
-            if !alone {
+            if !whole {
                 file::save(&model, &kept).map_err(failed)?;
-            } else if kept != source {
+            } else if matches!(keep, Keep::Copy) && kept != source {
                 fs::copy(&source, &kept).map_err(failed)?;
             }
-            if let Some(folder) = origins.as_deref().filter(|_| kept != source) {
-                remember_origin(folder, id, &source);
+            if let Some(folder) = origins.as_deref() {
+                match keep {
+                    Keep::Copy if kept != source => remember_origin(folder, id, &source),
+                    Keep::Copy => {}
+                    // What was chosen is what is read again.
+                    Keep::Chosen => forget_origin(folder, id),
+                }
             }
-            if alone {
+            if whole {
                 cache::keep_model(&kept, &model, cache.as_deref());
             }
             let listed = before.as_ref().is_some_and(|b| !b.lods.is_empty());
@@ -892,6 +1063,12 @@ impl ModelLibrary {
                     }
                     settings.lods = before.lods;
                 }
+            }
+            // The file of its name beside the text needs no path.
+            let own = settings::own_source(&target);
+            if !own.is_some_and(|own| references::same_file(&own, &kept)) {
+                let named = content::lexical(&root, &kept).ok_or("The file is not there.")?;
+                settings.source = Some(named);
             }
             let name_of = |id| deposit.name(id);
             write_settings(&settings, &target, &name_of)

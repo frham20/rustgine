@@ -1,7 +1,7 @@
 //! Gives their `.model.toml` to the models of the content folder that are only an
 //! `.rgmodel`, the file that a model was before it had a text.
 
-use super::model_library::remember_origin;
+use super::{model_library::remember_origin, references};
 use crate::{
     content, materials,
     models::{
@@ -65,11 +65,16 @@ pub fn adopt_models(root: &Path, origins: Option<&Path>) -> Vec<String> {
                 .collect::<Vec<_>>()
         })
         .collect();
+    let named = references::named_by_others(root, None);
     let mut notes = Vec::new();
     for (name, path) in content::files(root, &suffix) {
         let text = path.with_file_name(format!("{name}{}", settings::SUFFIX));
         // One that has its text, or a USD file beside it, is not looked at.
-        let looked_at = !levels.contains(&path) && !text.exists();
+        let looked_at = !levels.contains(&path)
+            && !text.exists()
+            && !named
+                .iter()
+                .any(|named| references::same_file(named, &path));
         if !looked_at || settings::source_path(&text).as_ref() != Some(&path) {
             continue;
         }
@@ -135,7 +140,7 @@ def Mesh "Tri"
         let notes = adopt_models(&root, Some(&at.join("origins")));
         assert_eq!(notes.len(), 1, "{notes:?}");
         assert!(root.join("Kept.usda").is_file() && !root.join("Kept.rgmodel").exists());
-        // Import again reads the file that it came from, not its copy.
+        // Importing again reads the file that it came from, not its copy.
         let origins = fs::read_dir(at.join("origins")).unwrap().flatten();
         let origins: Vec<String> = origins
             .map(|file| fs::read_to_string(file.path()).unwrap())

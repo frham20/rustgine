@@ -43,11 +43,11 @@ Limits: 5 million triangles per level, 256 materials, 255 bones, pictures of 204
 
 A mesh that belongs to no level is in all of them, and a group with fewer levels than another keeps its last. A file without levels gets some made for it (below). This is what a model has until its owner changes its levels ([below](#the-levels-of-a-model-modelslodsrs)).
 
-**Levels that are made** (`models/simplify.rs`, with [meshoptimizer](https://github.com/zeux/meshoptimizer) through the crate `meshopt`), when the file gives one level of at least 300 triangles. They are made from the finest, each to stay within a pixel of it (0.7 mrad, a screen of 1440 lines) at the distance where it begins: 20, 50 and 120 radii. A level that does not save 30 % of the one before is left out. Each material is simplified alone; small pieces go once they are smaller than the error. A material that is cut out or two-sided and made of many small pieces, such as leaves, is thinned instead: one piece in 2, 5 and 9 is left, enlarged inwards to cover as much within the same outline. The remarks say how many levels were made; **Import again** makes them for a model that was imported before. A head of 252 000 triangles gets 875, 396 and 181, in about a second.
+**Levels that are made** (`models/simplify.rs`, with [meshoptimizer](https://github.com/zeux/meshoptimizer) through the crate `meshopt`), when the file gives one level of at least 300 triangles. They are made from the finest, each to stay within a pixel of it (0.7 mrad, a screen of 1440 lines) at the distance where it begins: 20, 50 and 120 radii. A level that does not save 30 % of the one before is left out. Each material is simplified alone; small pieces go once they are smaller than the error. A material that is cut out or two-sided and made of many small pieces, such as leaves, is thinned instead: one piece in 2, 5 and 9 is left, enlarged inwards to cover as much within the same outline. The remarks say how many levels were made; choosing the file of a model again makes them for one that was imported before. A head of 252 000 triangles gets 875, 396 and 181, in about a second.
 
-**Materials** go to the library ([MATERIALS](MATERIALS.md#library-editormaterial_libraryrs)) and their pictures with them, as [textures](TEXTURES.md); the text of the model keeps the identities of the materials, and its cooked form no picture. **Import again** keeps the material that a name referred to before, with what was changed in it or chosen for it, as long as the library has it; delete the material first to get what the file says.
+**Materials** go to the library ([MATERIALS](MATERIALS.md#library-editormaterial_libraryrs)) and their pictures with them, as [textures](TEXTURES.md); the text of the model keeps the identities of the materials, and its cooked form no picture. Reading the file of a model again keeps the material that a name referred to before, with what was changed in it or chosen for it, as long as the library has it; delete the material first to get what the file says.
 
-A model that holds its materials itself, imported before there was a library of materials or made by the program, is drawn with those. **Import again** puts them in the library.
+A model that holds its materials itself, imported before there was a library of materials or made by the program, is drawn with those. Choosing its file again puts them in the library.
 
 Left out, with a remark that the Model window shows: shapes that are not meshes (spheres, curves, points), copies placed by a `PointInstancer`, the animations of a skeleton and blend shapes, emission, partial transparency (cut out at half, or opaque if it is a constant), the transform of a texture, pictures in tiles (UDIM), other shaders (MaterialX), files that are missing. A subdivision surface is not subdivided. The wrap mode of textures is ignored: they repeat.
 
@@ -57,7 +57,7 @@ Levels can be added and removed by hand in the Model panel, up to eight in all (
 
 | Level | What is drawn |
 |---|---|
-| From a file | the finest mesh of a `.usd`, `.usda`, `.usdc` or `.usdz` chosen with the import button of the level. A copy is kept beside the model as `Name.lod1.usdz`; other levels that the file has are left out. Its materials are those of the model that have the same names, and the others go to the library. Its bones are those of the model that have the same names |
+| From a file | the finest mesh of a `.usd`, `.usda`, `.usdc` or `.usdz` chosen or typed in the line of the level. One of the content folder is read where it is; one from elsewhere is copied beside the model as `Name.lod1.usdz`; other levels that the file has are left out. Its materials are those of the model that have the same names, and the others go to the library. Its bones are those of the model that have the same names |
 | From the file of the model | the level of that number, when the file has several |
 | Nothing yet | the level before |
 | **Auto-generated**, **Mesh** | LOD 0 simplified, as `simplify.rs` does, to stay within a pixel of it at the distance where this level begins. Moving that distance makes it again |
@@ -116,7 +116,7 @@ The editor gives the renderer, each frame, the copies that the entities show: `S
 
 ## File `Name.model.toml` (`models/settings.rs`)
 
-[TOML](CONTENT.md#text-files-text_filers) beside the file of the geometry, which has the same name: `Name.usdz`, `.usdc`, `.usda`, `.usd` or `.rgmodel`, the first that is there.
+[TOML](CONTENT.md#text-files-text_filers) beside the file of the geometry, which has the same name: `Name.usdz`, `.usdc`, `.usda`, `.usd` or `.rgmodel`, the first that is there. `source` names another file of the content instead.
 
 ```toml
 version = 1
@@ -124,6 +124,7 @@ id = "4be1c07a99d2305f"
 levels_end_m = [45.0, 110.0, 240.0] # where each level but the last ends, at most 7
 hide_m = 900.0            # 0 for a model that is never hidden
 billboard_lod = 2         # LOD 2 is a billboard; left out without one
+# source = "Props/boulder.usdz"  # from the content folder, instead of Name.usdz
 
 # Or, in place of billboard_lod, every level, as the editor writes them once one of
 # them is changed. Left out, the levels are those of the source.
@@ -131,6 +132,7 @@ billboard_lod = 2         # LOD 2 is a billboard; left out without one
 level = 0
 [[lods]]
 file = "Rock.lod1.usdz"   # a file of its own, beside this one
+# or: path = "Props/boulder.usdz"  # any file of the content folder
 [[lods]]
 auto = "mesh"             # made from LOD 0
 [[lods]]
@@ -148,7 +150,7 @@ name = "Paint"            # its name in the source
 material = "9f3a61c2d07b4e18"  # Red paint
 ```
 
-A distance that the file lacks is the one that the size of the model gives. A material without `material` is drawn with what the source gives it. A material of the source that the text does not name, as after it was exported again with one more, is drawn so too until **Import again**.
+A distance that the file lacks is the one that the size of the model gives. A material without `material` is drawn with what the source gives it. A material of the source that the text does not name, as after it was exported again with one more, is drawn so too until the file is read again, by choosing it again.
 
 The geometry is cooked from the source into the [cache](CONTENT.md#the-cache-cachers) as an `.rgmodel` when it is first asked for. Writing over the USD file in the content folder, as by exporting to it, cooks it again and shows on its own.
 
@@ -160,7 +162,7 @@ Magic `RGMODEL\0`, `u32` version, `u64` identity, `u64` length and FNV-1a checks
 
 Two files per model, and one for each level that has its own, in the [content folder](CONTENT.md): those whose names start with `Name.lod` are renamed, copied, moved and deleted with the model. The name of a model is that of its files, and may change; its identity does not, and is what the scenes keep. A text that is damaged, or that has the identity of another (a copy made in Explorer), is not listed, and the library says so.
 
-An import runs on a thread of its own (`ModelLibrary::import`), and `model_panel::perform` takes in the result between frames. It copies the USD file into the content folder under the name of the model. A file that takes meshes from other files (sublayers or references) cannot be kept alone: what was imported is kept as an `.rgmodel` instead, and a remark says so. A name that is taken gets a number: `Rock`, `Rock 2`. A copy gets an identity of its own (`ModelLibrary::duplicate`). **Import again** reads the file that the model was imported from, whose path this machine keeps in the `origins` folder beside the executable, or else the one of the content, and keeps the identity, the name, the distances and the list of levels. **Import...** on LOD 0 does the same from another file.
+An import runs on a thread of its own (`ModelLibrary::import`), and `model_panel::perform` takes in the result between frames. It copies the USD file into the content folder under the name of the model. A file that takes meshes from other files (sublayers or references) cannot be kept alone: what was imported is kept as an `.rgmodel` instead, and a remark says so. A name that is taken gets a number: `Rock`, `Rock 2`. A copy gets an identity of its own (`ModelLibrary::duplicate`). **Model file**, at the top of the panel, gives a model [another file](CONTENT.md#files-that-an-asset-refers-to-editorreferencesrs), or reads the same one again, and keeps the identity, the name, the distances and the list of levels. The `reimport_model` tool reads the file that the model names, or else the one that it was imported from, whose path this machine keeps in the `origins` folder beside the executable, or else its own.
 
 ## In the Asset Library (`editor/ui/model_panel.rs`, `editor/ui/model_preview.rs`)
 
@@ -169,7 +171,7 @@ The window and its tree of assets are described in [EDITOR](EDITOR.md#asset-libr
 | Panel | What it does |
 |---|---|
 | Model preview (centre) | The chosen model, one level at a time: **Lit** or **Wireframe**, **LOD 0** to **LOD 3** (a billboard turns to the camera of the preview), **Ground**, **Turntable**, **Frame the model**. Middle button to turn, Shift + middle button to slide, wheel to go closer, F to frame |
-| Model (right) | **Levels of detail**: for each, its triangles; **Auto-generated**, then **Type** (**Mesh**, **Billboard**, with the size of its **Atlas**, or **Voxels**, with [their settings](#voxels-modelsvoxelsrs)), or else where it comes from, with a button that imports another file; **Until**, where it ends, and for the last whether the model is hidden when far and past which distance (1 m to 100 km); a button on the line of each level but the first removes it. Then **Add LOD** and **Default distances**; source, size, the names of the **Bones**, the remarks of the import; **Materials**: for each, the material of the library that it wears, with its thumbnail, which can be changed, and a button that opens it; and **Import again** |
+| Model (right) | **Model file**, the path of the file of the geometry, with three dots to choose it among USD files; **Levels of detail**: for each, its triangles; **Auto-generated**, then **Type** (**Mesh**, **Billboard**, with the size of its **Atlas**, or **Voxels**, with [their settings](#voxels-modelsvoxelsrs)), or else, past LOD 0, the path of its file, with three dots; **Until**, where it ends, and for the last whether the model is hidden when far and past which distance (1 m to 100 km); a button on the line of each level but the first removes it. Then **Add LOD** and **Default distances**; size, the names of the **Bones**, the remarks of the import; **Materials**: for each, the material of the library that it wears, with its thumbnail, which can be changed, and a button that opens it |
 
 A distance is measured from the camera to the middle of the model, whatever the scale of the entity. The scene follows a slider at once; the file is written when it is let go. A model that is being imported again cannot be edited, renamed or deleted meanwhile. None of this is in the undo history, which belongs to the map.
 

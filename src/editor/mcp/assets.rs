@@ -409,6 +409,7 @@ fn texture_value(state: &EditorState, asset: &Asset) -> Result<Value, String> {
         "gpu_format": texture.format().name(),
         "gpu_bytes": texture.gpu_bytes(),
         "source": texture.source,
+        "picture_file": state.textures.picture(id),
         "used_by_materials": state.materials.users(id),
     }))
 }
@@ -457,7 +458,7 @@ fn lod_value(lod: &Lod) -> String {
             format!("voxels, {grid}")
         }
         (None, Origin::Level(level)) => format!("level {level} of the file of the model"),
-        (None, Origin::File(name)) => name.clone(),
+        (None, Origin::File(name) | Origin::Path(name)) => name.clone(),
         (None, Origin::None) => "nothing yet: the level before".into(),
     }
 }
@@ -491,6 +492,7 @@ fn model_value(state: &EditorState, asset: &Asset) -> Result<Value, String> {
         .collect();
     Ok(json!({
         "source": model.source,
+        "model_file": state.models.source(id),
         "size_m": (model.max - model.min).to_array().map(rounded),
         "levels": levels,
         "levels_end_m": model.distances.ends_m[..model.levels.len().saturating_sub(1)]
@@ -968,8 +970,7 @@ pub fn replace_picture(context: &mut Context, args: Args) -> Answer {
         return Err("It is not a texture.".into());
     };
     state.textures.select(id);
-    state.textures.replace(&path)?;
-    state.textures.scan();
+    state.textures.set_picture(&path)?;
     Ok(Outcome::json(&value(state, &asset)?))
 }
 

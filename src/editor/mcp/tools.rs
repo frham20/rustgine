@@ -591,7 +591,8 @@ pub fn list_all() -> Value {
         tool(
             "replace_texture_picture",
             "Gives a texture the picture of another file. It keeps its settings, and the \
-             materials that have it show the new picture.",
+             materials that have it show the new picture. A file of the content folder is \
+             used where it is, another one is copied beside the texture.",
             json!({ "name": name(), "path": text("Absolute path of the picture.") }),
             &["name", "path"],
         ),

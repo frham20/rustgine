@@ -3,7 +3,8 @@
 //! imported, the textures also with the materials of a model.
 
 use super::{
-    asset_tree::{move_path, FolderId},
+    asset_tree::FolderId,
+    references,
     ui::{Workspace, WORKSPACES},
     EditorState,
 };
@@ -385,7 +386,7 @@ impl EditorState {
             return Err(format!("{} is there already.", to.display()));
         }
         for (from, to) in &moves {
-            move_path(from, to)?;
+            references::rename(self.folders.root(), from, to)?;
         }
         self.scan_libraries();
         Ok(())

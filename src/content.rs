@@ -10,6 +10,9 @@ use std::{
 
 const FOLDER: &str = "content";
 
+/// The most names that are tried for a copy of a file.
+const COPIES: usize = 1000;
+
 /// The folder of the content: `RG_CONTENT`, or else `content` in the project that the
 /// program was started from, or else next to the program.
 pub fn root() -> Option<PathBuf> {
@@ -28,6 +31,97 @@ pub fn root() -> Option<PathBuf> {
         Some(project) => Some(project.join(FOLDER)),
         None => Some(program?.parent()?.join(FOLDER)),
     }
+}
+
+/// The parts of a path that a text file of the content writes, or `None` for one that
+/// could leave the content folder.
+fn parts(written: &str) -> Option<Vec<&str>> {
+    let parts: Vec<&str> = written.split(['/', '\\']).collect();
+    parts
+        .iter()
+        .all(|part| !matches!(*part, "" | "." | "..") && !part.contains(':'))
+        .then_some(parts)
+}
+
+/// Whether `written` can be the path of a file of the content.
+pub fn is_written(written: &str) -> bool {
+    parts(written).is_some()
+}
+
+/// Where the path that a text file writes leads: a file under `root`.
+pub fn within(root: &Path, written: &str) -> Option<PathBuf> {
+    let mut path = root.to_owned();
+    path.extend(parts(written)?);
+    Some(path)
+}
+
+/// The same under the folder of the content.
+pub fn file_of(written: &str) -> Option<PathBuf> {
+    within(&root()?, written)
+}
+
+/// The path of `file` as the text files write it: from `root`, with `/`. `None` if the
+/// file is not there or is not under it.
+pub fn relative(root: &Path, file: &Path) -> Option<String> {
+    // Both in the letter case of the disk, and without links or `..`.
+    let (root, file) = (root.canonicalize().ok()?, file.canonicalize().ok()?);
+    let inside = file.strip_prefix(root).ok()?;
+    let parts: Option<Vec<&str>> = inside.iter().map(|part| part.to_str()).collect();
+    Some(parts?.join("/")).filter(|path| !path.is_empty())
+}
+
+/// The same for a path that was made from `root`, whether or not the file is there.
+pub fn lexical(root: &Path, file: &Path) -> Option<String> {
+    let inside = file.strip_prefix(root).ok()?;
+    let parts: Option<Vec<&str>> = inside.iter().map(|part| part.to_str()).collect();
+    Some(parts?.join("/")).filter(|path| !path.is_empty())
+}
+
+/// The file that a path typed in a field means: from `root`, unless it says where it
+/// starts.
+pub fn typed(root: &Path, text: &str) -> PathBuf {
+    let text = text.trim().trim_matches('"');
+    let path = Path::new(text);
+    if path.is_absolute() {
+        path.to_owned()
+    } else {
+        root.join(text)
+    }
+}
+
+/// `file` as a file of the content under `root`: where it is if it is in it already, or
+/// else a copy of it in `folder`, under its own name or the first one after it that no
+/// other file has. Nothing is written over.
+pub fn bring_in(root: &Path, file: &Path, folder: &Path) -> Result<PathBuf, String> {
+    if let Some(inside) = relative(root, file).and_then(|path| within(root, &path)) {
+        return Ok(inside);
+    }
+    let failed = |error| format!("Could not copy {}\n\n{error}", file.display());
+    let bytes = fs::read(file).map_err(failed)?;
+    let stem = file.file_stem().unwrap_or_default().to_string_lossy();
+    let extension = file.extension().unwrap_or_default().to_string_lossy();
+    let extension = extension.to_ascii_lowercase();
+    fs::create_dir_all(folder).map_err(failed)?;
+    for number in 1..COPIES {
+        let name = match number {
+            1 => format!("{stem}.{extension}"),
+            _ => format!("{stem}-{number}.{extension}"),
+        };
+        let copy = folder.join(name);
+        match fs::read(&copy) {
+            Ok(there) if there == bytes => return Ok(copy),
+            Ok(_) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                fs::write(&copy, &bytes).map_err(failed)?;
+                return Ok(copy);
+            }
+            Err(error) => return Err(failed(error)),
+        }
+    }
+    Err(format!(
+        "There are too many files named {stem} in {}.",
+        folder.display()
+    ))
 }
 
 /// Whether a file or a folder is one that the content leaves out.
@@ -119,6 +213,47 @@ pub fn folders(root: &Path) -> Vec<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A file of the content is referred to where it is, another one is copied in
+    /// without writing over anything, and no written path leaves the content.
+    #[test]
+    fn referenced_files_stay_in_the_content() {
+        let folder = env::temp_dir().join(format!("rustgine-paths-{}", std::process::id()));
+        let root = folder.join("content");
+        fs::create_dir_all(root.join("Props")).unwrap();
+        fs::write(root.join("Props/rock.png"), "inside").unwrap();
+        fs::write(folder.join("rock.png"), "outside").unwrap();
+
+        let inside = bring_in(&root, &root.join("Props/rock.png"), &root).unwrap();
+        assert_eq!(relative(&root, &inside).as_deref(), Some("Props/rock.png"));
+        let into = root.join("Props");
+        let copy = bring_in(&root, &folder.join("rock.png"), &into).unwrap();
+        assert_eq!(relative(&root, &copy).as_deref(), Some("Props/rock-2.png"));
+        assert_eq!(
+            fs::read_to_string(root.join("Props/rock.png")).unwrap(),
+            "inside"
+        );
+        // The same file again is the same copy.
+        assert_eq!(
+            bring_in(&root, &folder.join("rock.png"), &into).unwrap(),
+            copy
+        );
+
+        assert_eq!(
+            within(&root, "Props\\rock.png"),
+            Some(root.join("Props").join("rock.png"))
+        );
+        for outside in [
+            "../rock.png",
+            "/rock.png",
+            "C:/rock.png",
+            "Props//rock.png",
+            "",
+        ] {
+            assert_eq!(within(&root, outside), None, "{outside}");
+        }
+        fs::remove_dir_all(folder).unwrap();
+    }
 
     #[test]
     fn the_end_of_a_name_says_the_kind() {

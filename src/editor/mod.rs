@@ -17,6 +17,7 @@ mod model_library;
 mod model_view;
 mod paint_file;
 mod persist;
+mod references;
 mod shell;
 mod texture_library;
 mod texture_view;

@@ -270,7 +270,7 @@ fn show(context: &mut Context, vehicle: &Vehicle, scale: Vec3) -> Option<&'stati
             if context.models.bounds(model).is_some() {
                 return (!rig.has_wheels()).then_some(
                     "The model of the Jeep has no bones for four wheels: it moves in one \
-                     piece. If its file has some, import it again",
+                     piece. If its file has some, choose it again",
                 );
             }
             if context.models.failure(model).is_some() {

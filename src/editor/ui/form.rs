@@ -362,6 +362,8 @@ pub enum Picture {
     Clear,
     Edit,
     Import,
+    /// Three dots: another file is chosen.
+    Browse,
     Open,
     Up,
     Down,
@@ -464,6 +466,8 @@ pub struct Ui {
     events: RefCell<Vec<Event>>,
     /// The control that is being dragged or typed in.
     pub held: Cell<Option<Id>>,
+    /// What was typed in the fields that the user has not left yet.
+    drafts: RefCell<HashMap<Id, String>>,
     /// Where the interface left room for the patches, in physical pixels.
     pub patches: RefCell<HashMap<Id, [f32; 4]>>,
     forms: RefCell<Forms>,
@@ -823,6 +827,21 @@ impl Ui {
             },
         );
         left
+    }
+
+    /// A field that holds `value` until the user types in it. Returns what was typed
+    /// once the user leaves the field, if it differs; Escape leaves `value`.
+    pub fn committed_field(&self, label: &str, hint: &str, value: &str) -> Option<String> {
+        let id = self.id(label);
+        let draft = self.drafts.borrow().get(&id).cloned();
+        let mut text = draft.unwrap_or_else(|| value.to_owned());
+        let left = self.field(label, hint, &mut text);
+        if left.is_none() && text != value {
+            self.drafts.borrow_mut().insert(id, text);
+            return None;
+        }
+        self.drafts.borrow_mut().remove(&id);
+        (left == Some(true) && text != value).then_some(text)
     }
 
     fn picked(&self, id: Id, count: usize) -> Option<usize> {
