@@ -8,6 +8,7 @@ use super::{
     material_panel, material_preview, model_panel, model_preview, orbit, texture_panel,
     texture_preview, tree_panel, tree_preview,
     view_panel::{self, Pane, ViewInput},
+    visits::{Visits, Way},
     Shell, Workspace,
 };
 use crate::{
@@ -81,6 +82,8 @@ pub struct Library {
     users: Option<(Asset, usize)>,
     /// The asset to open once it is known what becomes of the edits of the open one.
     leaving: Option<Asset>,
+    /// The assets that were shown, for Back and Forward.
+    visits: Visits,
 }
 
 impl Default for Library {
@@ -99,6 +102,7 @@ impl Default for Library {
             deleting: None,
             users: None,
             leaving: None,
+            visits: Visits::default(),
         }
     }
 }
@@ -120,6 +124,7 @@ impl Library {
         self.folder = None;
         self.reveal = Some(Target::Asset(asset.clone()));
         self.workspace = asset.workspace();
+        self.visits.stay();
         let opened = state.opened(self.workspace);
         if opened.as_ref() == Some(&asset) {
             return;
@@ -128,6 +133,36 @@ impl Library {
             self.leaving = Some(asset);
         } else {
             self.error = state.open_asset(&asset).err();
+        }
+    }
+
+    /// Takes note of the asset that shows, however it came to. Not while a question holds
+    /// back the one that was asked for: what shows then was not chosen.
+    fn remember(&mut self, state: &EditorState) {
+        if self.leaving.is_none() {
+            if let Some(shown) = state.opened(self.workspace) {
+                self.visits.show(shown);
+            }
+        }
+    }
+
+    /// Where Back or Forward would go.
+    fn destination(&self, state: &EditorState, way: Way) -> Option<(usize, &Asset)> {
+        let shown = state.opened(self.workspace);
+        self.visits
+            .next(way, shown.as_ref(), |asset| state.has_asset(asset))
+    }
+
+    /// Goes back or forward through the assets that were shown. Not while a dialog asks
+    /// something.
+    fn travel(&mut self, state: &mut EditorState, way: Way) {
+        if self.error.is_some() || self.leaving.is_some() || self.deleting.is_some() {
+            return;
+        }
+        if let Some((place, asset)) = self.destination(state, way) {
+            let asset = asset.clone();
+            self.open(state, asset);
+            self.visits.head_to(place);
         }
     }
 
@@ -234,6 +269,7 @@ fn is_busy(state: &EditorState, asset: &Asset) -> bool {
 
 /// The panels, the menus and the dialogs of the window.
 pub fn panels(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
+    toolbar(ui, state, &mut shell.library);
     assets(ui, state, shell);
     let library = &mut shell.library;
     match library.workspace {
@@ -277,6 +313,41 @@ pub fn panels(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
         ui.status(left, right);
     }
     dialogs(ui, state, &mut shell.library);
+}
+
+/// The bar under the menu bar: Back and Forward, which the side buttons of the mouse
+/// also press.
+fn toolbar(ui: &Ui, state: &mut EditorState, library: &mut Library) {
+    library.remember(state);
+    ui.panel(Panel::Toolbar, || {
+        let buttons = [
+            (Way::Back, "Back", Picture::Back, ui.mouse_back(), 5),
+            (
+                Way::Forward,
+                "Forward",
+                Picture::Forward,
+                ui.mouse_forward(),
+                4,
+            ),
+        ];
+        for (way, label, picture, clicked, mouse) in buttons {
+            let destination = library.destination(state, way);
+            let name = destination.map(|(_, asset)| state.asset_name(asset));
+            let pressed = {
+                let _disabled = ui.disabled(name.is_none());
+                ui.picture_button(label, picture, false)
+            };
+            ui.tooltip(match name {
+                Some(name) => format!("{label} to {name} (mouse button {mouse})."),
+                None => format!("{label} (mouse button {mouse})."),
+            });
+            ui.same_line();
+            if pressed || clicked {
+                library.travel(state, way);
+                library.remember(state);
+            }
+        }
+    });
 }
 
 /// The windows of the tree editor. Returns the material that they ask to open.
@@ -696,9 +767,10 @@ fn answer(ui: &Ui, state: &mut EditorState, library: &mut Library, asked: Asked)
         Asked::Open(asset) => library.open(state, asset),
         Asked::Select(folder) => library.folder = Some(folder),
         Asked::Rename(target) => library.begin_rename(state, target),
-        Asked::Renamed(Target::Asset(asset), name) => {
-            library.error = state.rename_asset(&asset, &name).err();
-        }
+        Asked::Renamed(Target::Asset(asset), name) => match state.rename_asset(&asset, &name) {
+            Ok(renamed) => library.visits.rename(&asset, &renamed),
+            Err(error) => library.error = Some(error),
+        },
         Asked::Renamed(Target::Folder(id), name) => {
             library.error = state.folders.rename(id, &name).err();
             state.scan_libraries();

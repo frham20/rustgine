@@ -84,6 +84,17 @@ impl EditorState {
         }
     }
 
+    /// Whether the library still has the asset.
+    pub fn has_asset(&self, asset: &Asset) -> bool {
+        match asset {
+            Asset::Tree(name) => self.tree_editor.library.names().contains(name),
+            Asset::Biome(name) => self.biomes.library.names().contains(name),
+            Asset::Model(id) => self.models.entries().iter().any(|entry| entry.id == *id),
+            Asset::Material(id) => self.materials.entries().iter().any(|entry| entry.id == *id),
+            Asset::Texture(id) => self.textures.entries().iter().any(|entry| entry.id == *id),
+        }
+    }
+
     /// The assets of every kind, with their names, in the order of those.
     pub fn all_assets(&self) -> Vec<(Asset, String)> {
         let mut assets: Vec<_> = WORKSPACES

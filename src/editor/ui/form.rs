@@ -357,6 +357,9 @@ pub enum Picture {
     Folder,
     FolderOpen,
     NewFolder,
+    /// Through what was shown before.
+    Back,
+    Forward,
     /// What acts on the element of a row.
     Trash,
     Clear,
@@ -455,6 +458,10 @@ fn shown(label: &str) -> String {
 /// The identity of the button that the interface presses when Escape is typed in a
 /// dialog.
 pub const DISMISS: Id = 0;
+/// What the interface presses when a side button of the mouse asks to go back, and to go
+/// forward. No control has an even identity.
+pub const MOUSE_BACK: Id = 2;
+pub const MOUSE_FORWARD: Id = 4;
 
 /// Builds the forms of a frame.
 #[derive(Default)]
@@ -520,6 +527,16 @@ impl Ui {
     /// Whether Escape was typed in the dialog.
     pub fn dismissed(&self) -> bool {
         self.pressed(DISMISS)
+    }
+
+    /// Whether the side button of the mouse that goes back was pressed.
+    pub fn mouse_back(&self) -> bool {
+        self.pressed(MOUSE_BACK)
+    }
+
+    /// The same for the one that goes forward.
+    pub fn mouse_forward(&self) -> bool {
+        self.pressed(MOUSE_FORWARD)
     }
 
     pub fn status(&self, left: String, right: String) {
