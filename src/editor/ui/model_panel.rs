@@ -542,7 +542,7 @@ pub fn perform(hwnd: HWND, state: &mut EditorState) -> Result<(), String> {
         let current = models
             .selected()
             .and_then(|id| content::file_of(models.source(id)?));
-        let chosen = choose_path(hwnd, Dialog::Open, current.as_deref(), kind);
+        let chosen = choose_path(hwnd, Dialog::Choose, current.as_deref(), kind);
         result = result.and(chosen.and_then(|path| match path {
             Some(path) => models.set_source(&path, materials.deposit(&state.textures)?),
             None => Ok(()),
@@ -551,7 +551,7 @@ pub fn perform(hwnd: HWND, state: &mut EditorState) -> Result<(), String> {
     if let Some(at) = models.level_file_asked.take() {
         // The folder of the model, for a level that has no file yet.
         let current = models.selected().and_then(|id| models.path(id));
-        let chosen = choose_path(hwnd, Dialog::Open, current.as_deref(), kind);
+        let chosen = choose_path(hwnd, Dialog::Choose, current.as_deref(), kind);
         result = result.and(chosen.and_then(|path| match path {
             Some(path) => models.import_level(at, &path, materials.deposit(&state.textures)?),
             None => Ok(()),

@@ -267,6 +267,8 @@ pub(in crate::editor) fn save(state: &mut EditorState, path: PathBuf) -> Result<
 #[derive(Clone, Copy)]
 pub(super) enum Dialog {
     Open,
+    /// Open, with the files of the kind alone: what the three dots of a file show.
+    Choose,
     Save,
 }
 
@@ -285,8 +287,12 @@ pub(super) fn choose_path(
 ) -> Result<Option<PathBuf>, String> {
     let wide = |text: &str| text.encode_utf16().chain(Some(0)).collect::<Vec<u16>>();
     let patterns: Vec<String> = extensions.iter().map(|e| format!("*.{e}")).collect();
+    let others = match dialog {
+        Dialog::Choose => "",
+        Dialog::Open | Dialog::Save => "All files (*.*)\0*.*\0",
+    };
     let filter = wide(&format!(
-        "{description} ({})\0{}\0All files (*.*)\0*.*\0",
+        "{description} ({})\0{}\0{others}",
         patterns.join(", "),
         patterns.join(";"),
     ));
@@ -318,13 +324,13 @@ pub(super) fn choose_path(
         ..Default::default()
     };
     options.Flags |= match dialog {
-        Dialog::Open => OFN_FILEMUSTEXIST,
+        Dialog::Open | Dialog::Choose => OFN_FILEMUSTEXIST,
         Dialog::Save => OFN_OVERWRITEPROMPT,
     };
     // Every pointer in `options` refers to a buffer that outlives the call.
     let (accepted, failure) = unsafe {
         let accepted = match dialog {
-            Dialog::Open => GetOpenFileNameW(&mut options),
+            Dialog::Open | Dialog::Choose => GetOpenFileNameW(&mut options),
             Dialog::Save => GetSaveFileNameW(&mut options),
         }
         .as_bool();
