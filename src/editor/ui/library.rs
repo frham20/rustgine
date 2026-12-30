@@ -84,6 +84,8 @@ pub struct Library {
     leaving: Option<Asset>,
     /// The assets that were shown, for Back and Forward.
     visits: Visits,
+    /// The kind to lay the window out for again if Back or Forward is called off.
+    returns_to: Option<Workspace>,
 }
 
 impl Default for Library {
@@ -103,6 +105,7 @@ impl Default for Library {
             users: None,
             leaving: None,
             visits: Visits::default(),
+            returns_to: None,
         }
     }
 }
@@ -125,6 +128,7 @@ impl Library {
         self.reveal = Some(Target::Asset(asset.clone()));
         self.workspace = asset.workspace();
         self.visits.stay();
+        self.returns_to = None;
         let opened = state.opened(self.workspace);
         if opened.as_ref() == Some(&asset) {
             return;
@@ -161,8 +165,10 @@ impl Library {
         }
         if let Some((place, asset)) = self.destination(state, way) {
             let asset = asset.clone();
+            let from = self.workspace;
             self.open(state, asset);
             self.visits.head_to(place);
+            self.returns_to = Some(from);
         }
     }
 
@@ -963,6 +969,11 @@ fn leaving_dialog(
             Ok(())
         };
         library.error = saved.and_then(|()| state.open_asset(&next)).err();
+    } else if cancel {
+        // What showed before Back or Forward shows again, so the history stays.
+        if let Some(from) = library.returns_to.take() {
+            library.workspace = from;
+        }
     }
     (!save && !discard && !cancel).then_some(next)
 }
