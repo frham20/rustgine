@@ -519,9 +519,6 @@ fn assets(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
         let library = &mut shell.library;
         buttons(ui, state, library);
         ui.filter("##asset_filter", &mut library.filter);
-        if let Some(doing) = state.models.working() {
-            ui.text_dim(doing);
-        }
         ui.scroll_below();
         if let Some(target) = library.reveal.take() {
             reveal(ui, state, &target);
