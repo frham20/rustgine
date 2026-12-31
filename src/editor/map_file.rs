@@ -56,6 +56,7 @@ use super::map_text;
 use crate::atmosphere::{self, Atmosphere};
 use crate::biomes::{binary, biome::Biome};
 use crate::ecs::{binary as entity_binary, world::World};
+use crate::profiler::heap::{self, Tag};
 use crate::roads::{binary as road_binary, layer::RoadLayer, network::RoadNetwork};
 use crate::terrain::water::convert;
 use crate::terrain::{
@@ -107,6 +108,7 @@ const CHUNK_BYTES: usize = 1 << 16;
 
 /// Reads a map and its entities from a file of either format.
 pub fn load(path: &Path) -> Result<(TerrainMap, World)> {
+    let _tag = heap::tagged(Tag::Terrain);
     match crate::content::name_of(path, map_text::SUFFIX) {
         Some(_) => map_text::load(path),
         None => load_binary(path),

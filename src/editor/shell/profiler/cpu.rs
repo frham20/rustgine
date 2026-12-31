@@ -135,6 +135,7 @@ impl Profiler {
                     .w(relative((right - left).max(0.0)))
                     .min_w(px(1.0))
                     .h(px(LANE - 1.0))
+                    .line_height(px(LANE - 1.0))
                     .overflow_hidden()
                     .rounded_sm()
                     .px_0p5()

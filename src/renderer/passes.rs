@@ -764,10 +764,12 @@ impl World {
                 },
             )?;
         }
-        gpu.timing.split(list, Section::GrassGeneration);
+        gpu.timing.stop(list, Section::GrassGeneration);
         // The world drawn before this one leaves tables of its own heap, which the same root
-        // signature would keep.
+        // signature would keep. No query may be open while the state is cleared, so the
+        // next section opens after it.
         list.ClearState(None);
+        gpu.timing.start(list);
         self.bind_scene(gpu, i);
         if shadows {
             if unshadowed {

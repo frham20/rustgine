@@ -213,7 +213,9 @@ impl Profiler {
             Some(capture) => capture.frames.clone(),
             None => profiler::frames(),
         };
-        self.data = Rc::new(Data::collect(frames, self.tab, self.pinned));
+        // Unless the user picked one, the frame that stopped the recording is shown.
+        let spike = self.capture.is_none().then(profiler::spike).flatten();
+        self.data = Rc::new(Data::collect(frames, self.tab, self.pinned.or(spike)));
         cx.notify();
     }
 
