@@ -10,9 +10,10 @@
 //! step_m = 1.953125
 //! water_level = 0.0
 //!
-//! [rivers]                  # none on a map without rivers
+//! [rivers]                  # none on a map without generated water
 //! size = 1.0
 //! source_km2 = 0.1
+//! splines = true            # absent in a map saved before rivers were splines
 //!
 //! [vista]
 //! kind = "water"            # mountains, hills, flat or water
@@ -44,6 +45,17 @@
 //! amount = 1.0
 //! slope = [38.0, 90.0, 6.0] # from, to and fade, of each rule that bounds the layer
 //!
+//! [[river_points]]
+//! id = 1
+//! x = 10.0
+//! z = 20.0                  # and `height`, `width`, `depth` where they are its own
+//!
+//! [[river_courses]]
+//! id = 3
+//! name = "River"
+//! width_m = 12.0
+//! points = [1, 2]
+//!
 //! [[road_points]]
 //! id = 1
 //! x = 10.0
@@ -74,7 +86,11 @@ use crate::{
         world::World,
     },
     models::file::write,
-    roads::network::{Height, Point, PointId, Road, RoadId, RoadNetwork, Style, Surface, HEIGHT_M},
+    rivers::network::{RiverNetwork, Style as RiverStyle},
+    roads::network::{
+        Height, Path as Route, PathId, Point, PointId, RoadNetwork, Style, Surface, HEIGHT_M,
+    },
+    splines::network::FACTOR,
     terrain::{
         generator::hydrology::RiverParams,
         ground::{
@@ -85,6 +101,7 @@ use crate::{
         paint::Paint,
         trees::{ErasedDisc, PlacedTree, TreeLayer, ANY_SPECIES},
         vista::{VistaKind, VistaParams},
+        water::convert,
     },
     text_file::{self, to_number, Reader},
 };
@@ -371,6 +388,47 @@ fn read_ground(file: &mut Reader) -> Result<(Ground, bool, [u8; MAX_BIOMES]), St
     Ok((ground, paint, left_out))
 }
 
+fn river_tables(rivers: &RiverNetwork) -> (ArrayOfTables, ArrayOfTables) {
+    let points = rivers
+        .points()
+        .iter()
+        .map(|(id, point)| {
+            let mut table = Table::new();
+            table["id"] = text_file::integer(id.0);
+            table["x"] = text_file::number(point.position.x);
+            table["z"] = text_file::number(point.position.y);
+            if let Height::Fixed(height) = point.height {
+                table["height"] = text_file::number(height);
+            }
+            if point.width != 1.0 {
+                table["width"] = text_file::number(point.width);
+            }
+            if point.depth != 1.0 {
+                table["depth"] = text_file::number(point.depth);
+            }
+            table
+        })
+        .collect();
+    let paths = rivers
+        .paths()
+        .iter()
+        .map(|river| {
+            let mut table = Table::new();
+            table["id"] = text_file::integer(river.id.0);
+            table["name"] = text_file::text(&river.name);
+            table["width_m"] = text_file::number(river.style.width_m);
+            table["depth_m"] = text_file::number(river.style.depth_m);
+            table["bank_m"] = text_file::number(river.style.bank_m);
+            table["shore_m"] = text_file::number(river.style.shore_m);
+            table["slope"] = text_file::number(river.style.slope);
+            let points: Vec<u32> = river.points.iter().map(|id| id.0).collect();
+            table["points"] = text_file::counts(&points);
+            table
+        })
+        .collect();
+    (points, paths)
+}
+
 fn road_tables(roads: &RoadNetwork) -> (ArrayOfTables, ArrayOfTables) {
     let points = roads
         .points()
@@ -387,7 +445,7 @@ fn road_tables(roads: &RoadNetwork) -> (ArrayOfTables, ArrayOfTables) {
         })
         .collect();
     let roads = roads
-        .roads()
+        .paths()
         .iter()
         .map(|road| {
             let mut table = Table::new();
@@ -478,6 +536,8 @@ fn document(map: &TerrainMap, entities: &World) -> DocumentMut {
         let mut table = Table::new();
         table["size"] = text_file::number(rivers.size);
         table["source_km2"] = text_file::number(rivers.source_km2);
+        // The rivers of the map are those of `[[river_courses]]`.
+        table["splines"] = text_file::flag(true);
         out["rivers"] = Item::Table(table);
     }
     out["vista"] = Item::Table(vista_table(&map.vista));
@@ -490,6 +550,9 @@ fn document(map: &TerrainMap, entities: &World) -> DocumentMut {
     if let Some(table) = ground_table(map) {
         out["ground"] = Item::Table(table);
     }
+    let (points, paths) = river_tables(map.courses.network());
+    out["river_points"] = Item::ArrayOfTables(points);
+    out["river_courses"] = Item::ArrayOfTables(paths);
     let (points, roads) = road_tables(map.roads.network());
     out["road_points"] = Item::ArrayOfTables(points);
     out["roads"] = Item::ArrayOfTables(roads);
@@ -582,7 +645,7 @@ fn read_roads(file: &mut Reader) -> Result<RoadNetwork, String> {
             false => Height::Fixed(height.clamp(HEIGHT_M.0, HEIGHT_M.1)),
         };
         table.finish()?;
-        points.push((PointId(id), Point { position, height }));
+        points.push((PointId(id), Point::new(position, height)));
     }
     let mut roads = Vec::new();
     for mut table in file.tables("roads")? {
@@ -602,8 +665,8 @@ fn read_roads(file: &mut Reader) -> Result<RoadNetwork, String> {
         }
         let through = table.counts("points")?.into_iter().map(PointId).collect();
         table.finish()?;
-        roads.push(Road {
-            id: RoadId(id),
+        roads.push(Route {
+            id: PathId(id),
             name,
             style: style.clamped(),
             points: through,
@@ -611,6 +674,50 @@ fn read_roads(file: &mut Reader) -> Result<RoadNetwork, String> {
     }
     RoadNetwork::from_parts(points, roads)
         .map_err(|error| format!("The roads are not valid: {error}."))
+}
+
+fn read_rivers(file: &mut Reader) -> Result<RiverNetwork, String> {
+    let mut points = Vec::new();
+    for mut table in file.tables("river_points")? {
+        let mut id = 0;
+        table.count("id", &mut id)?;
+        let position = Vec2::new(required(&mut table, "x")?, required(&mut table, "z")?);
+        let mut height = f32::NAN;
+        table.number("height", &mut height)?;
+        let height = match height.is_nan() {
+            true => Height::Auto,
+            false => Height::Fixed(height.clamp(HEIGHT_M.0, HEIGHT_M.1)),
+        };
+        let mut point = Point::new(position, height);
+        table.number("width", &mut point.width)?;
+        table.number("depth", &mut point.depth)?;
+        point.width = point.width.clamp(FACTOR.0, FACTOR.1);
+        point.depth = point.depth.clamp(FACTOR.0, FACTOR.1);
+        table.finish()?;
+        points.push((PointId(id), point));
+    }
+    let mut paths = Vec::new();
+    for mut table in file.tables("river_courses")? {
+        let mut id = 0;
+        table.count("id", &mut id)?;
+        let name = table.text("name")?.unwrap_or("River").to_owned();
+        let mut style = RiverStyle::default();
+        table.number("width_m", &mut style.width_m)?;
+        table.number("depth_m", &mut style.depth_m)?;
+        table.number("bank_m", &mut style.bank_m)?;
+        table.number("shore_m", &mut style.shore_m)?;
+        table.number("slope", &mut style.slope)?;
+        let through = table.counts("points")?.into_iter().map(PointId).collect();
+        table.finish()?;
+        paths.push(Route {
+            id: PathId(id),
+            name,
+            style: style.clamped(),
+            points: through,
+        });
+    }
+    RiverNetwork::from_parts(points, paths)
+        .map_err(|error| format!("The rivers are not valid: {error}."))
 }
 
 fn read_logic(mut table: Reader) -> Result<Logic, String> {
@@ -714,6 +821,9 @@ fn read_entity(world: &mut World, mut table: Reader) -> Result<(), String> {
 /// without the roads, and without the paint.
 struct Decoded {
     map: TerrainMap,
+    rivers: RiverNetwork,
+    /// Whether the rivers of the map are splines already.
+    splines: bool,
     roads: RoadNetwork,
     entities: World,
     painted: bool,
@@ -731,7 +841,10 @@ fn decode(document: &DocumentMut) -> Result<Decoded, String> {
     terrain.flag("forest", &mut true)?;
     terrain.finish()?;
     let mut rivers = None;
+    // A map from before rivers were splines has its own traced once it is read.
+    let mut splines = false;
     if let Some(mut table) = file.table("rivers")? {
+        table.flag("splines", &mut splines)?;
         let mut params = RiverParams::default();
         table.number("size", &mut params.size)?;
         table.number("source_km2", &mut params.source_km2)?;
@@ -741,6 +854,7 @@ fn decode(document: &DocumentMut) -> Result<Decoded, String> {
     let vista = read_vista(&mut file)?;
     let atmosphere = read_atmosphere(&mut file)?;
     let mut trees = read_planted(&mut file)?;
+    let courses = read_rivers(&mut file)?;
     let roads = read_roads(&mut file)?;
     let (ground, painted, left_out) = read_ground(&mut file)?;
     trees.leave_out(&left_out);
@@ -756,6 +870,7 @@ fn decode(document: &DocumentMut) -> Result<Decoded, String> {
         water_level,
         forest: true,
         rivers,
+        courses: Default::default(),
         trees,
         vista,
         atmosphere,
@@ -765,6 +880,8 @@ fn decode(document: &DocumentMut) -> Result<Decoded, String> {
     };
     Ok(Decoded {
         map,
+        rivers: courses,
+        splines,
         roads,
         entities,
         painted,
@@ -800,6 +917,8 @@ pub fn load(path: &Path) -> io::Result<(TerrainMap, World)> {
     let text = text_file::read(path, VERSION).map_err(invalid)?;
     let Decoded {
         mut map,
+        rivers,
+        splines,
         roads,
         entities,
         painted,
@@ -815,6 +934,11 @@ pub fn load(path: &Path) -> io::Result<(TerrainMap, World)> {
     if painted {
         map.paint = paint_file::decode(&read(paint_path(path))?).map_err(invalid)?;
     }
+    let rivers = match map.rivers {
+        Some(settings) if !splines && rivers.is_empty() => convert::rivers_of(&map, &settings),
+        _ => rivers,
+    };
+    map.set_rivers(rivers);
     map.set_roads(roads);
     map_file::check(&map, &entities)?;
     Ok((map, entities))

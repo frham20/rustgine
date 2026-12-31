@@ -196,7 +196,7 @@ impl Hollows {
         self.starts.len() - 1
     }
 
-    fn of(&self, i: usize) -> Option<usize> {
+    pub(in crate::terrain) fn of(&self, i: usize) -> Option<usize> {
         (self.label[i] != Self::NONE).then_some(self.label[i] as usize)
     }
 

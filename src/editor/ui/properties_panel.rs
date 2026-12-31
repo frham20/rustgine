@@ -6,16 +6,17 @@ use super::{
     form::{Panel, Ui},
     generator_panel, ground_panel,
     panels::{infos, resolution, sculpt_tools, section},
-    road_panel, SceneItem, Shell,
+    spline_panel, SceneItem, Shell,
 };
-use crate::editor::EditorState;
+use crate::{editor::EditorState, rivers, roads};
 
 pub fn draw(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
     ui.panel(Panel::Properties, || match shell.selection {
         SceneItem::Atmosphere => atmosphere(ui, state),
         SceneItem::Terrain => terrain(ui, state),
         SceneItem::Ground => ground_panel::draw(ui, state, shell),
-        SceneItem::Roads => road_panel::draw(ui, state, shell),
+        SceneItem::Roads => spline_panel::draw::<roads::network::Style>(ui, state, shell),
+        SceneItem::Rivers => spline_panel::draw::<rivers::network::Style>(ui, state, shell),
         SceneItem::Entity => entity_panel::draw(ui, state, shell),
         SceneItem::None => nothing_selected(ui),
     });

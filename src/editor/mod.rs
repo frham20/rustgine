@@ -33,7 +33,8 @@ use crate::biomes::biome::Biome;
 use crate::camera::view_ray;
 use crate::content;
 use crate::ecs::world::World;
-use crate::roads::network::RoadNetwork;
+use crate::rivers::{self, network::RiverNetwork};
+use crate::roads::{self, network::RoadNetwork};
 use crate::terrain::{
     generator::GeneratorParams,
     ground::Ground,
@@ -43,8 +44,8 @@ use crate::terrain::{
 use glam::{Mat4, Vec2, Vec3, Vec4};
 use std::path::PathBuf;
 use tools::{
-    brush::Brush, history::History, road_tool::RoadTool, transform_tool::TransformTool,
-    tree_tool::TreeTool,
+    brush::Brush, history::History, spline_tool, spline_tool::SplineTool,
+    transform_tool::TransformTool, tree_tool::TreeTool,
 };
 
 /// What the renderer has to refresh after the current frame.
@@ -145,7 +146,9 @@ pub struct EditorState {
     /// The settings of the tree brush and eraser.
     pub trees: TreeTool,
     /// The tools of the roads and the road that is selected.
-    pub roads: RoadTool,
+    pub roads: SplineTool<roads::network::Style>,
+    /// The same for the rivers.
+    pub rivers: SplineTool<rivers::network::Style>,
     /// The Move, Rotate and Scale tools.
     pub transform: TransformTool,
     /// The tree that the Asset Library edits.
@@ -223,6 +226,7 @@ impl EditorState {
             view: None,
             trees: Default::default(),
             roads: Default::default(),
+            rivers: Default::default(),
             transform: Default::default(),
             tree_editor: tree_editor::TreeEditor::new(root.clone()),
             biomes: biome_editor::BiomeEditor::new(root.clone()),
@@ -312,9 +316,13 @@ impl EditorState {
         self.generation.is_running()
     }
 
-    /// Whether a tool is selected, of the terrain, of the roads or of the entities.
+    /// Whether a tool is selected, of the terrain, of the roads, of the rivers or of the
+    /// entities.
     pub fn any_tool_active(&self) -> bool {
-        self.tool_active() || self.roads.is_active() || self.transform.tool.is_some()
+        self.tool_active()
+            || self.roads.is_active()
+            || self.rivers.is_active()
+            || self.transform.tool.is_some()
     }
 
     /// Changes the roads and the ground under them, as a part of one undo step that ends
@@ -331,12 +339,28 @@ impl EditorState {
         result
     }
 
-    /// Puts the brushes and the tools of the roads down, and leaves the tools of the entities as they are.
+    /// Changes the rivers and the ground under them, as a part of one undo step that ends
+    /// when nothing is held any more.
+    pub fn edit_rivers<T>(&mut self, edit: impl FnOnce(&mut RiverNetwork) -> T) -> T {
+        let mut network = self.map.courses.network().clone();
+        let result = edit(&mut network);
+        if network != *self.map.courses.network() {
+            self.history.touch_rivers(&self.map);
+            let changed = self.map.set_rivers(network);
+            self.mark_region(changed);
+            self.unsaved = true;
+        }
+        result
+    }
+
+    /// Puts the brushes and the tools of the roads and of the rivers down, and leaves the
+    /// tools of the entities as they are.
     pub fn deselect_brushes(&mut self) {
         self.brush.enabled = false;
         self.ground.mode = tools::paint_tool::Mode::Off;
         self.trees.settings.mode = tools::tree_tool::Mode::Off;
-        self.roads.set_mode(tools::road_tool::Mode::Off);
+        self.roads.set_mode(spline_tool::Mode::Off);
+        self.rivers.set_mode(spline_tool::Mode::Off);
     }
 
     /// Leaves the tool in use, so that no tool is selected.

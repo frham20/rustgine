@@ -75,9 +75,9 @@ pub fn update(
             markers.push((id, Vec2::from(screen)));
         }
     }
-    let free = view
-        .ray
-        .filter(|_| !taken && !state.tool_active() && !state.roads.is_active());
+    let free = view.ray.filter(|_| {
+        !taken && !state.tool_active() && !state.roads.is_active() && !state.rivers.is_active()
+    });
     let hovered = free.and_then(|_| {
         markers
             .iter()

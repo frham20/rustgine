@@ -6,7 +6,7 @@ use super::{
     generator::hydrology::RiverParams, ground::Ground, paint::Paint, trees::TreeLayer,
     vista::VistaParams,
 };
-use crate::{atmosphere::Atmosphere, roads::layer::RoadLayer};
+use crate::{atmosphere::Atmosphere, rivers::layer::RiverLayer, roads::layer::RoadLayer};
 use glam::{UVec2, Vec2};
 use rayon::prelude::*;
 use std::sync::Arc;
@@ -38,7 +38,7 @@ pub struct TerrainMap {
     /// Distance between neighbouring height samples.
     pub step_m: f32,
     /// `(cells + 1)²` elevations in metres, row by row along +Z, each row along +X. The
-    /// roads are dug into them: `edit_natural` changes the relief under the roads.
+    /// rivers and the roads are dug into them: `edit_natural` changes the relief under them.
     /// Shared, so that a thread can keep those of one moment while the map is edited: a
     /// write copies them first if one still does (`Arc::make_mut`).
     pub heights: Arc<Vec<f32>>,
@@ -46,9 +46,12 @@ pub struct TerrainMap {
     /// The forest of the biomes is sown by itself. Off only on the test patch of the
     /// biome editor, whose trees are all placed by hand; no map file keeps it.
     pub forest: bool,
-    /// The settings of the rivers and lakes above the water level. None for a map without
-    /// any, as a flat one.
+    /// The settings of a generated map with water above its water level. It then has lakes
+    /// in its hollows. None for a map without, as a flat one; its rivers, if it has some,
+    /// are in `courses` either way.
     pub rivers: Option<RiverParams>,
+    /// The rivers, and the relief as it is without them.
+    pub courses: RiverLayer,
     /// The trees placed by hand and the areas where the automatic forest is erased.
     pub trees: TreeLayer,
     /// What lies beyond the edge of the map.
@@ -115,6 +118,7 @@ impl TerrainMap {
             water_level,
             forest: true,
             rivers: None,
+            courses: RiverLayer::default(),
             trees: TreeLayer::default(),
             vista: VistaParams::default(),
             atmosphere: Atmosphere::default(),

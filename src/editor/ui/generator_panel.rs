@@ -332,7 +332,10 @@ fn rivers(ui: &Ui, params: &mut RiverParams) {
     let column = value_column(ui, &["Stream source"]);
     label(ui, column, "River size");
     slider(ui, "##river_size", 0.0, 3.0, "%.2f", &mut params.size);
-    tooltip(ui, "Width of the beds and valley floors. 0 carves none.");
+    tooltip(
+        ui,
+        "Width of the rivers and of their valleys. 0 makes none.",
+    );
     label(ui, column, "Stream source");
     slider(
         ui,

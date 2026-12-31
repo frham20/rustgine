@@ -7,7 +7,7 @@ use super::{
     map_file as file, map_text,
     tools::{
         brush::{self, BrushTool},
-        road_tool::Mode,
+        spline_tool::Mode,
         tree_tool,
     },
     ui::{play, SceneItem, Shell},
@@ -101,14 +101,14 @@ fn test_roads(groups: usize) -> RoadNetwork {
             (170.0, -40.0),
             (380.0, 50.0),
         ];
-        let main = network.add_road(
+        let main = network.add(
             "Main",
             like(9.0, Surface::Asphalt),
             &main.map(|(x, z)| ground(x, z)),
         );
-        let points = network.road(main).expect("it was added").points.clone();
+        let points = network.path(main).expect("it was added").points.clone();
         let mut add = |name, style, places: [Place; 3]| {
-            network.add_road(name, style, &places);
+            network.add(name, style, &places);
         };
         let on = |at: usize| Place::Point(points[at]);
         let side = like(6.0, Surface::Gravel);
@@ -412,7 +412,7 @@ impl Measure {
             println!(
                 "ROADS ms={:.1} roads={} stations={}",
                 t.elapsed().as_secs_f64() * 1000.0,
-                state.map.roads.network().roads().len(),
+                state.map.roads.network().paths().len(),
                 (state.map.roads.shape().lines.iter())
                     .map(|line| line.stations.len())
                     .sum::<usize>()
@@ -423,8 +423,15 @@ impl Measure {
         if let Some(index) = env_f32("RG_SELECT_ROAD") {
             shell.selection = SceneItem::Roads;
             state.roads.set_mode(Mode::Edit);
-            let road = state.map.roads.network().roads().get(index as usize);
+            let road = state.map.roads.network().paths().get(index as usize);
             state.roads.select(road.map(|road| road.id));
+        }
+        // The same for the rivers.
+        if let Some(index) = env_f32("RG_SELECT_RIVER") {
+            shell.selection = SceneItem::Rivers;
+            state.rivers.set_mode(Mode::Edit);
+            let river = state.map.courses.network().paths().get(index as usize);
+            state.rivers.select(river.map(|river| river.id));
         }
         let t = Instant::now();
         renderer.map().load_map(&state.map)?;
@@ -688,7 +695,7 @@ impl Measure {
             }
             Kind::Roads if !self.waiting => {
                 let network = state.map.roads.network();
-                let dragged = network.roads().first().map(|road| road.points[1]);
+                let dragged = network.paths().first().map(|road| road.points[1]);
                 let Some((id, point)) =
                     dragged.and_then(|id| Some((id, network.points().get(&id)?)))
                 else {

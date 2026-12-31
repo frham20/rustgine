@@ -1,9 +1,10 @@
 //! Undo and redo. An edit keeps the old and new heights of the tiles that it
-//! changed, on the relief without the roads, or the old and new paint of the ground; a
-//! replaced map is kept whole, and so are the entities, the roads and the layers of the
-//! ground.
+//! changed, on the relief without the rivers and the roads, or the old and new paint of the
+//! ground; a replaced map is kept whole, and so are the entities, the rivers, the roads
+//! and the layers of the ground.
 
 use crate::ecs::world::World;
+use crate::rivers::network::RiverNetwork;
 use crate::roads::network::RoadNetwork;
 use crate::terrain::{
     ground::Ground,
@@ -47,6 +48,8 @@ enum Step {
     Trees { other: TreeLayer, area: Area },
     /// The entities on the other side of this step, swapped with the current ones.
     Entities(Box<World>),
+    /// The rivers on the other side of this step, swapped with the current ones.
+    Rivers(Box<RiverNetwork>),
     /// The roads on the other side of this step, swapped with the current ones.
     Roads(Box<RoadNetwork>),
     /// The layers of the ground on the other side of this step, swapped with the current
@@ -66,9 +69,15 @@ impl Step {
                 .iter()
                 .map(|tile| size_of_val(&tile.before[..]) + size_of_val(&tile.after[..]))
                 .sum(),
-            Self::Map(map) => size_of_val(&map.heights[..]) + map.trees.bytes() + map.roads.bytes(),
+            Self::Map(map) => {
+                size_of_val(&map.heights[..])
+                    + map.trees.bytes()
+                    + map.courses.bytes()
+                    + map.roads.bytes()
+            }
             Self::Trees { other, .. } => other.bytes(),
             Self::Entities(world) => world.bytes(),
+            Self::Rivers(network) => network.bytes(),
             Self::Roads(network) => network.bytes(),
             Self::Ground { paint, .. } => {
                 size_of::<Ground>() + paint.as_ref().map_or(0, |paint| paint.bytes())
@@ -145,6 +154,10 @@ impl Step {
                 std::mem::swap(world, other);
                 Some(DirtyRect::EMPTY)
             }
+            Self::Rivers(other) => {
+                let rivers = std::mem::replace(&mut **other, map.courses.network().clone());
+                Some(map.set_rivers(rivers))
+            }
             Self::Roads(other) => {
                 let roads = std::mem::replace(&mut **other, map.roads.network().clone());
                 Some(map.set_roads(roads))
@@ -170,7 +183,7 @@ impl Step {
     }
 }
 
-/// The samples of `rect` without the roads, row by row.
+/// The samples of `rect` without the rivers and the roads, row by row.
 fn read(map: &TerrainMap, rect: DirtyRect) -> Vec<f32> {
     let width = (rect.max.x - rect.min.x) as usize;
     let mut values = Vec::with_capacity(width * (rect.max.y - rect.min.y) as usize);
@@ -222,6 +235,8 @@ pub struct History {
     entities_change: bool,
     /// The entities as they were when the current edit of them began.
     entities: Option<World>,
+    /// The rivers as they were when the current edit of them began.
+    rivers: Option<RiverNetwork>,
     /// The roads as they were when the current edit of them began.
     roads: Option<RoadNetwork>,
     /// Undo or redo gave the map another relief, which may have another size.
@@ -416,6 +431,23 @@ impl History {
         std::mem::take(&mut self.entities_change)
     }
 
+    /// Saves the rivers before the current edit changes them. Call it before every such
+    /// change: only the first call of an edit keeps anything.
+    pub fn touch_rivers(&mut self, map: &TerrainMap) {
+        if self.rivers.is_none() {
+            self.rivers = Some(map.courses.network().clone());
+        }
+    }
+
+    /// Ends the current edit of the rivers, which becomes one undo step if it changed them.
+    pub fn commit_rivers(&mut self, map: &TerrainMap) {
+        if let Some(before) = self.rivers.take() {
+            if before != *map.courses.network() {
+                self.push(Step::Rivers(Box::new(before)));
+            }
+        }
+    }
+
     /// Saves the roads before the current edit changes them. Call it before every such
     /// change: only the first call of an edit keeps anything.
     pub fn touch_roads(&mut self, map: &TerrainMap) {
@@ -438,11 +470,12 @@ impl History {
         std::mem::take(&mut self.map_replaced)
     }
 
-    /// Whether an edit of the map, of the roads, of the ground or of the entities has
-    /// started and is not committed yet.
+    /// Whether an edit of the map, of the rivers, of the roads, of the ground or of the
+    /// entities has started and is not committed yet.
     pub fn is_busy(&self) -> bool {
         self.is_editing()
             || self.entities.is_some()
+            || self.rivers.is_some()
             || self.roads.is_some()
             || self.ground.is_some()
     }
@@ -488,6 +521,7 @@ impl History {
     /// Replaces the whole map as one undo step, for a generated or preset map.
     pub fn replace(&mut self, map: &mut TerrainMap, mut new: TerrainMap) -> DirtyRect {
         self.commit(map);
+        self.commit_rivers(map);
         self.commit_roads(map);
         self.commit_ground(map);
         // The sky is not part of the relief: the new map keeps the one in use.
@@ -518,6 +552,7 @@ impl History {
     /// Reverts the last step and returns the samples to refresh.
     pub fn undo(&mut self, map: &mut TerrainMap, world: &mut World) -> DirtyRect {
         self.commit(map);
+        self.commit_rivers(map);
         self.commit_roads(map);
         self.commit_ground(map);
         self.commit_entities(world);
@@ -543,6 +578,7 @@ impl History {
 
     pub fn redo(&mut self, map: &mut TerrainMap, world: &mut World) -> DirtyRect {
         self.commit(map);
+        self.commit_rivers(map);
         self.commit_roads(map);
         self.commit_ground(map);
         self.commit_entities(world);

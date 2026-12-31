@@ -3,6 +3,7 @@ pub mod generator;
 pub mod ground;
 pub mod ground_sample;
 pub mod landforms;
+mod layers;
 pub mod map;
 pub mod math;
 mod noise;
@@ -22,6 +23,7 @@ pub use update::Changes;
 use crate::{
     gpu::buffer,
     pipeline::{TERRAIN_PATCHES_ROOT, TERRAIN_SURFACE_ROOT},
+    rivers::{self, layer::RiverLayer},
     roads::{layer::RoadLayer, shape::Shape},
     scene::{Frame, SHADOW_CASCADES},
 };
@@ -105,6 +107,7 @@ impl Terrain {
                 heights: Default::default(),
                 trees: Default::default(),
                 roads: RoadLayer::shown(map.roads.shape()),
+                courses: RiverLayer::shown(map.courses.shape()),
                 ground: map.ground.clone(),
                 paint: Default::default(),
                 ..*map
@@ -147,6 +150,7 @@ impl Terrain {
         self.map.heights = Arc::new(map.heights.par_iter().copied().collect());
         self.map.trees.clone_from(&map.trees);
         self.set_roads(map.roads.shape());
+        self.set_rivers(map.courses.shape());
         self.map.rivers = map.rivers;
         self.map.ground.clone_from(&map.ground);
         self.map.paint.clone_from(&map.paint);
@@ -175,6 +179,7 @@ impl Terrain {
             && self.map.forest == map.forest
             && self.map.vista == map.vista
             && self.map.rivers == map.rivers
+            && self.map.courses.shape() == map.courses.shape()
             && self.map.heights == map.heights
             && self.map.trees == map.trees
             && self.map.ground == map.ground
@@ -190,6 +195,11 @@ impl Terrain {
     /// Follows a change of the roads. The scenery keeps off them.
     pub fn set_roads(&mut self, shape: &Arc<Shape>) {
         self.map.roads = RoadLayer::shown(shape);
+    }
+
+    /// Follows a change of the rivers. Their water follows.
+    pub fn set_rivers(&mut self, shape: &Arc<rivers::shape::Shape>) {
+        self.map.courses = RiverLayer::shown(shape);
     }
 
     /// Follows a change of the layers of the ground and of their biomes. Returns whether

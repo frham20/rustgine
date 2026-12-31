@@ -9,9 +9,13 @@
 
 use super::{
     cover::Cover,
-    network::{Height, PointId, RoadId, RoadNetwork, Style, Surface},
+    network::{Height, PathId, PointId, RoadNetwork, Style, Surface},
 };
-use crate::terrain::math::smoothstep;
+pub use crate::splines::curve::nearest;
+use crate::{
+    splines::curve::{self, Knot},
+    terrain::math::smoothstep,
+};
 use glam::Vec2;
 use rayon::prelude::*;
 use std::{collections::BTreeMap, ops::Range};
@@ -110,7 +114,7 @@ impl Station {
 /// A road from one end to the other.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Line {
-    pub id: RoadId,
+    pub id: PathId,
     pub surface: Surface,
     pub stations: Vec<Station>,
     /// The station of each point of the road.
@@ -216,14 +220,11 @@ pub struct Shape {
     pub cover: Cover,
 }
 
-/// A knot of the profile: how far along the road, and how high.
-type Knot = (f32, f32);
-
 impl Shape {
     /// Works out the roads of `network` over `ground`, the relief as it is without roads.
     pub fn new(network: &RoadNetwork, water_level: f32, ground: impl Fn(Vec2) -> f32) -> Self {
         let uses = network.uses();
-        let roads = network.roads();
+        let roads = network.paths();
         let place = |id: PointId| network.points()[&id].position;
         // The road that goes on from an end, if just one does by its own end.
         let next_end = |road: usize, end: usize| -> Option<(usize, usize)> {
@@ -324,7 +325,7 @@ impl Shape {
 impl Shape {
     /// Makes the sides of the roads go down into `ground`, the relief with the roads. It can
     /// lie far under a deck where another road runs lower beside it.
-    pub(super) fn reach_ground(&mut self, ground: impl Fn(Vec2) -> f32 + Sync) {
+    pub(crate) fn reach_ground(&mut self, ground: impl Fn(Vec2) -> f32 + Sync) {
         let depth = |y: f32, foot: Vec2, out: Vec2| {
             let low = [0.0, 0.5, 1.0]
                 .map(|share| ground(foot + out * (share * APRON_M)))
@@ -361,71 +362,20 @@ impl Shape {
     }
 }
 
-/// The curve that a road through `places` follows, for one that is being drawn.
-pub fn curve(places: &[Vec2]) -> Vec<Vec2> {
-    let [first, second, ..] = places[..] else {
-        return places.to_vec();
-    };
-    let last = places.len() - 1;
-    let mut around = places.to_vec();
-    around.insert(0, 2.0 * first - second);
-    around.push(2.0 * places[last] - places[last - 1]);
-    let (stations, _) = trace(&around, Section::of(&Style::default()));
-    stations.iter().map(|station| station.at).collect()
-}
-
-/// The stations of a centripetal Catmull-Rom curve through `places`, whose first and last
-/// only give the direction at the ends, and the station of each of the others.
+/// The stations of the curve through `places`, whose first and last only give the
+/// direction at the ends, and the station of each of the others.
 fn trace(places: &[Vec2], section: Section) -> (Vec<Station>, Vec<usize>) {
-    let mut stations: Vec<Station> = Vec::new();
-    let mut knots = vec![0];
-    for four in places.windows(4) {
-        let [p0, p1, p2, p3] = [four[0], four[1], four[2], four[3]];
-        let gap = |a: Vec2, b: Vec2| a.distance(b).sqrt().max(1e-3);
-        let (d0, d1, d2) = (gap(p0, p1), gap(p1, p2), gap(p2, p3));
-        let m1 = d1 * ((p1 - p0) / d0 - (p2 - p0) / (d0 + d1) + (p2 - p1) / d1);
-        let m2 = d1 * ((p2 - p1) / d1 - (p3 - p1) / (d1 + d2) + (p3 - p2) / d2);
-        let point = |t: f32| {
-            let (t2, t3) = (t * t, t * t * t);
-            p1 * (2.0 * t3 - 3.0 * t2 + 1.0)
-                + m1 * (t3 - 2.0 * t2 + t)
-                + p2 * (3.0 * t2 - 2.0 * t3)
-                + m2 * (t3 - t2)
-        };
-        let slope = |t: f32| {
-            let t2 = t * t;
-            (p1 - p2) * (6.0 * (t2 - t))
-                + m1 * (3.0 * t2 - 4.0 * t + 1.0)
-                + m2 * (3.0 * t2 - 2.0 * t)
-        };
-        let chord = (p2 - p1).normalize_or(Vec2::X);
-        const ROUGH: usize = 16;
-        let rough: f32 = (0..ROUGH)
-            .map(|i| point(i as f32 / ROUGH as f32).distance(point((i + 1) as f32 / ROUGH as f32)))
-            .sum();
-        let count = (rough / STATION_M).ceil().max(1.0) as usize;
-        for i in usize::from(!stations.is_empty())..=count {
-            let t = i as f32 / count as f32;
-            // Exactly on the points, for the roads that share them.
-            let at = match i {
-                0 => p1,
-                _ if i == count => p2,
-                _ => point(t),
-            };
-            let s = stations
-                .last()
-                .map_or(0.0, |last| last.s + last.at.distance(at).max(1e-3));
-            stations.push(Station {
-                at,
-                direction: slope(t).normalize_or(chord),
-                y: 0.0,
-                s,
-                section,
-                depth: [LEAST_DEPTH_M; 2],
-            });
-        }
-        knots.push(stations.len() - 1);
-    }
+    let (steps, knots) = curve::trace(places, STATION_M);
+    let stations = (steps.into_iter())
+        .map(|curve::Step { at, direction, s }| Station {
+            at,
+            direction,
+            y: 0.0,
+            s,
+            section,
+            depth: [LEAST_DEPTH_M; 2],
+        })
+        .collect();
     (stations, knots)
 }
 
@@ -632,13 +582,6 @@ fn rim(lines: &[Line], node: &Node) -> Vec<Rim> {
     rim
 }
 
-/// The nearest point of a segment to `p`, as a fraction of it, and how far it is.
-pub fn nearest(a: Vec2, b: Vec2, p: Vec2) -> (f32, f32) {
-    let along = b - a;
-    let t = ((p - a).dot(along) / along.length_squared().max(1e-12)).clamp(0.0, 1.0);
-    (t, p.distance(a + along * t))
-}
-
 /// The knots of the profile of each line: its points, and level stretches where it goes
 /// through an intersection.
 fn profile_knots(
@@ -661,7 +604,7 @@ fn profile_knots(
             level.entry((mouth.line, at)).or_default()[usize::from(!back)] = reach;
         }
     }
-    (network.roads().iter().zip(lines).enumerate())
+    (network.paths().iter().zip(lines).enumerate())
         .map(|(index, (road, line))| {
             let s = |at: usize| line.stations[line.knots[at]].s;
             let last = road.points.len() - 1;
@@ -686,45 +629,10 @@ fn profile_knots(
 /// Gives the stations the height of a monotone cubic through the knots, which never goes
 /// higher or lower than the two knots that it is between.
 fn set_heights(line: &mut Line, knots: &[Knot], beyond: [Option<Knot>; 2]) {
-    let secant = |a: Knot, b: Knot| (b.1 - a.1) / (b.0 - a.0).max(1e-3);
-    let last = knots.len() - 1;
-    let length = knots[last].0;
-    let before = beyond[0].map(|(s, y)| (-s, y));
-    let after = beyond[1].map(|(s, y)| (length + s, y));
-    let slopes: Vec<f32> = (0..=last)
-        .map(|i| {
-            let previous = if i > 0 { Some(knots[i - 1]) } else { before };
-            let next = if i < last { Some(knots[i + 1]) } else { after };
-            match (previous, next) {
-                (Some(a), Some(b)) => {
-                    let (d0, d1) = (secant(a, knots[i]), secant(knots[i], b));
-                    if d0 * d1 <= 0.0 {
-                        return 0.0;
-                    }
-                    let (h0, h1) = (knots[i].0 - a.0, b.0 - knots[i].0);
-                    let (w0, w1) = (2.0 * h1 + h0, h1 + 2.0 * h0);
-                    (w0 + w1) / (w0 / d0 + w1 / d1)
-                }
-                (Some(a), None) => secant(a, knots[i]),
-                (None, Some(b)) => secant(knots[i], b),
-                (None, None) => 0.0,
-            }
-        })
-        .collect();
-    let mut i = 0;
-    for station in &mut line.stations {
-        while i + 1 < last && station.s > knots[i + 1].0 {
-            i += 1;
-        }
-        let ((s0, y0), (s1, y1)) = (knots[i], knots[i + 1]);
-        let h = (s1 - s0).max(1e-3);
-        let t = ((station.s - s0) / h).clamp(0.0, 1.0);
-        let (t2, t3) = (t * t, t * t * t);
-        // Written from `y0`, so that a level stretch is level to the last bit.
-        station.y = y0
-            + (y1 - y0) * (3.0 * t2 - 2.0 * t3)
-            + h * (slopes[i] * (t3 - 2.0 * t2 + t) + slopes[i + 1] * (t3 - t2));
-    }
+    let along: Vec<f32> = line.stations.iter().map(|station| station.s).collect();
+    curve::profile(knots, beyond, along.into_iter(), |i, y| {
+        line.stations[i].y = y
+    });
 }
 
 /// Lets a road take, toward one end, half of the difference with the one that goes on.

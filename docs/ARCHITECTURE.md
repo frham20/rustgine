@@ -33,6 +33,8 @@ Dependencies (`Cargo.toml`): `windows`, `glam`, `rayon`, `gpui-kit` (the interfa
 | `src/ecs.rs`, `src/ecs/` | The entities of a scene as data: identity, names, hierarchy, transform, camera, light, model and logic components ([ENTITIES](ENTITIES.md)) (no Direct3D) |
 | `src/grass.rs`, `src/grass/compute.rs` | Grass |
 | `src/terrain.rs`, `src/terrain/` | The map and all that derives from it; the generator; the quadtree that draws it |
+| `src/splines.rs`, `src/splines/` | What roads and rivers share: the network of points and paths, curves through them, the tiles that a change reaches |
+| `src/rivers.rs`, `src/rivers/` | The rivers: the network, its shape in space, the channels dug along it, the rivers that the generator and older maps give ([RIVERS](RIVERS.md)) |
 | `src/roads.rs`, `src/roads/` | The roads: the network, its shape in space, the ground dug and filled under it, their triangles (drawn by `renderer/roads.rs`), the section of the map file ([ROADS](ROADS.md)) |
 | `src/biomes.rs`, `src/biomes/` | Biomes (the models of the forest and the look of grass, which the layers of the ground of a map have) as data, the `.biome.toml` file and the test patch of the biome editor ([BIOMES](BIOMES.md)) |
 | `src/trees.rs`, `src/trees/` | The procedural trees of the tree editor, conifers and broadleaves: parameters, mesh and levels of detail, textures, `.usdz` and `.tree.toml` files, camera and light of the preview ([TREES](TREES.md)). The map does not draw it: an export is imported as a model |
@@ -46,7 +48,7 @@ Dependencies (`Cargo.toml`): `windows`, `glam`, `rayon`, `gpui-kit` (the interfa
 | `assets/` | Pictures of the roads (DDS, see [assets/terrain/README.md](../assets/terrain/README.md)), icon atlas of the editor, icon of the program (`app/`, embedded by `build.rs`: resource 1, which every window wears) |
 | `tools/` | The Python scripts that bake the cloud noise into `src/renderer/cloud_noise_data.rs` and the icon of the program into `assets/app/rustgine.ico`; `fetch_fsr.ps1`, which downloads AMD's upscaling DLLs |
 
-**Dependency rule:** the editor depends on the engine, never the reverse. `src/terrain/map.rs`, `generator/`, `trees.rs`, `vista.rs`, `water.rs`, `surroundings.rs`, `floor.rs`, everything in `src/trees/`, `src/roads/` and everything in `src/biomes/`, `src/ecs/`, `src/models/`, `src/materials/`, `src/textures/`, `src/vehicle/`, `src/airplane/`, `src/helicopter/`, `src/linear.rs`, `src/atmosphere.rs`, `src/content.rs`, `src/text_file.rs` and `src/cache.rs` use no Direct3D. Nor does `src/logic/`, which only asks `renderer::Models` about the models that it moves.
+**Dependency rule:** the editor depends on the engine, never the reverse. `src/terrain/map.rs`, `generator/`, `trees.rs`, `vista.rs`, `water.rs`, `surroundings.rs`, `floor.rs`, everything in `src/trees/`, `src/splines/`, `src/rivers/`, `src/roads/` and everything in `src/biomes/`, `src/ecs/`, `src/models/`, `src/materials/`, `src/textures/`, `src/vehicle/`, `src/airplane/`, `src/helicopter/`, `src/linear.rs`, `src/atmosphere.rs`, `src/content.rs`, `src/text_file.rs` and `src/cache.rs` use no Direct3D. Nor does `src/logic/`, which only asks `renderer::Models` about the models that it moves.
 
 ## Startup (`main.rs`)
 
@@ -99,7 +101,7 @@ For maps with hydrology, a worker thread (`WaterJob`) first works out the water,
 | Engine (editor) | The panels as forms, the views, recording, submission, file dialogs |
 | rayon pool | Generator, brushes above 16 K samples, the heights that are uploaded, sowing |
 | Generation worker (`ui/generator_panel.rs`) | `generate(params, progress)`; `Progress` carries the fraction and cancellation |
-| Water worker (`renderer/map_sync.rs`) | `Water::new` on a snapshot of the map, with the relief as it is without roads, then the meshes and landform texels that follow the water |
+| Water worker (`renderer/map_sync.rs`) | `Water::new` on a snapshot of the map, with the relief as it is without roads and the shape of the rivers, then the meshes and landform texels that follow the water |
 
 ## GPU ownership and synchronisation
 

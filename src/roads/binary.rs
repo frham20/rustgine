@@ -13,7 +13,7 @@
 //!   the section begins, like that of the entities.
 
 use super::network::{
-    Height, Point, PointId, Road, RoadId, RoadNetwork, Style, Surface, HEIGHT_M, MAX_NAME_BYTES,
+    Height, Path, PathId, Point, PointId, RoadNetwork, Style, Surface, HEIGHT_M, MAX_NAME_BYTES,
     MAX_POINTS, MAX_ROADS,
 };
 use crate::terrain::map::MAX_SIDE_M;
@@ -32,7 +32,7 @@ pub fn encode(network: &RoadNetwork) -> Vec<u8> {
     let mut bytes = Vec::new();
     let mut word = |word: [u8; 4]| bytes.extend(word);
     word((network.points().len() as u32).to_le_bytes());
-    word((network.roads().len() as u32).to_le_bytes());
+    word((network.paths().len() as u32).to_le_bytes());
     for (id, point) in network.points() {
         let (fixed, y) = match point.height {
             Height::Auto => (0u32, 0.0f32),
@@ -44,7 +44,7 @@ pub fn encode(network: &RoadNetwork) -> Vec<u8> {
         word(fixed.to_le_bytes());
         word(y.to_le_bytes());
     }
-    for road in network.roads() {
+    for road in network.paths() {
         bytes.extend(road.id.0.to_le_bytes());
         bytes.extend((road.name.len() as u32).to_le_bytes());
         bytes.extend(road.name.as_bytes());
@@ -116,13 +116,13 @@ fn read(bytes: &[u8]) -> Result<RoadNetwork, String> {
                 1 => Height::Fixed(y),
                 _ => return Err("a point has no known height".into()),
             };
-            Ok((id, Point { position, height }))
+            Ok((id, Point::new(position, height)))
         })
         .collect::<Result<Vec<_>, String>>()?;
     let mut uses = 0;
     let roads = (0..roads)
         .map(|_| {
-            let id = RoadId(reader.word()?);
+            let id = PathId(reader.word()?);
             let length = reader.count(MAX_NAME_BYTES)?;
             let name = &reader.take(length.next_multiple_of(4))?[..length];
             let name = std::str::from_utf8(name).map_err(|_| "a name is not text")?;
@@ -140,7 +140,7 @@ fn read(bytes: &[u8]) -> Result<RoadNetwork, String> {
             let points = (0..count)
                 .map(|_| reader.word().map(PointId))
                 .collect::<Result<_, _>>()?;
-            Ok(Road {
+            Ok(Path {
                 id,
                 name: name.to_owned(),
                 style: style.clamped(),

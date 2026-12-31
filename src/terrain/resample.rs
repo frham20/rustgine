@@ -1,7 +1,7 @@
 //! Another spacing for a grid of heights.
 
 use super::map::{grid_for, TerrainMap};
-use crate::roads::layer::RoadLayer;
+use crate::{rivers::layer::RiverLayer, roads::layer::RoadLayer};
 use rayon::prelude::*;
 
 /// What a sample of the new grid takes along one axis: samples of the old one, from
@@ -77,9 +77,9 @@ pub(super) fn resample(values: &[f32], from: usize, to: usize) -> Vec<f32> {
 }
 
 impl TerrainMap {
-    /// The same map with samples about `step_m` apart. The relief without the roads is
-    /// the one that is taken over, and the roads are laid again: a finer grid follows
-    /// them more closely.
+    /// The same map with samples about `step_m` apart. The natural relief is the one that
+    /// is taken over, and the rivers and roads are laid again: a finer grid follows them
+    /// more closely.
     pub fn with_spacing(&self, step_m: f32) -> Self {
         let (cells, step_m) = grid_for(self.side_m(), step_m);
         let mut map = Self {
@@ -92,10 +92,12 @@ impl TerrainMap {
             )),
             trees: self.trees.clone(),
             roads: RoadLayer::default(),
+            courses: RiverLayer::default(),
             ground: self.ground.clone(),
             paint: self.paint.clone(),
             ..*self
         };
+        map.set_rivers(self.courses.network().clone());
         map.set_roads(self.roads.network().clone());
         map
     }

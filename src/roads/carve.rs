@@ -12,7 +12,10 @@
 //! bit, once no road reaches it.
 
 use super::shape::{nearest, Line, Node, Section, Shape, Station};
-use crate::terrain::map::{DirtyRect, TerrainMap};
+use crate::{
+    splines::tiles::{Tiles, TILE},
+    terrain::map::{DirtyRect, TerrainMap},
+};
 use glam::{UVec2, Vec2};
 use rayon::prelude::*;
 use std::{f32::consts::SQRT_2, ops::Range};
@@ -25,8 +28,6 @@ const CLEAR_M: f32 = 0.05;
 /// The sides of a road become steeper with the distance and end here, however deep the
 /// road is: a road does not shave the mountain across the valley.
 const BANK_M: f32 = 120.0;
-/// Side of the squares of samples that are worked out together.
-const TILE: u32 = 16;
 /// Stations of a road that are tested together against a tile.
 const CHUNK: usize = 16;
 /// The widest gap between the places across the deck where the ground is checked.
@@ -373,72 +374,44 @@ fn chunks(shape: &Shape, step_m: f32) -> Vec<Chunk<'_>> {
     roads.chain(nodes).collect()
 }
 
-/// The tiles of a map that have to be worked out again.
-pub struct Tiles {
-    side: u32,
-    marked: Vec<bool>,
+fn mark_chunk(tiles: &mut Tiles, map: &TerrainMap, chunk: &Chunk) {
+    let reach = chunk.strip + BANK_M + map.step_m;
+    let sample = |at: Vec2| (at - map.position(0, 0)) / map.step_m;
+    let limit = Vec2::splat(map.samples() as f32);
+    tiles.mark_rect(DirtyRect {
+        min: (sample(chunk.extent.min - reach).floor())
+            .clamp(Vec2::ZERO, limit)
+            .as_uvec2(),
+        max: (sample(chunk.extent.max + reach).ceil())
+            .clamp(Vec2::ZERO, limit)
+            .as_uvec2(),
+    });
 }
 
-impl Tiles {
-    pub fn new(map: &TerrainMap) -> Self {
-        let side = map.samples().div_ceil(TILE);
-        Self {
-            side,
-            marked: vec![false; (side * side) as usize],
-        }
-    }
-
-    pub fn mark_rect(&mut self, rect: DirtyRect) {
-        if rect.is_empty() {
-            return;
-        }
-        let last = ((rect.max - 1) / TILE).min(UVec2::splat(self.side - 1));
-        for z in rect.min.y / TILE..=last.y {
-            for x in rect.min.x / TILE..=last.x {
-                self.marked[(z * self.side + x) as usize] = true;
+/// Marks what the roads reach where `old` and `new` differ.
+pub fn mark_changes(tiles: &mut Tiles, map: &TerrainMap, old: &Shape, new: &Shape) {
+    for (shape, other) in [(old, new), (new, old)] {
+        for line in &shape.lines {
+            let segments = line.stations.len() - 1;
+            let same = other.lines.iter().find(|other| other.id == line.id);
+            let (first, end) = match same {
+                None => (0, segments),
+                Some(other) => differs(line, other),
+            };
+            for from in (first..end).step_by(CHUNK) {
+                let to = (from + CHUNK).min(end);
+                mark_chunk(tiles, map, &Chunk::road(line, from..to, map.step_m));
             }
         }
-    }
-
-    fn mark_chunk(&mut self, map: &TerrainMap, chunk: &Chunk) {
-        let reach = chunk.strip + BANK_M + map.step_m;
-        let sample = |at: Vec2| (at - map.position(0, 0)) / map.step_m;
-        let limit = Vec2::splat(map.samples() as f32);
-        self.mark_rect(DirtyRect {
-            min: (sample(chunk.extent.min - reach).floor())
-                .clamp(Vec2::ZERO, limit)
-                .as_uvec2(),
-            max: (sample(chunk.extent.max + reach).ceil())
-                .clamp(Vec2::ZERO, limit)
-                .as_uvec2(),
-        });
-    }
-
-    /// Marks what the roads reach where `old` and `new` differ.
-    pub fn mark_changes(&mut self, map: &TerrainMap, old: &Shape, new: &Shape) {
-        for (shape, other) in [(old, new), (new, old)] {
-            for line in &shape.lines {
-                let segments = line.stations.len() - 1;
-                let same = other.lines.iter().find(|other| other.id == line.id);
-                let (first, end) = match same {
-                    None => (0, segments),
-                    Some(other) => differs(line, other),
-                };
-                for from in (first..end).step_by(CHUNK) {
-                    let to = (from + CHUNK).min(end);
-                    self.mark_chunk(map, &Chunk::road(line, from..to, map.step_m));
-                }
-            }
-            for node in &shape.nodes {
-                let same = |other: &&Node| {
-                    (other.at, other.y, other.section, &other.rim)
-                        == (node.at, node.y, node.section, &node.rim)
-                        && (other.mouths.iter().map(|m| m.direction))
-                            .eq(node.mouths.iter().map(|m| m.direction))
-                };
-                if other.nodes.iter().find(same).is_none() {
-                    self.mark_chunk(map, &Chunk::node(node, map.step_m));
-                }
+        for node in &shape.nodes {
+            let same = |other: &&Node| {
+                (other.at, other.y, other.section, &other.rim)
+                    == (node.at, node.y, node.section, &node.rim)
+                    && (other.mouths.iter().map(|m| m.direction))
+                        .eq(node.mouths.iter().map(|m| m.direction))
+            };
+            if other.nodes.iter().find(same).is_none() {
+                mark_chunk(tiles, map, &Chunk::node(node, map.step_m));
             }
         }
     }
@@ -500,7 +473,7 @@ pub fn carve(map: &mut TerrainMap, natural: &[f32], shape: &Shape, tiles: &Tiles
                 })
                 .collect();
             let mut changed = DirtyRect::EMPTY;
-            for x in (0..tiles.side).filter(|x| tiles.marked[(z * tiles.side + x) as usize]) {
+            for x in (0..tiles.side()).filter(|&x| tiles.is_marked(x, z)) {
                 let min = UVec2::new(x, z) * TILE;
                 let max = (min + TILE).min(UVec2::splat(samples));
                 grid.tile(&chunks, min, max, |at, height| {

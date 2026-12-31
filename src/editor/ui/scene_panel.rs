@@ -7,7 +7,7 @@
 
 use super::{
     form::{is_listed, ContextEntry, ContextMenu, Drag, Line, Panel, Picture, Takes, Ui},
-    road_panel, SceneItem, Shell,
+    spline_panel, SceneItem, Shell,
 };
 use crate::{
     camera::Camera as EditorCamera,
@@ -19,6 +19,7 @@ use crate::{
     },
     editor::{tools::pick::pick, EditorState},
     interface::{Sketch, VK_D, VK_DELETE, VK_F2},
+    rivers, roads,
 };
 use glam::{Vec2, Vec3};
 
@@ -158,10 +159,12 @@ pub fn draw(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
         {
             reveal(ui, state, shell, id);
         }
-        if shell.road_ui.is_renaming() {
-            shell.entity_ui.filter.clear();
-            ui.open_line("Terrain");
-            ui.open_line("Roads");
+        for (path_ui, row) in [(&shell.road_ui, "Roads"), (&shell.river_ui, "Rivers")] {
+            if path_ui.is_renaming() {
+                shell.entity_ui.filter.clear();
+                ui.open_line("Terrain");
+                ui.open_line(row);
+            }
         }
         buttons(ui, state, shell);
         let filter = ui.filter("##scene_filter", &mut shell.entity_ui.filter);
@@ -173,6 +176,7 @@ pub fn draw(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
         let menus = Menus::new(state.entities.len() >= MAX_ENTITIES);
         let mut picked = None;
         let mut road_asked = Vec::new();
+        let mut river_asked = Vec::new();
         let mut row = |item, depth, name: &str, help: &str, open| {
             let actions = ui.line(
                 name,
@@ -212,8 +216,11 @@ pub fn draw(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
         let filtered = !filter.is_empty();
         let open = filtered || ui.is_line_open("Terrain");
         let network = state.map.roads.network();
-        let roads_listed = listed("Roads") || network.roads().iter().any(|road| listed(&road.name));
-        let terrain_listed = listed("Terrain") || listed("Ground") || roads_listed;
+        let roads_listed = listed("Roads") || network.paths().iter().any(|road| listed(&road.name));
+        let rivers = state.map.courses.network();
+        let rivers_listed =
+            listed("Rivers") || rivers.paths().iter().any(|river| listed(&river.name));
+        let terrain_listed = listed("Terrain") || listed("Ground") || rivers_listed || roads_listed;
         if terrain_listed {
             row(
                 SceneItem::Terrain,
@@ -233,17 +240,31 @@ pub fn draw(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
                 None,
             );
         }
+        if open && rivers_listed {
+            let open_rivers = (!rivers.is_empty()).then(|| filtered || ui.is_line_open("Rivers"));
+            river_asked = spline_panel::rows::<rivers::network::Style>(
+                ui,
+                state,
+                shell,
+                open_rivers,
+                &filter,
+            );
+        }
         if open && roads_listed {
             let open_roads = (!network.is_empty()).then(|| filtered || ui.is_line_open("Roads"));
-            road_asked = road_panel::rows(ui, state, shell, open_roads, &filter);
+            road_asked =
+                spline_panel::rows::<roads::network::Style>(ui, state, shell, open_roads, &filter);
         }
         if let Some(item) = picked.filter(|&item| item != shell.selection) {
             shell.selection = item;
             // A tool belongs to the element whose properties show it.
             state.deselect_tool();
         }
+        for asked in river_asked {
+            spline_panel::answer::<rivers::network::Style>(ui, state, shell, asked);
+        }
         for asked in road_asked {
-            road_panel::answer(ui, state, shell, asked);
+            spline_panel::answer::<roads::network::Style>(ui, state, shell, asked);
         }
         entities(ui, state, shell, &menus, &filter, asked);
     });

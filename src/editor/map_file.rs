@@ -57,6 +57,7 @@ use crate::atmosphere::{self, Atmosphere};
 use crate::biomes::{binary, biome::Biome};
 use crate::ecs::{binary as entity_binary, world::World};
 use crate::roads::{binary as road_binary, layer::RoadLayer, network::RoadNetwork};
+use crate::terrain::water::convert;
 use crate::terrain::{
     generator::hydrology::RiverParams,
     ground::Ground,
@@ -516,6 +517,7 @@ fn load_binary(path: &Path) -> Result<(TerrainMap, World)> {
         water_level,
         forest: true,
         rivers,
+        courses: Default::default(),
         trees,
         vista,
         atmosphere,
@@ -524,6 +526,11 @@ fn load_binary(path: &Path) -> Result<(TerrainMap, World)> {
         paint: Default::default(),
     };
     check_finite(&map.heights)?;
+    // These files are from before rivers were splines.
+    if let Some(settings) = map.rivers {
+        let rivers = convert::rivers_of(&map, &settings);
+        map.set_rivers(rivers);
+    }
     map.set_roads(roads);
     Ok((map, entities))
 }
@@ -779,6 +786,7 @@ mod tests {
         assert!(back.vista == map.vista && back.atmosphere == map.atmosphere);
         assert!(back.ground == map.ground);
         assert_eq!(back.trees, map.trees);
+        assert!(back.courses.network() == map.courses.network());
         assert!(back.roads.network() == map.roads.network());
         let close = |(a, b): (&f32, &f32)| (a - b).abs() <= 1.0 / 1024.0;
         assert!(back.natural().iter().zip(map.natural()).all(close));
@@ -1015,6 +1023,35 @@ mod tests {
         assert!(none.is_empty());
     }
 
+    /// The rivers come back with their points, over the same ground.
+    #[test]
+    fn rivers_survive_a_save() {
+        use crate::rivers::network::{Height, RiverNetwork, Style};
+        use crate::splines::network::Place;
+        let mut map = TerrainMap::from_fn(1024.0, 16.0, 0.0, |p| 90.0 + 0.05 * p.x);
+        meadow(&mut map).name = "Test".into();
+        let mut rivers = RiverNetwork::default();
+        let ground = |x, z| Place::Ground(Vec2::new(x, z));
+        let main = [ground(-300.0, 0.0), ground(10.0, 40.0), ground(250.0, 0.0)];
+        let style = Style {
+            width_m: 24.0,
+            depth_m: 3.5,
+            shore_m: 5.0,
+            ..Style::default()
+        };
+        let main = rivers.add("Grande rivi\u{e8}re", style, &main);
+        let middle = rivers.path(main).unwrap().points[1];
+        let point = rivers.point_mut(middle).unwrap();
+        (point.height, point.width, point.depth) = (Height::Fixed(88.0), 1.5, 0.5);
+        rivers.add(
+            "Side",
+            Style::default(),
+            &[ground(0.0, 300.0), Place::Point(middle)],
+        );
+        map.set_rivers(rivers);
+        text_keeps(&map, &World::default(), "rivers");
+    }
+
     /// The roads come back with the biome, the atmosphere and the entities around them, over
     /// the same ground, and the relief under them is the one from before.
     #[test]
@@ -1028,15 +1065,15 @@ mod tests {
         let mut roads = RoadNetwork::default();
         let ground = |x, z| Place::Ground(Vec2::new(x, z));
         let main = [ground(-300.0, 0.0), ground(10.0, 40.0), ground(250.0, 0.0)];
-        let main = roads.add_road("Grand \u{e9}", Style::default(), &main);
-        let middle = roads.road(main).unwrap().points[1];
+        let main = roads.add("Grand \u{e9}", Style::default(), &main);
+        let middle = roads.path(main).unwrap().points[1];
         roads.point_mut(middle).unwrap().height = Height::Fixed(120.0);
         let style = Style {
             width_m: 4.5,
             surface: Surface::Dirt,
             ..Style::default()
         };
-        roads.add_road("Side", style, &[Place::Point(middle), ground(0.0, 300.0)]);
+        roads.add("Side", style, &[Place::Point(middle), ground(0.0, 300.0)]);
         map.set_roads(roads);
         let mut world = World::default();
         world.spawn("Here", Transform::IDENTITY, None).unwrap();

@@ -297,7 +297,7 @@ pub fn list_all() -> Value {
         ),
         tool(
             "save_map",
-            "Saves the map, with its atmosphere, ground and biomes, roads and entities.",
+            "Saves the map, with its atmosphere, ground and biomes, rivers, roads and entities.",
             json!({
                 "path": text("Absolute path of a .map.toml; omit to save over the open file."),
                 "overwrite": flag("Set it to replace another file that is there."),

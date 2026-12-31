@@ -27,7 +27,7 @@ There is no password: any program of this computer can connect, and so act on th
 | `create_asset`, `update_asset`, `rename_asset`, `duplicate_asset`, `delete_asset`, `move_asset`, `edit_folder` | Trees, biomes and materials, the settings of textures (type, compression, mipmaps) and of models (distances, materials), folders |
 | `import_texture`, `replace_texture_picture`, `import_model`, `reimport_model`, `export_tree` | Pictures and USD files in, `.usdz` trees out |
 
-Not there: entities (camera, lights, models in the scene), roads, and Play.
+Not there: entities (camera, lights, models in the scene), rivers, roads, and Play.
 
 Paths are absolute paths of this computer. `tools/list` gives the arguments of each tool.
 

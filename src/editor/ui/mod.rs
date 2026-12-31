@@ -24,9 +24,9 @@ pub mod orbit;
 pub mod panels;
 pub mod play;
 pub mod properties_panel;
-pub mod road_panel;
 pub mod scene_panel;
 pub mod settings_panel;
+pub mod spline_panel;
 pub mod texture_panel;
 mod texture_preview;
 mod thumbnails;
@@ -39,7 +39,7 @@ mod visits;
 use super::{
     tools::{
         markers::{self, Click},
-        model_pick, road_tool, sculpt, transform_tool, visuals,
+        model_pick, sculpt, spline_tool, transform_tool, visuals,
     },
     EditorState,
 };
@@ -49,6 +49,7 @@ use crate::{
     interface::{Sketch, VK_ESCAPE, VK_HOME},
     logic::Session,
     renderer::{Guide, RenderMode, Renderer, RoadMark},
+    rivers, roads,
     scene::{Animation, ModelInstance},
 };
 use camera_mode::{CameraMode, Orbit};
@@ -117,6 +118,9 @@ pub enum SceneItem {
     Roads = 5,
     /// The layers of the ground and their paint, a child of the terrain.
     Ground = 6,
+    /// The rivers of the map, a child of the terrain: all of them, or the one that
+    /// `EditorState::rivers` has selected.
+    Rivers = 7,
 }
 
 /// The state of the window around the map: its panels and the camera.
@@ -137,7 +141,8 @@ pub struct Shell {
     pub entity: Option<EntityId>,
     /// What the panels of the entities remember between frames.
     pub entity_ui: scene_panel::EntityUi,
-    pub road_ui: road_panel::RoadUi,
+    pub road_ui: spline_panel::PathUi,
+    pub river_ui: spline_panel::PathUi,
     /// The asset that is dragged from the library over the window.
     pub held: Option<HeldAsset>,
     /// The model that is held over the view, at the place where it would go.
@@ -161,7 +166,7 @@ pub struct Shell {
     pub lights_skipped: usize,
     /// The lines that the view draws for the selected entity's components.
     pub guides: Vec<Guide>,
-    /// The lines and the dots that the view draws for the road tools.
+    /// The lines and the dots that the view draws for the tools of the roads and rivers.
     pub road_marks: Vec<RoadMark>,
     /// The layer of the ground that the view lights up, by its slot.
     pub ground_highlight: Option<u8>,
@@ -183,6 +188,7 @@ impl Shell {
             entity: None,
             entity_ui: Default::default(),
             road_ui: Default::default(),
+            river_ui: Default::default(),
             held: None,
             dropping: None,
             copy: None,
@@ -306,12 +312,19 @@ fn scene_view(
         }
     } else {
         entity_tools(sketch, state, shell, renderer);
-        if shell.selection == SceneItem::Roads {
-            shell.road_marks = road_tool::update(sketch, state);
+        match shell.selection {
+            SceneItem::Roads => {
+                shell.road_marks = spline_tool::update::<roads::network::Style>(sketch, state);
+            }
+            SceneItem::Rivers => {
+                shell.road_marks = spline_tool::update::<rivers::network::Style>(sketch, state);
+            }
+            _ => {}
         }
     }
     scene_panel::shortcuts(sketch, state, shell);
-    road_panel::shortcuts(sketch, state, shell);
+    spline_panel::shortcuts::<roads::network::Style>(sketch, state, shell);
+    spline_panel::shortcuts::<rivers::network::Style>(sketch, state, shell);
     // After the view, so that it sees the one of this frame.
     sculpt::update(sketch, state);
 }

@@ -1,25 +1,16 @@
-//! The roads of a map, with the relief as it is without them. `TerrainMap::heights` is the
-//! ground that everyone sees, roads included; the natural relief is kept beside it only
-//! while there are roads. The brushes, the undo history and the files work on the natural
-//! one, and the roads are laid over it again.
+//! The roads of a map, with the relief as it is without them: see `terrain::layers`, which
+//! lays them over it.
 
-use super::{
-    carve::{carve, Tiles},
-    network::RoadNetwork,
-    shape::Shape,
-};
-use crate::terrain::map::{DirtyRect, TerrainMap};
-use glam::Vec2;
-use rayon::prelude::*;
+use super::{network::RoadNetwork, shape::Shape};
 use std::sync::Arc;
 
 #[derive(Clone, Default)]
 pub struct RoadLayer {
-    network: RoadNetwork,
-    /// The relief without the roads, as long as `TerrainMap::heights`, or empty while there
-    /// are none.
-    natural: Arc<Vec<f32>>,
-    shape: Arc<Shape>,
+    pub(crate) network: RoadNetwork,
+    /// The relief without the roads, rivers dug, as long as `TerrainMap::heights`, or empty
+    /// while there are none.
+    pub(crate) natural: Arc<Vec<f32>>,
+    pub(crate) shape: Arc<Shape>,
 }
 
 impl RoadLayer {
@@ -46,81 +37,12 @@ impl RoadLayer {
     }
 }
 
-impl TerrainMap {
-    /// The relief as it is without roads.
-    pub fn natural(&self) -> &[f32] {
-        self.natural_shared()
-    }
-
-    /// `natural`, for a thread that keeps it while the map is edited.
-    pub fn natural_shared(&self) -> &Arc<Vec<f32>> {
-        if self.roads.natural.is_empty() {
-            &self.heights
-        } else {
-            &self.roads.natural
-        }
-    }
-
-    /// The height that the ground has at a place without roads.
-    pub fn natural_at(&self, at: Vec2) -> f32 {
-        self.bilinear(self.natural(), at)
-    }
-
-    /// Changes the relief without the roads: `edit` finds it in `heights`, and returns the
-    /// samples that it wrote. The roads are then laid over it. Returns the samples to
-    /// refresh, which can be more: a road that rests on the ground follows it all the way
-    /// to its next points.
-    pub fn edit_natural(&mut self, edit: impl FnOnce(&mut Self) -> DirtyRect) -> DirtyRect {
-        if self.roads.network.is_empty() {
-            return edit(self);
-        }
-        std::mem::swap(&mut self.heights, &mut self.roads.natural);
-        let edited = edit(self);
-        std::mem::swap(&mut self.heights, &mut self.roads.natural);
-        self.lay_roads(edited)
-    }
-
-    /// Gives the map other roads and returns the samples to refresh.
-    pub fn set_roads(&mut self, network: RoadNetwork) -> DirtyRect {
-        if self.roads.natural.is_empty() {
-            if network.is_empty() {
-                self.roads.network = network;
-                return DirtyRect::EMPTY;
-            }
-            // The roads are carved into a copy, made here on all the threads.
-            self.roads.natural = Arc::clone(&self.heights);
-            self.heights = Arc::new(self.heights.par_iter().copied().collect());
-        }
-        self.roads.network = network;
-        let changed = self.lay_roads(DirtyRect::EMPTY);
-        if self.roads.network.is_empty() {
-            // The ground is the natural one again.
-            self.roads.natural = Arc::default();
-        }
-        changed
-    }
-
-    /// Lays the roads over the natural relief where they changed, and within `edited`,
-    /// where the relief did.
-    fn lay_roads(&mut self, edited: DirtyRect) -> DirtyRect {
-        let natural = std::mem::take(&mut self.roads.natural);
-        let mut tiles = Tiles::new(self);
-        tiles.mark_rect(edited);
-        let mut shape = Shape::new(&self.roads.network, self.water_level, |at| {
-            self.bilinear(&natural, at)
-        });
-        tiles.mark_changes(self, &self.roads.shape, &shape);
-        let changed = carve(self, &natural, &shape, &tiles);
-        shape.reach_ground(|at| self.height_at(at));
-        self.roads.shape = Arc::new(shape);
-        self.roads.natural = natural;
-        changed
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use crate::{
+        roads::network::RoadNetwork,
+        terrain::map::{DirtyRect, TerrainMap},
+    };
     use crate::{
         roads::{
             network::{Place, Style},
@@ -128,6 +50,8 @@ mod tests {
         },
         terrain::floor::Floor,
     };
+    use glam::Vec2;
+    use std::sync::Arc;
 
     /// Hills with slopes of up to about 40 %.
     fn hills(step_m: f32) -> TerrainMap {
@@ -148,12 +72,12 @@ mod tests {
             (120.0, -90.0),
             (330.0, 140.0),
         ];
-        let main = network.add_road("Main", wide, &places.map(|at| Place::Ground(at.into())));
-        let middle = network.road(main).expect("it was added").points[1];
+        let main = network.add("Main", wide, &places.map(|at| Place::Ground(at.into())));
+        let middle = network.path(main).expect("it was added").points[1];
         let places = [Place::Point(middle), Place::Ground((-60.0, 120.0).into())];
-        network.add_road("Side", Style::default(), &places);
+        network.add("Side", Style::default(), &places);
         let places = [(-300.0, 300.0), (-160.0, 210.0), (40.0, 260.0)];
-        network.add_road(
+        network.add(
             "Other",
             Style::default(),
             &places.map(|at| Place::Ground(at.into())),

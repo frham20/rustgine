@@ -1,8 +1,8 @@
 # Roads
 
-A road is a curve through points on the map, under which the ground is dug or filled so that the road is level from side to side. It climbs and descends along its length and never leans. The code is in `src/roads/` (no Direct3D), the tools in `src/editor/tools/road_tool.rs` and the panels in `src/editor/ui/road_panel.rs`.
+A road is a curve through points on the map, under which the ground is dug or filled so that the road is level from side to side. It climbs and descends along its length and never leans. The code is in `src/roads/` (no Direct3D); the network is that of `src/splines/`, and the tools (`src/editor/tools/spline_tool.rs`) and panels (`src/editor/ui/spline_panel.rs`) are shared with the [rivers](RIVERS.md).
 
-## Data (`roads/network.rs`)
+## Data (`splines/network.rs`, `roads/network.rs`)
 
 `TerrainMap::roads` is a `RoadLayer`: the `RoadNetwork`, the relief as it is without roads, and the `Shape`.
 
@@ -23,12 +23,12 @@ At most 20 000 points and 2 000 roads.
 * `Node::rim` is the edge of the deck of an intersection: the ends of its roads, 4 m and a shoulder beyond the place where they are clear of each other, and round corners between them. The ground under it is level (`Part::Pad` of the carving).
 * `faults` lists what cannot be driven: steeper than 15 %, a curve that turns inside the width, a crossing without a connection, two intersections too close to each other. The view shows them in red and the properties say which.
 
-## The ground (`roads/carve.rs`, `roads/layer.rs`)
+## The ground (`roads/carve.rs`, `terrain/layers.rs`)
 
-`TerrainMap::heights` is the ground with its roads, which everything reads. While there are roads the layer keeps the **natural relief** beside it (`map.natural()`).
+`TerrainMap::heights` is the ground with its roads, which everything reads. While there are roads the layer keeps the relief under them beside it: the natural one with the channels of the [rivers](RIVERS.md). `map.natural()` is the relief without either.
 
 * Whatever changes the relief goes through `edit_natural`, which shows it the natural relief in `heights` and lays the roads again. The brushes and the undo history do.
-* `set_roads` changes the network. Both compute only the tiles that the old and the new roads reach and return a `DirtyRect`. The result depends on the relief and the roads alone, so removing a road gives the ground back to the bit.
+* `set_roads` changes the network. Both compute only the tiles that the old and the new roads reach and return a `DirtyRect`. The result depends on the relief under them and the roads alone, so removing a road gives the ground back to the bit.
 * The ground lies 0.15 m under the deck. The level strip is wide enough for the cells of the grid that the deck touches: half the width, the shoulder and a diagonal of a cell on each side. **At a spacing of 4 m a road of 6 m takes a strip of about 19 m**, and more on coarser maps.
 * Beyond it the ground may rise or fall by the slope of the road, a little steeper farther away, so that no bank reaches more than 120 m. Between two roads side by side at different heights, as the legs of a hairpin, each keeps its own strip up to where the triangles under the lower one begin: the ground never covers a deck.
 
@@ -49,7 +49,7 @@ At most 20 000 points and 2 000 roads.
 * `Floor` stands on the deck and its shoulders: the wheels of the Jeep and the cameras do too, and entities put on the ground.
 * No tree is sown less than 3.5 m from a shoulder. A tree placed by hand that a road covers stays in the map, out of sight.
 * No blade of grass stands on a road. The same squares are on the GPU (`renderer/roads.rs`, `road_cover.hlsli`), where `roadIsNear` decides for each patch; far away, where a patch is several metres wide, the grass ends that much earlier.
-* The lakes and rivers are those of the natural relief: a road neither dams a river nor drains a lake. Their surface is left out of every cell that a road touches (`inland_mesh`), so a road crosses a river on a bank, with the water on both sides. The sea and the lakes at the water level are a plane: a road whose height is Fixed under it is under water.
+* The lakes and rivers are those of the relief without the roads: a road neither dams a river nor drains a lake. Their surface is left out of every cell that a road touches (`inland_mesh`), so a road crosses a river on a bank, with the water on both sides. The sea and the lakes at the water level are a plane: a road whose height is Fixed under it is under water.
 * `update_roads` marks what changed for `settle_map`, so the trees and the water follow after the usual pause.
 
 ## In the editor
@@ -65,7 +65,7 @@ At most 20 000 points and 2 000 roads.
 | Draw | Click | Adds a point. On a point or a curve, it connects. From a free end of the selected road, that road goes on |
 | Both | Esc | Puts back what is dragged, or ends the road, or lets go of the point; then puts the tool down |
 
-The lines along the roads and the dots of their points are made by `road_tool.rs` and drawn by the renderer ([Rendering](RENDERING.md)), faint where the land hides them. Trees, grass and models do not hide them.
+The lines along the roads and the dots of their points are made by `spline_tool.rs` and drawn by the renderer ([Rendering](RENDERING.md)), faint where the land hides them. Trees, grass and models do not hide them.
 
 A drag starts each frame from the roads as they were when it began, and follows the mouse on the natural relief, so the ground that moves under the road does not move the point. `EditorState::edit_roads` is the only way in: a gesture is one undo step, which keeps the whole network from before (`Step::Roads`).
 

@@ -1,11 +1,12 @@
-//! The water above the water level of a generated map: the lakes in its hollows
-//! and the rivers along its runoff. It follows from the current heights and the
-//! river settings alone, so that an edit cannot leave water behind.
+//! The water above the water level of a map: the lakes in the hollows of a generated
+//! one, and the rivers along their splines. It follows from the current heights, the
+//! settings and the rivers alone, so that an edit cannot leave water behind.
 //!
-//! Where the water goes is worked out on the grid of `flow_factor`; its surface
+//! Where the lakes are is worked out on the grid of `flow_factor`; the surface
 //! is laid on the samples of the map, where it never stands above the ground
 //! beside it (`field`), and drawn by the patches of the quadtree (`patches`).
 
+pub mod convert;
 mod field;
 pub mod patches;
 mod rivers;
@@ -13,14 +14,15 @@ mod rivers;
 use super::{
     generator::{
         erosion::{Hollows, LAKE_AREA_M2},
-        hydrology::{drainage, Drainage, RiverParams},
+        hydrology::{drainage, RiverParams},
     },
     map::{flow_factor, DirtyRect, TerrainMap},
 };
+use crate::rivers::shape::Shape;
 use field::Field;
 use glam::{UVec2, Vec2};
 use rayon::prelude::*;
-use std::sync::Arc;
+use std::{collections::HashMap, sync::Arc};
 
 /// The level of a sample that carries no water.
 pub const DRY: f32 = f32::MIN;
@@ -31,8 +33,8 @@ pub const LAKE: u8 = 1;
 const LAKE_DEPTH_M: f32 = 1.0;
 /// A lake that no river leaves stands this far under the level it would spill at.
 const LAKE_FREEBOARD_M: f32 = 0.2;
-/// The most that a lake stands over the ground that its river leaves it on.
-const OUTLET_DEPTH_M: f32 = 0.4;
+/// How near its hollow a river has to start to leave a lake.
+const OUTLET_REACH_M: f32 = 30.0;
 
 /// The relief that the water runs over: that of a map, and of one sample in a few
 /// of a dense one.
@@ -119,11 +121,19 @@ struct Lakes {
 }
 
 impl Lakes {
-    fn find(relief: &Relief, rivers: &RiverParams, flow: &Drainage, area: &[f32]) -> Self {
+    fn none(relief: &Relief) -> Self {
+        Self {
+            level: vec![DRY; relief.coarse().len()],
+        }
+    }
+
+    fn find(relief: &Relief, shape: &Shape) -> Self {
         let (n, cell) = (relief.samples, relief.step_m);
         let z = relief.coarse();
+        let flow = drainage(z, n as u32);
         let mut level = vec![DRY; z.len()];
-        let hollows = Hollows::find(flow, z, n);
+        let hollows = Hollows::find(&flow, z, n);
+        let outlets = outlets(relief, shape, &hollows);
         for hollow in 0..hollows.count() {
             let members = hollows.members(hollow);
             let surface = flow.filled[members[0]];
@@ -133,21 +143,13 @@ impl Lakes {
             {
                 continue;
             }
-            // What leaves the hollow by its largest way out.
-            let inside: std::collections::HashSet<usize> = members.iter().copied().collect();
-            let outflow = members
-                .iter()
-                .map(|&i| flow.receiver[i] as usize)
-                .filter(|r| !inside.contains(r))
-                .map(|r| area[r] * cell * cell)
-                .fold(0.0f32, f32::max);
-            // A river leaves over the sill with some depth, or the lake would
-            // end short of it.
-            let lift = if rivers.size > 0.0 && outflow >= rivers.source_m2() {
-                (0.5 * rivers.channel(outflow).1).min(OUTLET_DEPTH_M)
-            } else {
-                -LAKE_FREEBOARD_M
-            };
+            // A lake that a river leaves stands at the level of its water, over the sill
+            // that it leaves by.
+            let lift = outlets
+                .get(&hollow)
+                .map_or(-LAKE_FREEBOARD_M, |&(y, depth)| {
+                    (y - surface).clamp(-LAKE_FREEBOARD_M, depth)
+                });
             for &i in members {
                 level[i] = flow.filled[i] + lift;
             }
@@ -156,17 +158,69 @@ impl Lakes {
     }
 }
 
-impl Water {
-    pub fn new(relief: Relief, rivers: &RiverParams) -> Self {
-        let n = relief.samples;
-        let flow = drainage(relief.coarse(), n as u32);
-        let area = flow.accumulate();
-        let lakes = Lakes::find(&relief, rivers, &flow, &area);
-        let reaches = if rivers.size > 0.0 {
-            rivers::trace(&relief, rivers, &flow, &area, &lakes)
-        } else {
-            Vec::new()
+/// The level and the depth of the water of the highest river that leaves each hollow: one
+/// that flows out of it, or starts beside it.
+fn outlets(relief: &Relief, shape: &Shape, hollows: &Hollows) -> HashMap<usize, (f32, f32)> {
+    let n = relief.samples;
+    let half = 0.5 * relief.step_m * (n - 1) as f32;
+    let cell_of = |at: Vec2| {
+        let p = ((at + half) / relief.step_m).round();
+        (p.min_element() >= 0.0 && p.max_element() < n as f32)
+            .then(|| p.y as usize * n + p.x as usize)
+    };
+    let reach = (OUTLET_REACH_M / relief.step_m).ceil() as i32;
+    let mut outlets: HashMap<usize, (f32, f32)> = HashMap::new();
+    let mut leaves = |hollow: usize, y: f32, depth: f32| {
+        let outlet = outlets.entry(hollow).or_insert((y, depth));
+        if y > outlet.0 {
+            *outlet = (y, depth);
+        }
+    };
+    for course in &shape.courses {
+        let count = course.stations.len();
+        let downstream = |i: usize| {
+            let at = if course.forward { i } else { count - 1 - i };
+            &course.stations[at]
         };
+        let source = downstream(0);
+        if let Some(cell) = cell_of(source.at) {
+            if hollows.of(cell).is_none() {
+                let (x, z) = ((cell % n) as i32, (cell / n) as i32);
+                for dz in -reach..=reach {
+                    for dx in -reach..=reach {
+                        let (x, z) = (x + dx, z + dz);
+                        if x >= 0 && z >= 0 && x < n as i32 && z < n as i32 {
+                            if let Some(hollow) = hollows.of(z as usize * n + x as usize) {
+                                leaves(hollow, source.y, source.depth);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        let mut inside = None;
+        for i in 0..count {
+            let station = downstream(i);
+            let now = cell_of(station.at).and_then(|cell| hollows.of(cell));
+            if let (Some(hollow), None) = (inside, now) {
+                leaves(hollow, station.y, station.depth);
+            }
+            inside = now;
+        }
+    }
+    outlets
+}
+
+impl Water {
+    /// The water of `relief`, which has the channels of the rivers of `shape`. The lakes are
+    /// those of a map with `settings`.
+    pub fn new(relief: Relief, settings: Option<&RiverParams>, shape: &Shape) -> Self {
+        let n = relief.samples;
+        let lakes = match settings {
+            Some(_) => Lakes::find(&relief, shape),
+            None => Lakes::none(&relief),
+        };
+        let reaches = rivers::reaches(&relief, shape);
         let mut cover = shores(&lakes, n);
         rivers::cover(&mut cover, &relief, &reaches);
         Self {
@@ -264,6 +318,8 @@ fn shores(lakes: &Lakes, n: usize) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::rivers::network::{RiverNetwork, Style};
+    use crate::splines::network::Place;
     use glam::IVec2;
 
     /// A valley that falls toward +Z, with a dam across it that holds a lake, and a
@@ -284,9 +340,21 @@ mod tests {
             }
             height
         });
+        // A river down the valley to the dam, and another one beyond it.
+        let mut network = RiverNetwork::default();
+        let along = |z: f32| Place::Ground(Vec2::new(0.0, z));
+        network.add(
+            "Upper",
+            Style::default(),
+            &[along(-480.0), along(-150.0), along(150.0)],
+        );
+        network.add("Lower", Style::default(), &[along(320.0), along(480.0)]);
+        let mut map = map;
+        map.set_rivers(network);
         let water = Water::new(
             Relief::new(&map, map.heights.clone()),
-            &RiverParams::default(),
+            Some(&RiverParams::default()),
+            map.courses.shape(),
         );
         let (mut lake, mut upstream) = (0, 0);
         let samples = map.samples() as i32;

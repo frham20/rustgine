@@ -4,7 +4,7 @@
 
 use super::{
     carve::UNDER_M,
-    network::{PointId, RoadId, Surface},
+    network::{PathId, PointId, Surface},
     shape::{Line, Node, Shape, Station, APRON_M},
 };
 use glam::{Vec2, Vec3};
@@ -121,7 +121,7 @@ pub enum Source<'a> {
 
 #[derive(PartialEq, Eq, PartialOrd, Ord)]
 pub enum SourceId {
-    Road(RoadId),
+    Road(PathId),
     Pad(PointId),
 }
 

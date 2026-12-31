@@ -2,12 +2,15 @@
 //! metres, where water is cheap to follow; a denser map takes that ground over, and gets
 //! the unevenness of rock and soil between its samples.
 
-use crate::terrain::{
-    map::TerrainMap,
-    math::smoothstep,
-    noise::noise,
-    resample::resample,
-    water::{Relief, Water},
+use crate::{
+    rivers::{network::RiverNetwork, shape::Shape},
+    terrain::{
+        map::TerrainMap,
+        math::smoothstep,
+        noise::noise,
+        resample::resample,
+        water::{Relief, Water},
+    },
 };
 use glam::Vec2;
 use rayon::prelude::*;
@@ -19,9 +22,15 @@ const SOIL: f32 = 0.12;
 
 /// Gives `map` a grid `factor` times as fine. `sediment` is what the erosion laid on each
 /// sample, which is smooth.
-pub fn refine(map: &mut TerrainMap, sediment: &[f32], factor: u32, seed: u32) {
+pub fn refine(
+    map: &mut TerrainMap,
+    sediment: &[f32],
+    factor: u32,
+    seed: u32,
+    rivers: &RiverNetwork,
+) {
     let n = map.samples() as usize;
-    let rough = roughness(map, sediment);
+    let rough = roughness(map, sediment, rivers);
     let coarse_step = map.step_m;
     map.heights = std::sync::Arc::new(resample(&map.heights, n, (n - 1) * factor as usize + 1));
     map.cells *= factor;
@@ -52,12 +61,13 @@ pub fn refine(map: &mut TerrainMap, sediment: &[f32], factor: u32, seed: u32) {
 
 /// How uneven the ground is around each sample, 0 to a little over 1: rock on slopes, less
 /// under sediment, and nothing in the water and on its banks.
-fn roughness(map: &TerrainMap, sediment: &[f32]) -> Vec<f32> {
+fn roughness(map: &TerrainMap, sediment: &[f32], rivers: &RiverNetwork) -> Vec<f32> {
     let n = map.samples() as usize;
     let z = &map.heights;
+    let courses = Shape::new(rivers, map.water_level, |at| map.height_at(at));
     let water = map
         .rivers
-        .map(|rivers| Water::new(Relief::new(map, z.clone()), &rivers));
+        .map(|params| Water::new(Relief::new(map, z.clone()), Some(&params), &courses));
     (0..z.len())
         .into_par_iter()
         .map(|i| {

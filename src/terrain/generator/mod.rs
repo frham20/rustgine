@@ -98,7 +98,7 @@ pub fn generate(params: &GeneratorParams, progress: &Progress) -> Option<Terrain
     let mut sediment = erosion::erode(&mut map, &params.erosion, params.seed, progress);
     clock.stage("erosion");
     let lake_depth = params.erosion.lake_depth_m;
-    hydrology::route(
+    let rivers = hydrology::route(
         &mut map,
         &mut sediment,
         &params.rivers,
@@ -110,9 +110,12 @@ pub fn generate(params: &GeneratorParams, progress: &Progress) -> Option<Terrain
         return None;
     }
     if factor > 1 {
-        detail::refine(&mut map, &sediment, factor, params.seed);
+        detail::refine(&mut map, &sediment, factor, params.seed, &rivers);
         clock.stage("detail");
     }
+    // Their channels are dug into the ground as it now is.
+    map.set_rivers(rivers);
+    clock.stage("rivers");
     progress.set(1.0);
     Some(map)
 }

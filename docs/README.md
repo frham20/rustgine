@@ -9,6 +9,7 @@ Written for whoever changes the engine next. The rules of work (language, tests,
 | [RENDERING.md](RENDERING.md) | Passes of a frame, targets, root signatures and registers, shaders, values shared between Rust and HLSL |
 | [TERRAIN.md](TERRAIN.md) | The map, level of detail, surroundings, water, forest, grass, generator, map files |
 | [ROADS.md](ROADS.md) | Roads: points and curves, the ground under them, the tools, the file |
+| [RIVERS.md](RIVERS.md) | Rivers: points and curves, their channels and water, the tools, the file |
 | [BIOMES.md](BIOMES.md) | Biomes, which layers of the ground have: trees and the look of the grass, `.biome.toml` |
 | [TREES.md](TREES.md) | The tree editor: the generator, levels of detail, `.usdz` export, saved trees, the preview |
 | [ENTITIES.md](ENTITIES.md) | Entities of a scene: identity, names, hierarchy, transform, camera, light and model components |
@@ -34,7 +35,8 @@ Where to start for a change:
 | The shape of the land | TERRAIN | `src/terrain/` |
 | The Asset Library | EDITOR | `src/editor/ui/library.rs`, `src/editor/assets.rs` |
 | A tool of the MCP server | MCP | `src/editor/mcp/` |
-| A road | ROADS | `src/roads/`, `src/editor/tools/road_tool.rs` |
+| A road | ROADS | `src/roads/`, `src/editor/tools/spline_tool.rs` |
+| A river | RIVERS | `src/rivers/`, `src/terrain/water.rs` |
 | An editing tool or a panel | EDITOR, then EXTENDING | `src/editor/` |
 | A tree or the tree editor | TREES | `src/trees/`, `src/editor/tree_editor.rs` |
 | A model or its import | MODELS | `src/models/`, `src/editor/model_library.rs` |

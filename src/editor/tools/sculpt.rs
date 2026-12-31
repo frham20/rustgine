@@ -33,6 +33,7 @@ pub fn update(sketch: &Sketch, state: &mut EditorState) {
     if !sketch.busy {
         state.history.commit_entities(&state.entities);
         if !held {
+            state.history.commit_rivers(&state.map);
             state.history.commit_roads(&state.map);
             state.history.commit_ground(&state.map);
         }
@@ -107,7 +108,7 @@ fn shortcuts(sketch: &Sketch, state: &mut EditorState) {
         && !state.view.is_some_and(|view| view.pressed)
     {
         // First what the tool has begun, then the tool.
-        if !state.roads.step_back() {
+        if !state.roads.step_back() && !state.rivers.step_back() {
             state.deselect_tool();
         }
     }

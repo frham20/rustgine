@@ -9,6 +9,7 @@ use super::{
 };
 use crate::{
     gpu::{buffer, transition, upload, Descriptors},
+    rivers,
     roads::shape::Shape,
     terrain::{
         ground::Ground,
@@ -111,30 +112,39 @@ impl Stage<'_> {
         self.record_now(|device, list, staging, scene, _| {
             scene.load_map(device, list, staging, map)
         })?;
-        self.start_water(Changes::default(), Some(map.natural_shared()));
+        self.start_water(Changes::default(), Some(map.bedded_shared()));
         Ok(())
+    }
+
+    /// Whether the map on screen has water above its water level, or had when it was last
+    /// worked out.
+    fn has_water(&self) -> bool {
+        let scene = &self.world.scene;
+        let map = scene.terrain.map();
+        map.rivers.is_some() || !map.courses.shape().is_empty() || scene.water.is_some()
     }
 
     /// Works out the water of the map on screen, for the scenery to follow with
     /// `changes` once it is ready. A road neither dams a river nor drains a lake: the water
-    /// follows `natural`, the relief without the roads, where there are any.
-    fn start_water(&mut self, changes: Changes, natural: Option<&Arc<Vec<f32>>>) {
-        let scene = &self.world.scene;
-        let Some(rivers) = scene.terrain.map().rivers else {
+    /// follows `bedded`, the relief without the roads, where there are any.
+    fn start_water(&mut self, changes: Changes, bedded: Option<&Arc<Vec<f32>>>) {
+        if !self.has_water() {
             return;
-        };
+        }
+        let scene = &self.world.scene;
+        let rivers = scene.terrain.map().rivers;
         // The thread keeps the map of this moment: an edit copies the heights that it
         // still reads.
         let map = scene.terrain.map().clone();
         let water_level = scene.terrain.constants().water_level;
-        let relief = Relief::new(&map, natural.unwrap_or(&map.heights).clone());
+        let relief = Relief::new(&map, bedded.unwrap_or(&map.heights).clone());
         let before = scene.water.clone();
         let landforms = scene.landforms.source;
         let spilled = scene.scenery.lake_spills();
         let rebuilds = scene.rebuilds;
         let worker = thread::spawn(move || {
             let started = Instant::now();
-            let water = Water::new(relief, &rivers);
+            let water = Water::new(relief, rivers.as_ref(), map.courses.shape());
             // The water follows the whole relief: a stroke can move a river far from
             // where it was made, and the trees and grass there with it.
             let mut followed = changes.clone();
@@ -195,6 +205,25 @@ impl Stage<'_> {
             self.world.map_sync.edited = Instant::now();
         }
         Ok(())
+    }
+
+    /// Shows the rivers of the map, whose channels are dug by `update_map_region`. This is
+    /// cheap while they are those on screen: call it every frame.
+    pub fn update_rivers(&mut self, shape: &Arc<rivers::shape::Shape>) {
+        let terrain = &mut self.world.scene.terrain;
+        let shown = Arc::clone(terrain.map().courses.shape());
+        if Arc::ptr_eq(&shown, shape) {
+            return;
+        }
+        terrain.set_rivers(shape);
+        let sync = &mut self.world.map_sync;
+        let map = terrain.map();
+        sync.changes.mark_blocks(map, |rect| {
+            let low = map.position(rect.min.x, rect.min.y);
+            let high = low + (rect.max - rect.min).as_vec2() * map.step_m;
+            shown.differs_within(shape, low, high)
+        });
+        sync.edited = Instant::now();
     }
 
     /// Shows the roads of the map. This is cheap while they are those on screen: call it
@@ -327,9 +356,9 @@ impl Stage<'_> {
     }
 
     /// Brings the scenery up to date once the edits have paused. Returns whether
-    /// it was still behind. `natural` is the relief without the roads, for a map that can
+    /// it was still behind. `bedded` is the relief without the roads, for a map that can
     /// have some.
-    pub unsafe fn settle_map(&mut self, natural: Option<&Arc<Vec<f32>>>) -> Result<bool> {
+    pub unsafe fn settle_map(&mut self, bedded: Option<&Arc<Vec<f32>>>) -> Result<bool> {
         if self
             .world
             .map_sync
@@ -346,8 +375,8 @@ impl Stage<'_> {
         let sync = &self.world.map_sync;
         if sync.water.is_none() && !sync.changes.is_empty() && sync.edited.elapsed() >= PAUSE {
             let changes = std::mem::take(&mut self.world.map_sync.changes);
-            if self.world.scene.terrain.map().rivers.is_some() {
-                self.start_water(changes, natural);
+            if self.has_water() {
+                self.start_water(changes, bedded);
             } else {
                 self.submit(|device, list, staging, scene| {
                     scene.update_scenery(device, list, staging, &changes)
