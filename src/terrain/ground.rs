@@ -108,30 +108,180 @@ pub const RULES: [Rule; 2] = [
 ];
 
 impl Rule {
-    /// Where a layer with `band` for this rule comes, from nothing to all of it, then
-    /// where it goes: the two edges of each. A bound at an end of the range of the rule
-    /// bounds nothing, as no band does.
+    /// Where a layer with `band` for this rule comes, then where it goes, as
+    /// `band_edges` says. Without a band, it is everywhere.
     pub fn edges(&self, band: Option<Band>) -> [f32; 4] {
-        // Far past anything that a rule knows.
-        const BELOW: [f32; 2] = [-2e5, -1e5];
-        const ABOVE: [f32; 2] = [1e5, 2e5];
         let [least, most] = self.range;
-        let [from, to] = match band {
-            Some(Band { from, to, fade }) => [
-                if from > least {
-                    [from - fade, from + fade]
-                } else {
-                    BELOW
-                },
-                if to < most {
-                    [to - fade, to + fade]
-                } else {
-                    ABOVE
-                },
-            ],
-            None => [BELOW, ABOVE],
+        let all = Band {
+            from: least,
+            to: most,
+            fade: 0.0,
         };
-        [from[0], from[1], to[0], to[1]]
+        band_edges(self.range, band.unwrap_or(all))
+    }
+}
+
+/// Where what `band` bounds comes, from nothing to all of it, then where it goes: the
+/// two edges of each. A bound at an end of `range` bounds nothing.
+fn band_edges([least, most]: [f32; 2], Band { from, to, fade }: Band) -> [f32; 4] {
+    // Far past anything that a band bounds.
+    const BELOW: [f32; 2] = [-2e5, -1e5];
+    const ABOVE: [f32; 2] = [1e5, 2e5];
+    let from = if from > least {
+        [from - fade, from + fade]
+    } else {
+        BELOW
+    };
+    let to = if to < most {
+        [to - fade, to + fade]
+    } else {
+        ABOVE
+    };
+    [from[0], from[1], to[0], to[1]]
+}
+
+/// How the repeats of a material are hidden.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum TilingMethod {
+    /// Two copies, each shifted by another amount every few repeats, that go into each
+    /// other.
+    Shifted,
+    /// Hexagonal tiles, each shifted and turned by its own amount, that go into each
+    /// other at their borders.
+    Hex,
+}
+
+/// The methods, with the keys that files and tools call them and their names.
+pub const TILING_METHODS: [(TilingMethod, &str, &str); 2] = [
+    (TilingMethod::Shifted, "shifted", "Shifted copies"),
+    (TilingMethod::Hex, "hex", "Hex tiles"),
+];
+/// The repeats of the material that a hex tile spans, at the least and at the most.
+pub const PATCH_RANGE: [f32; 2] = [0.25, 8.0];
+/// The most degrees by which a hex tile is turned either way.
+pub const TILE_ROTATION_RANGE: [f32; 2] = [0.0, 180.0];
+
+/// How a layer hides that its material repeats. All but `method` is for the hex tiles.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Tiling {
+    pub method: TilingMethod,
+    /// The repeats of the material between the centres of two tiles.
+    pub patch: f32,
+    /// Each tile is turned by up to this either way.
+    pub rotation_deg: f32,
+    /// The share of a repeat by which each tile is shifted at most.
+    pub offset: f32,
+    /// How sharply the tiles give way to each other, 0 to 1.
+    pub sharpness: f32,
+}
+
+impl Default for Tiling {
+    fn default() -> Self {
+        Self {
+            method: TilingMethod::Shifted,
+            patch: 1.0,
+            rotation_deg: 180.0,
+            offset: 1.0,
+            sharpness: 0.5,
+        }
+    }
+}
+
+/// A material laid over that of a layer at a scale of its own, within some distances of
+/// the camera. Its pictures change the relief, the colour and the roughness of the layer
+/// around what they are on average.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Detail {
+    pub enabled: bool,
+    pub material: Option<MaterialId>,
+    /// The metres that one repeat covers.
+    pub repeat_m: f32,
+    pub rotation_deg: f32,
+    /// Multiplies the relief of the normal map.
+    pub relief: f32,
+    /// How much the colour of the layer varies as that of the material does.
+    pub color: f32,
+    /// How much the roughness varies as that of the material does.
+    pub roughness: f32,
+    /// The distances from the camera between which the detail shows, in metres.
+    pub distance: Band,
+}
+
+/// The numbers of the details, and their ranges.
+pub const DETAIL_ROTATION_RANGE: [f32; 2] = [0.0, 360.0];
+pub const DETAIL_RELIEF_RANGE: [f32; 2] = [0.0, 4.0];
+/// A bound at an end of this range bounds nothing.
+pub const DETAIL_DISTANCE_RANGE: [f32; 2] = [1.0, 20_000.0];
+pub const DETAIL_FADE_RANGE: [f32; 2] = [0.5, 500.0];
+
+/// One of the details that every layer has.
+pub struct DetailKind {
+    /// What files and tools call it.
+    pub key: &'static str,
+    pub name: &'static str,
+    pub help: &'static str,
+    pub repeat_range: [f32; 2],
+    /// The detail of a new layer.
+    pub new: Detail,
+}
+
+pub const NEAR: usize = 0;
+pub const FAR: usize = 1;
+
+/// The details that every layer has, in the order of `Layer::details`.
+pub const DETAILS: [DetailKind; 2] = [
+    DetailKind {
+        key: "near_detail",
+        name: "Near detail",
+        help: "A material at a small scale, for the grain of the ground close by.",
+        repeat_range: [0.05, 4.0],
+        new: Detail {
+            enabled: false,
+            material: None,
+            repeat_m: 0.4,
+            rotation_deg: 0.0,
+            relief: 1.0,
+            color: 0.0,
+            roughness: 0.0,
+            distance: Band {
+                from: DETAIL_DISTANCE_RANGE[0],
+                to: 40.0,
+                fade: 15.0,
+            },
+        },
+    },
+    DetailKind {
+        key: "far_detail",
+        name: "Far detail",
+        help: "A material at a large scale, for shapes that still show far off and break the \
+               repeats seen from above. It follows the tiling of the layer.",
+        repeat_range: [4.0, 512.0],
+        new: Detail {
+            enabled: false,
+            material: None,
+            repeat_m: 48.0,
+            rotation_deg: 0.0,
+            relief: 1.0,
+            color: 0.5,
+            roughness: 0.0,
+            distance: Band {
+                from: 60.0,
+                to: DETAIL_DISTANCE_RANGE[1],
+                fade: 30.0,
+            },
+        },
+    },
+];
+
+impl Detail {
+    /// The material that the detail lays over its layer, if it is on.
+    pub fn shown(&self) -> Option<MaterialId> {
+        self.material.filter(|_| self.enabled)
+    }
+
+    /// Where the detail comes with the distance to the camera, then where it goes.
+    pub fn edges(&self) -> [f32; 4] {
+        band_edges(DETAIL_DISTANCE_RANGE, self.distance)
     }
 }
 
@@ -159,6 +309,10 @@ pub struct Layer {
     pub amount: f32,
     /// By `RULES`. Without a band, the rule holds everywhere.
     pub rules: [Option<Band>; RULES.len()],
+    /// How the repeats of the material are hidden.
+    pub tiling: Tiling,
+    /// By `DETAILS`. A checker has none.
+    pub details: [Detail; DETAILS.len()],
 }
 
 impl Layer {
@@ -174,6 +328,8 @@ impl Layer {
             automatic: true,
             amount: 1.0,
             rules: [None; RULES.len()],
+            tiling: Tiling::default(),
+            details: [DETAILS[NEAR].new, DETAILS[FAR].new],
         }
     }
 
@@ -207,6 +363,22 @@ impl Layer {
                 band.to = clamp(band.to, rule.range);
                 band.fade = clamp(band.fade, rule.fade_range);
             }
+        }
+        let tiling = &mut self.tiling;
+        tiling.patch = clamp(tiling.patch, PATCH_RANGE);
+        tiling.rotation_deg = clamp(tiling.rotation_deg, TILE_ROTATION_RANGE);
+        tiling.offset = clamp(tiling.offset, [0.0, 1.0]);
+        tiling.sharpness = clamp(tiling.sharpness, [0.0, 1.0]);
+        for (detail, kind) in self.details.iter_mut().zip(&DETAILS) {
+            detail.repeat_m = clamp(detail.repeat_m, kind.repeat_range);
+            detail.rotation_deg = clamp(detail.rotation_deg, DETAIL_ROTATION_RANGE);
+            detail.relief = clamp(detail.relief, DETAIL_RELIEF_RANGE);
+            detail.color = clamp(detail.color, [0.0, 1.0]);
+            detail.roughness = clamp(detail.roughness, [0.0, 1.0]);
+            let distance = &mut detail.distance;
+            distance.from = clamp(distance.from, DETAIL_DISTANCE_RANGE);
+            distance.to = clamp(distance.to, DETAIL_DISTANCE_RANGE);
+            distance.fade = clamp(distance.fade, DETAIL_FADE_RANGE);
         }
         self
     }
@@ -248,11 +420,15 @@ impl Ground {
         (0..LAYERS as u8).find(|&slot| self.layer(slot).is_none())
     }
 
-    /// The materials that the layers wear.
+    /// The materials that the layers wear and those of their details, on or not.
     pub fn materials(&self) -> impl Iterator<Item = MaterialId> + '_ {
-        self.layers.iter().filter_map(|layer| match layer.look {
-            Look::Material(id) => Some(id),
-            _ => None,
+        self.layers.iter().flat_map(|layer| {
+            let look = match layer.look {
+                Look::Material(id) => Some(id),
+                _ => None,
+            };
+            let details = layer.details.iter().filter_map(|detail| detail.material);
+            look.into_iter().chain(details)
         })
     }
 

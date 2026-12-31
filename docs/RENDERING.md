@@ -116,7 +116,7 @@ Main graphics root signature (`pipeline.rs`, `signature`):
 | 16 | `TREE_LIST_ROOT` | root SRV `t14`: the indices of the trees that the culling kept at the level and view being drawn, or of the first place of each copy of the models |
 | 17 | `MODEL_PICTURES_ROOT` | table `t22` to `t25`: the colour, the normals, the roughness and the metal of a model's material |
 | 18 | `MODEL_MATERIAL_ROOT` | ten constants `b4`: the rest of that material |
-| 19 | `GROUND_PICTURES_ROOT` | table `t32` to `t79`: the colours, normals and roughness of the materials of the 16 layers of the ground, a table for each frame slot |
+| 19 | `GROUND_PICTURES_ROOT` | table `t201` to `t344`: the colours, normals and roughness of the materials of the 16 layers of the ground, then of their near details and of their far ones, a table for each frame slot |
 | 20 | `GROUND_PAINT_ROOT` | table `t80`: the paint of the ground, for every stage |
 | 21 | `GRASS_PICTURES_ROOT` | table `t81` to `t200`: the colours (from `t81`), normals (`t121`) and roughness (`t161`) of the materials of the blades of grass and of the 4 plants of each of the 8 biomes of the ground, a table for each frame slot |
 | 22 | `CLOUD_HISTORY_ROOT` | table `t26` to `t29`: the clouds of the last frame and how far their march went, the texels marched in this one and how far what they see lies |

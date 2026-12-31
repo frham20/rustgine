@@ -50,8 +50,9 @@ pub const MODEL_PICTURES_ROOT: u32 = 17;
 /// The rest of the material of a model, `b4`: `MODEL_CONSTANTS` numbers.
 pub const MODEL_MATERIAL_ROOT: u32 = 18;
 pub const MODEL_CONSTANTS: u32 = 10;
-/// The pictures of the materials of the layers of the ground: their colours (`t32`),
-/// their normals (`t48`) and their roughness (`t64`), 16 of each.
+/// The pictures of the materials of the layers of the ground (`t201`): their colours,
+/// their normals and their roughness, 16 of each, then the same for the materials of
+/// their near details and of their far ones.
 pub const GROUND_PICTURES_ROOT: u32 = 19;
 /// The paint of the ground (`t80`), for the pixels and for the blades of grass.
 pub const GROUND_PAINT_ROOT: u32 = 20;
@@ -180,7 +181,7 @@ unsafe fn signature(device: &ID3D12Device) -> Result<ID3D12RootSignature> {
         (18, 1),
         (19, 1),
         (22, 4),
-        (32, 48),
+        (201, 144),
         (80, 1),
         (81, 120),
         (26, 4),

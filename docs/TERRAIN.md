@@ -36,7 +36,7 @@ Include `terrain_surface.hlsli`, from any stage:
 
 They need the frame constants (`b0`) and the table of the heights (`t3`) and the normals (`t4`); `groundSurface` also needs the sampler `s3`. In the graphics pipelines both are bound for the whole frame, for every stage (`TERRAIN_SURFACE_ROOT`, by `Terrain::bind`). A compute root signature takes `terrain_surface_table()` as a parameter and `Terrain::bind_compute` sets it. Within one quad of a border between two levels, the drawn triangles may differ from `groundHeight` by a hundredth of the height that slides.
 
-`GBuffer terrainSurface(float3 world, float3 n)` in `terrain.hlsl` gives the ground at a place with a unit normal: its materials, relief and colour. It is for the pixel shader of anything that must look like the ground. Call it outside any branch, as it takes derivatives. It also needs what `terrain_ps` has: the tiles (`t12`), the rock slopes (`t17`), the landforms (`t16`), and the materials and the paint of the layers of the ground (`t32` to `t80`).
+`GBuffer terrainSurface(float3 world, float3 n)` in `terrain.hlsl` gives the ground at a place with a unit normal: its materials, relief and colour. It is for the pixel shader of anything that must look like the ground. Call it outside any branch, as it takes derivatives. It also needs what `terrain_ps` has: the tiles (`t12`), the rock slopes (`t17`), the landforms (`t16`), and the materials and the paint of the layers of the ground (`t201` to `t344`, `t80`).
 
 ## Beyond the edge (`vista.rs`, `surroundings.rs`, `renderer/scenery/meshes.rs`)
 
@@ -77,15 +77,40 @@ Blades are generated on the GPU every frame around the camera: four LOD grids (c
 |---|---|
 | Look | The checker, which every layer has until another is chosen, a plain colour, or a material of the library |
 | Repeat, tint | The metres that one repeat covers, and what multiplies the look (the colour itself of a plain one) |
+| Tiling, near detail, far detail | How the repeats of a material are hidden, and two materials laid over the layer at other scales ([below](#tiling-and-details)) |
 | Biome | None, or one of the biomes of the library, of which the ground keeps a copy (`Ground::biomes`, at most 8): its grass, plants and trees grow where the layer lies, painted or not |
 | Automatic, amount | Whether the rules place it, or only the brush, and the share that it takes where they all hold |
 | Rules (`RULES`) | Altitude above the water and slope in degrees. Each is `from`, `to` and `fade`, and a rule that a layer does not have bounds nothing |
 
 `groundShares` (`ground_stack.hlsli`, for the ground and for the blades of grass) goes from the top of the stack down: each layer takes, of what the layers above left, its amount times the weight of each rule, and the bottom layer takes all that is left. The paint then goes over the result, by the slot of its layer. A layer has a slot (0 to 15) that stays when the stack is reordered: the paint and the tables of the GPU are by slot. The map keeps a copy of each biome that a layer or a planted tree refers to, at a slot that stays as long as it is referred to (`Ground::drop_unused_biomes`); two layers with a biome of the same name share the copy. A new map has one layer, "Base", a grey checker with no biome, so no grass and no tree.
 
-`groundSurfaceAt` (`geology.hlsli`) composes the shares: the checker is squares of half the repeat (1 m), white and grey under the tint of the layer, where the grey is lighter (0.6) and darker (0.2) by turns from one square of ten times that side (10 m) to the next and the white is the same everywhere, laid on the one plane of the world that the ground faces most (so a slope shows one grid, with a break where the plane changes) and averaged over each pixel; a material or a plain colour takes its colour, normals and roughness (`layer(Picture)`, two shifted copies blended by noise to hide the repeat, from three sides). A layer looks the same near and far: far off, its pictures average to their mean colour in the mips, and nothing tints the ground by distance or by noise, so what varies over a single layer is its lighting. The land beyond the map takes the layers as the map does. A material that the library no longer has leaves the layer its checker. The metal and the cut out of a material are not used.
+`groundSurfaceAt` (`geology.hlsli`) composes the shares: the checker is squares of half the repeat (1 m), white and grey under the tint of the layer, where the grey is lighter (0.6) and darker (0.2) by turns from one square of ten times that side (10 m) to the next and the white is the same everywhere, laid on the one plane of the world that the ground faces most (so a slope shows one grid, with a break where the plane changes) and averaged over each pixel; a material or a plain colour takes its colour, normals and roughness (`layerPictures` in `ground_layers.hlsli`, from three sides). Unless a layer has a detail, it looks the same near and far: far off, its pictures average to their mean colour in the mips, and nothing tints the ground by distance or by noise, so what varies over a single layer is its lighting. The land beyond the map takes the layers as the map does. A material that the library no longer has leaves the layer its checker. The metal and the cut out of a material are not used.
 
 The rules read two RGBA8 maps with mips (`landforms.rs`; inner: the map; outer: `outer_span`), whose last channel is the water and its banks; the others are unused.
+
+### Tiling and details
+
+Each layer says how it hides that its material repeats, and has a near and a far detail. All are off on a new layer and on maps made before them, which are drawn as before.
+
+| Tiling (`Tiling`) | What it is |
+|---|---|
+| Method | **Shifted copies** (the default): two copies, each shifted by another amount every few repeats, blended by noise. **Hex tiles**: the picture is cut into hexagonal tiles, centred on the corners of a grid of triangles, each shifted and turned by its own amount, and each pixel blends the three around it (Mikkelsen, *Practical Real-Time Hex-Tiling*, JCGT 2022). The brighter texel weighs more, for less blur |
+| Tile size | The repeats between the centres of two tiles (0.25 to 8; hex only, as the three below) |
+| Rotation | Each tile is turned by up to this either way (0 to 180 degrees); 0 keeps a material with a direction |
+| Offset, sharpness | How far each tile is shifted, and how sharply the tiles give way to each other (0 to 1) |
+
+| Detail (`Detail`) | Near | Far |
+|---|---|---|
+| Enabled, material | off, none | off, none |
+| Repeat | 0.4 m (0.05 to 4) | 48 m (4 to 512) |
+| Rotation | 0 to 360 degrees | the same |
+| Relief | 1 (0 to 4), multiplies that of the normal map | the same |
+| Color, roughness | 0, 0 | 0.5, 0 |
+| Distance from the camera (from, to, fade) | up to 40 m, fade 15 | from 60 m, fade 30 |
+
+A detail is a material of the library laid over the layer at its own scale. Its slopes are added to those of the layer. Its colour multiplies that of the layer by what each texel is next to the average of the picture (its smallest mip), and its roughness adds what each texel differs from that average, so the layer keeps its own on average; a texture without mipmaps has no average to compare with, and only gives its relief. The colour is applied over the tint of the grass, which would hide it far off. The far detail is tiled as the layer is (hex tiles, or one plain copy), the near one is one plain copy. A checker has neither. Its relief is of the lighting only: the silhouette of the ground, its shadows and what rolls on it do not change.
+
+A distance bound at an end of its range (1 m, 20 000 m) bounds nothing. A detail costs up to three texture reads for each plane that the ground is seen on and each layer under the pixel (nine for the far one with hex tiles), and nothing where its distance or its strengths leave it out.
 
 ### Paint (`terrain/paint.rs`, `ground_paint.hlsli`, `editor/tools/paint_tool.rs`)
 
@@ -117,7 +142,7 @@ A map is saved as two files: `Name.map.toml`, a text ([rules](CONTENT.md#text-fi
 | `[atmosphere]` | The keys of `Atmosphere::visit`. Absent for the default one |
 | `[ground]` | `paint`, set when the ground is painted. Absent when the ground is as a new map has it |
 | `[[ground.biomes]]` | The biomes of the ground, written with the layers: `slot` (0 to 7), `name` and the keys of a [`.biome.toml`](BIOMES.md#files) |
-| `[[ground.layers]]` | The whole stack from the bottom up, unless it is that of a new map: `slot` (0 to 15), `name`, `look` (`checker` or `color`; `meadow`, `forest_floor`, `earth`, `rock`, `scree` and `snow`, which earlier versions drew, are read as `checker`, with the repeat of a checker and, where the tint was white, that of a new map or layer) or `material` (the identity of a material, 16 hexadecimal digits), `repeat_m`, `tint`, `biome` (the `slot` of one of `ground.biomes`, absent for none), `automatic`, `amount`, `altitude`, and `slope` (each `[from, to, fade]`, absent where it bounds nothing) |
+| `[[ground.layers]]` | The whole stack from the bottom up, unless it is that of a new map: `slot` (0 to 15), `name`, `look` (`checker` or `color`; `meadow`, `forest_floor`, `earth`, `rock`, `scree` and `snow`, which earlier versions drew, are read as `checker`, with the repeat of a checker and, where the tint was white, that of a new map or layer) or `material` (the identity of a material, 16 hexadecimal digits), `repeat_m`, `tint`, `biome` (the `slot` of one of `ground.biomes`, absent for none), `automatic`, `amount`, `altitude`, and `slope` (each `[from, to, fade]`, absent where it bounds nothing), then the tables `tiling`, `near_detail` and `far_detail`, each absent where it is as a new layer has it ([above](#tiling-and-details)) |
 | `[planted]` | `trees`, a list of `[x, z, height]` with its species after it if one was picked (the slot of the biome times 8, plus the place of the tree), and `erased`, a list of `[x, z, radius]` |
 | `[[road_points]]` | `id`, `x`, `z`, and `height` for one that is not on the ground |
 | `[[roads]]` | `id`, `name`, `width_m`, `shoulder_m`, `slope`, `surface` (`asphalt`, `gravel` or `dirt`), `points` |

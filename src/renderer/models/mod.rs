@@ -16,7 +16,10 @@ use self::{
     materials::{MaterialEntry, ReadyMaterial, ShownEntry},
     textures::GpuTexture,
 };
-pub(super) use self::{loading::MAX_PARTS, materials::ShownTexture};
+pub(super) use self::{
+    loading::MAX_PARTS,
+    materials::{GroundMaterial, ShownTexture},
+};
 use super::layout::{BUFFER_COUNT, MODEL_MATERIALS, MODEL_PICTURES_SRV, PICTURES_PER_MATERIAL};
 use crate::{
     ecs::id::{MaterialId, ModelId},

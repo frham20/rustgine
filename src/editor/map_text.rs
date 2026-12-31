@@ -44,6 +44,9 @@
 //! amount = 1.0
 //! slope = [38.0, 90.0, 6.0] # from, to and fade, of each rule that bounds the layer
 //!
+//! [ground.layers.tiling]    # and `near_detail` and `far_detail`, where the layer
+//! method = "hex"            # does not have them as a new one does
+//!
 //! [[road_points]]
 //! id = 1
 //! x = 10.0
@@ -78,8 +81,8 @@ use crate::{
     terrain::{
         generator::hydrology::RiverParams,
         ground::{
-            Band, Ground, Layer, Look, CHECKER_LOOK, LAYERS, MAX_BIOMES, PLAIN_LOOK, REMOVED_LOOKS,
-            REPEAT_M, RULES,
+            Band, Detail, Ground, Layer, Look, Tiling, CHECKER_LOOK, DETAILS, LAYERS, MAX_BIOMES,
+            PLAIN_LOOK, REMOVED_LOOKS, REPEAT_M, RULES, TILING_METHODS,
         },
         map::TerrainMap,
         paint::Paint,
@@ -230,7 +233,79 @@ fn layer_table(layer: &Layer) -> Table {
             table[rule.key] = text_file::numbers(&[from, to, fade]);
         }
     }
+    // What a new layer has is not written.
+    if layer.tiling != Tiling::default() {
+        table["tiling"] = Item::Table(tiling_table(&layer.tiling));
+    }
+    for (detail, kind) in layer.details.iter().zip(&DETAILS) {
+        if *detail != kind.new {
+            table[kind.key] = Item::Table(detail_table(detail));
+        }
+    }
     table
+}
+
+fn tiling_table(tiling: &Tiling) -> Table {
+    let mut table = Table::new();
+    for (method, key, _) in TILING_METHODS {
+        if method == tiling.method {
+            table["method"] = text_file::text(key);
+        }
+    }
+    table["patch"] = text_file::number(tiling.patch);
+    table["rotation"] = text_file::number(tiling.rotation_deg);
+    table["offset"] = text_file::number(tiling.offset);
+    table["sharpness"] = text_file::number(tiling.sharpness);
+    table
+}
+
+fn read_tiling(mut table: Reader, tiling: &mut Tiling) -> Result<(), String> {
+    if let Some(named) = table.text("method")? {
+        let found = TILING_METHODS.iter().find(|(_, key, _)| *key == named);
+        let Some(&(method, ..)) = found else {
+            return Err(table.wrong("method", "\"shifted\" or \"hex\""));
+        };
+        tiling.method = method;
+    }
+    table.number("patch", &mut tiling.patch)?;
+    table.number("rotation", &mut tiling.rotation_deg)?;
+    table.number("offset", &mut tiling.offset)?;
+    table.number("sharpness", &mut tiling.sharpness)?;
+    table.finish()
+}
+
+fn detail_table(detail: &Detail) -> Table {
+    let mut table = Table::new();
+    table["enabled"] = text_file::flag(detail.enabled);
+    if let Some(id) = detail.material {
+        table["material"] = text_file::identity(id.bits());
+    }
+    table["repeat_m"] = text_file::number(detail.repeat_m);
+    table["rotation"] = text_file::number(detail.rotation_deg);
+    table["relief"] = text_file::number(detail.relief);
+    table["color"] = text_file::number(detail.color);
+    table["roughness"] = text_file::number(detail.roughness);
+    let Band { from, to, fade } = detail.distance;
+    table["distance"] = text_file::numbers(&[from, to, fade]);
+    table
+}
+
+fn read_detail(mut table: Reader, detail: &mut Detail) -> Result<(), String> {
+    table.flag("enabled", &mut detail.enabled)?;
+    if let Some(id) = table.identity("material")?.and_then(MaterialId::from_bits) {
+        detail.material = Some(id);
+    }
+    table.number("repeat_m", &mut detail.repeat_m)?;
+    table.number("rotation", &mut detail.rotation_deg)?;
+    table.number("relief", &mut detail.relief)?;
+    table.number("color", &mut detail.color)?;
+    table.number("roughness", &mut detail.roughness)?;
+    let Band { from, to, fade } = detail.distance;
+    let mut distance = [from, to, fade];
+    table.numbers("distance", &mut distance)?;
+    let [from, to, fade] = distance;
+    detail.distance = Band { from, to, fade };
+    table.finish()
 }
 
 /// The ground of a map and whether it has paint, unless it is as a new map has it.
@@ -331,6 +406,14 @@ fn read_layer(mut table: Reader, ground: &Ground) -> Result<Layer, String> {
         if !numbers[0].is_nan() {
             let [from, to, fade] = numbers;
             *band = Some(Band { from, to, fade });
+        }
+    }
+    if let Some(tiling) = table.table("tiling")? {
+        read_tiling(tiling, &mut layer.tiling)?;
+    }
+    for (detail, kind) in layer.details.iter_mut().zip(&DETAILS) {
+        if let Some(table) = table.table(kind.key)? {
+            read_detail(table, detail)?;
         }
     }
     // Maps of earlier versions have rules and patches that there are no longer.
@@ -826,7 +909,7 @@ mod tests {
     use crate::{
         ecs::id::MaterialId,
         terrain::{
-            ground::{BASE_SLOT, SLOPE},
+            ground::{TilingMethod, BASE_SLOT, FAR, SLOPE},
             map::DirtyRect,
         },
     };
@@ -853,6 +936,11 @@ mod tests {
         let mut track = Layer::new(9, "Track".to_owned());
         track.tint = [0.5, 0.25, 0.125];
         track.biome = Some(5);
+        track.tiling.method = TilingMethod::Hex;
+        track.tiling.rotation_deg = 15.0;
+        track.details[FAR].enabled = true;
+        track.details[FAR].material = Some(MaterialId::random());
+        track.details[FAR].distance.from = 80.0;
         let mut heath = Biome {
             name: "Heath".to_owned(),
             ..Biome::default()

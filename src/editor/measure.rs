@@ -19,6 +19,7 @@ use crate::{
     roads::network::{Place, RoadNetwork, Style, Surface},
     terrain::{
         generator::{generate, GeneratorParams, Progress},
+        ground::TilingMethod,
         map::TerrainMap,
     },
     AppResult,
@@ -503,6 +504,18 @@ impl Measure {
                     "god_rays" => renderer.effects().god_rays = false,
                     "lights" => renderer.effects().lights = false,
                     "dof" => renderer.dof().enabled = false,
+                    "details" => {
+                        for layer in &mut state.map.ground.layers {
+                            for detail in &mut layer.details {
+                                detail.enabled = false;
+                            }
+                        }
+                    }
+                    "hex" => {
+                        for layer in &mut state.map.ground.layers {
+                            layer.tiling.method = TilingMethod::Shifted;
+                        }
+                    }
                     "grass" => {
                         if let Some(grass) = renderer.grass_settings() {
                             grass.enabled = false;

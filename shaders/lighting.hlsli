@@ -3,7 +3,7 @@
 // A layer of the ground has a slot, and `GROUND_VECTORS` vectors of the frame say what
 // it is, as many as `GROUND_VECTORS` of `src/scene.rs`.
 static const uint GROUND_LAYERS = 16;
-static const uint GROUND_VECTORS = 5;
+static const uint GROUND_VECTORS = 12;
 
 cbuffer Frame : register(b0) {
     column_major float4x4 viewProjection;

@@ -17,7 +17,11 @@ use crate::{
         tools::paint_tool::{Mode, MAX_RADIUS_M, MAX_STRENGTH, MIN_RADIUS_M, MIN_STRENGTH},
         EditorState,
     },
-    terrain::ground::{Ground, Layer, Look, LAYERS, REPEAT_RANGE, RULES},
+    terrain::ground::{
+        Ground, Layer, Look, TilingMethod, DETAILS, DETAIL_DISTANCE_RANGE, DETAIL_FADE_RANGE,
+        DETAIL_RELIEF_RANGE, DETAIL_ROTATION_RANGE, LAYERS, PATCH_RANGE, REPEAT_RANGE, RULES,
+        TILE_ROTATION_RANGE, TILING_METHODS,
+    },
 };
 
 /// The gamma that the colour of the picker is shown with.
@@ -44,6 +48,14 @@ pub fn draw(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
     }
     if section(ui, "Look##ground_look", true) {
         look(ui, state, shell);
+    }
+    if section(ui, "Tiling##ground_tiling", false) {
+        tiling(ui, state);
+    }
+    for (which, kind) in DETAILS.iter().enumerate() {
+        if section(ui, &format!("{}##ground_{}", kind.name, kind.key), false) {
+            detail(ui, state, which);
+        }
     }
     if section(ui, "Placement##ground_placement", true) {
         placement(ui, state);
@@ -281,6 +293,199 @@ fn look(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
         layer.tint = shown.map(|value| value.powf(GAMMA));
     }
     tooltip(ui, "Multiplies the look.");
+    state.edit_ground(ground);
+}
+
+/// How the picked layer hides that its material repeats.
+fn tiling(ui: &Ui, state: &mut EditorState) {
+    let mut ground = state.map.ground.clone();
+    let slot = state.ground.layer;
+    let Some(layer) = ground.layer_mut(slot) else {
+        return;
+    };
+    let column = value_column(ui, &["Sharpness"]);
+    let _bare = ui.disabled(layer.look.is_bare());
+    let tiling = &mut layer.tiling;
+    let names = TILING_METHODS.map(|(_, _, name)| name);
+    let found = TILING_METHODS
+        .iter()
+        .position(|&(method, ..)| method == tiling.method);
+    let mut chosen = found.unwrap_or(0);
+    label(ui, column, "Method");
+    ui.combo(&format!("##tiling_method{slot}"), &mut chosen, &names);
+    tooltip(
+        ui,
+        "How the repeats of the material are hidden. Shifted copies go into each other every \
+         few repeats. Hex tiles are each shifted and turned by their own amount.",
+    );
+    tiling.method = TILING_METHODS[chosen].0;
+    {
+        let _shifted = ui.disabled(tiling.method != TilingMethod::Hex);
+        label(ui, column, "Tile size");
+        let [least, most] = PATCH_RANGE;
+        let id = format!("##tiling_patch{slot}");
+        logarithmic(ui, &id, least, most, "%.2f", &mut tiling.patch);
+        tooltip(
+            ui,
+            "The repeats of the material between the centres of two tiles.",
+        );
+        label(ui, column, "Rotation");
+        let [least, most] = TILE_ROTATION_RANGE;
+        let id = format!("##tiling_rotation{slot}");
+        slider(ui, &id, least, most, "%.0f deg", &mut tiling.rotation_deg);
+        tooltip(
+            ui,
+            "Each tile is turned by up to this either way. 0 keeps a material with a \
+             direction, such as rock strata.",
+        );
+        label(ui, column, "Offset");
+        let id = format!("##tiling_offset{slot}");
+        slider(ui, &id, 0.0, 1.0, "%.2f", &mut tiling.offset);
+        tooltip(
+            ui,
+            "The share of a repeat by which each tile is shifted at most.",
+        );
+        label(ui, column, "Sharpness");
+        let id = format!("##tiling_sharpness{slot}");
+        slider(ui, &id, 0.0, 1.0, "%.2f", &mut tiling.sharpness);
+        tooltip(ui, "How sharply the tiles give way to each other.");
+    }
+    state.edit_ground(ground);
+}
+
+/// A detail of the picked layer: its material, scale, strengths and distances.
+fn detail(ui: &Ui, state: &mut EditorState, which: usize) {
+    let mut ground = state.map.ground.clone();
+    let slot = state.ground.layer;
+    let Some(layer) = ground.layer_mut(slot) else {
+        return;
+    };
+    let checker = layer.look == Look::Checker;
+    if checker {
+        ui.text_wrapped("A checker has no detail: give the layer a material or a plain colour.");
+    }
+    let _checker = ui.disabled(checker);
+    let kind = &DETAILS[which];
+    let detail = &mut layer.details[which];
+    let key = kind.key;
+    let column = value_column(ui, &["Roughness"]);
+    toggle(
+        ui,
+        column,
+        "Enabled",
+        &format!("##{key}_enabled{slot}"),
+        &mut detail.enabled,
+    );
+    tooltip(ui, kind.help);
+    let _off = ui.disabled(!detail.enabled);
+    // None, then the materials of the library.
+    let mut choices = vec![None];
+    let mut candidates = vec![Candidate::named("None")];
+    choices.extend(state.materials.entries().iter().map(|entry| Some(entry.id)));
+    candidates.extend(thumbnails::materials(&state.materials, &state.textures));
+    let known = choices.iter().position(|&choice| choice == detail.material);
+    label(ui, column, "Material");
+    let picked = ui.reference(
+        &format!("##{key}_material{slot}"),
+        "Select a material",
+        &candidates,
+        known.ok_or("Missing material"),
+    );
+    if let Some(picked) = picked {
+        detail.material = choices[picked];
+    }
+    tooltip(
+        ui,
+        "The material of the Asset Library that is laid over the layer. Its normal map gives \
+         the relief; its colour and roughness vary those of the layer around their average.",
+    );
+    let id = |name: &str| format!("##{key}_{name}{slot}");
+    label(ui, column, "Repeat");
+    let [least, most] = kind.repeat_range;
+    logarithmic(
+        ui,
+        &id("repeat"),
+        least,
+        most,
+        "%.2f m",
+        &mut detail.repeat_m,
+    );
+    tooltip(ui, "The metres that one repeat of the detail covers.");
+    label(ui, column, "Rotation");
+    let [least, most] = DETAIL_ROTATION_RANGE;
+    slider(
+        ui,
+        &id("rotation"),
+        least,
+        most,
+        "%.0f deg",
+        &mut detail.rotation_deg,
+    );
+    label(ui, column, "Relief");
+    let [least, most] = DETAIL_RELIEF_RANGE;
+    slider(ui, &id("relief"), least, most, "%.2f", &mut detail.relief);
+    tooltip(
+        ui,
+        "Multiplies the relief of the normal map of the material.",
+    );
+    label(ui, column, "Color");
+    slider(ui, &id("color"), 0.0, 1.0, "%.2f", &mut detail.color);
+    tooltip(
+        ui,
+        "How much the colour of the layer varies as that of the material does. Its average \
+         stays. Needs a colour texture with mipmaps.",
+    );
+    label(ui, column, "Roughness");
+    slider(
+        ui,
+        &id("roughness"),
+        0.0,
+        1.0,
+        "%.2f",
+        &mut detail.roughness,
+    );
+    tooltip(
+        ui,
+        "How much the roughness varies as that of the material does. Needs a roughness \
+         texture with mipmaps.",
+    );
+    ui.space();
+    ui.separator("Distance from the camera");
+    let [least, most] = DETAIL_DISTANCE_RANGE;
+    let distance = &mut detail.distance;
+    let mut shown = *distance;
+    label(ui, column, "From");
+    logarithmic(ui, &id("from"), least, most, "%.0f m", &mut shown.from);
+    tooltip(
+        ui,
+        "Where the detail comes. At the lowest value, it starts at the camera.",
+    );
+    label(ui, column, "To");
+    logarithmic(ui, &id("to"), least, most, "%.0f m", &mut shown.to);
+    tooltip(
+        ui,
+        "Where the detail goes. At the highest value, it does not go.",
+    );
+    label(ui, column, "Fade");
+    let [sharpest, softest] = DETAIL_FADE_RANGE;
+    logarithmic(
+        ui,
+        &id("fade"),
+        sharpest,
+        softest,
+        "%.1f m",
+        &mut shown.fade,
+    );
+    tooltip(
+        ui,
+        "Half of the metres over which the detail comes and goes.",
+    );
+    // The bound that is moved takes the other with it.
+    if shown.from > distance.from {
+        shown.to = shown.to.max(shown.from);
+    }
+    shown.from = shown.from.min(shown.to);
+    *distance = shown;
     state.edit_ground(ground);
 }
 

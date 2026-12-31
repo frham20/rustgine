@@ -43,7 +43,8 @@ GeologySurface groundSurfaceAt(float3 p, float3 n, bool painted) {
     float3 w = planeShares(n);
     // The blades grow where the layers have grass.
     float grass = grassShare(shares);
-    float distanceBlend = smoothstep(8.0, 38.0, distance(camera.xyz, p));
+    float away = distance(camera.xyz, p);
+    float distanceBlend = smoothstep(8.0, 38.0, away);
     // This blend stands for the blades at a distance, and goes with them.
     float canopyGrass = grassOff != 0 ? 0 : 0.58 * distanceBlend * grass;
 
@@ -69,12 +70,17 @@ GeologySurface groundSurfaceAt(float3 p, float3 n, bool painted) {
             base += share * tint * checker(q / scale, qx / scale, qy / scale);
             roughness += share * 0.95;
         } else {
-            LayerSample one = layerTriplanar(slot, p, dx, dy, w);
+            float2 shown;
+            [unroll] for (uint detail = 0; detail < GROUND_DETAILS; ++detail) {
+                shown[detail] = bandWeight(away, layerData(slot, GROUND_DETAIL + DETAIL_VECTORS * detail + 2));
+            }
+            LayerSample one = layerTriplanar(slot, p, dx, dy, w, shown);
             // Where grass grows on it, it takes the green of the blades as they thin.
             if (layerGrass(slot)) {
                 one.color = tintMeadow(lerp(one.color, MEADOW_CANOPY_COLOR, canopyGrass), layerGrassColor(slot));
             }
-            own += share * one.color;
+            // Over the grass, or the canopy would hide what the details vary.
+            own += share * one.color * one.variation;
             gradient += share * one.gradient;
             roughness += share * one.roughness;
         }
