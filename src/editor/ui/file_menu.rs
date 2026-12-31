@@ -173,6 +173,7 @@ pub(in crate::editor) fn replace(state: &mut EditorState, map: TerrainMap, path:
     state.path = path;
     state.mark_replaced();
     state.unsaved = false;
+    state.map_opened = true;
 }
 
 /// Whether the current map may be thrown away. If it has unsaved changes, this

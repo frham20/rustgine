@@ -15,7 +15,7 @@ use crate::{
 };
 use std::{
     cell::{Cell, RefCell},
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     hash::{DefaultHasher, Hash, Hasher},
     sync::Arc,
 };
@@ -530,8 +530,10 @@ struct Picking {
 /// Builds the forms of a frame.
 #[derive(Default)]
 pub struct Ui {
-    /// The sections and the rows that were opened or closed.
+    /// The sections that were opened or closed.
     open: RefCell<HashMap<Id, bool>>,
+    /// The rows of the trees that are open; the others are folded.
+    open_lines: RefCell<HashSet<Id>>,
     events: RefCell<Vec<Event>>,
     /// The control that is being dragged or typed in.
     pub held: Cell<Option<Id>>,
@@ -1192,9 +1194,12 @@ impl Ui {
         });
         if actions.toggled {
             // The line shows it from the next frame on.
-            self.open
-                .borrow_mut()
-                .insert(line.id, !line.open.unwrap_or(true));
+            let mut open = self.open_lines.borrow_mut();
+            if line.open == Some(true) {
+                open.remove(&line.id);
+            } else {
+                open.insert(line.id);
+            }
         }
         let mut rows = self.rows.borrow_mut();
         if let Some(Control::Lines(lines)) = rows
@@ -1233,15 +1238,19 @@ impl Ui {
         hasher.finish() | 1
     }
 
-    /// Whether what is under a line shows. It does until the line is closed.
+    /// Whether what is under a line shows. It does not until the line is opened.
     pub fn is_line_open(&self, key: impl Hash) -> bool {
-        let id = self.line_id(key);
-        self.open.borrow().get(&id).copied().unwrap_or(true)
+        self.open_lines.borrow().contains(&self.line_id(key))
     }
 
     /// Shows what is under a line, from the next frame on.
     pub fn open_line(&self, key: impl Hash) {
-        self.open.borrow_mut().insert(self.line_id(key), true);
+        self.open_lines.borrow_mut().insert(self.line_id(key));
+    }
+
+    /// Folds every row of the trees of this window.
+    pub fn close_lines(&self) {
+        self.open_lines.borrow_mut().clear();
     }
 
     /// Room for the engine to draw in, in interface units. Returns where the interface

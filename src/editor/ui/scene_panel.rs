@@ -151,6 +151,10 @@ impl Menus {
 /// entities.
 pub fn draw(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
     ui.panel(Panel::Scene, || {
+        // The tree of another map starts folded.
+        if std::mem::take(&mut state.map_opened) {
+            ui.close_lines();
+        }
         // The row whose name is being typed has to show.
         if let Some(id) = shell
             .entity_ui

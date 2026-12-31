@@ -187,6 +187,9 @@ pub struct EditorState {
     pub paint_change: Option<DirtyRect>,
     /// The map has changed since it was last loaded or saved.
     pub unsaved: bool,
+    /// Another map took the place of the one that was open, and the Scene panel has not
+    /// folded its tree for it yet.
+    pub map_opened: bool,
     /// The state of the File menu.
     files: ui::file_menu::FileMenu,
     /// The state of the generation panel.
@@ -245,6 +248,7 @@ impl EditorState {
             tree_change: None,
             paint_change: None,
             unsaved: false,
+            map_opened: false,
             files: Default::default(),
             generation: Default::default(),
             spacing_m: None,
