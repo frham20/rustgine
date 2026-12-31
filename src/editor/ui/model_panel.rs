@@ -54,9 +54,6 @@ pub fn draw(
         ui.space();
         let busy = library.is_busy(id);
         let working = library.working().is_some();
-        if busy {
-            ui.text_dim("The model is being changed...");
-        }
         let source = library.source(id).unwrap_or_default().to_owned();
         let folder = library.folder_written(id);
         // Before the model is read, for a path that leads nowhere to be set right.

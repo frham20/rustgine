@@ -317,7 +317,15 @@ pub fn panels(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
     }
     menus(ui, state, shell);
     if shell.status_bar {
-        let (left, right) = status(state, shell);
+        let (mut left, right) = status(state, shell);
+        // A model that is imported or changed is said here, whatever is open, and not
+        // by its panel, which the line would push down.
+        if let Some(doing) = state.models.working() {
+            if !left.is_empty() {
+                left.push_str("   |   ");
+            }
+            left.push_str(doing);
+        }
         ui.status(left, right);
     }
     dialogs(ui, state, &mut shell.library);
