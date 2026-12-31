@@ -11,7 +11,7 @@ use super::{
     transparency::GlassTargets,
     WIREFRAME_BACKGROUND,
 };
-use crate::{gpu::*, scene::TransparencyQuality};
+use crate::{gpu::*, profiler::memory::Category, scene::TransparencyQuality};
 use windows::{
     core::Result,
     Win32::Graphics::{Direct3D12::*, Dxgi::Common::*},
@@ -61,6 +61,7 @@ unsafe fn create_bloom_target(
     );
     desc.MipLevels = levels as u16;
     let bloom = resource(device, D3D12_HEAP_TYPE_DEFAULT, &desc, SAMPLE_STATE, None)?;
+    label(&bloom, "Bloom chain", Category::Targets);
     for level in 0..levels {
         let target = D3D12_RENDER_TARGET_VIEW_DESC {
             Format: SCENE_FORMAT,
@@ -181,6 +182,7 @@ impl Targets {
             SAMPLE_STATE,
             Some(&clear),
         )?;
+        label(&color, "Scene colour", Category::Targets);
         device.CreateRenderTargetView(&color, None, rtv.cpu(COLOR_RTV));
         device.CreateShaderResourceView(&color, None, srv.cpu(COLOR_SRV));
         let color_copy = resource(
@@ -190,6 +192,7 @@ impl Targets {
             SAMPLE_STATE,
             None,
         )?;
+        label(&color_copy, "Copy of the scene colour", Category::Targets);
         device.CreateShaderResourceView(&color_copy, None, srv.cpu(COLOR_COPY_SRV));
         let water = resource(
             device,
@@ -206,6 +209,7 @@ impl Targets {
                 Anonymous: D3D12_CLEAR_VALUE_0 { Color: [0.0; 4] },
             }),
         )?;
+        label(&water, "Water surface", Category::Targets);
         device.CreateRenderTargetView(&water, None, rtv.cpu(WATER_RTV));
         device.CreateShaderResourceView(&water, None, srv.cpu(WATER_SRV));
         let clouds = create_cloud_targets(device, rtv, srv, [width, height], cloud_divisor)?;
@@ -221,6 +225,7 @@ impl Targets {
             SAMPLE_STATE,
             None,
         )?;
+        label(&god_rays, "God rays", Category::Targets);
         device.CreateRenderTargetView(&god_rays, None, rtv.cpu(GOD_RAYS_RTV));
         device.CreateShaderResourceView(&god_rays, None, srv.cpu(GOD_RAYS_SRV));
         let mut gbuffer = Vec::with_capacity(GBUFFER_FORMATS.len());
@@ -240,6 +245,11 @@ impl Targets {
                     Anonymous: D3D12_CLEAR_VALUE_0 { Color: [0.0; 4] },
                 }),
             )?;
+            label(
+                &attachment,
+                ["G-buffer albedo", "G-buffer normals"][i],
+                Category::Targets,
+            );
             device.CreateRenderTargetView(&attachment, None, rtv.cpu(GBUFFER_RTV + i));
             device.CreateShaderResourceView(&attachment, None, srv.cpu(GBUFFER_SRV + i));
             gbuffer.push(attachment);
@@ -256,6 +266,7 @@ impl Targets {
             D3D12_RESOURCE_STATE_DEPTH_WRITE,
             Some(&depth_clear(CAMERA_DEPTH_CLEAR)),
         )?;
+        label(&depth, "Scene depth", Category::Targets);
         create_depth_views(device, &depth, dsv.cpu(DEPTH_DSV), srv.cpu(DEPTH_SRV));
         let (bloom, bloom_sizes) = create_bloom_target(device, rtv, srv, picture)?;
         Ok(Self {
@@ -352,6 +363,7 @@ pub(super) unsafe fn create_shadow(
         SAMPLE_STATE,
         Some(&depth_clear(SHADOW_DEPTH_CLEAR)),
     )?;
+    label(&shadow, "Shadow cascades", Category::Shadows);
     for layer in 0..layers {
         let view = D3D12_DEPTH_STENCIL_VIEW_DESC {
             Format: DEPTH_FORMAT,

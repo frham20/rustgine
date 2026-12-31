@@ -20,6 +20,7 @@ Written for whoever changes the engine next. The rules of work (language, tests,
 | [VEHICLE.md](VEHICLE.md) | The Jeep of Play: suspension, tires, drivetrain, camera, the bones of the model of the player, placeholder |
 | [AIRPLANE.md](AIRPLANE.md) | The biplane of Play: controls, flight model, start and crash, the model of the entity |
 | [HELICOPTER.md](HELICOPTER.md) | The Huey of Play: controls, the pilot's help, flight model, crashes, the model of the entity |
+| [PROFILER.md](PROFILER.md) | The profiler of the editor: what its window shows, how the GPU, the CPU and the memory are measured |
 | [MCP.md](MCP.md) | The MCP server: connecting Claude Code to the editor, its tools and what they do to it |
 | [EDITOR.md](EDITOR.md) | Controls, panels, the Asset Library, tools, undo, Play mode, settings file, command line |
 | [FEATURES.md](FEATURES.md) | Every feature, where its code is and what its settings are |
@@ -49,6 +50,6 @@ Where to start for a change:
 | The flora of a map | BIOMES | `src/biomes/`, `src/renderer/scenery/forest.rs` |
 | A file of an asset | CONTENT | `src/content.rs`, `src/text_file.rs` |
 | A file or a saved setting | EDITOR, TERRAIN | `src/editor/persist.rs`, `src/editor/map_file.rs` |
-| Speed | PERFORMANCE | `src/editor/measure.rs`, `src/capture.rs` |
+| Speed | PERFORMANCE, PROFILER | `src/editor/measure.rs`, `src/renderer/timing.rs`, `src/profiler/` |
 
 **Keep these pages true:** a change that adds or alters a feature updates the page that describes it, in the same commit. They describe the present code; history belongs to git. The documents that they replaced (a developer guide, plans, a code review and a long performance log) are in the history of `docs/`.

@@ -5,8 +5,9 @@ use super::{
     forest::{stand_buffers, stands_of, Tile},
     FOREST_VIEW_COUNT,
 };
+use crate::profiler::memory::Category;
 use crate::{
-    gpu::{buffer, buffer_with_flags, transition, upload, upload_to_gpu_with_flags},
+    gpu::{buffer, buffer_with_flags, label, transition, upload, upload_to_gpu_with_flags},
     pipeline::INDEXED_INSTANCE_STRIDE,
     renderer::models::MAX_PARTS,
     terrain::map::TerrainMap,
@@ -79,6 +80,8 @@ impl Grove {
             D3D12_RESOURCE_STATE_COMMON,
             D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
         )?;
+        label(&instances, "Forest: trees", Category::Vegetation);
+        label(&commands, "Forest: draw commands", Category::Vegetation);
         Ok(Self {
             largest: largest_of(&forest),
             forest,

@@ -4,7 +4,7 @@
 use super::{batches::Placement, Models};
 use crate::{
     ecs::id::ModelId,
-    gpu::{buffer, upload},
+    gpu::{buffer, drew, upload},
     pipeline::ModelFaces,
     renderer::{
         layout::BUFFER_COUNT,
@@ -180,6 +180,7 @@ impl Models {
             for part in &level.parts {
                 let look = self.worn(ready, part.material as usize, None);
                 if !(look.transparent && self.see_through) {
+                    drew();
                     list.DrawIndexedInstanced(part.count, 1, part.first, 0, 0);
                 }
             }

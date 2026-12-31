@@ -10,6 +10,7 @@ use super::{
     targets::Targets,
     world::World,
 };
+use crate::profiler::memory::Category;
 use crate::{
     gpu::*,
     pipeline::{FRAGMENTS_ROOT, REACTIVE_FORMAT, WEIGHTED_FORMATS},
@@ -88,6 +89,17 @@ impl GlassTargets {
             device.CreateRenderTargetView(weighted, None, rtv.cpu(WEIGHTED_RTV + i));
             device.CreateShaderResourceView(weighted, None, srv.cpu(WEIGHTED_SRV + i));
         }
+        label(&sum, "Transparency: weighted colours", Category::Targets);
+        label(
+            &cover,
+            "Transparency: share that goes through",
+            Category::Targets,
+        );
+        label(
+            &reactive,
+            "Transparency: what FSR follows",
+            Category::Targets,
+        );
         device.CreateRenderTargetView(&reactive, None, rtv.cpu(REACTIVE_RTV));
         let lists = if quality.layers() > 0 {
             Some(Lists::new(device, srv, size, quality.room(size))?)
@@ -134,6 +146,12 @@ impl Lists {
         };
         let pool = storage(u64::from(room) * u64::from(FRAGMENT_BYTES))?;
         let count = storage(4)?;
+        label(
+            &heads,
+            "Transparency: heads of the lists",
+            Category::Targets,
+        );
+        label(&pool, "Transparency: fragments", Category::Targets);
         device.CreateUnorderedAccessView(&heads, None, None, srv.cpu(FRAGMENTS_UAV));
         let view = |format, elements, stride, flags| D3D12_UNORDERED_ACCESS_VIEW_DESC {
             Format: format,
@@ -246,10 +264,12 @@ impl World {
         if let Some(lists) = &glass.lists {
             list.SetGraphicsRootDescriptorTable(2, self.srv.gpu(FRAGMENTS_UAV));
             list.SetPipelineState(&resolve.layered);
+            drew();
             list.DrawInstanced(3, 1, 0, 0);
             lists.barrier(list);
         } else {
             list.SetPipelineState(&resolve.weighted);
+            drew();
             list.DrawInstanced(3, 1, 0, 0);
         }
         transition(

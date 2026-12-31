@@ -1,7 +1,7 @@
 //! The meshes of the scenery: the sea and the ranges around the map.
 
 use crate::{
-    gpu::upload_to_gpu,
+    gpu::{drew, upload_to_gpu},
     scene::Vertex,
     terrain::{
         map::{DirtyRect, TerrainMap},
@@ -116,6 +116,7 @@ impl GpuMesh {
 
     pub(super) unsafe fn draw(&self, list: &ID3D12GraphicsCommandList) {
         self.bind(list);
+        drew();
         list.DrawIndexedInstanced(self.count, 1, 0, 0, 0);
     }
 }

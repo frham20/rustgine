@@ -23,7 +23,7 @@ pub(super) use self::{
 use super::layout::{BUFFER_COUNT, MODEL_MATERIALS, MODEL_PICTURES_SRV, PICTURES_PER_MATERIAL};
 use crate::{
     ecs::id::{MaterialId, ModelId},
-    gpu::{buffer, transition, upload, Descriptors, SRV},
+    gpu::{buffer, drew, transition, upload, Descriptors, SRV},
     materials::Params,
     models::model::{Bone, Distances, Material, Model, Part, Shading, Skin, Vertex},
     pipeline::{
@@ -510,6 +510,7 @@ impl Models {
                 |_, drawn| {
                     if drawn && part < ready.gpu.part_count as usize {
                         let at = (part * views + view) as u64 * u64::from(INDEXED_INSTANCE_STRIDE);
+                        drew();
                         list.ExecuteIndirect(signature, 1, commands, at, None, 0);
                     }
                     part += 1;
@@ -766,6 +767,7 @@ impl Models {
                 &mut set,
                 |part, drawn| {
                     if drawn {
+                        drew();
                         list.DrawIndexedInstanced(part.count, copies, part.first, 0, 0);
                     }
                 },
@@ -809,6 +811,7 @@ impl Models {
                 &mut None,
                 |part, drawn| {
                     if drawn {
+                        drew();
                         list.DrawIndexedInstanced(part.count, 1, part.first, 0, 0);
                     }
                 },

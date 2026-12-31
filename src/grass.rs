@@ -3,7 +3,7 @@ mod compute;
 use self::compute::{GrassCompute, GrassWork, ARGUMENT_OFFSET};
 use crate::{
     biomes::biome::{GrassLook, DEFAULT_GRASS_COLOR},
-    gpu::{buffer, upload},
+    gpu::{buffer, drew, upload},
     pipeline::{SurfacePass, SurfacePipelines, GRASS_PATCHES_ROOT, GRASS_STATS_ROOT},
     scene::GrassBiome,
     terrain::{
@@ -364,6 +364,7 @@ impl Grass {
         );
         if let Some(indexed) = &self.indexed {
             list.IASetIndexBuffer(Some(&indexed.view));
+            drew();
             list.ExecuteIndirect(
                 &self.commands,
                 MAX_BLADES,
@@ -374,6 +375,7 @@ impl Grass {
             );
             list.IASetIndexBuffer(None);
         } else {
+            drew();
             list.ExecuteIndirect(
                 &self.commands,
                 1,

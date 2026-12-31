@@ -3,6 +3,10 @@
 use super::form::Ui;
 use super::panels::{count, grid, label, slider, spacing, tooltip, value_column, MAX_SEED};
 use crate::editor::EditorState;
+use crate::profiler::{
+    self,
+    heap::{self, Tag},
+};
 use crate::terrain::{
     generator::{erosion::ErosionParams, generate, hydrology::RiverParams, Preset, Progress},
     map::{TerrainMap, MAX_SIDE_M, MIN_SIDE_M},
@@ -49,7 +53,14 @@ pub fn start(state: &mut EditorState) {
     state.generation.failed = false;
     state.generation.job = Some(Job {
         progress,
-        worker: thread::spawn(move || generate(&params, &shared)),
+        worker: thread::Builder::new()
+            .name("Map generator".into())
+            .spawn(move || {
+                let _tag = heap::tagged(Tag::Terrain);
+                let _zone = profiler::zone("Generate the map");
+                generate(&params, &shared)
+            })
+            .expect("a thread for the generator"),
     });
 }
 

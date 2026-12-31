@@ -12,7 +12,7 @@
 
 ## A frame (`Renderer::record_scene` in `renderer/passes.rs`)
 
-| # | Pass | Code | Shaders | Skipped when | Timer (`GpuMark` interval) |
+| # | Pass | Code | Shaders | Skipped when | Time (`Section` of `renderer/timing.rs`, as `RG_MEASURE` names it) |
 |---|---|---|---|---|---|
 | 0 | Models: those that were loaded come in, the CPU chooses their copies and levels, their places are copied (a copy, no draw) | `Models::receive`, `Models::show`, `Models::prepare` ([MODELS](MODELS.md)) | | no model in the scene | |
 | 1 | The patches of the ground, chosen by the CPU for the camera and the cascades that are drawn ([TERRAIN](TERRAIN.md)) | `Terrain::prepare` | | | |

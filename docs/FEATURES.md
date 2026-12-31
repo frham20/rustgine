@@ -80,6 +80,10 @@ Settings › Transparency: **Enabled** (on; off draws the transparent materials 
 
 Max FPS 30 to 2 000 (60), shadow map 512 to 4096 (2048), terrain detail 256 to 768 cells around the camera drawn whole (256; RG: `RG_DETAIL`), camera speed (from the map size), Fly or Orbit camera in the Viewport ([EDITOR](EDITOR.md#camera-and-viewport)), HDR interface white and scene white 80 to 480 nits, peak 200 to 10 000 nits, with a calibration window (`ui/hdr_panel.rs`). Rendering mode Standard, Wireframe, Wireframe only.
 
+## Profiler — `profiler.rs`, `profiler/`, `renderer/timing.rs`, `editor/shell/profiler.rs`
+
+A window of the editor with the times of the GPU and of the CPU and the memory, by frame and by zone; captures, a reference to compare with, and effects to try without. Its settings (the tab, the limit of a spike, what is turned off) are not saved. See [PROFILER](PROFILER.md).
+
 ## Editing and world
 
 | Feature | Where | Page |

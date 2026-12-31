@@ -4,6 +4,7 @@
 //! and the layers of the ground.
 
 use crate::ecs::world::World;
+use crate::profiler::heap::{self, Tag};
 use crate::rivers::network::RiverNetwork;
 use crate::roads::network::RoadNetwork;
 use crate::terrain::{
@@ -249,6 +250,7 @@ impl History {
     /// Saves the samples of `rect` before they change. Call it before every write
     /// of the current edit.
     pub fn touch(&mut self, map: &TerrainMap, rect: DirtyRect) {
+        let _tag = heap::tagged(Tag::History);
         let max = rect.max.min(UVec2::splat(map.samples()));
         if rect.is_empty() || rect.min.cmpge(max).any() {
             return;
@@ -282,6 +284,7 @@ impl History {
 
     /// Saves the texels of `rect` before the current stroke paints them.
     pub fn touch_paint(&mut self, map: &TerrainMap, rect: DirtyRect) {
+        let _tag = heap::tagged(Tag::History);
         let side = map.paint.side();
         let max = rect.max.min(UVec2::splat(side));
         if rect.is_empty() || rect.min.cmpge(max).any() {
@@ -314,6 +317,7 @@ impl History {
     }
 
     fn commit_paint(&mut self, map: &TerrainMap) {
+        let _tag = heap::tagged(Tag::History);
         let Some(pending) = self.paint.take() else {
             return;
         };
@@ -343,6 +347,7 @@ impl History {
     /// Saves the layers of the ground before the current edit changes them. Call it
     /// before every such change: only the first call of an edit keeps anything.
     pub fn touch_ground(&mut self, map: &TerrainMap) {
+        let _tag = heap::tagged(Tag::History);
         if self.ground.is_none() {
             self.ground = Some(map.ground.clone());
         }
@@ -351,6 +356,7 @@ impl History {
     /// Ends the current edit of the layers, which becomes one undo step if it changed
     /// them.
     pub fn commit_ground(&mut self, map: &TerrainMap) {
+        let _tag = heap::tagged(Tag::History);
         if let Some(before) = self.ground.take() {
             if before != map.ground {
                 self.push(Step::Ground {
@@ -364,6 +370,7 @@ impl History {
     /// Takes a layer of the ground away, with what was painted with it, as one undo
     /// step.
     pub fn remove_layer(&mut self, map: &mut TerrainMap, slot: u8) {
+        let _tag = heap::tagged(Tag::History);
         self.commit(map);
         self.commit_ground(map);
         let other = Box::new(map.ground.clone());
@@ -402,6 +409,7 @@ impl History {
     /// Saves the placed trees and erased discs before the current edit changes
     /// them, and notes `area` as changed. Call it before every such write.
     pub fn touch_trees(&mut self, map: &TerrainMap, area: Area) {
+        let _tag = heap::tagged(Tag::History);
         match &mut self.trees {
             Some((_, changed)) => *changed = changed.union(area),
             None => self.trees = Some((map.trees.clone(), area)),
@@ -411,6 +419,7 @@ impl History {
     /// Saves the entities before the current edit changes them. Call it before
     /// every such change: only the first call of an edit keeps anything.
     pub fn touch_entities(&mut self, world: &World) {
+        let _tag = heap::tagged(Tag::History);
         if self.entities.is_none() {
             self.entities = Some(world.clone());
         }
@@ -419,6 +428,7 @@ impl History {
     /// Ends the current edit of the entities, which becomes one undo step if it
     /// changed them.
     pub fn commit_entities(&mut self, world: &World) {
+        let _tag = heap::tagged(Tag::History);
         if let Some(before) = self.entities.take() {
             if before != *world {
                 self.push(Step::Entities(Box::new(before)));
@@ -434,6 +444,7 @@ impl History {
     /// Saves the rivers before the current edit changes them. Call it before every such
     /// change: only the first call of an edit keeps anything.
     pub fn touch_rivers(&mut self, map: &TerrainMap) {
+        let _tag = heap::tagged(Tag::History);
         if self.rivers.is_none() {
             self.rivers = Some(map.courses.network().clone());
         }
@@ -441,6 +452,7 @@ impl History {
 
     /// Ends the current edit of the rivers, which becomes one undo step if it changed them.
     pub fn commit_rivers(&mut self, map: &TerrainMap) {
+        let _tag = heap::tagged(Tag::History);
         if let Some(before) = self.rivers.take() {
             if before != *map.courses.network() {
                 self.push(Step::Rivers(Box::new(before)));
@@ -451,6 +463,7 @@ impl History {
     /// Saves the roads before the current edit changes them. Call it before every such
     /// change: only the first call of an edit keeps anything.
     pub fn touch_roads(&mut self, map: &TerrainMap) {
+        let _tag = heap::tagged(Tag::History);
         if self.roads.is_none() {
             self.roads = Some(map.roads.network().clone());
         }
@@ -458,6 +471,7 @@ impl History {
 
     /// Ends the current edit of the roads, which becomes one undo step if it changed them.
     pub fn commit_roads(&mut self, map: &TerrainMap) {
+        let _tag = heap::tagged(Tag::History);
         if let Some(before) = self.roads.take() {
             if before != *map.roads.network() {
                 self.push(Step::Roads(Box::new(before)));
@@ -482,6 +496,7 @@ impl History {
 
     /// Ends the current edit, which becomes one undo step.
     pub fn commit(&mut self, map: &TerrainMap) {
+        let _tag = heap::tagged(Tag::History);
         self.commit_paint(map);
         if let Some((before, area)) = self.trees.take() {
             if before != map.trees {
@@ -520,6 +535,7 @@ impl History {
 
     /// Replaces the whole map as one undo step, for a generated or preset map.
     pub fn replace(&mut self, map: &mut TerrainMap, mut new: TerrainMap) -> DirtyRect {
+        let _tag = heap::tagged(Tag::History);
         self.commit(map);
         self.commit_rivers(map);
         self.commit_roads(map);

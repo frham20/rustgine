@@ -14,7 +14,7 @@ use self::meshes::{outer_ranges, GpuMesh};
 use super::models::{Drawing, Models, Scattered};
 use crate::{
     ecs::id::ModelId,
-    gpu::{transition, uav_barrier, Descriptors},
+    gpu::{drew, transition, uav_barrier, Descriptors},
     models::model::{Distances, MAX_LEVELS},
     pipeline::{SceneryPipelines, SurfacePass, FOREST_CONSTANTS, TREE_LIST_ROOT},
     scene::{Frame, SHADOW_CASCADES},
@@ -594,18 +594,22 @@ impl Landscape {
                 LODS_PER_VIEW as u32,
             );
             list.SetPipelineState(&self.pipes.count_forest);
+            drew();
             list.Dispatch(stands, views, 1);
             uav_barrier(list);
             list.SetPipelineState(&self.pipes.scan_forest);
+            drew();
             list.Dispatch(views, levels, 1);
             uav_barrier(list);
             list.SetPipelineState(&self.pipes.scatter_forest);
+            drew();
             list.Dispatch(stands, views, 1);
             transition(list, &grove.lists, uav, read);
             transition(list, &grove.commands, commands_before, uav);
             list.SetComputeRootUnorderedAccessView(5, grove.commands.GetGPUVirtualAddress());
             list.SetComputeRootShaderResourceView(7, model.part_table);
             list.SetPipelineState(&self.pipes.parts_forest);
+            drew();
             list.Dispatch(model.part_count, views, 1);
             transition(list, &grove.commands, uav, indirect);
             grove.culled = true;
@@ -630,6 +634,7 @@ impl Landscape {
             list.SetComputeRoot32BitConstant(3, grove.tree_count, 0);
             list.SetPipelineState(&self.pipes.anchor_trees);
             // A dispatch has at most 65535 groups.
+            drew();
             list.Dispatch(grove.tree_count.div_ceil(64).min(65_535), 1, 1);
             transition(list, &grove.instances, uav, srv);
         }

@@ -25,6 +25,7 @@ mod shadow_cache;
 mod shared;
 mod targets;
 mod terrain_textures;
+mod timing;
 mod transparency;
 mod upscaler;
 mod world;
@@ -43,12 +44,13 @@ use self::{
     presenter::{Displays, Presenter},
     preview::Previewer,
     shared::Shared,
+    timing::{section_milliseconds, Section},
     world::World,
 };
 use crate::{
     atmosphere::Atmosphere,
     camera::Camera,
-    capture::{Readback, SceneTimer},
+    capture::Readback,
     clouds::CloudSettings,
     display::{choose_device, supports_mesh_shaders, HdrLevels, HdrSettings, Output},
     dof::DofSettings,
@@ -56,6 +58,7 @@ use crate::{
     grass::{Grass, GrassSettings},
     interface::Texture,
     pipeline::Pipelines,
+    profiler,
     scene::{
         Animation, CloudQuality, Effects, LookSettings, SceneOptions, TransparencySettings,
         WaterSettings,
@@ -509,11 +512,9 @@ impl Renderer {
         fps_hud: [u32; 4],
     ) -> AppResult<()> {
         self.map.fit_targets(&mut self.gpu, self.window.size)?;
-        let i = self.begin_frame()?;
+        let i = self.begin_frame(capture.is_some())?;
         let display = self.window.display(self.hdr);
-        let timer = capture
-            .map(|_| SceneTimer::new(&self.gpu.device))
-            .transpose()?;
+        let view_zone = self.gpu.timing.zone(&self.gpu.list, "View");
         self.map.record_scene(
             &self.gpu,
             i,
@@ -525,14 +526,12 @@ impl Renderer {
             fps_hud,
             &[],
             &[],
-            timer.as_ref(),
         )?;
         let (device, list) = (&self.gpu.device, &self.gpu.list);
         let target = self.window.begin(list);
         self.map.record_output(&self.gpu, display.hdr, target);
-        if let Some(timer) = &timer {
-            timer.finish(list);
-        }
+        self.gpu.timing.stop(list, Section::Picture);
+        drop(view_zone);
         let scene = match capture {
             Some(_) => Some(self.record_scene_capture(i)?),
             None => None,
@@ -549,9 +548,8 @@ impl Renderer {
                 "Saved {}. Scene-linear RGB peak {peak:.3}, {count} pixels above 1.0.",
                 path.display()
             );
-            if let Some(timer) = timer {
-                self.report(&timer, scene.grass_counts.as_ref(), mode)?;
-            }
+            let times = self.collect_sections(i)?[0];
+            self.report(times, scene.grass_counts.as_ref(), mode)?;
         }
         self.check_debug()?;
         Ok(())
@@ -579,12 +577,12 @@ impl Renderer {
     /// Prints what a captured frame drew and how long its passes took.
     unsafe fn report(
         &self,
-        timer: &SceneTimer,
+        times: [f64; 10],
         grass_counts: Option<&ID3D12Resource>,
         mode: RenderMode,
     ) -> Result<()> {
         let [forest, anchor, grass_generate, shadows, surfaces, grass_ms, ground, clouds, resolve, output] =
-            timer.detail_milliseconds(self.gpu.queue.GetTimestampFrequency()?)?;
+            times;
         let prepare = forest + anchor;
         let scene_ms =
             prepare + grass_generate + shadows + surfaces + grass_ms + ground + clouds + resolve;
@@ -610,19 +608,42 @@ impl Renderer {
 
     /// Opens the command list of the next frame slot, once the GPU has done with the frame
     /// that used it last. Returns the slot.
-    unsafe fn begin_frame(&mut self) -> Result<usize> {
+    unsafe fn begin_frame(&mut self, captured: bool) -> Result<usize> {
         let i = self.slot;
         let slot = &mut self.gpu.slots[i];
-        self.gpu.timeline.wait(slot.fence_value)?;
+        {
+            let _wait = profiler::wait("Wait for the GPU");
+            self.gpu.timeline.wait(slot.fence_value)?;
+        }
+        // What the GPU did in the frame that last used the slot.
+        if let Some((frame, spans)) = self.gpu.timing.take(i, &self.gpu.queue)? {
+            profiler::gpu_results(frame, spans);
+        }
+        let slot = &mut self.gpu.slots[i];
         slot.staging.clear();
         slot.allocator.Reset()?;
         self.gpu.list.Reset(&slot.allocator, None)?;
+        let measured = profiler::recording() || self.measuring || captured;
+        self.gpu.timing.open(i, measured);
         Ok(i)
+    }
+
+    /// The time of each section of the views of the frame of slot `i`, that of the map
+    /// then that of the test patch. Its fence must have passed.
+    unsafe fn collect_sections(&mut self, i: usize) -> Result<[[f64; 10]; 2]> {
+        let Some((frame, spans)) = self.gpu.timing.take(i, &self.gpu.queue)? else {
+            return Ok([[0.0; 10]; 2]);
+        };
+        let times = ["View", "Test patch"].map(|view| section_milliseconds(&spans, view));
+        profiler::gpu_results(frame, spans);
+        Ok(times)
     }
 
     /// Submits the command list of the frame, whose back buffers are ready to be
     /// presented.
     unsafe fn submit_frame(&mut self) -> Result<()> {
+        let _zone = profiler::zone("Submit");
+        self.gpu.timing.finish(&self.gpu.list);
         self.gpu.list.Close()?;
         self.gpu
             .queue

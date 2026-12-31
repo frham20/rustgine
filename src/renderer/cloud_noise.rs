@@ -2,7 +2,10 @@ use super::{
     cloud_noise_data::DATA,
     sampled_texture::{rgba_mips, upload_mips},
 };
-use crate::gpu::texture;
+use crate::{
+    gpu::{label, texture},
+    profiler::memory::Category,
+};
 use windows::{
     core::Result,
     Win32::Graphics::{Direct3D12::*, Dxgi::Common::DXGI_FORMAT_R8G8B8A8_UNORM},
@@ -25,5 +28,7 @@ pub(super) unsafe fn load(
     desc.DepthOrArraySize = SIDE as u16;
     desc.MipLevels = (SIDE.ilog2() + 1) as u16;
     let data = rgba_mips(DATA.to_vec(), SIDE as usize, true);
-    upload_mips(device, list, srv, staging, &desc, &[&data])
+    let noise = upload_mips(device, list, srv, staging, &desc, &[&data])?;
+    label(&noise, "Cloud noise", Category::Sky);
+    Ok(noise)
 }

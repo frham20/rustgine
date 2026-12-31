@@ -23,6 +23,11 @@ use crate::{
     ecs::id::MaterialId,
     fps::pace_frame,
     interface::{Glyphs, Input, Picture, Sketch},
+    profiler::{
+        self,
+        heap::{self, Tag},
+        memory,
+    },
     renderer::{EditorFrame, ModelPreview, Preview, Renderer},
     scene::Animation,
     terrain::{floor::Floor, trees::Area, vista::VistaParams},
@@ -35,12 +40,17 @@ use std::{
     borrow::Cow,
     cell::RefCell,
     collections::HashMap,
+    mem::size_of,
     path::Path,
     sync::{atomic::Ordering::Relaxed, mpsc::Receiver, Arc},
     time::{Duration, Instant},
 };
 use windows::Win32::{
     Foundation::{HWND, LPARAM, RECT, WPARAM},
+    System::{
+        ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS_EX},
+        Threading::GetCurrentProcess,
+    },
     UI::{
         HiDpi::GetDpiForWindow,
         WindowsAndMessaging::{GetClientRect, IsIconic},
@@ -58,6 +68,8 @@ const VISTA_PAUSE: Duration = Duration::from_millis(250);
 /// them. The views are drawn at every frame.
 const PANELS_PERIOD: Duration = Duration::from_millis(33);
 const FPS_PERIOD: Duration = Duration::from_millis(500);
+/// Between two samples of the memory for the profiler.
+const MEMORY_PERIOD: Duration = Duration::from_secs(1);
 /// Between two looks at the window while it is minimised.
 const HIDDEN_PAUSE: Duration = Duration::from_millis(20);
 // The main window is shown once its view has been drawn for this long, which lets the
@@ -106,6 +118,56 @@ struct Screen {
     /// What goes over its view.
     picture: RefCell<Picture>,
     display_check: DisplayCheck,
+}
+
+/// Keeps what the process holds now, for the history of the profiler.
+unsafe fn sample_memory(renderer: &Renderer) {
+    let (video, budget) = renderer.video_memory().unwrap_or((0, 0));
+    let mut counters = PROCESS_MEMORY_COUNTERS_EX::default();
+    let read = GetProcessMemoryInfo(
+        GetCurrentProcess(),
+        std::ptr::from_mut(&mut counters).cast(),
+        size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32,
+    );
+    let process = match read {
+        Ok(()) => counters.PrivateUsage as u64,
+        Err(_) => 0,
+    };
+    memory::sample(video, budget, process);
+}
+
+/// What the history of the memory marks when it changes: the map that is open, how many
+/// were generated, and the size of the shadows.
+#[derive(PartialEq)]
+struct Marked {
+    path: Option<std::path::PathBuf>,
+    generated: u32,
+    shadow_size: u32,
+}
+
+impl Marked {
+    fn now(state: &EditorState, renderer: &Renderer) -> Self {
+        Self {
+            path: state.path.clone(),
+            generated: ui::generator_panel::installed(state),
+            shadow_size: renderer.shadow_size(),
+        }
+    }
+
+    /// Adds the marks of what changed since `before`.
+    fn mark(&self, before: &Self) {
+        if self.path != before.path {
+            let name = self.path.as_deref().and_then(Path::file_name);
+            let name = name.map_or("an untitled map".into(), |name| name.to_string_lossy());
+            memory::mark(format!("Opened {name}"));
+        }
+        if self.generated != before.generated {
+            memory::mark("Generated a map");
+        }
+        if self.shadow_size != before.shadow_size {
+            memory::mark(format!("Shadows of {}", self.shadow_size));
+        }
+    }
 }
 
 /// What the windows ask of the loop.
@@ -398,9 +460,12 @@ pub unsafe fn run(host: Host, renderer: &mut Renderer) -> AppResult<()> {
     let mut refining = true;
     // What the splash screen waits for: since when the loop runs, and draws the view.
     let (started, mut drawn) = (Instant::now(), None);
+    let (mut sampled, mut marked) = (None, Marked::now(&state, renderer));
     let result = (|| -> AppResult<()> {
         loop {
             before_frame();
+            profiler::next_frame();
+            let commands = profiler::zone("Windows and input");
             let asked = screen.receive(&mut shell, &mut persist);
             if asked.close && shell.playing.is_some() {
                 // What is saved now is the scene, not the game.
@@ -461,6 +526,8 @@ pub unsafe fn run(host: Host, renderer: &mut Renderer) -> AppResult<()> {
                 });
                 // There is nothing to draw, and so nothing to wait for.
                 link.set_ready();
+                // Nothing is drawn: there is no frame to tell of.
+                profiler::skip_frame();
                 std::thread::sleep(HIDDEN_PAUSE);
                 previous = Instant::now();
                 continue;
@@ -472,6 +539,7 @@ pub unsafe fn run(host: Host, renderer: &mut Renderer) -> AppResult<()> {
             if let (Some(size), Some(library)) = (library_size, &mut library) {
                 renderer.refresh_library(size, library.display_check.due(now))?;
             }
+            drop(commands);
             let seconds = now.duration_since(previous).as_secs_f32();
             previous = now;
             // A capture does not depend on how long its frames took.
@@ -491,6 +559,8 @@ pub unsafe fn run(host: Host, renderer: &mut Renderer) -> AppResult<()> {
                 shell.reset_layout();
             }
             let ui_started = Instant::now();
+            let panels = profiler::zone("Panels");
+            let interface = heap::tagged(Tag::Interface);
             let playing = shell.playing.is_some();
             let places = screen.link.places();
             shell.pane.scale = screen.scale();
@@ -511,6 +581,7 @@ pub unsafe fn run(host: Host, renderer: &mut Renderer) -> AppResult<()> {
                     camera_mode: shell.camera_mode,
                     layout_resets: shell.layout_resets,
                     library_requests: shell.library.requests,
+                    profiler_requests: shell.profiler_requests,
                     ..published
                 });
             }
@@ -532,6 +603,8 @@ pub unsafe fn run(host: Host, renderer: &mut Renderer) -> AppResult<()> {
             } else {
                 shell.library.pane.rect = None;
             }
+            drop((panels, interface));
+            let tools = profiler::zone("Views and tools");
             if alone {
                 shell.library.pane.scale = shell.pane.scale;
                 shell.library.pane.rect = shell.pane.rect;
@@ -563,6 +636,8 @@ pub unsafe fn run(host: Host, renderer: &mut Renderer) -> AppResult<()> {
             if let Some(measure) = measure.as_mut() {
                 measure.ui_ms = ui_started.elapsed().as_secs_f64() * 1000.0;
             }
+            drop(tools);
+            let scene = profiler::zone("Models and assets");
             // After the keys and the brush of this frame, so that the ground that
             // rises under the camera lifts it before it is drawn.
             shell.camera.keep_above(&Floor::new(&state.map));
@@ -649,6 +724,9 @@ pub unsafe fn run(host: Host, renderer: &mut Renderer) -> AppResult<()> {
                     .map(|library| library.picture.borrow()),
             ];
             let [main_glyphs, library_glyphs] = &glyphs;
+            drop(scene);
+            let drawing = profiler::zone("Draw");
+            let renderer_tag = heap::tagged(Tag::Renderer);
             refining = renderer.draw_editor(
                 EditorFrame {
                     main: pictures[0].as_deref(),
@@ -664,6 +742,8 @@ pub unsafe fn run(host: Host, renderer: &mut Renderer) -> AppResult<()> {
                 ],
             )?;
             drop(pictures);
+            drop((drawing, renderer_tag));
+            let files = profiler::zone("Files, imports and MCP requests");
             shell.lights_skipped = renderer.lights_skipped();
             if let Some(text) = shell.copy.take() {
                 link.copy(text);
@@ -690,7 +770,10 @@ pub unsafe fn run(host: Host, renderer: &mut Renderer) -> AppResult<()> {
                     state.files.report(error);
                 }
             }
+            drop(files);
             let update_started = Instant::now();
+            let edits = profiler::zone("Edits of the map");
+            let scenery_tag = heap::tagged(Tag::Scenery);
             // An import that asks something shows the window that asks it.
             if state.models.receive_question() {
                 shell.library.show();
@@ -720,12 +803,16 @@ pub unsafe fn run(host: Host, renderer: &mut Renderer) -> AppResult<()> {
             follow.edits(&mut state, &mut shell, renderer)?;
             // The scenery follows an edit after a pause, and a capture waits for it.
             let update_ms = update_started.elapsed().as_secs_f64() * 1000.0;
+            drop(edits);
             let settle_started = Instant::now();
+            let settling = profiler::zone("Scenery that follows");
             refining |= renderer.map().settle_map(Some(state.map.bedded_shared()))?;
             if let Some(mut patch) = renderer.patch() {
                 refining |= patch.settle_map(None)?;
             }
             let settle_ms = settle_started.elapsed().as_secs_f64() * 1000.0;
+            drop((settling, scenery_tag));
+            let after = profiler::zone("MCP watch and settings");
             let context = Context {
                 state: &mut state,
                 shell: &mut shell,
@@ -768,6 +855,14 @@ pub unsafe fn run(host: Host, renderer: &mut Renderer) -> AppResult<()> {
                 let windows = [Some(hwnd), library.as_ref().map(|library| library.hwnd)];
                 persist.save(false, windows, &mut shell, &mut state, renderer);
             }
+            drop(after);
+            if sampled.is_none_or(|at: Instant| at.elapsed() >= MEMORY_PERIOD) {
+                let _zone = profiler::zone("Memory of the process");
+                sample_memory(renderer);
+                let now_marked = Marked::now(&state, renderer);
+                now_marked.mark(&marked);
+                (sampled, marked) = (Some(Instant::now()), now_marked);
+            }
             frames += 1;
             let elapsed = counted.elapsed();
             if elapsed >= FPS_PERIOD {
@@ -775,6 +870,7 @@ pub unsafe fn run(host: Host, renderer: &mut Renderer) -> AppResult<()> {
                 (frames, counted) = (0, Instant::now());
             }
             if capture.is_none() {
+                let _wait = profiler::wait("Frame rate limit");
                 pace_frame(now, shell.settings.max_fps());
             }
             frame += 1;

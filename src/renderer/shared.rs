@@ -5,6 +5,7 @@ use super::{
     cloud_noise,
     layout::{BUFFER_COUNT, CLOUD_NOISE_SRV, TERRAIN_TEXTURES_SRV},
     terrain_textures,
+    timing::Timing,
     upscaler::Upscaler,
     DEFAULT_SHADOW_SIZE,
 };
@@ -13,6 +14,7 @@ use crate::{
     dof::DofSettings,
     gpu::{Descriptors, Timeline},
     pipeline::{Pipelines, ScenePipelines},
+    profiler::Bypass,
     scene::{
         CloudQuality, Effects, GodRaySettings, LookSettings, SceneOptions, TransparencySettings,
         WaterSettings,
@@ -64,6 +66,8 @@ pub(super) struct Shared {
     pub(super) upscaler: Option<Upscaler>,
     pub(super) upscaler_missing: String,
     textures: GroundTextures,
+    /// The zones of the GPU in the frames.
+    pub(super) timing: Timing,
 }
 
 impl Shared {
@@ -120,6 +124,7 @@ impl Shared {
             eprintln!("No upscaling: {upscaler_missing}.");
         }
         Ok(Self {
+            timing: Timing::new(&device)?,
             upscale,
             upscaler,
             upscaler_missing,
@@ -160,8 +165,10 @@ impl Shared {
     /// The size at which the scene of a picture of `picture` pixels is drawn, if it is
     /// upscaled.
     pub(super) fn upscaled_from(&self, picture: [u32; 2]) -> Option<[u32; 2]> {
-        (self.upscaler.is_some() && self.upscale.mode != UpscaleMode::Off)
-            .then(|| self.upscale.mode.render_size(picture))
+        (self.upscaler.is_some()
+            && self.upscale.mode != UpscaleMode::Off
+            && !Bypass::Upscaling.on())
+        .then(|| self.upscale.mode.render_size(picture))
     }
 
     /// Goes on without FSR, which failed.

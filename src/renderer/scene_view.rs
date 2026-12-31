@@ -6,22 +6,21 @@ use super::{
     layout::{SAMPLE_STATE, VIEW_RTV},
     preview::Preview,
     shared::Shared,
+    timing::Section,
     world::World,
     Guide, RenderMode, Renderer, RoadMark,
 };
 use crate::{
     camera::Camera,
-    capture::{Readback, SceneTimer},
+    capture::Readback,
     gpu::transition,
     interface::{Glyphs, Picture, Texture},
+    profiler,
     scene::{Animation, ModelInstance, SceneLight},
     AppResult,
 };
 use std::{path::Path, time::Instant};
-use windows::{
-    core::Result,
-    Win32::{Foundation::RECT, Graphics::Direct3D12::*},
-};
+use windows::Win32::{Foundation::RECT, Graphics::Direct3D12::*};
 
 // Display-referred sRGB.
 const BACKGROUND: f32 = 0.08;
@@ -70,8 +69,9 @@ impl World {
         i: usize,
         display: super::presenter::Display,
         view: &SceneView<'_>,
-        timer: Option<&SceneTimer>,
+        zone: &'static str,
     ) -> AppResult<bool> {
+        let _zone = gpu.timing.zone(&gpu.list, zone);
         self.ground_highlight = view.ground_highlight;
         self.keeps_ground = !view.road_marks.is_empty();
         if self.keeps_ground {
@@ -89,7 +89,6 @@ impl World {
             [0; 4],
             view.lights,
             view.models,
-            timer,
         )?;
         let color = self.view.as_ref().unwrap().color.clone();
         let color = &color;
@@ -103,9 +102,7 @@ impl World {
         let targets = self.targets.as_ref().unwrap();
         self.record_guides(gpu, i, display, targets, view.size, view.guides)?;
         self.record_road_marks(gpu, i, display, view.road_marks)?;
-        if let Some(timer) = timer {
-            timer.finish(&gpu.list);
-        }
+        gpu.timing.stop(&gpu.list, Section::Picture);
         transition(
             &gpu.list,
             color,
@@ -159,7 +156,8 @@ impl Renderer {
         if let Some(preview) = &preview {
             self.fit_preview(preview)?;
         }
-        let i = self.begin_frame()?;
+        let i = self.begin_frame(false)?;
+        let receiving = profiler::zone("Models that were loaded");
         let models = &mut self.map.scene.models;
         models.receive(&self.gpu.device, &self.gpu.queue, &self.map.srv, i)?;
         if let Some(world) = &mut self.patch {
@@ -168,28 +166,28 @@ impl Renderer {
         }
         let mut refining =
             matches!(preview, Some(Preview::Model(_) | Preview::Texture(_))) && models.loading();
+        drop(receiving);
         if let Some(preview) = &preview {
+            let _zone = profiler::zone("Preview");
+            let _gpu = self.gpu.timing.zone(&self.gpu.list, "Preview");
             self.record_preview(i, preview)?;
         }
-        let timer = |drawn: bool| -> Result<Option<SceneTimer>> {
-            (self.measuring && drawn)
-                .then(|| SceneTimer::new(&self.gpu.device))
-                .transpose()
-        };
-        let timers = [timer(view.is_some())?, timer(patch.is_some())?];
         if let Some(view) = &view {
-            refining |=
-                self.map
-                    .record_view(&self.gpu, i, main_display, view, timers[0].as_ref())?;
+            let _zone = profiler::zone("View");
+            refining |= self
+                .map
+                .record_view(&self.gpu, i, main_display, view, "View")?;
         }
         if let (Some(view), Some(world)) = (&patch, &mut self.patch) {
             // How far the grass is drawn is the same everywhere.
             if let (Some(grass), Some(like)) = (&mut world.scene.grass, &self.map.scene.grass) {
                 grass.settings = like.settings.with_looks(grass.settings.looks);
             }
-            refining |=
-                world.record_view(&self.gpu, i, library_display, view, timers[1].as_ref())?;
+            let _zone = profiler::zone("Test patch");
+            refining |= world.record_view(&self.gpu, i, library_display, view, "Test patch")?;
         }
+        let interface = profiler::zone("Interface over the views");
+        let interface_gpu = self.gpu.timing.zone(&self.gpu.list, "Interface");
         let mut readback = None;
         if let Some(picture) = frame.main {
             readback = self.compose(i, false, picture, main_glyphs, capture.is_some())?;
@@ -197,26 +195,27 @@ impl Renderer {
         if let Some(picture) = frame.library {
             self.compose(i, true, picture, library_glyphs, false)?;
         }
+        drop(interface_gpu);
+        drop(interface);
         self.submit_frame()?;
-        if frame.main.is_some() {
-            self.window.present()?;
-        }
-        if let Some(library) = self.library.as_ref().filter(|_| frame.library.is_some()) {
-            library.present()?;
+        {
+            let _present = profiler::wait("Present");
+            if frame.main.is_some() {
+                self.window.present()?;
+            }
+            if let Some(library) = self.library.as_ref().filter(|_| frame.library.is_some()) {
+                library.present()?;
+            }
         }
         self.end_frame(i)?;
-        if timers.iter().any(Option::is_some) {
+        if self.measuring && (view.is_some() || patch.is_some()) {
             self.last_record_ms = started.elapsed().as_secs_f64() * 1000.0;
             self.gpu.timeline.wait(self.gpu.slots[i].fence_value)?;
-            let frequency = self.gpu.queue.GetTimestampFrequency()?;
-            let [view, patch] = timers;
-            if let Some(timer) = view {
-                self.last_gpu_ms = timer.detail_milliseconds(frequency)?;
+            let [main, test_patch] = self.collect_sections(i)?;
+            if view.is_some() {
+                self.last_gpu_ms = main;
             }
-            self.last_patch_ms = match patch {
-                Some(timer) => timer.detail_milliseconds(frequency)?.iter().sum(),
-                None => 0.0,
-            };
+            self.last_patch_ms = test_patch.iter().sum();
         }
         if let (Some(path), Some(readback)) = (capture, readback) {
             self.gpu.timeline.wait(self.gpu.slots[i].fence_value)?;

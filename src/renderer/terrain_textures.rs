@@ -1,4 +1,7 @@
-use crate::gpu::texture;
+use crate::{
+    gpu::{label, texture},
+    profiler::memory::Category,
+};
 use windows::{
     core::{Error, Result},
     Win32::{
@@ -58,5 +61,7 @@ pub(super) unsafe fn load(
         .iter()
         .map(|tile| mip_data(tile))
         .collect::<Result<Vec<_>>>()?;
-    super::sampled_texture::upload_mips(device, list, srv, staging, &desc, &layers)
+    let tiles = super::sampled_texture::upload_mips(device, list, srv, staging, &desc, &layers)?;
+    label(&tiles, "Ground tiles", Category::Terrain);
+    Ok(tiles)
 }

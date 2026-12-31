@@ -23,6 +23,7 @@ use super::{
 use crate::{
     clouds::Drift,
     gpu::*,
+    profiler::memory::Category,
     scene::{CloudPast, Frame, MOVING_SHADOW_SIZE, SHADOW_CASCADES},
     terrain::map::TerrainMap,
 };
@@ -152,6 +153,7 @@ impl World {
             SAMPLE_STATE,
             Some(&depth_clear(SHADOW_DEPTH_CLEAR)),
         )?;
+        label(&moving_shadow, "Shadows of what moves", Category::Shadows);
         create_depth_views(
             device,
             &moving_shadow,
@@ -170,6 +172,7 @@ impl World {
             SAMPLE_STATE,
             None,
         )?;
+        label(&cloud_shadow, "Cloud shadows", Category::Sky);
         device.CreateRenderTargetView(&cloud_shadow, None, rtv.cpu(CLOUD_SHADOW_RTV));
         device.CreateShaderResourceView(&cloud_shadow, None, srv.cpu(CLOUD_SHADOW_SRV));
         let [width, height] = HORIZON_SIZE;
@@ -185,6 +188,7 @@ impl World {
             SAMPLE_STATE,
             None,
         )?;
+        label(&horizon, "Air at the horizon", Category::Sky);
         device.CreateRenderTargetView(&horizon, None, rtv.cpu(HORIZON_RTV));
         device.CreateShaderResourceView(&horizon, None, srv.cpu(HORIZON_SRV));
         Ok(Self {
@@ -299,6 +303,7 @@ impl World {
             SAMPLE_STATE,
             None,
         )?;
+        label(&color, "Picture of the view", Category::Targets);
         gpu.device
             .CreateRenderTargetView(&color, None, self.rtv.cpu(VIEW_RTV));
         let view = self.view.insert(ViewTarget {

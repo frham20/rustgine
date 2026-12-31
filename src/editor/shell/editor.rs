@@ -6,7 +6,7 @@ use super::{
     form_view::FormView,
     link::Layouts,
     menus::fill_menu,
-    open_library,
+    open_library, open_profiler, profiler,
     splash::{self, Splash},
     window, Command, Link, Places, Shared,
 };
@@ -70,6 +70,10 @@ pub enum Role {
         opening: bool,
         /// How many times it was asked for, as far as this has followed.
         requests: u32,
+        /// The window of the profiler, which may have been closed.
+        profiler: Option<WindowHandle<component::Root>>,
+        /// The same as `requests` for it.
+        profiler_requests: u32,
     },
     Library(Box<LibraryRole>),
 }
@@ -81,6 +85,8 @@ impl Role {
             splash,
             opening: false,
             requests: 0,
+            profiler: None,
+            profiler_requests: 0,
         }
     }
 }
@@ -127,7 +133,13 @@ impl Editor {
         super::form_view::init(cx);
         let shared = Shared::new(main.link.clone());
         let role = Role::main(engine, splash);
-        Self::with_role(role, DockSet::Scene, main, shared, window, cx)
+        let mut editor = Self::with_role(role, DockSet::Scene, main, shared, window, cx);
+        // `RG_PROFILER=overview` opens the profiler with the editor.
+        let asked = std::env::var("RG_PROFILER").ok();
+        if let Some(tab) = asked.and_then(|name| profiler::Tab::named(&name)) {
+            editor.show_profiler(tab, cx);
+        }
+        editor
     }
 
     /// The window of the Asset Library.
@@ -231,6 +243,7 @@ impl Editor {
             self.docks.follow(&before, &published, cx);
             self.follow(window, cx);
             self.follow_library(published.library_requests, cx);
+            self.follow_profiler(published.profiler_requests, cx);
             cx.notify();
         }
         if self.playing && window.is_window_active() {
@@ -317,6 +330,47 @@ impl Editor {
                     *opening = false;
                 }
             });
+        })
+        .detach();
+    }
+
+    /// Shows the window of the profiler each time that it is asked for.
+    fn follow_profiler(&mut self, asked: u32, cx: &mut Context<Self>) {
+        let Role::Main {
+            profiler_requests, ..
+        } = &mut self.role
+        else {
+            return;
+        };
+        if *profiler_requests != asked {
+            *profiler_requests = asked;
+            self.show_profiler(profiler::Tab::Overview, cx);
+        }
+    }
+
+    /// Brings the window of the profiler to the front, or opens it.
+    fn show_profiler(&mut self, tab: profiler::Tab, cx: &mut Context<Self>) {
+        let Role::Main { profiler, .. } = &self.role else {
+            return;
+        };
+        // A window that was closed does not answer.
+        let open = profiler.is_some_and(|window| {
+            let raise = window.update(cx, |_, window, _| window.activate_window());
+            raise.is_ok()
+        });
+        if open {
+            return;
+        }
+        let opened = open_profiler(tab, cx);
+        cx.spawn(async move |this, cx| match opened.await {
+            Ok(window) => {
+                let _ = this.update(cx, |this, _| {
+                    if let Role::Main { profiler, .. } = &mut this.role {
+                        *profiler = Some(window);
+                    }
+                });
+            }
+            Err(error) => eprintln!("The profiler could not open: {error}"),
         })
         .detach();
     }

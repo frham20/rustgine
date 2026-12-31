@@ -12,6 +12,7 @@ mod form_view;
 mod help;
 mod link;
 mod menus;
+mod profiler;
 mod splash;
 mod view;
 mod window;
@@ -45,6 +46,7 @@ use windows::Win32::{
 /// The interface units of the window when it opens.
 const WINDOW_SIZE: [f32; 2] = [1600.0, 1000.0];
 const LIBRARY_SIZE: [f32; 2] = [1200.0, 800.0];
+const PROFILER_SIZE: [f32; 2] = [1280.0, 860.0];
 /// The pixels of a capture.
 const CAPTURE_SIZE: [i32; 2] = [1920, 1200];
 
@@ -126,6 +128,21 @@ fn open_library(
         close_through(&link, window, cx);
         let view = cx.new(|cx| Editor::library(main, hwnd, link, window, cx));
         cx.new(|cx| base::Root::new(view, window, cx).bg(transparent_black()))
+    })
+}
+
+/// Opens the window of the profiler on a tab. The engine does not draw in it.
+fn open_profiler(
+    tab: profiler::Tab,
+    cx: &mut App,
+) -> Task<gpui_kit::Result<WindowHandle<base::Root>>> {
+    let looks = WindowOptions {
+        window_background: WindowBackgroundAppearance::Opaque,
+        ..window_options("Rustgine  |  Profiler", PROFILER_SIZE, cx)
+    };
+    cx.open_window(looks, move |window, cx| {
+        let view = cx.new(|cx| profiler::Profiler::new(tab, window, cx));
+        cx.new(|cx| base::Root::new(view, window, cx))
     })
 }
 
@@ -211,7 +228,7 @@ fn start(
     // A window handle is only a number, and Windows lets every thread of the process
     // draw in the window.
     let window = hwnd.0 as usize;
-    std::thread::spawn(move || {
+    let engine = move || {
         let hwnd = HWND(window as *mut _);
         let run = || -> AppResult<()> {
             unsafe {
@@ -242,7 +259,11 @@ fn start(
             Err(_) => fail(&failure, "The engine stopped on an internal error.".into()),
         }
         link.finish();
-    })
+    };
+    std::thread::Builder::new()
+        .name(crate::profiler::ENGINE.into())
+        .spawn(engine)
+        .expect("a thread for the engine")
 }
 
 unsafe fn client_size(hwnd: HWND) -> windows::core::Result<[u32; 2]> {

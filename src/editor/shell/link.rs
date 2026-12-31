@@ -73,6 +73,8 @@ pub struct Published {
     pub layout_resets: u32,
     /// How many times the window of the Asset Library was asked for, in the main window.
     pub library_requests: u32,
+    /// The same for the window of the profiler.
+    pub profiler_requests: u32,
 }
 
 /// Places in the window, in physical pixels: left, top, right, bottom.

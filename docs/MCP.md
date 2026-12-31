@@ -25,6 +25,7 @@ There is no password: any program of this computer can connect, and so act on th
 | `get_biome`, `set_biome` | A biome of the map (`map`) or of the library (`asset`); `set_ground` gives a biome to a layer |
 | `list_assets`, `get_asset`, `show_asset` | What the library holds, all about an asset, opening it in its window |
 | `create_asset`, `update_asset`, `rename_asset`, `duplicate_asset`, `delete_asset`, `move_asset`, `edit_folder` | Trees, biomes and materials, the settings of textures (type, compression, mipmaps) and of models (distances, materials), folders |
+| `profiler` | What the frames spend on the GPU, the CPU and the memory (the [profiler](PROFILER.md)): start and stop the recording, a summary by zone, the memory, a capture file |
 | `import_texture`, `replace_texture_picture`, `import_model`, `reimport_model`, `export_tree` | Pictures and USD files in, `.usdz` trees out |
 
 Not there: entities (camera, lights, models in the scene), rivers, roads, and Play.

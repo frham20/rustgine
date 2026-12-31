@@ -35,10 +35,11 @@ The code is `editor/measure.rs`. `RG_MEASURE=1` with a release build: the editor
 | `RG_FLY_SHOT=frame:path` | Picture of one frame of the fly-through |
 | `RG_FILE=path`, `RG_KEEP` | Time save and load of the map as `.map.toml` and `.heights`; keep the files |
 | `RG_SHADOWS_EVERY_FRAME` | Every shadow cascade drawn at every frame, none kept (works without `RG_MEASURE`) |
+| `RG_PROFILER` | `overview\|gpu\|cpu\|memory`: opens the [profiler](PROFILER.md) on that tab with the editor (works without `RG_MEASURE`) |
 
 A generated map has no forest, as every new map: its biomes have no model, and `RG_MEASURE` gives them none, so a generated map measures the ground and the grass. To measure a forest, load a map whose biomes have models with `RG_LOAD`. The forest figures of this page from before biomes held only models were measured with the conifers that the forest then grew itself, the Pine preset at 11 to 26 m.
 
-Output lines: `CONFIG`, `MEMPOINT`, `GENERATE`, `GEN_STAGE`, `MAP_HASH` (same hash = same generated map), `LOAD_MAP`, `FOREST`, `WATER_JOB`, `VIEW`, `PHASE`, `RESULT` (wall, GPU total and per pass, `patch`, record, update, settle, interface), `BRUSH_APPLY`, `PLANT_APPLY`, `SETTLE_LAG`. Build with `--features alloc-stats` for allocations per frame.
+Output lines: `CONFIG`, `MEMPOINT`, `GENERATE`, `GEN_STAGE`, `MAP_HASH` (same hash = same generated map), `LOAD_MAP`, `FOREST`, `WATER_JOB`, `VIEW`, `PHASE`, `RESULT` (wall, GPU total and per pass, `patch`, record, update, settle, interface), `BRUSH_APPLY`, `PLANT_APPLY`, `SETTLE_LAG`. `RESULT` also gives the blocks asked of the heap per frame (`allocs_mean`) and their size. The same figures, and much more, are in the [profiler](PROFILER.md).
 
 To compare two builds: same machine, one window at a time, same variables, mean and p95. Means vary by about ±0.1 ms.
 

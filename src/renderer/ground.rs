@@ -8,6 +8,7 @@ use super::{
 };
 use crate::{
     gpu::{buffer, texture, transition, upload, Descriptors},
+    profiler::Bypass,
     scene::GroundConstants,
     terrain::{
         ground::{Ground, Look, DETAILS, LAYERS},
@@ -319,6 +320,7 @@ impl GroundLayers {
                 let material = layer
                     .filter(|layer| layer.look != Look::Checker)
                     .and_then(|layer| layer.details[which].shown())
+                    .filter(|_| !Bypass::GroundDetails.on())
                     .and_then(|id| models.ground_material(id));
                 let first = table + 3 * (1 + which) * LAYERS + index;
                 write_pictures(device, heap, first, material.as_ref());
