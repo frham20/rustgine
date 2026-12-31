@@ -9,7 +9,7 @@
 //! other bones follow the one that they hang from, as the blades do.
 
 use super::{looks, spec, Helicopter};
-use crate::models::model::{words, Bone};
+use crate::models::model::{has_word, has_words, Bone};
 use glam::{Mat4, Quat, Vec3};
 use std::sync::Arc;
 
@@ -25,8 +25,7 @@ enum Part {
 }
 
 fn part(name: &str) -> Option<Part> {
-    let words = words(name);
-    let has = |word: &str| words.iter().any(|w| w == word);
+    let has = |word: &str| has_word(name, word);
     if has("rotor") {
         Some(if has("tail") { Part::Tail } else { Part::Main })
     } else if has("mast") {
@@ -53,7 +52,7 @@ pub fn hub(bones: &[Bone]) -> Option<Vec3> {
 pub fn eye(bones: &[Bone], fit: Mat4) -> Option<Vec3> {
     let bone = bones
         .iter()
-        .find(|bone| words(&bone.name) == ["cockpit", "camera"])?;
+        .find(|bone| has_words(&bone.name, &["cockpit", "camera"]))?;
     Some(fit.transform_point3(bone.rest.w_axis.truncate()))
 }
 
@@ -72,8 +71,7 @@ fn shaft(bones: &[Bone], fit: Mat4) -> Quat {
 /// The pose of a model with these bones, which `fit` places in the fuselage: a matrix for
 /// the model, then one for each bone. None for a model with nothing to turn.
 pub fn pose(bones: &[Bone], fit: Mat4, helicopter: &Helicopter) -> Option<Arc<[Mat4]>> {
-    let parts: Vec<Option<Part>> = bones.iter().map(|bone| part(&bone.name)).collect();
-    if parts.iter().all(Option::is_none) {
+    if bones.iter().all(|bone| part(&bone.name).is_none()) {
         return None;
     }
     let shaft = shaft(bones, fit);
@@ -81,7 +79,8 @@ pub fn pose(bones: &[Bone], fit: Mat4, helicopter: &Helicopter) -> Option<Arc<[M
     let mut pose = vec![Mat4::IDENTITY];
     // The part that moves each bone: its own, or that of a bone above it.
     let mut moved: Vec<Option<Part>> = Vec::with_capacity(bones.len());
-    for (bone, &part) in bones.iter().zip(&parts) {
+    for bone in bones {
+        let part = part(&bone.name);
         let parent = bone.parent.map(|parent| parent as usize);
         let above = parent.and_then(|parent| moved[parent]);
         // A part under another only follows it, but the rotor on its mast.

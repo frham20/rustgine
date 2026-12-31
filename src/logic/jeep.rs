@@ -4,7 +4,11 @@
 use super::{Context, GameLogic, Visitor};
 use crate::{
     camera::Lens,
-    ecs::{component::Model, id::EntityId, transform::Transform},
+    ecs::{
+        component::Model,
+        id::{EntityId, ModelId},
+        transform::Transform,
+    },
     interface::{Input, VK_A, VK_C, VK_D, VK_S, VK_SPACE, VK_W},
     renderer::Models,
     terrain::floor::Floor,
@@ -30,6 +34,9 @@ struct Driving {
     scale: Vec3,
     /// The lens of the camera that the game started with.
     lens: Lens,
+    /// The rig of the model that the entity wears, with that model and its load: it is
+    /// made again only when they change.
+    rig: Option<(Option<(ModelId, u64)>, Rig)>,
 }
 
 pub struct Jeep {
@@ -185,6 +192,7 @@ impl GameLogic for Jeep {
             chase,
             scale,
             lens,
+            rig: None,
         });
     }
 
@@ -194,6 +202,7 @@ impl GameLogic for Jeep {
             chase,
             scale,
             lens,
+            rig,
         }) = &mut self.driving
         else {
             return;
@@ -209,7 +218,13 @@ impl GameLogic for Jeep {
         let water = context.map.water_level;
         vehicle.update(context.seconds, controls, &|xz| floor.drawn(xz), water);
         let worn = (context.entity).and_then(|id| context.world.get::<Model>(id));
-        let rig = rig_of(context.models, worn, *scale);
+        let loaded = worn
+            .and_then(|worn| worn.model)
+            .and_then(|id| Some((id, context.models.stamp(id)?)));
+        if rig.as_ref().is_some_and(|(of, _)| *of != loaded) {
+            *rig = None;
+        }
+        let (_, rig) = rig.get_or_insert_with(|| (loaded, rig_of(context.models, worn, *scale)));
         if let Some(player) = &mut context.player {
             if player.input.is_key_pressed(VK_C) {
                 chase.switch();
@@ -226,7 +241,7 @@ impl GameLogic for Jeep {
                 *lens
             };
         }
-        self.remark = show(context, vehicle, worn, &rig);
+        self.remark = show(context, vehicle, worn, rig);
     }
 
     fn status(&self) -> Option<String> {

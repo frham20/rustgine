@@ -448,8 +448,13 @@ impl ModelLibrary {
     }
 
     pub fn path(&self, id: ModelId) -> Option<PathBuf> {
+        self.file(id).map(Path::to_path_buf)
+    }
+
+    /// The same, without a copy of it.
+    pub fn file(&self, id: ModelId) -> Option<&Path> {
         let entry = self.entries.iter().find(|entry| entry.id == id)?;
-        Some(entry.path.clone())
+        Some(&entry.path)
     }
 
     /// Whether the copies of a model can cast shadows; those of one that the library lacks

@@ -5,7 +5,7 @@
 //! where the eyes of the pilot are.
 
 use super::{spec, Airplane};
-use crate::models::model::{words, Bone};
+use crate::models::model::{has_word, has_words, Bone};
 use glam::{Mat4, Quat, Vec3};
 use std::sync::Arc;
 
@@ -20,8 +20,7 @@ enum Part {
 }
 
 fn part(name: &str) -> Option<Part> {
-    let words = words(name);
-    let has = |word: &str| words.iter().any(|w| w == word);
+    let has = |word: &str| has_word(name, word);
     if has("propeller") || has("prop") {
         Some(Part::Propeller)
     } else if has("aileron") {
@@ -41,7 +40,7 @@ fn part(name: &str) -> Option<Part> {
 pub fn eye(bones: &[Bone], fit: Mat4) -> Option<Vec3> {
     let bone = bones
         .iter()
-        .find(|bone| words(&bone.name) == ["cockpit", "camera"])?;
+        .find(|bone| has_words(&bone.name, &["cockpit", "camera"]))?;
     Some(fit.transform_point3(bone.rest.w_axis.truncate()))
 }
 
@@ -62,15 +61,15 @@ fn turn(part: Part, at: Vec3, airplane: &Airplane) -> Quat {
 /// The pose of a model with these bones, which `fit` places in the space of the body: a
 /// matrix for the model, then one for each bone. None for a model with no part to move.
 pub fn pose(bones: &[Bone], fit: Mat4, airplane: &Airplane) -> Option<Arc<[Mat4]>> {
-    let parts: Vec<Option<Part>> = bones.iter().map(|bone| part(&bone.name)).collect();
-    if parts.iter().all(Option::is_none) {
+    if bones.iter().all(|bone| part(&bone.name).is_none()) {
         return None;
     }
     let back = fit.inverse();
     let mut pose = vec![Mat4::IDENTITY];
     // Whether a bone, or one above it, has made its turn.
     let mut turned: Vec<bool> = Vec::with_capacity(bones.len());
-    for (bone, &part) in bones.iter().zip(&parts) {
+    for bone in bones {
+        let part = part(&bone.name);
         let parent = bone.parent.map(|parent| parent as usize);
         let carried = parent.map_or(Mat4::IDENTITY, |parent| pose[parent + 1]);
         let done = parent.is_some_and(|parent| turned[parent]);

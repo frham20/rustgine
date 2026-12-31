@@ -19,7 +19,7 @@ use std::{
     collections::HashSet,
     fs,
     hash::{DefaultHasher, Hash, Hasher},
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::LazyLock,
 };
 
@@ -316,8 +316,13 @@ impl MaterialLibrary {
     }
 
     pub fn path(&self, id: MaterialId) -> Option<PathBuf> {
+        self.file(id).map(Path::to_path_buf)
+    }
+
+    /// The same, without a copy of it.
+    pub fn file(&self, id: MaterialId) -> Option<&Path> {
         let entry = self.entries.iter().find(|entry| entry.id == id)?;
-        Some(entry.path.clone())
+        Some(&entry.path)
     }
 
     /// Chooses the material that the interface shows, if the library has it.

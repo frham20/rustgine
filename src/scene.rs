@@ -13,7 +13,10 @@ use crate::{
     upscale,
 };
 use glam::{Mat4, Vec3};
-use std::{f64::consts::TAU, sync::Arc};
+use std::{
+    f64::consts::TAU,
+    sync::{Arc, LazyLock},
+};
 
 // Both wind oscillations in grass.hlsl repeat at this period.
 const WIND_PERIOD: f64 = TAU / 0.65;
@@ -499,6 +502,10 @@ pub struct GroundConstants {
     _padding: [u32; 2],
 }
 
+/// Those of the ground of a new map, whose layers each frame would else make again.
+static NEW_GROUND: LazyLock<GroundConstants> =
+    LazyLock::new(|| GroundConstants::new(&Ground::default()));
+
 impl GroundConstants {
     /// What `ground` says without its materials, whose layers take the look that
     /// they have without one.
@@ -704,7 +711,7 @@ impl Frame {
             _light_padding: [0; 3],
             lights: [[0.0; 4]; 3 * MAX_LIGHTS],
             // The ground of a new map, until the frame takes that of the map on screen.
-            ground: GroundConstants::new(&Ground::default()),
+            ground: *NEW_GROUND,
             grass_biomes: Default::default(),
             grass_species: [GrassSpecies::default(); GRASS_SPECIES * MAX_BIOMES],
             texture_detail: [1.0, 0.0, 1.0, 0.0],

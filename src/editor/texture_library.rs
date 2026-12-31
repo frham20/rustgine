@@ -308,8 +308,13 @@ impl TextureLibrary {
     }
 
     pub fn path(&self, id: TextureId) -> Option<PathBuf> {
+        self.file(id).map(Path::to_path_buf)
+    }
+
+    /// The same, without a copy of it.
+    pub fn file(&self, id: TextureId) -> Option<&Path> {
         let entry = self.entries.iter().find(|entry| entry.id == id)?;
-        Some(entry.path.clone())
+        Some(&entry.path)
     }
 
     /// The path of the picture of a texture from the content folder.

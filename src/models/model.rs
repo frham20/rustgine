@@ -59,26 +59,48 @@ pub struct Bone {
 
 /// The words of a name in lowercase: `Wheel_FL`, `wheelFL` and `FLWheel` have the same.
 pub fn words(name: &str) -> Vec<String> {
-    let letters: Vec<char> = name.chars().collect();
-    let mut words = vec![String::new()];
-    for (i, &letter) in letters.iter().enumerate() {
-        let before = i.checked_sub(1).map(|i| letters[i]);
-        let after = letters.get(i + 1);
-        let starts = letter.is_uppercase()
-            && (before.is_some_and(char::is_lowercase)
-                || before.is_some_and(char::is_uppercase)
-                    && after.is_some_and(|letter| letter.is_lowercase()));
-        if starts || !letter.is_alphanumeric() {
-            words.push(String::new());
-        }
-        if letter.is_alphanumeric() {
-            if let Some(word) = words.last_mut() {
-                word.extend(letter.to_lowercase());
+    word_slices(name).map(str::to_lowercase).collect()
+}
+
+/// The words of a name as they are written, for what reads names at each frame: nothing
+/// is asked of the heap.
+pub fn word_slices(name: &str) -> impl Iterator<Item = &str> {
+    let mut rest = name;
+    std::iter::from_fn(move || {
+        rest = rest.trim_start_matches(|letter: char| !letter.is_alphanumeric());
+        let mut letters = rest.char_indices().peekable();
+        let (_, mut before) = letters.next()?;
+        let mut end = rest.len();
+        while let Some((at, letter)) = letters.next() {
+            let starts = letter.is_uppercase()
+                && (before.is_lowercase()
+                    || before.is_uppercase()
+                        && letters.peek().is_some_and(|&(_, next)| next.is_lowercase()));
+            if starts || !letter.is_alphanumeric() {
+                end = at;
+                break;
             }
+            before = letter;
         }
-    }
-    words.retain(|word| !word.is_empty());
-    words
+        let (word, left) = rest.split_at(end);
+        rest = left;
+        Some(word)
+    })
+}
+
+/// Whether `word`, in lowercase, is one of the words of `name`.
+pub fn has_word(name: &str, word: &str) -> bool {
+    word_slices(name).any(|other| other.eq_ignore_ascii_case(word))
+}
+
+/// Whether `name` is made of these words, which are in lowercase, and of no others.
+pub fn has_words(name: &str, words: &[&str]) -> bool {
+    let mut others = word_slices(name);
+    words.iter().all(|word| {
+        others
+            .next()
+            .is_some_and(|other| other.eq_ignore_ascii_case(word))
+    }) && others.next().is_none()
 }
 
 /// The triangles of a level that wear one material: a run of its indices.

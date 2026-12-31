@@ -368,9 +368,14 @@ impl EditorState {
 
     /// The folder that holds an asset, `None` if it is at the top.
     pub fn folder_of(&self, asset: &Asset) -> Option<FolderId> {
+        // The text of the asset is enough: listing all of its files reads them, and the
+        // tree of the library asks this for every asset each time it is built.
         let file = match asset {
-            Asset::Texture(id) => self.textures.path(*id),
-            _ => self.asset_files(asset).into_iter().next(),
+            Asset::Tree(name) => self.tree_editor.library.path_of(name),
+            Asset::Biome(name) => self.biomes.library.path_of(name),
+            Asset::Model(id) => self.models.file(*id),
+            Asset::Material(id) => self.materials.file(*id),
+            Asset::Texture(id) => self.textures.file(*id),
         };
         self.folders.at(file?.parent()?)
     }

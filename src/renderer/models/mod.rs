@@ -460,6 +460,12 @@ impl Models {
         })
     }
 
+    /// Which load of its file the model on screen comes from: it changes when the model
+    /// does.
+    pub fn stamp(&self, id: ModelId) -> Option<u64> {
+        Some(self.ready(id)?.ticket)
+    }
+
     /// Whether a model is there to be drawn.
     pub fn drawable(&self, id: ModelId) -> bool {
         self.ready(id).is_some()
