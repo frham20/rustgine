@@ -567,7 +567,7 @@ mod tests {
             assert!((full.crown_diameter() - width).abs() < 0.35 * width);
             assert!(full.vertices.iter().all(|v| v.position.is_finite()));
             // A card shows its front to the side that it is lit from.
-            for corners in full.indices[full.foliage_start..].chunks_exact(3) {
+            for corners in full.indices[full.foliage_start..].as_chunks::<3>().0 {
                 let [a, b, c] = [0, 1, 2].map(|i| full.vertices[corners[i] as usize]);
                 let front = (b.position - a.position).cross(c.position - a.position);
                 assert!(front.dot(a.normal) > 0.0);
