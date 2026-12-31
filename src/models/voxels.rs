@@ -42,7 +42,7 @@ impl Voxels {
     pub const DEFAULT: Self = Self {
         grid: Grid::Cubes(32),
         coverage: 15,
-        smooth: false,
+        smooth: true,
     };
 }
 

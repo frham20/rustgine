@@ -34,7 +34,7 @@
 //! # voxels = 32             # cubes, along the longest side of the model
 //! # voxel_grid = [32, 16, 24]  # or else so many across, up and along
 //! # coverage = 15           # percent of a voxel face that the surface must cover
-//! # smooth = true           # lit as the surface instead of as boxes
+//! # smooth = false          # lit as boxes instead of as the surface
 //!
 //! [[materials]]
 //! name = "Paint"            # its name in the source file
