@@ -126,10 +126,15 @@ pub(super) fn take() -> Vec<Track> {
     let mut logs = lock(&LOGS);
     let mut tracks: Vec<Track> = Vec::new();
     for log in logs.iter() {
-        let spans = std::mem::take(&mut *lock(&log.spans));
-        if spans.is_empty() {
+        let mut waiting = lock(&log.spans);
+        if waiting.is_empty() {
             continue;
         }
+        // The history keeps these. The next frame has as many, near enough, so it gets
+        // the room for them at once.
+        let room = Vec::with_capacity(waiting.len());
+        let spans = std::mem::replace(&mut *waiting, room);
+        drop(waiting);
         match tracks.iter_mut().find(|track| track.name == log.name) {
             Some(track) => track.spans.extend(spans),
             None => tracks.push(Track {

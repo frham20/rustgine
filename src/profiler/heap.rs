@@ -102,7 +102,8 @@ pub fn made() -> (u64, u64) {
     (MADE.load(Relaxed), MADE_BYTES.load(Relaxed))
 }
 
-/// The same for this thread alone.
+/// The same for this thread alone, without what the profiler asks for to keep its
+/// history, so that the frames show what they would do with nothing recording.
 pub fn made_here() -> (u64, u64) {
     MADE_HERE.get()
 }
@@ -110,8 +111,10 @@ pub fn made_here() -> (u64, u64) {
 fn count_request(size: usize) {
     MADE.fetch_add(1, Relaxed);
     MADE_BYTES.fetch_add(size as u64, Relaxed);
-    let (blocks, bytes) = MADE_HERE.get();
-    MADE_HERE.set((blocks + 1, bytes + size as u64));
+    if CURRENT.get() != Tag::Profiler as u8 {
+        let (blocks, bytes) = MADE_HERE.get();
+        MADE_HERE.set((blocks + 1, bytes + size as u64));
+    }
 }
 
 /// The distance from the start of what the system gave to the block, and the whole.

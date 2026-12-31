@@ -211,10 +211,15 @@ impl Timing {
     /// Starts the list of the frame in slot `i`, which is measured if `measured` is set.
     pub fn open(&self, i: usize, measured: bool) {
         self.current.set(i);
-        *self.slot().record.borrow_mut() = Record {
+        let mut record = self.slot().record.borrow_mut();
+        // The list of the zones keeps its room.
+        let mut zones = std::mem::take(&mut record.zones);
+        zones.clear();
+        *record = Record {
             frame: profiler::frame_number(),
             open: measured,
             counting: profiler::recording(),
+            zones,
             ..Default::default()
         };
     }

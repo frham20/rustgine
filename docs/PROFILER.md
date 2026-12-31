@@ -47,4 +47,4 @@ While nothing records, a zone costs the test of a flag and no timestamp is writt
 * The interface of the profiler is drawn by the same GPU, outside the measures; its window can change them a little.
 * Memory that does not go through `gpu::resource` or the Rust heap (the driver, FSR, GPUI, DLLs) shows as one line, *not tracked* or *outside the Rust heap*.
 * What rayon's workers ask of the heap counts under *Other*.
-* The allocations of a frame are those of the engine's thread.
+* The allocations of a frame are those of the engine's thread, without those of the profiler's own history.

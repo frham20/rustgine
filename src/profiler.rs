@@ -214,12 +214,12 @@ pub fn event(title: &'static str, detail: impl FnOnce() -> String) {
 
 /// Keeps the zones of the frame that runs, while something records.
 fn end_frame() {
+    let _tag = heap::tagged(heap::Tag::Profiler);
     // Taken even when they are not kept, so that the next frame does not get them.
     let mut tracks = cpu::take();
     if !recording() || !state().running {
         return;
     }
-    let _tag = heap::tagged(heap::Tag::Profiler);
     let made = heap::made_here();
     let end = now();
     let mut state = state();
