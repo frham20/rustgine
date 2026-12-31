@@ -40,6 +40,8 @@ pub struct EntityUi {
     pub notice: Option<String>,
     /// What is being typed as a name in the Properties panel.
     pub name_edit: Option<String>,
+    /// The entity that was picked in the view and that the tree has not unfolded to yet.
+    picked: Option<EntityId>,
 }
 
 /// What the tree asked for while it drew; done once it has been drawn, because the
@@ -154,6 +156,10 @@ pub fn draw(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
         // The tree of another map starts folded.
         if std::mem::take(&mut state.map_opened) {
             ui.close_lines();
+        }
+        // What was picked in the view has to show. A filter stays as it is.
+        if let Some(id) = shell.entity_ui.picked.take() {
+            unfold(ui, state, id);
         }
         // The row whose name is being typed has to show.
         if let Some(id) = shell
@@ -310,6 +316,11 @@ pub fn selected_entity(state: &EditorState, shell: &Shell) -> Option<EntityId> {
 /// Has the row of an entity show: the filter is cleared and what holds it is opened.
 fn reveal(ui: &Ui, state: &EditorState, shell: &mut Shell, id: EntityId) {
     shell.entity_ui.filter.clear();
+    unfold(ui, state, id);
+}
+
+/// Opens the rows that hold the row of an entity.
+fn unfold(ui: &Ui, state: &EditorState, id: EntityId) {
     let mut up = state.entities.parent(id);
     while let Some(parent) = up {
         ui.open_line(parent.bits());
@@ -325,6 +336,12 @@ pub fn select(state: &mut EditorState, shell: &mut Shell, id: EntityId) {
     // The Move, Rotate and Scale tools go on from one entity to the next.
     state.deselect_brushes();
     shell.entity_ui.notice = None;
+}
+
+/// Selects an entity that was clicked in the view, and has the tree unfold to it.
+pub fn select_in_view(state: &mut EditorState, shell: &mut Shell, id: EntityId) {
+    select(state, shell, id);
+    shell.entity_ui.picked = Some(id);
 }
 
 /// Selects nothing, not even a row of the tree. The tools are left as they are.

@@ -344,10 +344,10 @@ fn entity_tools(
     shell.guides = visuals::guides(state, renderer.models(), selected);
     let taken = transform_tool::update(sketch, state, selected, moving);
     match markers::update(sketch, state, renderer.models(), selected, taken) {
-        Some(Click::Marker(id)) => scene_panel::select(state, shell, id),
+        Some(Click::Marker(id)) => scene_panel::select_in_view(state, shell, id),
         Some(Click::Scene(view, ray)) => {
             match model_pick::under(state, renderer.models(), &view, ray) {
-                Some(id) => scene_panel::select(state, shell, id),
+                Some(id) => scene_panel::select_in_view(state, shell, id),
                 None => scene_panel::clear_selection(shell),
             }
         }
