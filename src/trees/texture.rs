@@ -93,6 +93,13 @@ pub struct Maps {
 /// wood of a birch is darker than its trunk.
 const BRANCH_WHITE: f32 = 0.4;
 
+/// The plates of a grown bark: how many cells of them lie across the picture and along
+/// it, the share of the ridge that its furrows take, and how much they darken it.
+type Plates = ([u32; 2], f32, f32);
+const CONIFER_PLATES: Plates = ([14, 4], 0.38, 0.7);
+/// Narrow and long, as on an old maple, with sharp furrows.
+const BROADLEAF_PLATES: Plates = ([18, 2], 0.3, 1.15);
+
 /// The materials of a tree.
 pub struct Materials {
     pub foliage: Maps,
@@ -141,8 +148,12 @@ impl Materials {
                 [0.2, p.bark_white, p.bark_furrows],
             ),
         };
+        let plates = match params {
+            TreeParams::Conifer(_) => CONIFER_PLATES,
+            TreeParams::Broadleaf(_) => BROADLEAF_PLATES,
+        };
         let drawn = |white: f32| {
-            let (maps, roughness) = bark(tone, white, furrows);
+            let (maps, roughness) = bark(tone, white, furrows, plates);
             Bark {
                 maps,
                 roughness,
@@ -392,7 +403,12 @@ fn fractal(u: f32, v: f32, cells: [u32; 2], seed: u32) -> f32 {
 /// Bark: plates separated by furrows that run along the branch. `white` turns it into the
 /// bark of a birch, pale, with dashes across and black patches. Returns its colour and
 /// normals, and its roughness.
-fn bark(tone: f32, white: f32, furrows: f32) -> (Maps, Texture) {
+fn bark(
+    tone: f32,
+    white: f32,
+    furrows: f32,
+    (cells, groove_width, darkening): Plates,
+) -> (Maps, Texture) {
     let size = [BARK_SIDE; 2];
     let side = BARK_SIDE as usize;
     let mut color = Texture::new(size);
@@ -405,12 +421,12 @@ fn bark(tone: f32, white: f32, furrows: f32) -> (Maps, Texture) {
         let v = (i / side) as f32 / side as f32;
         // The furrows wander where the noise crosses its middle.
         let bend = (fractal(u, v, [4, 4], 11) - 0.5) * 0.12;
-        let field = fractal(u + bend, v, [14, 4], 23);
+        let field = fractal(u + bend, v, cells, 23);
         let ridge = 1.0 - (field * 2.0 - 1.0).abs();
-        let groove = ((ridge - 0.62) / 0.38).clamp(0.0, 1.0);
+        let groove = ((ridge - (1.0 - groove_width)) / groove_width).clamp(0.0, 1.0);
         let grain = fractal(u, v, [64, 24], 37);
         *height = (grain * 3.0 - groove * 11.0) * furrows;
-        let shade = (1.0 - 0.7 * furrows * groove) * (0.7 + 0.6 * grain);
+        let shade = (1.0 - darkening * furrows * groove).max(0.1) * (0.7 + 0.6 * grain);
         let mut albedo = base.map(|value| value * shade);
         let mut rough = 0.75 + 0.2 * furrows * groove;
         if white > 0.0 {

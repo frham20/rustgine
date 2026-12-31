@@ -369,7 +369,12 @@ impl Tree {
             let hanging = (Vec3::NEG_Y + spread * 0.35 + along * 0.25).normalize_or(Vec3::NEG_Y);
             let axis = flat.lerp(hanging, p.leaf_hang).normalize_or(hanging);
             // Spread leaves face the sky, hanging ones any way round.
-            let face = Vec3::new(random.signed(), 1.0 - p.leaf_hang, random.signed());
+            let tilt = 0.6 * (1.0 - p.leaf_hang);
+            let face = Vec3::new(
+                random.signed(),
+                tilt + 0.5 * random.signed(),
+                random.signed(),
+            );
             let across = axis
                 .cross(face)
                 .try_normalize()
@@ -468,13 +473,18 @@ fn occlusion(crown: &Crown, point: Vec3) -> f32 {
 fn card(part: &mut Part, bunch: &Bunch, growth: f32, crown: &Crown) {
     let length = bunch.length * growth;
     let along = bunch.axis * length;
-    let across = bunch.across * length * 0.5;
+    let mut across = bunch.across * length * 0.5;
     let middle = bunch.base + along * 0.5;
-    let mut face = bunch.across.cross(bunch.axis);
-    if face.dot(crown.outward(middle)) < 0.0 {
+    let mass = crown.outward(middle) * 0.8 + Vec3::Y * 0.4;
+    // The front of the card is on the side of its normal: the renderer of the models
+    // turns the normal round on the back, which would leave a card wound the other way
+    // dark from outside.
+    let mut face = bunch.across.cross(bunch.axis).normalize_or(Vec3::Y);
+    if face.dot(mass) < 0.0 {
         face = -face;
+        across = -across;
     }
-    let normal = (crown.outward(middle) * 0.8 + Vec3::Y * 0.4 + face * 0.3).normalize_or(Vec3::Y);
+    let normal = (mass + face * 0.3).normalize_or(Vec3::Y);
     let shade = occlusion(crown, middle);
     let corners = [
         (bunch.base - across, Vec2::new(0.0, 0.0)),
@@ -556,6 +566,12 @@ mod tests {
             let width = params.crown_width * params.height_m;
             assert!((full.crown_diameter() - width).abs() < 0.35 * width);
             assert!(full.vertices.iter().all(|v| v.position.is_finite()));
+            // A card shows its front to the side that it is lit from.
+            for corners in full.indices[full.foliage_start..].chunks_exact(3) {
+                let [a, b, c] = [0, 1, 2].map(|i| full.vertices[corners[i] as usize]);
+                let front = (b.position - a.position).cross(c.position - a.position);
+                assert!(front.dot(a.normal) > 0.0);
+            }
         }
     }
 }
