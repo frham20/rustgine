@@ -19,7 +19,7 @@ use crate::{
     },
     terrain::ground::{
         Ground, Layer, Look, TilingMethod, DETAILS, DETAIL_DISTANCE_RANGE, DETAIL_FADE_RANGE,
-        DETAIL_RELIEF_RANGE, DETAIL_ROTATION_RANGE, LAYERS, PATCH_RANGE, REPEAT_RANGE, RULES,
+        DETAIL_RELIEF_RANGE, DETAIL_ROTATION_RANGE, FAR, LAYERS, PATCH_RANGE, REPEAT_RANGE, RULES,
         TILE_ROTATION_RANGE, TILING_METHODS,
     },
 };
@@ -304,7 +304,10 @@ fn tiling(ui: &Ui, state: &mut EditorState) {
         return;
     };
     let column = value_column(ui, &["Sharpness"]);
-    let _bare = ui.disabled(layer.look.is_bare());
+    // A plain colour has no picture of its own, but its far detail is tiled as it says.
+    let far = layer.details[FAR].shown().is_some();
+    let tiled = !layer.look.is_bare() || (layer.look == Look::Color && far);
+    let _bare = ui.disabled(!tiled);
     let tiling = &mut layer.tiling;
     let names = TILING_METHODS.map(|(_, _, name)| name);
     let found = TILING_METHODS
