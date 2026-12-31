@@ -773,26 +773,31 @@ impl Frame {
         // A margin for the round Earth, which lowers what is far.
         const MARGIN: f32 = 4.0;
         let eye = Vec3::from_array([self.camera[0], self.camera[1], self.camera[2]]);
-        let mut seen: Vec<(f32, &SceneLight)> = lights
-            .iter()
-            .filter(|light| {
-                light.intensity > 0.0
-                    && light.range_m > 0.0
-                    && self.terrain_frustum.iter().all(|&[a, b, c, d]| {
-                        a * light.position.x + b * light.position.y + c * light.position.z + d
-                            >= -light.range_m - MARGIN
-                    })
-            })
-            .map(|light| {
-                let away = light.position.distance_squared(eye);
-                (light.intensity / (away + 1.0), light)
-            })
-            .collect();
-        seen.sort_by(|a, b| b.0.total_cmp(&a.0));
-        let dropped = seen.len().saturating_sub(MAX_LIGHTS);
-        seen.truncate(MAX_LIGHTS);
-        self.light_count = seen.len() as u32;
-        for (slot, (_, light)) in seen.into_iter().enumerate() {
+        // The strongest, the strongest first, and in their order among those that are
+        // alike. Held on the stack, as this runs at each frame.
+        let mut seen: [Option<(f32, &SceneLight)>; MAX_LIGHTS] = [None; MAX_LIGHTS];
+        let (mut held, mut dropped) = (0, 0);
+        for light in lights.iter().filter(|light| {
+            light.intensity > 0.0
+                && light.range_m > 0.0
+                && self.terrain_frustum.iter().all(|&[a, b, c, d]| {
+                    a * light.position.x + b * light.position.y + c * light.position.z + d
+                        >= -light.range_m - MARGIN
+                })
+        }) {
+            let strength = light.intensity / (light.position.distance_squared(eye) + 1.0);
+            let at = seen[..held].partition_point(|other| {
+                other.is_some_and(|(other, _)| other.total_cmp(&strength).is_ge())
+            });
+            dropped += usize::from(held == MAX_LIGHTS);
+            if at < MAX_LIGHTS {
+                held = (held + 1).min(MAX_LIGHTS);
+                seen[at..held].rotate_right(1);
+                seen[at] = Some((strength, light));
+            }
+        }
+        self.light_count = held as u32;
+        for (slot, (_, light)) in seen.into_iter().flatten().enumerate() {
             let [r, g, b] = light.color.map(|channel| channel * light.intensity);
             let (direction, outer, inner) = match light.spot {
                 Some(spot) => {

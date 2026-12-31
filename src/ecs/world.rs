@@ -102,6 +102,13 @@ impl fmt::Display for Error {
     }
 }
 
+/// The entities in the order of `World::ids`, and what listing them takes.
+#[derive(Default)]
+pub struct Walk {
+    pub ids: Vec<EntityId>,
+    stack: Vec<Handle>,
+}
+
 /// The entities of a scene: their hierarchy, their transforms and their
 /// components.
 #[derive(Clone, Default, PartialEq)]
@@ -509,15 +516,26 @@ impl World {
     /// Every entity, each one after its parent: the order of the tree and of the
     /// file.
     pub fn ids(&self) -> Vec<EntityId> {
-        let mut order = Vec::with_capacity(self.len());
-        let mut stack: Vec<Handle> = self.roots.iter().rev().copied().collect();
+        let mut walk = Walk {
+            ids: Vec::with_capacity(self.len()),
+            stack: Vec::new(),
+        };
+        self.walk(&mut walk);
+        walk.ids
+    }
+
+    /// The same into `walk.ids`, for what runs at each frame: its lists keep their room.
+    pub fn walk(&self, walk: &mut Walk) {
+        let Walk { ids, stack } = walk;
+        ids.clear();
+        stack.clear();
+        stack.extend(self.roots.iter().rev());
         while let Some(handle) = stack.pop() {
             if let Some(entity) = self.entity(handle) {
-                order.push(entity.id);
+                ids.push(entity.id);
                 stack.extend(entity.children.iter().rev());
             }
         }
-        order
     }
 
     /// The entity and all that is under it, each one after its parent.

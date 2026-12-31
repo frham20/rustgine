@@ -40,6 +40,9 @@ use windows::{
     Win32::Graphics::{Direct3D::D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST, Direct3D12::*},
 };
 
+/// Those that select patches of the ground: the camera and the shadow cascades.
+const VIEWS: usize = 1 + SHADOW_CASCADES;
+
 /// What the frame constants need to know about the terrain on screen.
 #[derive(Clone, Copy)]
 pub struct TerrainConstants {
@@ -85,6 +88,8 @@ pub struct Terrain {
     /// The levels of the last frame, until what stands on the ground has to follow it
     /// again.
     shown: Option<Lod>,
+    /// The patches that each view draws, kept from one frame to the next for their room.
+    patches: [Vec<u32>; VIEWS],
     /// The upload buffers that the updates between frames reuse, by slot.
     uploads: [Option<ID3D12Resource>; 2],
     /// The slot of the submission that records the next update.
@@ -113,6 +118,7 @@ impl Terrain {
                 ..*map
             },
             shown: None,
+            patches: Default::default(),
             uploads: [None, None],
             upload_slot: 0,
         };
@@ -258,8 +264,8 @@ impl Terrain {
         cascades: [bool; SHADOW_CASCADES],
     ) -> Result<bool> {
         let views = frame.ground_views(cascades);
-        let patches = quadtree::select(&self.pyramid, lod, &views);
-        self.surface.show(device, slot, &patches)?;
+        quadtree::select(&self.pyramid, lod, &views, &mut self.patches);
+        self.surface.show(device, slot, &self.patches)?;
         Ok(self.shown.replace(*lod) != Some(*lod))
     }
 

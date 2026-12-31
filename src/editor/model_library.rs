@@ -311,6 +311,8 @@ pub struct ModelLibrary {
     renewed: Vec<ModelId>,
     /// The models of the scene that the renderer could not load, and why.
     failures: Vec<(ModelId, String)>,
+    /// Scratch of `serve`, kept from one frame to the next for its room.
+    wanted: HashSet<ModelId>,
     /// Asks for the dialog that chooses a file to import, between frames.
     pub import_asked: bool,
     /// Asks for the dialog that chooses the file of the chosen model, between frames.
@@ -346,6 +348,7 @@ impl ModelLibrary {
             job: None,
             renewed: Vec::new(),
             failures: Vec::new(),
+            wanted: HashSet::new(),
             import_asked: false,
             source_asked: false,
             path_typed: None,
@@ -1189,32 +1192,36 @@ impl ModelLibrary {
     ) {
         let renewed = std::mem::take(&mut self.renewed);
         let shown = shown.iter().map(|instance| instance.model);
-        let wanted = self.load(
+        let mut wanted = std::mem::take(&mut self.wanted);
+        self.load(
             models,
             shown
                 .chain(ground.trees().map(|tree| tree.model))
                 .chain(previewed),
             &renewed,
+            &mut wanted,
         );
-        self.failures = wanted
-            .into_iter()
-            .filter_map(|id| Some((id, models.failure(id)?.to_owned())))
-            .collect();
+        self.failures.clear();
+        let failed = (wanted.iter()).filter_map(|&id| Some((id, models.failure(id)?.to_owned())));
+        self.failures.extend(failed);
         if let Some((models, biome)) = patch {
-            self.load(models, biome.models(), &renewed);
+            self.load(models, biome.models(), &renewed, &mut wanted);
         }
+        self.wanted = wanted;
     }
 
-    /// Returns the models of `asked` that the library has.
+    /// Puts into `wanted` the models of `asked` that the library has, and loads them.
     fn load(
         &self,
         models: &mut Models,
         asked: impl Iterator<Item = ModelId>,
         renewed: &[ModelId],
-    ) -> HashSet<ModelId> {
-        let wanted: HashSet<ModelId> = asked.filter(|&id| self.name(id).is_some()).collect();
+        wanted: &mut HashSet<ModelId>,
+    ) {
+        wanted.clear();
+        wanted.extend(asked.filter(|&id| self.name(id).is_some()));
         models.keep(|id| wanted.contains(&id));
-        for &id in &wanted {
+        for &id in wanted.iter() {
             if !models.knows(id) || renewed.contains(&id) {
                 if let Some(path) = self.path(id) {
                     models.load(id, path);
@@ -1229,7 +1236,6 @@ impl ModelLibrary {
         {
             models.set_distances(*id, facts.distances);
         }
-        wanted
     }
 
     /// Why a model of the scene is not drawn, if its file could not be read.

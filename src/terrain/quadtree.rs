@@ -296,24 +296,18 @@ impl View {
     }
 }
 
-/// The patches that each view draws, as `terrain_vs` reads them.
+/// Puts into `patches` those that each view draws, as `terrain_vs` reads them, in place
+/// of what they held, whose room they keep.
 pub fn select<const N: usize>(
     pyramid: &Pyramid,
     lod: &Lod,
     views: &[Option<View>; N],
-) -> [Vec<u32>; N] {
-    let mut patches = [const { Vec::new() }; N];
+    patches: &mut [Vec<u32>; N],
+) {
+    patches.iter_mut().for_each(Vec::clear);
     let all = (0..N).filter(|&view| views[view].is_some());
     let all = all.fold(0, |all, view| all | 1 << view);
-    visit(
-        pyramid,
-        lod,
-        views,
-        [pyramid.top(), 0, 0],
-        all,
-        &mut patches,
-    );
-    patches
+    visit(pyramid, lod, views, [pyramid.top(), 0, 0], all, patches);
 }
 
 /// The patches that a view draws of what only lies on some squares, as the water:
@@ -464,7 +458,9 @@ mod tests {
                     planes: [Vec4::W; 6],
                     drop: (Vec2::ZERO, 0.0),
                 };
-                let [patches] = select(&pyramid, &lod, &[Some(everything)]);
+                let mut selected = [Vec::new()];
+                select(&pyramid, &lod, &[Some(everything)], &mut selected);
+                let [patches] = selected;
                 // The patch over each square of level 0.
                 let tiles = cells / PATCH_CELLS;
                 let mut over = HashMap::new();

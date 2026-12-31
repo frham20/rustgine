@@ -6,8 +6,8 @@ use super::{
 };
 use crate::{
     gpu::{
-        buffer, drew, label, resource, texture, transition, transition_level, upload,
-        upload_to_gpu, Descriptors, SRV, UAV,
+        buffer, bytes_of, drew, label, resource, texture, transition, transition_level,
+        upload_runs, upload_to_gpu, Descriptors, SRV, UAV,
     },
     pipeline::{serialize_signature, shader},
     profiler::memory::Category,
@@ -381,13 +381,11 @@ impl Surface {
         self.current = slot;
         let slot = &mut self.slots[slot];
         slot.ranges.clear();
-        let mut all = Vec::new();
+        let mut bytes = 0;
         for patches in patches {
-            slot.ranges
-                .push((4 * all.len() as u64, patches.len() as u32));
-            all.extend_from_slice(patches);
+            slot.ranges.push((bytes, patches.len() as u32));
+            bytes += 4 * patches.len() as u64;
         }
-        let bytes = 4 * all.len() as u64;
         if slot
             .buffer
             .as_ref()
@@ -400,7 +398,8 @@ impl Surface {
                 D3D12_RESOURCE_STATE_GENERIC_READ,
             )?);
         }
-        upload(slot.buffer.as_ref().unwrap(), &all)
+        let runs = patches.iter().map(|patches| bytes_of(patches));
+        upload_runs(slot.buffer.as_ref().unwrap(), runs)
     }
 
     /// How many patches a view of the current frame has.

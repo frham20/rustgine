@@ -50,6 +50,8 @@ impl Inland {
 #[derive(Default)]
 pub(super) struct InlandPatches {
     buffers: Vec<Option<ID3D12Resource>>,
+    /// Those of the frame, kept from one to the next for their room.
+    patches: Vec<[u32; 2]>,
     current: usize,
     count: u32,
 }
@@ -65,7 +67,8 @@ impl InlandPatches {
         lod: &Lod,
         view: &View,
     ) -> Result<()> {
-        let mut patches: Vec<[u32; 2]> = Vec::new();
+        let patches = &mut self.patches;
+        patches.clear();
         if let Some(inland) = inland {
             let square = |key: u32| inland.squares.get(&key);
             select_within(
@@ -97,7 +100,7 @@ impl InlandPatches {
                 D3D12_RESOURCE_STATE_GENERIC_READ,
             )?);
         }
-        upload(held.as_ref().unwrap(), &patches)
+        upload(held.as_ref().unwrap(), patches)
     }
 
     /// Whether the frame has any water to draw.

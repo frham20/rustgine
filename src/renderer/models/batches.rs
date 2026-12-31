@@ -41,7 +41,11 @@ pub(super) struct Batch {
 }
 
 /// A copy that is near enough to be drawn.
-struct Placed<'a> {
+struct Placed {
+    /// Its place among the instances.
+    instance: u32,
+    /// Where its placements start.
+    first: u32,
     model: ModelId,
     /// The one that the camera sees.
     level: usize,
@@ -52,8 +56,8 @@ struct Placed<'a> {
     cast_shadows: bool,
     moving: bool,
     world: Mat4,
-    /// What the bones do to it, if they do anything.
-    pose: Option<&'a [Mat4]>,
+    /// Its bones move it.
+    posed: bool,
 }
 
 #[derive(Default)]
@@ -62,56 +66,61 @@ pub(super) struct Batches {
     /// The index in `placements` of the first of each copy, in runs: one for each batch.
     pub list: Vec<u32>,
     views: [Vec<Batch>; VIEWS],
+    /// Those of the frame, kept like the rest from one frame to the next for their room.
+    copies: Vec<Placed>,
 }
 
 impl Batches {
-    /// The batches of the frame. `shape` gives what is known of a model, nothing if it
-    /// cannot be drawn. Only the cascades of `drawn` get theirs, and they get the
-    /// copies that stand still; the layer of what moves gets the others.
-    pub fn new(
+    /// Makes these the batches of the frame. `shape` gives what is known of a model,
+    /// nothing if it cannot be drawn. Only the cascades of `drawn` get theirs, and they
+    /// get the copies that stand still; the layer of what moves gets the others.
+    pub fn fill(
+        &mut self,
         instances: &[ModelInstance],
         shape: impl Fn(ModelId) -> Option<Shape>,
         frame: &Frame,
         shadow_size: u32,
         drawn: [bool; SHADOW_CASCADES],
-    ) -> Self {
+    ) {
+        self.placements.clear();
+        self.list.clear();
+        self.views.iter_mut().for_each(Vec::clear);
         let eye = Vec3::from_slice(&frame.camera);
         // Copies of a model often follow each other.
         let mut last = None;
-        let mut copies: Vec<Placed> = instances
-            .iter()
-            .filter_map(|instance| {
-                let id = instance.model;
-                if last.is_none_or(|(known, _)| known != id) {
-                    last = Some((id, shape(id)));
-                }
-                place(instance, &last?.1?, eye)
-            })
-            .collect();
-        copies.sort_by_key(Placed::batch);
+        let mut copies = std::mem::take(&mut self.copies);
+        copies.clear();
+        copies.extend(instances.iter().zip(0..).filter_map(|(instance, at)| {
+            let id = instance.model;
+            if last.is_none_or(|(known, _)| known != id) {
+                last = Some((id, shape(id)));
+            }
+            place(instance, at, &last?.1?, eye)
+        }));
+        // In the order of the instances among those of a batch. An unstable sort asks
+        // the heap for nothing.
+        copies.sort_unstable_by_key(|copy| (copy.batch(), copy.instance));
 
-        let mut batches = Self::default();
         // Before the copies are listed, as the list says where the first of each is.
-        let mut firsts = Vec::with_capacity(copies.len());
-        for copy in &copies {
-            firsts.push(batches.placements.len() as u32);
+        for copy in &mut copies {
+            copy.first = self.placements.len() as u32;
             let rows = |place: Mat4| [0, 1, 2].map(|row| place.row(row).to_array());
-            match copy.pose {
+            let pose = instances[copy.instance as usize].pose.as_deref();
+            match pose.filter(|_| copy.posed) {
                 Some(pose) => {
                     let places = pose.iter().map(|&moved| rows(copy.world * moved));
-                    batches.placements.extend(places);
+                    self.placements.extend(places);
                 }
-                None => batches.placements.push(rows(copy.world)),
+                None => self.placements.push(rows(copy.world)),
             }
         }
-        let copies: Vec<(u32, Placed)> = firsts.into_iter().zip(copies).collect();
-        batches.gather(0, &copies, |copy| frame.sees_ball(copy.center, copy.radius));
+        self.gather(0, &copies, |copy| frame.sees_ball(copy.center, copy.radius));
         for cascade in (0..SHADOW_CASCADES).filter(|&cascade| drawn[cascade]) {
             let light = Mat4::from_cols_array(&frame.light_projection[cascade]);
             let planes = frustum_planes(light);
             // A caster under a texel wide would come and go in the shadow map.
             let texel = 2.0 / light.row(0).truncate().length() / shadow_size as f32;
-            batches.gather(1 + cascade, &copies, |copy| {
+            self.gather(1 + cascade, &copies, |copy| {
                 copy.cast_shadows
                     && !copy.moving
                     && 2.0 * copy.radius >= texel
@@ -121,20 +130,20 @@ impl Batches {
             });
         }
         // Its box was fitted to them.
-        batches.gather(1 + SHADOW_CASCADES, &copies, |copy| {
+        self.gather(1 + SHADOW_CASCADES, &copies, |copy| {
             copy.cast_shadows && copy.moving
         });
-        batches
+        self.copies = copies;
     }
 
     /// Lists the copies that a view sees, at the level of the camera or at the one of
     /// the shadows. They are in the order of the batches of the camera, which keeps those
     /// of a batch of shadows together, but for the posed ones among the rest.
-    fn gather(&mut self, view: usize, copies: &[(u32, Placed)], sees: impl Fn(&Placed) -> bool) {
+    fn gather(&mut self, view: usize, copies: &[Placed], sees: impl Fn(&Placed) -> bool) {
         let batches = &mut self.views[view];
-        for (first, copy) in copies.iter().filter(|(_, copy)| sees(copy)) {
+        for copy in copies.iter().filter(|copy| sees(copy)) {
             let at = self.list.len() as u32;
-            self.list.push(*first);
+            self.list.push(copy.first);
             let (model, mut level, posed) = copy.batch();
             if view != 0 {
                 level = copy.shadow_level;
@@ -162,9 +171,9 @@ impl Batches {
     }
 }
 
-impl Placed<'_> {
+impl Placed {
     fn batch(&self) -> (ModelId, usize, bool) {
-        (self.model, self.level, self.pose.is_some())
+        (self.model, self.level, self.posed)
     }
 }
 
@@ -183,12 +192,14 @@ pub(super) fn ball(instance: &ModelInstance, shape: &Shape) -> (Vec3, f32) {
 }
 
 /// The copy of an instance, at the level of its distance; `None` past the last one.
-fn place<'a>(instance: &'a ModelInstance, shape: &Shape, eye: Vec3) -> Option<Placed<'a>> {
+fn place(instance: &ModelInstance, at: u32, shape: &Shape, eye: Vec3) -> Option<Placed> {
     let (center, radius) = ball(instance, shape);
     let level = shape
         .distances
         .level_at(center.distance(eye), shape.levels)?;
     Some(Placed {
+        instance: at,
+        first: 0,
         model: instance.model,
         level,
         shadow_level: shape.distances.shadow_level(level, shape.levels),
@@ -198,8 +209,8 @@ fn place<'a>(instance: &'a ModelInstance, shape: &Shape, eye: Vec3) -> Option<Pl
         moving: instance.moving,
         world: instance.world,
         // A pose made for the bones that the file had before cannot be used.
-        pose: (instance.pose.as_deref())
-            .filter(|pose| shape.bones > 0 && pose.len() == shape.bones + 1),
+        posed: (instance.pose.as_deref())
+            .is_some_and(|pose| shape.bones > 0 && pose.len() == shape.bones + 1),
     })
 }
 
@@ -207,6 +218,17 @@ fn place<'a>(instance: &'a ModelInstance, shape: &Shape, eye: Vec3) -> Option<Pl
 mod tests {
     use super::*;
     use crate::{camera::Camera, scene::Animation};
+
+    fn batches_of(
+        instances: &[ModelInstance],
+        shape: impl Fn(ModelId) -> Option<Shape>,
+        frame: &Frame,
+        drawn: [bool; SHADOW_CASCADES],
+    ) -> Batches {
+        let mut batches = Batches::default();
+        batches.fill(instances, shape, frame, 2048, drawn);
+        batches
+    }
 
     /// Copies go to the view that sees them, at the level of their distance, and those
     /// of a model at a level make one batch.
@@ -260,7 +282,7 @@ mod tests {
             at(1, -50.0),
             at(9, 50.0),
         ];
-        let batches = Batches::new(&instances, shape, &frame, 2048, [true, false, false, false]);
+        let batches = batches_of(&instances, shape, &frame, [true, false, false, false]);
         let seen: Vec<_> = batches
             .camera()
             .iter()
@@ -289,7 +311,7 @@ mod tests {
             cast_shadows: true,
             ..instance
         });
-        let batches = Batches::new(&instances, shape, &frame, 2048, [false, true, false, false]);
+        let batches = batches_of(&instances, shape, &frame, [false, true, false, false]);
         let levels = |batches: &[Batch]| -> Vec<(usize, usize)> {
             batches.iter().map(|b| (b.level, b.run.len())).collect()
         };
@@ -301,7 +323,7 @@ mod tests {
             cast_shadows: true,
             ..at(3, 50.0)
         }];
-        let batches = Batches::new(&instances, shape, &frame, 2048, [false, true, false, false]);
+        let batches = batches_of(&instances, shape, &frame, [false, true, false, false]);
         assert_eq!(batches.camera().len(), 1);
         assert!(batches.shadow(1).is_empty());
     }

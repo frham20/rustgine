@@ -63,6 +63,8 @@ pub struct MaterialLibrary {
     selection: Option<Selection>,
     /// Materials whose files changed, for the renderer to load again.
     renewed: Vec<MaterialId>,
+    /// Scratch of `serve`, kept from one frame to the next for its room.
+    wanted: HashSet<MaterialId>,
     /// The chosen material is not in its file yet.
     pub changed: bool,
     /// Asks for it to be saved, between frames.
@@ -204,6 +206,7 @@ impl MaterialLibrary {
             ignored: Vec::new(),
             selection: None,
             renewed: Vec::new(),
+            wanted: HashSet::new(),
             changed: false,
             save_asked: false,
             picture_asked: None,
@@ -527,12 +530,14 @@ impl MaterialLibrary {
         let looks = ground.grass_looks();
         let grass = (looks.iter().flatten()).flat_map(GrassLook::materials);
         let others = ground.materials().chain(grass);
-        self.load(models, others.chain(previewed), &renewed);
+        let mut wanted = std::mem::take(&mut self.wanted);
+        self.load(models, others.chain(previewed), &renewed, &mut wanted);
         if let Some((patch, grass)) = patch {
             patch.use_textures(textures.files());
             // The patch has the ground of a new map.
-            self.load(patch, grass.materials(), &renewed);
+            self.load(patch, grass.materials(), &renewed, &mut wanted);
         }
+        self.wanted = wanted;
     }
 
     fn load(
@@ -540,18 +545,19 @@ impl MaterialLibrary {
         models: &mut Models,
         others: impl Iterator<Item = MaterialId>,
         renewed: &[MaterialId],
+        wanted: &mut HashSet<MaterialId>,
     ) {
-        let mut wanted: HashSet<MaterialId> = models.linked_materials().collect();
+        wanted.clear();
+        wanted.extend(models.linked_materials());
         wanted.extend(others);
         models.keep_materials(|id| wanted.contains(&id));
-        for &id in &wanted {
-            let path = self.path(id);
+        for &id in wanted.iter() {
             let stale = !models.knows_material(id)
                 || renewed.contains(&id)
                 || models.material_outdated(id)
-                || (path.is_some() && models.lacks_material(id));
+                || (models.lacks_material(id) && self.entries.iter().any(|entry| entry.id == id));
             if stale {
-                match path {
+                match self.path(id) {
                     Some(path) => models.load_material(id, path),
                     None => models.miss_material(id),
                 }

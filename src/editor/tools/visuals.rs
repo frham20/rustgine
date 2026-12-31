@@ -21,18 +21,23 @@ const CAMERA_COLOR: [f32; 3] = [0.65, 0.85, 1.0];
 /// How wide a line is in pixels, not counting its halo.
 const WIDTH: f32 = 1.5;
 
-/// The lines of the range of the light, of the frustum of the camera and of the box of
-/// the model of the selected entity, if it has them.
-pub fn guides(state: &EditorState, models: &Models, selected: Option<EntityId>) -> Vec<Guide> {
+/// Adds to `lines` those of the range of the light, of the frustum of the camera and of
+/// the box of the model of the selected entity, if it has them.
+pub fn guides(
+    state: &EditorState,
+    models: &Models,
+    selected: Option<EntityId>,
+    lines: &mut Vec<Guide>,
+) {
     let (Some(view), Some(id)) = (state.view, selected) else {
-        return Vec::new();
+        return;
     };
     let world = &state.entities;
     let (Some(matrix), Some(rotation)) = (world.world_matrix(id), world.world_rotation(id)) else {
-        return Vec::new();
+        return;
     };
     let origin = matrix.w_axis.truncate();
-    let mut pen = Pen { lines: Vec::new() };
+    let mut pen = Pen { lines };
     if let Some(light) = world.get::<Light>(id) {
         pen.light(&light, origin, rotation);
     }
@@ -43,14 +48,13 @@ pub fn guides(state: &EditorState, models: &Models, selected: Option<EntityId>) 
     if let Some((min, max)) = model.and_then(|model| models.bounds(model)) {
         pen.frame(&matrix, min, max);
     }
-    pen.lines
 }
 
-struct Pen {
-    lines: Vec<Guide>,
+struct Pen<'a> {
+    lines: &'a mut Vec<Guide>,
 }
 
-impl Pen {
+impl Pen<'_> {
     /// A segment between two points of the world.
     fn line(&mut self, from: Vec3, to: Vec3, color: [f32; 3]) {
         self.lines.push(Guide {

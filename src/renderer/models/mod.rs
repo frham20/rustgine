@@ -23,7 +23,7 @@ pub(super) use self::{
 use super::layout::{BUFFER_COUNT, MODEL_MATERIALS, MODEL_PICTURES_SRV, PICTURES_PER_MATERIAL};
 use crate::{
     ecs::id::{MaterialId, ModelId},
-    gpu::{buffer, drew, transition, upload, Descriptors, SRV},
+    gpu::{buffer, bytes_of, drew, transition, upload_runs, Descriptors, SRV},
     materials::Params,
     models::model::{Bone, Distances, Material, Model, Part, Shading, Skin, Vertex},
     pipeline::{
@@ -180,6 +180,10 @@ pub struct Models {
     retired: [Retired; BUFFER_COUNT],
     /// What the frames were given, to tell when the shadows change.
     instances: Vec<ModelInstance>,
+    /// Scratch of `show`, kept for its room: the instances that move and cast a shadow,
+    /// and those of them that their layer leaves out.
+    movers: Vec<(usize, Vec3, f32)>,
+    left_out: Vec<usize>,
     changed: bool,
     batches: Batches,
     /// The placements and the list of the frame: the copy that each frame slot writes,
@@ -222,6 +226,8 @@ impl Models {
             dropped_materials: Vec::new(),
             retired: Default::default(),
             instances: Vec::new(),
+            movers: Vec::new(),
+            left_out: Vec::new(),
             changed: false,
             batches: Batches::default(),
             written: Default::default(),
@@ -383,7 +389,9 @@ impl Models {
     pub(super) fn show(&mut self, instances: &[ModelInstance], frame: &Frame) -> Shown {
         // Those that move and cast a shadow, the nearest to the camera first.
         let eye = Vec3::from_slice(&frame.camera[..3]);
-        let mut movers: Vec<(usize, Vec3, f32)> = instances
+        let mut movers = std::mem::take(&mut self.movers);
+        movers.clear();
+        let casting = instances
             .iter()
             .enumerate()
             .filter(|(_, instance)| instance.moving && instance.cast_shadows)
@@ -395,14 +403,18 @@ impl Models {
                 let (center, radius) = batches::ball(instance, &shape);
                 let level = shape.distances.level_at(center.distance(eye), shape.levels);
                 level.map(|_| (at, center, radius))
-            })
-            .collect();
-        movers.sort_by(|a, b| a.1.distance(eye).total_cmp(&b.1.distance(eye)));
-        let balls: Vec<_> = movers.iter().map(|&(_, c, r)| (c, r)).collect();
-        let mut left_out = Vec::new();
-        let layer = moving::fit(frame, &balls, &mut left_out);
+            });
+        movers.extend(casting);
+        movers.sort_unstable_by(|a, b| {
+            let nearer = a.1.distance(eye).total_cmp(&b.1.distance(eye));
+            nearer.then(a.0.cmp(&b.0))
+        });
+        let mut left_out = std::mem::take(&mut self.left_out);
+        left_out.clear();
+        let balls = movers.iter().map(|&(_, center, radius)| (center, radius));
+        let layer = moving::fit(frame, balls, &mut left_out);
         // What does not fit goes with what stands still.
-        let left_out: Vec<usize> = left_out.into_iter().map(|at| movers[at].0).collect();
+        left_out.iter_mut().for_each(|at| *at = movers[*at].0);
         let moves =
             |at: usize, instance: &ModelInstance| instance.moving && !left_out.contains(&at);
         fn drawn(instance: &ModelInstance) -> impl PartialEq + '_ {
@@ -427,6 +439,8 @@ impl Models {
                 self.instances[at].moving = false;
             }
         }
+        self.movers = movers;
+        self.left_out = left_out;
         Shown {
             standing,
             moved,
@@ -680,8 +694,10 @@ impl Models {
         shadow_size: u32,
         shadow_cascades: [bool; SHADOW_CASCADES],
     ) -> Result<()> {
+        let mut batches = std::mem::take(&mut self.batches);
         let shape = |id| self.shape(id);
-        self.batches = Batches::new(&self.instances, shape, frame, shadow_size, shadow_cascades);
+        batches.fill(&self.instances, shape, frame, shadow_size, shadow_cascades);
+        self.batches = batches;
         if self.batches.list.is_empty() {
             return Ok(());
         }
@@ -708,16 +724,8 @@ impl Models {
         }
         if let (Some(written), Some(read)) = (&self.written[i], &self.read) {
             // One buffer holds both, the list after the placements.
-            let words: Vec<u32> = self
-                .batches
-                .placements
-                .as_flattened()
-                .as_flattened()
-                .iter()
-                .map(|value| value.to_bits())
-                .chain(self.batches.list.iter().copied())
-                .collect();
-            upload(written, &words)?;
+            let placements = bytes_of(&self.batches.placements);
+            upload_runs(written, [placements, bytes_of(&self.batches.list)])?;
             // A buffer comes back to the common state at the end of a frame.
             list.CopyBufferRegion(read, 0, written, 0, bytes);
             transition(list, read, D3D12_RESOURCE_STATE_COPY_DEST, SRV);

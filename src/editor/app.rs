@@ -454,6 +454,8 @@ pub unsafe fn run(host: Host, renderer: &mut Renderer) -> AppResult<()> {
     let (mut frames, mut counted) = (0u32, Instant::now());
     let mut previous = Instant::now();
     let mut frame = 0u64;
+    // What the entities give to each frame, kept from one to the next for its room.
+    let (mut lights, mut models) = (Vec::new(), Vec::new());
     // Since when a capture waits for the scene to stop changing.
     let mut waited = Instant::now();
     // Whether the last frame still changed the terrain mesh, or waited for a model.
@@ -649,17 +651,18 @@ pub unsafe fn run(host: Host, renderer: &mut Renderer) -> AppResult<()> {
             });
             let shot = measure.as_ref().and_then(|measure| measure.fly_shot());
             let camera = shell.view_camera(&state.entities);
-            let lights = view_panel::scene_lights(&state.entities);
+            view_panel::scene_lights(&state.entities, &mut lights);
             // What the logics of the game show, in place of some of the models of the
             // entities.
             let shown = shell.playing.as_ref().map(|game| &game.shown);
-            let mut models = view_panel::scene_models(
+            view_panel::scene_models(
                 &state.entities,
                 shown.map_or(&[], |shown| &shown.hidden),
                 |id| {
                     let game = shell.playing.as_ref();
                     game.is_some_and(|game| game.moves(&state.entities, id))
                 },
+                &mut models,
             );
             models.extend(shell.dropping.clone());
             models.extend(shown.iter().flat_map(|shown| shown.models.iter().cloned()));

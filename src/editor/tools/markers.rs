@@ -5,7 +5,7 @@
 use crate::ecs::{
     component::{Camera, Light, Model},
     id::EntityId,
-    world::World,
+    world::{Walk, World},
 };
 use crate::editor::{ui::icons::Glyph, EditorState, ViewState};
 use crate::interface::{MouseButton, Sketch};
@@ -35,6 +35,13 @@ fn glyph(world: &World, id: EntityId) -> Glyph {
     }
 }
 
+/// The lists of `update`, kept from one frame to the next for their room.
+#[derive(Default)]
+pub struct Markers {
+    walk: Walk,
+    shown: Vec<(EntityId, Vec2)>,
+}
+
 /// What a click on the view came to.
 pub enum Click {
     /// It took the marker of this entity.
@@ -59,15 +66,20 @@ pub fn update(
     models: &Models,
     selected: Option<EntityId>,
     taken: bool,
+    Markers {
+        walk,
+        shown: markers,
+    }: &mut Markers,
 ) -> Option<Click> {
     let view = state.view?;
     let world = &state.entities;
     let mouse = sketch.mouse();
-    let mut markers = Vec::new();
+    markers.clear();
     let marked = |&id: &EntityId| {
         Some(id) == selected || !(world.is_folder(id) || shown_by_model(world, models, id))
     };
-    for id in world.ids().into_iter().filter(marked).take(MAX_MARKERS) {
+    world.walk(walk);
+    for id in walk.ids.iter().copied().filter(marked).take(MAX_MARKERS) {
         let Some(matrix) = world.world_matrix(id) else {
             continue;
         };
@@ -90,7 +102,7 @@ pub fn update(
     let [left, top] = view.position;
     let [width, height] = view.size;
     sketch.clipped([left, top], [left + width, top + height], || {
-        for &(id, at) in &markers {
+        for &(id, at) in markers.iter() {
             let color = if Some(id) == selected {
                 SELECTED
             } else if Some(id) == hovered {

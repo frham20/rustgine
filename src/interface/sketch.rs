@@ -71,6 +71,11 @@ impl Picture {
 }
 
 const NO_CLIP: [f32; 4] = [0.0, 0.0, f32::MAX, f32::MAX];
+/// The most that a circle has.
+const CIRCLE_POINTS: usize = 64;
+/// The pieces of a rounded corner, and the points of the four.
+const CORNER_STEPS: usize = 4;
+const RECT_POINTS: usize = 4 * (CORNER_STEPS + 1);
 
 /// The frame that is being drawn, with the input that it answers to.
 pub struct Sketch<'a> {
@@ -150,26 +155,35 @@ impl<'a> Sketch<'a> {
         Vec2::new(x, y) * self.scale
     }
 
-    fn mesh(&self, vertices: &[(Vec2, [u8; 4])], indices: impl ExactSizeIterator<Item = u32>) {
+    /// Adds triangles that take `count` indices. Nothing is gathered on the way, as
+    /// shapes are drawn at each frame.
+    fn mesh(
+        &self,
+        count: usize,
+        vertices: impl IntoIterator<Item = (Vec2, [u8; 4])>,
+        indices: impl IntoIterator<Item = u32>,
+    ) {
         let mut picture = self.picture.borrow_mut();
-        picture.command(Texture::Glyphs, self.clip.get(), indices.len());
+        picture.command(Texture::Glyphs, self.clip.get(), count);
         let base = picture.vertices.len() as u32;
         let uv = Glyphs::opaque();
         picture
             .vertices
-            .extend(vertices.iter().map(|&(position, color)| Vertex {
+            .extend(vertices.into_iter().map(|(position, color)| Vertex {
                 position: position.to_array(),
                 uv,
                 color,
             }));
-        picture.indices.extend(indices.map(|index| base + index));
+        picture
+            .indices
+            .extend(indices.into_iter().map(|index| base + index));
     }
 
     /// Fills a convex shape without smoothing its edge, for pieces that meet.
     pub fn quad_filled(&self, corners: [[f32; 2]; 4], color: [f32; 4]) {
         let color = bytes(color);
         let vertices = corners.map(|corner| (self.pixels(corner), color));
-        self.mesh(&vertices, [0, 1, 2, 0, 2, 3].into_iter());
+        self.mesh(6, vertices, [0, 1, 2, 0, 2, 3]);
     }
 
     /// Fills a convex shape whose edge fades over a pixel. `points` is in pixels.
@@ -182,90 +196,112 @@ impl<'a> Sketch<'a> {
         let area: f32 = (0..count)
             .map(|i| points[i].perp_dot(points[(i + 1) % count]))
             .sum();
-        let normals = normals(points, true);
-        let mut vertices = Vec::with_capacity(2 * count);
-        for (&point, normal) in points.iter().zip(normals) {
-            let out = normal * (0.5 * area.signum());
-            vertices.push((point - out, color));
-            vertices.push((point + out, clear(color)));
-        }
+        let at = |i: usize| points[i];
+        let vertices = (0..count).flat_map(|i| {
+            let out = normal(count, at, i, true) * (0.5 * area.signum());
+            [(points[i] - out, color), (points[i] + out, clear(color))]
+        });
         let count = count as u32;
-        let mut indices = Vec::new();
-        for i in 2..count {
-            indices.extend([0, 2 * (i - 1), 2 * i]);
-        }
-        for i in 0..count {
-            let next = (i + 1) % count;
-            let (a, b) = (2 * i, 2 * next);
-            indices.extend([a, b, b + 1, a, b + 1, a + 1]);
-        }
-        self.mesh(&vertices, indices.into_iter());
+        let inside = (2..count).flat_map(|i| [0, 2 * (i - 1), 2 * i]);
+        let rim = (0..count).flat_map(|i| {
+            let (a, b) = (2 * i, 2 * ((i + 1) % count));
+            [a, b, b + 1, a, b + 1, a + 1]
+        });
+        // Three for each triangle inside, six for each side of the rim.
+        let indices = 3 * (count - 2) + 6 * count;
+        self.mesh(indices as usize, vertices, inside.chain(rim));
     }
 
-    /// Lines from point to point, which are in pixels, as `width` interface units wide.
-    fn stroke(&self, points: &[Vec2], color: [f32; 4], width: f32, closed: bool) {
-        let count = points.len();
+    /// Lines from point to point, as `width` interface units wide. `at` gives each of
+    /// the `count` points, in pixels.
+    fn stroke(
+        &self,
+        count: usize,
+        at: impl Fn(usize) -> Vec2,
+        color: [f32; 4],
+        width: f32,
+        closed: bool,
+    ) {
         if count < 2 {
             return;
         }
         let color = bytes(color);
         let width = (width * self.scale).max(1.0);
         let (core, edge) = ((width - 1.0) * 0.5, (width + 1.0) * 0.5);
-        let mut vertices = Vec::with_capacity(4 * count);
-        for (&point, normal) in points.iter().zip(normals(points, closed)) {
-            vertices.push((point - normal * edge, clear(color)));
-            vertices.push((point - normal * core, color));
-            vertices.push((point + normal * core, color));
-            vertices.push((point + normal * edge, clear(color)));
-        }
+        let vertices = (0..count).flat_map(|i| {
+            let (point, normal) = (at(i), normal(count, &at, i, closed));
+            [
+                (point - normal * edge, clear(color)),
+                (point - normal * core, color),
+                (point + normal * core, color),
+                (point + normal * edge, clear(color)),
+            ]
+        });
         let pieces = if closed { count } else { count - 1 };
-        let mut indices = Vec::with_capacity(18 * pieces);
-        for i in 0..pieces {
+        let indices = (0..pieces).flat_map(|i| {
             let (a, b) = (4 * i as u32, 4 * ((i + 1) % count) as u32);
-            for side in 0..3 {
+            (0..3).flat_map(move |side| {
                 let (a, b) = (a + side, b + side);
-                indices.extend([a, b, b + 1, a, b + 1, a + 1]);
-            }
-        }
-        self.mesh(&vertices, indices.into_iter());
+                [a, b, b + 1, a, b + 1, a + 1]
+            })
+        });
+        self.mesh(18 * pieces, vertices, indices);
     }
 
     pub fn line(&self, a: [f32; 2], b: [f32; 2], color: [f32; 4], width: f32) {
-        self.stroke(&[self.pixels(a), self.pixels(b)], color, width, false);
+        let ends = [self.pixels(a), self.pixels(b)];
+        self.stroke(2, |i| ends[i], color, width, false);
     }
 
     pub fn polyline(&self, points: &[[f32; 2]], color: [f32; 4], width: f32, closed: bool) {
-        let points: Vec<Vec2> = points.iter().map(|&point| self.pixels(point)).collect();
-        self.stroke(&points, color, width, closed);
+        let at = |i: usize| self.pixels(points[i]);
+        self.stroke(points.len(), at, color, width, closed);
     }
 
     pub fn triangle_filled(&self, corners: [[f32; 2]; 3], color: [f32; 4]) {
         self.fill(&corners.map(|corner| self.pixels(corner)), color);
     }
 
-    fn circle_points(&self, center: [f32; 2], radius: f32) -> Vec<Vec2> {
+    /// The points of a circle: those of the list up to the number that is returned.
+    fn circle_points(&self, center: [f32; 2], radius: f32) -> ([Vec2; CIRCLE_POINTS], usize) {
         let (center, radius) = (self.pixels(center), radius * self.scale);
-        let segments = ((radius * 2.0) as usize).clamp(12, 64);
-        (0..segments)
-            .map(|i| center + radius * Vec2::from_angle(TAU * i as f32 / segments as f32))
-            .collect()
+        let segments = ((radius * 2.0) as usize).clamp(12, CIRCLE_POINTS);
+        let mut points = [Vec2::ZERO; CIRCLE_POINTS];
+        for (i, point) in points.iter_mut().take(segments).enumerate() {
+            *point = center + radius * Vec2::from_angle(TAU * i as f32 / segments as f32);
+        }
+        (points, segments)
     }
 
     pub fn circle(&self, center: [f32; 2], radius: f32, color: [f32; 4], width: f32) {
-        self.stroke(&self.circle_points(center, radius), color, width, true);
+        let (points, count) = self.circle_points(center, radius);
+        self.stroke(count, |i| points[i], color, width, true);
     }
 
     pub fn circle_filled(&self, center: [f32; 2], radius: f32, color: [f32; 4]) {
-        self.fill(&self.circle_points(center, radius), color);
+        let (points, count) = self.circle_points(center, radius);
+        self.fill(&points[..count], color);
     }
 
-    /// The outline of a rectangle, on whole pixels.
-    fn rect_points(&self, min: [f32; 2], max: [f32; 2], rounding: f32) -> Vec<Vec2> {
+    /// The outline of a rectangle, on whole pixels: the points of the list up to the
+    /// number that is returned.
+    fn rect_points(
+        &self,
+        min: [f32; 2],
+        max: [f32; 2],
+        rounding: f32,
+    ) -> ([Vec2; RECT_POINTS], usize) {
         let (min, max) = (self.pixels(min).round(), self.pixels(max).round());
+        let mut points = [Vec2::ZERO; RECT_POINTS];
         if rounding <= 0.0 {
-            return vec![min, Vec2::new(max.x, min.y), max, Vec2::new(min.x, max.y)];
+            points[..4].copy_from_slice(&[
+                min,
+                Vec2::new(max.x, min.y),
+                max,
+                Vec2::new(min.x, max.y),
+            ]);
+            return (points, 4);
         }
-        const STEPS: usize = 4;
         let radius = (rounding * self.scale).min((max - min).min_element() * 0.5);
         let (low, high) = (min + radius, max - radius);
         let centers = [
@@ -274,29 +310,43 @@ impl<'a> Sketch<'a> {
             high,
             Vec2::new(low.x, high.y),
         ];
-        let mut points = Vec::with_capacity(4 * (STEPS + 1));
-        for (corner, center) in centers.into_iter().enumerate() {
-            for step in 0..=STEPS {
-                let turn = corner as f32 + 2.0 + step as f32 / STEPS as f32;
-                points.push(center + radius * Vec2::from_angle(turn * FRAC_PI_2));
-            }
+        let turns = centers
+            .into_iter()
+            .enumerate()
+            .flat_map(|(corner, center)| {
+                (0..=CORNER_STEPS).map(move |step| {
+                    let turn = corner as f32 + 2.0 + step as f32 / CORNER_STEPS as f32;
+                    center + radius * Vec2::from_angle(turn * FRAC_PI_2)
+                })
+            });
+        for (point, turn) in points.iter_mut().zip(turns) {
+            *point = turn;
         }
-        points
+        (points, RECT_POINTS)
     }
 
     pub fn rect(&self, min: [f32; 2], max: [f32; 2], color: [f32; 4], width: f32) {
-        self.stroke(&self.rect_points(min, max, 0.0), color, width, true);
+        let (points, count) = self.rect_points(min, max, 0.0);
+        self.stroke(count, |i| points[i], color, width, true);
     }
 
     pub fn rect_filled(&self, min: [f32; 2], max: [f32; 2], color: [f32; 4], rounding: f32) {
-        self.fill(&self.rect_points(min, max, rounding), color);
+        let (points, count) = self.rect_points(min, max, rounding);
+        self.fill(&points[..count], color);
     }
 
-    fn textured(&self, texture: Texture, rects: &[([f32; 4], [f32; 4])], color: [f32; 4]) {
+    /// Adds `count` rectangles of a picture, each with its texture coordinates.
+    fn textured(
+        &self,
+        texture: Texture,
+        count: usize,
+        rects: impl IntoIterator<Item = ([f32; 4], [f32; 4])>,
+        color: [f32; 4],
+    ) {
         let color = bytes(color);
         let mut picture = self.picture.borrow_mut();
-        picture.command(texture, self.clip.get(), 6 * rects.len());
-        for &([left, top, right, bottom], [u0, v0, u1, v1]) in rects {
+        picture.command(texture, self.clip.get(), 6 * count);
+        for ([left, top, right, bottom], [u0, v0, u1, v1]) in rects {
             let base = picture.vertices.len() as u32;
             let corners = [
                 ([left, top], [u0, v0]),
@@ -320,31 +370,35 @@ impl<'a> Sketch<'a> {
     /// A picture, or the part of it that the texture coordinates `uv` bound.
     pub fn image(&self, texture: Texture, min: [f32; 2], max: [f32; 2], uv: [f32; 4]) {
         let (min, max) = (self.pixels(min), self.pixels(max));
-        self.textured(texture, &[([min.x, min.y, max.x, max.y], uv)], [1.0; 4]);
+        let rect = ([min.x, min.y, max.x, max.y], uv);
+        self.textured(texture, 1, [rect], [1.0; 4]);
     }
 
     /// A line of text whose top left corner is at `at`.
     pub fn text(&self, at: [f32; 2], color: [f32; 4], text: &str) {
         let mut glyphs = self.glyphs.borrow_mut();
         let start = self.pixels(at).round();
-        let mut x = start.x - Glyphs::margin();
         let side = ATLAS_SIDE as f32;
-        let mut rects = Vec::with_capacity(text.len());
-        for letter in text.chars() {
+        // Counted first, as the command takes their number.
+        let shown = |&letter: &char| glyphs.get(letter).cell[2] > 0;
+        let count = text.chars().filter(shown).count();
+        if count == 0 {
+            return;
+        }
+        let mut x = start.x - Glyphs::margin();
+        let rects = text.chars().filter_map(|letter| {
             let glyph = glyphs.get(letter);
             let [u, v, width, height] = glyph.cell.map(|edge| edge as f32);
-            if width > 0.0 {
-                rects.push((
+            let rect = (width > 0.0).then(|| {
+                (
                     [x, start.y, x + width, start.y + height],
                     [u, v, u + width, v + height].map(|edge| edge / side),
-                ));
-            }
+                )
+            });
             x += glyph.advance;
-        }
-        drop(glyphs);
-        if !rects.is_empty() {
-            self.textured(Texture::Glyphs, &rects, color);
-        }
+            rect
+        });
+        self.textured(Texture::Glyphs, count, rects, color);
     }
 
     /// The room that a line of text takes.
@@ -355,24 +409,19 @@ impl<'a> Sketch<'a> {
     }
 }
 
-/// The direction to the side of a line at each of its points. At a corner it is longer,
-/// so that the line keeps its width.
-fn normals(points: &[Vec2], closed: bool) -> Vec<Vec2> {
-    let count = points.len();
+/// The direction to the side of a line at its point `i`, of the `count` that `at`
+/// gives. At a corner it is longer, so that the line keeps its width.
+fn normal(count: usize, at: impl Fn(usize) -> Vec2, i: usize, closed: bool) -> Vec2 {
     let side = |i: usize| {
-        let along = (points[(i + 1) % count] - points[i % count]).normalize_or_zero();
+        let along = (at((i + 1) % count) - at(i % count)).normalize_or_zero();
         Vec2::new(along.y, -along.x)
     };
-    (0..count)
-        .map(|i| {
-            let (before, after) = match (i, closed) {
-                (0, false) => (side(0), side(0)),
-                (i, false) if i + 1 == count => (side(i - 1), side(i - 1)),
-                _ => (side(i + count - 1), side(i)),
-            };
-            let middle = (before + after) * 0.5;
-            // No longer than twice the width, at a sharp corner.
-            middle / middle.length_squared().max(0.25)
-        })
-        .collect()
+    let (before, after) = match (i, closed) {
+        (0, false) => (side(0), side(0)),
+        (i, false) if i + 1 == count => (side(i - 1), side(i - 1)),
+        _ => (side(i + count - 1), side(i)),
+    };
+    let middle = (before + after) * 0.5;
+    // No longer than twice the width, at a sharp corner.
+    middle / middle.length_squared().max(0.25)
 }

@@ -168,6 +168,8 @@ pub struct Shell {
     pub guides: Vec<Guide>,
     /// The lines and the dots that the view draws for the tools of the roads and rivers.
     pub road_marks: Vec<RoadMark>,
+    /// The lists of the markers of the entities over the view.
+    pub markers: markers::Markers,
     /// The layer of the ground that the view lights up, by its slot.
     pub ground_highlight: Option<u8>,
     /// How many times the layout of the panels was reset, for the interface to follow.
@@ -206,6 +208,7 @@ impl Shell {
             lights_skipped: 0,
             guides: Vec::new(),
             road_marks: Vec::new(),
+            markers: Default::default(),
             ground_highlight: None,
         }
     }
@@ -344,9 +347,10 @@ fn entity_tools(
         scene_panel::selected_entity(state, shell).filter(|&id| !state.entities.is_folder(id));
     let moving = shell.pane.input.flying;
     // Hidden by what is in front of them, unlike the handles drawn next.
-    shell.guides = visuals::guides(state, renderer.models(), selected);
+    visuals::guides(state, renderer.models(), selected, &mut shell.guides);
     let taken = transform_tool::update(sketch, state, selected, moving);
-    match markers::update(sketch, state, renderer.models(), selected, taken) {
+    let models = renderer.models();
+    match markers::update(sketch, state, models, selected, taken, &mut shell.markers) {
         Some(Click::Marker(id)) => scene_panel::select_in_view(state, shell, id),
         Some(Click::Scene(view, ray)) => {
             match model_pick::under(state, renderer.models(), &view, ray) {

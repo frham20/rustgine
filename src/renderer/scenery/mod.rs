@@ -534,14 +534,13 @@ impl Landscape {
     /// before `prepare_forest_draws`.
     pub(super) fn forest_renewed(&mut self, models: &Models) -> bool {
         // A model that came, changed or went changes what is culled of it.
-        let states: Vec<_> = (self.sets.iter())
-            .map(|set| {
-                let model = models.scattered(*set)?;
-                Some((model.stamp, model.distances))
-            })
-            .collect();
-        if states != self.model_states {
-            self.model_states = states;
+        let states = self.sets.iter().map(|set| {
+            let model = models.scattered(*set)?;
+            Some((model.stamp, model.distances))
+        });
+        if !states.clone().eq(self.model_states.iter().copied()) {
+            self.model_states.clear();
+            self.model_states.extend(states);
             self.last_view = None;
         }
         self.last_view.is_none()

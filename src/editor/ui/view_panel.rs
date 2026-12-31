@@ -471,39 +471,41 @@ pub fn scene_view<'a>(
     })
 }
 
-/// The lights of the entities, as the renderer takes them: at the entity's place in
-/// the world, a spot along its -Z axis.
-pub fn scene_lights(world: &World) -> Vec<SceneLight> {
-    world
-        .components::<Light>()
-        .filter_map(|(id, light)| {
-            let matrix = world.world_matrix(id)?;
-            let spot = match light.kind {
-                LightKind::Point => None,
-                LightKind::Spot => Some(Spot {
-                    direction: world.world_rotation(id)? * Vec3::NEG_Z,
-                    angle_deg: light.spot_angle_deg,
-                }),
-            };
-            Some(SceneLight {
-                position: matrix.w_axis.truncate(),
-                color: light.color,
-                intensity: light.intensity,
-                range_m: light.range_m,
-                spot,
-            })
+/// Puts into `lights` those of the entities, as the renderer takes them: at the entity's
+/// place in the world, a spot along its -Z axis. The list keeps its room from one frame
+/// to the next.
+pub fn scene_lights(world: &World, lights: &mut Vec<SceneLight>) {
+    lights.clear();
+    let shining = world.components::<Light>().filter_map(|(id, light)| {
+        let matrix = world.world_matrix(id)?;
+        let spot = match light.kind {
+            LightKind::Point => None,
+            LightKind::Spot => Some(Spot {
+                direction: world.world_rotation(id)? * Vec3::NEG_Z,
+                angle_deg: light.spot_angle_deg,
+            }),
+        };
+        Some(SceneLight {
+            position: matrix.w_axis.truncate(),
+            color: light.color,
+            intensity: light.intensity,
+            range_m: light.range_m,
+            spot,
         })
-        .collect()
+    });
+    lights.extend(shining);
 }
 
-/// The models that the entities show, as the renderer takes them, but for those of the
-/// entities `without`. `moves` says which ones a game may move.
+/// Puts into `shown` the models that the entities show, as the renderer takes them, but
+/// for those of the entities `without`. `moves` says which ones a game may move.
 pub fn scene_models(
     world: &World,
     without: &[EntityId],
     moves: impl Fn(EntityId) -> bool,
-) -> Vec<ModelInstance> {
-    world
+    shown: &mut Vec<ModelInstance>,
+) {
+    shown.clear();
+    let models = world
         .components::<Model>()
         .filter(|(id, _)| !without.contains(id))
         .filter_map(|(id, model)| {
@@ -514,6 +516,6 @@ pub fn scene_models(
                 pose: None,
                 moving: moves(id),
             })
-        })
-        .collect()
+        });
+    shown.extend(models);
 }

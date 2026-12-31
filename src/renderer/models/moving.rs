@@ -31,14 +31,14 @@ pub struct MovingShadow {
 /// texels are left out: `left_out` gets their places in `balls`.
 pub fn fit(
     frame: &Frame,
-    balls: &[(Vec3, f32)],
+    balls: impl IntoIterator<Item = (Vec3, f32)>,
     left_out: &mut Vec<usize>,
 ) -> Option<MovingShadow> {
     let basis = frame.light_basis();
     let room = 1.0 - 2.0 * BORDER_TEXELS / MOVING_SHADOW_SIZE as f32;
     let widest = HALVES_M[HALVES_M.len() - 1] * room;
     let mut held: Option<(Vec3, Vec3)> = None;
-    for (place, &(center, radius)) in balls.iter().enumerate() {
+    for (place, (center, radius)) in balls.into_iter().enumerate() {
         let center = basis.transform_point3(center);
         let (low, high) = (center - Vec3::splat(radius), center + Vec3::splat(radius));
         let (low, high) = match held {
@@ -94,7 +94,7 @@ mod tests {
             (at + Vec3::X * 500.0, 3.0),
         ];
         let mut left_out = Vec::new();
-        let shadow = fit(&frame, &balls, &mut left_out).unwrap();
+        let shadow = fit(&frame, balls, &mut left_out).unwrap();
         assert_eq!(left_out, [2]);
         assert!(shadow.texel_m <= 16.0 / MOVING_SHADOW_SIZE as f32);
         for (center, radius) in &balls[..2] {

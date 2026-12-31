@@ -371,16 +371,34 @@ pub fn depth_clear(depth: f32) -> D3D12_CLEAR_VALUE {
 
 // The caller supplies plain repr(C) data and owns a fence-safe upload allocation.
 pub unsafe fn upload<T>(buffer: &ID3D12Resource, values: &[T]) -> Result<()> {
+    upload_runs(buffer, [bytes_of(values)])
+}
+
+/// The memory of `values`, which must have no padding.
+pub unsafe fn bytes_of<T>(values: &[T]) -> &[u8] {
+    std::slice::from_raw_parts(values.as_ptr().cast(), size_of_val(values))
+}
+
+/// Writes runs of bytes one after the other into an upload buffer, so that what is
+/// held apart does not have to be joined first.
+pub unsafe fn upload_runs<'a>(
+    buffer: &ID3D12Resource,
+    runs: impl IntoIterator<Item = &'a [u8]>,
+) -> Result<()> {
     let mut mapped = ptr::null_mut();
-    let bytes = size_of_val(values);
-    debug_assert!(bytes as u64 <= buffer.GetDesc().Width);
     buffer.Map(0, Some(&D3D12_RANGE::default()), Some(&mut mapped))?;
-    ptr::copy_nonoverlapping(values.as_ptr().cast::<u8>(), mapped.cast(), bytes);
+    let room = buffer.GetDesc().Width as usize;
+    let mut written = 0;
+    for run in runs {
+        debug_assert!(written + run.len() <= room);
+        ptr::copy_nonoverlapping(run.as_ptr(), mapped.cast::<u8>().add(written), run.len());
+        written += run.len();
+    }
     buffer.Unmap(
         0,
         Some(&D3D12_RANGE {
             Begin: 0,
-            End: bytes,
+            End: written,
         }),
     );
     Ok(())

@@ -13,7 +13,7 @@ use crate::{
     scene::ModelInstance,
 };
 use glam::{Mat4, Vec3};
-use std::{collections::HashMap, mem::size_of_val};
+use std::mem::size_of_val;
 use windows::{
     core::Result,
     Win32::Graphics::{Direct3D12::*, Dxgi::Common::DXGI_FORMAT_R32_UINT},
@@ -27,6 +27,26 @@ const JUMP_M: f32 = 10.0;
 pub(super) struct History {
     before: Vec<ModelInstance>,
     places: [Option<ID3D12Resource>; BUFFER_COUNT],
+    /// Scratch of `draw_motion`, kept from one frame to the next for its room.
+    frame: Scratch,
+}
+
+#[derive(Default)]
+struct Scratch {
+    /// The instances of this frame and of the last, by model, then in their order.
+    now: Vec<(ModelId, u32)>,
+    before: Vec<(ModelId, u32)>,
+    places: Vec<Placement>,
+    movers: Vec<Mover>,
+}
+
+/// Lists `instances` by model, then in their order.
+fn by_model(instances: &[ModelInstance], order: &mut Vec<(ModelId, u32)>) {
+    order.clear();
+    let models = instances.iter().map(|instance| instance.model);
+    order.extend(models.zip(0..));
+    // An unstable sort asks the heap for nothing.
+    order.sort_unstable();
 }
 
 /// A copy that moved: where its places are in the buffer, and what to draw.
@@ -43,14 +63,17 @@ fn rows(place: Mat4) -> Placement {
     [0, 1, 2].map(|row| place.row(row).to_array())
 }
 
-/// What places a copy: its matrix, or one for itself and one for each bone.
-fn placements(instance: &ModelInstance, bones: usize) -> Vec<Placement> {
-    match instance.pose.as_deref() {
-        Some(pose) if bones > 0 && pose.len() == bones + 1 => pose
-            .iter()
-            .map(|&moved| rows(instance.world * moved))
-            .collect(),
-        _ => vec![rows(instance.world)],
+/// The pose of a copy, if it has one that fits the `bones` of its model.
+fn pose(instance: &ModelInstance, bones: usize) -> Option<&[Mat4]> {
+    let pose = instance.pose.as_deref();
+    pose.filter(|pose| bones > 0 && pose.len() == bones + 1)
+}
+
+/// Adds what places a copy: its matrix, or one for itself and one for each bone.
+fn place(instance: &ModelInstance, bones: usize, places: &mut Vec<Placement>) {
+    match pose(instance, bones) {
+        Some(pose) => places.extend(pose.iter().map(|&moved| rows(instance.world * moved))),
+        None => places.push(rows(instance.world)),
     }
 }
 
@@ -68,20 +91,24 @@ impl Models {
     ) -> Result<()> {
         // A copy is told apart by its model and its rank among those of the same model,
         // which keeps while the scene does.
-        let mut before: HashMap<ModelId, Vec<&ModelInstance>> = HashMap::new();
-        for instance in &self.motion.before {
-            before.entry(instance.model).or_default().push(instance);
-        }
-        let mut rank: HashMap<ModelId, usize> = HashMap::new();
-        let mut places: Vec<Placement> = Vec::new();
-        let mut movers = Vec::new();
-        for now in &self.instances {
-            let at = rank.entry(now.model).or_default();
-            let was = before.get(&now.model).and_then(|same| same.get(*at));
-            *at += 1;
-            let Some(&was) = was else {
+        let mut frame = std::mem::take(&mut self.motion.frame);
+        by_model(&self.instances, &mut frame.now);
+        by_model(&self.motion.before, &mut frame.before);
+        frame.places.clear();
+        frame.movers.clear();
+        let (mut model, mut first_now, mut first_before) = (None, 0, 0);
+        for (at, &(id, index)) in frame.now.iter().enumerate() {
+            if model != Some(id) {
+                model = Some(id);
+                first_now = at;
+                first_before = frame.before.partition_point(|&(before, _)| before < id);
+            }
+            let was = frame.before.get(first_before + at - first_now);
+            let Some(&(_, was)) = was.filter(|&&(before, _)| before == id) else {
                 continue;
             };
+            let now = &self.instances[index as usize];
+            let was = &self.motion.before[was as usize];
             let moved = now.world != was.world || now.pose != was.pose;
             if !moved || now.world.w_axis.distance(was.world.w_axis) > JUMP_M {
                 continue;
@@ -93,23 +120,25 @@ impl Models {
             let Some(level) = shape.distances.level_at(center.distance(eye), shape.levels) else {
                 continue;
             };
-            let (here, there) = (placements(now, shape.bones), placements(was, shape.bones));
-            if here.len() != there.len() {
+            let count = pose(now, shape.bones).map_or(1, <[Mat4]>::len);
+            if count != pose(was, shape.bones).map_or(1, <[Mat4]>::len) {
                 continue;
             }
-            movers.push(Mover {
+            frame.movers.push(Mover {
                 model: now.model,
                 level,
-                first: places.len() as u32,
-                count: here.len() as u32,
-                posed: here.len() > 1,
+                first: frame.places.len() as u32,
+                count: count as u32,
+                posed: count > 1,
             });
-            places.extend(here);
-            places.extend(there);
+            place(now, shape.bones, &mut frame.places);
+            place(was, shape.bones, &mut frame.places);
         }
         self.motion.before.clear();
         self.motion.before.extend_from_slice(&self.instances);
+        let Scratch { places, movers, .. } = &frame;
         if movers.is_empty() {
+            self.motion.frame = frame;
             return Ok(());
         }
         let bytes = size_of_val(places.as_slice()) as u64;
@@ -129,7 +158,7 @@ impl Models {
         let Some(room) = &self.motion.places[i] else {
             return Ok(());
         };
-        upload(room, &places)?;
+        upload(room, places)?;
         list.SetGraphicsRootShaderResourceView(PLACES_ROOT, room.GetGPUVirtualAddress());
         for mover in movers {
             let Some(ready) = self.ready(mover.model) else {
@@ -185,6 +214,7 @@ impl Models {
                 }
             }
         }
+        self.motion.frame = frame;
         Ok(())
     }
 }
