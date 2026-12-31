@@ -5,7 +5,7 @@ use super::preview::TREE_DESCRIPTOR_COUNT;
 use crate::{
     gpu::GBUFFER_FORMATS,
     scene::{GRASS_SPECIES, SHADOW_CASCADES},
-    terrain::ground::{LAYERS, MAX_BIOMES},
+    terrain::ground::{DETAILS, LAYERS, MAX_BIOMES},
 };
 use windows::Win32::Graphics::Direct3D12::*;
 
@@ -81,10 +81,11 @@ pub(super) const PICTURES_PER_MATERIAL: usize = 4;
 /// How many materials with pictures there can be at once, all models together.
 pub(super) const MODEL_MATERIALS: usize = 4096;
 /// The pictures of the materials of the layers of the ground, a table for each frame
-/// slot: the colours of all layers, then their normals, then their roughness.
+/// slot: the colours of all layers, then their normals, then their roughness; then the
+/// same for the materials of each of their details.
 pub(super) const GROUND_PICTURES_SRV: usize =
     MODEL_PICTURES_SRV + PICTURES_PER_MATERIAL * MODEL_MATERIALS;
-pub(super) const GROUND_PICTURES: usize = 3 * LAYERS;
+pub(super) const GROUND_PICTURES: usize = 3 * (1 + DETAILS.len()) * LAYERS;
 /// The paint of the ground.
 pub(super) const GROUND_PAINT_SRV: usize = GROUND_PICTURES_SRV + GROUND_PICTURES * BUFFER_COUNT;
 /// The pictures of the materials of the grass and of its plants, a table for each frame

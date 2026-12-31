@@ -5,7 +5,7 @@ use crate::{
     ecs::id::ModelId,
     renderer::MovingShadow,
     terrain::{
-        ground::{Ground, Look, LAYERS, MAX_BIOMES, REPEAT_M, RULES},
+        ground::{Detail, Ground, Look, LAYERS, MAX_BIOMES, REPEAT_M, RULES},
         quadtree::{Lod, View},
         TerrainConstants,
     },
@@ -455,7 +455,12 @@ pub struct CloudPast {
 
 /// The vectors that say what one layer of the ground is: `GROUND_VECTORS` of
 /// ground_paint.hlsli.
-pub const GROUND_VECTORS: usize = 5;
+pub const GROUND_VECTORS: usize = 12;
+/// Where the tiling of a layer is among them, then the first of the vectors of its
+/// details, `DETAIL_VECTORS` for each.
+const TILING_VECTOR: usize = 5;
+const DETAIL_VECTOR: usize = 6;
+const DETAIL_VECTORS: usize = 3;
 /// The looks, as ground_paint.hlsli numbers them.
 const LOOK_CHECKER: u32 = 0;
 const LOOK_COLOR: u32 = 1;
@@ -471,8 +476,13 @@ const NO_BIOME: u32 = 15;
 pub struct GroundConstants {
     /// By slot: the colour and roughness of the layer; its repeats per metre, the
     /// strength of its relief and its flags, or for a checker how much larger than its
-    /// own its squares are; the edges of each of the `RULES`; then its amount,
-    /// two unused and its look.
+    /// own its squares are; the edges of each of the `RULES`; its amount, the exponent
+    /// of the weights of its hex tiles, a bit for each detail that may be cut into them and
+    /// its look; its method of tiling,
+    /// the size, turn and shift of its hex tiles. Then for each of its details: its
+    /// repeats per metre and the cosine and sine of its turn; the strength of its
+    /// relief, how much colour and roughness it varies and its flags; and the edges of
+    /// its distances.
     pub layers: [[f32; 4]; GROUND_VECTORS * LAYERS],
     /// The slots of the stack, from the bottom up.
     order: [[u32; 4]; LAYERS / 4],
@@ -536,7 +546,19 @@ impl GroundConstants {
                 true => layer.amount,
                 false => 0.0,
             };
-            out[4] = [amount, 0.0, 0.0, look as f32];
+            let tiling = layer.tiling;
+            // From weights that go evenly from tile to tile to all but a hard edge.
+            let exponent = (4.5 * tiling.sharpness).exp2();
+            let hex = (layer.details.iter().enumerate()).fold(0, |bits, (which, detail)| {
+                bits | u32::from(detail.hex) << which
+            });
+            out[4] = [amount, exponent, hex as f32, look as f32];
+            out[TILING_VECTOR] = [
+                tiling.method as u32 as f32,
+                tiling.patch,
+                tiling.rotation_deg.to_radians(),
+                tiling.offset,
+            ];
         }
         constants
     }
@@ -549,6 +571,35 @@ impl GroundConstants {
         out[0] = color;
         out[1] = maps;
         out[4][3] = LOOK_MATERIAL as f32;
+    }
+
+    /// Lays `detail`, the one of `DETAILS` at `which`, over the layer of `slot` with the
+    /// material of the constants of a model: its repeats across and down, the strength
+    /// of its relief and its flags, as `wear` takes them, then its roughness.
+    pub fn lay(
+        &mut self,
+        slot: u8,
+        which: usize,
+        detail: &Detail,
+        [across, down, normal_strength, bits]: [f32; 4],
+        roughness: f32,
+    ) {
+        let first = GROUND_VECTORS * usize::from(slot) + DETAIL_VECTOR + DETAIL_VECTORS * which;
+        let out = &mut self.layers[first..][..DETAIL_VECTORS];
+        let (sine, cosine) = detail.rotation_deg.to_radians().sin_cos();
+        out[0] = [
+            across / detail.repeat_m,
+            down / detail.repeat_m,
+            cosine,
+            sine,
+        ];
+        out[1] = [
+            detail.relief * normal_strength,
+            detail.color,
+            detail.roughness * roughness,
+            bits,
+        ];
+        out[2] = detail.edges();
     }
 }
 

@@ -110,6 +110,10 @@ The *picture* is the window or the view, and the *scene* is what is drawn to mak
 
 Material classes (`gbuffer.hlsli`): 1 standard (the models and asphalt), 2 matte ground (the land and the plants). Both take the same light from the Sun, the sky and the ground; the matte one has a weaker highlight and no reflection of the sky. Water kinds: 0 lake or sea, 1 river, 2 to 3 foam. A billboard is either of the two plus 3: it is no metal, and keeps where the metal would be the share of the Sun that reaches it through the rest of its model (its atlas holds it, [MODELS](MODELS.md#billboards-modelsimpostorrs)), and where the roughness would be how far toward the Sun its shadow is looked up.
 
+### Specular
+
+A material has a **Specular** of 0 to 1, which scales the highlight that the Sun and the lights of the entities leave on it (GGX, `surfaceResponse`), and what that highlight takes from the diffuse light: 0 is a plain matte surface, 1 what a surface was before. The reflection of the sky on the standard class is not a highlight and stays. The G-buffer has no channel for it: a surface that loses some is written under its class, by up to `SPECULAR_SPAN` (0.5) for all of it (`classWithSpecular`, `gbuffer.hlsli`), and `deferred.hlsl` reads it back. Models take it from their material (`MaterialConstants`), voxels keep it in the red of their surface picture, the layers of the ground in bits of their flags, blended by their shares, and a road takes that of the ground where it goes into it. Transparent surfaces have it too. **Billboards and the blades of grass do not**: they keep all of their highlight.
+
 ## Descriptors and root signatures
 
 `renderer/layout.rs` gives every slot of the three heaps (RTV, DSV, shader resources); the last ones belong to the overlay of the editor (`OVERLAY_SRV`: one for each `Texture` of `interface/sketch.rs`).
@@ -134,7 +138,7 @@ Main graphics root signature (`pipeline.rs`, `signature`):
 | 16 | `TREE_LIST_ROOT` | root SRV `t14`: the indices of the trees that the culling kept at the level and view being drawn, or of the first place of each copy of the models |
 | 17 | `MODEL_PICTURES_ROOT` | table `t22` to `t25`: the colour, the normals, the roughness and the metal of a model's material |
 | 18 | `MODEL_MATERIAL_ROOT` | eleven constants `b4`: the rest of that material |
-| 19 | `GROUND_PICTURES_ROOT` | table `t32` to `t79`: the colours, normals and roughness of the materials of the 16 layers of the ground, a table for each frame slot |
+| 19 | `GROUND_PICTURES_ROOT` | table `t201` to `t344`: the colours, normals and roughness of the materials of the 16 layers of the ground, then of their near details and of their far ones, a table for each frame slot |
 | 20 | `GROUND_PAINT_ROOT` | table `t80`: the paint of the ground, for every stage |
 | 21 | `GRASS_PICTURES_ROOT` | table `t81` to `t200`: the colours (from `t81`), normals (`t121`) and roughness (`t161`) of the materials of the blades of grass and of the 4 plants of each of the 8 biomes of the ground, a table for each frame slot |
 | 22 | `CLOUD_HISTORY_ROOT` | table `t26` to `t29`: the clouds of the last frame and how far their march went, the texels marched in this one and how far what they see lies |

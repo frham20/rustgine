@@ -8,6 +8,7 @@ use super::{
     Answer, Context, Outcome, Pending,
 };
 use crate::{
+    ecs::id::MaterialId,
     editor::{
         file_name::same_name,
         tools::{
@@ -20,7 +21,12 @@ use crate::{
     mcp::{Content, Reply},
     terrain::{
         generator::Preset,
-        ground::{Ground, Layer, Look, CHECKER_LOOK, LAYERS, PLAIN_LOOK, REPEAT_RANGE, RULES},
+        ground::{
+            Detail, DetailKind, Ground, Layer, Look, Tiling, CHECKER_LOOK, DETAILS,
+            DETAIL_DISTANCE_RANGE, DETAIL_FADE_RANGE, DETAIL_RELIEF_RANGE, DETAIL_ROTATION_RANGE,
+            LAYERS, PATCH_RANGE, PLAIN_LOOK, REPEAT_RANGE, RULES, TILE_ROTATION_RANGE,
+            TILING_METHODS,
+        },
         map::{TerrainMap, MAX_SIDE_M, MAX_STEP_M, MIN_SIDE_M, MIN_STEP_M},
         trees::{Area, PlacedTree, ANY_SPECIES, MAX_PLACED},
         vista::{VistaKind, VistaParams},
@@ -305,14 +311,47 @@ fn find_layer(ground: &Ground, wanted: &str) -> Result<u8, String> {
         .ok_or_else(|| format!("There is no layer of the ground named {wanted}."))
 }
 
+fn material_name(state: &EditorState, id: MaterialId) -> &str {
+    let name = state.materials.name(id);
+    name.unwrap_or("(a material that is missing)")
+}
+
+fn tiling_value(tiling: &Tiling) -> Value {
+    let method = TILING_METHODS
+        .iter()
+        .find(|(method, ..)| *method == tiling.method);
+    json!({
+        "method": method.map(|(_, key, _)| key),
+        "patch": rounded(tiling.patch),
+        "rotation": rounded(tiling.rotation_deg),
+        "offset": rounded(tiling.offset),
+        "sharpness": rounded(tiling.sharpness),
+    })
+}
+
+fn detail_value(state: &EditorState, detail: &Detail) -> Value {
+    json!({
+        "enabled": detail.enabled,
+        "material": detail.material.map(|id| material_name(state, id)),
+        "repeat_m": rounded(detail.repeat_m),
+        "rotation": rounded(detail.rotation_deg),
+        "relief": rounded(detail.relief),
+        "color": rounded(detail.color),
+        "roughness": rounded(detail.roughness),
+        "distance": {
+            "from": rounded(detail.distance.from),
+            "to": rounded(detail.distance.to),
+            "fade": rounded(detail.distance.fade),
+        },
+        "hex": detail.hex,
+    })
+}
+
 fn layer_value(state: &EditorState, layer: &Layer) -> Value {
     let (look, material) = match layer.look {
         Look::Checker => (Some(CHECKER_LOOK), None),
         Look::Color => (Some(PLAIN_LOOK), None),
-        Look::Material(id) => {
-            let name = state.materials.name(id);
-            (None, Some(name.unwrap_or("(a material that is missing)")))
-        }
+        Look::Material(id) => (None, Some(material_name(state, id))),
     };
     let mut value = json!({
         "name": layer.name,
@@ -323,7 +362,11 @@ fn layer_value(state: &EditorState, layer: &Layer) -> Value {
         "biome": state.map.ground.biome_of(layer).map(|biome| &biome.name),
         "automatic": layer.automatic,
         "amount": rounded(layer.amount),
+        "tiling": tiling_value(&layer.tiling),
     });
+    for (detail, kind) in layer.details.iter().zip(&DETAILS) {
+        value[kind.key] = detail_value(state, detail);
+    }
     for (band, rule) in layer.rules.iter().zip(&RULES) {
         value[rule.key] = match band {
             None => Value::Null,
@@ -361,7 +404,7 @@ pub fn get_ground(context: &mut Context, args: Args) -> Answer {
 }
 
 /// The keys of a layer that `set_ground` takes, the names of the layers aside.
-const LAYER_KEYS: [&str; 9] = [
+const LAYER_KEYS: [&str; 12] = [
     "look",
     "material",
     "repeat_m",
@@ -371,7 +414,91 @@ const LAYER_KEYS: [&str; 9] = [
     "amount",
     "altitude",
     "slope",
+    "tiling",
+    "near_detail",
+    "far_detail",
 ];
+
+/// The material of the library that `name` is.
+fn material_named(state: &EditorState, name: &str) -> Result<MaterialId, String> {
+    let entries = state.materials.entries();
+    let entry = entries.iter().find(|entry| same_name(&entry.name, name));
+    let entry = entry.ok_or_else(|| format!("There is no material named {name}."))?;
+    Ok(entry.id)
+}
+
+/// Changes how a layer hides its repeats; null gives back that of a new layer.
+fn set_tiling(tiling: &mut Tiling, args: Args) -> Result<(), String> {
+    if !args.has("tiling") {
+        return Ok(());
+    }
+    let Some(given) = args.object("tiling")? else {
+        *tiling = Tiling::default();
+        return Ok(());
+    };
+    given.only(&["method", "patch", "rotation", "offset", "sharpness"])?;
+    if let Some(named) = given.text("method")? {
+        let found = TILING_METHODS.iter().find(|(_, key, _)| *key == named);
+        let &(method, ..) = found.ok_or_else(|| format!("There is no tiling named {named}."))?;
+        tiling.method = method;
+    }
+    tiling.patch = given.within("patch", PATCH_RANGE, tiling.patch)?;
+    tiling.rotation_deg = given.within("rotation", TILE_ROTATION_RANGE, tiling.rotation_deg)?;
+    tiling.offset = given.within("offset", [0.0, 1.0], tiling.offset)?;
+    tiling.sharpness = given.within("sharpness", [0.0, 1.0], tiling.sharpness)?;
+    Ok(())
+}
+
+/// Changes a detail of a layer; null gives back that of a new layer. A material that is
+/// given to a detail that had none turns it on, unless said otherwise.
+fn set_detail(
+    state: &EditorState,
+    detail: &mut Detail,
+    kind: &DetailKind,
+    args: Args,
+) -> Result<(), String> {
+    if !args.has(kind.key) {
+        return Ok(());
+    }
+    let Some(given) = args.object(kind.key)? else {
+        *detail = kind.new;
+        return Ok(());
+    };
+    given.only(&[
+        "enabled",
+        "material",
+        "repeat_m",
+        "rotation",
+        "relief",
+        "color",
+        "roughness",
+        "distance",
+        "hex",
+    ])?;
+    if given.has("material") {
+        let new = match given.text("material")? {
+            None => None,
+            Some(name) => Some(material_named(state, name)?),
+        };
+        detail.enabled |= detail.material.is_none() && new.is_some();
+        detail.material = new;
+    }
+    detail.enabled = given.flag("enabled")?.unwrap_or(detail.enabled);
+    detail.hex = given.flag("hex")?.unwrap_or(detail.hex);
+    detail.repeat_m = given.within("repeat_m", kind.repeat_range, detail.repeat_m)?;
+    detail.rotation_deg = given.within("rotation", DETAIL_ROTATION_RANGE, detail.rotation_deg)?;
+    detail.relief = given.within("relief", DETAIL_RELIEF_RANGE, detail.relief)?;
+    detail.color = given.within("color", [0.0, 1.0], detail.color)?;
+    detail.roughness = given.within("roughness", [0.0, 1.0], detail.roughness)?;
+    if let Some(band) = given.object("distance")? {
+        band.only(&["from", "to", "fade"])?;
+        let distance = &mut detail.distance;
+        distance.from = band.within("from", DETAIL_DISTANCE_RANGE, distance.from)?;
+        distance.to = band.within("to", DETAIL_DISTANCE_RANGE, distance.to)?;
+        distance.fade = band.within("fade", DETAIL_FADE_RANGE, distance.fade)?;
+    }
+    Ok(())
+}
 
 /// Changes a layer as `args` say.
 fn set_layer(state: &EditorState, layer: &mut Layer, args: Args) -> Result<(), String> {
@@ -389,12 +516,7 @@ fn set_layer(state: &EditorState, layer: &mut Layer, args: Args) -> Result<(), S
                     layer.look = Look::Checker;
                 }
             }
-            Some(name) => {
-                let entries = state.materials.entries();
-                let entry = entries.iter().find(|entry| same_name(&entry.name, name));
-                let entry = entry.ok_or_else(|| format!("There is no material named {name}."))?;
-                layer.look = Look::Material(entry.id);
-            }
+            Some(name) => layer.look = Look::Material(material_named(state, name)?),
         }
     }
     layer.repeat_m = args.within("repeat_m", REPEAT_RANGE, layer.repeat_m)?;
@@ -415,6 +537,10 @@ fn set_layer(state: &EditorState, layer: &mut Layer, args: Args) -> Result<(), S
         new.to = given.within("to", rule.range, new.to)?;
         new.fade = given.within("fade", rule.fade_range, new.fade)?;
         *band = Some(new);
+    }
+    set_tiling(&mut layer.tiling, args)?;
+    for (detail, kind) in layer.details.iter_mut().zip(&DETAILS) {
+        set_detail(state, detail, kind, args)?;
     }
     *layer = layer.clone().clamped();
     Ok(())

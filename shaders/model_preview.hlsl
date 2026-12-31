@@ -16,6 +16,7 @@ cbuffer Material : register(b1) {
     float materialNormalStrength;
     float2 materialTiling;
     float materialOpacity;
+    float materialSpecular;
 };
 static const uint HAS_COLOR = 1;
 static const uint HAS_NORMAL = 2;
@@ -82,7 +83,7 @@ static const float3 MIRRORED_SKY = float3(0.52, 0.60, 0.68);
 static const float3 MIRRORED_GROUND = float3(0.20, 0.18, 0.14);
 
 // The colour, in linear light, of a surface seen along `fromEye`.
-float3 previewColor(float3 base, float3 n, float rough, float metal, float3 fromEye) {
+float3 previewColor(float3 base, float3 n, float rough, float metal, float specular, float3 fromEye) {
     float3 view = -normalize(fromEye);
     float3 halfway = normalize(view + sun);
     // The normals of foliage can face away from the camera: they count as if they faced it.
@@ -101,14 +102,15 @@ float3 previewColor(float3 base, float3 n, float rough, float metal, float3 from
     float3 around = lerp(MIRRORED_GROUND, MIRRORED_SKY, smoothstep(-0.22 - rough, 0.35 + rough, reflect(-view, n).y));
 
     float3 matte = base * (1.0 - metal);
-    float3 color = LIGHT * (SUNLIGHT * nl * (matte + highlight) + skylight(n) * matte) + around * mirrored;
+    float3 color = LIGHT * (SUNLIGHT * nl * (matte + highlight * specular) + skylight(n) * matte)
+        + around * mirrored;
     if (mode == MODE_WIREFRAME) color *= WIREFRAME_DIM;
     return color;
 }
 
 // The same on screen.
-float4 previewLit(float3 base, float3 n, float rough, float metal, float3 fromEye) {
-    return float4(display(previewColor(base, n, rough, metal, fromEye)), 1.0);
+float4 previewLit(float3 base, float3 n, float rough, float metal, float specular, float3 fromEye) {
+    return float4(display(previewColor(base, n, rough, metal, specular, fromEye)), 1.0);
 }
 
 // The surface at a point of the model, with its colour in linear light.
@@ -142,7 +144,7 @@ Surfacing surfacing(ModelSurface surface, bool front) {
 
 float4 model_preview_ps(ModelSurface surface, bool front : SV_IsFrontFace) : SV_Target {
     Surfacing s = surfacing(surface, front);
-    return previewLit(s.base, s.normal, s.rough, s.metal, surface.fromEye);
+    return previewLit(s.base, s.normal, s.rough, s.metal, materialSpecular, surface.fromEye);
 }
 
 // A transparent surface, blended over what was drawn as `color + behind * (1 - alpha)`, as
@@ -161,7 +163,7 @@ float4 model_preview_glass_ps(ModelSurface surface, bool front : SV_IsFrontFace)
     // The body of the surface fades with its opacity, but not what it mirrors.
     float3 base = s.base * lerp(cover, 1.0, s.metal);
     cover = max(cover + (1.0 - cover) * mirrored, 1.0 / 255.0);
-    float3 color = previewColor(base, s.normal, s.rough, s.metal, surface.fromEye);
+    float3 color = previewColor(base, s.normal, s.rough, s.metal, materialSpecular, surface.fromEye);
     return float4(display(color / cover) * cover, cover);
 }
 
@@ -208,7 +210,8 @@ float4 model_preview_voxel_ps(VoxelSurface surface, out float depth : SV_Depth) 
     float metal = materialMetal * held[(materialBits >> METAL_CHANNEL) & 3];
     float3 n = face;
     if (materialBits & HAS_NORMAL) n = voxelNormal(normalMap.Load(int3(texel, 0)).xyz, face);
-    return previewLit(saturate(base), normalize(n), clamp(rough, 0.05, 1.0), saturate(metal), hit - eye);
+    return previewLit(saturate(base), normalize(n), clamp(rough, 0.05, 1.0), saturate(metal),
+                      materialSpecular * (1.0 - held.r), hit - eye);
 }
 
 // As `model_billboard_ps` in model.hlsl: the normal and what light reaches it come from the

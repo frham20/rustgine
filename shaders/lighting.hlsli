@@ -3,7 +3,7 @@
 // A layer of the ground has a slot, and `GROUND_VECTORS` vectors of the frame say what
 // it is, as many as `GROUND_VECTORS` of `src/scene.rs`.
 static const uint GROUND_LAYERS = 16;
-static const uint GROUND_VECTORS = 5;
+static const uint GROUND_VECTORS = 12;
 
 cbuffer Frame : register(b0) {
     column_major float4x4 viewProjection;
@@ -226,8 +226,10 @@ float daylightFill() {
 }
 
 // What a surface returns of a unit of light from `l` toward `v`, times the cosine
-// at the surface: the diffuse and the specular terms of the GGX model.
-float3 surfaceResponse(float3 l, float3 v, float3 n, float3 base, float metal, float rough, bool matteGround) {
+// at the surface: the diffuse and the specular terms of the GGX model. `specular` scales
+// the second, and what it takes from the first.
+float3 surfaceResponse(float3 l, float3 v, float3 n, float3 base, float metal, float rough, float specular,
+                       bool matteGround) {
     const float pi = 3.14159265;
     float3 h = normalize(v + l);
     float nl = saturate(dot(n, l)), nv = max(saturate(dot(n, v)), 0.001);
@@ -240,9 +242,9 @@ float3 surfaceResponse(float3 l, float3 v, float3 n, float3 base, float metal, f
     float smith = 0.5 / max(gv + gl, 0.00001);
     float3 f0 = lerp(matteGround ? 0.025 : 0.04, base, metal);
     float3 f = fresnel(vh, f0);
-    float3 diffuse = (1 - f) * (1 - metal) * base / pi;
-    float3 specular = distribution * smith * f * (matteGround ? 0.45 : 1.0);
-    return (diffuse + specular) * nl;
+    float3 diffuse = (1 - f * specular) * (1 - metal) * base / pi;
+    float3 highlight = distribution * smith * f * (matteGround ? 0.45 : 1.0) * specular;
+    return (diffuse + highlight) * nl;
 }
 
 // The light of the entities' point and spot lights on a surface. A light reaches
@@ -252,8 +254,8 @@ float3 surfaceResponse(float3 l, float3 v, float3 n, float3 base, float metal, f
 // lamp near the ground shines along it, where the cosine of one normal would light
 // a few blades and leave their neighbours black. Light goes through a blade, and
 // there are blades of every heading, so the cosine is wrapped round the normal.
-float3 entityLights(float3 world, float3 n, float3 v, float3 base, float metal, float rough, bool matteGround,
-                    float blades) {
+float3 entityLights(float3 world, float3 n, float3 v, float3 base, float metal, float rough, float specular,
+                    bool matteGround, float blades) {
     float3 sum = 0;
     [loop] for (uint i = 0; i < lightCount; ++i) {
         float4 place = lights[3 * i];
@@ -270,7 +272,7 @@ float3 entityLights(float3 world, float3 n, float3 v, float3 base, float metal, 
         if (spot <= 0 || (facing <= 0 && blades <= 0)) continue;
         float reach = saturate(1 - d2 * d2 / (range2 * range2));
         float irradiance = reach * reach * spot / (d2 + 1);
-        float3 response = surfaceResponse(l, v, n, base, metal, rough, matteGround);
+        float3 response = surfaceResponse(l, v, n, base, metal, rough, specular, matteGround);
         float3 wrapped = base * ((0.5 + 0.5 * facing) / 3.14159265);
         sum += lerp(response, wrapped, blades) * color.rgb * irradiance;
     }
@@ -280,18 +282,18 @@ float3 entityLights(float3 world, float3 n, float3 v, float3 base, float metal, 
 // `lift` is how far toward the Sun the shadow of `world` is looked up (`billboardLift`), and
 // `sunlit` what the Sun on it is scaled by for the shade of the model that it is part of, which
 // its shadow map does not tell (1 for all but billboards, see `billboardSunFactor`).
-float3 shadeSurface(float3 world, float3 n, float3 base, float metal, float rough, bool matteGround, float blades,
-                    float lift, float sunlit) {
+float3 shadeSurface(float3 world, float3 n, float3 base, float metal, float rough, float specular,
+                    bool matteGround, float blades, float lift, float sunlit) {
     float3 v = normalize(camera.xyz - world);
     float3 l = sun.xyz;
     float irradiance = sun.w * 0.65 * smoothstep(0.0, 0.11, l.y);
     float3 color = 0;
     if (irradiance > 0.0 && dot(n, l) > 0.0) {
-        color = surfaceResponse(l, v, n, base, metal, rough, matteGround) * irradiance
+        color = surfaceResponse(l, v, n, base, metal, rough, specular, matteGround) * irradiance
               * float3(1.0, 0.926, 0.82) * visibility(world + l * lift, n) * cloudVisibility(world) * sunlit;
     }
     [branch] if (lightCount > 0) {
-        color += entityLights(world, n, v, base, metal, rough, matteGround, blades);
+        color += entityLights(world, n, v, base, metal, rough, specular, matteGround, blades);
     }
 
     // The light of the sky and of the ground around, which every surface shares.

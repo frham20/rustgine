@@ -133,6 +133,10 @@ fn asset_values() -> Vec<(&'static str, Value)> {
         ),
         ("metallic", number("Material: 0 to 1.")),
         ("roughness", number("Material: 0 to 1.")),
+        (
+            "specular",
+            number("Material: highlights of the Sun and lights, 0 (none) to 1."),
+        ),
         ("normal_strength", number("Material: 0 to 4.")),
         (
             "tiling",
@@ -234,7 +238,18 @@ pub fn list_all() -> Value {
                       layer, or null), \"automatic\" (whether its rules place it, or only \
                       the brush), \"amount\" (0 to 1), \"altitude\" (metres above the water), \
                       \"slope\" (degrees), each {\"from\", \"to\", \"fade\"} or null to bound nothing, \
-                      \"position\" (place in the stack, 0 at the bottom)";
+                      \"position\" (place in the stack, 0 at the bottom), \"tiling\" (how \
+                      the repeats of the material are hidden: {\"method\": shifted or hex, \
+                      \"patch\" 0.25 to 8 repeats, \"rotation\" 0 to 180 degrees, \"offset\" \
+                      and \"sharpness\" 0 to 1}, all but method for hex), \"near_detail\" and \
+                      \"far_detail\" (a material laid over the layer at a small or a large \
+                      scale: {\"enabled\", \"material\" (name or null), \"repeat_m\" (near \
+                      0.05 to 4, far 4 to 512), \"rotation\" 0 to 360, \"relief\" 0 to 4, \
+                      \"color\" and \"roughness\" 0 to 1 (how much they vary as the material \
+                      does), \"distance\" {\"from\", \"to\", \"fade\"} metres from the camera, \
+                      from 1 or to 20000 for no bound, \"hex\" (cut into hex tiles where the tiling is \
+                      hex)}); null gives tiling or a detail back \
+                      as a new layer has it";
     let model_of_biome = "Each entry: \"model\" (library asset name), \"density\" (0 to 1, \
                           0.25 when added: 1 is one about every 8 m, and those of a biome add \
                           up), \"scale_min\"/\"scale_max\".";

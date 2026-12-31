@@ -44,7 +44,8 @@ TerrainOutput terrain_vs(uint vertex : SV_VertexID, uint instance : SV_InstanceI
 // derivatives of `world`.
 GBuffer terrainSurface(float3 world, float3 n) {
     GeologySurface ground = groundSurfaceAt(world, n, true);
-    return materialSample(ground.color, ground.normal, 0, ground.roughness, MATERIAL_MATTE_GROUND);
+    return materialSample(ground.color, ground.normal, 0, ground.roughness,
+                          classWithSpecular(MATERIAL_MATTE_GROUND, ground.specular));
 }
 
 GBuffer terrain_ps(TerrainVertex input) {

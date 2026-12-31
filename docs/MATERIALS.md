@@ -17,6 +17,7 @@ A material says what a surface is made of. The library keeps each one as a `.mat
 |---|---|---|
 | Colour (linear) | 0 to 1 | 0.5 |
 | Metallic, Roughness | 0 to 1 | 0, 0.5 |
+| Specular: how much of the highlights of the Sun and of the lights shows ([RENDERING](RENDERING.md#specular)) | 0 to 1 | 1 |
 | Relief (strength of the normal map) | 0 to 4 | 1 |
 | Tiling across and down | 0.01 to 100 | 1 |
 | Cut out under (alpha) | 0 to 1; 0 cuts nothing | 0 |
@@ -36,6 +37,7 @@ id = "9f3a61c2d07b4e18"
 color = [0.5, 0.5, 0.5]        # linear
 metallic = 0.0
 roughness = 1.0
+specular = 0.0                 # only for a material with fewer highlights than the 1 of most
 normal_strength = 1.0
 tiling = [2.0, 2.0]
 cutoff = 0.0

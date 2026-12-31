@@ -4,13 +4,13 @@
 
 use super::{
     layout::{BUFFER_COUNT, GROUND_PAINT_SRV, GROUND_PICTURES, GROUND_PICTURES_SRV},
-    models::Models,
+    models::{GroundMaterial, Models},
 };
 use crate::{
     gpu::{buffer, texture, transition, upload, Descriptors},
     scene::GroundConstants,
     terrain::{
-        ground::{Ground, Look, LAYERS},
+        ground::{Ground, Look, DETAILS, LAYERS},
         map::DirtyRect,
         paint::{Paint, Texel},
     },
@@ -193,6 +193,13 @@ impl PaintTexture {
     }
 }
 
+/// What the flags of a layer keep of its `specular`, above those of its pictures: how much
+/// of its highlights it loses, in 255ths, from the bit `GROUND_MUTED` of
+/// ground_layers.hlsli. Zero, as for a layer without a material, loses none.
+fn muted(specular: f32) -> u32 {
+    (((1.0 - specular).clamp(0.0, 1.0) * 255.0).round() as u32) << 16
+}
+
 /// A view that reads zeros, for a slot without a picture.
 pub(super) unsafe fn write_nothing(
     device: &ID3D12Device,
@@ -211,6 +218,25 @@ pub(super) unsafe fn write_nothing(
         },
     };
     device.CreateShaderResourceView(None, Some(&desc), srv);
+}
+
+/// Writes the views of the colour, normals and roughness of `worn` in a table, one
+/// every `LAYERS` from `first`; a picture that it lacks reads as nothing.
+unsafe fn write_pictures(
+    device: &ID3D12Device,
+    heap: &Descriptors,
+    first: usize,
+    worn: Option<&GroundMaterial>,
+) {
+    for picture in 0..3 {
+        let srv = heap.cpu(first + picture * LAYERS);
+        match worn.and_then(|worn| worn.views[picture]) {
+            Some(view) => {
+                device.CopyDescriptorsSimple(1, srv, view, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV)
+            }
+            None => write_nothing(device, DXGI_FORMAT_R8G8B8A8_UNORM, srv),
+        }
+    }
 }
 
 pub(super) struct GroundLayers {
@@ -286,16 +312,25 @@ impl GroundLayers {
                 Look::Material(id) => models.ground_material(id),
                 _ => None,
             });
-            for picture in 0..3 {
-                let srv = heap.cpu(table + picture * LAYERS + index);
-                match worn.as_ref().and_then(|worn| worn.views[picture]) {
-                    Some(view) => device.CopyDescriptorsSimple(
-                        1,
-                        srv,
-                        view,
-                        D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV,
-                    ),
-                    None => write_nothing(device, DXGI_FORMAT_R8G8B8A8_UNORM, srv),
+            write_pictures(device, heap, table + index, worn.as_ref());
+            for which in 0..DETAILS.len() {
+                let detail = layer.map(|layer| &layer.details[which]);
+                // A checker has no detail.
+                let material = layer
+                    .filter(|layer| layer.look != Look::Checker)
+                    .and_then(|layer| layer.details[which].shown())
+                    .and_then(|id| models.ground_material(id));
+                let first = table + 3 * (1 + which) * LAYERS + index;
+                write_pictures(device, heap, first, material.as_ref());
+                if let (Some(layer), Some(detail), Some(worn)) = (layer, detail, material) {
+                    let [across, down] = worn.tiling;
+                    let maps = [
+                        across,
+                        down,
+                        worn.normal_strength,
+                        f32::from_bits(worn.bits),
+                    ];
+                    constants.lay(layer.slot, which, detail, maps, worn.roughness);
                 }
             }
             if let (Some(layer), Some(worn)) = (layer, worn) {
@@ -308,7 +343,7 @@ impl GroundLayers {
                         across,
                         down,
                         worn.normal_strength,
-                        f32::from_bits(worn.bits),
+                        f32::from_bits(worn.bits | muted(worn.specular)),
                     ],
                 );
             }

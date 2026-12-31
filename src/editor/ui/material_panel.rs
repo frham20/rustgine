@@ -170,6 +170,20 @@ fn numbers(ui: &Ui, column: f32, material: &Pbr) -> Option<Params> {
         &mut params.roughness,
     );
     tooltip(ui, "Multiplies the roughness texture, if there is one.");
+    label(ui, column, "Specular");
+    slider(
+        ui,
+        "##material_specular",
+        0.0,
+        1.0,
+        "%.2f",
+        &mut params.specular,
+    );
+    tooltip(
+        ui,
+        "How much of the highlights of the Sun and of the lights shows: 0 none. The \
+         reflection of the sky on a model stays.",
+    );
     let has_normal = material.map(Slot::Normal).is_some();
     {
         let _flat = ui.disabled(!has_normal);

@@ -16,7 +16,10 @@ use self::{
     materials::{MaterialEntry, ReadyMaterial, ShownEntry},
     textures::GpuTexture,
 };
-pub(super) use self::{loading::MAX_PARTS, materials::ShownTexture};
+pub(super) use self::{
+    loading::MAX_PARTS,
+    materials::{GroundMaterial, ShownTexture},
+};
 use super::layout::{BUFFER_COUNT, MODEL_MATERIALS, MODEL_PICTURES_SRV, PICTURES_PER_MATERIAL};
 use crate::{
     ecs::id::{MaterialId, ModelId},
@@ -77,6 +80,7 @@ struct MaterialConstants {
     normal_strength: f32,
     tiling: [f32; 2],
     opacity: f32,
+    specular: f32,
 }
 const _: () = assert!(size_of::<MaterialConstants>() == 4 * MODEL_CONSTANTS as usize);
 
@@ -989,6 +993,7 @@ impl Look {
                 normal_strength: 0.0,
                 tiling: [1.0; 2],
                 opacity: 1.0,
+                specular: 1.0,
             },
         };
         look.apply(params);
@@ -1015,6 +1020,7 @@ impl Look {
             normal_strength: params.normal_strength,
             tiling: params.tiling,
             opacity: params.opacity,
+            specular: params.specular,
         };
     }
 }

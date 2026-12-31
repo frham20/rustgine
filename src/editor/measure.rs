@@ -20,6 +20,7 @@ use crate::{
     scene::TransparencyQuality,
     terrain::{
         generator::{generate, GeneratorParams, Progress},
+        ground::TilingMethod,
         map::TerrainMap,
     },
     AppResult,
@@ -530,6 +531,18 @@ impl Measure {
                         }
                     }
                     "dof" => renderer.dof().enabled = false,
+                    "details" => {
+                        for layer in &mut state.map.ground.layers {
+                            for detail in &mut layer.details {
+                                detail.enabled = false;
+                            }
+                        }
+                    }
+                    "hex" => {
+                        for layer in &mut state.map.ground.layers {
+                            layer.tiling.method = TilingMethod::Shifted;
+                        }
+                    }
                     "grass" => {
                         if let Some(grass) = renderer.grass_settings() {
                             grass.enabled = false;

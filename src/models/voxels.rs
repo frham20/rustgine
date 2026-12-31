@@ -97,6 +97,7 @@ pub struct Look<'a> {
     pub surface: Surface<'a>,
     pub roughness: f32,
     pub metal: f32,
+    pub specular: f32,
     /// Pictures that multiply the two, and the channel of each that is read.
     pub roughness_map: Option<(&'a Picture, usize)>,
     pub metal_map: Option<(&'a Picture, usize)>,
@@ -111,8 +112,8 @@ pub struct Voxelized {
     /// The boxes of the grid, sRGB: its slices along `z`, side by side and row after
     /// row. The alpha is 1 in a voxel and 0 elsewhere.
     pub color: Picture,
-    /// The roughness of each in the green, its metal in the blue; one texel for all if
-    /// they are alike.
+    /// What each loses of its highlights in the red, its roughness in the green, its
+    /// metal in the blue; one texel for all if they are alike.
     pub surface: Picture,
     /// If the voxels are lit as the surface that they stand for, its normal in each, in
     /// the space of the model.
@@ -129,6 +130,8 @@ struct Cell {
     normal: Vec3,
     roughness: f32,
     metal: f32,
+    /// What is lost of the highlights: 0 where the specular is 1.
+    muted: f32,
 }
 
 /// The boxes that the surface passes through.
@@ -204,6 +207,7 @@ fn add(cells: &mut Cells, level: &Level, look: &Look, at: [usize; 3]) {
         }
         cell.roughness += look.roughness * read(look.roughness_map) * weight;
         cell.metal += look.metal * read(look.metal_map) * weight;
+        cell.muted += (1.0 - look.specular) * weight;
     };
     let step = 1.0 / along as f32;
     for i in 0..along {
@@ -289,6 +293,7 @@ pub fn voxelize(level: &Level, looks: &[Look], [min, max]: [Vec3; 2], voxels: Vo
     let byte = |value: f32| (value.clamp(0.0, 1.0) * 255.0).round() as u8;
     let surface_of = |cell: &Cell| {
         [
+            byte(cell.muted / cell.area),
             byte(cell.roughness / cell.area),
             byte(cell.metal / cell.area),
         ]
@@ -296,10 +301,10 @@ pub fn voxelize(level: &Level, looks: &[Look], [min, max]: [Vec3; 2], voxels: Vo
     let alike = (filled.windows(2)).all(|pair| surface_of(&pair[0].1) == surface_of(&pair[1].1));
     let mut color = vec![0; 4 * width * height];
     let mut surface = if alike {
-        let [roughness, metal] = filled
+        let [muted, roughness, metal] = filled
             .first()
-            .map_or([255, 0], |(_, cell)| surface_of(cell));
-        vec![0, roughness, metal, 255]
+            .map_or([0, 255, 0], |(_, cell)| surface_of(cell));
+        vec![muted, roughness, metal, 255]
     } else {
         color.clone()
     };
@@ -313,8 +318,8 @@ pub fn voxelize(level: &Level, looks: &[Look], [min, max]: [Vec3; 2], voxels: Vo
         let [r, g, b] = (cell.color / cell.area).to_array().map(srgb_byte);
         color[texel..texel + 4].copy_from_slice(&[r, g, b, 255]);
         if !alike {
-            let [roughness, metal] = surface_of(cell);
-            surface[texel..texel + 4].copy_from_slice(&[0, roughness, metal, 255]);
+            let [muted, roughness, metal] = surface_of(cell);
+            surface[texel..texel + 4].copy_from_slice(&[muted, roughness, metal, 255]);
         }
         // A voxel whose surface faces both ways has no normal of its own.
         let normal = cell.normal.normalize_or_zero();
@@ -404,6 +409,7 @@ mod tests {
             },
             roughness: 0.5,
             metal: 0.0,
+            specular: 1.0,
             roughness_map: None,
             metal_map: None,
         }
