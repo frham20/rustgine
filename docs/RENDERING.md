@@ -68,7 +68,7 @@ The march is bound by its longest rays more than by the number of texels, so a q
 
 ## Transparency
 
-A material that is **Transparent** ([MATERIALS](MATERIALS.md)) is left out of the G-buffer, the depth, the shadow maps and the motion vectors, and drawn after the scene is lit (pass 13b), with the depth test and no depth write. `seeThrough` (`model.hlsl`) lights it as the deferred pass lights the other surfaces (`shadeSurface`, the air, the water in front of it) and returns its colour already scaled by the share of the pixel that it covers: its opacity times the alpha of its colour picture. The body fades with the opacity; what it mirrors does not, and covers more at grazing angles. Its cutout still cuts, and a two-sided material shows both faces.
+A material that is **Transparent** ([MATERIALS](MATERIALS.md)) is left out of the G-buffer, the depth, the shadow maps and the motion vectors, and drawn after the scene is lit (pass 13b), with the depth test and no depth write. `seeThrough` (`model.hlsl`) lights it as the deferred pass lights the other surfaces (`shadeSurface`, the air, the water in front of it) and returns its colour already scaled by the share of the pixel that it covers: its opacity times the alpha of its colour picture. The body fades with the opacity; what it mirrors does not, and covers more at grazing angles. Its cutout still cuts, and a two-sided material shows both faces. Seen from behind, a transparent face turns its whole normal, where an opaque one turns only the part of it along the face (`inside`, `bump.hlsli`), which would show each triangle of a curved pane.
 
 The order of the triangles does not matter (`transparency.hlsli`, `transparency.hlsl`). The quality (Settings › Transparency, `TransparencyQuality`) is one of:
 

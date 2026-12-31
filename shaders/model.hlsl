@@ -217,7 +217,10 @@ GBuffer model_cutout_ps(ModelSurface input, bool front : SV_IsFrontFace) {
 float4 seeThrough(ModelSurface input, bool front) {
     float4 texel = colorTexel(input);
     clip(texel.a - materialCutoff);
-    Surfacing s = surfacing(input, front, texel);
+    // Glass seen from behind turns its whole normal, or each triangle of a curved pane
+    // would show.
+    if (!front) input.normal = -input.normal;
+    Surfacing s = surfacing(input, true, texel);
     float cover = materialOpacity;
     if (modelBits & HAS_COLOR) cover *= texel.a;
     cover = saturate(cover);
