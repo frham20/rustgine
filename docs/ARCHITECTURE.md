@@ -35,7 +35,7 @@ Dependencies (`Cargo.toml`): `windows`, `glam`, `rayon`, `gpui-kit` (the interfa
 | `src/terrain.rs`, `src/terrain/` | The map and all that derives from it; the generator; the quadtree that draws it |
 | `src/roads.rs`, `src/roads/` | The roads: the network, its shape in space, the ground dug and filled under it, their triangles (drawn by `renderer/roads.rs`), the section of the map file ([ROADS](ROADS.md)) |
 | `src/biomes.rs`, `src/biomes/` | Biomes (the models of the forest and the look of grass, which the layers of the ground of a map have) as data, the `.biome.toml` file and the test patch of the biome editor ([BIOMES](BIOMES.md)) |
-| `src/trees.rs`, `src/trees/` | The procedural conifer of the tree editor: parameters, mesh and levels of detail, textures, `.usdz` and `.tree.toml` files, camera and light of the preview ([TREES](TREES.md)). The map does not draw it: an export is imported as a model |
+| `src/trees.rs`, `src/trees/` | The procedural trees of the tree editor, conifers and broadleaves: parameters, mesh and levels of detail, textures, `.usdz` and `.tree.toml` files, camera and light of the preview ([TREES](TREES.md)). The map does not draw it: an export is imported as a model |
 | `src/models.rs`, `src/models/` | Models: the data, the `.model.toml` and `.rgmodel` files, the USD import, the levels of detail that are chosen or made, the atlases of the billboards, the voxels ([MODELS](MODELS.md)) (no Direct3D) |
 | `src/materials.rs`, `src/materials/` | The PBR materials of the library and the `.material.toml` file ([MATERIALS](MATERIALS.md)) (no Direct3D) |
 | `src/textures.rs`, `src/textures/` | The textures of the library, their mip levels and compression, the `.texture.toml` file ([TEXTURES](TEXTURES.md)) (no Direct3D) |

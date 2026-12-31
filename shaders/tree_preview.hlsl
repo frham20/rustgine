@@ -4,7 +4,7 @@
 // skeleton.
 
 cbuffer Draw : register(b1) {
-    uint needles;
+    uint foliage;
 };
 // The picture on the cards, its colour in linear light with the coverage, then
 // the colour of the bark and its normals in tangent space.
@@ -25,7 +25,7 @@ struct TreeVertex {
 };
 
 // `sample` shades every sample of a pixel on its own, which smooths the edges
-// that the alpha test cuts inside the needle cards.
+// that the alpha test cuts inside the cards of foliage.
 struct TreeSurface {
     float4 position : SV_Position;
     sample float3 normal : NORMAL;
@@ -45,7 +45,7 @@ TreeSurface tree_vs(TreeVertex vertex) {
 }
 
 // The colour of the foliage at `uv`, cut out where the card is clear.
-float3 needle(float2 uv) {
+float3 leafage(float2 uv) {
     float4 texel = cards.SampleLevel(linearClamp, uv, 0.0);
     clip(texel.a - 0.5);
     return texel.rgb;
@@ -73,20 +73,20 @@ float3 relief(float3 normal, float3 world, float2 uv) {
 
 float4 tree_ps(TreeSurface surface) : SV_Target {
     float3 albedo;
-    if (needles) {
-        albedo = needle(surface.uv);
+    if (foliage) {
+        albedo = leafage(surface.uv);
     } else {
         albedo = barkColor.Sample(anisotropicWrap, surface.uv).rgb;
     }
     float3 normal = dot(surface.normal, surface.normal) > 1e-8 ? normalize(surface.normal)
                                                                 : float3(0.0, 1.0, 0.0);
-    if (!needles) {
+    if (!foliage) {
         normal = relief(normal, surface.world, surface.uv);
     }
     float facing = dot(normal, sun);
     // Foliage is lit round the edge of its shade, since light goes through
-    // needles.
-    float direct = needles ? saturate((facing + 0.45) / 1.45) : max(facing, 0.0);
+    // needles and leaves.
+    float direct = foliage ? saturate((facing + 0.45) / 1.45) : max(facing, 0.0);
     float3 sky = skylight(normal);
     float occlusion = surface.occlusion;
     float shade = occlusion * occlusion * occlusion;
@@ -97,11 +97,11 @@ float4 tree_ps(TreeSurface surface) : SV_Target {
     return float4(display(color), 1.0);
 }
 
-// The edges of the triangles, drawn over the dimmed tree. On the needle cards
-// only the parts over a needle show, as the rest of the card is not there.
+// The edges of the triangles, drawn over the dimmed tree. On the cards of foliage
+// only the parts over a needle or a leaf show, as the rest of the card is not there.
 float4 tree_wire_ps(TreeSurface surface) : SV_Target {
-    if (needles) {
-        needle(surface.uv);
+    if (foliage) {
+        leafage(surface.uv);
     }
     return float4(display(WIREFRAME), 1.0);
 }

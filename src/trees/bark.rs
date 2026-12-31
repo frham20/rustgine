@@ -7,7 +7,7 @@
 //! branch as it does on screen.
 
 use super::{
-    params::ConiferParams,
+    params::TreeParams,
     texture::{srgb_byte, srgb_linear, Maps, Texture},
 };
 use crate::{
@@ -69,7 +69,7 @@ impl Assigned {
     }
 
     /// Those of the trunk and of the branches of `params`.
-    pub fn of(content: Option<&Path>, params: &ConiferParams) -> [Option<Self>; 2] {
+    pub fn of(content: Option<&Path>, params: &TreeParams) -> [Option<Self>; 2] {
         params.materials().map(|id| Self::read(content?, id?))
     }
 

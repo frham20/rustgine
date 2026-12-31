@@ -4,8 +4,8 @@ use super::form::{Candidate, Panel, Picture, Thumbnail, Ui};
 use super::{
     file_menu::{choose_path, Dialog},
     panels::{
-        button_grid, count, heading, label, section, slider, tooltip, value_column, ToolButton,
-        MAX_SEED,
+        button_grid, count, heading, label, section, slider, toggle, tooltip, value_column,
+        ToolButton, MAX_SEED,
     },
     thumbnails,
 };
@@ -16,7 +16,9 @@ use crate::{
         tree_editor::TreeEditor, EditorState,
     },
     trees::params::{
-        ConiferParams, MAX_BRANCHES, MAX_HEIGHT_M, MAX_SPRAYS, MAX_WHORLS, MIN_HEIGHT_M, PRESETS,
+        BroadleafParams, ConiferParams, TreeParams, LEAF_SHAPES, MAX_BRANCHES, MAX_HEIGHT_M,
+        MAX_LIMBS, MAX_SIDE_BRANCHES, MAX_SPRAYS, MAX_STEMS, MAX_TWIGS, MAX_WHORLS, MIN_HEIGHT_M,
+        PRESETS,
     },
 };
 use std::{
@@ -44,20 +46,38 @@ pub fn parameters(
         if section(ui, "Species", true) {
             species(ui, column, editor);
         }
+        // The two parts of the bark wear their material whatever the kind of tree.
+        let mut worn = editor.params.materials();
+        let [trunk_worn, branch_worn] = &mut worn;
         if section(ui, "Trunk", true) {
-            let worn = &mut editor.params.trunk_material;
-            let asked = bark_material(ui, "trunk", worn, materials, textures);
+            let asked = bark_material(ui, "trunk", trunk_worn, materials, textures);
             open = open.or(asked);
-            trunk(ui, column, &mut editor.params);
+            match &mut editor.params {
+                TreeParams::Conifer(params) => trunk(ui, column, params),
+                TreeParams::Broadleaf(params) => broadleaf_trunk(ui, column, params),
+            }
+        }
+        if let TreeParams::Broadleaf(params) = &mut editor.params {
+            if section(ui, "Crown", true) {
+                crown(ui, column, params);
+            }
         }
         if section(ui, "Branches", true) {
-            let worn = &mut editor.params.branch_material;
-            let asked = bark_material(ui, "branch", worn, materials, textures);
+            let asked = bark_material(ui, "branch", branch_worn, materials, textures);
             open = open.or(asked);
-            branches(ui, column, &mut editor.params);
+            match &mut editor.params {
+                TreeParams::Conifer(params) => branches(ui, column, params),
+                TreeParams::Broadleaf(params) => limbs(ui, column, params),
+            }
         }
         if section(ui, "Foliage", true) {
-            foliage(ui, column, &mut editor.params);
+            match &mut editor.params {
+                TreeParams::Conifer(params) => foliage(ui, column, params),
+                TreeParams::Broadleaf(params) => leaves(ui, column, params),
+            }
+        }
+        for (place, material) in editor.params.materials_mut().into_iter().zip(worn) {
+            *place = material;
         }
         export(ui, editor);
     });
@@ -124,9 +144,9 @@ fn species(ui: &Ui, column: f32, editor: &mut TreeEditor) {
         editor.params = PRESETS[picked].1.wearing(&editor.params);
         editor.frame();
     }
-    let params = &mut editor.params;
+    let seed = editor.params.seed_mut();
     label(ui, column, "Seed");
-    ui.whole_number("##tree_seed", MAX_SEED, &mut params.seed);
+    ui.whole_number("##tree_seed", MAX_SEED, seed);
     tooltip(
         ui,
         "Every random choice follows from it: the same seed grows the same tree.",
@@ -137,7 +157,7 @@ fn species(ui: &Ui, column: f32, editor: &mut TreeEditor) {
     if random {
         // Any number that changes from one click to the next.
         let time = SystemTime::now().duration_since(UNIX_EPOCH);
-        params.seed = time.map_or(0, |time| time.subsec_nanos() % 1_000_000);
+        *seed = time.map_or(0, |time| time.subsec_nanos() % 1_000_000);
     }
 }
 
@@ -270,6 +290,202 @@ fn foliage(ui: &Ui, column: f32, params: &mut ConiferParams) {
     tooltip(
         ui,
         "The colour of the needles, from dark blue-green to light yellow-green.",
+    );
+}
+
+/// A slider of a fraction, with its name and what it does.
+fn fraction(ui: &Ui, column: f32, name: &str, id: &str, value: &mut f32, help: &str) {
+    label(ui, column, name);
+    slider(ui, id, 0.0, 1.0, "%.2f", value);
+    tooltip(ui, help);
+}
+
+fn broadleaf_trunk(ui: &Ui, column: f32, params: &mut BroadleafParams) {
+    label(ui, column, "Height");
+    let height = &mut params.height_m;
+    slider(
+        ui,
+        "##tree_height",
+        MIN_HEIGHT_M,
+        MAX_HEIGHT_M,
+        "%.1f m",
+        height,
+    );
+    tooltip(ui, "Height of the tree, in metres.");
+    label(ui, column, "Base radius");
+    let radius = &mut params.base_radius_m;
+    slider(ui, "##tree_radius", 0.03, 2.0, "%.2f m", radius);
+    tooltip(ui, "Radius of the trunk above the roots.");
+    label(ui, column, "Taper");
+    slider(ui, "##tree_taper", 0.0, 0.95, "%.2f", &mut params.taper);
+    tooltip(ui, "How much of its radius the trunk loses on the way up.");
+    fraction(
+        ui,
+        column,
+        "Root flare",
+        "##tree_flare",
+        &mut params.flare,
+        "How much the trunk widens at its foot.",
+    );
+    label(ui, column, "Lean");
+    slider(ui, "##tree_lean", 0.0, 0.4, "%.2f", &mut params.lean);
+    tooltip(
+        ui,
+        "How far the top leans away from the foot, as a fraction of the height.",
+    );
+    fraction(
+        ui,
+        column,
+        "Winding",
+        "##tree_sinuosity",
+        &mut params.sinuosity,
+        "How much the trunk winds on its way up.",
+    );
+    fraction(
+        ui,
+        column,
+        "Leader",
+        "##tree_leader",
+        &mut params.leader,
+        "How far up the crown the trunk carries on as one: at 0 it forks into limbs where \
+         the crown starts.",
+    );
+    label(ui, column, "Trunks");
+    count(ui, "##tree_stems", 1, MAX_STEMS, &mut params.stems);
+    tooltip(ui, "The trunks that rise from one foot.");
+    // The bark that the tree grows: not seen under two materials of the library.
+    let worn = params.trunk_material.is_some() && params.branch_material.is_some();
+    let _greyed = ui.disabled(worn);
+    fraction(
+        ui,
+        column,
+        "Bark whiteness",
+        "##tree_bark_white",
+        &mut params.bark_white,
+        "Of the generated bark: from grey to the white of a birch, marked with black.",
+    );
+    fraction(
+        ui,
+        column,
+        "Bark furrows",
+        "##tree_bark_furrows",
+        &mut params.bark_furrows,
+        "How deep the furrows of the generated bark are.",
+    );
+}
+
+fn crown(ui: &Ui, column: f32, params: &mut BroadleafParams) {
+    label(ui, column, "Bare trunk");
+    let start = &mut params.crown_start;
+    slider(ui, "##tree_crown_start", 0.05, 0.8, "%.2f", start);
+    tooltip(ui, "The fraction of the height under the first limb.");
+    label(ui, column, "Width");
+    let width = &mut params.crown_width;
+    slider(ui, "##tree_crown_width", 0.2, 1.3, "%.2f", width);
+    tooltip(
+        ui,
+        "The diameter of the crown, as a fraction of the height.",
+    );
+    label(ui, column, "Widest at");
+    let widest = &mut params.crown_widest;
+    slider(ui, "##tree_crown_widest", 0.1, 0.9, "%.2f", widest);
+    tooltip(
+        ui,
+        "How high in the crown it is widest: low for an egg shape, high for a vase.",
+    );
+}
+
+fn limbs(ui: &Ui, column: f32, params: &mut BroadleafParams) {
+    label(ui, column, "Limbs");
+    count(ui, "##tree_limbs", 3, MAX_LIMBS, &mut params.limbs);
+    tooltip(ui, "The big branches that leave the trunk.");
+    label(ui, column, "Angle");
+    let angle = &mut params.limb_angle_deg;
+    slider(ui, "##tree_limb_angle", 15.0, 100.0, "%.0f deg", angle);
+    tooltip(
+        ui,
+        "Between a low limb and the trunk: 90 is level. High limbs rise more steeply.",
+    );
+    fraction(
+        ui,
+        column,
+        "Upturn",
+        "##tree_upward",
+        &mut params.upward,
+        "How much the limbs turn upward as they grow.",
+    );
+    let mut opposite = params.opposite == 1;
+    toggle(ui, column, "Opposite", "##tree_opposite", &mut opposite);
+    tooltip(
+        ui,
+        "Branches and leaves in opposite pairs, as on a maple, or one after the other, as \
+         on a birch.",
+    );
+    params.opposite = u32::from(opposite);
+    label(ui, column, "Side branches");
+    let side = &mut params.side_branches;
+    count(ui, "##tree_side_branches", 2, MAX_SIDE_BRANCHES, side);
+    tooltip(ui, "The branches along one limb.");
+    label(ui, column, "Twigs");
+    count(ui, "##tree_twigs", 1, MAX_TWIGS, &mut params.twigs);
+    tooltip(ui, "The twigs along one branch.");
+    fraction(
+        ui,
+        column,
+        "Droop",
+        "##tree_droop",
+        &mut params.droop,
+        "How much the twigs hang.",
+    );
+    fraction(
+        ui,
+        column,
+        "Gnarl",
+        "##tree_gnarl",
+        &mut params.gnarl,
+        "How irregular the branches are.",
+    );
+}
+
+fn leaves(ui: &Ui, column: f32, params: &mut BroadleafParams) {
+    label(ui, column, "Leaf");
+    let mut shape = params.leaf_shape as usize;
+    ui.combo("##tree_leaf_shape", &mut shape, &LEAF_SHAPES);
+    tooltip(ui, "The shape of the leaves.");
+    params.leaf_shape = shape as u32;
+    label(ui, column, "Leaf size");
+    let size = &mut params.leaf_size_cm;
+    slider(ui, "##tree_leaf_size", 3.0, 25.0, "%.1f cm", size);
+    tooltip(ui, "The length of a leaf. It sizes the bunches of leaves.");
+    label(ui, column, "Density");
+    slider(ui, "##tree_density", 0.1, 1.0, "%.2f", &mut params.density);
+    tooltip(
+        ui,
+        "How full the foliage is. Lower values leave fewer bunches.",
+    );
+    fraction(
+        ui,
+        column,
+        "Hanging",
+        "##tree_leaf_hang",
+        &mut params.leaf_hang,
+        "From leaves spread flat to leaves that hang.",
+    );
+    fraction(
+        ui,
+        column,
+        "Tone",
+        "##tree_tone",
+        &mut params.tone,
+        "The green of the leaves, from dark to light yellow-green.",
+    );
+    fraction(
+        ui,
+        column,
+        "Autumn",
+        "##tree_autumn",
+        &mut params.autumn,
+        "How far the leaves have turned: yellow for a birch, orange and red for a maple.",
     );
 }
 
