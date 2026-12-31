@@ -57,8 +57,9 @@ pub(super) struct ModelPipes {
     billboard_wireframe: ID3D12PipelineState,
     /// Both sides of the box of a level of voxels, so that the camera can be inside.
     voxels: ID3D12PipelineState,
-    /// The transparent surfaces, blended over the others, which hide them.
-    glass: ID3D12PipelineState,
+    /// The transparent surfaces, blended over the others, which hide them: the faces
+    /// turned away from the camera, then those turned to it.
+    glass_back: ID3D12PipelineState,
     glass_front: ID3D12PipelineState,
 }
 
@@ -105,7 +106,7 @@ impl ModelPipes {
             )
         };
         Ok(Self {
-            glass: glass(D3D12_CULL_MODE_NONE)?,
+            glass_back: glass(D3D12_CULL_MODE_FRONT)?,
             glass_front: glass(D3D12_CULL_MODE_BACK)?,
             voxels: pipeline(
                 device,
@@ -150,12 +151,14 @@ impl ModelPipes {
                 ModelFaces::Voxels => &self.voxels,
             })
         });
-        // Then what is seen through, in the order of the mesh.
+        // Then what is seen through, in the order of the mesh: of the surfaces that have
+        // two sides, the far one first, so that a closed shape such as the sphere of a
+        // material is right.
         models.draw_alone(list, heap, what, roots, |faces, transparent| {
-            transparent.then_some(match faces {
-                ModelFaces::Front => &self.glass_front,
-                _ => &self.glass,
-            })
+            (transparent && faces != ModelFaces::Front).then_some(&self.glass_back)
+        });
+        models.draw_alone(list, heap, what, roots, |_, transparent| {
+            transparent.then_some(&self.glass_front)
         });
         if preview.view.mode == ViewMode::Wireframe {
             models.draw_alone(list, heap, what, roots, |faces, _| {
