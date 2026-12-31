@@ -25,7 +25,7 @@ A click in a chart holds that frame; **follow the last** lets it go. **Pause** s
 
 | What | How | Code |
 |---|---|---|
-| GPU | Timestamps around named zones of the command list, read back once the frame's fence has passed, some frames later, so that nothing waits. The sections of a view also count the work of the pipeline. Draws and dispatches are counted by `gpu::drew`, next to each call | `renderer/timing.rs` |
+| GPU | Timestamps around named zones of the command list, read back once the frame's fence has passed, some frames later, so that nothing waits. While the profiler records, the sections of a view also count the work of the pipeline. Draws and dispatches are counted by `gpu::drew`, next to each call | `renderer/timing.rs` |
 | CPU | `let _zone = profiler::zone("name");` lasts as long as the value. `profiler::wait` marks what the thread only waits for, which the CPU time leaves out. Each thread has its own list, taken at the end of the engine's frame | `profiler/cpu.rs` |
 | Rust heap | The global allocator counts every block under the tag that is current on its thread (`heap::tagged`), written in a 16-byte header before the block. A block keeps the tag it was made with | `profiler/heap.rs` |
 | GPU memory | `gpu::resource`, through which every committed resource is made, records its size and a name, and drops them when Direct3D releases it. `gpu::label` names those that matter; the others are named after the line that made them | `profiler/memory.rs`, `gpu.rs` |
@@ -38,7 +38,7 @@ The window is drawn by GPUI on the thread of the interface (`editor/shell/profil
 
 ## Cost
 
-While nothing records, a zone costs the test of a flag and no timestamp is written. The counting of the heap is always on: 16 bytes a block and a few atomic additions. `RG_MEASURE` times its frames with the same zones, with or without the window.
+While nothing records, a zone costs the test of a flag and no timestamp is written. The counting of the heap is always on: 16 bytes a block and a few atomic additions. `RG_MEASURE` times its frames with the same zones, with or without the window; the work of the pipeline is not counted without it, so those queries do not weigh on a measurement.
 
 ## Limits
 

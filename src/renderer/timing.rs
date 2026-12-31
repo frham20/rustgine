@@ -3,8 +3,8 @@
 //!
 //! A frame's list has named zones, which may hold one another, and for each view a run
 //! of **sections** that cover it end to end: `start` opens the first, `split` closes one
-//! and opens the next, and `stop` closes the last. The sections also count the work of
-//! the pipeline.
+//! and opens the next, and `stop` closes the last. While the profiler records, the
+//! sections also count the work of the pipeline.
 
 use super::layout::BUFFER_COUNT;
 use crate::{
@@ -103,6 +103,9 @@ struct Record {
     /// The frame of the profiler that the list belongs to.
     frame: u64,
     open: bool,
+    /// The sections count the work of the pipeline. Only the profiler reads the counts,
+    /// whose queries take GPU time that a measurement is better without.
+    counting: bool,
     zones: Vec<Pending>,
     /// The next pair of timestamps.
     next: u32,
@@ -211,6 +214,7 @@ impl Timing {
         *self.slot().record.borrow_mut() = Record {
             frame: profiler::frame_number(),
             open: measured,
+            counting: profiler::recording(),
             ..Default::default()
         };
     }
@@ -237,11 +241,13 @@ impl Timing {
         };
         let mut record = slot.record.borrow_mut();
         record.section = Some((pair, draws()));
-        list.BeginQuery(
-            &slot.counts,
-            D3D12_QUERY_TYPE_PIPELINE_STATISTICS,
-            record.counts,
-        );
+        if record.counting {
+            list.BeginQuery(
+                &slot.counts,
+                D3D12_QUERY_TYPE_PIPELINE_STATISTICS,
+                record.counts,
+            );
+        }
     }
 
     /// Ends the open section as `section`, and opens the next one.
@@ -262,14 +268,16 @@ impl Timing {
         let Some((pair, before)) = record.section.take() else {
             return false;
         };
-        let counts = record.counts;
-        list.EndQuery(&slot.counts, D3D12_QUERY_TYPE_PIPELINE_STATISTICS, counts);
+        let counts = record.counting.then_some(record.counts);
+        if let Some(at) = counts {
+            list.EndQuery(&slot.counts, D3D12_QUERY_TYPE_PIPELINE_STATISTICS, at);
+            record.counts += 1;
+        }
         slot.stamp(list, pair, true);
-        record.counts += 1;
         record.zones.push(Pending {
             name: section.name(),
             zone: pair,
-            counts: Some(counts),
+            counts,
             draws: draws().wrapping_sub(before),
         });
         true
