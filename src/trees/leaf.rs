@@ -242,7 +242,7 @@ pub fn bunch(shape: u32, tone: f32, autumn: f32) -> Maps {
     let middle = width * 0.5;
     let mut random = Random::new(3);
     let mut canvas = Canvas::new();
-    let green = mix([0.035, 0.085, 0.018], [0.17, 0.27, 0.035], tone);
+    let green = mix([0.03, 0.075, 0.018], [0.13, 0.20, 0.035], tone);
 
     // The stems of the sprig: the middle one and side ones that alternate or pair.
     let mut stems = vec![([middle, 0.0], [middle, height * 0.72], 2.2)];
