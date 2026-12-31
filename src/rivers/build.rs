@@ -16,32 +16,19 @@ const LEAST_M: f32 = 100.0;
 /// The most between two points of a river.
 const APART_M: f32 = 250.0;
 
-/// How far a river may stray from its stream between two of its points.
-pub struct Tolerance {
-    /// How far the straight line may pass over the height of the stream, where its water
-    /// would spill, and how far under it, where its channel is only dug deeper.
-    over_m: f32,
-    under_m: f32,
-    /// How far aside, as a share of the width and in cells, whichever is more.
-    widths: f32,
-    cells: f32,
-}
-
-/// For the streams of the generator, whose valleys are wide: few points, that are easy to
-/// move.
-pub const EASY: Tolerance = Tolerance {
-    over_m: 0.5,
-    under_m: 2.0,
-    widths: 0.5,
-    cells: 1.5,
-};
-/// For the channels that are in the relief of an older map, which a river has to stay in.
-pub const CLOSE: Tolerance = Tolerance {
-    over_m: 0.5,
-    under_m: 0.5,
-    widths: 0.25,
-    cells: 0.75,
-};
+/// How far aside of the straight line between two points a stream may run, as a share of
+/// its width and in cells, whichever is more. A river that strays further from the floor of
+/// its valley stands over lower ground, and its water spills beside it.
+const ASIDE_WIDTHS: f32 = 0.25;
+const ASIDE_CELLS: f32 = 0.75;
+/// How far that line may pass over the height of the stream, where its water would spill.
+const OVER_M: f32 = 0.5;
+/// How far under it, where the channel is only dug deeper: for the streams of the generator,
+/// whose valleys are wide, so that there are fewer points to move.
+pub const EASY_UNDER_M: f32 = 2.0;
+/// The same for the channels that are in the relief of an older map, which a river has to
+/// stay in.
+pub const CLOSE_UNDER_M: f32 = 0.5;
 
 /// A place of a stream.
 #[derive(Clone, Copy)]
@@ -68,10 +55,11 @@ pub struct Streams {
 
 /// The rivers of `streams`, whose nodes are about `spacing_m` apart. `style` gives what the
 /// rivers have in common and their width, from their mouths; their depth is set here.
+/// `under_m` is how far under its stream a river may pass between two of its points.
 pub fn network(
     streams: &Streams,
     spacing_m: f32,
-    tolerance: &Tolerance,
+    under_m: f32,
     style: impl Fn(&Node) -> Style,
 ) -> RiverNetwork {
     let Streams { nodes, down, ends } = streams;
@@ -148,7 +136,7 @@ pub fn network(
                 i == 0 || i + 1 == places.len() || matches!(chain[i], Key::Node(k) if joined[k]);
             if anchor {
                 kept[i] = true;
-                simplify(&places, from, i, spacing_m, tolerance, &mut kept);
+                simplify(&places, from, i, spacing_m, under_m, &mut kept);
                 from = i;
             }
         }
@@ -216,7 +204,7 @@ fn simplify(
     from: usize,
     to: usize,
     spacing_m: f32,
-    tolerance: &Tolerance,
+    under_m: f32,
     kept: &mut [bool],
 ) {
     let mut open = vec![(from, to)];
@@ -229,12 +217,10 @@ fn simplify(
             .map(|i| {
                 let place = places[i];
                 let (t, away) = nearest(a.at, b.at, place.at);
-                let plan = (tolerance.widths * place.width).max(tolerance.cells * spacing_m);
+                let plan = (ASIDE_WIDTHS * place.width).max(ASIDE_CELLS * spacing_m);
                 let height = a.height + (b.height - a.height) * t;
                 let over = height - place.height;
-                let error = (away / plan)
-                    .max(over / tolerance.over_m)
-                    .max(-over / tolerance.under_m);
+                let error = (away / plan).max(over / OVER_M).max(-over / under_m);
                 (i, error)
             })
             .max_by(|a, b| a.1.total_cmp(&b.1));
@@ -277,7 +263,7 @@ mod tests {
             down: vec![1, 2, 3, 4, NONE],
             ends: vec![None; 5],
         };
-        let network = network(&streams, 4.0, &EASY, |_| Style::default());
+        let network = network(&streams, 4.0, EASY_UNDER_M, |_| Style::default());
         let river = &network.paths()[0];
         assert_eq!(river.style.depth_m, 2.0);
         for id in &river.points {
@@ -285,5 +271,30 @@ mod tests {
             let was = depths[(point.position.x / 300.0).round() as usize];
             assert!((river.style.depth_m * point.depth - was).abs() < 1e-5);
         }
+    }
+
+    /// A generated river does not cut across a bend that leaves its valley floor.
+    #[test]
+    fn a_bend_of_a_stream_keeps_its_point() {
+        let spacing = 8.0;
+        let nodes = [(0.0, 0.0), (100.0, spacing), (200.0, 0.0)]
+            .into_iter()
+            .enumerate()
+            .map(|(i, (x, z))| Node {
+                at: Vec2::new(x, z),
+                level: None,
+                height: 0.0,
+                width: 10.0,
+                depth: 1.0,
+                area: (i + 1) as f32,
+            })
+            .collect();
+        let streams = Streams {
+            nodes,
+            down: vec![1, 2, NONE],
+            ends: vec![None; 3],
+        };
+        let network = network(&streams, spacing, EASY_UNDER_M, |_| Style::default());
+        assert_eq!(network.paths()[0].points.len(), 3);
     }
 }
