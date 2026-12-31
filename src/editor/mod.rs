@@ -7,6 +7,7 @@ mod assets;
 mod biome_editor;
 mod file_name;
 mod heights;
+mod import_names;
 mod map_file;
 mod map_text;
 mod material_library;

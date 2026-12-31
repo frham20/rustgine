@@ -940,6 +940,15 @@ fn dialogs(ui: &Ui, state: &mut EditorState, library: &mut Library) {
         library.leaving = leaving_dialog(ui, state, library, next);
     } else if let Some(asset) = library.deleting.take() {
         library.deleting = delete_dialog(ui, state, library, asset);
+    } else if let Some(question) = state.models.question() {
+        match model_panel::names_dialog(ui, question) {
+            Some(model_panel::Answer::Import) => state.models.answer(true),
+            Some(model_panel::Answer::Cancel) => {
+                state.models.answer(false);
+                state.import_into = None;
+            }
+            None => {}
+        }
     }
 }
 

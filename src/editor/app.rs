@@ -659,6 +659,10 @@ pub unsafe fn run(host: Host, renderer: &mut Renderer) -> AppResult<()> {
                 }
             }
             let update_started = Instant::now();
+            // An import that asks something shows the window that asks it.
+            if state.models.receive_question() {
+                shell.library.show();
+            }
             let patch_wanted =
                 shows_library && kind == Workspace::Biomes && state.opened(kind).is_some();
             if patch_wanted != on_patch {

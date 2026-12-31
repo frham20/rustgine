@@ -14,7 +14,8 @@ use crate::{
     ecs::id::{MaterialId, ModelId},
     editor::{
         assets::Asset,
-        material_library::MaterialLibrary,
+        import_names::{Existing, Question},
+        material_library::{Deposit, MaterialLibrary},
         model_library::{Facts, ModelLibrary},
         texture_library::TextureLibrary,
         EditorState,
@@ -508,6 +509,74 @@ fn distance_rows(
     }
 }
 
+/// What the user chose in the dialog about the names that the library has.
+pub enum Answer {
+    Import,
+    Cancel,
+}
+
+/// Asks, for each name that an import and the library both have, whether the asset of
+/// the library is used or a new one is added. Returns what closes the dialog.
+pub fn names_dialog(ui: &Ui, question: &mut Question) -> Option<Answer> {
+    ui.dialog("Names already in the library", || {
+        ui.text_wrapped(format!(
+            "The model {} comes with materials or textures whose names the library has. \
+             Choose for each whether the one of the library is used, or a new one is added.",
+            question.model
+        ));
+        let use_all = ui.button("Use all of the library");
+        ui.same_line();
+        let add_all = ui.button("Add all as new");
+        if use_all || add_all {
+            for conflict in &mut question.conflicts {
+                conflict.reuse = use_all;
+            }
+        }
+        let mut group = None;
+        for at in 0..question.conflicts.len() {
+            let needed = question.conflicts[at].is_needed(&question.conflicts);
+            let conflict = &mut question.conflicts[at];
+            let (kind, title) = match conflict.existing {
+                Existing::Material(_) => ("material", "Materials"),
+                Existing::Texture(_) => ("texture", "Textures"),
+            };
+            if group.replace(title) != Some(title) {
+                ui.separator(title);
+            }
+            let holds = if conflict.same {
+                "same content"
+            } else {
+                "different content"
+            };
+            ui.text_wrapped(format!("{}  ({holds})", conflict.name));
+            let choices = [
+                format!("Use the {kind} of the library"),
+                format!("New: {}", conflict.new_name),
+            ];
+            let mut current = usize::from(!conflict.reuse);
+            let _unused = ui.disabled(!needed);
+            if ui.combo(&format!("##name_conflict{at}"), &mut current, &choices) {
+                conflict.reuse = current == 0;
+            }
+            if !needed {
+                tooltip(
+                    ui,
+                    "Not imported: the materials that would wear it are taken from the \
+                     library, with their own textures.",
+                );
+            }
+        }
+        ui.separator("");
+        let import = ui.button("Import");
+        ui.same_line();
+        if ui.button("Cancel") || ui.dismissed() {
+            Some(Answer::Cancel)
+        } else {
+            import.then_some(Answer::Import)
+        }
+    })
+}
+
 /// Takes in the import that has ended, if one has: the model that it made is chosen,
 /// and put in the folder that was asked for.
 pub fn take_in_import(state: &mut EditorState) -> Option<Result<(), String>> {
@@ -528,6 +597,8 @@ pub fn perform(hwnd: HWND, state: &mut EditorState) -> Result<(), String> {
     let mut result = take_in_import(state).unwrap_or(Ok(()));
     let models = &mut state.models;
     let materials = &mut state.materials;
+    // An import of the interface asks about the names that the library has already.
+    let deposit = |textures: &TextureLibrary| materials.deposit(textures).map(Deposit::asking);
     if std::mem::take(&mut models.save_asked) {
         result = result.and(models.save_distances());
     }
@@ -544,7 +615,7 @@ pub fn perform(hwnd: HWND, state: &mut EditorState) -> Result<(), String> {
             .and_then(|id| content::file_of(models.source(id)?));
         let chosen = choose_path(hwnd, Dialog::Choose, current.as_deref(), kind);
         result = result.and(chosen.and_then(|path| match path {
-            Some(path) => models.set_source(&path, materials.deposit(&state.textures)?),
+            Some(path) => models.set_source(&path, deposit(&state.textures)?),
             None => Ok(()),
         }));
     }
@@ -553,15 +624,15 @@ pub fn perform(hwnd: HWND, state: &mut EditorState) -> Result<(), String> {
         let current = models.selected().and_then(|id| models.path(id));
         let chosen = choose_path(hwnd, Dialog::Choose, current.as_deref(), kind);
         result = result.and(chosen.and_then(|path| match path {
-            Some(path) => models.import_level(at, &path, materials.deposit(&state.textures)?),
+            Some(path) => models.import_level(at, &path, deposit(&state.textures)?),
             None => Ok(()),
         }));
     }
     let typed = models.path_typed.take();
     // Not for another model that was chosen meanwhile.
     if let Some((_, at, text)) = typed.filter(|(id, ..)| models.selected() == Some(*id)) {
-        let deposit = materials.deposit(&state.textures);
-        result = result.and(deposit.and_then(|deposit| {
+        let typed_deposit = deposit(&state.textures);
+        result = result.and(typed_deposit.and_then(|deposit| {
             match at {
                 // A model is not without its file.
                 0 if text.trim().is_empty() => Ok(()),
@@ -575,7 +646,7 @@ pub fn perform(hwnd: HWND, state: &mut EditorState) -> Result<(), String> {
     if std::mem::take(&mut models.import_asked) {
         let chosen = choose_path(hwnd, Dialog::Open, None, kind);
         let started = chosen.and_then(|path| match path {
-            Some(path) => models.import(&path, materials.deposit(&state.textures)?),
+            Some(path) => models.import(&path, deposit(&state.textures)?),
             None => {
                 state.import_into = None;
                 Ok(())

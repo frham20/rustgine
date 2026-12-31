@@ -39,6 +39,17 @@ pub fn same_name(a: &str, b: &str) -> bool {
     a.trim().to_lowercase() == b.trim().to_lowercase()
 }
 
+/// Whether `name` is `base`, or `base` with the number that a taken name gets.
+pub fn is_named_after(name: &str, base: &str) -> bool {
+    let (name, base) = (name.to_lowercase(), base.to_lowercase());
+    name.strip_prefix(&base).is_some_and(|rest| {
+        rest.is_empty()
+            || rest
+                .strip_prefix(' ')
+                .is_some_and(|number| number.parse::<u32>().is_ok())
+    })
+}
+
 /// What a file calls something, made fit for the name of a file, or `other` if nothing
 /// of it can be.
 pub fn fit_name(name: &str, other: &str) -> String {

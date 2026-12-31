@@ -3,7 +3,7 @@
 //! written as soon as a change is made.
 
 use super::{
-    file_name::{file_name, fit_name, free_path, same_name},
+    file_name::{file_name, fit_name, free_path, is_named_after, same_name},
     texture_library::{self, TextureLibrary},
 };
 use crate::{
@@ -78,17 +78,8 @@ pub struct Deposit {
     entries: Vec<Entry>,
     /// Where the textures of the materials go.
     pub textures: texture_library::Deposit,
-}
-
-/// Whether `name` is `base`, or `base` with the number that a taken name gets.
-fn is_named_after(name: &str, base: &str) -> bool {
-    let (name, base) = (name.to_lowercase(), base.to_lowercase());
-    name.strip_prefix(&base).is_some_and(|rest| {
-        rest.is_empty()
-            || rest
-                .strip_prefix(' ')
-                .is_some_and(|number| number.parse::<u32>().is_ok())
-    })
+    /// Whether the user is asked about the names that the library has already.
+    pub asks: bool,
 }
 
 impl Deposit {
@@ -102,15 +93,61 @@ impl Deposit {
         self.entries.iter().any(|entry| entry.id == id)
     }
 
+    /// Has the import ask about the names that the library has already.
+    pub fn asking(mut self) -> Self {
+        self.asks = true;
+        self
+    }
+
+    /// The material of that name.
+    pub fn named(&self, name: &str) -> Option<MaterialId> {
+        let mut entries = self.entries.iter();
+        let entry = entries.find(|entry| same_name(&entry.name, name))?;
+        Some(entry.id)
+    }
+
+    /// What the file of a material holds, if it can be read.
+    pub fn load(&self, id: MaterialId) -> Option<Pbr> {
+        let entry = self.entries.iter().find(|entry| entry.id == id)?;
+        file::load(&entry.path).ok().map(|(_, material)| material)
+    }
+
+    /// `name`, or the first after it that no material has.
+    pub fn free_name(&self, name: &str) -> String {
+        let taken = |name: &str| self.named(name).is_some();
+        free_path(&self.folder, name, file::SUFFIX, taken)
+            .map_or_else(|_| name.to_owned(), |(name, _)| name)
+    }
+
     /// The material of the library that is the same as this one and is named after
     /// `name`, or else a new one under that name, or the first free one after it.
     pub fn add(&mut self, name: &str, material: &Pbr) -> Result<MaterialId, String> {
+        self.add_but(name, material, None)
+    }
+
+    /// The same, but never `other`.
+    pub fn add_apart(
+        &mut self,
+        name: &str,
+        material: &Pbr,
+        other: MaterialId,
+    ) -> Result<MaterialId, String> {
+        self.add_but(name, material, Some(other))
+    }
+
+    fn add_but(
+        &mut self,
+        name: &str,
+        material: &Pbr,
+        other: Option<MaterialId>,
+    ) -> Result<MaterialId, String> {
         let name = fit_name(name, NEW_NAME);
         let content = material.content();
-        let known = self
-            .entries
-            .iter()
-            .find(|entry| entry.content == content && is_named_after(&entry.name, &name));
+        let known = self.entries.iter().find(|entry| {
+            Some(entry.id) != other
+                && entry.content == content
+                && is_named_after(&entry.name, &name)
+        });
         if let Some(known) = known {
             return Ok(known.id);
         }
@@ -424,6 +461,7 @@ impl MaterialLibrary {
             folder: self.made_folder()?,
             entries: self.entries.clone(),
             textures: textures.deposit()?,
+            asks: false,
         })
     }
 

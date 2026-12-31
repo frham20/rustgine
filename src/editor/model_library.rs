@@ -4,6 +4,7 @@
 
 use super::{
     file_name::{file_name, free_path, same_name},
+    import_names::{self, Planned, Question},
     material_library::{Deposit, MaterialLibrary},
     persist, references,
 };
@@ -12,11 +13,10 @@ use crate::{
     cache::{self, Built},
     content::{self, Stamp},
     ecs::id::{MaterialId, ModelId},
-    materials::Pbr,
     models::{
         file,
         lods::{Auto, Lod, Origin},
-        model::{Distances, Material, Model, Shading},
+        model::{Distances, Model, Shading},
         settings::{self, Settings, Worn},
         usd,
     },
@@ -29,6 +29,7 @@ use std::{
     collections::{BTreeSet, HashMap, HashSet},
     fs, io,
     path::{Path, PathBuf},
+    sync::mpsc::{self, Receiver, Sender},
     thread::{self, JoinHandle},
 };
 
@@ -221,6 +222,12 @@ struct Job {
     /// Whether the model is chosen once it is done.
     choose: bool,
     worker: JoinHandle<Result<(), String>>,
+    /// What the worker asks, which waits for the answer.
+    questions: Receiver<Question>,
+    /// The one that the user has not answered yet.
+    question: Option<Question>,
+    /// Whether the user called it off.
+    called_off: bool,
 }
 
 /// Where an import puts the file of the geometry of its model.
@@ -544,7 +551,7 @@ impl ModelLibrary {
     /// Gives the chosen model this list of levels, drawn this far. The files of the
     /// levels that leave the list are removed.
     pub fn set_lods(&mut self, lods: Vec<Lod>, distances: Distances) -> Result<(), String> {
-        self.change(move |settings, _| {
+        self.change(move |settings, _, _| {
             list(settings, lods, distances);
             Ok(HashMap::new())
         })
@@ -569,7 +576,8 @@ impl ModelLibrary {
         let cache = self.cache.clone();
         let root = self.root.clone().ok_or("There is no folder for models.")?;
         let source = source.to_owned();
-        self.change(move |settings, path| {
+        let asks = deposit.asks;
+        self.change(move |settings, path, asker| {
             let failed = |error| format!("Could not import {}\n\n{error}", source.display());
             let (mut model, alone) =
                 usd::import(&source, id, settings.replaced()).map_err(failed)?;
@@ -579,13 +587,20 @@ impl ModelLibrary {
             let worn: BTreeSet<u32> = (model.levels[0].parts.iter())
                 .map(|part| part.material)
                 .collect();
+            let new: Vec<usize> = worn
+                .into_iter()
+                .map(|index| index as usize)
+                .filter(|&index| !known.contains(&model.materials[index].name))
+                .collect();
+            let planned: Vec<Planned> = new
+                .iter()
+                .map(|&index| Planned::of(&model.materials[index], &model, &model_name))
+                .collect::<Result<_, _>>()?;
+            let asker = asks.then_some(&asker);
+            let links = import_names::share(&planned, &model_name, &mut deposit, asker)?;
             let mut added = HashMap::new();
-            for index in worn.into_iter().map(|index| index as usize) {
+            for (index, link) in new.into_iter().zip(links) {
                 let material = model.materials[index].clone();
-                if known.contains(&material.name) {
-                    continue;
-                }
-                let link = deposited(&material, &model, &model_name, &mut deposit)?;
                 model.link(index, link);
                 if let Some(name) = deposit.name(link) {
                     added.insert(link, name);
@@ -683,7 +698,11 @@ impl ModelLibrary {
     /// model afterwards does not hold up the interface.
     fn change(
         &mut self,
-        change: impl FnOnce(&mut Settings, &Path) -> Result<HashMap<MaterialId, String>, String>
+        change: impl FnOnce(
+                &mut Settings,
+                &Path,
+                Sender<Question>,
+            ) -> Result<HashMap<MaterialId, String>, String>
             + Send
             + 'static,
     ) -> Result<(), String> {
@@ -695,10 +714,10 @@ impl ModelLibrary {
         let doing = format!("Changing {}...", self.name(id).unwrap_or_default());
         let cache = self.cache.clone();
         let root = self.root.clone();
-        self.work(id, doing, false, move || {
+        self.work(id, doing, false, move |asker| {
             let mut settings = settings::load(&path)?;
             let before = level_files(&path, &settings);
-            let added = change(&mut settings, &path)?;
+            let added = change(&mut settings, &path, asker)?;
             cache::build(&path, &settings, cache.as_deref())?;
             write_settings(&settings, &path, &|id| added.get(&id).cloned())?;
             let after = level_files(&path, &settings);
@@ -713,20 +732,50 @@ impl ModelLibrary {
         id: ModelId,
         doing: String,
         choose: bool,
-        work: impl FnOnce() -> Result<(), String> + Send + 'static,
+        work: impl FnOnce(Sender<Question>) -> Result<(), String> + Send + 'static,
     ) -> Result<(), String> {
+        let (asker, questions) = mpsc::channel();
         let worker = thread::Builder::new()
             .name("model import".into())
             .stack_size(WORKER_STACK_BYTES)
-            .spawn(work)
+            .spawn(move || work(asker))
             .map_err(|error: io::Error| error.to_string())?;
         self.job = Some(Job {
             doing,
             id,
             choose,
             worker,
+            questions,
+            question: None,
+            called_off: false,
         });
         Ok(())
+    }
+
+    /// Takes in what the import asks, if it has just done so.
+    pub fn receive_question(&mut self) -> bool {
+        let Some(job) = self.job.as_mut().filter(|job| job.question.is_none()) else {
+            return false;
+        };
+        job.question = job.questions.try_recv().ok();
+        job.question.is_some()
+    }
+
+    /// What the import waits to be told, for the user to choose.
+    pub fn question(&mut self) -> Option<&mut Question> {
+        self.job.as_mut()?.question.as_mut()
+    }
+
+    /// Lets the import go on with the choices of its question, or calls it off.
+    pub fn answer(&mut self, go_on: bool) {
+        let Some(job) = &mut self.job else {
+            return;
+        };
+        // One that is dropped calls the import off.
+        if let Some(question) = job.question.take().filter(|_| go_on) {
+            question.answer();
+        }
+        job.called_off |= !go_on;
     }
 
     /// Gives a model another name. The scenes know it by its identity, so they keep it.
@@ -977,7 +1026,7 @@ impl ModelLibrary {
         let file = file.into_owned();
         let cache = self.cache.clone();
         let origins = self.origins.clone();
-        let work = move || {
+        let work = move |asker: Sender<Question>| {
             // What the model referred to before an import again, if it did.
             let before = settings::load(&target).ok();
             let replaced = before.as_ref().map_or_else(Vec::new, Settings::replaced);
@@ -985,7 +1034,9 @@ impl ModelLibrary {
                 .map_err(|error| format!("Could not import {}\n\n{error}", source.display()))?;
             let worn = before.as_ref().map(|before| before.materials.clone());
             let name = content::name_of(&target, settings::SUFFIX).unwrap_or("model");
-            share_materials(&mut model, name, worn.unwrap_or_default(), &mut deposit)?;
+            let asker = deposit.asks.then_some(&asker);
+            let worn = worn.unwrap_or_default();
+            share_materials(&mut model, name, worn, &mut deposit, asker)?;
             let failed = |error| format!("Could not save {}\n\n{error}", target.display());
             let extension = source.extension().unwrap_or_default().to_string_lossy();
             let extension = extension.to_ascii_lowercase();
@@ -1082,9 +1133,12 @@ impl ModelLibrary {
     }
 
     /// Takes in an import that has ended, and shows its model. `None` while there is
-    /// none. Call it every frame.
+    /// none, and for one that was called off. Call it every frame.
     pub fn finish_import(&mut self) -> Option<Result<(), String>> {
         let job = self.job.take_if(|job| job.worker.is_finished())?;
+        if job.called_off {
+            return None;
+        }
         let failed = format!("{}\n\nThe reader failed.", job.doing);
         let result = job.worker.join().unwrap_or(Err(failed));
         if result.is_ok() {
@@ -1171,26 +1225,6 @@ fn write_settings(
         .map_err(|error| format!("Could not save {}\n\n{error}", path.display()))
 }
 
-/// Makes a material of the library that holds what `material` of `model` does, under its
-/// name, or under `name`, that of the model, if the file does not name it.
-fn deposited(
-    material: &Material,
-    model: &Model,
-    name: &str,
-    deposit: &mut Deposit,
-) -> Result<MaterialId, String> {
-    let called = if material.name == Material::default().name {
-        name
-    } else {
-        &material.name
-    };
-    let shared = Pbr::from_model(material, &model.pictures, &model.source, |slot, texture| {
-        let name = format!("{called} {}", slot.suffix());
-        deposit.textures.add(&name, &texture)
-    })?;
-    deposit.add(called, &shared)
-}
-
 /// Has the text have this list of levels, drawn this far.
 fn list(settings: &mut Settings, lods: Vec<Lod>, distances: Distances) {
     settings.levels_end_m = Some(distances.ends_m[..lods.len().saturating_sub(1)].to_vec());
@@ -1201,29 +1235,35 @@ fn list(settings: &mut Settings, lods: Vec<Lod>, distances: Distances) {
 
 /// Has each material of an imported model be a material of the library: the one that
 /// the model called the same before, if the library still has it, so that what was
-/// changed in it stays, or else one that holds what the file says. `name` is the one of
-/// the model, for the materials that the file does not name.
+/// changed in it stays, or else one that holds what the file says, as `share` chooses
+/// it. `name` is the one of the model, for the materials that the file does not name.
 fn share_materials(
     model: &mut Model,
     name: &str,
     mut before: Vec<Worn>,
     deposit: &mut Deposit,
+    asker: Option<&Sender<Question>>,
 ) -> Result<(), String> {
-    let mut links = Vec::with_capacity(model.materials.len());
-    for material in &model.materials {
-        let kept = before
-            .iter()
-            .position(|old| old.name == material.name)
-            .and_then(|at| before.remove(at).material)
-            .filter(|&id| deposit.has(id));
-        let link = match kept {
-            Some(id) => id,
-            None => deposited(material, model, name, deposit)?,
-        };
-        links.push(link);
-    }
-    for (index, link) in links.into_iter().enumerate() {
-        model.link(index, link);
+    let kept: Vec<Option<MaterialId>> = model
+        .materials
+        .iter()
+        .map(|material| {
+            before
+                .iter()
+                .position(|old| old.name == material.name)
+                .and_then(|at| before.remove(at).material)
+                .filter(|&id| deposit.has(id))
+        })
+        .collect();
+    let planned: Vec<Planned> = (model.materials.iter())
+        .zip(&kept)
+        .filter(|(_, kept)| kept.is_none())
+        .map(|(material, _)| Planned::of(material, model, name))
+        .collect::<Result<_, _>>()?;
+    let mut new = import_names::share(&planned, name, deposit, asker)?.into_iter();
+    for (index, kept) in kept.into_iter().enumerate() {
+        let link = kept.or_else(|| new.next());
+        model.link(index, link.ok_or("A material is missing.")?);
     }
     Ok(())
 }

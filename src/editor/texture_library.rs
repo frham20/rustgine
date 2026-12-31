@@ -3,7 +3,7 @@
 //! change is made; the renderer then loads its file again.
 
 use super::{
-    file_name::{file_name, fit_name, free_path, same_name},
+    file_name::{file_name, fit_name, free_path, is_named_after, same_name},
     references,
 };
 use crate::{
@@ -119,6 +119,48 @@ impl Deposit {
         match self.contents().get(&content) {
             Some(&known) => Ok(known),
             None => self.add_new(name, texture),
+        }
+    }
+
+    /// The texture of that name.
+    pub fn named(&self, name: &str) -> Option<TextureId> {
+        let mut entries = self.entries.iter();
+        let entry = entries.find(|entry| same_name(&entry.name, name))?;
+        Some(entry.id)
+    }
+
+    /// What `Texture::content` says of a texture, if its files can be read.
+    pub fn content_of(&self, id: TextureId) -> Option<u64> {
+        let entry = self.entries.iter().find(|entry| entry.id == id)?;
+        let (_, content) = file::load_content(&entry.path).ok()?;
+        Some(content)
+    }
+
+    /// `name`, or the first after it that no texture has.
+    pub fn free_name(&self, name: &str) -> String {
+        let taken = |name: &str| self.named(name).is_some();
+        free_path(&self.folder, name, file::SUFFIX, taken)
+            .map_or_else(|_| name.to_owned(), |(name, _)| name)
+    }
+
+    /// The texture that is named after `name`, holds the same as this one and is not
+    /// `other`, or else a new one under that name.
+    pub fn add_apart(
+        &mut self,
+        name: &str,
+        texture: &Texture,
+        other: TextureId,
+    ) -> Result<TextureId, String> {
+        let name = fit_name(name, NEW_NAME);
+        let content = texture.content();
+        let known = self.entries.iter().find(|entry| {
+            entry.id != other
+                && is_named_after(&entry.name, &name)
+                && self.content_of(entry.id) == Some(content)
+        });
+        match known {
+            Some(known) => Ok(known.id),
+            None => self.add_new(&name, texture),
         }
     }
 
