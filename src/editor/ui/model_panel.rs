@@ -277,6 +277,9 @@ fn levels(ui: &Ui, facts: &Facts, (id, folder): (ModelId, &str)) -> Option<Asked
             "Remove this level, and the copy of its file if it has one. The level \
              before is drawn in its place.",
         );
+        if lod.auto == Some(Auto::Billboard) {
+            atlas_row(ui, column, at, &mut changed.atlas);
+        }
         if lod.auto == Some(Auto::Voxels) {
             voxel_rows(ui, column, at, &mut changed.voxels, [facts.min, facts.max]);
         }
@@ -362,8 +365,7 @@ fn shadow_rows(ui: &Ui, column: f32, levels: usize, distances: &mut Distances) {
     );
 }
 
-/// On the line of the level `at`: whether the program makes it, as what, and the size of
-/// the atlas of a billboard.
+/// On the line of the level `at`: whether the program makes it, and as what.
 fn made_row(ui: &Ui, at: usize, lod: &mut Lod) {
     const AUTO_HELP: &str = "Whether the program makes this level from LOD 0, or it comes \
                              from a file.";
@@ -403,23 +405,24 @@ fn made_row(ui: &Ui, at: usize, lod: &mut Lod) {
          one box.",
     );
     ui.same_line();
-    if kind == Auto::Billboard {
-        let names = ATLAS_WIDTHS.map(|width| format!("{width} x {}", width / 2));
-        let mut current = ATLAS_WIDTHS
-            .iter()
-            .position(|&width| width == lod.atlas)
-            .unwrap_or(0);
-        if ui.combo(&format!("##model_atlas{at}"), &mut current, &names) {
-            lod.atlas = ATLAS_WIDTHS[current.min(ATLAS_WIDTHS.len() - 1)];
-        }
-        tooltip(
-            ui,
-            "The atlas: the size of the two pictures that hold the views, 16 sides of the \
-             model by 4 heights. In video memory they take about 1.4 MB, 5.6 MB, 22 MB or \
-             89 MB.",
-        );
-        ui.same_line();
+}
+
+/// The size of the atlas of the billboard that is the level `at`.
+fn atlas_row(ui: &Ui, column: f32, at: usize, atlas: &mut u32) {
+    let names = ATLAS_WIDTHS.map(|width| format!("{width} x {}", width / 2));
+    let mut current = ATLAS_WIDTHS
+        .iter()
+        .position(|&width| width == *atlas)
+        .unwrap_or(0);
+    label(ui, column, "Atlas");
+    if ui.combo(&format!("##model_atlas{at}"), &mut current, &names) {
+        *atlas = ATLAS_WIDTHS[current.min(ATLAS_WIDTHS.len() - 1)];
     }
+    tooltip(
+        ui,
+        "The size of the two pictures that hold the views, 16 sides of the model by 4 \
+         heights. In video memory they take about 1.4 MB, 5.6 MB, 22 MB or 89 MB.",
+    );
 }
 
 /// How the voxels of the level `at` of a model in the box `bounds` are cut.
@@ -494,10 +497,8 @@ fn voxel_rows(ui: &Ui, column: f32, at: usize, voxels: &mut Voxels, [min, max]: 
         "How much of the face of a voxel the surface in it must cover for the voxel to be \
          there. Low keeps thin parts and makes the model fatter, high removes them.",
     );
-    ui.same_line();
-    ui.text("Lighting");
-    ui.same_line();
     let mut current = usize::from(voxels.smooth);
+    label(ui, column, "Lighting");
     if ui.combo(
         &format!("##model_lighting{at}"),
         &mut current,

@@ -269,11 +269,15 @@ impl FormView {
                 .when(*whole, |button| button.w_full())
                 .into_any_element()
             }
-            Control::Check(on) => Checkbox::new(("check", id))
-                .checked(*on)
-                .disabled(!enabled)
-                .on_click(self.sender(id, |_: &bool| Action::Press))
-                .into_any_element(),
+            Control::Check(on) => {
+                // A box is as wide as it looks: what shares its row has the rest.
+                wide = false;
+                Checkbox::new(("check", id))
+                    .checked(*on)
+                    .disabled(!enabled)
+                    .on_click(self.sender(id, |_: &bool| Action::Press))
+                    .into_any_element()
+            }
             Control::Number(number) => self.number(id, number, enabled, window, cx),
             Control::Field { text, hint } => {
                 let input = self.field(id, Kind::Live, text, hint, window, cx);
