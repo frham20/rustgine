@@ -15,6 +15,8 @@ use gpui_kit::{prelude::FluentBuilder as _, *};
 
 /// The resources of the list.
 const LARGEST: usize = 40;
+/// The column of the names of what holds memory, which the longest of them fits.
+const NAMES: f32 = 220.0;
 
 /// What the memory holds at one moment.
 #[derive(Default)]
@@ -143,9 +145,16 @@ impl Profiler {
             .chain([("Not tracked (driver, FSR, interface)", other)])
             .collect();
         let most = rows.iter().map(|&(_, bytes)| bytes).max().unwrap_or(0);
-        let rows = rows
-            .into_iter()
-            .map(|(name, bytes)| bar(name, 0x338ced, bytes as f32, most as f32, size(bytes)));
+        let rows = rows.into_iter().map(|(name, bytes)| {
+            bar(
+                name,
+                NAMES,
+                0x338ced,
+                bytes as f32,
+                most as f32,
+                size(bytes),
+            )
+        });
         let history = held.history(|sample| sample.video, &[0x338ced]);
         div().flex().flex_col().gap_2().child(
             panel(format!(
@@ -174,9 +183,16 @@ impl Profiler {
             ])
             .collect();
         let most = rows.iter().map(|&(_, bytes)| bytes).max().unwrap_or(0);
-        let rows = rows
-            .into_iter()
-            .map(|(name, bytes)| bar(name, 0x9887ef, bytes as f32, most as f32, size(bytes)));
+        let rows = rows.into_iter().map(|(name, bytes)| {
+            bar(
+                name,
+                NAMES,
+                0x9887ef,
+                bytes as f32,
+                most as f32,
+                size(bytes),
+            )
+        });
         let history = held.history(|sample| sample.process, &[0x9887ef]);
         let take = Button::new("snapshot")
             .label(match self.snapshot {

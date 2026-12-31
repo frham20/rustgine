@@ -18,6 +18,8 @@ pub(super) const CPU_COLORS: [u32; 6] =
     [0x338ced, 0x9887ef, 0x00a888, 0xe24d8b, 0xe76624, 0x6d7078];
 /// The time of a frame at 60 a second, which the charts mark.
 const BUDGET_MS: f32 = 1000.0 / 60.0;
+/// The column of the names of the categories.
+const NAMES: f32 = 130.0;
 
 fn tile(title: &str, value: String, note: String) -> impl IntoElement {
     div()
@@ -130,16 +132,22 @@ fn breakdown(frame: &Frame) -> Div {
     let cpu = cpu_split(frame);
     let gpu_total: f32 = gpu.iter().sum();
     let cpu_total: f32 = cpu.iter().sum();
-    let gpu_rows = GpuCategory::ALL
-        .into_iter()
-        .zip(GPU_COLORS)
-        .zip(gpu)
-        .map(|((category, color), value)| bar(category.name(), color, value, gpu_total, ms(value)));
-    let cpu_rows = CpuCategory::ALL
-        .into_iter()
-        .zip(CPU_COLORS)
-        .zip(cpu)
-        .map(|((category, color), value)| bar(category.name(), color, value, cpu_total, ms(value)));
+    let gpu_rows =
+        GpuCategory::ALL
+            .into_iter()
+            .zip(GPU_COLORS)
+            .zip(gpu)
+            .map(|((category, color), value)| {
+                bar(category.name(), NAMES, color, value, gpu_total, ms(value))
+            });
+    let cpu_rows =
+        CpuCategory::ALL
+            .into_iter()
+            .zip(CPU_COLORS)
+            .zip(cpu)
+            .map(|((category, color), value)| {
+                bar(category.name(), NAMES, color, value, cpu_total, ms(value))
+            });
     let waited: f64 = frame
         .engine()
         .iter()

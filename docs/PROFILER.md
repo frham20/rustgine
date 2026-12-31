@@ -13,7 +13,7 @@ It is for the editor, Play included; the runtime has no profiler.
 | CPU | The zones of every thread and of the GPU during one frame, on one clock, the waits hatched; every zone over the frames, by its own time, with its calls and allocations |
 | Memory | Video memory by what it is for, with its history and the marks of what happened; the process, its Rust heap by what asked for it; a snapshot to compare with; allocations of each frame; the largest resources of Direct3D |
 
-A click in a chart holds that frame; **follow the last** lets it go. **Pause** stops the recording, and **Stop on a spike** pauses by itself once the GPU or the engine's thread takes longer than the limit in a frame. The history keeps the last 600 frames.
+A click in a chart holds that frame; **follow the last** lets it go. **Pause** stops the recording, and **Stop on a spike** pauses by itself once the GPU or the engine's thread takes longer than the limit in a frame, and shows that frame. The history keeps the last 600 frames.
 
 **Set as reference** keeps the mean time of each zone; the tables then show the change since. With captures: open the one of before, set it as reference, go back to live.
 

@@ -182,7 +182,8 @@ pub fn next_frame() {
     end_frame();
     let mut state = state();
     state.number += 1;
-    state.running = true;
+    // A frame that began while nothing recorded has no zones, and is not kept.
+    state.running = recording();
     state.start = now();
     state.made = heap::made_here();
     state.events.clear();

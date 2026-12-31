@@ -78,9 +78,11 @@ impl Stack {
                     for (&value, &color) in values.iter().zip(self.colors) {
                         let high = (base + value).min(top);
                         if high > base {
+                            // A little wider than its place, or rounding to
+                            // pixels leaves a gap between two of them.
                             let piece = Bounds::new(
                                 point(x, bottom - scale * high),
-                                size(width.max(px(1.0)), scale * (high - base)),
+                                size(width.max(px(1.0)) + px(0.5), scale * (high - base)),
                             );
                             window.paint_quad(fill(piece, rgb(color)));
                         }
@@ -107,13 +109,15 @@ impl Stack {
         .size_full();
         let scale_labels = div()
             .flex_none()
-            .w(px(44.0))
+            // Room for "2700 MB" on one line.
+            .w(px(52.0))
             .h(px(height))
             .flex()
             .flex_col()
             .justify_between()
             .items_end()
             .pr_1()
+            .whitespace_nowrap()
             .text_color(rgb(ink::FAINT))
             .child(format!("{top:.0} {unit}"))
             .child(format!("{:.0}", top / 2.0))
@@ -158,9 +162,16 @@ pub fn square(color: u32) -> Div {
     div().flex_none().size(px(9.0)).rounded_sm().bg(rgb(color))
 }
 
-/// A row of a breakdown: a colour, a name, a bar as long as its share of `whole`, and
-/// the value as written.
-pub fn bar(name: &str, color: u32, value: f32, whole: f32, written: String) -> impl IntoElement {
+/// A row of a breakdown: a colour, a name in a column `room` wide, a bar as long as its
+/// share of `whole`, and the value as written.
+pub fn bar(
+    name: &str,
+    room: f32,
+    color: u32,
+    value: f32,
+    whole: f32,
+    written: String,
+) -> impl IntoElement {
     let share = if whole > 0.0 {
         (value / whole).clamp(0.0, 1.0)
     } else {
@@ -173,7 +184,7 @@ pub fn bar(name: &str, color: u32, value: f32, whole: f32, written: String) -> i
         .child(square(color))
         .child(
             div()
-                .w(px(130.0))
+                .w(px(room))
                 .flex_none()
                 .truncate()
                 .child(name.to_owned()),

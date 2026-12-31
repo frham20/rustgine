@@ -6,7 +6,12 @@ use super::{
     generator::hydrology::RiverParams, ground::Ground, paint::Paint, trees::TreeLayer,
     vista::VistaParams,
 };
-use crate::{atmosphere::Atmosphere, rivers::layer::RiverLayer, roads::layer::RoadLayer};
+use crate::{
+    atmosphere::Atmosphere,
+    profiler::heap::{self, Tag},
+    rivers::layer::RiverLayer,
+    roads::layer::RoadLayer,
+};
 use glam::{UVec2, Vec2};
 use rayon::prelude::*;
 use std::sync::Arc;
@@ -127,6 +132,7 @@ impl TerrainMap {
             paint: Paint::default(),
         };
         let samples = map.samples();
+        let _tag = heap::tagged(Tag::Terrain);
         let heights = (0..samples * samples)
             .into_par_iter()
             .map(|i| height(map.position(i % samples, i / samples)))

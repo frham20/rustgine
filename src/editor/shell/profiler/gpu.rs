@@ -141,6 +141,8 @@ pub(super) fn change_cell(change: Option<f32>) -> Div {
     let Some(change) = change else {
         return cell("new");
     };
+    // What rounds to nothing is not written "-0.00".
+    let change = if change.abs() < 0.005 { 0.0 } else { change };
     let color = if change > 0.05 {
         ink::WARN
     } else if change < -0.05 {

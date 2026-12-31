@@ -2,8 +2,9 @@
 //! quadtree that hold water, and the patches of them that each frame draws.
 
 use crate::{
-    gpu::{buffer, upload, upload_to_gpu},
+    gpu::{buffer, label, upload, upload_to_gpu},
     pipeline::{TERRAIN_PATCHES_ROOT, WATER_VERTICES_ROOT},
+    profiler::memory::Category,
     terrain::{
         quadtree::{select_within, square_of, Lod, View},
         water::patches::{Patches, Square},
@@ -30,14 +31,16 @@ impl Inland {
         if patches.vertices.is_empty() {
             return Ok(None);
         }
+        let vertices = upload_to_gpu(
+            device,
+            list,
+            &patches.vertices,
+            D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
+            staging,
+        )?;
+        label(&vertices, "Rivers and lakes: surface", Category::Water);
         Ok(Some(Self {
-            vertices: upload_to_gpu(
-                device,
-                list,
-                &patches.vertices,
-                D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
-                staging,
-            )?,
+            vertices,
             squares: patches.squares,
         }))
     }
