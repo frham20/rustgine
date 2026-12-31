@@ -112,8 +112,9 @@ impl Presenter {
         surface: Surface,
     ) -> Result<Self> {
         let factory = displays.factory();
-        // A composed layer cannot tear.
-        let flags = if surface == Surface::Window && supports_tearing(factory) {
+        // A composed layer takes the flag as well. Without it, presentation waits for the
+        // refresh of the screen.
+        let flags = if supports_tearing(factory) {
             DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING
         } else {
             DXGI_SWAP_CHAIN_FLAG(0)
