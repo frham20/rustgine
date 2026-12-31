@@ -37,10 +37,6 @@ impl Stem {
             self.radii[i] + (self.radii[i + 1] - self.radii[i]) * t,
         )
     }
-
-    fn tip(&self) -> Vec3 {
-        self.points[self.points.len() - 1]
-    }
 }
 
 /// A bunch of leaves: a card from `base` along `axis`, as wide as long.
