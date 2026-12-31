@@ -18,7 +18,7 @@ use crate::{
     fps::{DEFAULT_FPS_LIMIT, MAX_FPS_LIMIT, MIN_FPS_LIMIT},
     grass::{GrassSettings, MAX_DRAW_DISTANCE, MIN_DRAW_DISTANCE},
     renderer::{Renderer, SHADOW_MAP_SIZES},
-    scene::{CloudQuality, WaterSettings},
+    scene::{CloudQuality, TransparencyQuality, TransparencySettings, WaterSettings},
     terrain::quadtree::Lod,
     upscale::{UpscaleMode, MAX_SHARPNESS},
 };
@@ -28,6 +28,7 @@ use crate::{
 pub struct SettingsState {
     shadow_resize_failed: bool,
     cloud_resize_failed: bool,
+    transparency_failed: bool,
     pub max_fps: u32,
     /// Whether the HDR calibration window is open.
     calibrating: bool,
@@ -42,6 +43,7 @@ impl Default for SettingsState {
         Self {
             shadow_resize_failed: false,
             cloud_resize_failed: false,
+            transparency_failed: false,
             max_fps: DEFAULT_FPS_LIMIT,
             calibrating: false,
             mcp: true,
@@ -62,6 +64,7 @@ impl SettingsState {
 pub fn draw(ui: &Ui, shell: &mut Shell, renderer: &mut Renderer) {
     let mut shadow_size = renderer.shadow_size();
     let mut clouds = renderer.cloud_quality();
+    let mut transparency = renderer.transparency();
     let state = &mut shell.settings;
     let camera = &mut shell.camera;
     ui.panel(Panel::Settings, || {
@@ -98,6 +101,12 @@ pub fn draw(ui: &Ui, shell: &mut Shell, renderer: &mut Renderer) {
         if section(ui, "Lights", false) {
             lights_settings(ui, &mut renderer.effects().lights);
         }
+        if section(ui, "Transparency", false) {
+            transparency_settings(ui, &mut transparency);
+            if state.transparency_failed {
+                ui.text_wrapped("Could not change the quality of the transparency.");
+            }
+        }
         if section(ui, "Water", false) {
             water_settings(ui, renderer.water());
         }
@@ -111,6 +120,13 @@ pub fn draw(ui: &Ui, shell: &mut Shell, renderer: &mut Renderer) {
         state.shadow_resize_failed = result.is_err();
         if let Err(error) = result {
             eprintln!("Shadow map resize failed: {error}");
+        }
+    }
+    if transparency != renderer.transparency() {
+        let result = unsafe { renderer.set_transparency(transparency) };
+        state.transparency_failed = result.is_err();
+        if let Err(error) = result {
+            eprintln!("Transparency change failed: {error}");
         }
     }
     if clouds != renderer.cloud_quality() {
@@ -144,6 +160,40 @@ fn lights_settings(ui: &Ui, enabled: &mut bool) {
         ui,
         "The Point and Spot lights of the entities light the ground, the trees and the \
          grass, 32 at most per frame, with no shadows. Off, they cost nothing.",
+    );
+}
+
+/// How the transparent materials are drawn, which depends on the machine and not on the
+/// map.
+fn transparency_settings(ui: &Ui, transparency: &mut TransparencySettings) {
+    let column = value_column(ui, &["Enabled", "Quality"]);
+    toggle(
+        ui,
+        column,
+        "Enabled",
+        "##transparency_enabled",
+        &mut transparency.enabled,
+    );
+    tooltip(
+        ui,
+        "Materials marked as transparent are seen through, in whatever order their \
+         triangles come. Off, they are opaque and this costs nothing.",
+    );
+    let _off = ui.disabled(!transparency.enabled);
+    label(ui, column, "Quality");
+    let mut choice = transparency.quality as usize;
+    if ui.combo(
+        "##transparency_quality",
+        &mut choice,
+        &TransparencyQuality::ALL.map(TransparencyQuality::label),
+    ) {
+        transparency.quality = TransparencyQuality::ALL[choice];
+    }
+    tooltip(
+        ui,
+        "How many layers of a pixel are put in order, at the cost of video memory and GPU \
+         time. Low only approximates their order, for the least of both. Nothing is spent \
+         while no transparent surface is seen.",
     );
 }
 

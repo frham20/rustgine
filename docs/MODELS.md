@@ -10,7 +10,7 @@ A model is a mesh with materials, levels of detail and maybe a skeleton, made in
 | `Level` | vertices (position in metres with `y` up, normal, texture coordinates with `v` down: 32 bytes), indices, and `Part`s: the run of indices that wears one material. 1 to 4 levels, the finest first. In a model with bones, also a `Skin` for each vertex |
 | `Bone` | name, parent (always before it in the list) and place at rest, a matrix to the space of the model |
 | `Skin` | the four bones that move a vertex and their weights, of 255 in all: 8 bytes. 0 is the model itself, `i + 1` the bone `i` |
-| `Material` | the name that the file gives it, and the identity of a material of the library. Without one, what the model holds itself: linear colour, metal, roughness, alpha cutoff (0 cuts nothing), two-sided, and up to three pictures: colour with alpha (sRGB), normal (green up), surface (roughness in the green, metal in the blue) |
+| `Material` | the name that the file gives it, and the identity of a material of the library. Without one, what the model holds itself: linear colour, metal, roughness, alpha cutoff (0 cuts nothing), transparent and opacity, two-sided, and up to three pictures: colour with alpha (sRGB), normal (green up), surface (roughness in the green, metal in the blue) |
 | `Distances` | where levels 0, 1 and 2 give way to the next, and where the model is no longer drawn (or never) |
 
 A level can be a [billboard](#billboards-modelsimpostorrs): its `Material` has the `Shading` `Billboard` and wears an atlas. It can be made of [voxels](#voxels-modelsvoxelsrs): its `Material` has the `Shading` `Voxels` and wears a picture of their colours.
@@ -33,7 +33,7 @@ Limits: 5 million triangles per level, 256 materials, 255 bones, pictures of 204
 | Faces | polygons are cut into triangles by ears, holes left out, the winding turned for `leftHanded` meshes and mirrored transforms |
 | Normals | the file's, in any interpolation; else smooth for a subdivision surface and faceted for the others |
 | Texture coordinates | the set that the material names, else `st`, `UVMap`, or the first that there is |
-| Materials | `UsdPreviewSurface`, per mesh or per `GeomSubset`: colour, metal, roughness, normal, opacity as a cutout, with the channel, scale and bias of each texture, so packed pictures work; `displayColor` where there is no material |
+| Materials | `UsdPreviewSurface`, per mesh or per `GeomSubset`: colour, metal, roughness, normal, opacity as a cutout or as [transparency](RENDERING.md#transparency), with the channel, scale and bias of each texture, so packed pictures work; `displayColor` where there is no material |
 
 **Levels of detail**, in any of these ways:
 
@@ -45,11 +45,13 @@ A mesh that belongs to no level is in all of them, and a group with fewer levels
 
 **Levels that are made** (`models/simplify.rs`, with [meshoptimizer](https://github.com/zeux/meshoptimizer) through the crate `meshopt`), when the file gives one level of at least 300 triangles. They are made from the finest, each to stay within a pixel of it (0.7 mrad, a screen of 1440 lines) at the distance where it begins: 20, 50 and 120 radii. A level that does not save 30 % of the one before is left out. Each material is simplified alone; small pieces go once they are smaller than the error. A material that is cut out or two-sided and made of many small pieces, such as leaves, is thinned instead: one piece in 2, 5 and 9 is left, enlarged inwards to cover as much within the same outline. The remarks say how many levels were made; choosing the file of a model again makes them for one that was imported before. A head of 252 000 triangles gets 875, 396 and 181, in about a second.
 
+**Opacity.** With an `opacityThreshold` above 0 the material is cut out there. Without one, a constant opacity below 1 makes the material transparent with that opacity, and an opacity picture makes it transparent when more than a quarter of its texels that are not clear are partly so, such as tinted glass; a picture that is mostly clear or opaque, such as leaves, is cut out at half. A material of the library that an import again keeps stays as it is: tick **Transparent** on it, or delete it before importing again.
+
 **Materials** go to the library ([MATERIALS](MATERIALS.md#library-editormaterial_libraryrs)) and their pictures with them, as [textures](TEXTURES.md); the text of the model keeps the identities of the materials, and its cooked form no picture. Reading the file of a model again keeps the material that a name referred to before, with what was changed in it or chosen for it, as long as the library has it; delete the material first to get what the file says.
 
 A model that holds its materials itself, imported before there was a library of materials or made by the program, is drawn with those. Choosing its file again puts them in the library.
 
-Left out, with a remark that the Model window shows: shapes that are not meshes (spheres, curves, points), copies placed by a `PointInstancer`, the animations of a skeleton and blend shapes, emission, partial transparency (cut out at half, or opaque if it is a constant), the transform of a texture, pictures in tiles (UDIM), other shaders (MaterialX), files that are missing. A subdivision surface is not subdivided. The wrap mode of textures is ignored: they repeat.
+Left out, with a remark that the Model window shows: shapes that are not meshes (spheres, curves, points), copies placed by a `PointInstancer`, the animations of a skeleton and blend shapes, emission, the transform of a texture, pictures in tiles (UDIM), other shaders (MaterialX), files that are missing. A subdivision surface is not subdivided. The wrap mode of textures is ignored: they repeat.
 
 ## The levels of a model (`models/lods.rs`)
 
@@ -154,9 +156,9 @@ A distance that the file lacks is the one that the size of the model gives. A ma
 
 The geometry is cooked from the source into the [cache](CONTENT.md#the-cache-cachers) as an `.rgmodel` when it is first asked for. Writing over the USD file in the content folder, as by exporting to it, cooks it again and shows on its own.
 
-## File `.rgmodel` (`models/file.rs`, version 7, little-endian)
+## File `.rgmodel` (`models/file.rs`, version 8, little-endian)
 
-Magic `RGMODEL\0`, `u32` version, `u64` identity, `u64` length and FNV-1a checksum (over words of 8 bytes) of the rest; then the source, the remarks, the distances, the box, the materials, the bones, the levels and the pictures as PNG. The head of the file gives the layout. Version 3 adds to each material the identity of the material of the library. Version 4 adds the `Shading` of each material. Version 5 adds how many of the last levels were made by simplification. Versions 4 and 5 also hold a height and an optional shade for each vertex of a level, which the conifers that the forest once grew had: version 6 leaves them out, and they are read past in the older ones. It is the form of a cooked model, and the source of a model that has no USD file to keep. Version 7 holds seven distances, the older ones three. Versions 1 (without bones) to 6 are still read. A model has at most eight levels. `load` checks the length, the checksum, the counts, the indices and that every number is finite; `save` writes a temporary file and renames it.
+Magic `RGMODEL\0`, `u32` version, `u64` identity, `u64` length and FNV-1a checksum (over words of 8 bytes) of the rest; then the source, the remarks, the distances, the box, the materials, the bones, the levels and the pictures as PNG. The head of the file gives the layout. Version 3 adds to each material the identity of the material of the library. Version 4 adds the `Shading` of each material. Version 5 adds how many of the last levels were made by simplification. Versions 4 and 5 also hold a height and an optional shade for each vertex of a level, which the conifers that the forest once grew had: version 6 leaves them out, and they are read past in the older ones. It is the form of a cooked model, and the source of a model that has no USD file to keep. Version 7 holds seven distances, the older ones three. Version 8 adds to each material whether it is transparent and its opacity. Versions 1 (without bones) to 7 are still read. A model has at most eight levels. `load` checks the length, the checksum, the counts, the indices and that every number is finite; `save` writes a temporary file and renames it.
 
 ## Library (`editor/model_library.rs`)
 

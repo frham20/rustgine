@@ -143,6 +143,14 @@ fn asset_values() -> Vec<(&'static str, Value)> {
             number("Material: alpha under which texels are cut out, 0 to 1."),
         ),
         ("double_sided", flag("Material: drawn from both sides.")),
+        ("transparent", flag("Material: seen through, as glass.")),
+        (
+            "opacity",
+            number(
+                "Material: how much a transparent one covers, 0 to 1, times the alpha of its \
+                 base color.",
+            ),
+        ),
         (
             "green_down",
             flag("Material: the normal map has its green going down (DirectX)."),

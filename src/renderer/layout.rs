@@ -30,6 +30,10 @@ pub(super) const CLOUD_FRESH_RTV: usize = CLOUD_LIMIT_RTV + 1;
 pub(super) const CLOUD_DISTANCE_RTV: usize = CLOUD_FRESH_RTV + 1;
 /// The table of the air at the horizon.
 pub(super) const HORIZON_RTV: usize = CLOUD_DISTANCE_RTV + 1;
+/// The weighted blend of the transparent surfaces, its two targets in a row, then the mask
+/// of the upscaling.
+pub(super) const WEIGHTED_RTV: usize = HORIZON_RTV + 1;
+pub(super) const REACTIVE_RTV: usize = WEIGHTED_RTV + 2;
 /// Its size, as `HORIZON_TABLE` in `aerial.hlsli`.
 pub(super) const HORIZON_SIZE: [u32; 2] = [128, 64];
 /// The beams of sunlight are marched at this fraction of the scene's size, as
@@ -93,6 +97,10 @@ pub(super) const UPSCALED_SRV: usize = GRASS_PICTURES_SRV + GRASS_PICTURES * BUF
 /// marched and how far what they see lies, bound as one table.
 pub(super) const CLOUD_PAST_SRV: usize = UPSCALED_SRV + 1;
 pub(super) const HORIZON_SRV: usize = CLOUD_PAST_SRV + 4;
-pub(super) const OVERLAY_SRV: usize = HORIZON_SRV + 1;
+/// The weighted blend of the transparent surfaces, bound as one table.
+pub(super) const WEIGHTED_SRV: usize = HORIZON_SRV + 1;
+/// The lists of their fragments, as `FRAGMENTS_ROOT` binds them.
+pub(super) const FRAGMENTS_UAV: usize = WEIGHTED_SRV + 2;
+pub(super) const OVERLAY_SRV: usize = FRAGMENTS_UAV + 3;
 
 pub(super) const SAMPLE_STATE: D3D12_RESOURCE_STATES = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;

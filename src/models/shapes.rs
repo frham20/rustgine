@@ -40,6 +40,15 @@ impl Builder {
         });
     }
 
+    /// What is added next is a pane of this, which covers what is behind it by `opacity`.
+    pub fn glass(&mut self, name: &str, color: [f32; 3], roughness: f32, opacity: f32) {
+        self.material(name, color, 0.0, roughness);
+        if let Some(material) = self.materials.last_mut() {
+            material.transparent = true;
+            material.opacity = opacity;
+        }
+    }
+
     /// A flat face, whose corners turn counterclockwise seen from outside.
     fn face(&mut self, corners: &[Vec3], normals: impl Fn(usize) -> Vec3) {
         let first = self.level.vertices.len() as u32;

@@ -150,6 +150,9 @@ pub struct Material {
     /// Texels whose alpha is under this are cut out. 0 cuts nothing.
     pub cutoff: f32,
     pub double_sided: bool,
+    /// Seen through: it covers what is behind it by `opacity` times the alpha of its colour.
+    pub transparent: bool,
+    pub opacity: f32,
     /// The colour, sRGB, with the alpha.
     pub color_map: Option<u32>,
     /// The normal in the space of the texture, as USD has it: green is up.
@@ -170,6 +173,8 @@ impl Default for Material {
             roughness: 0.5,
             cutoff: 0.0,
             double_sided: false,
+            transparent: false,
+            opacity: 1.0,
             color_map: None,
             normal_map: None,
             surface_map: None,

@@ -12,6 +12,8 @@
 //! cutoff = 0.0
 //! double_sided = false
 //! green_down = false
+//! transparent = true        # only for a transparent material, with its opacity
+//! opacity = 0.35
 //!
 //! [maps.base_color]
 //! texture = "51c09a77e2b4d310"  # Limestone color
@@ -64,6 +66,11 @@ fn document(
     out["cutoff"] = text_file::number(params.cutoff);
     out["double_sided"] = text_file::flag(params.double_sided);
     out["green_down"] = text_file::flag(params.flip_green);
+    // Left out of an opaque material, whose file is then as it was.
+    if params.transparent {
+        out["transparent"] = text_file::flag(true);
+        out["opacity"] = text_file::number(params.opacity);
+    }
     let mut maps = Table::new();
     maps.set_implicit(true);
     for slot in SLOTS {
@@ -100,6 +107,8 @@ fn decode(document: &DocumentMut) -> Result<(MaterialId, Pbr), String> {
     file.number("cutoff", &mut params.cutoff)?;
     file.flag("double_sided", &mut params.double_sided)?;
     file.flag("green_down", &mut params.flip_green)?;
+    file.flag("transparent", &mut params.transparent)?;
+    file.number("opacity", &mut params.opacity)?;
     let mut material = Pbr {
         params: params.clamped(),
         ..Pbr::default()

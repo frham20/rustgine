@@ -3,6 +3,9 @@
 #include "bump.hlsli"
 #include "billboard.hlsli"
 #include "voxels.hlsli"
+#include "aerial.hlsli"
+#include "water.hlsli"
+#include "transparency.hlsli"
 
 // As `Vertex` in src/models/model.rs.
 struct ModelVertex { float3 p : POSITION; float3 n : NORMAL; float2 uv : TEXCOORD; };
@@ -42,6 +45,7 @@ cbuffer ModelMaterial : register(b4) {
     uint modelBits;
     float materialNormalStrength;
     float2 materialTiling; // How many times the pictures repeat.
+    float materialOpacity; // Of a transparent material, which the alpha of its colour multiplies.
 }
 static const uint HAS_COLOR = 1;
 static const uint HAS_NORMAL = 2;
@@ -158,7 +162,15 @@ ModelSurface model_posed_vs(ModelVertex v, uint4 bones : BONES, float4 weights :
     return placed(v, at);
 }
 
-GBuffer modelMaterial(ModelSurface input, bool front, float4 texel) {
+// What a material gives the light at a point of a model.
+struct Surfacing {
+    float3 base;
+    float3 normal;
+    float metal;
+    float rough;
+};
+
+Surfacing surfacing(ModelSurface input, bool front, float4 texel) {
     float3 n = normalize(input.normal);
     float3 turned = inside(n, input.toSurface);
     if (!front) n = turned;
@@ -176,7 +188,13 @@ GBuffer modelMaterial(ModelSurface input, bool front, float4 texel) {
     // across than down does not lean the relief.
     if (modelBits & HAS_NORMAL) n = bumped(n, input.toSurface, input.uv, bump, materialNormalStrength);
     // A perfect mirror would show the Sun as a point.
-    return materialSample(saturate(base), n, saturate(metal), clamp(rough, 0.05, 1), MATERIAL_STANDARD);
+    Surfacing s = { saturate(base), n, saturate(metal), clamp(rough, 0.05, 1) };
+    return s;
+}
+
+GBuffer modelMaterial(ModelSurface input, bool front, float4 texel) {
+    Surfacing s = surfacing(input, front, texel);
+    return materialSample(s.base, s.normal, s.metal, s.rough, MATERIAL_STANDARD);
 }
 
 float4 colorTexel(ModelSurface input) {
@@ -191,6 +209,52 @@ GBuffer model_cutout_ps(ModelSurface input, bool front : SV_IsFrontFace) {
     float4 texel = colorTexel(input);
     clip(texel.a - materialCutoff);
     return modelMaterial(input, front, texel);
+}
+
+// What a transparent surface adds to what is behind it, lit as the deferred pass lights the
+// others: its colour, already scaled by how much it covers, then that share. It is not in
+// the G-buffer, so it takes its own air and its own water.
+float4 seeThrough(ModelSurface input, bool front) {
+    float4 texel = colorTexel(input);
+    clip(texel.a - materialCutoff);
+    Surfacing s = surfacing(input, front, texel);
+    float cover = materialOpacity;
+    if (modelBits & HAS_COLOR) cover *= texel.a;
+    cover = saturate(cover);
+    float3 world = camera.xyz + input.toSurface;
+    float3 direction = normalize(input.toSurface);
+    // The body of the surface fades with its opacity, but not what it mirrors: a metal
+    // gives its colour to its mirror, and keeps it.
+    float3 color = shadeSurface(world, s.normal, s.base * lerp(cover, 1, s.metal), s.metal, s.rough,
+                                false, 0, 0, 1);
+    // What it mirrors does not go through, more of it at grazing angles.
+    float mirrored = fresnel(abs(dot(s.normal, direction)), 0.04).x * (1 - s.rough);
+    cover = max(cover + (1 - cover) * mirrored, 1.0 / 255);
+    color = aerialColor(camera.xyz, world, color / cover, horizonRadiance(direction)) * cover;
+    // Under water, it fades with the water that is in front of it.
+    float water = waterTint.w > 0.5 ? waterSurface.Load(int3(input.position.xy, 0)).z : 0;
+    if (water > 0 && water < input.position.w) {
+        float kept = exp((water - input.position.w) / waterOptics.y);
+        color *= kept;
+        cover *= kept;
+    }
+    return float4(color, cover);
+}
+
+// The depth of the scene hides the surface, which writes none.
+[earlydepthstencil]
+Weighted model_glass_ps(ModelSurface input, bool front : SV_IsFrontFace) {
+    return weighted(seeThrough(input, front), input.position.w);
+}
+
+// The same, kept in the list of its pixel while the pool has room.
+[earlydepthstencil]
+Weighted model_glass_layered_ps(ModelSurface input, bool front : SV_IsFrontFace) {
+    float4 color = seeThrough(input, front);
+    if (keepFragment(uint2(input.position.xy), color, input.position.w, transparencyRoom.x)) {
+        return (Weighted)0;
+    }
+    return weighted(color, input.position.w);
 }
 
 // A shadow map has its own texels, so the shadows take no `textureDetail`: the finer levels

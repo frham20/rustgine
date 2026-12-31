@@ -13,7 +13,10 @@ use crate::{
     dof::DofSettings,
     gpu::{Descriptors, Timeline},
     pipeline::{Pipelines, ScenePipelines},
-    scene::{CloudQuality, Effects, GodRaySettings, LookSettings, SceneOptions, WaterSettings},
+    scene::{
+        CloudQuality, Effects, GodRaySettings, LookSettings, SceneOptions, TransparencySettings,
+        WaterSettings,
+    },
     terrain::quadtree::Lod,
     upscale::{UpscaleMode, UpscaleSettings},
 };
@@ -50,6 +53,7 @@ pub(super) struct Shared {
     pub(super) effects: Effects,
     pub(super) clouds: CloudSettings,
     pub(super) water: WaterSettings,
+    pub(super) transparency: TransparencySettings,
     pub(super) look: LookSettings,
     pub(super) dof: DofSettings,
     pub(super) shadow_size: u32,
@@ -132,6 +136,7 @@ impl Shared {
             effects: Effects::default(),
             clouds: CloudSettings::default(),
             water: WaterSettings::default(),
+            transparency: TransparencySettings::default(),
             look: LookSettings::default(),
             dof: DofSettings::from_env(),
             shadow_size: DEFAULT_SHADOW_SIZE,

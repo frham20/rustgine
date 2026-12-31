@@ -106,6 +106,8 @@ pub(super) enum Role {
     Depth,
     /// The motion, `R16G16_FLOAT`, readable.
     Motion,
+    /// Where the new frame counts for more than what was accumulated.
+    Reactive,
     /// The upscaled scene, `R16G16B16A16_FLOAT`, writable.
     Output,
 }
@@ -151,6 +153,7 @@ impl Resource {
             Role::Color => (4, 0, PIXEL_READ),
             Role::Depth => (28, DEPTH_USAGE, PIXEL_READ),
             Role::Motion => (18, 0, PIXEL_READ),
+            Role::Reactive => (25, 0, PIXEL_READ),
             Role::Output => (4, UAV_USAGE, UNORDERED_ACCESS),
         };
         Self {
@@ -351,6 +354,7 @@ impl Context {
         &mut self,
         list: &ID3D12GraphicsCommandList,
         [color, depth, motion, output]: [&ID3D12Resource; 4],
+        reactive: Option<&ID3D12Resource>,
         inputs: Inputs,
     ) -> Result<(), String> {
         let [width, height] = self.render;
@@ -361,7 +365,9 @@ impl Context {
             depth: Resource::new(depth, Role::Depth, self.render),
             motion_vectors: Resource::new(motion, Role::Motion, self.render),
             exposure: Resource::NONE,
-            reactive: Resource::NONE,
+            reactive: reactive.map_or(Resource::NONE, |mask| {
+                Resource::new(mask, Role::Reactive, self.render)
+            }),
             transparency_and_composition: Resource::NONE,
             output: Resource::new(output, Role::Output, self.output),
             jitter_offset: inputs.jitter,

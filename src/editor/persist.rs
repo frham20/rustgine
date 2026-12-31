@@ -28,7 +28,7 @@ use crate::{
     fps::{MAX_FPS_LIMIT, MIN_FPS_LIMIT},
     grass::{MAX_DRAW_DISTANCE, MIN_DRAW_DISTANCE},
     renderer::{RenderMode, Renderer, SHADOW_MAP_SIZES},
-    scene::WaterSettings,
+    scene::{TransparencyQuality, WaterSettings},
     terrain::quadtree::Lod,
     upscale::{UpscaleMode, MAX_SHARPNESS},
 };
@@ -263,6 +263,22 @@ fn visit(v: &mut dyn Visitor, shell: &mut Shell, state: &mut EditorState, render
     v.uint("cloud_shadow_samples", &mut clouds.shadow_steps, 0, 48);
 
     v.flag("lights_enabled", &mut renderer.effects().lights);
+
+    // Transparency.
+    let mut transparency = renderer.transparency();
+    v.flag("transparency_enabled", &mut transparency.enabled);
+    let mut quality = transparency.quality as u32;
+    v.choice(
+        "transparency_quality",
+        &mut quality,
+        &TransparencyQuality::ALL.map(|quality| quality as u32),
+    );
+    transparency.quality = TransparencyQuality::ALL[quality as usize];
+    if transparency != renderer.transparency() {
+        if let Err(error) = unsafe { renderer.set_transparency(transparency) } {
+            eprintln!("Transparency change failed: {error}");
+        }
+    }
 
     // Depth of field.
     let dof = renderer.dof();

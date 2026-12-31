@@ -27,6 +27,23 @@ struct Texture {
 }
 
 impl Texture {
+    /// What a texel of the connected channel gives.
+    fn value(&self, texel: u8) -> f32 {
+        f32::from(texel) / 255.0 * self.scale[self.channel] + self.bias[self.channel]
+    }
+
+    /// Whether much of what the connected channel does not leave out is neither clear
+    /// nor opaque.
+    fn is_seen_through(&self) -> bool {
+        let texels = self.picture.rgba.iter().skip(self.channel).step_by(4);
+        let (mut seen, mut partly) = (0_usize, 0_usize);
+        for value in texels.map(|&a| self.value(a)).filter(|&value| value > 0.05) {
+            seen += 1;
+            partly += usize::from(value < 0.95);
+        }
+        4 * partly > seen
+    }
+
     fn channel(&self, index: usize) -> Channel<'_> {
         Channel::Of {
             picture: &self.picture,
@@ -190,31 +207,30 @@ impl Materials {
         // Many tools connect the opacity of pictures that are all opaque.
         let mask = opacity.filter(|mask| {
             let read = mask.channel;
-            let opaque = |a: u8| f32::from(a) / 255.0 * mask.scale[read] + mask.bias[read] > 0.98;
             !mask
                 .picture
                 .rgba
                 .iter()
                 .skip(read)
                 .step_by(4)
-                .all(|&a| opaque(a))
+                .all(|&a| mask.value(a) > 0.98)
         });
-        if mask.is_some() {
-            material.cutoff = if threshold > 0.0 {
-                threshold.min(1.0)
+        if let Some(mask) = &mask {
+            // With a threshold, the material is cut out. Without one it is transparent,
+            // unless its opacity is all or nothing but at the edges, as that of leaves.
+            if threshold > 0.0 {
+                material.cutoff = threshold.min(1.0);
+            } else if mask.is_seen_through() {
+                material.transparent = true;
             } else {
-                warnings.add(format!(
-                    "The material {name} is partly transparent and is cut out instead."
-                ));
-                0.5
-            };
-        } else if self
+                material.cutoff = 0.5;
+            }
+        } else if let Some(opacity) = self
             .number::<f32>(&surface.opacity_input())?
-            .is_some_and(|opacity| opacity < 1.0)
+            .filter(|&opacity| opacity < 1.0)
         {
-            warnings.add(format!(
-                "The material {name} is transparent and is drawn opaque."
-            ));
+            material.transparent = true;
+            material.opacity = opacity.max(0.0);
         }
 
         let coordinates = [&color, &normal, &roughness, &metal, &mask]

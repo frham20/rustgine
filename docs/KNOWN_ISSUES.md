@@ -14,6 +14,7 @@ Remove an entry in the commit that fixes it.
 * Models change level of detail at once, which can be seen if the levels differ much; the blades of grass grow through a model that stands on the ground; the pictures that a model holds itself, without a material of the library, are not compressed in video memory ([MODELS](MODELS.md)).
 * The textures of the library are compressed each time they are loaded, as the compressed blocks are not saved: models with many large ones can take seconds longer to show their materials ([TEXTURES](TEXTURES.md#compression)).
 * A change of the cutout of a material does not change the coverage that the mip levels of its texture keep: that is a setting of the texture.
+* Transparent materials cast no shadow, and clouds, depth of field and the beams of sunlight ignore them: they take what is behind. Billboards and voxels draw them opaque, and the previews of the Asset Library blend them in the order of the mesh.
 * Moving the running window between an HDR and an SDR screen has not been verified.
 
 ## Robustness

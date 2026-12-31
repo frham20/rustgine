@@ -33,7 +33,7 @@ const MAGIC: &[u8; 8] = b"RGCOOKED";
 const TEXTURE_VERSION: u32 = 1;
 const TEXTURE_EXTENSION: &str = "tex";
 /// Changes when what is imported from the same file does.
-const MODEL_VERSION: u32 = 4;
+const MODEL_VERSION: u32 = 5;
 /// Changes when the atlas of a billboard is drawn otherwise from the same model.
 const BILLBOARD_VERSION: u32 = 5;
 const BILLBOARD_EXTENSION: &str = "billboard.png";

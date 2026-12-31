@@ -357,6 +357,8 @@ fn material_value(state: &EditorState, asset: &Asset) -> Result<Value, String> {
         "tiling": p.tiling.map(rounded),
         "cutoff": rounded(p.cutoff),
         "double_sided": p.double_sided,
+        "transparent": p.transparent,
+        "opacity": rounded(p.opacity),
         "green_down": p.flip_green,
         "maps": maps,
         "used_by_models": state.models.users(id),
@@ -546,7 +548,7 @@ pub fn show(context: &mut Context, args: Args) -> Answer {
 }
 
 const TREE_KEYS: [&str; 4] = ["preset", "params", "trunk_material", "branch_material"];
-const MATERIAL_KEYS: [&str; 10] = [
+const MATERIAL_KEYS: [&str; 12] = [
     "color",
     "metallic",
     "roughness",
@@ -554,6 +556,8 @@ const MATERIAL_KEYS: [&str; 10] = [
     "tiling",
     "cutoff",
     "double_sided",
+    "transparent",
+    "opacity",
     "green_down",
     "maps",
     "name",
@@ -643,6 +647,8 @@ fn edit_material(state: &mut EditorState, asset: &Asset, args: Args) -> Result<(
     p.cutoff = args.number("cutoff")?.unwrap_or(p.cutoff);
     p.double_sided = args.flag("double_sided")?.unwrap_or(p.double_sided);
     p.flip_green = args.flag("green_down")?.unwrap_or(p.flip_green);
+    p.transparent = args.flag("transparent")?.unwrap_or(p.transparent);
+    p.opacity = args.number("opacity")?.unwrap_or(p.opacity);
     let tiling = args.list("tiling")?;
     if !tiling.is_empty() {
         let tiling: Option<Vec<f32>> = tiling.iter().map(super::args::number).collect();

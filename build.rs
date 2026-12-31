@@ -116,6 +116,10 @@ fn main() {
         ("model_scattered_vs", "vs_6_0"),
         ("model_ps", "ps_6_0"),
         ("model_cutout_ps", "ps_6_0"),
+        ("model_glass_ps", "ps_6_0"),
+        ("model_glass_layered_ps", "ps_6_0"),
+        ("transparency_weighted_ps", "ps_6_0"),
+        ("transparency_layered_ps", "ps_6_0"),
         ("model_billboard_vs", "vs_6_0"),
         ("model_billboard_scattered_vs", "vs_6_0"),
         ("model_billboard_ps", "ps_6_0"),
@@ -140,6 +144,7 @@ fn main() {
         ("preview_texture_ps", "ps_6_0"),
         ("model_preview_vs", "vs_6_0"),
         ("model_preview_ps", "ps_6_0"),
+        ("model_preview_glass_ps", "ps_6_0"),
         ("model_preview_wire_ps", "ps_6_0"),
         ("model_preview_billboard_ps", "ps_6_0"),
         ("model_preview_billboard_vs", "vs_6_0"),
@@ -191,6 +196,8 @@ fn main() {
             "shaders/model_preview.hlsl"
         } else if entry.starts_with("model_") {
             "shaders/model.hlsl"
+        } else if entry.starts_with("transparency_") {
+            "shaders/transparency.hlsl"
         } else if entry.starts_with("god_rays_") {
             "shaders/god_rays.hlsl"
         } else if entry.starts_with("bloom_") {

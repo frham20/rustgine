@@ -502,6 +502,13 @@ impl Measure {
                     "clouds" => renderer.effects().clouds = false,
                     "god_rays" => renderer.effects().god_rays = false,
                     "lights" => renderer.effects().lights = false,
+                    "transparency" => {
+                        let mut transparency = renderer.transparency();
+                        transparency.enabled = false;
+                        if let Err(error) = unsafe { renderer.set_transparency(transparency) } {
+                            eprintln!("Transparency change failed: {error}");
+                        }
+                    }
                     "dof" => renderer.dof().enabled = false,
                     "grass" => {
                         if let Some(grass) = renderer.grass_settings() {

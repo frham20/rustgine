@@ -237,6 +237,31 @@ fn numbers(ui: &Ui, column: f32, material: &Pbr) -> Option<Params> {
         &mut params.double_sided,
     );
     tooltip(ui, "Whether the surface is seen from behind too.");
+    toggle(
+        ui,
+        column,
+        "Transparent",
+        "##material_transparent",
+        &mut params.transparent,
+    );
+    tooltip(
+        ui,
+        "Seen through, as glass: it covers what is behind it by its opacity times the alpha \
+         of the base color texture, and keeps what it mirrors. It casts no shadow.",
+    );
+    {
+        let _opaque = ui.disabled(!params.transparent);
+        label(ui, column, "Opacity");
+        slider(
+            ui,
+            "##material_opacity",
+            0.0,
+            1.0,
+            "%.2f",
+            &mut params.opacity,
+        );
+        tooltip(ui, "How much of what is behind the surface it covers.");
+    }
     (params != material.params).then_some(params)
 }
 

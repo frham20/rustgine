@@ -57,6 +57,9 @@ pub(super) struct ModelPipes {
     billboard_wireframe: ID3D12PipelineState,
     /// Both sides of the box of a level of voxels, so that the camera can be inside.
     voxels: ID3D12PipelineState,
+    /// The transparent surfaces, blended over the others, which hide them.
+    glass: ID3D12PipelineState,
+    glass_front: ID3D12PipelineState,
 }
 
 impl ModelPipes {
@@ -90,7 +93,20 @@ impl ModelPipes {
                 D3D12_CULL_MODE_NONE,
             )
         };
+        let glass = |cull| {
+            pipeline(
+                device,
+                root,
+                shader!("model_preview_vs"),
+                shader!("model_preview_glass_ps"),
+                &layout,
+                Depth::Blended,
+                cull,
+            )
+        };
         Ok(Self {
+            glass: glass(D3D12_CULL_MODE_NONE)?,
+            glass_front: glass(D3D12_CULL_MODE_BACK)?,
             voxels: pipeline(
                 device,
                 root,
@@ -126,16 +142,27 @@ impl ModelPipes {
         let roots = [TEXTURES_ROOT, DRAW_ROOT];
         let (model, level) = (preview.model, preview.level);
         let what = (model, level, preview.wears);
-        models.draw_alone(list, heap, what, roots, |faces| match faces {
-            ModelFaces::Front => &self.front,
-            ModelFaces::TwoSided | ModelFaces::Cutout => &self.both_sides,
-            ModelFaces::Billboard => &self.billboard,
-            ModelFaces::Voxels => &self.voxels,
+        models.draw_alone(list, heap, what, roots, |faces, transparent| {
+            (!transparent).then_some(match faces {
+                ModelFaces::Front => &self.front,
+                ModelFaces::TwoSided | ModelFaces::Cutout => &self.both_sides,
+                ModelFaces::Billboard => &self.billboard,
+                ModelFaces::Voxels => &self.voxels,
+            })
+        });
+        // Then what is seen through, in the order of the mesh.
+        models.draw_alone(list, heap, what, roots, |faces, transparent| {
+            transparent.then_some(match faces {
+                ModelFaces::Front => &self.glass_front,
+                _ => &self.glass,
+            })
         });
         if preview.view.mode == ViewMode::Wireframe {
-            models.draw_alone(list, heap, what, roots, |faces| match faces {
-                ModelFaces::Billboard => &self.billboard_wireframe,
-                _ => &self.wireframe,
+            models.draw_alone(list, heap, what, roots, |faces, _| {
+                Some(match faces {
+                    ModelFaces::Billboard => &self.billboard_wireframe,
+                    _ => &self.wireframe,
+                })
             });
         }
     }

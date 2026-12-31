@@ -10,7 +10,8 @@
 //! - a `u32` count of materials, and each: its name, the colour, metal, roughness
 //!   and cutoff as `f32`, a `u32` for double-sided, its three pictures as `u32`
 //!   (all ones for none), the material of the library that it refers to as a
-//!   `u64` (0 for none) and its shading as a `u32`;
+//!   `u64` (0 for none), its shading as a `u32`, then a `u32` for transparent and its
+//!   opacity as an `f32`;
 //! - a `u32` count of bones, and each: its name, its parent as a `u32` (all ones for
 //!   none) and its place at rest, a matrix of sixteen `f32`, a column after the other;
 //! - a `u32` count of levels, and each: its counts of vertices, indices and parts,
@@ -20,9 +21,9 @@
 //!
 //! A text is its length in bytes as a `u32`, then UTF-8. Version 1 has no bones, not even
 //! their count, versions 1 and 2 no materials of the library, versions 1 to 3 no shading,
-//! and versions 1 to 4 no count of the made levels. Versions 4 and 5 also have a height
-//! after the box, and after the parts of each level a `u32` count of numbers, an `f32`
-//! each; both are read past. All are still read.
+//! versions 1 to 4 no count of the made levels, and versions 1 to 7 no transparency.
+//! Versions 4 and 5 also have a height after the box, and after the parts of each level a
+//! `u32` count of numbers, an `f32` each; both are read past. All are still read.
 
 use super::{
     model::{
@@ -38,7 +39,7 @@ use std::{fs, io, path::Path};
 
 pub const EXTENSION: &str = "rgmodel";
 const MAGIC: [u8; 8] = *b"RGMODEL\0";
-const VERSION: u32 = 7;
+const VERSION: u32 = 8;
 /// The first version with bones.
 const BONES_VERSION: u32 = 2;
 /// The first version whose materials can be those of the library.
@@ -51,6 +52,8 @@ const MADE_VERSION: u32 = 5;
 const PLAIN_VERSION: u32 = 6;
 /// The first version with eight levels: before it, three distances were held.
 const EIGHT_VERSION: u32 = 7;
+/// The first version whose materials can be transparent.
+const TRANSPARENT_VERSION: u32 = 8;
 const HEADER_BYTES: usize = 36;
 const NO_PICTURE: u32 = u32::MAX;
 const NO_PARENT: u32 = u32::MAX;
@@ -119,6 +122,8 @@ fn encode(model: &Model) -> Result<Vec<u8>, String> {
         }
         out.long(material.link.map_or(0, MaterialId::bits));
         out.word(material.shading as u32);
+        out.word(u32::from(material.transparent));
+        out.floats(&[material.opacity]);
     }
     out.count(model.bones.len());
     for bone in &model.bones {
@@ -361,6 +366,13 @@ fn read_materials(reader: &mut Reader, version: u32) -> Result<Vec<Material>, St
         } else {
             Shading::Surface
         };
+        let (transparent, opacity) = if version >= TRANSPARENT_VERSION {
+            let transparent = reader.word()? != 0;
+            let [opacity] = reader.floats()?;
+            (transparent, opacity)
+        } else {
+            (false, 1.0)
+        };
         materials.push(Material {
             name,
             link,
@@ -369,6 +381,8 @@ fn read_materials(reader: &mut Reader, version: u32) -> Result<Vec<Material>, St
             roughness,
             cutoff,
             double_sided,
+            transparent,
+            opacity,
             color_map,
             normal_map,
             surface_map,

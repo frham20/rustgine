@@ -25,6 +25,7 @@ mod shadow_cache;
 mod shared;
 mod targets;
 mod terrain_textures;
+mod transparency;
 mod upscaler;
 mod world;
 
@@ -55,7 +56,10 @@ use crate::{
     grass::{Grass, GrassSettings},
     interface::Texture,
     pipeline::Pipelines,
-    scene::{Animation, CloudQuality, Effects, LookSettings, SceneOptions, WaterSettings},
+    scene::{
+        Animation, CloudQuality, Effects, LookSettings, SceneOptions, TransparencySettings,
+        WaterSettings,
+    },
     terrain::map::TerrainMap,
     upscale::UpscaleSettings,
     AppResult,
@@ -357,6 +361,28 @@ impl Renderer {
 
     pub fn water(&mut self) -> &mut WaterSettings {
         &mut self.gpu.water
+    }
+
+    pub fn transparency(&self) -> TransparencySettings {
+        self.gpu.transparency
+    }
+
+    pub unsafe fn set_transparency(&mut self, settings: TransparencySettings) -> Result<()> {
+        if settings != self.gpu.transparency {
+            // The targets are dropped, and made again by the next frame that needs them,
+            // once the GPU has done with them.
+            self.gpu.idle()?;
+            for world in [Some(&mut self.map), self.patch.as_mut()]
+                .into_iter()
+                .flatten()
+            {
+                if let Some(targets) = &mut world.targets {
+                    targets.glass = None;
+                }
+            }
+        }
+        self.gpu.transparency = settings;
+        Ok(())
     }
 
     pub fn look(&mut self) -> &mut LookSettings {

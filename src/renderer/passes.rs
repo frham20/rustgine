@@ -250,6 +250,33 @@ impl World {
         list.DrawInstanced(3, 1, 0, 0);
     }
 
+    /// Binds what the passes of the scene share, after the root signature, whatever was
+    /// bound before.
+    unsafe fn bind_scene(&self, gpu: &Shared, frame_index: usize) {
+        let list = &gpu.list;
+        list.SetGraphicsRootSignature(&gpu.pipes.root);
+        list.SetDescriptorHeaps(&[Some(self.srv.heap.clone())]);
+        list.SetGraphicsRootConstantBufferView(
+            0,
+            self.slots[frame_index].constants.GetGPUVirtualAddress(),
+        );
+        list.SetGraphicsRoot32BitConstant(CASCADE_ROOT, 0, 0);
+        list.SetGraphicsRootDescriptorTable(LANDFORMS_ROOT, self.srv.gpu(LANDFORMS_SRV));
+        list.SetGraphicsRootDescriptorTable(
+            GROUND_PICTURES_ROOT,
+            self.srv
+                .gpu(GROUND_PICTURES_SRV + frame_index * GROUND_PICTURES),
+        );
+        list.SetGraphicsRootDescriptorTable(GROUND_PAINT_ROOT, self.srv.gpu(GROUND_PAINT_SRV));
+        list.SetGraphicsRootDescriptorTable(
+            GRASS_PICTURES_ROOT,
+            self.srv
+                .gpu(GRASS_PICTURES_SRV + frame_index * GRASS_PICTURES),
+        );
+        self.scene.terrain.bind(list);
+        list.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    }
+
     unsafe fn lighting_pass(&self, gpu: &Shared, targets: &Targets, beams: bool) {
         let list = &gpu.list;
         list.OMSetRenderTargets(1, Some(&self.rtv.cpu(COLOR_RTV)), false, None);
@@ -341,6 +368,7 @@ impl World {
         list.DrawInstanced(3, 1, 0, 0);
     }
 
+    #[allow(clippy::too_many_arguments)]
     unsafe fn scene_pass(
         &self,
         gpu: &Shared,
@@ -348,6 +376,7 @@ impl World {
         frame_index: usize,
         mode: RenderMode,
         frame: &Frame,
+        glass: bool,
         timer: Option<&SceneTimer>,
     ) {
         // Below the horizon, the Sun draws no beams.
@@ -436,6 +465,14 @@ impl World {
         }
         if mode != RenderMode::WireframeOnly {
             self.lighting_pass(gpu, targets, beams);
+            if glass {
+                self.glass_pass(gpu, targets);
+                // The pass has root signatures of its own; what follows the wireframe
+                // needs that of the scene again.
+                if mode != RenderMode::Normal {
+                    self.bind_scene(gpu, frame_index);
+                }
+            }
         }
         if mode != RenderMode::Normal {
             list.OMSetRenderTargets(1, Some(&color), false, Some(&depth));
@@ -591,6 +628,7 @@ impl World {
         self.cloud_past = marches.then_some(next_past);
         // What casts the shadows changed: the models that stand still, the levels of the
         // ground after an edit, or the forest. A view that moves changes none of it.
+        self.scene.models.set_see_through(gpu.transparency.enabled);
         let shown = self.scene.models.show(models, &frame);
         let renewed = self.scene.terrain.renewed(&lod);
         let forest_renewed = self.scene.scenery.forest_renewed(&self.scene.models);
@@ -619,6 +657,9 @@ impl World {
                 &self.scene.models,
             );
         }
+        let transparency = gpu.transparency;
+        let size = self.targets.as_ref().unwrap().size;
+        frame.transparency_room = [transparency.quality.room(size), 0, 0, 0];
         upload(&slot.constants, slice::from_ref(&frame))?;
         if let Some(upscaling) = &self.upscaling {
             let over = frame.over_picture(upscaling.picture);
@@ -681,23 +722,7 @@ impl World {
         // The world drawn before this one leaves tables of its own heap, which the same root
         // signature would keep.
         list.ClearState(None);
-        list.SetGraphicsRootSignature(&gpu.pipes.root);
-        list.SetDescriptorHeaps(&[Some(self.srv.heap.clone())]);
-        list.SetGraphicsRootConstantBufferView(0, slot.constants.GetGPUVirtualAddress());
-        list.SetGraphicsRoot32BitConstant(CASCADE_ROOT, 0, 0);
-        list.SetGraphicsRootDescriptorTable(LANDFORMS_ROOT, self.srv.gpu(LANDFORMS_SRV));
-        list.SetGraphicsRootDescriptorTable(
-            GROUND_PICTURES_ROOT,
-            self.srv.gpu(GROUND_PICTURES_SRV + i * GROUND_PICTURES),
-        );
-        list.SetGraphicsRootDescriptorTable(GROUND_PAINT_ROOT, self.srv.gpu(GROUND_PAINT_SRV));
-        list.SetGraphicsRootDescriptorTable(
-            GRASS_PICTURES_ROOT,
-            self.srv.gpu(GRASS_PICTURES_SRV + i * GRASS_PICTURES),
-        );
-        self.scene.terrain.bind(list);
-        list.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-        let targets = self.targets.as_ref().unwrap();
+        self.bind_scene(gpu, i);
         if shadows {
             if shadow_plan.draw.contains(&true) {
                 self.shadow_pass(gpu, shadow_plan.draw);
@@ -710,6 +735,16 @@ impl World {
                 self.cloud_shadow_pass(gpu, &self.scene.scenery);
             }
         }
+        // The pass of the transparent surfaces only runs while one of them is drawn, and
+        // costs nothing otherwise.
+        let glass = mode != RenderMode::WireframeOnly
+            && (self.scene.models.glass_in_view()
+                || self.scene.scenery.has_glass(&self.scene.models));
+        if glass {
+            let targets = self.targets.as_mut().unwrap();
+            targets.need_glass(&gpu.device, &self.rtv, &self.srv, transparency.quality)?;
+        }
+        let targets = self.targets.as_ref().unwrap();
         list.SetGraphicsRootDescriptorTable(CLOUD_SHADOW_ROOT, self.srv.gpu(CLOUD_SHADOW_SRV));
         if mode != RenderMode::WireframeOnly {
             self.horizon_pass(gpu);
@@ -718,10 +753,10 @@ impl World {
         if let Some(timer) = timer {
             timer.mark(list, GpuMark::ShadowsReady);
         }
-        self.scene_pass(gpu, targets, i, mode, &frame, timer);
+        self.scene_pass(gpu, targets, i, mode, &frame, glass, timer);
         let picture = targets.picture;
         if self.upscaling.is_some() {
-            self.upscale(gpu, i, &frame, camera, gpu.upscale.sharpness)?;
+            self.upscale(gpu, i, &frame, camera, glass, gpu.upscale.sharpness)?;
         }
         // What follows draws the picture, at its size.
         let constants = match self.upscaling {
