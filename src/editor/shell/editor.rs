@@ -6,7 +6,9 @@ use super::{
     form_view::FormView,
     link::Layouts,
     menus::fill_menu,
-    open_library, window, Command, Link, Places, Shared,
+    open_library,
+    splash::{self, Splash},
+    window, Command, Link, Places, Shared,
 };
 use crate::editor::{
     assets::Asset,
@@ -62,6 +64,8 @@ pub struct LibraryWindow {
 pub enum Role {
     Main {
         engine: Option<JoinHandle<()>>,
+        /// Over the window, until it is built.
+        splash: Option<Splash>,
         /// The Asset Library is being opened.
         opening: bool,
         /// How many times it was asked for, as far as this has followed.
@@ -71,9 +75,10 @@ pub enum Role {
 }
 
 impl Role {
-    pub fn main(engine: Option<JoinHandle<()>>) -> Self {
+    pub fn main(engine: Option<JoinHandle<()>>, splash: Option<Splash>) -> Self {
         Self::Main {
             engine,
+            splash,
             opening: false,
             requests: 0,
         }
@@ -114,12 +119,13 @@ impl Editor {
     pub fn new(
         main: MainWindow,
         engine: Option<JoinHandle<()>>,
+        splash: Option<Splash>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         super::form_view::init(cx);
         let shared = Shared::new(main.link.clone());
-        let role = Role::main(engine);
+        let role = Role::main(engine, splash);
         Self::with_role(role, DockSet::Scene, main, shared, window, cx)
     }
 
@@ -188,13 +194,18 @@ impl Editor {
     fn poll(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let link = self.shared.link.clone();
         if link.is_finished() {
-            if let Role::Main { engine, .. } = &mut self.role {
+            if let Role::Main { engine, splash, .. } = &mut self.role {
+                // It would hide the message of an error.
+                *splash = None;
                 if let Some(engine) = engine.take() {
                     let _ = engine.join();
                 }
             }
             window.remove_window();
             return;
+        }
+        if link.is_ready() {
+            self.reveal();
         }
         if self.playing {
             // The keys are the game's, but Tab still gives them to a control of the panels.
@@ -227,6 +238,17 @@ impl Editor {
         self.polls += 1;
         if self.polls.is_multiple_of(LAYOUT_POLLS) {
             self.save_layouts(cx);
+        }
+    }
+
+    /// Shows the main window, now that it is built, and fades the splash screen.
+    fn reveal(&mut self) {
+        let Role::Main { splash, .. } = &mut self.role else {
+            return;
+        };
+        if let Some(splash) = splash.take() {
+            unsafe { splash::cloak(self.main.hwnd, false) };
+            splash.fade();
         }
     }
 
