@@ -5924,6 +5924,7 @@ name = "rustgine"
 version = "0.1.0"
 dependencies = [
  "blake3",
+ "embed-resource",
  "glam",
  "gpui-kit",
  "intel_tex_2",

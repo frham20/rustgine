@@ -43,8 +43,8 @@ Dependencies (`Cargo.toml`): `windows`, `glam`, `rayon`, `gpui-kit` (the interfa
 | `src/content.rs`, `src/text_file.rs` | The [content folder](CONTENT.md) and its TOML files (no Direct3D) |
 | `src/cache.rs` | The [cache](CONTENT.md#the-cache-cachers) of what is made from the content for the GPU (no Direct3D) |
 | `shaders/` | HLSL, compiled by `build.rs` with DXC and embedded |
-| `assets/` | Pictures of the roads (DDS, see [assets/terrain/README.md](../assets/terrain/README.md)), icon atlas |
-| `tools/` | The Python script that bakes the cloud noise into `src/renderer/cloud_noise_data.rs`; `fetch_fsr.ps1`, which downloads AMD's upscaling DLLs |
+| `assets/` | Pictures of the roads (DDS, see [assets/terrain/README.md](../assets/terrain/README.md)), icon atlas of the editor, icon of the program (`app/`, embedded by `build.rs`: resource 1, which every window wears) |
+| `tools/` | The Python scripts that bake the cloud noise into `src/renderer/cloud_noise_data.rs` and the icon of the program into `assets/app/rustgine.ico`; `fetch_fsr.ps1`, which downloads AMD's upscaling DLLs |
 
 **Dependency rule:** the editor depends on the engine, never the reverse. `src/terrain/map.rs`, `generator/`, `trees.rs`, `vista.rs`, `water.rs`, `surroundings.rs`, `floor.rs`, everything in `src/trees/`, `src/roads/` and everything in `src/biomes/`, `src/ecs/`, `src/models/`, `src/materials/`, `src/textures/`, `src/vehicle/`, `src/airplane/`, `src/helicopter/`, `src/linear.rs`, `src/atmosphere.rs`, `src/content.rs`, `src/text_file.rs` and `src/cache.rs` use no Direct3D. Nor does `src/logic/`, which only asks `renderer::Models` about the models that it moves.
 

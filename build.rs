@@ -60,7 +60,17 @@ fn copy_fsr(out: &std::path::Path) {
     }
 }
 
+/// Puts the icon into the program. It is the resource 1, which is where the windows of
+/// GPUI look for their icon.
+fn embed_icon() {
+    println!("cargo:rerun-if-changed=assets/app");
+    embed_resource::compile("assets/app/rustgine.rc", embed_resource::NONE)
+        .manifest_required()
+        .expect("compile the icon with the resource compiler of the Windows SDK");
+}
+
 fn main() {
+    embed_icon();
     println!("cargo:rerun-if-env-changed=DXC_PATH");
     println!("cargo:rerun-if-changed=shaders");
     let dxc = find_dxc();

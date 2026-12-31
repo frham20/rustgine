@@ -38,6 +38,10 @@ miniz_oxide = "0.8"
 [patch.crates-io]
 gpui_renderer_d3d11 = { path = "vendor/gpui_renderer_d3d11" }
 
+[build-dependencies]
+# Puts the icon into the program. gpui builds with it already.
+embed-resource = "3"
+
 [features]
 # Counts the allocations of a measurement run (see `src/alloc_stats.rs`).
 alloc-stats = []
