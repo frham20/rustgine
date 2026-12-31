@@ -190,13 +190,16 @@ pub struct Picture {
     pub rgba: Vec<u8>,
 }
 
-/// How far a model is drawn, in metres from the camera, and which levels its shadows use.
+/// How far a model is drawn, in metres from the camera, and how it casts its shadows.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Distances {
     /// Where each level but the last gives way to the next.
     pub ends_m: [f32; MAX_LEVELS - 1],
     /// Past it the model is not drawn at all; `None` draws it to the horizon.
     pub hide_m: Option<f32>,
+    /// Whether any copy of the model casts a shadow. A copy casts one only if it asks
+    /// for it too.
+    pub cast_shadows: bool,
     /// How many levels coarser than the one that is seen the shadow of a copy is drawn
     /// with, up to the last level.
     pub shadow_lod_bias: u32,
@@ -210,6 +213,7 @@ impl Distances {
         Self {
             ends_m: [20.0, 50.0, 120.0, 180.0, 240.0, 300.0, 350.0].map(at),
             hide_m: Some(at(400.0)),
+            cast_shadows: true,
             shadow_lod_bias: 0,
         }
         .ordered()
@@ -367,6 +371,7 @@ mod tests {
             let distances = Distances {
                 ends_m: [50.0, 100.0, 200.0, 210.0, 220.0, 250.0, 260.0],
                 hide_m,
+                cast_shadows: true,
                 shadow_lod_bias: 0,
             };
             for levels in 1..=MAX_LEVELS {

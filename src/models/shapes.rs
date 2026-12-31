@@ -129,6 +129,7 @@ impl Builder {
             distances: Distances {
                 ends_m: [0.0; MAX_LEVELS - 1],
                 hide_m: None,
+                cast_shadows: true,
                 shadow_lod_bias: 0,
             },
             min,

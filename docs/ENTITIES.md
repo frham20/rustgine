@@ -38,7 +38,7 @@ A folder is an entity that only groups others in the tree (`World::spawn_folder`
 | `Camera` | vertical field of view 10 to 120° (60), near plane 0.05 to 10 m (0.12, the editor camera's), no far plane, `play_from_here` (only one camera of a world has it: giving it to one clears the others) |
 | `Light` | kind Point or Spot (the Sun is in the atmosphere), colour, intensity 0 to 1 000, range 0.5 to 500 m, spot angle 5 to 170° (spot only) |
 | `Logic` | the name of a [game logic](LOGIC.md) and the parameters that differ from its defaults (32 at most, names of 64 bytes at most) |
-| `Model` | the identity of a model of the library ([MODELS](MODELS.md)) or none, and whether it casts shadows (yes). The scene keeps the identity of a model that the library lacks |
+| `Model` | the identity of a model of the library ([MODELS](MODELS.md)) or none, and whether it casts shadows (yes; a model that casts none in its own settings never does, [MODELS](MODELS.md#the-levels-of-a-model-modelslodsrs)). The scene keeps the identity of a model that the library lacks |
 
 A camera and a light look along the -Z axis of their entity. Point and Spot lights light the scene in the editor view and in Play ([RENDERING](RENDERING.md#lights-of-the-entities): 32 at most, no shadows, not the water surface), and the editor draws their reach. `World::insert` brings a component's numbers into range.
 

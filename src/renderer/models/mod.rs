@@ -389,6 +389,9 @@ impl Models {
             .filter(|(_, instance)| instance.moving && instance.cast_shadows)
             .filter_map(|(at, instance)| {
                 let shape = self.shape(instance.model)?;
+                if !shape.distances.cast_shadows {
+                    return None;
+                }
                 let (center, radius) = batches::ball(instance, &shape);
                 let level = shape.distances.level_at(center.distance(eye), shape.levels);
                 level.map(|_| (at, center, radius))
@@ -484,6 +487,9 @@ impl Models {
         let Some(ready) = self.ready(id) else {
             return;
         };
+        if matches!(drawing, Drawing::Shadow) && !ready.gpu.distances.cast_shadows {
+            return;
+        }
         let projection = match drawing {
             Drawing::Shadow => Projection::Shadow,
             Drawing::Surfaces(_) | Drawing::Glass { .. } => Projection::Camera,

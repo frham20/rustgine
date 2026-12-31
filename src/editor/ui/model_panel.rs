@@ -179,9 +179,9 @@ enum AskedLevel {
     Typed(usize, String),
 }
 
-/// The groups of the Model window. Returns the distances if a slider changed them, and
-/// what was asked of the levels; both are held while `busy`, as an import is about to
-/// write them.
+/// The groups of the Model window. Returns the distances if a slider or a box changed them
+/// or what they say of the shadows, and what was asked of the levels; both are held while
+/// `busy`, as an import is about to write them.
 fn sections(
     ui: &Ui,
     facts: &Facts,
@@ -193,12 +193,17 @@ fn sections(
         label(ui, column, name);
         ui.text_wrapped(value);
     };
-    let mut changed = None;
+    let mut distances = facts.distances;
     let mut asked = None;
     if section(ui, "Levels of detail##model_levels", true) {
         let _busy = ui.disabled(busy);
-        (changed, asked) = levels(ui, column, facts, model);
+        asked = levels(ui, column, facts, model, &mut distances);
     }
+    if section(ui, "Shadows##library_shadows", true) {
+        let _busy = ui.disabled(busy);
+        shadow_rows(ui, column, facts.lods.len(), &mut distances);
+    }
+    let changed = (distances != facts.distances).then_some(distances);
     if section(ui, "Facts##model_facts", true) {
         let [width, height, depth] = (facts.max - facts.min).to_array();
         row(
@@ -235,10 +240,10 @@ fn levels(
     column: f32,
     facts: &Facts,
     (id, folder): (ModelId, &str),
-) -> (Option<Distances>, Option<AskedLevel>) {
+    distances: &mut Distances,
+) -> Option<AskedLevel> {
     let radius = 0.5 * (facts.max - facts.min).length();
     let defaults = Distances::for_radius(radius);
-    let mut distances = facts.distances;
     let mut asked = None;
     let count = facts.lods.len();
     for (at, (lod, &[vertices, triangles])) in facts.lods.iter().zip(&facts.levels).enumerate() {
@@ -301,24 +306,8 @@ fn levels(
                 None => {}
             }
         }
-        distance_rows(ui, column, at, count, &mut distances, defaults);
+        distance_rows(ui, column, at, count, distances, defaults);
     }
-    ui.separator("Shadows");
-    label(ui, column, "LOD bias");
-    {
-        let _single = ui.disabled(count < 2);
-        ui.count(
-            "##model_shadow_bias",
-            [0, MAX_LEVELS as u32 - 1],
-            "%u levels",
-            &mut distances.shadow_lod_bias,
-        );
-    }
-    tooltip(
-        ui,
-        "How many levels of detail coarser than the one that is seen the shadow is drawn \
-         with, up to the last one. 0 casts it with the level that is seen; more is cheaper.",
-    );
     ui.space();
     let add = {
         let _full = ui.disabled(count >= MAX_LEVELS);
@@ -336,14 +325,43 @@ fn levels(
         asked = Some(AskedLevel::Lods(lods, distances));
     }
     if ui.wide_button("Default distances##model_distances") {
-        distances = Distances {
+        *distances = Distances {
+            cast_shadows: distances.cast_shadows,
             shadow_lod_bias: distances.shadow_lod_bias,
             ..defaults.fitted(count)
         };
     }
     tooltip(ui, "The distances that suit a model of this size.");
-    let changed = (distances != facts.distances).then_some(distances);
-    (changed, asked)
+    asked
+}
+
+/// Whether a model of `levels` levels casts shadows, and with which of them.
+fn shadow_rows(ui: &Ui, column: f32, levels: usize, distances: &mut Distances) {
+    toggle(
+        ui,
+        column,
+        "Cast shadows",
+        "##model_casts",
+        &mut distances.cast_shadows,
+    );
+    tooltip(
+        ui,
+        "Whether the model casts shadows at all. Unticked, none of its copies does, whatever \
+         their entities ask.",
+    );
+    let _unused = ui.disabled(!distances.cast_shadows || levels < 2);
+    label(ui, column, "LOD bias");
+    ui.count(
+        "##model_shadow_bias",
+        [0, MAX_LEVELS as u32 - 1],
+        "%u levels",
+        &mut distances.shadow_lod_bias,
+    );
+    tooltip(
+        ui,
+        "How many levels of detail coarser than the one that is seen the shadow is drawn \
+         with, up to the last one. 0 casts it with the level that is seen; more is cheaper.",
+    );
 }
 
 /// Whether the level `at` is made by the program, and as what. Returns the level as it is

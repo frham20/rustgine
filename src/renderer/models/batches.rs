@@ -194,7 +194,7 @@ fn place<'a>(instance: &'a ModelInstance, shape: &Shape, eye: Vec3) -> Option<Pl
         shadow_level: shape.distances.shadow_level(level, shape.levels),
         center,
         radius,
-        cast_shadows: instance.cast_shadows,
+        cast_shadows: instance.cast_shadows && shape.distances.cast_shadows,
         moving: instance.moving,
         world: instance.world,
         // A pose made for the bones that the file had before cannot be used.
@@ -220,7 +220,9 @@ mod tests {
                 distances: Distances {
                     ends_m: [100.0, 200.0, 300.0, 400.0, 500.0, 600.0, 700.0],
                     hide_m: Some(1000.0),
-                    // The second model casts its shadow two levels coarser.
+                    // The third model casts no shadow, whatever its copies ask; the second
+                    // one casts it two levels coarser.
+                    cast_shadows: model != id(3),
                     shadow_lod_bias: if model == id(2) { 2 } else { 0 },
                 },
                 levels: 3,
@@ -293,5 +295,14 @@ mod tests {
         };
         assert_eq!(levels(batches.camera()), [(0, 2), (1, 1)]);
         assert_eq!(levels(batches.shadow(1)), [(2, 3)]);
+
+        // A model that casts none is seen, without a shadow.
+        let instances = [ModelInstance {
+            cast_shadows: true,
+            ..at(3, 50.0)
+        }];
+        let batches = Batches::new(&instances, shape, &frame, 2048, [false, true, false, false]);
+        assert_eq!(batches.camera().len(), 1);
+        assert!(batches.shadow(1).is_empty());
     }
 }

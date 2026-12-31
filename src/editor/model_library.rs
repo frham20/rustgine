@@ -44,6 +44,8 @@ pub struct Entry {
     pub id: ModelId,
     /// The path of the file of its geometry from the content folder.
     pub source: String,
+    /// Whether its copies can cast shadows, as its text says.
+    cast_shadows: bool,
     path: PathBuf,
     /// Its files as they were when they were last read or written.
     stamp: Stamps,
@@ -374,7 +376,9 @@ impl ModelLibrary {
         // Their files may be sound now.
         self.renewed.extend(self.failures.iter().map(|(id, _)| *id));
         for (name, path) in found {
+            let mut cast_shadows = true;
             let read = settings::load(&path).and_then(|settings| {
+                cast_shadows = settings.cast_shadows;
                 match (settings::source_path(&path), &settings.source) {
                     (Some(_), _) => Ok(settings.id),
                     // Listed all the same, for the path to be set right.
@@ -392,6 +396,7 @@ impl ModelLibrary {
                     name,
                     id,
                     source: source_written(self.root.as_deref(), &path),
+                    cast_shadows,
                     stamp: stamps(&path),
                     path,
                 },
@@ -440,6 +445,13 @@ impl ModelLibrary {
     pub fn path(&self, id: ModelId) -> Option<PathBuf> {
         let entry = self.entries.iter().find(|entry| entry.id == id)?;
         Some(entry.path.clone())
+    }
+
+    /// Whether the copies of a model can cast shadows; those of one that the library lacks
+    /// are not held back.
+    pub fn casts_shadows(&self, id: ModelId) -> bool {
+        let entry = self.entries.iter().find(|entry| entry.id == id);
+        entry.is_none_or(|entry| entry.cast_shadows)
     }
 
     /// The path of the file of the geometry of a model from the content folder.
@@ -540,11 +552,13 @@ impl ModelLibrary {
         }
         settings.levels_end_m = Some(distances.ends_m[..levels.saturating_sub(1)].to_vec());
         settings.hide_m = Some(distances.hide_m.unwrap_or(0.0));
+        settings.cast_shadows = distances.cast_shadows;
         settings.shadow_lod_bias = distances.shadow_lod_bias;
         // The materials do not change, so the comments that name them stay.
         write_settings(&settings, &path, &|_| None)?;
         if let Some(entry) = self.entries.iter_mut().find(|entry| entry.id == id) {
             entry.stamp = stamps(&path);
+            entry.cast_shadows = distances.cast_shadows;
         }
         Ok(())
     }
@@ -1108,6 +1122,7 @@ impl ModelLibrary {
             let mut settings = Settings::of(&model);
             if let Some(before) = before {
                 settings.billboard_lod = before.billboard_lod;
+                settings.cast_shadows = before.cast_shadows;
                 settings.shadow_lod_bias = before.shadow_lod_bias;
                 // The list of levels stays, with its distances and with the materials
                 // that only its files have.
@@ -1233,6 +1248,7 @@ fn list(settings: &mut Settings, lods: Vec<Lod>, distances: Distances) {
     settings.lods = lods;
     settings.billboard_lod = None;
     settings.hide_m = Some(distances.hide_m.unwrap_or(0.0));
+    settings.cast_shadows = distances.cast_shadows;
     settings.shadow_lod_bias = distances.shadow_lod_bias;
 }
 

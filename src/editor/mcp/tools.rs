@@ -200,6 +200,10 @@ fn asset_values() -> Vec<(&'static str, Value)> {
             number("Model: distance past which it is not drawn; 0 for never."),
         ),
         (
+            "cast_shadows",
+            flag("Model: whether it casts shadows at all; false wins over the entities."),
+        ),
+        (
             "shadow_lod_bias",
             number(
                 "Model: levels of detail, 0 to 7, that its shadows are drawn coarser than \

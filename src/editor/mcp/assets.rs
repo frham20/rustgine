@@ -504,6 +504,7 @@ fn model_value(state: &EditorState, asset: &Asset) -> Result<Value, String> {
             .map(rounded)
             .collect::<Vec<_>>(),
         "hide_m": rounded(model.distances.hide_m.unwrap_or(0.0)),
+        "cast_shadows": model.distances.cast_shadows,
         "shadow_lod_bias": model.distances.shadow_lod_bias,
         "billboard_lod": model.billboard_level().unwrap_or(0),
         "materials": materials,
@@ -566,9 +567,10 @@ const MATERIAL_KEYS: [&str; 13] = [
     "name",
 ];
 const TEXTURE_KEYS: [&str; 4] = ["type", "compression", "mipmaps", "cutout_coverage"];
-const MODEL_KEYS: [&str; 5] = [
+const MODEL_KEYS: [&str; 6] = [
     "levels_end_m",
     "hide_m",
+    "cast_shadows",
     "shadow_lod_bias",
     "billboard_lod",
     "materials",
@@ -737,6 +739,9 @@ fn edit_model(state: &mut EditorState, asset: &Asset, args: Args) -> Result<(), 
     }
     if let Some(hide) = args.number("hide_m")? {
         settings.hide_m = Some(hide.max(0.0));
+    }
+    if let Some(casts) = args.flag("cast_shadows")? {
+        settings.cast_shadows = casts;
     }
     if let Some(bias) = args.number("shadow_lod_bias")? {
         let most = (MAX_LEVELS - 1) as f32;

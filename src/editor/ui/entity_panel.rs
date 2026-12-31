@@ -403,13 +403,20 @@ fn model(ui: &Ui, state: &mut EditorState, shell: &mut Shell, id: EntityId) {
     if let Some(why) = model.model.and_then(|id| state.models.failure(id)) {
         ui.text_wrapped(format!("The model could not be loaded: {why}"));
     }
-    toggle(
-        ui,
-        column,
-        "Cast shadows",
-        "##model_shadows",
-        &mut model.cast_shadows,
-    );
+    let casts = model.model.is_none_or(|id| state.models.casts_shadows(id));
+    {
+        let _never = ui.disabled(!casts);
+        toggle(
+            ui,
+            column,
+            "Cast shadows",
+            "##model_shadows",
+            &mut model.cast_shadows,
+        );
+    }
+    if !casts {
+        ui.text_dim("The model itself casts none.");
+    }
     if model != old {
         state.edit_entities().insert(id, model);
     }

@@ -237,6 +237,7 @@ mod tests {
         let distances = Distances {
             ends_m: [20.0, 50.0, 120.0, 180.0, 240.0, 300.0, 350.0],
             hide_m: Some(400.0),
+            cast_shadows: true,
             shadow_lod_bias: 0,
         };
         let more = with_one_more(distances, 2, 1.0);
