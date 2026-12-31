@@ -44,7 +44,8 @@ impl Texture {
         let (mut seen, mut partly) = (0_usize, 0_usize);
         for value in texels
             .zip(worn)
-            .filter_map(|(&texel, worn)| worn.then(|| self.value(texel)))
+            .filter(|&(_, worn)| worn)
+            .map(|(&texel, _)| self.value(texel))
             .filter(|&value| value > 0.05)
         {
             seen += 1;
@@ -165,7 +166,7 @@ impl Materials {
                 let parts = level.parts.iter().filter(move |p| p.material == material);
                 parts.flat_map(move |part| {
                     let indices = &level.indices[part.first as usize..][..part.count as usize];
-                    indices.chunks_exact(3).map(move |triangle| {
+                    indices.as_chunks::<3>().0.iter().map(move |triangle| {
                         [0, 1, 2].map(|i| level.vertices[triangle[i] as usize].uv)
                     })
                 })
