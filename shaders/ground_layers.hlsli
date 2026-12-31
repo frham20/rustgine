@@ -27,6 +27,9 @@ static const uint GROUND_HAS_NORMAL = 2;
 static const uint GROUND_HAS_ROUGHNESS = 4;
 static const uint GROUND_GREEN_DOWN = 16;
 static const uint GROUND_ROUGHNESS_CHANNEL = 8;
+// The 8 bits from this one say how much of its highlights a material loses, in 255ths, as
+// `muted` of src/renderer/ground.rs writes it.
+static const uint GROUND_MUTED = 16;
 
 struct LayerSample {
     float3 color;

@@ -110,6 +110,10 @@ The *picture* is the window or the view, and the *scene* is what is drawn to mak
 
 Material classes (`gbuffer.hlsli`): 1 standard (the models and asphalt), 2 matte ground (the land and the plants). Both take the same light from the Sun, the sky and the ground; the matte one has a weaker highlight and no reflection of the sky. Water kinds: 0 lake or sea, 1 river, 2 to 3 foam. A billboard is either of the two plus 3: it is no metal, and keeps where the metal would be the share of the Sun that reaches it through the rest of its model (its atlas holds it, [MODELS](MODELS.md#billboards-modelsimpostorrs)), and where the roughness would be how far toward the Sun its shadow is looked up.
 
+### Specular
+
+A material has a **Specular** of 0 to 1, which scales the highlight that the Sun and the lights of the entities leave on it (GGX, `surfaceResponse`), and what that highlight takes from the diffuse light: 0 is a plain matte surface, 1 what a surface was before. The reflection of the sky on the standard class is not a highlight and stays. The G-buffer has no channel for it: a surface that loses some is written under its class, by up to `SPECULAR_SPAN` (0.5) for all of it (`classWithSpecular`, `gbuffer.hlsli`), and `deferred.hlsl` reads it back. Models take it from their material (`MaterialConstants`), voxels keep it in the red of their surface picture, the layers of the ground in bits of their flags, blended by their shares, and a road takes that of the ground where it goes into it. Transparent surfaces have it too. **Billboards and the blades of grass do not**: they keep all of their highlight.
+
 ## Descriptors and root signatures
 
 `renderer/layout.rs` gives every slot of the three heaps (RTV, DSV, shader resources); the last ones belong to the overlay of the editor (`OVERLAY_SRV`: one for each `Texture` of `interface/sketch.rs`).

@@ -25,6 +25,7 @@ struct GeologySurface {
     float3 color;
     float3 normal;
     float roughness;
+    float specular;
 };
 
 // The ground at a place with a unit normal: the layers that lie there, composed. A pixel
@@ -50,7 +51,7 @@ GeologySurface groundSurfaceAt(float3 p, float3 n, bool painted) {
 
     // The checkers, then the materials and the plain colours.
     float3 base = 0, own = 0, gradient = 0;
-    float roughness = 0;
+    float roughness = 0, muted = 0;
     float drawn = 0;
     [loop] for (uint slot = 0; slot < GROUND_LAYERS; ++slot) {
         float share = shares[slot];
@@ -83,6 +84,7 @@ GeologySurface groundSurfaceAt(float3 p, float3 n, bool painted) {
             own += share * one.color * one.variation;
             gradient += share * one.gradient;
             roughness += share * one.roughness;
+            muted += share * ((asuint(layerData(slot, 1).w) >> GROUND_MUTED) & 255) / 255.0;
         }
     }
 
@@ -92,6 +94,7 @@ GeologySurface groundSurfaceAt(float3 p, float3 n, bool painted) {
     // The shares that were too small to draw are made up for by the others.
     s.color = color / drawn;
     s.roughness = roughness / drawn;
+    s.specular = 1 - muted / drawn;
     gradient /= drawn;
     gradient -= n * dot(n,gradient);
     gradient /= max(1.0, length(gradient) / 1.35);

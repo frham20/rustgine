@@ -7,6 +7,7 @@
 //! color = [0.5, 0.5, 0.5]
 //! metallic = 0.0
 //! roughness = 1.0
+//! specular = 0.0            # only for a material with fewer highlights than the 1 of most
 //! normal_strength = 1.0
 //! tiling = [2.0, 2.0]
 //! cutoff = 0.0
@@ -61,6 +62,10 @@ fn document(
     out["color"] = text_file::numbers(&params.color);
     out["metallic"] = text_file::number(params.metal);
     out["roughness"] = text_file::number(params.roughness);
+    // Left out where it is 1, so that the file is as it was.
+    if params.specular < 1.0 {
+        out["specular"] = text_file::number(params.specular);
+    }
     out["normal_strength"] = text_file::number(params.normal_strength);
     out["tiling"] = text_file::numbers(&params.tiling);
     out["cutoff"] = text_file::number(params.cutoff);
@@ -102,6 +107,7 @@ fn decode(document: &DocumentMut) -> Result<(MaterialId, Pbr), String> {
     file.numbers("color", &mut params.color)?;
     file.number("metallic", &mut params.metal)?;
     file.number("roughness", &mut params.roughness)?;
+    file.number("specular", &mut params.specular)?;
     file.number("normal_strength", &mut params.normal_strength)?;
     file.numbers("tiling", &mut params.tiling)?;
     file.number("cutoff", &mut params.cutoff)?;

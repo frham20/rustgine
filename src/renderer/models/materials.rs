@@ -68,6 +68,7 @@ pub(in crate::renderer) struct GroundMaterial {
     pub views: [Option<D3D12_CPU_DESCRIPTOR_HANDLE>; 3],
     pub color: [f32; 3],
     pub roughness: f32,
+    pub specular: f32,
     pub normal_strength: f32,
     pub tiling: [f32; 2],
     /// The flags of `ModelMaterial` for those three pictures.
@@ -180,6 +181,7 @@ impl Models {
             }),
             color: constants.color,
             roughness: constants.roughness,
+            specular: constants.specular,
             normal_strength: constants.normal_strength,
             tiling: constants.tiling,
             // Without a table, the flags of its pictures are not set.

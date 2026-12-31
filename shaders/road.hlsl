@@ -115,5 +115,8 @@ GBuffer road_ps(RoadPixel input) {
     roughness = lerp(roughness, ground.normalRoughMaterial.z, natural);
     float3 normal = normalize(lerp(n, unpackNormal(ground.normalRoughMaterial.xy), natural));
     bool hard = loose + shoulder + natural < 0.5;
-    return materialSample(color, normal, 0, roughness, hard ? MATERIAL_STANDARD : MATERIAL_MATTE_GROUND);
+    // Where it goes into the ground, it loses the highlights that the ground loses.
+    float specular = 1 - natural * (MATERIAL_MATTE_GROUND - ground.normalRoughMaterial.w) / SPECULAR_SPAN;
+    float material = hard ? MATERIAL_STANDARD : MATERIAL_MATTE_GROUND;
+    return materialSample(color, normal, 0, roughness, classWithSpecular(material, specular));
 }

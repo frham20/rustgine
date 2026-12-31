@@ -482,6 +482,8 @@ struct Worn {
     map: Map,
     roughness: f32,
     metal: f32,
+    /// Only the voxels look at it.
+    specular: f32,
     /// Pictures that multiply the two, and the channel that is read. Only the voxels
     /// look at them.
     roughness_map: Option<(Map, usize)>,
@@ -529,6 +531,7 @@ fn worn(model: &Model, content: Option<&Path>) -> Vec<Worn> {
                     map: Map::None,
                     roughness: 1.0,
                     metal: 0.0,
+                    specular: 1.0,
                     roughness_map: None,
                     metal_map: None,
                 };
@@ -548,6 +551,7 @@ fn worn(model: &Model, content: Option<&Path>) -> Vec<Worn> {
                         map: texture(Slot::Color).map_or(Map::None, |(map, _)| map),
                         roughness: linked.params.roughness,
                         metal: linked.params.metal,
+                        specular: linked.params.specular,
                         roughness_map: texture(Slot::Roughness),
                         metal_map: texture(Slot::Metal),
                     }
@@ -563,6 +567,7 @@ fn worn(model: &Model, content: Option<&Path>) -> Vec<Worn> {
                         map: material.color_map.map_or(Map::None, own),
                         roughness: material.roughness,
                         metal: material.metal,
+                        specular: 1.0,
                         roughness_map: surface(1),
                         metal_map: surface(2),
                     }
@@ -637,6 +642,10 @@ fn voxel_level(
             for value in [worn.roughness, worn.metal] {
                 hasher.update(&value.to_le_bytes());
             }
+            // Only where it is not 1, so that the voxels made before still stand.
+            if worn.specular < 1.0 {
+                hasher.update(&worn.specular.to_le_bytes());
+            }
             for map in [&worn.roughness_map, &worn.metal_map] {
                 if let Some((map, channel)) = map {
                     hasher.update(&channel.to_le_bytes());
@@ -693,6 +702,7 @@ fn voxel_level(
                 },
                 roughness: worn.roughness,
                 metal: worn.metal,
+                specular: worn.specular,
                 roughness_map: roughness
                     .as_deref()
                     .map(|p| (p, channel(&worn.roughness_map))),

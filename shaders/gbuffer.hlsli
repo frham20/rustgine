@@ -14,6 +14,15 @@ static const float MATERIAL_GRASS = 3;
 // model.
 static const float MATERIAL_BILLBOARD = 3;
 
+// A surface that loses some of its highlights (`specular` under 1) is written under its
+// class, by up to this much: that of a model or of the ground, never of blades or of a
+// billboard.
+static const float SPECULAR_SPAN = 0.5;
+
+float classWithSpecular(float material, float specular) {
+    return material - SPECULAR_SPAN * (1 - saturate(specular));
+}
+
 // Octahedral coordinates store a full-sphere normal in two signed channels.
 float2 octFold(float2 xy) {
     return (1 - abs(xy.yx)) * float2(xy.x >= 0 ? 1 : -1, xy.y >= 0 ? 1 : -1);

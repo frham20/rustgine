@@ -34,7 +34,8 @@ GeologySurface mountainSurface(Surface input) {
 
 GBuffer land_ps(Surface input) {
     GeologySurface s = mountainSurface(input);
-    return materialSample(s.color, s.normal, 0, s.roughness, MATERIAL_MATTE_GROUND);
+    return materialSample(s.color, s.normal, 0, s.roughness,
+                          classWithSpecular(MATERIAL_MATTE_GROUND, s.specular));
 }
 
 // The normal stores the depth of the bed, then 0 for the water plane, 1 for a

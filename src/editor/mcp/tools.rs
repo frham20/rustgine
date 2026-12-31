@@ -133,6 +133,10 @@ fn asset_values() -> Vec<(&'static str, Value)> {
         ),
         ("metallic", number("Material: 0 to 1.")),
         ("roughness", number("Material: 0 to 1.")),
+        (
+            "specular",
+            number("Material: highlights of the Sun and lights, 0 (none) to 1."),
+        ),
         ("normal_strength", number("Material: 0 to 4.")),
         (
             "tiling",
