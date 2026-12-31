@@ -148,6 +148,7 @@ fn read(path: &Path, id: ModelId, replaced: Vec<String>) -> Outcome<(Model, bool
     for (end, threshold) in distances.ends_m.iter_mut().zip(thresholds) {
         *end = threshold;
     }
+    reader.materials.tell_glass_apart(&levels);
     let (materials, pictures) = reader.materials.finish();
     let mut made_levels = 0;
     if let [finest] = &levels[..] {
@@ -832,5 +833,65 @@ mod tests {
                 assert!(a.normal[1] > 0.99);
             }
         }
+    }
+
+    /// Materials that share a picture whose alpha is mostly opaque: what each one wears of
+    /// it says whether it is glass, not the whole picture.
+    #[test]
+    fn glass_is_told_by_the_texels_that_it_wears() {
+        let base = std::env::temp_dir().join(format!("rustgine-glass-{}", std::process::id()));
+        let (source, picture) = (base.with_extension("usda"), base.with_extension("png"));
+        // Eight texels across, the last one partly transparent.
+        let texels: Vec<u8> = (0..64)
+            .flat_map(|i| [200, 200, 200, if i % 8 == 7 { 80 } else { 255 }])
+            .collect();
+        let mut encoder = png::Encoder::new(std::fs::File::create(&picture).unwrap(), 8, 8);
+        encoder.set_color(png::ColorType::Rgba);
+        let mut writer = encoder.write_header().unwrap();
+        writer.write_image_data(&texels).unwrap();
+        writer.finish().unwrap();
+        let file = picture.file_name().unwrap().to_str().unwrap();
+        let pane = |name: &str, [u0, u1]: [f32; 2]| {
+            format!(
+                "def Mesh \"{name}\" (prepend apiSchemas = [\"MaterialBindingAPI\"]) {{
+                    point3f[] points = [(0,0,0), (1,0,0), (1,1,0), (0,1,0)]
+                    int[] faceVertexCounts = [4]
+                    int[] faceVertexIndices = [0, 1, 2, 3]
+                    texCoord2f[] primvars:st = [({u0},0), ({u1},0), ({u1},1), ({u0},1)] (
+                        interpolation = \"vertex\"
+                    )
+                    rel material:binding = </Root/{name}Material>
+                }}
+                def Material \"{name}Material\" {{
+                    token outputs:surface.connect = </Root/{name}Material/Surface.outputs:surface>
+                    def Shader \"Surface\" {{
+                        uniform token info:id = \"UsdPreviewSurface\"
+                        float inputs:opacity.connect = </Root/{name}Material/Texture.outputs:a>
+                        token outputs:surface
+                    }}
+                    def Shader \"Texture\" {{
+                        uniform token info:id = \"UsdUVTexture\"
+                        asset inputs:file = @./{file}@
+                        float outputs:a
+                    }}
+                }}\n"
+            )
+        };
+        let text = format!(
+            "#usda 1.0\n(\nupAxis = \"Y\"\n)\ndef Xform \"Root\" {{\n{}{}}}\n",
+            pane("Body", [0.0, 0.5]),
+            pane("Glass", [0.875, 1.0]),
+        );
+        std::fs::write(&source, text).unwrap();
+        let imported = import(&source, ModelId::random(), Vec::new());
+        let _ = std::fs::remove_file(&source);
+        let _ = std::fs::remove_file(&picture);
+        let (model, _) = imported.unwrap();
+        let of = |name: &str| {
+            let material = model.materials.iter().find(|m| m.name == name).unwrap();
+            (material.transparent, material.cutoff)
+        };
+        assert_eq!(of("GlassMaterial"), (true, 0.0));
+        assert_eq!(of("BodyMaterial"), (false, 0.5));
     }
 }

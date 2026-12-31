@@ -18,7 +18,8 @@ The code is `editor/measure.rs`. `RG_MEASURE=1` with a release build: the editor
 | `RG_CLOUDS` | A preset name, with dashes for spaces |
 | `RG_LOOK` | `sun_size,sun_glow,haze,sky_depth,cloud_cover,bloom,sun_rays,vignette,grain,ray_softness,curvature` (leading values suffice) |
 | `RG_WATER` | `absorption,visibility,refraction,reflect` (all four) |
-| `RG_OFF` | `clouds,god_rays,grass,lights,dof,details,hex` (the last two: the [details and the hex tiles](TERRAIN.md#tiling-and-details) of the layers of the ground) |
+| `RG_OFF` | `clouds,god_rays,grass,lights,dof,transparency,details,hex` (the last two: the [details and the hex tiles](TERRAIN.md#tiling-and-details) of the layers of the ground) |
+| `RG_TRANSPARENCY` | `low\|medium\|high\|ultra` (`high`): the quality of the transparency |
 | `RG_DOF` | Turns the depth of field on: `on`, or the near and far distances in metres, then the transition and the blur in percent (`5,100,100,1.2`); works without `RG_MEASURE`, where the saved settings do not replace it |
 | `RG_UPSCALE`, `RG_SHARPNESS` | `off\|native\|quality\|balanced\|performance\|ultra` (`off`), 0 to 1 (0.5): the upscaling; its cost is in the `output` time |
 | `RG_LIGHTS` | `count,range_m,intensity`: point lights in a spiral over the map, 3 m over the ground (0, 250, 50) |
@@ -106,6 +107,18 @@ Selecting a road (4 km, `RG_ROADS=4`: 24 roads, 11 km; maximised window; `ui_mea
 | 0.5 m | 0.02 / 0.02 / 0.02 | 102 / 34.7 / 40.3 | 0.12 / 0.18 / 0.15 |
 
 On the GPU, the copy of the depth and the lines are within the noise (less than 0.1 ms). The CPU still walks every station to join them into pieces: 1.8 ms with 600 roads (280 km).
+
+Transparency (RTX 3080, 1920 × 1200, still low view of a flat map, `lighting` interval / GPU mean, ms, medians of three runs; `RG_TRANSPARENCY`, `off` is `RG_OFF=transparency`). Two test models of panes: ten panes apart, a few layers at most on a fifth of the view, and 24 panes one behind the other on about 40 % of it (some 22 million fragments, more than any pool holds):
+
+| Quality | Ten panes | 24 layers |
+|---|---|---|
+| off (drawn opaque) | 0.34 / 1.30 | 0.33 / 1.38 |
+| Low | 0.44 / 1.42 | 0.89 / 1.93 |
+| Medium | 0.49 / 1.47 | 1.24 / 2.28 |
+| High | 0.49 / 1.47 | 2.18 / 3.22 |
+| Ultra | 0.49 / 1.48 | 2.30 / 3.34 |
+
+With no transparent surface in view the pass is not recorded. The pool of Ultra (256 MB) must fit in video memory: in one series, with 7.8 of the 10 GB taken by other programs, Ultra alone took 29 ms on the 24 layers and 2.7 ms on the ten panes, and High stayed as above.
 
 Lights of the entities (still views at 5 km, maximised window, `lighting` interval and GPU mean, ms; `RG_LIGHTS=count,range,intensity`; the effect off, or no lights, costs nothing measurable):
 

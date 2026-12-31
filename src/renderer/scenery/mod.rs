@@ -11,7 +11,7 @@ use self::grove::Grove;
 use self::inland::{Inland, InlandPatches};
 pub(super) use self::meshes::{lake_mesh, on_edge, water_changed, water_spills, Mesh};
 use self::meshes::{outer_ranges, GpuMesh};
-use super::models::{Models, Scattered};
+use super::models::{Drawing, Models, Scattered};
 use crate::{
     ecs::id::ModelId,
     gpu::{transition, uav_barrier, Descriptors},
@@ -634,7 +634,7 @@ impl Landscape {
         &self,
         list: &ID3D12GraphicsCommandList,
         view: usize,
-        pass: Option<SurfacePass>,
+        drawing: Drawing,
         (models, heap): (&Models, &Descriptors),
     ) {
         for (grove, &set) in self
@@ -657,7 +657,7 @@ impl Landscape {
                 &self.pipes.forest_draw,
                 &grove.commands,
                 (view, FOREST_VIEW_COUNT),
-                pass,
+                drawing,
             );
         }
     }
@@ -691,6 +691,24 @@ impl Landscape {
         Ok(())
     }
 
+    /// Draws what is seen through of the trees of the camera, as `Drawing::Glass`.
+    pub(super) unsafe fn glass(
+        &self,
+        list: &ID3D12GraphicsCommandList,
+        layered: bool,
+        (models, heap): (&Models, &Descriptors),
+    ) {
+        let drawing = Drawing::Glass { layered };
+        self.draw_trees(list, CAMERA_VIEW, drawing, (models, heap));
+    }
+
+    /// Whether a model of the trees that are drawn has a material that is seen through.
+    pub(super) fn has_glass(&self, models: &Models) -> bool {
+        (self.scenery.groves.iter())
+            .zip(&self.sets)
+            .any(|(grove, &set)| grove.stand_count != 0 && grove.culled && models.has_glass(set))
+    }
+
     pub(super) unsafe fn surfaces(
         &self,
         list: &ID3D12GraphicsCommandList,
@@ -705,7 +723,7 @@ impl Landscape {
         if !matches!(pass, SurfacePass::Geometry) {
             self.water(list, pass, terrain);
         }
-        self.draw_trees(list, CAMERA_VIEW, Some(pass), (models, heap));
+        self.draw_trees(list, CAMERA_VIEW, Drawing::Surfaces(pass), (models, heap));
     }
 
     /// Draws the sea, then the lakes and the rivers.
@@ -736,6 +754,11 @@ impl Landscape {
         list.SetGraphicsRoot32BitConstant(1, Projection::Shadow as u32, 0);
         list.SetPipelineState(&self.pipes.range_shadow);
         self.scenery.ranges.draw(list);
-        self.draw_trees(list, FIRST_SHADOW_VIEW + cascade, None, (models, heap));
+        self.draw_trees(
+            list,
+            FIRST_SHADOW_VIEW + cascade,
+            Drawing::Shadow,
+            (models, heap),
+        );
     }
 }

@@ -49,7 +49,7 @@ pub const TREE_LIST_ROOT: u32 = 16;
 pub const MODEL_PICTURES_ROOT: u32 = 17;
 /// The rest of the material of a model, `b4`: `MODEL_CONSTANTS` numbers.
 pub const MODEL_MATERIAL_ROOT: u32 = 18;
-pub const MODEL_CONSTANTS: u32 = 10;
+pub const MODEL_CONSTANTS: u32 = 11;
 /// The pictures of the materials of the layers of the ground (`t201`): their colours,
 /// their normals and their roughness, 16 of each, then the same for the materials of
 /// their near details and of their far ones.
@@ -65,6 +65,16 @@ pub const GRASS_PICTURES_ROOT: u32 = 21;
 pub const CLOUD_HISTORY_ROOT: u32 = 22;
 /// The table of the air at the horizon, which the lighting, the water and the clouds read.
 pub const HORIZON_ROOT: u32 = 23;
+/// The lists of the fragments of the transparent surfaces: their first one for each
+/// pixel (`u2`), the pool (`u3`) and how much of it is taken (`u4`).
+pub const FRAGMENTS_ROOT: u32 = 24;
+/// The targets of the weighted blend of the transparent surfaces: the sum, then the share
+/// that goes through.
+pub const WEIGHTED_FORMATS: [DXGI_FORMAT; 2] =
+    [DXGI_FORMAT_R16G16B16A16_FLOAT, DXGI_FORMAT_R16_FLOAT];
+/// The mask of what the upscaling takes from the new frame, which the transparent
+/// surfaces write when they are laid over the scene.
+pub const REACTIVE_FORMAT: DXGI_FORMAT = DXGI_FORMAT_R8_UNORM;
 /// The root constant of the passes that have no cascade to name: the size of a
 /// bloom level, or the number of levels that the output adds.
 pub const PASS_CONSTANT_ROOT: u32 = 1;
@@ -305,6 +315,8 @@ unsafe fn signature(device: &ID3D12Device) -> Result<ID3D12RootSignature> {
     debug_assert_eq!(params.len() as u32, CLOUD_HISTORY_ROOT + 1);
     params.push(table(12));
     debug_assert_eq!(params.len() as u32, HORIZON_ROOT + 1);
+    params.push(fragments_table());
+    debug_assert_eq!(params.len() as u32, FRAGMENTS_ROOT + 1);
     let shadow_sampler = D3D12_STATIC_SAMPLER_DESC {
         Filter: D3D12_FILTER_COMPARISON_MIN_MAG_LINEAR_MIP_POINT,
         AddressU: D3D12_TEXTURE_ADDRESS_MODE_BORDER,
@@ -356,6 +368,75 @@ unsafe fn signature(device: &ID3D12Device) -> Result<ID3D12RootSignature> {
         Flags: D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT,
     };
     serialize_signature(device, &desc)
+}
+
+/// The heads of the lists, the pool and its count, as `transparency.hlsli` declares them.
+static FRAGMENTS_RANGE: D3D12_DESCRIPTOR_RANGE = D3D12_DESCRIPTOR_RANGE {
+    RangeType: D3D12_DESCRIPTOR_RANGE_TYPE_UAV,
+    NumDescriptors: 3,
+    BaseShaderRegister: 2,
+    RegisterSpace: 0,
+    OffsetInDescriptorsFromTableStart: 0,
+};
+
+fn fragments_table() -> D3D12_ROOT_PARAMETER {
+    D3D12_ROOT_PARAMETER {
+        ParameterType: D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE,
+        ShaderVisibility: D3D12_SHADER_VISIBILITY_PIXEL,
+        Anonymous: D3D12_ROOT_PARAMETER_0 {
+            DescriptorTable: D3D12_ROOT_DESCRIPTOR_TABLE {
+                NumDescriptorRanges: 1,
+                pDescriptorRanges: &FRAGMENTS_RANGE,
+            },
+        },
+    }
+}
+
+/// The pass that lays the transparent surfaces over the scene, with a root signature of
+/// its own: the number of layers that are sorted, the weighted blend as one table and the
+/// lists as another.
+pub struct ResolvePipelines {
+    pub root: ID3D12RootSignature,
+    pub weighted: ID3D12PipelineState,
+    pub layered: ID3D12PipelineState,
+}
+
+unsafe fn resolve_signature(device: &ID3D12Device) -> Result<ID3D12RootSignature> {
+    let sum_and_cover = D3D12_DESCRIPTOR_RANGE {
+        RangeType: D3D12_DESCRIPTOR_RANGE_TYPE_SRV,
+        NumDescriptors: 2,
+        ..Default::default()
+    };
+    let constants = D3D12_ROOT_PARAMETER {
+        ParameterType: D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS,
+        ShaderVisibility: D3D12_SHADER_VISIBILITY_PIXEL,
+        Anonymous: D3D12_ROOT_PARAMETER_0 {
+            Constants: D3D12_ROOT_CONSTANTS {
+                ShaderRegister: 0,
+                RegisterSpace: 0,
+                Num32BitValues: 1,
+            },
+        },
+    };
+    let weighted = D3D12_ROOT_PARAMETER {
+        ParameterType: D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE,
+        ShaderVisibility: D3D12_SHADER_VISIBILITY_PIXEL,
+        Anonymous: D3D12_ROOT_PARAMETER_0 {
+            DescriptorTable: D3D12_ROOT_DESCRIPTOR_TABLE {
+                NumDescriptorRanges: 1,
+                pDescriptorRanges: &sum_and_cover,
+            },
+        },
+    };
+    let params = [constants, weighted, fragments_table()];
+    serialize_signature(
+        device,
+        &D3D12_ROOT_SIGNATURE_DESC {
+            NumParameters: params.len() as u32,
+            pParameters: params.as_ptr(),
+            ..Default::default()
+        },
+    )
 }
 
 // D3D12 reads a native stream of tagged, pointer-aligned subobjects on x64.
@@ -451,6 +532,7 @@ pub struct Pipelines {
     pub bloom_up: ID3D12PipelineState,
     /// The passes of the depth of field.
     pub dof: DofPipelines,
+    pub resolve: ResolvePipelines,
     /// The lines of the editor's guides, drawn over the picture of the view in the
     /// format of an SDR display or of an HDR one.
     pub guides_sdr: ID3D12PipelineState,
@@ -582,6 +664,9 @@ pub struct ModelPipelines {
     billboards: [ModelPipeline; 2],
     /// That of `ModelFaces::Voxels`, likewise. Bones do not move voxels.
     voxels: [ModelPipeline; 2],
+    /// The transparent surfaces, for each `ModelMotion`: the weighted blend then the
+    /// lists, each from outside then two-sided.
+    glass: [[ID3D12PipelineState; 4]; 3],
 }
 
 impl ModelPipelines {
@@ -596,6 +681,16 @@ impl ModelPipelines {
 
     pub fn shadow(&self, faces: ModelFaces, motion: ModelMotion) -> &ID3D12PipelineState {
         &self.get(faces, motion).shadow
+    }
+
+    /// What draws a transparent surface, over the lit scene.
+    pub fn glass(
+        &self,
+        motion: ModelMotion,
+        layered: bool,
+        two_sided: bool,
+    ) -> &ID3D12PipelineState {
+        &self.glass[motion as usize][2 * usize::from(layered) + usize::from(two_sided)]
     }
 
     fn get(&self, faces: ModelFaces, motion: ModelMotion) -> &ModelPipeline {
@@ -1088,7 +1183,49 @@ impl Pipelines {
                     &layout[..3],
                 )
             };
+            // Hidden by the scene, whose depth they leave, and blended into both targets
+            // at once: a sum, and the share that each leaves of what is behind it.
+            let glass = |motion, pixel, two_sided| {
+                let (vertex, layout) = match motion {
+                    ModelMotion::Rest => (shader!("model_vs"), &layout[..3]),
+                    ModelMotion::Posed => (shader!("model_posed_vs"), &layout[..]),
+                    ModelMotion::Scattered => (shader!("model_scattered_vs"), &layout[..3]),
+                };
+                let faces = if two_sided {
+                    ModelFaces::TwoSided
+                } else {
+                    ModelFaces::Front
+                };
+                let mut desc = states(false, faces);
+                desc.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ZERO;
+                desc.NumRenderTargets = WEIGHTED_FORMATS.len() as u32;
+                desc.RTVFormats[..WEIGHTED_FORMATS.len()].copy_from_slice(&WEIGHTED_FORMATS);
+                desc.BlendState.IndependentBlendEnable = true.into();
+                let [sum, cover, ..] = &mut desc.BlendState.RenderTarget;
+                sum.BlendEnable = true.into();
+                sum.DestBlend = D3D12_BLEND_ONE;
+                sum.DestBlendAlpha = D3D12_BLEND_ONE;
+                cover.BlendEnable = true.into();
+                cover.SrcBlend = D3D12_BLEND_ZERO;
+                cover.DestBlend = D3D12_BLEND_INV_SRC_COLOR;
+                cover.SrcBlendAlpha = D3D12_BLEND_ZERO;
+                cover.DestBlendAlpha = D3D12_BLEND_ONE;
+                with_layout(desc, vertex, pixel, layout)
+            };
+            let all_glass = |motion| -> Result<[ID3D12PipelineState; 4]> {
+                Ok([
+                    glass(motion, shader!("model_glass_ps"), false)?,
+                    glass(motion, shader!("model_glass_ps"), true)?,
+                    glass(motion, shader!("model_glass_layered_ps"), false)?,
+                    glass(motion, shader!("model_glass_layered_ps"), true)?,
+                ])
+            };
             ModelPipelines {
+                glass: [
+                    all_glass(ModelMotion::Rest)?,
+                    all_glass(ModelMotion::Posed)?,
+                    all_glass(ModelMotion::Scattered)?,
+                ],
                 voxels: [
                     voxels(shader!("model_voxel_vs"))?,
                     voxels(shader!("model_voxel_scattered_vs"))?,
@@ -1210,6 +1347,33 @@ impl Pipelines {
             tent,
             composite,
         };
+        // The transparent surfaces over the scene, `color + scene * alpha`, and the mask of
+        // the upscaling.
+        let resolve_root = resolve_signature(device)?;
+        let resolve_pass = |pixel| -> Result<ID3D12PipelineState> {
+            let mut desc = states(false, false, SCENE_FORMAT, RasterFaces::TwoSided);
+            desc.NumRenderTargets = 2;
+            desc.RTVFormats[1] = REACTIVE_FORMAT;
+            desc.BlendState.IndependentBlendEnable = true.into();
+            let target = &mut desc.BlendState.RenderTarget[0];
+            target.BlendEnable = true.into();
+            target.DestBlend = D3D12_BLEND_SRC_ALPHA;
+            target.SrcBlendAlpha = D3D12_BLEND_ZERO;
+            target.DestBlendAlpha = D3D12_BLEND_ONE;
+            desc.pRootSignature = ManuallyDrop::new(Some(resolve_root.clone()));
+            desc.VS = shader!("output_vs");
+            desc.PS = pixel;
+            let result = device.CreateGraphicsPipelineState(&desc);
+            ManuallyDrop::drop(&mut desc.pRootSignature);
+            result
+        };
+        let weighted = resolve_pass(shader!("transparency_weighted_ps"))?;
+        let layered = resolve_pass(shader!("transparency_layered_ps"))?;
+        let resolve = ResolvePipelines {
+            root: resolve_root,
+            weighted,
+            layered,
+        };
         // Lines of the editor's guides: alpha blended, and tested against the depth of
         // the scene, which they write.
         let blended = |depth, format| {
@@ -1261,6 +1425,7 @@ impl Pipelines {
                 bloom_down,
                 bloom_up,
                 dof,
+                resolve,
             },
             scene_pipelines,
         ))

@@ -14,7 +14,7 @@ Dependencies (`Cargo.toml`): `windows`, `glam`, `rayon`, `gpui-kit` (the interfa
 | `src/runtime.rs` | The fly-through loop |
 | `src/editor/` | Editor state, loop (`app.rs`), panels (`ui/`), tools (`tools/`), settings (`persist.rs`), files of maps (`map_file.rs`, `map_text.rs`, `heights.rs`), measurement (`measure.rs`) |
 | `src/editor/shell.rs`, `src/editor/shell/` | The windows of the editor, drawn by GPUI: see [below](#the-interface-of-the-editor) |
-| `src/renderer.rs`, `src/renderer/` | `Renderer`: device and what every map shares (`shared.rs`), a map on the GPU (`world.rs`), a window to draw in (`presenter.rs`), frame recording (`passes.rs`, `scene_view.rs`), targets, descriptor slots (`layout.rs`), map updates (`map_sync.rs`), upscaling (`upscaler.rs`, and `fsr.rs` for AMD's DLL), scenery, interface drawing, previews of a tree, of a model and of a texture (`preview.rs`, `preview/`) |
+| `src/renderer.rs`, `src/renderer/` | `Renderer`: device and what every map shares (`shared.rs`), a map on the GPU (`world.rs`), a window to draw in (`presenter.rs`), frame recording (`passes.rs`, `scene_view.rs`), targets, descriptor slots (`layout.rs`), map updates (`map_sync.rs`), upscaling (`upscaler.rs`, and `fsr.rs` for AMD's DLL), order-independent transparency (`transparency.rs`), scenery, interface drawing, previews of a tree, of a model and of a texture (`preview.rs`, `preview/`) |
 | `src/pipeline.rs` | Main root signature and the graphics pipelines |
 | `src/gpu.rs` | Small D3D12 helpers: resources, barriers, uploads, descriptors, `Timeline`, formats |
 | `src/display.rs` | Adapter choice, HDR/SDR detection and levels |

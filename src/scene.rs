@@ -87,6 +87,66 @@ impl Default for Effects {
     }
 }
 
+/// How closely the transparent surfaces follow the order of their layers.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum TransparencyQuality {
+    /// A weighted blend, which only approximates that order.
+    Blend,
+    /// Each pixel sorts its layers, up to so many; those past it are blended behind them.
+    Layers8,
+    Layers16,
+    Layers32,
+}
+
+impl TransparencyQuality {
+    pub const ALL: [Self; 4] = [Self::Blend, Self::Layers8, Self::Layers16, Self::Layers32];
+    /// The most fragments that the pool can be made for.
+    const MOST_FRAGMENTS: u64 = 1 << 24;
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Blend => "Low (weighted blend)",
+            Self::Layers8 => "Medium (8 layers)",
+            Self::Layers16 => "High (16 layers)",
+            Self::Layers32 => "Ultra (32 layers)",
+        }
+    }
+
+    /// The most layers of a pixel that are sorted, none for the blend.
+    pub fn layers(self) -> u32 {
+        match self {
+            Self::Blend => 0,
+            Self::Layers8 => 8,
+            Self::Layers16 => 16,
+            Self::Layers32 => 32,
+        }
+    }
+
+    /// The fragments that the pool holds for a scene of `size`: so many a pixel on
+    /// average. What does not fit is blended.
+    pub fn room(self, [width, height]: [u32; 2]) -> u32 {
+        let per_pixel = u64::from(self.layers() / 4);
+        (u64::from(width) * u64::from(height) * per_pixel).min(Self::MOST_FRAGMENTS) as u32
+    }
+}
+
+/// How the transparent materials are drawn: seen through, in whatever order their triangles
+/// come, or else opaque.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct TransparencySettings {
+    pub enabled: bool,
+    pub quality: TransparencyQuality,
+}
+
+impl Default for TransparencySettings {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            quality: TransparencyQuality::Layers16,
+        }
+    }
+}
+
 /// How the water looks: how it mirrors the rest of the scene on screen, and how
 /// much of the bed it lets through.
 #[derive(Clone, Copy, PartialEq)]
@@ -377,6 +437,8 @@ pub struct Frame {
     /// march them all.
     cloud_previous: [f32; 16],
     cloud_reuse: [f32; 4],
+    /// `TransparencyQuality::room`, then three unused.
+    pub transparency_room: [u32; 4],
     /// `view_projection` without the jitter of the upscaling. No shader reads it: it
     /// tells what stands still, and it draws what goes over the upscaled picture.
     pub steady_view_projection: [f32; 16],
@@ -639,6 +701,7 @@ impl Frame {
             texture_detail: [1.0, 0.0, 1.0, 0.0],
             cloud_previous: [0.0; 16],
             cloud_reuse: [0.0, 0.0, 0.0, -1.0],
+            transparency_room: [0; 4],
             steady_view_projection: view_projection.to_cols_array(),
         }
     }

@@ -25,6 +25,7 @@ pub const MAX_NORMAL_STRENGTH: f32 = 4.0;
 /// The flags of a material as a number, which old files keep and its content hashes.
 const TWO_SIDED_BIT: u32 = 1;
 const FLIP_GREEN_BIT: u32 = 2;
+const TRANSPARENT_BIT: u32 = 4;
 
 /// A texture that a material can have.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -102,6 +103,9 @@ pub struct Params {
     pub double_sided: bool,
     /// The normal map has its green going down, as Direct3D has it.
     pub flip_green: bool,
+    /// Seen through: it covers what is behind it by `opacity` times the alpha of its colour.
+    pub transparent: bool,
+    pub opacity: f32,
 }
 
 impl Default for Params {
@@ -115,6 +119,9 @@ impl Default for Params {
             cutoff: 0.0,
             double_sided: false,
             flip_green: false,
+            transparent: false,
+            // Seen only once `transparent` is, which then shows at once.
+            opacity: 0.5,
         }
     }
 }
@@ -130,6 +137,7 @@ impl Params {
         let [least, most] = TILING_RANGE;
         self.tiling = self.tiling.map(|times| times.clamp(least, most));
         self.cutoff = unit(self.cutoff);
+        self.opacity = unit(self.opacity);
         self
     }
 }
@@ -172,8 +180,13 @@ impl Pbr {
         out.floats(&[params.cutoff]);
         out.word(
             u32::from(params.double_sided) * TWO_SIDED_BIT
-                + u32::from(params.flip_green) * FLIP_GREEN_BIT,
+                + u32::from(params.flip_green) * FLIP_GREEN_BIT
+                + u32::from(params.transparent) * TRANSPARENT_BIT,
         );
+        // An opaque material hashes as it did before there were others.
+        if params.transparent {
+            out.floats(&[params.opacity]);
+        }
         for map in &self.maps {
             match map {
                 Some(map) => {
@@ -201,7 +214,17 @@ impl Pbr {
             roughness: material.roughness,
             cutoff: material.cutoff,
             double_sided: material.double_sided,
+            transparent: material.transparent,
             ..Params::default()
+        };
+        // An opaque material keeps the opacity of a new one, which its file does not hold.
+        let params = Params {
+            opacity: if material.transparent {
+                material.opacity
+            } else {
+                params.opacity
+            },
+            ..params
         }
         .clamped();
         let of = |map: Option<u32>| map.and_then(|map| pictures.get(map as usize));

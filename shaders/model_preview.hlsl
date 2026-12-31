@@ -15,6 +15,7 @@ cbuffer Material : register(b1) {
     uint materialBits;
     float materialNormalStrength;
     float2 materialTiling;
+    float materialOpacity;
 };
 static const uint HAS_COLOR = 1;
 static const uint HAS_NORMAL = 2;
@@ -80,8 +81,8 @@ static const float LIGHT = 0.5;
 static const float3 MIRRORED_SKY = float3(0.52, 0.60, 0.68);
 static const float3 MIRRORED_GROUND = float3(0.20, 0.18, 0.14);
 
-// The colour on screen of a surface seen along `fromEye`.
-float4 previewLit(float3 base, float3 n, float rough, float metal, float3 fromEye) {
+// The colour, in linear light, of a surface seen along `fromEye`.
+float3 previewColor(float3 base, float3 n, float rough, float metal, float3 fromEye) {
     float3 view = -normalize(fromEye);
     float3 halfway = normalize(view + sun);
     // The normals of foliage can face away from the camera: they count as if they faced it.
@@ -102,11 +103,25 @@ float4 previewLit(float3 base, float3 n, float rough, float metal, float3 fromEy
     float3 matte = base * (1.0 - metal);
     float3 color = LIGHT * (SUNLIGHT * nl * (matte + highlight) + skylight(n) * matte) + around * mirrored;
     if (mode == MODE_WIREFRAME) color *= WIREFRAME_DIM;
-    return float4(display(color), 1.0);
+    return color;
 }
 
-float4 model_preview_ps(ModelSurface surface, bool front : SV_IsFrontFace) : SV_Target {
-    float3 base = saturate(baseColor(surface.uv));
+// The same on screen.
+float4 previewLit(float3 base, float3 n, float rough, float metal, float3 fromEye) {
+    return float4(display(previewColor(base, n, rough, metal, fromEye)), 1.0);
+}
+
+// The surface at a point of the model, with its colour in linear light.
+struct Surfacing {
+    float3 base;
+    float3 normal;
+    float rough;
+    float metal;
+};
+
+Surfacing surfacing(ModelSurface surface, bool front) {
+    Surfacing s;
+    s.base = saturate(baseColor(surface.uv));
     float2 uv = surface.uv * materialTiling;
     float4 roughTexel = roughnessMap.Sample(anisotropicWrap, uv);
     float4 metalTexel = metalMap.Sample(anisotropicWrap, uv);
@@ -115,13 +130,39 @@ float4 model_preview_ps(ModelSurface surface, bool front : SV_IsFrontFace) : SV_
     float rough = materialRoughness, metal = materialMetal;
     if (materialBits & HAS_ROUGHNESS) rough *= roughTexel[(materialBits >> ROUGHNESS_CHANNEL) & 3];
     if (materialBits & HAS_METAL) metal *= metalTexel[(materialBits >> METAL_CHANNEL) & 3];
-    rough = clamp(rough, 0.05, 1.0);
-    metal = saturate(metal);
+    s.rough = clamp(rough, 0.05, 1.0);
+    s.metal = saturate(metal);
     float3 n = dot(surface.normal, surface.normal) > 1e-8 ? normalize(surface.normal) : float3(0.0, 1.0, 0.0);
     float3 turned = inside(n, surface.fromEye);
     if (!front) n = turned;
     if (materialBits & HAS_NORMAL) n = bumped(n, surface.fromEye, surface.uv, bump, materialNormalStrength);
-    return previewLit(base, n, rough, metal, surface.fromEye);
+    s.normal = n;
+    return s;
+}
+
+float4 model_preview_ps(ModelSurface surface, bool front : SV_IsFrontFace) : SV_Target {
+    Surfacing s = surfacing(surface, front);
+    return previewLit(s.base, s.normal, s.rough, s.metal, surface.fromEye);
+}
+
+// A transparent surface, blended over what was drawn as `color + behind * (1 - alpha)`, as
+// `seeThrough` of model.hlsl does it in the scene, but the blend here is that of the
+// colours on screen.
+float4 model_preview_glass_ps(ModelSurface surface, bool front : SV_IsFrontFace) : SV_Target {
+    // Glass seen from behind turns its whole normal, or each triangle of a curved pane
+    // would show.
+    if (!front) surface.normal = -surface.normal;
+    Surfacing s = surfacing(surface, true);
+    float cover = materialOpacity;
+    if (materialBits & HAS_COLOR) cover *= colorMap.Sample(anisotropicWrap, surface.uv * materialTiling).a;
+    cover = saturate(cover);
+    float nv = abs(dot(s.normal, normalize(surface.fromEye)));
+    float mirrored = (0.04 + 0.96 * pow(1.0 - saturate(nv), 5.0)) * (1.0 - s.rough);
+    // The body of the surface fades with its opacity, but not what it mirrors.
+    float3 base = s.base * lerp(cover, 1.0, s.metal);
+    cover = max(cover + (1.0 - cover) * mirrored, 1.0 / 255.0);
+    float3 color = previewColor(base, s.normal, s.rough, s.metal, surface.fromEye);
+    return float4(display(color / cover) * cover, cover);
 }
 
 // A level of voxels, as `model_voxel_ps` in model.hlsl draws it, both sides of its box so

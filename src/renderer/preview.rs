@@ -192,6 +192,9 @@ enum Depth {
     Written,
     /// The edges of the triangles, over the triangles themselves.
     Wireframe,
+    /// A transparent surface: hidden by what was written, and blended over it as
+    /// `color + behind * (1 - alpha)`.
+    Blended,
 }
 
 unsafe fn pipeline(
@@ -213,6 +216,18 @@ unsafe fn pipeline(
         LogicOp: D3D12_LOGIC_OP_NOOP,
         RenderTargetWriteMask: D3D12_COLOR_WRITE_ENABLE_ALL.0 as u8,
         ..Default::default()
+    };
+    let blend = if matches!(depth, Depth::Blended) {
+        D3D12_RENDER_TARGET_BLEND_DESC {
+            BlendEnable: true.into(),
+            DestBlend: D3D12_BLEND_INV_SRC_ALPHA,
+            // The picture stays opaque.
+            SrcBlendAlpha: D3D12_BLEND_ZERO,
+            DestBlendAlpha: D3D12_BLEND_ONE,
+            ..blend
+        }
+    } else {
+        blend
     };
     let stencil = D3D12_DEPTH_STENCILOP_DESC {
         StencilFailOp: D3D12_STENCIL_OP_KEEP,

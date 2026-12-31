@@ -20,6 +20,8 @@ A material says what a surface is made of. The library keeps each one as a `.mat
 | Relief (strength of the normal map) | 0 to 4 | 1 |
 | Tiling across and down | 0.01 to 100 | 1 |
 | Cut out under (alpha) | 0 to 1; 0 cuts nothing | 0 |
+| Transparent | yes or no: the surface is seen through ([RENDERING](RENDERING.md#transparency)) | no |
+| Opacity, of a transparent material | 0 to 1; multiplies the alpha of the colour picture | 0.5 |
 | Two-sided, Green down | yes or no | no |
 
 A slot that gets its first texture sets the number that multiplies it to 1 (white for the colour). Roughness and metallic also keep the channel that they read, for a texture of packed channels.
@@ -39,6 +41,8 @@ tiling = [2.0, 2.0]
 cutoff = 0.0
 double_sided = false
 green_down = false
+transparent = true             # this key and the next only for a transparent material
+opacity = 0.4
 
 [maps.base_color]              # or normal, roughness, metallic
 texture = "51c09a77e2b4d310"  # Limestone color

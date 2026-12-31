@@ -3,7 +3,7 @@
 
 use super::{value, Outcome, Warnings};
 use crate::models::{
-    model::{Material, Picture},
+    model::{Level, Material, Picture},
     picture::{combine, decode, shrink, Channel, Content},
 };
 use glam::Vec3;
@@ -27,6 +27,33 @@ struct Texture {
 }
 
 impl Texture {
+    /// What a texel of the connected channel gives.
+    fn value(&self, texel: u8) -> f32 {
+        f32::from(texel) / 255.0 * self.scale[self.channel] + self.bias[self.channel]
+    }
+
+    /// Whether, of the texels that `triangles` of these coordinates wear, much of what the
+    /// connected channel does not leave out is neither clear nor opaque.
+    fn is_seen_through(&self, triangles: impl Iterator<Item = [[f32; 2]; 3]>) -> bool {
+        let size = self.picture.size.map(|side| side as usize);
+        let mut worn = vec![false; size[0] * size[1]];
+        for uv in triangles {
+            wear(uv, size, &mut worn);
+        }
+        let texels = self.picture.rgba.iter().skip(self.channel).step_by(4);
+        let (mut seen, mut partly) = (0_usize, 0_usize);
+        for value in texels
+            .zip(worn)
+            .filter(|&(_, worn)| worn)
+            .map(|(&texel, _)| self.value(texel))
+            .filter(|&value| value > 0.05)
+        {
+            seen += 1;
+            partly += usize::from(value < 0.95);
+        }
+        4 * partly > seen
+    }
+
     fn channel(&self, index: usize) -> Channel<'_> {
         Channel::Of {
             picture: &self.picture,
@@ -49,6 +76,41 @@ impl Texture {
     }
 }
 
+/// Marks the texels of a picture of `size` that a triangle of these coordinates wears:
+/// those whose centre it covers, and those under its corners. The picture repeats.
+fn wear(uv: [[f32; 2]; 3], size: [usize; 2], worn: &mut [bool]) {
+    let [width, height] = size.map(|side| side as i64);
+    let corners = uv.map(|[u, v]| [u * size[0] as f32, v * size[1] as f32]);
+    let mut mark = |x: i64, y: i64| {
+        worn[(y.rem_euclid(height) * width + x.rem_euclid(width)) as usize] = true;
+    };
+    for [x, y] in corners {
+        mark(x.floor() as i64, y.floor() as i64);
+    }
+    // A triangle over many repeats of the picture is looked at over one of them.
+    let span = |axis: usize, side: i64| {
+        let low = corners.iter().map(|c| c[axis]).fold(f32::MAX, f32::min);
+        let high = corners.iter().map(|c| c[axis]).fold(f32::MIN, f32::max);
+        let low = low.floor() as i64;
+        low..(high.ceil() as i64).min(low.saturating_add(side))
+    };
+    // Twice the area on each side of an edge, of the same sign inside, whichever way the
+    // corners turn.
+    let edge = |a: [f32; 2], b: [f32; 2], x: f32, y: f32| {
+        (b[0] - a[0]) * (y - a[1]) - (b[1] - a[1]) * (x - a[0])
+    };
+    let [a, b, c] = corners;
+    for y in span(1, height) {
+        for x in span(0, width) {
+            let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
+            let sides = [edge(a, b, px, py), edge(b, c, px, py), edge(c, a, px, py)];
+            if sides.iter().all(|&s| s >= 0.0) || sides.iter().all(|&s| s <= 0.0) {
+                mark(x, y);
+            }
+        }
+    }
+}
+
 pub struct Materials {
     stage: usd::Stage,
     time: usd::TimeCode,
@@ -57,6 +119,8 @@ pub struct Materials {
     materials: Vec<Material>,
     /// The name of the texture coordinates of each material.
     coordinates: Vec<Option<String>>,
+    /// The opacity of the materials that may be transparent, by their index.
+    masks: Vec<(u32, Texture)>,
     pictures: Vec<Picture>,
     picture_keys: Vec<String>,
     /// The files already decoded, by path and whether they are colours. `None` for
@@ -78,6 +142,7 @@ impl Materials {
             known: HashMap::new(),
             materials: Vec::new(),
             coordinates: Vec::new(),
+            masks: Vec::new(),
             pictures: Vec::new(),
             picture_keys: Vec::new(),
             files: HashMap::new(),
@@ -90,6 +155,28 @@ impl Materials {
 
     pub fn coordinates(&self, material: u32) -> &Option<String> {
         &self.coordinates[material as usize]
+    }
+
+    /// Makes transparent the materials that are cut out for want of a threshold but whose
+    /// opacity, where the triangles of `levels` wear it, is partial for much of it, as that
+    /// of tinted glass. The rest of a picture that materials share does not count.
+    pub fn tell_glass_apart(&mut self, levels: &[Level]) {
+        for (material, mask) in std::mem::take(&mut self.masks) {
+            let triangles = levels.iter().flat_map(|level| {
+                let parts = level.parts.iter().filter(move |p| p.material == material);
+                parts.flat_map(move |part| {
+                    let indices = &level.indices[part.first as usize..][..part.count as usize];
+                    indices.as_chunks::<3>().0.iter().map(move |triangle| {
+                        [0, 1, 2].map(|i| level.vertices[triangle[i] as usize].uv)
+                    })
+                })
+            });
+            if mask.is_seen_through(triangles) {
+                let material = &mut self.materials[material as usize];
+                material.cutoff = 0.0;
+                material.transparent = true;
+            }
+        }
     }
 
     pub fn finish(self) -> (Vec<Material>, Vec<Picture>) {
@@ -190,31 +277,28 @@ impl Materials {
         // Many tools connect the opacity of pictures that are all opaque.
         let mask = opacity.filter(|mask| {
             let read = mask.channel;
-            let opaque = |a: u8| f32::from(a) / 255.0 * mask.scale[read] + mask.bias[read] > 0.98;
             !mask
                 .picture
                 .rgba
                 .iter()
                 .skip(read)
                 .step_by(4)
-                .all(|&a| opaque(a))
+                .all(|&a| mask.value(a) > 0.98)
         });
         if mask.is_some() {
+            // With a threshold, the material is cut out. Without one it is cut out at
+            // half, until `tell_glass_apart` has seen what its triangles wear of it.
             material.cutoff = if threshold > 0.0 {
                 threshold.min(1.0)
             } else {
-                warnings.add(format!(
-                    "The material {name} is partly transparent and is cut out instead."
-                ));
                 0.5
             };
-        } else if self
+        } else if let Some(opacity) = self
             .number::<f32>(&surface.opacity_input())?
-            .is_some_and(|opacity| opacity < 1.0)
+            .filter(|&opacity| opacity < 1.0)
         {
-            warnings.add(format!(
-                "The material {name} is transparent and is drawn opaque."
-            ));
+            material.transparent = true;
+            material.opacity = opacity.max(0.0);
         }
 
         let coordinates = [&color, &normal, &roughness, &metal, &mask]
@@ -288,7 +372,11 @@ impl Materials {
                 [Channel::Value(255), green, blue, Channel::Value(255)],
             ));
         }
-        Ok(self.add(key, material, coordinates))
+        let index = self.add(key, material, coordinates);
+        if let Some(mask) = mask.filter(|_| threshold <= 0.0) {
+            self.masks.push((index, mask));
+        }
+        Ok(index)
     }
 
     /// The index of the picture made of `channels`, which `key` describes.

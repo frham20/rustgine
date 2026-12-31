@@ -17,6 +17,7 @@ use crate::{
     biomes::biome::Biome,
     renderer::{RenderMode, Renderer},
     roads::network::{Place, RoadNetwork, Style, Surface},
+    scene::TransparencyQuality,
     terrain::{
         generator::{generate, GeneratorParams, Progress},
         ground::TilingMethod,
@@ -497,12 +498,31 @@ impl Measure {
                 }
             }
         }
+        // The quality of the transparency, by the first word of its name in the panel.
+        if let Ok(name) = std::env::var("RG_TRANSPARENCY") {
+            let names = ["low", "medium", "high", "ultra"];
+            match names.iter().position(|&known| known == name) {
+                Some(at) => {
+                    let mut transparency = renderer.transparency();
+                    transparency.quality = TransparencyQuality::ALL[at];
+                    unsafe { renderer.set_transparency(transparency)? };
+                }
+                None => eprintln!("RG_TRANSPARENCY: low, medium, high or ultra"),
+            }
+        }
         if let Ok(off) = std::env::var("RG_OFF") {
             for name in off.split(',') {
                 match name.trim() {
                     "clouds" => renderer.effects().clouds = false,
                     "god_rays" => renderer.effects().god_rays = false,
                     "lights" => renderer.effects().lights = false,
+                    "transparency" => {
+                        let mut transparency = renderer.transparency();
+                        transparency.enabled = false;
+                        if let Err(error) = unsafe { renderer.set_transparency(transparency) } {
+                            eprintln!("Transparency change failed: {error}");
+                        }
+                    }
                     "dof" => renderer.dof().enabled = false,
                     "details" => {
                         for layer in &mut state.map.ground.layers {

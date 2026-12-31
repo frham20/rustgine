@@ -72,6 +72,10 @@ Enabled (off), near and far distance 0.3 to 20 000 m (5 and 100), transition 0 t
 
 What is nearer than the near distance or farther than the far one blurs into the shape of the aperture, which bright points show (bokeh); everything between the two is sharp. Distances are metres along the view. The blur comes in smoothly past each of them and is full, at the blur size, at the near distance divided by 1 + transition and at the far distance times it: at 100 %, at half the near distance and at twice the far one. At 0 % it starts at once. The sky is beyond the far distance. The panel keeps the near distance at or before the far one. The water counts at its surface. In the editor view and in Play, not in the test patch of the biome editor, the previews or the wireframe modes. A blurred Sun draws a fainter star. With upscaling on, it runs after FSR, at the size of the picture.
 
+## Transparency — `TransparencySettings` (`scene.rs`), `renderer/transparency.rs`, `transparency.hlsl`
+
+Settings › Transparency: **Enabled** (on; off draws the transparent materials opaque and frees their targets) and **Quality**: Low (weighted blend), Medium (8 layers), High (16 layers, the default), Ultra (32 layers). `RG_OFF=transparency`. How it is drawn and what it costs in memory: [RENDERING](RENDERING.md#transparency).
+
 ## Rendering, camera, HDR
 
 Max FPS 30 to 2 000 (60), shadow map 512 to 4096 (2048), terrain detail 256 to 768 cells around the camera drawn whole (256; RG: `RG_DETAIL`), camera speed (from the map size), Fly or Orbit camera in the Viewport ([EDITOR](EDITOR.md#camera-and-viewport)), HDR interface white and scene white 80 to 480 nits, peak 200 to 10 000 nits, with a calibration window (`ui/hdr_panel.rs`). Rendering mode Standard, Wireframe, Wireframe only.

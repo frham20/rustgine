@@ -70,6 +70,8 @@ cbuffer Frame : register(b0) {
     // march them all.
     column_major float4x4 previousViewProjection;
     float4 cloudReuse;
+    // How many fragments the pool of the transparent surfaces holds, then three unused.
+    uint4 transparencyRoom;
 };
 cbuffer ShadowPass : register(b3) { uint shadowSlice; }
 

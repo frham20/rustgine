@@ -52,6 +52,18 @@ const GREEN_DOWN: u32 = 16;
 const ROUGHNESS_CHANNEL: u32 = 8;
 const METAL_CHANNEL: u32 = 10;
 
+/// What the draws of the models are part of.
+#[derive(Clone, Copy)]
+pub(super) enum Drawing {
+    Shadow,
+    Surfaces(SurfacePass),
+    /// The transparent surfaces, drawn over the lit scene into their weighted blend, or
+    /// with `layered` into the lists of the pixels.
+    Glass {
+        layered: bool,
+    },
+}
+
 /// The root parameter of the placements, `t2`.
 const PLACEMENTS_ROOT: u32 = 4;
 /// The least that the buffer of the placements holds.
@@ -67,6 +79,7 @@ struct MaterialConstants {
     bits: u32,
     normal_strength: f32,
     tiling: [f32; 2],
+    opacity: f32,
 }
 const _: () = assert!(size_of::<MaterialConstants>() == 4 * MODEL_CONSTANTS as usize);
 
@@ -75,6 +88,8 @@ struct Look {
     /// The pictures of the material, by the place of their table in the heap.
     slot: usize,
     faces: ModelFaces,
+    /// Drawn with the transparent surfaces, while they are drawn apart.
+    transparent: bool,
     constants: MaterialConstants,
 }
 
@@ -173,6 +188,8 @@ pub struct Models {
     /// The copies as the upscaling last saw them, and the places of those that moved
     /// since, a buffer for each frame in flight.
     motion: motion::History,
+    /// Whether transparent materials are seen through; else they are drawn opaque.
+    see_through: bool,
 }
 
 fn capacity(buffer: &Option<ID3D12Resource>) -> u64 {
@@ -209,6 +226,7 @@ impl Models {
             written: Default::default(),
             motion: Default::default(),
             read: None,
+            see_through: true,
         }
     }
 
@@ -450,8 +468,7 @@ impl Models {
     }
 
     /// Draws the copies of a model that the forest scatters and culled for `view`: a draw
-    /// for each part of each level, from `commands`. `pass` is `None` for the shadows. The
-    /// copies and their list are bound.
+    /// for each part of each level, from `commands`. The copies and their list are bound.
     #[allow(clippy::too_many_arguments)]
     pub(super) unsafe fn draw_scattered(
         &self,
@@ -461,14 +478,14 @@ impl Models {
         signature: &ID3D12CommandSignature,
         commands: &ID3D12Resource,
         (view, views): (usize, usize),
-        pass: Option<SurfacePass>,
+        drawing: Drawing,
     ) {
         let Some(ready) = self.ready(id) else {
             return;
         };
-        let projection = match pass {
-            Some(_) => Projection::Camera,
-            None => Projection::Shadow,
+        let projection = match drawing {
+            Drawing::Shadow => Projection::Shadow,
+            Drawing::Surfaces(_) | Drawing::Glass { .. } => Projection::Camera,
         };
         list.SetGraphicsRoot32BitConstant(PASS_CONSTANT_ROOT, projection as u32, 0);
         let mut set = None;
@@ -480,21 +497,11 @@ impl Models {
                 |material| self.worn(ready, material, None),
                 (level, ModelMotion::Scattered),
                 [MODEL_PICTURES_ROOT, MODEL_MATERIAL_ROOT],
-                // The shadow of a billboard is cut out of its atlas.
-                |faces| {
-                    pass.is_some()
-                        || matches!(
-                            faces,
-                            ModelFaces::Cutout | ModelFaces::Billboard | ModelFaces::Voxels
-                        )
-                },
+                &|look, motion| self.pipeline(look, motion, drawing),
+                |faces| needs_material(faces, drawing),
                 &mut set,
-                &|faces, motion| match pass {
-                    Some(pass) => self.pipes.surface(faces, motion, pass),
-                    None => self.pipes.shadow(faces, motion),
-                },
-                |_| {
-                    if part < ready.gpu.part_count as usize {
+                |_, drawn| {
+                    if drawn && part < ready.gpu.part_count as usize {
                         let at = (part * views + view) as u64 * u64::from(INDEXED_INSTANCE_STRIDE);
                         list.ExecuteIndirect(signature, 1, commands, at, None, 0);
                     }
@@ -502,6 +509,50 @@ impl Models {
                 },
             );
         }
+    }
+
+    /// The pipeline that draws a part that wears `look`, or none if `drawing` leaves it
+    /// out.
+    fn pipeline(
+        &self,
+        look: &Look,
+        motion: ModelMotion,
+        drawing: Drawing,
+    ) -> Option<&ID3D12PipelineState> {
+        let apart = look.transparent && self.see_through;
+        match drawing {
+            Drawing::Shadow => (!apart).then(|| self.pipes.shadow(look.faces, motion)),
+            // The edges of what is seen through show with the others.
+            Drawing::Surfaces(pass @ SurfacePass::Wireframe) => {
+                Some(self.pipes.surface(look.faces, motion, pass))
+            }
+            Drawing::Surfaces(pass) => {
+                (!apart).then(|| self.pipes.surface(look.faces, motion, pass))
+            }
+            Drawing::Glass { layered } => apart.then(|| {
+                let two_sided = look.faces != ModelFaces::Front;
+                self.pipes.glass(motion, layered, two_sided)
+            }),
+        }
+    }
+
+    /// Takes whether transparent materials are seen through, which their shadows follow.
+    pub(super) fn set_see_through(&mut self, see_through: bool) {
+        self.changed |= see_through != self.see_through;
+        self.see_through = see_through;
+    }
+
+    /// Whether a model wears a material that is seen through.
+    pub(super) fn has_glass(&self, id: ModelId) -> bool {
+        self.see_through
+            && self.ready(id).is_some_and(|ready| {
+                (0..ready.looks.len()).any(|at| self.worn(ready, at, None).transparent)
+            })
+    }
+
+    /// Whether the camera sees a copy that does, among those that are not scattered.
+    pub(super) fn glass_in_view(&self) -> bool {
+        (self.batches.camera().iter()).any(|batch| self.has_glass(batch.model))
     }
 
     /// The box of a model, if it is there.
@@ -666,23 +717,25 @@ impl Models {
         Ok(())
     }
 
-    unsafe fn draw_batches<'a>(
+    unsafe fn draw_batches(
         &self,
         list: &ID3D12GraphicsCommandList,
         heap: &Descriptors,
         batches: &[Batch],
-        projection: Projection,
-        pipeline: impl Fn(ModelFaces, ModelMotion) -> &'a ID3D12PipelineState,
+        drawing: Drawing,
     ) {
         let (Some(places), false) = (&self.read, batches.is_empty()) else {
             return;
+        };
+        let projection = match drawing {
+            Drawing::Shadow => Projection::Shadow,
+            Drawing::Surfaces(_) | Drawing::Glass { .. } => Projection::Camera,
         };
         let address = places.GetGPUVirtualAddress();
         let list_at = (self.batches.placements.len() * size_of::<Placement>()) as u64;
         list.SetGraphicsRootShaderResourceView(PLACEMENTS_ROOT, address);
         list.SetGraphicsRootShaderResourceView(TREE_LIST_ROOT, address + list_at);
         list.SetGraphicsRoot32BitConstant(PASS_CONSTANT_ROOT, projection as u32, 0);
-        let shadow = matches!(projection, Projection::Shadow);
         let mut set = None;
         for batch in batches {
             let Some(ready) = self.ready(batch.model) else {
@@ -701,17 +754,14 @@ impl Models {
                 |material| self.worn(ready, material, None),
                 (batch.level, motion),
                 [MODEL_PICTURES_ROOT, MODEL_MATERIAL_ROOT],
-                // The shadow of what is not cut out has no pixel shader.
-                |faces| {
-                    !shadow
-                        || matches!(
-                            faces,
-                            ModelFaces::Cutout | ModelFaces::Billboard | ModelFaces::Voxels
-                        )
-                },
+                &|look, motion| self.pipeline(look, motion, drawing),
+                |faces| needs_material(faces, drawing),
                 &mut set,
-                &pipeline,
-                |part| list.DrawIndexedInstanced(part.count, copies, part.first, 0, 0),
+                |part, drawn| {
+                    if drawn {
+                        list.DrawIndexedInstanced(part.count, copies, part.first, 0, 0);
+                    }
+                },
             );
         }
     }
@@ -729,14 +779,15 @@ impl Models {
 
     /// Draws one copy of a level of a model with the pipelines of someone else, whose
     /// root parameters for the pictures and for the material are `roots`. With
-    /// `instead`, all of it wears that material of the library.
+    /// `instead`, all of it wears that material of the library. `pipeline` is told the
+    /// faces of each part and whether it is transparent, and leaves it out with none.
     pub(super) unsafe fn draw_alone<'a>(
         &self,
         list: &ID3D12GraphicsCommandList,
         heap: &Descriptors,
         (id, level, instead): (ModelId, usize, Option<MaterialId>),
         roots: [u32; 2],
-        pipeline: impl Fn(ModelFaces) -> &'a ID3D12PipelineState,
+        pipeline: impl Fn(ModelFaces, bool) -> Option<&'a ID3D12PipelineState>,
     ) {
         let ready = self.ready(id);
         if let Some(ready) = ready.filter(|ready| level < ready.gpu.levels.len()) {
@@ -746,10 +797,14 @@ impl Models {
                 |material| self.worn(ready, material, instead),
                 (level, ModelMotion::Rest),
                 roots,
+                &|look, _| pipeline(look.faces, look.transparent),
                 |_| true,
                 &mut None,
-                &|faces, _| pipeline(faces),
-                |part| list.DrawIndexedInstanced(part.count, 1, part.first, 0, 0),
+                |part, drawn| {
+                    if drawn {
+                        list.DrawIndexedInstanced(part.count, 1, part.first, 0, 0);
+                    }
+                },
             );
         }
     }
@@ -761,9 +816,18 @@ impl Models {
         pass: SurfacePass,
     ) {
         let batches = self.batches.camera();
-        self.draw_batches(list, heap, batches, Projection::Camera, |faces, motion| {
-            self.pipes.surface(faces, motion, pass)
-        });
+        self.draw_batches(list, heap, batches, Drawing::Surfaces(pass));
+    }
+
+    /// Draws what the camera sees of the transparent surfaces, as `Drawing::Glass`.
+    pub(super) unsafe fn glass(
+        &self,
+        list: &ID3D12GraphicsCommandList,
+        heap: &Descriptors,
+        layered: bool,
+    ) {
+        let batches = self.batches.camera();
+        self.draw_batches(list, heap, batches, Drawing::Glass { layered });
     }
 
     /// Draws into the shadow map of a cascade the copies that stand still, or with
@@ -775,14 +839,23 @@ impl Models {
         cascade: usize,
     ) {
         let batches = self.batches.shadow(cascade);
-        self.draw_batches(list, heap, batches, Projection::Shadow, |faces, motion| {
-            self.pipes.shadow(faces, motion)
-        });
+        self.draw_batches(list, heap, batches, Drawing::Shadow);
     }
 }
 
+/// Whether the pixels of such faces read their material: the shadow of what is not cut out
+/// has no pixel shader.
+fn needs_material(faces: ModelFaces, drawing: Drawing) -> bool {
+    !matches!(drawing, Drawing::Shadow)
+        || matches!(
+            faces,
+            ModelFaces::Cutout | ModelFaces::Billboard | ModelFaces::Voxels
+        )
+}
+
 impl Ready {
-    /// Draws copies of a level, a draw for each of its materials, which `issue` records.
+    /// Draws copies of a level, a draw for each of its materials, which `issue` records:
+    /// it is told of every part, and whether to draw it, as `pipeline` leaves out some.
     /// `looks` says which faces need their material, and `set` holds those whose pipeline
     /// is set.
     #[allow(clippy::too_many_arguments)]
@@ -793,10 +866,10 @@ impl Ready {
         worn: impl Fn(usize) -> &'b Look,
         (level, motion): (usize, ModelMotion),
         [pictures_root, material_root]: [u32; 2],
+        pipeline: &impl Fn(&Look, ModelMotion) -> Option<&'a ID3D12PipelineState>,
         looks: impl Fn(ModelFaces) -> bool,
         set: &mut Option<(ModelFaces, ModelMotion)>,
-        pipeline: &impl Fn(ModelFaces, ModelMotion) -> &'a ID3D12PipelineState,
-        mut issue: impl FnMut(&Part),
+        mut issue: impl FnMut(&Part, bool),
     ) {
         let level = &self.gpu.levels[level];
         list.IASetVertexBuffers(
@@ -828,8 +901,12 @@ impl Ready {
         }));
         for part in &level.parts {
             let look = worn(part.material as usize);
+            let Some(state) = pipeline(look, motion) else {
+                issue(part, false);
+                continue;
+            };
             if *set != Some((look.faces, motion)) {
-                list.SetPipelineState(pipeline(look.faces, motion));
+                list.SetPipelineState(state);
                 *set = Some((look.faces, motion));
             }
             if looks(look.faces) {
@@ -844,7 +921,7 @@ impl Ready {
                     0,
                 );
             }
-            issue(part);
+            issue(part, true);
         }
     }
 }
@@ -865,6 +942,8 @@ impl Look {
             roughness: material.roughness,
             cutoff: material.cutoff,
             double_sided: material.double_sided,
+            transparent: material.transparent,
+            opacity: material.opacity,
             ..Params::default()
         };
         // Its surface has the roughness in the green and the metal in the blue.
@@ -876,6 +955,7 @@ impl Look {
             Shading::Billboard => look.faces = ModelFaces::Billboard,
             Shading::Surface => {}
         }
+        look.transparent &= material.shading == Shading::Surface;
         look
     }
 
@@ -902,6 +982,7 @@ impl Look {
         let mut look = Self {
             slot,
             faces: ModelFaces::Front,
+            transparent: false,
             constants: MaterialConstants {
                 color: [0.0; 3],
                 metal: 0.0,
@@ -910,6 +991,7 @@ impl Look {
                 bits,
                 normal_strength: 0.0,
                 tiling: [1.0; 2],
+                opacity: 1.0,
             },
         };
         look.apply(params);
@@ -926,6 +1008,7 @@ impl Look {
         } else {
             ModelFaces::Front
         };
+        self.transparent = params.transparent;
         self.constants = MaterialConstants {
             color: params.color,
             metal: params.metal,
@@ -934,6 +1017,7 @@ impl Look {
             bits: bits | if params.flip_green { GREEN_DOWN } else { 0 },
             normal_strength: params.normal_strength,
             tiling: params.tiling,
+            opacity: params.opacity,
         };
     }
 }

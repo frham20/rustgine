@@ -176,8 +176,12 @@ impl Models {
                 [mover.first, mover.count].as_ptr().cast(),
                 0,
             );
+            // What is seen through leaves the pixels to what is behind it.
             for part in &level.parts {
-                list.DrawIndexedInstanced(part.count, 1, part.first, 0, 0);
+                let look = self.worn(ready, part.material as usize, None);
+                if !(look.transparent && self.see_through) {
+                    list.DrawIndexedInstanced(part.count, 1, part.first, 0, 0);
+                }
             }
         }
         Ok(())

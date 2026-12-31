@@ -7,7 +7,7 @@ use super::{
     layout::{
         BUFFER_COUNT, CLOUD_SHADOW_RTV, CLOUD_SHADOW_SIZE, CLOUD_SHADOW_SRV, HORIZON_RTV,
         HORIZON_SIZE, HORIZON_SRV, MOVING_SHADOW_DSV, MOVING_SHADOW_SRV, OVERLAY_SRV, PICTURE_DSV,
-        SAMPLE_STATE, VIEW_RTV,
+        REACTIVE_RTV, SAMPLE_STATE, VIEW_RTV,
     },
     map_sync::MapSync,
     models::MovingShadow,
@@ -113,7 +113,7 @@ impl World {
         let rtv = Descriptors::new(
             device,
             D3D12_DESCRIPTOR_HEAP_TYPE_RTV,
-            HORIZON_RTV as u32 + 1,
+            REACTIVE_RTV as u32 + 1,
         )?;
         let dsv = Descriptors::new(
             device,

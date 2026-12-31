@@ -30,6 +30,7 @@
 | 11 | Deferred lighting and sky; the Sun and the entities' lights are in `shadeSurface` | `lighting_pass` | `deferred_ps` | wireframe only (the lights: none sent, or the effect off) | `lighting` |
 | 12 | Water colour | `water_pass` (copies the scene first) | `water_ps` | no water in view | `lighting` |
 | 13 | Beams of sunlight: march, then lay over the scene | `god_ray_passes` | `god_rays_march_ps`, `god_rays_ps` | god rays off, intensity or samples 0, Sun at the horizon, wireframe only | `lighting` |
+| 13b | Transparent surfaces of the models, drawn in any order, then put together over the scene ([below](#transparency)) | `World::glass_pass` (`renderer/transparency.rs`) | `model_glass_ps` or `model_glass_layered_ps`, then `transparency_weighted_ps` or `transparency_layered_ps` | transparency off, no transparent surface in view, wireframe only | `lighting` |
 | 14 | Wireframe over the picture | `scene_pass` | `wireframe_ps` | mode Standard | `lighting` |
 | 15 | Upscaling: the motion of each pixel since the last frame, from the depth, then from the models that moved, then FSR | `World::upscale` | `motion_camera_ps`, `motion_model_vs`, `motion_posed_vs`, `motion_model_ps`, FSR's own | upscaling off | `output` |
 | 16 | Depth of field: circle of confusion at half size, gather, tent, and over the scene | `depth_of_field_passes` | `dof.hlsl` | off (the default), wireframe modes, test patch | `output` |
@@ -65,6 +66,21 @@ The first frame of a view marches every texel of `clouds` (`clouds_ps`). Each fr
 
 The march is bound by its longest rays more than by the number of texels, so a quarter of the texels costs about 60 % of them all.
 
+## Transparency
+
+A material that is **Transparent** ([MATERIALS](MATERIALS.md)) is left out of the G-buffer, the depth, the shadow maps and the motion vectors, and drawn after the scene is lit (pass 13b), with the depth test and no depth write. `seeThrough` (`model.hlsl`) lights it as the deferred pass lights the other surfaces (`shadeSurface`, the air, the water in front of it) and returns its colour already scaled by the share of the pixel that it covers: its opacity times the alpha of its colour picture. The body fades with the opacity; what it mirrors does not, and covers more at grazing angles. Its cutout still cuts, and a two-sided material shows both faces. Seen from behind, a transparent face turns its whole normal, where an opaque one turns only the part of it along the face (`inside`, `bump.hlsli`), which would show each triangle of a curved pane.
+
+The order of the triangles does not matter (`transparency.hlsli`, `transparency.hlsl`). The quality (Settings › Transparency, `TransparencyQuality`) is one of:
+
+| Quality | How | Extra video memory, a pixel of the scene |
+|---|---|---|
+| Low (weighted blend) | a sum weighted by depth and the share that the surfaces let through (McGuire and Bavoil, 2013). The colour of a front layer and of what is behind it mix, the more so when their depths are close | 11 bytes: the two targets of the blend and the mask for FSR |
+| Medium, High (default), Ultra | each fragment goes into a list of its pixel; the resolve sorts the 8, 16 or 32 nearest and blends the farther ones together behind them | 15 bytes, and a pool of 16 bytes a fragment for 2, 4 or 8 fragments a pixel on average |
+
+The pool is shared by all pixels and holds at most 2^24 fragments (256 MB). At 1920 × 1080, High takes 133 MB of pool. A fragment that finds it full goes into the weighted blend, which the resolve lays behind the list. The resolve reads at most 256 fragments of a pixel, and empties the lists as it reads them. The targets and the pool are made the first time a transparent surface is in view and again when the size or the quality changes, so a scene without any costs nothing. Off (`RG_OFF=transparency`), these materials are drawn opaque, as the other surfaces.
+
+The resolve also writes a reactive mask (the share that is covered, at most 0.9) for FSR, which has no motion vector for these surfaces.
+
 ## Targets (`renderer/targets.rs`)
 
 | Target | Format | Size |
@@ -76,6 +92,8 @@ The march is bound by its longest rays more than by the number of texels, so a q
 | `water`: normal x/z, distance along view, kind | `R32G32B32A32_FLOAT` | scene |
 | `clouds`: premultiplied light, transmittance; how far the march of each texel went; a copy of both from the last frame | RGBA16F, `R32_FLOAT` | scene / divisor (8, 4, 2, 1) |
 | the clouds marched this frame, and how far what they see lies | RGBA16F, `R16_FLOAT` | half of `clouds` |
+| transparency, made when it is first needed: weighted sum, share that goes through, reactive mask of FSR | RGBA16F, `R16_FLOAT`, `R8_UNORM` | scene |
+| lists of the transparent fragments (the layered qualities): first of each pixel, pool, count | `R32_UINT`, buffers of 16 bytes a fragment and of 4 bytes | scene; 2 to 8 fragments a pixel |
 | `god_rays`: lit and whole scattering, distance, mean sunlight | RGBA16F | scene / 4 |
 | `bloom` mips | RGBA16F | half of the picture and down |
 | `motion` of the upscaling: from a pixel to where it was, in coordinates of the picture | `R16G16_FLOAT` | scene |
@@ -115,16 +133,17 @@ Main graphics root signature (`pipeline.rs`, `signature`):
 | 12 to 15 | `CLOUD_SHADOW_ROOT`, `LANDFORMS_ROOT`, `WATER_SURFACE_ROOT`, `WATER_CLOUDS_ROOT` | tables `t15`, `t16`, `t18`, `t19` |
 | 16 | `TREE_LIST_ROOT` | root SRV `t14`: the indices of the trees that the culling kept at the level and view being drawn, or of the first place of each copy of the models |
 | 17 | `MODEL_PICTURES_ROOT` | table `t22` to `t25`: the colour, the normals, the roughness and the metal of a model's material |
-| 18 | `MODEL_MATERIAL_ROOT` | ten constants `b4`: the rest of that material |
+| 18 | `MODEL_MATERIAL_ROOT` | eleven constants `b4`: the rest of that material |
 | 19 | `GROUND_PICTURES_ROOT` | table `t201` to `t344`: the colours, normals and roughness of the materials of the 16 layers of the ground, then of their near details and of their far ones, a table for each frame slot |
 | 20 | `GROUND_PAINT_ROOT` | table `t80`: the paint of the ground, for every stage |
 | 21 | `GRASS_PICTURES_ROOT` | table `t81` to `t200`: the colours (from `t81`), normals (`t121`) and roughness (`t161`) of the materials of the blades of grass and of the 4 plants of each of the 8 biomes of the ground, a table for each frame slot |
 | 22 | `CLOUD_HISTORY_ROOT` | table `t26` to `t29`: the clouds of the last frame and how far their march went, the texels marched in this one and how far what they see lies |
 | 23 | `HORIZON_ROOT` | table `t21`: the haze at the horizon |
+| 24 | `FRAGMENTS_ROOT` | table `u2` to `u4`: the lists of the transparent fragments |
 
 Static samplers: `s0` shadow comparison, `s1` anisotropic wrap, `s2` linear wrap (clouds), `s3` anisotropic clamp (landforms, normals of the ground, bloom).
 
-Other root signatures: normals of the ground (`NormalPass` in `terrain/surface.rs`, with a heap of its own, when the relief changes), forest compute (`Pipelines::new`: `forest_root` for the anchoring, which reads the ground through `terrain_surface_table`, `cull_root` for the culling, which reads the stands, the trees and the parts of a model, and writes the counts, the lists and the commands), grass compute (`grass/compute.rs`), overlay (`renderer/overlay.rs`), previews (`renderer/preview.rs`: constants `b0`, constants `b1` with whether needles are drawn, the material of a model or the view of a texture, table `t0`–`t2` with the needle card, the bark colour and the bark normal, the pictures of that material, or that texture; static samplers `s0` linear clamp, `s1` anisotropic wrap).
+Other root signatures: the resolve of the transparency (`ResolvePipelines`: one constant `b0`, a table `t0`, `t1` of the two targets of the blend, a table `u2` to `u4` of the lists), normals of the ground (`NormalPass` in `terrain/surface.rs`, with a heap of its own, when the relief changes), forest compute (`Pipelines::new`: `forest_root` for the anchoring, which reads the ground through `terrain_surface_table`, `cull_root` for the culling, which reads the stands, the trees and the parts of a model, and writes the counts, the lists and the commands), grass compute (`grass/compute.rs`), overlay (`renderer/overlay.rs`), previews (`renderer/preview.rs`: constants `b0`, constants `b1` with whether needles are drawn, the material of a model or the view of a texture, table `t0`–`t2` with the needle card, the bark colour and the bark normal, the pictures of that material, or that texture; static samplers `s0` linear clamp, `s1` anisotropic wrap).
 
 Surface pipelines come in three variants (`SurfacePipelines`: geometry, depth, wireframe). Grass uses mesh shaders when supported, else instancing (`--grass-path`). The generation cuts a cell of grass into patches of up to `MAX_BLADES` (32) blades for instancing, and the mesh path cuts those into groups of `MESH_BLADES` (8), which grow the same blades: a group of 64 vertices is drawn three times faster than one of 256 (RTX 3080).
 
@@ -143,6 +162,8 @@ HLSL trap: `condition ? f() : g()` evaluates both sides. Put costly work under `
 | Value | Rust | HLSL |
 |---|---|---|
 | Frame block | `scene.rs` `Frame` | `lighting.hlsli` |
+| A fragment of the lists, 16 bytes | `renderer/transparency.rs` `FRAGMENT_BYTES` | `Fragment` in `transparency.hlsli` |
+| Most layers sorted | `scene.rs` `TransparencyQuality::layers` | `MAX_LAYERS` in `transparency.hlsl` |
 | Cascade count 4 | `scene.rs` `SHADOW_CASCADES` | `lighting.hlsli` (`lightProjection` has one more, for what moves), `forest_cull.hlsl` |
 | Lights per frame 32 | `scene.rs` `MAX_LIGHTS` (the array of `Frame` holds three `float4` each) | `lighting.hlsli` `lights[96]` |
 | Quads of a patch 32, bits of a patch | `terrain/quadtree.rs` `PATCH_CELLS`, `Lod::pack` | `terrain_surface.hlsli`, `terrain_vs` |

@@ -8,9 +8,10 @@ use super::{
         DEPTH_SRV, GBUFFER_RTV, GBUFFER_SRV, GOD_RAYS_DIVISOR, GOD_RAYS_RTV, GOD_RAYS_SRV,
         GROUND_DEPTH_SRV, SAMPLE_STATE, SHADOW_DSV, SHADOW_SRV, WATER_RTV, WATER_SRV,
     },
+    transparency::GlassTargets,
     WIREFRAME_BACKGROUND,
 };
-use crate::gpu::*;
+use crate::{gpu::*, scene::TransparencyQuality};
 use windows::{
     core::Result,
     Win32::Graphics::{Direct3D12::*, Dxgi::Common::*},
@@ -33,6 +34,8 @@ pub(super) struct Targets {
     ground_depth: Option<ID3D12Resource>,
     /// What the depth of field draws into. Made the first time that it is asked for.
     pub(super) dof: Option<DofTargets>,
+    /// What the transparent surfaces are drawn into. Made the first time that one is seen.
+    pub(super) glass: Option<GlassTargets>,
     pub(super) bloom: ID3D12Resource,
     /// The size of each level of the bloom.
     pub(super) bloom_sizes: Vec<[u32; 2]>,
@@ -267,9 +270,25 @@ impl Targets {
             depth,
             ground_depth: None,
             dof: None,
+            glass: None,
             bloom,
             bloom_sizes,
         })
+    }
+
+    /// Makes `glass`, if there is none yet. The settings of the transparency only change
+    /// while the GPU is idle, which drops it.
+    pub(super) unsafe fn need_glass(
+        &mut self,
+        device: &ID3D12Device,
+        rtv: &Descriptors,
+        srv: &Descriptors,
+        quality: TransparencyQuality,
+    ) -> Result<()> {
+        if self.glass.is_none() {
+            self.glass = Some(GlassTargets::new(device, rtv, srv, self.size, quality)?);
+        }
+        Ok(())
     }
 
     /// Makes `ground_depth`, if there is none yet.

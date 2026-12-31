@@ -356,6 +356,7 @@ impl World {
         i: usize,
         frame: &Frame,
         camera: &Camera,
+        glass: bool,
         sharpness: f32,
     ) -> crate::AppResult<()> {
         let (Some(upscaler), Some(upscaling), Some(targets)) =
@@ -457,6 +458,10 @@ impl World {
                 &upscaling.motion,
                 &upscaling.output,
             ],
+            // Where transparent surfaces were laid over the scene this frame.
+            (targets.glass.as_ref())
+                .filter(|_| glass)
+                .map(|targets| &targets.reactive),
             fsr::Inputs {
                 jitter: upscaling.jitter,
                 sharpness,

@@ -56,7 +56,7 @@ struct View {
     pan: [f32; 2],
     texels: [f32; 2],
     zoom: f32,
-    _pad: u32,
+    _pad: [u32; 2],
 }
 const _: () = assert!(size_of::<View>() == 4 * MODEL_CONSTANTS as usize);
 
@@ -94,7 +94,7 @@ impl TexturePipe {
             pan: preview.pan.to_array(),
             texels: [1.0; 2],
             zoom: preview.zoom,
-            _pad: 0,
+            _pad: [0; 2],
         };
         // Without a texture, the shader only draws the background: the table of the
         // models without pictures stands in.
