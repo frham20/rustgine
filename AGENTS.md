@@ -66,7 +66,7 @@ The map of the source is in [Source layout](docs/ARCHITECTURE.md#source-layout).
 - `TerrainMap` is the only source of relief. Its cell count is a multiple of `CELL_BLOCK` (64); `grid_for` turns a size (1 to 16 km) and a spacing (0.5 to 16 m) into a grid of at most 8192 cells per side. CPU code that works on the map does not use Direct3D.
 - Every write to the map returns a `DirtyRect`. A brush goes `footprint`, `History::touch`, `apply`, then `History::commit` at the end of the stroke. Edits call `mark_region` or `mark_replaced`, and the frame loop refreshes the renderer.
 - Generation runs on a worker thread, reports through `Progress` and can be cancelled.
-- The eyes are 1.83 m above the ground at the least.
+- The eyes are 1.83 m above the ground at the least, except in the seat of the Jeep's cockpit view (`Camera::seated`).
 
 ## Conventions
 

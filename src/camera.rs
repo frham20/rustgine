@@ -57,6 +57,9 @@ pub struct Camera {
     pub pitch: f32,
     /// The turn about the view, right side down, which only the cockpit of Play uses.
     pub roll: f32,
+    /// The eyes are in a seat, which holds them where they are however low that is:
+    /// `keep_above` leaves them.
+    pub seated: bool,
     pub lens: Lens,
 }
 
@@ -69,6 +72,7 @@ impl Camera {
             yaw: 0.0,
             pitch: -0.06,
             roll: 0.0,
+            seated: false,
             speed_kmh: 50.0,
             lens: Lens::EDITOR,
         }
@@ -83,6 +87,7 @@ impl Camera {
         seen.eye = world.world_matrix(id)?.w_axis.truncate();
         seen.look_along(world.world_rotation(id)? * Vec3::NEG_Z);
         seen.roll = 0.0;
+        seen.seated = false;
         seen.lens = Lens {
             fov_deg: lens.fov_deg,
             near_m: lens.near_m,
@@ -163,6 +168,9 @@ impl Camera {
     /// Lifts the camera to the lowest place for the eyes, if the ground has
     /// come up to it, either by flying into it or by an edit under it.
     pub fn keep_above(&mut self, floor: &Floor) {
+        if self.seated {
+            return;
+        }
         let lowest = floor.eye_level(Vec2::new(self.eye.x, self.eye.z));
         self.eye.y = self.eye.y.max(lowest);
     }

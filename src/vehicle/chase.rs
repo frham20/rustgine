@@ -107,6 +107,7 @@ impl Chase {
         water: f32,
         lowest: impl Fn(Vec2) -> f32,
     ) {
+        camera.seated = self.cockpit;
         if self.cockpit {
             let pose = vehicle.shown();
             camera.eye = pose.position + pose.rotation * eye;

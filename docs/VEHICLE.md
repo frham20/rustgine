@@ -57,7 +57,7 @@ There are two views, and C goes from one to the other. Play starts behind.
 
 **Behind.** The mouse turns it around the vehicle, 7 m away. After 1.5 s without the mouse it comes back behind a vehicle that goes forward at more than 7 km/h. It stays 1.83 m above the ground and 0.5 m above the water. It follows the height of the vehicle with a little delay, which ends once they are within a millimetre, so that the view of a vehicle at rest is still.
 
-**Cockpit.** The eyes of the driver, at the bone `cockpit camera` of the model, with a field of view of 72°. They turn, pitch and lean with the body. The mouse turns the head, up to 149° to each side, and after 1.5 s without it a vehicle that goes forward at more than 7 km/h looks ahead again, as behind.
+**Cockpit.** The eyes of the driver, at the bone `cockpit camera` of the model, with a field of view of 72°. They turn, pitch and lean with the body, and stay at the bone although it is lower than the 1.83 m that eyes keep above the ground elsewhere. The mouse turns the head, up to 149° to each side, and after 1.5 s without it a vehicle that goes forward at more than 7 km/h looks ahead again, as behind.
 
 ## Looks
 

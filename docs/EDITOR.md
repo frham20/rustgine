@@ -117,7 +117,7 @@ The play button starts the game in the Viewport, which it shows if it was hidden
 
 ## Camera and viewport
 
-`Camera` (`camera.rs`): eye, yaw, pitch, `lens` (`Lens`: field of view and near plane, 56° and 0.12 m for the editor), `speed_kmh` (10 to 5 000 in the editor), look sensitivity 0.0025 rad per pixel, pitch ±89°. `keep_above` holds the eyes at least 1.83 m over the ground. The viewport (`ui/view_panel.rs`) shows the scene one image pixel per screen pixel and builds the pick ray from the same matrix as the renderer (`Frame::new`).
+`Camera` (`camera.rs`): eye, yaw, pitch, `lens` (`Lens`: field of view and near plane, 56° and 0.12 m for the editor), `speed_kmh` (10 to 5 000 in the editor), look sensitivity 0.0025 rad per pixel, pitch ±89°. `keep_above` holds the eyes at least 1.83 m over the ground, except when they are `seated`, as in the cockpit of the Jeep. The viewport (`ui/view_panel.rs`) shows the scene one image pixel per screen pixel and builds the pick ray from the same matrix as the renderer (`Frame::new`).
 
 **Fly and Orbit** (`Shell::camera_mode`, saved as `camera_mode`; Fly at first). The two buttons in the toolbar of the Viewport choose how the scene's camera moves; in the Asset Library the middle button always orbits (below). Orbit (`ui/camera_mode.rs`) takes the mouse only: the middle button turns, with Shift it slides (Shift may change during a drag), and the right button does nothing. Its pivot is the middle of the box that **Frame the selection** uses, plus the offset that the slides gave it (`Shell::orbit`), which another selection, X or a change of mode clears.
 
