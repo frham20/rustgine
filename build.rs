@@ -69,8 +69,70 @@ fn embed_icon() {
         .expect("compile the icon with the resource compiler of the Windows SDK");
 }
 
+/// What a git command answers, or `None` if it fails.
+fn git(args: &[&str]) -> Option<String> {
+    let output = Command::new("git").args(args).output().ok()?;
+    let answer = String::from_utf8(output.stdout).ok()?;
+    output.status.success().then(|| answer.trim().to_owned())
+}
+
+/// Has this script run again when the file that git keeps as `name` changes.
+fn watch_git(name: &str) {
+    if let Some(path) = git(&["rev-parse", "--git-path", name]) {
+        // Cargo would run the script at every build for a file that is not there.
+        if PathBuf::from(&path).exists() {
+            println!("cargo:rerun-if-changed={path}");
+        }
+    }
+}
+
+/// The branch to name for a commit that was checked out without one, as a worktree on
+/// `origin/main` is.
+fn detached_branch() -> String {
+    // What names the branch can then change while HEAD stays.
+    for name in ["refs/heads/main", "refs/remotes/origin/main", "packed-refs"] {
+        watch_git(name);
+    }
+    let in_main = ["main", "origin/main"]
+        .iter()
+        .any(|main| git(&["merge-base", "--is-ancestor", "HEAD", main]).is_some());
+    if in_main {
+        return "main".into();
+    }
+    // Else a branch that ends at this commit, without `refs/heads/` or
+    // `refs/remotes/origin/`.
+    [("refs/heads", 2), ("refs/remotes", 3)]
+        .into_iter()
+        .find_map(|(refs, strip)| {
+            let format = format!("--format=%(refname:lstrip={strip})");
+            let names = git(&["for-each-ref", "--points-at=HEAD", &format, refs])?;
+            names
+                .lines()
+                .find(|&name| name != "HEAD")
+                .map(str::to_owned)
+        })
+        .unwrap_or_else(|| "detached".into())
+}
+
+/// Puts the branch and the commit of the sources into the program, for its title bar.
+fn embed_git_version() {
+    // Every commit, checkout, reset and merge adds a line to the log of HEAD, even one
+    // that changes no source.
+    watch_git("HEAD");
+    watch_git("logs/HEAD");
+    let revision = git(&["rev-parse", "--short=8", "HEAD"]);
+    let branch = revision.as_ref().map(|_| {
+        git(&["symbolic-ref", "--quiet", "--short", "HEAD"]).unwrap_or_else(detached_branch)
+    });
+    for (name, value) in [("GIT_BRANCH", branch), ("GIT_REVISION", revision)] {
+        let value = value.unwrap_or_else(|| "unknown".into());
+        println!("cargo:rustc-env={name}={value}");
+    }
+}
+
 fn main() {
     embed_icon();
+    embed_git_version();
     println!("cargo:rerun-if-env-changed=DXC_PATH");
     println!("cargo:rerun-if-changed=shaders");
     let dxc = find_dxc();

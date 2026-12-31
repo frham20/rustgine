@@ -61,6 +61,8 @@ pub enum Command {
 #[derive(Clone, Default, PartialEq)]
 pub struct Published {
     pub forms: Forms,
+    /// The title of the main window; empty for the Asset Library, which keeps its own.
+    pub title: String,
     pub workspace: Workspace,
     pub playing: bool,
     /// How the camera of the scene moves.
