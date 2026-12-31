@@ -477,7 +477,8 @@ pub struct GroundConstants {
     /// By slot: the colour and roughness of the layer; its repeats per metre, the
     /// strength of its relief and its flags, or for a checker how much larger than its
     /// own its squares are; the edges of each of the `RULES`; its amount, the exponent
-    /// of the weights of its hex tiles, one unused and its look; its method of tiling,
+    /// of the weights of its hex tiles, a bit for each detail that may be cut into them and
+    /// its look; its method of tiling,
     /// the size, turn and shift of its hex tiles. Then for each of its details: its
     /// repeats per metre and the cosine and sine of its turn; the strength of its
     /// relief, how much colour and roughness it varies and its flags; and the edges of
@@ -548,7 +549,10 @@ impl GroundConstants {
             let tiling = layer.tiling;
             // From weights that go evenly from tile to tile to all but a hard edge.
             let exponent = (4.5 * tiling.sharpness).exp2();
-            out[4] = [amount, exponent, 0.0, look as f32];
+            let hex = (layer.details.iter().enumerate()).fold(0, |bits, (which, detail)| {
+                bits | u32::from(detail.hex) << which
+            });
+            out[4] = [amount, exponent, hex as f32, look as f32];
             out[TILING_VECTOR] = [
                 tiling.method as u32 as f32,
                 tiling.patch,

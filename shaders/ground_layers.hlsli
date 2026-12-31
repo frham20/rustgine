@@ -13,8 +13,6 @@ static const uint GROUND_ROUGHNESS = 2;
 // The sets of pictures: those of the layer, then of each of its details.
 static const uint GROUND_LAYER_SET = 0;
 static const uint GROUND_DETAILS = 2;
-static const uint GROUND_NEAR = 0;
-static const uint GROUND_FAR = 1;
 
 // Where the tiling of a layer is among its vectors, then the first of those of its
 // details, as `scene.rs` lays them out.
@@ -236,8 +234,8 @@ void readDetail(uint layer, uint set, Copy at, float share, float3 strength, uin
 }
 
 // The details of a layer on a plane, over its pictures. `place` is on the plane in
-// metres, and `shown` how much of each detail the distance leaves. The far one is tiled
-// as the layer is.
+// metres, and `shown` how much of each detail the distance leaves. A detail that may be
+// is cut into hex tiles where the layer is.
 void layerDetails(uint layer, float2 place, float2 dx, float2 dy, float2 shown,
                   inout float3 variation, inout float roughness, inout float2 slope) {
     [unroll] for (uint detail = 0; detail < GROUND_DETAILS; ++detail) {
@@ -253,9 +251,10 @@ void layerDetails(uint layer, float2 place, float2 dx, float2 dy, float2 shown,
         float3 colors = 0;
         float shine = 0;
         float4 tiling = layerData(layer, GROUND_TILING);
-        [branch] if (detail == GROUND_FAR && uint(tiling.x) == TILING_HEX) {
+        float4 weighs = layerData(layer, 4);
+        [branch] if (uint(tiling.x) == TILING_HEX && ((uint(weighs.z) >> detail) & 1)) {
             Copy copies[3];
-            hexCopies(tiling, layerData(layer, 4).y, uv, ux, uy, copies);
+            hexCopies(tiling, weighs.y, uv, ux, uy, copies);
             float total = copies[0].weight + copies[1].weight + copies[2].weight;
             [unroll] for (uint i = 0; i < 3; ++i) {
                 readDetail(layer, set, copies[i], copies[i].weight / total, look.xyz, bits,

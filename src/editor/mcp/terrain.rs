@@ -343,6 +343,7 @@ fn detail_value(state: &EditorState, detail: &Detail) -> Value {
             "to": rounded(detail.distance.to),
             "fade": rounded(detail.distance.fade),
         },
+        "hex": detail.hex,
     })
 }
 
@@ -472,6 +473,7 @@ fn set_detail(
         "color",
         "roughness",
         "distance",
+        "hex",
     ])?;
     if given.has("material") {
         let new = match given.text("material")? {
@@ -482,6 +484,7 @@ fn set_detail(
         detail.material = new;
     }
     detail.enabled = given.flag("enabled")?.unwrap_or(detail.enabled);
+    detail.hex = given.flag("hex")?.unwrap_or(detail.hex);
     detail.repeat_m = given.within("repeat_m", kind.repeat_range, detail.repeat_m)?;
     detail.rotation_deg = given.within("rotation", DETAIL_ROTATION_RANGE, detail.rotation_deg)?;
     detail.relief = given.within("relief", DETAIL_RELIEF_RANGE, detail.relief)?;

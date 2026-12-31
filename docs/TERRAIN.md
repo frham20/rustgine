@@ -107,10 +107,11 @@ Each layer says how it hides that its material repeats, and has a near and a far
 | Relief | 1 (0 to 4), multiplies that of the normal map | the same |
 | Color, roughness | 0, 0 | 0.5, 0 |
 | Distance from the camera (from, to, fade) | up to 40 m, fade 15 | from 60 m, fade 30 |
+| Hex tiles: cut into them where the layer is | on | on |
 
-A detail is a material of the library laid over the layer at its own scale. Its slopes are added to those of the layer. Its colour multiplies that of the layer by what each texel is next to the average of the picture (its smallest mip), and its roughness adds what each texel differs from that average, so the layer keeps its own on average; a texture without mipmaps has no average to compare with, and only gives its relief. The colour is applied over the tint of the grass, which would hide it far off. The far detail is tiled as the layer is (hex tiles, or one plain copy), the near one is one plain copy. A checker has neither. Its relief is of the lighting only: the silhouette of the ground, its shadows and what rolls on it do not change.
+A detail is a material of the library laid over the layer at its own scale. Its slopes are added to those of the layer. Its colour multiplies that of the layer by what each texel is next to the average of the picture (its smallest mip), and its roughness adds what each texel differs from that average, so the layer keeps its own on average; a texture without mipmaps has no average to compare with, and only gives its relief. The colour is applied over the tint of the grass, which would hide it far off. Where the method of the layer is hex tiles, a detail whose **Hex tiles** is on is cut into them too; else it is one plain copy, whose repeats show at a grazing angle. A checker has neither. Its relief is of the lighting only: the silhouette of the ground, its shadows and what rolls on it do not change.
 
-A distance bound at an end of its range (1 m, 20 000 m) bounds nothing. A detail costs up to three texture reads for each plane that the ground is seen on and each layer under the pixel (nine for the far one with hex tiles), and nothing where its distance or its strengths leave it out.
+A distance bound at an end of its range (1 m, 20 000 m) bounds nothing. A detail costs up to three texture reads for each plane that the ground is seen on and each layer under the pixel (nine with hex tiles), and nothing where its distance or its strengths leave it out.
 
 ### Paint (`terrain/paint.rs`, `ground_paint.hlsli`, `editor/tools/paint_tool.rs`)
 

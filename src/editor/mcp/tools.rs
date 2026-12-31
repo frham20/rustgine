@@ -243,7 +243,8 @@ pub fn list_all() -> Value {
                       0.05 to 4, far 4 to 512), \"rotation\" 0 to 360, \"relief\" 0 to 4, \
                       \"color\" and \"roughness\" 0 to 1 (how much they vary as the material \
                       does), \"distance\" {\"from\", \"to\", \"fade\"} metres from the camera, \
-                      from 1 or to 20000 for no bound}); null gives tiling or a detail back \
+                      from 1 or to 20000 for no bound, \"hex\" (cut into hex tiles where the tiling is \
+                      hex)}); null gives tiling or a detail back \
                       as a new layer has it";
     let model_of_biome = "Each entry: \"model\" (library asset name), \"density\" (0 to 1, \
                           0.25 when added: 1 is one about every 8 m, and those of a biome add \

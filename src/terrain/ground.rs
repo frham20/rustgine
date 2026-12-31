@@ -205,6 +205,9 @@ pub struct Detail {
     pub roughness: f32,
     /// The distances from the camera between which the detail shows, in metres.
     pub distance: Band,
+    /// Whether it is cut into hex tiles where its layer is. Without it, it is one
+    /// plain copy, which costs less.
+    pub hex: bool,
 }
 
 /// The numbers of the details, and their ranges.
@@ -248,13 +251,14 @@ pub const DETAILS: [DetailKind; 2] = [
                 to: 40.0,
                 fade: 15.0,
             },
+            hex: true,
         },
     },
     DetailKind {
         key: "far_detail",
         name: "Far detail",
         help: "A material at a large scale, for shapes that still show far off and break the \
-               repeats seen from above. It follows the tiling of the layer.",
+               repeats seen from above.",
         repeat_range: [4.0, 512.0],
         new: Detail {
             enabled: false,
@@ -269,6 +273,7 @@ pub const DETAILS: [DetailKind; 2] = [
                 to: DETAIL_DISTANCE_RANGE[1],
                 fade: 30.0,
             },
+            hex: true,
         },
     },
 ];

@@ -19,7 +19,7 @@ use crate::{
     },
     terrain::ground::{
         Ground, Layer, Look, TilingMethod, DETAILS, DETAIL_DISTANCE_RANGE, DETAIL_FADE_RANGE,
-        DETAIL_RELIEF_RANGE, DETAIL_ROTATION_RANGE, FAR, LAYERS, PATCH_RANGE, REPEAT_RANGE, RULES,
+        DETAIL_RELIEF_RANGE, DETAIL_ROTATION_RANGE, LAYERS, PATCH_RANGE, REPEAT_RANGE, RULES,
         TILE_ROTATION_RANGE, TILING_METHODS,
     },
 };
@@ -304,9 +304,9 @@ fn tiling(ui: &Ui, state: &mut EditorState) {
         return;
     };
     let column = value_column(ui, &["Sharpness"]);
-    // A plain colour has no picture of its own, but its far detail is tiled as it says.
-    let far = layer.details[FAR].shown().is_some();
-    let tiled = !layer.look.is_bare() || (layer.look == Look::Color && far);
+    // A plain colour has no picture of its own, but its details are tiled as it says.
+    let detailed = layer.details.iter().any(|detail| detail.shown().is_some());
+    let tiled = !layer.look.is_bare() || (layer.look == Look::Color && detailed);
     let _bare = ui.disabled(!tiled);
     let tiling = &mut layer.tiling;
     let names = TILING_METHODS.map(|(_, _, name)| name);
@@ -364,6 +364,7 @@ fn detail(ui: &Ui, state: &mut EditorState, which: usize) {
         return;
     };
     let checker = layer.look == Look::Checker;
+    let cut = layer.tiling.method == TilingMethod::Hex;
     if checker {
         ui.text_wrapped("A checker has no detail: give the layer a material or a plain colour.");
     }
@@ -452,6 +453,15 @@ fn detail(ui: &Ui, state: &mut EditorState, which: usize) {
         "How much the roughness varies as that of the material does. Needs a roughness \
          texture with mipmaps.",
     );
+    {
+        let _plain = ui.disabled(!cut);
+        toggle(ui, column, "Hex tiles", &id("hex"), &mut detail.hex);
+        tooltip(
+            ui,
+            "Cuts the detail into hex tiles, when the Method of the Tiling group is Hex \
+             tiles. Off, it is one plain copy, whose repeats can show, and costs less.",
+        );
+    }
     ui.space();
     ui.separator("Distance from the camera");
     let [least, most] = DETAIL_DISTANCE_RANGE;

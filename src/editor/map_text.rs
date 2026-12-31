@@ -287,6 +287,7 @@ fn detail_table(detail: &Detail) -> Table {
     table["roughness"] = text_file::number(detail.roughness);
     let Band { from, to, fade } = detail.distance;
     table["distance"] = text_file::numbers(&[from, to, fade]);
+    table["hex"] = text_file::flag(detail.hex);
     table
 }
 
@@ -305,6 +306,7 @@ fn read_detail(mut table: Reader, detail: &mut Detail) -> Result<(), String> {
     table.numbers("distance", &mut distance)?;
     let [from, to, fade] = distance;
     detail.distance = Band { from, to, fade };
+    table.flag("hex", &mut detail.hex)?;
     table.finish()
 }
 
