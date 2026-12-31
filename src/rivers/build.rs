@@ -15,8 +15,33 @@ pub const NONE: usize = usize::MAX;
 const LEAST_M: f32 = 100.0;
 /// The most between two points of a river.
 const APART_M: f32 = 250.0;
-/// How far the height of a stream may lie from the straight line between two points.
-const TOLERANCE_M: f32 = 0.5;
+
+/// How far a river may stray from its stream between two of its points.
+pub struct Tolerance {
+    /// How far the straight line may pass over the height of the stream, where its water
+    /// would spill, and how far under it, where its channel is only dug deeper.
+    over_m: f32,
+    under_m: f32,
+    /// How far aside, as a share of the width and in cells, whichever is more.
+    widths: f32,
+    cells: f32,
+}
+
+/// For the streams of the generator, whose valleys are wide: few points, that are easy to
+/// move.
+pub const EASY: Tolerance = Tolerance {
+    over_m: 0.5,
+    under_m: 2.0,
+    widths: 0.5,
+    cells: 1.5,
+};
+/// For the channels that are in the relief of an older map, which a river has to stay in.
+pub const CLOSE: Tolerance = Tolerance {
+    over_m: 0.5,
+    under_m: 0.5,
+    widths: 0.25,
+    cells: 0.75,
+};
 
 /// A place of a stream.
 #[derive(Clone, Copy)]
@@ -43,7 +68,12 @@ pub struct Streams {
 
 /// The rivers of `streams`, whose nodes are about `spacing_m` apart. `style` gives what the
 /// rivers have in common and their width, from their mouths; their depth is set here.
-pub fn network(streams: &Streams, spacing_m: f32, style: impl Fn(&Node) -> Style) -> RiverNetwork {
+pub fn network(
+    streams: &Streams,
+    spacing_m: f32,
+    tolerance: &Tolerance,
+    style: impl Fn(&Node) -> Style,
+) -> RiverNetwork {
     let Streams { nodes, down, ends } = streams;
     let count = nodes.len();
     // The main stream above each node, and how many run into it.
@@ -118,7 +148,7 @@ pub fn network(streams: &Streams, spacing_m: f32, style: impl Fn(&Node) -> Style
                 i == 0 || i + 1 == places.len() || matches!(chain[i], Key::Node(k) if joined[k]);
             if anchor {
                 kept[i] = true;
-                simplify(&places, from, i, spacing_m, &mut kept);
+                simplify(&places, from, i, spacing_m, tolerance, &mut kept);
                 from = i;
             }
         }
@@ -181,7 +211,14 @@ pub fn network(streams: &Streams, spacing_m: f32, style: impl Fn(&Node) -> Style
 
 /// Keeps the places between `from` and `to` that the straight line between those two, in
 /// plan and in height, is too far from.
-fn simplify(places: &[Node], from: usize, to: usize, spacing_m: f32, kept: &mut [bool]) {
+fn simplify(
+    places: &[Node],
+    from: usize,
+    to: usize,
+    spacing_m: f32,
+    tolerance: &Tolerance,
+    kept: &mut [bool],
+) {
     let mut open = vec![(from, to)];
     while let Some((from, to)) = open.pop() {
         if to <= from + 1 {
@@ -192,9 +229,12 @@ fn simplify(places: &[Node], from: usize, to: usize, spacing_m: f32, kept: &mut 
             .map(|i| {
                 let place = places[i];
                 let (t, away) = nearest(a.at, b.at, place.at);
-                let plan = (0.25 * place.width).max(0.75 * spacing_m);
+                let plan = (tolerance.widths * place.width).max(tolerance.cells * spacing_m);
                 let height = a.height + (b.height - a.height) * t;
-                let error = (away / plan).max((place.height - height).abs() / TOLERANCE_M);
+                let over = height - place.height;
+                let error = (away / plan)
+                    .max(over / tolerance.over_m)
+                    .max(-over / tolerance.under_m);
                 (i, error)
             })
             .max_by(|a, b| a.1.total_cmp(&b.1));
@@ -237,7 +277,7 @@ mod tests {
             down: vec![1, 2, 3, 4, NONE],
             ends: vec![None; 5],
         };
-        let network = network(&streams, 4.0, |_| Style::default());
+        let network = network(&streams, 4.0, &EASY, |_| Style::default());
         let river = &network.paths()[0];
         assert_eq!(river.style.depth_m, 2.0);
         for id in &river.points {

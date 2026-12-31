@@ -307,7 +307,7 @@ pub fn route(
 fn rivers_of(params: &RiverParams, map: &TerrainMap, streams: &Streams) -> RiverNetwork {
     // The size sets how wide the gravel is, too.
     let shore = 2.0 * params.size.min(3.0);
-    build::network(streams, map.step_m, |mouth| Style {
+    build::network(streams, map.step_m, &build::EASY, |mouth| Style {
         width_m: mouth.width,
         bank_m: GENERATED_BANK_M,
         shore_m: (0.15 * mouth.width).min(shore),

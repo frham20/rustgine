@@ -6,7 +6,7 @@ A river is a curve through points on the map, along which a channel is dug in th
 
 `TerrainMap::courses` is a `RiverLayer`: the `RiverNetwork`, the relief without rivers and roads, and the `Shape`. (`TerrainMap::rivers` is something else: the settings of a generated map, which says that it has lakes.)
 
-* A **point** has a number, a place on the map plane, a height (`Auto` or `Fixed` at an elevation), and two factors: how wide and how deep its rivers are there, as shares of those of their style (5 to 800 %). The factors go straight from each point to the next.
+* A **point** has a number, a place on the map plane, a height (`Auto` or `Fixed` at an elevation), and two factors: how wide and how deep its rivers are there, as shares of those of their style (5 to 800 %). The factors go straight from each point to the next. Where a river ends on another that goes on through the point, the factors there are those of the other one, and the river that ends keeps those of its point before.
 * A **river** has a number, a name, a `Style` and the numbers of its points. The style is the width of the water (2 to 200 m), its depth (0.3 to 20 m), the height of the banks above it (0.1 to 5 m), the gravel on each side (0 to 30 m) and the slope of the ground beyond the banks (10 to 200 %).
 * Two rivers are **connected** where they share a point, as roads are.
 

@@ -138,9 +138,22 @@ impl Shape {
         let (levels, forward) = levels(network, water_level, &ground);
         let courses: Vec<Course> = (network.paths().par_iter().zip(&forward))
             .map(|(path, &forward)| {
-                let points: Vec<_> = (path.points.iter())
+                let mut points: Vec<_> = (path.points.iter())
                     .map(|id| network.points()[id])
                     .collect();
+                // A river that ends on another, which goes on through that point, keeps its own
+                // width and depth up to there: the factors of the point are the other's.
+                let goes_through = |id| {
+                    (uses[&id].iter())
+                        .any(|&(other, at)| at > 0 && at + 1 < network.paths()[other].points.len())
+                };
+                let last = points.len() - 1;
+                for (end, next) in [(0, 1), (last, last - 1)] {
+                    if goes_through(path.points[end]) {
+                        (points[end].width, points[end].depth) =
+                            (points[next].width, points[next].depth);
+                    }
+                }
                 let mut places: Vec<Vec2> = points.iter().map(|point| point.position).collect();
                 let last = places.len() - 1;
                 let before = 2.0 * places[0] - places[1];

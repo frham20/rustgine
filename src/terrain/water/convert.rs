@@ -39,7 +39,7 @@ pub fn rivers_of(map: &TerrainMap, settings: &RiverParams) -> RiverNetwork {
     let lakes = lake_levels(&relief, settings, &flow, &area);
     let streams = streams(&relief, settings, &flow, &area, &lakes);
     let shore = 0.4 * settings.size.min(3.0);
-    build::network(&streams, relief.step_m, |mouth| Style {
+    build::network(&streams, relief.step_m, &build::CLOSE, |mouth| Style {
         width_m: mouth.width,
         bank_m: BANK_M,
         shore_m: shore * mouth.width.min(20.0) * 0.5,
