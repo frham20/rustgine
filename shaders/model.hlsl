@@ -46,6 +46,7 @@ cbuffer ModelMaterial : register(b4) {
     float materialNormalStrength;
     float2 materialTiling; // How many times the pictures repeat.
     float materialOpacity; // Of a transparent material, which the alpha of its colour multiplies.
+    float materialSpecular; // How much of the highlights of the Sun and lights shows.
 }
 static const uint HAS_COLOR = 1;
 static const uint HAS_NORMAL = 2;
@@ -194,7 +195,8 @@ Surfacing surfacing(ModelSurface input, bool front, float4 texel) {
 
 GBuffer modelMaterial(ModelSurface input, bool front, float4 texel) {
     Surfacing s = surfacing(input, front, texel);
-    return materialSample(s.base, s.normal, s.metal, s.rough, MATERIAL_STANDARD);
+    return materialSample(s.base, s.normal, s.metal, s.rough,
+                          classWithSpecular(MATERIAL_STANDARD, materialSpecular));
 }
 
 float4 colorTexel(ModelSurface input) {
@@ -229,7 +231,7 @@ float4 seeThrough(ModelSurface input, bool front) {
     // The body of the surface fades with its opacity, but not what it mirrors: a metal
     // gives its colour to its mirror, and keeps it.
     float3 color = shadeSurface(world, s.normal, s.base * lerp(cover, 1, s.metal), s.metal, s.rough,
-                                false, 0, 0, 1);
+                                materialSpecular, false, 0, 0, 1);
     // What it mirrors does not go through, more of it at grazing angles.
     float mirrored = fresnel(abs(dot(s.normal, direction)), 0.04).x * (1 - s.rough);
     cover = max(cover + (1 - cover) * mirrored, 1.0 / 255);
@@ -371,7 +373,9 @@ GBuffer model_voxel_ps(VoxelSurface input, out float depth : SV_DepthLessEqual) 
     float3 n = face;
     if (modelBits & HAS_NORMAL) n = voxelNormal(modelNormal.Load(int3(texel, 0)).xyz, face);
     n = normalize(float3(dot(input.x, n), dot(input.y, n), dot(input.z, n)));
-    return materialSample(saturate(base), n, saturate(metal), clamp(rough, 0.05, 1), MATERIAL_STANDARD);
+    // What each voxel loses of its highlights is in the red.
+    return materialSample(saturate(base), n, saturate(metal), clamp(rough, 0.05, 1),
+                          classWithSpecular(MATERIAL_STANDARD, materialSpecular * (1 - surface.r)));
 }
 
 // The shadow of the voxels: the depth of the first one that the light meets. The bias that

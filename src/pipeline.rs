@@ -49,7 +49,7 @@ pub const TREE_LIST_ROOT: u32 = 16;
 pub const MODEL_PICTURES_ROOT: u32 = 17;
 /// The rest of the material of a model, `b4`: `MODEL_CONSTANTS` numbers.
 pub const MODEL_MATERIAL_ROOT: u32 = 18;
-pub const MODEL_CONSTANTS: u32 = 11;
+pub const MODEL_CONSTANTS: u32 = 12;
 /// The pictures of the materials of the layers of the ground (`t201`): their colours,
 /// their normals and their roughness, 16 of each, then the same for the materials of
 /// their near details and of their far ones.

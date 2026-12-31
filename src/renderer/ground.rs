@@ -193,6 +193,13 @@ impl PaintTexture {
     }
 }
 
+/// What the flags of a layer keep of its `specular`, above those of its pictures: how much
+/// of its highlights it loses, in 255ths, from the bit `GROUND_MUTED` of
+/// ground_layers.hlsli. Zero, as for a layer without a material, loses none.
+fn muted(specular: f32) -> u32 {
+    (((1.0 - specular).clamp(0.0, 1.0) * 255.0).round() as u32) << 16
+}
+
 /// A view that reads zeros, for a slot without a picture.
 pub(super) unsafe fn write_nothing(
     device: &ID3D12Device,
@@ -336,7 +343,7 @@ impl GroundLayers {
                         across,
                         down,
                         worn.normal_strength,
-                        f32::from_bits(worn.bits),
+                        f32::from_bits(worn.bits | muted(worn.specular)),
                     ],
                 );
             }

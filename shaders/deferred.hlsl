@@ -122,6 +122,13 @@ float4 deferred_ps(float4 position : SV_Position) : SV_Target {
         sunlit = billboardSunFactor(metal);
         metal = 0;
     }
+    // A class written under itself is that of a surface with fewer highlights.
+    float specular = 1;
+    if (kind <= MATERIAL_MATTE_GROUND) {
+        float whole = kind > MATERIAL_STANDARD ? MATERIAL_MATTE_GROUND : MATERIAL_STANDARD;
+        specular = saturate(1 - (whole - kind) / SPECULAR_SPAN);
+        kind = whole;
+    }
     bool matteGround = kind >= MATERIAL_MATTE_GROUND;
     float blades = saturate(kind - MATERIAL_MATTE_GROUND);
     float3 n = unpackNormal(surface.xy);
@@ -131,14 +138,16 @@ float4 deferred_ps(float4 position : SV_Position) : SV_Target {
         float3 bed = 0;
         float depth = 400;
         if (surface.w != 0) {
-            bed = shadeSurface(world, n, albedo.rgb, metal, rough, matteGround, blades, lift, sunlit);
+            bed = shadeSurface(world, n, albedo.rgb, metal, rough, specular, matteGround, blades, lift,
+                               sunlit);
             depth = max(surfaceWorld.y - world.y, 0);
         }
         float sunlit = sun.y > 0.025 ? visibility(surfaceWorld, float3(0, 1, 0)) * cloudVisibility(surfaceWorld) : 0;
         color = throughWater(bed, depth, direction, daylightFill() * (0.48 + 0.52 * sunlit), water.w);
         world = surfaceWorld;
     } else {
-        color = shadeSurface(world, n, albedo.rgb, metal, rough, matteGround, blades, lift, sunlit);
+        color = shadeSurface(world, n, albedo.rgb, metal, rough, specular, matteGround, blades, lift,
+                             sunlit);
     }
     float3 horizon = horizonRadiance(direction);
     color = aerialColor(camera.xyz, world, color, horizon);

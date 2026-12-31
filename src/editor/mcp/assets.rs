@@ -353,6 +353,7 @@ fn material_value(state: &EditorState, asset: &Asset) -> Result<Value, String> {
         "color": p.color.map(rounded),
         "metallic": rounded(p.metal),
         "roughness": rounded(p.roughness),
+        "specular": rounded(p.specular),
         "normal_strength": rounded(p.normal_strength),
         "tiling": p.tiling.map(rounded),
         "cutoff": rounded(p.cutoff),
@@ -548,10 +549,11 @@ pub fn show(context: &mut Context, args: Args) -> Answer {
 }
 
 const TREE_KEYS: [&str; 4] = ["preset", "params", "trunk_material", "branch_material"];
-const MATERIAL_KEYS: [&str; 12] = [
+const MATERIAL_KEYS: [&str; 13] = [
     "color",
     "metallic",
     "roughness",
+    "specular",
     "normal_strength",
     "tiling",
     "cutoff",
@@ -641,6 +643,7 @@ fn edit_material(state: &mut EditorState, asset: &Asset, args: Args) -> Result<(
     p.color = args.color("color")?.unwrap_or(p.color);
     p.metal = args.number("metallic")?.unwrap_or(p.metal);
     p.roughness = args.number("roughness")?.unwrap_or(p.roughness);
+    p.specular = args.number("specular")?.unwrap_or(p.specular);
     p.normal_strength = args.number("normal_strength")?.unwrap_or(p.normal_strength);
     p.cutoff = args.number("cutoff")?.unwrap_or(p.cutoff);
     p.double_sided = args.flag("double_sided")?.unwrap_or(p.double_sided);

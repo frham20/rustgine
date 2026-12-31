@@ -91,7 +91,7 @@ A level of a model can be made of voxels: the boxes of a grid that the surface o
 | **Coverage**; `coverage` | a box is a voxel if the surface in it has at least this share of the area of a face of the voxel, in percent. Low keeps thin parts and makes the model fatter; high removes them | 15 |
 | **Lighting**; `smooth` | lit as the boxes that they are, or as the surface of LOD 0 that they stand for | Voxel faces |
 
-The colour of a voxel is the mean of that of the surface in it, weighted by area, with the colour, the texture, the tiling and the cutout of each material (those of the library included); so are its roughness and its metal. Each voxel keeps its own colour. The surface is looked at every quarter of a voxel, and a face that lies between two boxes counts for the one that it closes.
+The colour of a voxel is the mean of that of the surface in it, weighted by area, with the colour, the texture, the tiling and the cutout of each material (those of the library included); so are its roughness, its metal and its [specular](RENDERING.md#specular). Each voxel keeps its own colour. The surface is looked at every quarter of a voxel, and a face that lies between two boxes counts for the one that it closes.
 
 **The level** is one box around the grid, 12 triangles, however many voxels there are. Its pixel shader walks the grid along the ray of its pixel up to the first voxel (`shaders/voxels.hlsli`), and writes the colour, the normal and the depth of the face that it meets, so the level hides and is hidden as a mesh is. The pictures of the level are the grid: its slices side by side, the alpha 1 in a voxel. All the copies of a level are one draw, and each costs the pixels that its box covers, not its voxels.
 

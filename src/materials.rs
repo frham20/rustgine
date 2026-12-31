@@ -94,6 +94,8 @@ pub struct Params {
     pub color: [f32; 3],
     pub metal: f32,
     pub roughness: f32,
+    /// How much of the highlights of the Sun and of the lights the surface shows: 0 none.
+    pub specular: f32,
     /// What the relief of the normal map is multiplied by.
     pub normal_strength: f32,
     /// How many times the pictures repeat across the texture coordinates of a mesh.
@@ -114,6 +116,7 @@ impl Default for Params {
             color: [0.5; 3],
             metal: 0.0,
             roughness: 0.5,
+            specular: 1.0,
             normal_strength: 1.0,
             tiling: [1.0; 2],
             cutoff: 0.0,
@@ -133,6 +136,7 @@ impl Params {
         self.color = self.color.map(unit);
         self.metal = unit(self.metal);
         self.roughness = unit(self.roughness);
+        self.specular = unit(self.specular);
         self.normal_strength = self.normal_strength.clamp(0.0, MAX_NORMAL_STRENGTH);
         let [least, most] = TILING_RANGE;
         self.tiling = self.tiling.map(|times| times.clamp(least, most));
@@ -186,6 +190,10 @@ impl Pbr {
         // An opaque material hashes as it did before there were others.
         if params.transparent {
             out.floats(&[params.opacity]);
+        }
+        // As does one with all its highlights.
+        if params.specular < 1.0 {
+            out.floats(&[params.specular]);
         }
         for map in &self.maps {
             match map {
