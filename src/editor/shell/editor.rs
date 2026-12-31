@@ -107,6 +107,7 @@ pub struct Editor {
     calibration_grip: Option<Point<Pixels>>,
     /// What was last published, and what was seen of it.
     version: u64,
+    title: String,
     playing: bool,
     dialog_open: bool,
     layout_resets: u32,
@@ -181,6 +182,7 @@ impl Editor {
             calibration_at: point(px(420.0), px(140.0)),
             calibration_grip: None,
             version: 0,
+            title: String::new(),
             playing: false,
             dialog_open: false,
             layout_resets: 0,
@@ -255,6 +257,10 @@ impl Editor {
     fn follow(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let published = self.shared.published();
         let link = &self.shared.link;
+        if published.title != self.title {
+            self.title.clone_from(&published.title);
+            window.set_window_title(&self.title);
+        }
         if published.playing != self.playing {
             self.playing = published.playing;
             link.playing.store(self.playing, Relaxed);

@@ -2,6 +2,7 @@
 //! of the Asset Library, while it is open.
 
 use super::{
+    map_text,
     material_library::PREVIEW_SPHERE,
     mcp::{Context, Mcp},
     measure::Measure,
@@ -31,6 +32,7 @@ use crate::{
 };
 use glam::Vec2;
 use std::{
+    borrow::Cow,
     cell::RefCell,
     collections::HashMap,
     path::Path,
@@ -63,6 +65,20 @@ const HIDDEN_PAUSE: Duration = Duration::from_millis(20);
 const READY_PAUSE: Duration = Duration::from_millis(250);
 // It is shown by then even if the scene keeps changing.
 const MAX_READY_WAIT: Duration = Duration::from_secs(15);
+
+/// The title of the main window: the map that is open, then the branch and the commit that
+/// the program was built from.
+fn window_title(map: Option<&Path>) -> String {
+    let map = map.map_or(
+        Cow::Borrowed("Untitled map"),
+        |path| match crate::content::name_of(path, map_text::SUFFIX) {
+            Some(name) => Cow::Borrowed(name),
+            None => path.file_name().unwrap_or_default().to_string_lossy(),
+        },
+    );
+    let (branch, revision) = (env!("GIT_BRANCH"), env!("GIT_REVISION"));
+    format!("Rustgine  |  {map}  |  {branch} @ {revision}")
+}
 
 /// What the loop runs for, and who it speaks to.
 pub struct Host<'a> {
@@ -437,6 +453,11 @@ pub unsafe fn run(host: Host, renderer: &mut Renderer) -> AppResult<()> {
                     renderer,
                 };
                 mcp.watch(context, false, false);
+                // The taskbar still shows the title, and a client of MCP can open a map.
+                link.publish(Published {
+                    title: window_title(state.path.as_deref()),
+                    ..(*link.published()).clone()
+                });
                 // There is nothing to draw, and so nothing to wait for.
                 link.set_ready();
                 std::thread::sleep(HIDDEN_PAUSE);
@@ -484,6 +505,7 @@ pub unsafe fn run(host: Host, renderer: &mut Renderer) -> AppResult<()> {
                     ui::panels(ui, &mut state, &mut shell, renderer);
                 });
                 link.publish(Published {
+                    title: window_title(state.path.as_deref()),
                     playing: shell.playing.is_some(),
                     camera_mode: shell.camera_mode,
                     layout_resets: shell.layout_resets,
