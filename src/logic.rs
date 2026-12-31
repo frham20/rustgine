@@ -66,11 +66,6 @@ pub trait GameLogic {
 
     /// Once a frame.
     fn update(&mut self, context: &mut Context);
-
-    /// What the status bar says while this one has the keys.
-    fn status(&self) -> Option<String> {
-        None
-    }
 }
 
 /// What a logic can see and change.

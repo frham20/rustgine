@@ -57,10 +57,9 @@ const POWER_SECONDS: f32 = 0.4;
 const LIFT_POWER: f32 = 0.52;
 
 /// What breaks it as it touches the ground: sinking faster than the first, or moving
-/// faster than the second. Sinking faster than the third is felt.
+/// faster than the second.
 const BREAKING_M_S: f32 = 9.0;
 const BREAKING_SLIDE_M_S: f32 = 15.0;
-const HARD_M_S: f32 = 5.0;
 /// What the ground takes from a slide, in m/s².
 const FRICTION_M_S2: f32 = 6.0;
 /// Of the skids: four places each, and the tail skid.
@@ -122,7 +121,7 @@ pub struct Start {
     pub flying: bool,
 }
 
-/// Why it last crashed.
+/// How it crashed.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Crash {
     HardLanding,
@@ -179,9 +178,6 @@ pub struct Helicopter {
     /// Where the blades of the two rotors are.
     azimuth: f32,
     tail_azimuth: f32,
-    crashed: Option<Crash>,
-    since_crash: f32,
-    since_hard: f32,
     /// Physics time that has not been stepped yet.
     time: f32,
 }
@@ -207,9 +203,6 @@ impl Helicopter {
             grounded: true,
             azimuth: 0.0,
             tail_azimuth: 0.0,
-            crashed: None,
-            since_crash: f32::INFINITY,
-            since_hard: f32::INFINITY,
             time: 0.0,
         };
         helicopter.place(under);
@@ -280,15 +273,11 @@ impl Helicopter {
             // Moved back, the mouse raises the nose.
             self.pending += controls.mouse * (controls.sensitivity * TILT_PER_COUNT);
         }
-        self.since_crash += seconds;
-        self.since_hard += seconds;
         self.time += seconds;
         while self.time >= STEP {
             self.time -= STEP;
             self.previous = self.stepped();
-            if let Some(crash) = self.step(&controls, under) {
-                self.crashed = Some(crash);
-                self.since_crash = 0.0;
+            if self.step(&controls, under).is_some() {
                 self.place(under);
                 return true;
             }
@@ -416,9 +405,6 @@ impl Helicopter {
             }
             self.position.y += deep;
             if sinking > 0.0 {
-                if sinking > HARD_M_S {
-                    self.since_hard = 0.0;
-                }
                 self.velocity.y = 0.0;
                 self.grounded = true;
             }
@@ -459,6 +445,7 @@ impl Helicopter {
     }
 
     /// The power that holds its height at this tilt, if any does.
+    #[cfg(test)]
     pub fn hold_power(&self) -> Option<f32> {
         let up = (self.attitude * Vec3::Y).y;
         let power = HOLD_POWER / (up.max(0.0) * kept(up));
@@ -466,16 +453,19 @@ impl Helicopter {
     }
 
     /// The speed, in m/s.
+    #[cfg(test)]
     pub fn speed(&self) -> f32 {
         self.velocity.length()
     }
 
     /// The speed up, in m/s.
+    #[cfg(test)]
     pub fn climb(&self) -> f32 {
         self.velocity.y
     }
 
     /// Where the power is, from 0 to 1.
+    #[cfg(test)]
     pub fn power(&self) -> f32 {
         self.power
     }
@@ -487,16 +477,6 @@ impl Helicopter {
         let up = self.attitude * Vec3::Y;
         let nose = self.attitude * Vec3::NEG_Z;
         Vec2::new((-right.y).atan2(up.y), nose.y.clamp(-1.0, 1.0).asin())
-    }
-
-    /// How it crashed, if it did less than `seconds` ago.
-    pub fn crashed_within(&self, seconds: f32) -> Option<Crash> {
-        self.crashed.filter(|_| self.since_crash < seconds)
-    }
-
-    /// Whether the skids met the ground hard less than `seconds` ago.
-    pub fn hard_within(&self, seconds: f32) -> bool {
-        self.since_hard < seconds
     }
 
     /// The angles of the blades of the main and of the tail rotor.

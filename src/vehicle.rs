@@ -294,11 +294,6 @@ impl Vehicle {
         self.velocity.dot(self.pose.rotation * Vec3::NEG_Z)
     }
 
-    /// `R`, or the number of the gear.
-    pub fn gear(&self) -> String {
-        self.drivetrain.name()
-    }
-
     fn turn_steering(&mut self, wanted: f32) {
         // A key is all or nothing: at speed it turns the wheels no farther than what the
         // tires can use.

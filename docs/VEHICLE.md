@@ -76,7 +76,7 @@ The vehicle is the model of the entity that has the Jeep logic (`show` in `logic
 | Steering wheel | `steering wheel` | turns about its Y axis, 14 times as much as the wheels |
 | Eyes | `cockpit camera` | nothing: its place is that of the eyes in the cockpit view, which looks ahead whatever way the bone points. Without it they are where a driver sits in the placeholder |
 
-The others follow their parent. The model is turned so that its front wheels are in front, centered on its wheels and put on the ground by the lowest point of its box: it may face any way in its file. Its size stays its own, and the physics keeps that of `spec.rs`: a wheel of another radius slides a little as it rolls. A model without the bones of four wheels moves in one piece, facing -Z, and the status bar says so.
+The others follow their parent. The model is turned so that its front wheels are in front, centered on its wheels and put on the ground by the lowest point of its box: it may face any way in its file. Its size stays its own, and the physics keeps that of `spec.rs`: a wheel of another radius slides a little as it rolls. A model without the bones of four wheels moves in one piece, facing -Z.
 
 **The placeholder.** `looks::models` makes three models (the body, a wheel, a link of the suspension) that the renderer keeps (`Models::add`), and `looks::instances` places them each frame: the body, four wheels that steer, roll and go up and down, and for each a spring and an arm stretched from the body to the hub.
 

@@ -124,11 +124,6 @@ impl Session {
         })
     }
 
-    /// What the status bar says of the logic that has the keys.
-    pub fn status(&self) -> Option<String> {
-        self.running.get(self.player)?.logic.status()
-    }
-
     /// Ends the game: the scene is as it was before.
     pub fn stop(self, world: &mut World) {
         *world = self.before;

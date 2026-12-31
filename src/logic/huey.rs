@@ -8,7 +8,7 @@ use crate::{
     ecs::{component::Model, id::ModelId, transform::Transform},
     helicopter::{
         chase::{Chase, DISTANCE_M, PILOT_EYE},
-        looks, rig, spec, Controls, Crash, Helicopter, Start, Under,
+        looks, rig, Controls, Helicopter, Start, Under,
     },
     interface::{
         Input, MouseButton, VK_A, VK_C, VK_D, VK_DOWN, VK_LEFT, VK_RIGHT, VK_S, VK_UP, VK_V, VK_W,
@@ -18,11 +18,6 @@ use crate::{
 };
 use glam::{Mat4, Quat, Vec2, Vec3};
 
-/// Km/h for a metre per second.
-const KMH: f32 = 3.6;
-/// How long the status bar says why the helicopter crashed, and that it landed hard.
-const CRASH_SECONDS: f32 = 4.0;
-const HARD_SECONDS: f32 = 3.0;
 /// A start at the camera is this far in front of it, so that it is seen.
 const AHEAD_M: f32 = 20.0;
 /// A start in the air above its entity.
@@ -39,8 +34,6 @@ struct Flying {
     chase: Chase,
     /// The scale of the entity in the world.
     scale: Vec3,
-    /// The height of the skids above what is under them.
-    height: f32,
     /// The lens of the camera that the game started with, and how far it is zoomed, from
     /// 0 to 1.
     lens: Lens,
@@ -205,7 +198,6 @@ impl GameLogic for Huey {
             helicopter,
             chase,
             scale,
-            height: 0.0,
             lens: player.camera.lens,
             zoom: 0.0,
         });
@@ -234,9 +226,6 @@ impl GameLogic for Huey {
             flying.chase = Chase::new(&flying.helicopter, self.camera_m);
             flying.chase.cockpit = cockpit;
         }
-        let at = flying.helicopter.fuselage().position;
-        let skids = at.y + spec::SKID_BOTTOM_Y - under(Vec2::new(at.x, at.z)).height;
-        flying.height = skids.max(0.0);
         flying
             .chase
             .update(context.seconds, &flying.helicopter, around);
@@ -265,48 +254,6 @@ impl GameLogic for Huey {
             };
         }
         show(context, flying, worn);
-    }
-
-    fn status(&self) -> Option<String> {
-        let flying = self.flying.as_ref()?;
-        let helicopter = &flying.helicopter;
-        let warning = if let Some(crash) = helicopter.crashed_within(CRASH_SECONDS) {
-            match crash {
-                Crash::HardLanding => "CRASHED, too hard a landing",
-                Crash::RotorStrike => "CRASHED, the rotor struck the ground",
-                Crash::Struck => "CRASHED, it struck the ground",
-                Crash::Water => "CRASHED into the water",
-            }
-        } else if helicopter.hard_within(HARD_SECONDS) {
-            "HARD LANDING"
-        } else {
-            ""
-        };
-        let warning = match warning {
-            "" => String::new(),
-            warning => format!("{warning}   |   "),
-        };
-        let tilt = helicopter.tilt();
-        let nose = tilt.y.to_degrees().round();
-        let bank = tilt.x.to_degrees().round();
-        let hold = match helicopter.hold_power() {
-            Some(power) => format!("{:.0} % holds the height", power * 100.0),
-            None => "too tilted to hold the height".to_owned(),
-        };
-        Some(format!(
-            "{warning}Power {:.0} % ({})   {:.0} km/h   {:+.1} m/s   \
-             {:.0} m above ground   Nose {:.0}° {}   Roll {:.0}° {}   |   W/S power   \
-             A/D tail   Mouse or arrows: tilt   V: look   C: view   Right button: zoom",
-            helicopter.power() * 100.0,
-            hold,
-            helicopter.speed() * KMH,
-            helicopter.climb(),
-            flying.height,
-            nose.abs(),
-            if nose > 0.0 { "up" } else { "down" },
-            bank.abs(),
-            if bank < 0.0 { "left" } else { "right" },
-        ))
     }
 }
 

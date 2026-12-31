@@ -52,8 +52,6 @@ pub struct Jeep {
     stability_control: bool,
     camera_m: f32,
     driving: Option<Driving>,
-    /// What the status bar says of the model.
-    remark: Option<&'static str>,
 }
 
 impl Default for Jeep {
@@ -72,7 +70,6 @@ impl Default for Jeep {
             stability_control: tuning.stability_control,
             camera_m: DISTANCE_M,
             driving: None,
-            remark: None,
         }
     }
 }
@@ -241,19 +238,7 @@ impl GameLogic for Jeep {
                 *lens
             };
         }
-        self.remark = show(context, vehicle, worn, rig);
-    }
-
-    fn status(&self) -> Option<String> {
-        let vehicle = &self.driving.as_ref()?.vehicle;
-        let (speed, gear) = (vehicle.speed().abs() * KMH, vehicle.gear());
-        let remark = self
-            .remark
-            .map_or_else(String::new, |remark| format!("{remark}   |   "));
-        Some(format!(
-            "{remark}{speed:.0} km/h   Gear {gear}   |   W accelerate   S brake, reverse   \
-             A/D steer   Space handbrake   C: view"
-        ))
+        show(context, vehicle, worn, rig);
     }
 }
 
@@ -283,15 +268,8 @@ fn facing(context: &Context, id: EntityId, scale: Vec3) -> Vec3 {
 }
 
 /// Brings the entity to where the vehicle is, and shows the vehicle: the model of the
-/// entity, or the boxes and cylinders if it has none. Returns what the status bar should
-/// say of the model.
-fn show(
-    context: &mut Context,
-    vehicle: &Vehicle,
-    worn: Option<Model>,
-    rig: &Rig,
-) -> Option<&'static str> {
-    let mut remark = None;
+/// entity, or the boxes and cylinders if it has none.
+fn show(context: &mut Context, vehicle: &Vehicle, worn: Option<Model>, rig: &Rig) {
     if let Some(id) = context.entity {
         let place = rig.place(vehicle);
         let parent = context.world.parent_matrix(id).unwrap_or_default();
@@ -308,13 +286,7 @@ fn show(
                 .models
                 .push(rig.instance(model, cast_shadows, vehicle));
             if context.models.bounds(model).is_some() {
-                return (!rig.has_wheels()).then_some(
-                    "The model of the Jeep has no bones for four wheels: it moves in one \
-                     piece. If its file has some, choose it again",
-                );
-            }
-            if context.models.failure(model).is_some() {
-                remark = Some("The model of the Jeep could not be loaded");
+                return;
             }
         }
     }
@@ -324,5 +296,4 @@ fn show(
         }
     }
     context.shown.models.extend(looks::instances(vehicle));
-    remark
 }

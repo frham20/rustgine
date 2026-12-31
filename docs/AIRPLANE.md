@@ -73,6 +73,6 @@ The model of the entity is placed by its box: its wheels, its nose and its middl
 ## Limits
 
 - The main wheels of the model do not turn. A model without bones moves in one piece.
-- No landing, no take-off, no damage, no wind, no sound, no instruments but the status bar.
+- No landing, no take-off, no damage, no wind, no sound, no instruments.
 - The mass, the inertia and the aerodynamic coefficients are estimates.
 - The camera behind stays level: only the cockpit view rolls with the airplane.

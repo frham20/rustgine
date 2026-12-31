@@ -150,13 +150,8 @@ pub struct Airplane {
     /// What the engine gives, which follows the lever.
     throttle: f32,
     surfaces: Surfaces,
-    rpm: f32,
-    /// The part of the wing that has stalled.
-    stalled: f32,
     /// How far the propeller is shown to have turned.
     propeller: f32,
-    /// Seconds since it last hit the ground.
-    since_crash: f32,
     /// Physics time that has not been stepped yet.
     time: f32,
 }
@@ -182,10 +177,7 @@ impl Airplane {
             trim: trim(at.y, &tuning),
             throttle: 0.0,
             surfaces: Surfaces::default(),
-            rpm: 0.0,
-            stalled: 0.0,
             propeller: 0.0,
-            since_crash: f32::INFINITY,
             time: 0.0,
         };
         airplane.place(at, yaw);
@@ -205,7 +197,6 @@ impl Airplane {
         self.pilot = Pilot::new(self.trim.throttle);
         self.throttle = self.trim.throttle;
         self.surfaces = self.trim.surfaces;
-        self.stalled = 0.0;
         self.time = 0.0;
     }
 
@@ -219,7 +210,6 @@ impl Airplane {
     ) -> bool {
         let seconds = seconds.clamp(0.0, MAX_CATCH_UP);
         self.pilot.update(seconds, controls);
-        self.since_crash += seconds;
         self.time += seconds;
         while self.time >= STEP {
             self.time -= STEP;
@@ -230,7 +220,6 @@ impl Airplane {
                 let above = Vec3::new(at.x, ground(at) + self.tuning.altitude, at.y);
                 let yaw = self.yaw();
                 self.place(above, yaw);
-                self.since_crash = 0.0;
                 return true;
             }
         }
@@ -270,8 +259,6 @@ impl Airplane {
         );
         let effects = self.tuning.effects;
         let load = aero::load(&flow, self.surfaces, &engine, self.throttle, effects);
-        self.rpm = engine.rpm;
-        self.stalled = load.stalled;
 
         self.velocity += (GRAVITY + rotation * (load.force / spec::MASS_KG)) * STEP;
         let momentum = spec::INERTIA * self.rates + gyroscope(&engine, effects);
@@ -321,25 +308,6 @@ impl Airplane {
     /// The speed through the air, in m/s.
     pub fn speed(&self) -> f32 {
         self.velocity.length()
-    }
-
-    /// The position of the lever, from 0 to 1.
-    pub fn throttle(&self) -> f32 {
-        self.pilot.throttle()
-    }
-
-    pub fn rpm(&self) -> f32 {
-        self.rpm
-    }
-
-    /// Whether a good part of the wing has stalled.
-    pub fn stalling(&self) -> bool {
-        self.stalled > 0.2
-    }
-
-    /// Whether it hit the ground less than `seconds` ago.
-    pub fn crashed_within(&self, seconds: f32) -> bool {
-        self.since_crash < seconds
     }
 
     /// Where the control surfaces are, each from -1 to 1.

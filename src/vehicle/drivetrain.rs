@@ -75,14 +75,6 @@ fn full_torque(rpm: f32) -> f32 {
 }
 
 impl Drivetrain {
-    pub fn name(&self) -> String {
-        if self.reverse {
-            "R".into()
-        } else {
-            (self.gear + 1).to_string()
-        }
-    }
-
     /// Whether both pedals are all the way up.
     pub fn released(&self) -> bool {
         self.throttle == 0.0 && self.brake == 0.0

@@ -42,7 +42,7 @@ Each does one thing, the same in a hover and at any speed.
   | 45° | none: it sinks | 32 m/s |
   | 90° | none | a fall |
 
-  The status line shows that power for the tilt of the moment. The power stays where it is left, from 0 to 100 % with no stop between.
+  The power stays where it is left, from 0 to 100 % with no stop between.
 - **Speed.** The push of the rotor is all that moves it, with the weight and the air. It goes where the mast leans, and faster with more power. Holding its height with the nose 30° down, it passes 200 km/h in about ten seconds and ends near 300 km/h. The air slows it more backward and sideways.
 - **Turning.** A and D turn it about the mast, not about the vertical: banked, they also raise or lower the nose, and the rotor goes on pushing the same way. Turning the nose does not turn the flight by itself: the air against the side of the fuselage brings it round in a few seconds. Rolling alone does not turn it.
 - **Taking off and landing.** Hold W. To land, bring it back level, stop over the place and take a little power away: with 40 % to 48 %, it sinks softly. On the ground the mouse and A and D do nothing.
@@ -51,7 +51,7 @@ The other parameters are the start (at the camera or at the entity, on the groun
 
 ## Crashes
 
-It starts again where it started after touching the ground while sinking faster than 9 m/s or moving faster than 54 km/h or tilted more than 40°, striking the ground with the rotor, the tail or the airframe, or reaching the water. Trees and entities are not solid. The status bar says why it crashed, and when it landed hard.
+It starts again where it started after touching the ground while sinking faster than 9 m/s or moving faster than 54 km/h or tilted more than 40°, striking the ground with the rotor, the tail or the airframe, or reaching the water. Trees and entities are not solid. Nothing on screen says why it crashed.
 
 ## Looks
 

@@ -28,8 +28,6 @@ pub struct Flow {
 pub struct Load {
     pub force: Vec3,
     pub torque: Vec3,
-    /// The part of the wing that has stalled, from 0 to 1.
-    pub stalled: f32,
 }
 
 impl Load {
@@ -54,9 +52,8 @@ struct Surface {
     control: f32,
 }
 
-/// The lift coefficient and the drag coefficient at an angle of attack, and how much of
-/// the surface has stalled.
-fn polar(surface: &Surface, angle: f32, max_lift: f32) -> (f32, f32, f32) {
+/// The lift coefficient and the drag coefficient at an angle of attack.
+fn polar(surface: &Surface, angle: f32, max_lift: f32) -> (f32, f32) {
     let stall = max_lift / surface.slope;
     let stalled = ((angle.abs() - stall) / 0.1).clamp(0.0, 1.0);
     let stalled = stalled * stalled * (3.0 - 2.0 * stalled);
@@ -66,33 +63,33 @@ fn polar(surface: &Surface, angle: f32, max_lift: f32) -> (f32, f32, f32) {
     let broken = 1.4 * angle.sin().powi(2);
     let drag =
         surface.drag + surface.induced * attached * attached * (1.0 - stalled) + broken * stalled;
-    (lift, drag, stalled)
+    (lift, drag)
 }
 
 /// Adds the force of a surface that meets air at `moving`, the velocity of its place
-/// through the air. `downwash` turns the air. Returns the lift coefficient, the dynamic
-/// pressure and how much has stalled.
+/// through the air. `downwash` turns the air. Returns the lift coefficient and the dynamic
+/// pressure.
 fn meet(
     load: &mut Load,
     surface: &Surface,
     moving: Vec3,
     downwash: f32,
     density: f32,
-) -> (f32, f32, f32) {
+) -> (f32, f32) {
     let ahead = moving.dot(Vec3::NEG_Z);
     let across = moving.dot(surface.normal);
     let speed = ahead.hypot(across);
     if speed < 0.1 {
-        return (0.0, 0.0, 0.0);
+        return (0.0, 0.0);
     }
     let angle = (-across).atan2(ahead) + surface.setting + surface.control - downwash;
-    let (lift, drag, stalled) = polar(surface, angle, spec::WING_MAX_LIFT);
+    let (lift, drag) = polar(surface, angle, spec::WING_MAX_LIFT);
     let pressure = 0.5 * density * speed * speed;
     let lifting = (surface.normal * ahead - Vec3::NEG_Z * across) / speed;
     let dragging = -(Vec3::NEG_Z * ahead + surface.normal * across) / speed;
     let force = (lifting * lift + dragging * drag) * (pressure * surface.area);
     load.add(force, surface.at);
-    (lift, pressure, stalled)
+    (lift, pressure)
 }
 
 /// Adds the two wings, each half in two parts, the outer ones with the ailerons. Returns
@@ -123,10 +120,9 @@ fn wings(load: &mut Load, flow: &Flow, controls: Surfaces) -> f32 {
                     control: -side * aileron * controls.roll * throw * effect,
                 };
                 let moving = flow.velocity + flow.rates.cross(at);
-                let (lift, pressure, stalled) = meet(load, &surface, moving, 0.0, flow.density);
+                let (lift, pressure) = meet(load, &surface, moving, 0.0, flow.density);
                 load.torque.x += pressure * area * spec::CHORD_M * spec::WING_MOMENT;
                 mean += lift / 8.0;
-                load.stalled += stalled / 8.0;
             }
         }
     }

@@ -384,27 +384,21 @@ fn menus(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
     });
 }
 
-/// What the logic that has the keys says, such as the speed of the Jeep, and how to leave.
-fn play_status(shell: &Shell) -> String {
-    let said = shell.playing.as_ref().and_then(Session::status);
-    let said = said.map_or_else(String::new, |said| format!("{said}   "));
-    format!("{said}Esc leaves Play   |   {} FPS", shell.fps)
-}
-
 /// The facts of the map on the left of the status bar, and the controls on the right.
 fn scene_status(ui: &Ui, state: &EditorState, shell: &Shell) {
     let map = &state.map;
     let side_km = map.side_m() / 1000.0;
-    let eye = shell.camera.eye;
     let mut description = format!(
         "{side_km:.2} x {side_km:.2} km   |   {samples} x {samples} samples   |   \
-         {step:.2} m spacing   |   Camera {x:.0}, {y:.0}, {z:.0} m",
+         {step:.2} m spacing",
         samples = map.samples(),
         step = map.step_m,
-        x = eye.x,
-        y = eye.y,
-        z = eye.z,
     );
+    // The game moves the camera, and nothing that it does is shown here.
+    if shell.playing.is_none() {
+        let eye = shell.camera.eye;
+        description += &format!("   |   Camera {:.0}, {:.0}, {:.0} m", eye.x, eye.y, eye.z);
+    }
     if shell.lights_skipped > 0 {
         description += &format!(
             "   |   {} lights not drawn (the strongest {} are)",
@@ -414,7 +408,7 @@ fn scene_status(ui: &Ui, state: &EditorState, shell: &Shell) {
     }
     let speed = shell.camera.speed_kmh;
     let controls = match shell.camera_mode {
-        _ if shell.playing.is_some() => play_status(shell),
+        _ if shell.playing.is_some() => format!("Esc leaves Play   |   {} FPS", shell.fps),
         CameraMode::Fly if shell.pane.input.flying => {
             format!("WASD, Q/E fly  Shift faster  Wheel {speed:.0} km/h")
         }

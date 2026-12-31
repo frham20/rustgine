@@ -17,8 +17,6 @@ use glam::{Mat4, Quat, Vec2, Vec3};
 
 /// Km/h for a metre per second.
 const KMH: f32 = 3.6;
-/// How long the status bar says that the airplane hit the ground.
-const CRASH_SECONDS: f32 = 4.0;
 /// The field of view in the cockpit, and what zooming leaves of the field of view.
 const COCKPIT_FOV_DEG: f32 = 72.0;
 const ZOOM: f32 = 0.5;
@@ -29,8 +27,6 @@ struct Flying {
     chase: Chase,
     /// The scale of the entity in the world.
     scale: Vec3,
-    /// The height above the ground.
-    height: f32,
     /// The lens of the camera that the game started with, and how far it is zoomed, from
     /// 0 to 1.
     lens: Lens,
@@ -213,7 +209,6 @@ impl GameLogic for Biplane {
             airplane,
             chase,
             scale,
-            height: self.altitude_m,
             lens: player.camera.lens,
             zoom: 0.0,
         });
@@ -243,8 +238,6 @@ impl GameLogic for Biplane {
             flying.chase = Chase::new(&flying.airplane, self.camera_m);
             flying.chase.cockpit = cockpit;
         }
-        let at = flying.airplane.pose().position;
-        flying.height = at.y - ground(Vec2::new(at.x, at.z));
         flying
             .chase
             .update(context.seconds, &flying.airplane, around);
@@ -267,26 +260,6 @@ impl GameLogic for Biplane {
             };
         }
         show(context, flying, turn);
-    }
-
-    fn status(&self) -> Option<String> {
-        let flying = self.flying.as_ref()?;
-        let airplane = &flying.airplane;
-        let warning = if airplane.crashed_within(CRASH_SECONDS) {
-            "HIT THE GROUND, flying again   |   "
-        } else if airplane.stalling() {
-            "STALL   |   "
-        } else {
-            ""
-        };
-        Some(format!(
-            "{warning}Throttle {:.0} %   {:.0} rpm   {:.0} km/h   {:.0} m above ground   |   \
-             W/S throttle   A/D rudder   Mouse: stick   V: look   C: view   Right button: zoom",
-            airplane.throttle() * 100.0,
-            airplane.rpm(),
-            airplane.speed() * KMH,
-            flying.height,
-        ))
     }
 }
 

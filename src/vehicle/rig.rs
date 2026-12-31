@@ -150,11 +150,6 @@ impl Rig {
         }
     }
 
-    /// Whether the wheels of the model turn: it moves in one piece otherwise.
-    pub fn has_wheels(&self) -> bool {
-        self.wheels.is_some()
-    }
-
     /// Where the model is in the world.
     pub fn place(&self, vehicle: &Vehicle) -> Mat4 {
         vehicle.matrix() * self.to_vehicle
