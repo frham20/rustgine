@@ -52,7 +52,7 @@ In Properties: Name, Width, Depth, Bank height, Bank slope, Shore, then the leng
 
 ## Generated maps
 
-The generator carves the valleys, then lays rivers along its drainage and digs their channels with `set_rivers`, so every generated river is one that can be edited ([TERRAIN](TERRAIN.md#generator-generator)). `rivers/build.rs` makes them: a river goes from a source down its main stream, tributaries end on a point of the river that they join, points are at most 250 m apart, and factors give each point its own width and depth. Source streams under 100 m are left out.
+The generator carves the valleys, then lays rivers along its drainage and digs their channels with `set_rivers`, so every generated river is one that can be edited ([TERRAIN](TERRAIN.md#generator-generator)). `rivers/build.rs` makes them: a river goes from a source down its main stream, tributaries end on a point of the river that they join, points are at most 250 m apart, and factors give each point its own width and depth. The Width of such a river is that at its mouth, and its Depth the median one along it. Source streams under 100 m are left out.
 
 ## Files and older maps
 

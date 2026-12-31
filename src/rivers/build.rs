@@ -42,7 +42,7 @@ pub struct Streams {
 }
 
 /// The rivers of `streams`, whose nodes are about `spacing_m` apart. `style` gives what the
-/// rivers have in common; their width and depth are those of their mouths.
+/// rivers have in common and their width, from their mouths; their depth is set here.
 pub fn network(streams: &Streams, spacing_m: f32, style: impl Fn(&Node) -> Style) -> RiverNetwork {
     let Streams { nodes, down, ends } = streams;
     let count = nodes.len();
@@ -122,14 +122,20 @@ pub fn network(streams: &Streams, spacing_m: f32, style: impl Fn(&Node) -> Style
                 from = i;
             }
         }
-        // The mouth is the last node: its river is as wide and deep as it is there.
+        // The mouth is the last node: its river is as wide as it is there.
         let mouth = (chain.iter().rev())
             .find_map(|&key| match key {
                 Key::Node(k) if !(joined[k] && down[k] != NONE) => Some(nodes[k]),
                 _ => None,
             })
             .unwrap_or(places[places.len() - 1]);
-        let style = style(&mouth).clamped();
+        let mut style = style(&mouth);
+        // A river can end on a sill or a shallow: its depth is the median one along it, so
+        // that the setting says how deep it is, and a change of it stays in proportion.
+        let mut depths: Vec<f32> = places.iter().map(|place| place.depth).collect();
+        depths.sort_by(f32::total_cmp);
+        style.depth_m = depths[depths.len() / 2];
+        let style = style.clamped();
         if points.len() + kept.iter().filter(|&&kept| kept).count() > MAX_POINTS {
             break;
         }
@@ -204,5 +210,40 @@ fn simplify(places: &[Node], from: usize, to: usize, spacing_m: f32, kept: &mut 
         kept[split] = true;
         open.push((from, split));
         open.push((split, to));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A river that ends on a shallow keeps its own depth as its setting, and every point
+    /// stays as deep as the stream was there.
+    #[test]
+    fn the_depth_of_a_river_is_not_that_of_a_shallow_mouth() {
+        let depths = [1.5, 2.0, 2.4, 2.2, 0.3];
+        let nodes = (depths.iter().enumerate())
+            .map(|(i, &depth)| Node {
+                at: Vec2::new(300.0 * i as f32, 0.0),
+                level: None,
+                height: 0.0,
+                width: 10.0,
+                depth,
+                area: (i + 1) as f32,
+            })
+            .collect();
+        let streams = Streams {
+            nodes,
+            down: vec![1, 2, 3, 4, NONE],
+            ends: vec![None; 5],
+        };
+        let network = network(&streams, 4.0, |_| Style::default());
+        let river = &network.paths()[0];
+        assert_eq!(river.style.depth_m, 2.0);
+        for id in &river.points {
+            let point = network.points()[id];
+            let was = depths[(point.position.x / 300.0).round() as usize];
+            assert!((river.style.depth_m * point.depth - was).abs() < 1e-5);
+        }
     }
 }

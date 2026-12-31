@@ -309,7 +309,6 @@ fn rivers_of(params: &RiverParams, map: &TerrainMap, streams: &Streams) -> River
     let shore = 2.0 * params.size.min(3.0);
     build::network(streams, map.step_m, |mouth| Style {
         width_m: mouth.width,
-        depth_m: mouth.depth,
         bank_m: GENERATED_BANK_M,
         shore_m: (0.15 * mouth.width).min(shore),
         ..Style::default()

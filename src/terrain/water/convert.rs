@@ -41,7 +41,6 @@ pub fn rivers_of(map: &TerrainMap, settings: &RiverParams) -> RiverNetwork {
     let shore = 0.4 * settings.size.min(3.0);
     build::network(&streams, relief.step_m, |mouth| Style {
         width_m: mouth.width,
-        depth_m: mouth.depth,
         bank_m: BANK_M,
         shore_m: shore * mouth.width.min(20.0) * 0.5,
         ..Style::default()
