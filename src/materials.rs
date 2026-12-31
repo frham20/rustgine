@@ -215,8 +215,16 @@ impl Pbr {
             cutoff: material.cutoff,
             double_sided: material.double_sided,
             transparent: material.transparent,
-            opacity: material.opacity,
             ..Params::default()
+        };
+        // An opaque material keeps the opacity of a new one, which its file does not hold.
+        let params = Params {
+            opacity: if material.transparent {
+                material.opacity
+            } else {
+                params.opacity
+            },
+            ..params
         }
         .clamped();
         let of = |map: Option<u32>| map.and_then(|map| pictures.get(map as usize));
