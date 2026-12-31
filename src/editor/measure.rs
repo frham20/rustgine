@@ -17,6 +17,7 @@ use crate::{
     biomes::biome::Biome,
     renderer::{RenderMode, Renderer},
     roads::network::{Place, RoadNetwork, Style, Surface},
+    scene::TransparencyQuality,
     terrain::{
         generator::{generate, GeneratorParams, Progress},
         map::TerrainMap,
@@ -494,6 +495,18 @@ impl Measure {
                 if let Some(value) = value {
                     *value = set;
                 }
+            }
+        }
+        // The quality of the transparency, by the first word of its name in the panel.
+        if let Ok(name) = std::env::var("RG_TRANSPARENCY") {
+            let names = ["low", "medium", "high", "ultra"];
+            match names.iter().position(|&known| known == name) {
+                Some(at) => {
+                    let mut transparency = renderer.transparency();
+                    transparency.quality = TransparencyQuality::ALL[at];
+                    unsafe { renderer.set_transparency(transparency)? };
+                }
+                None => eprintln!("RG_TRANSPARENCY: low, medium, high or ultra"),
             }
         }
         if let Ok(off) = std::env::var("RG_OFF") {
