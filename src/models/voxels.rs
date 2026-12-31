@@ -430,6 +430,7 @@ mod tests {
         red.surface.color = [1.0, 0.0, 0.0];
         let voxels = Voxels {
             grid: Grid::Cubes(8),
+            smooth: false,
             ..Voxels::default()
         };
         let made = voxelize(&cube(), &[red], [Vec3::splat(-1.0), Vec3::ONE], voxels);

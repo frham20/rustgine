@@ -518,9 +518,10 @@ fn distance_rows(ui: &Ui, count: usize, distances: &mut Distances, defaults: Dis
     let slider = |id: &str, value: &mut f32| {
         logarithmic(ui, id, MIN_DISTANCE_M, MAX_DISTANCE_M, "%.0f m", value);
     };
-    for at in 0..count.saturating_sub(1) {
+    let ends = distances.ends_m.iter_mut().take(count.saturating_sub(1));
+    for (at, end) in ends.enumerate() {
         label(ui, column, &format!("LOD {at}"));
-        slider(&format!("##model_end{at}"), &mut distances.ends_m[at]);
+        slider(&format!("##model_end{at}"), end);
         tooltip(
             ui,
             "The distance from the camera at which this level gives way to the next one, \

@@ -462,7 +462,7 @@ mod tests {
                     voxels: Voxels {
                         grid: Grid::Counts([8, 4, 6]),
                         coverage: 30,
-                        smooth: true,
+                        smooth: false,
                     },
                 },
                 Lod::from_file(Origin::Path("Props/boulder.usdc".into())),
