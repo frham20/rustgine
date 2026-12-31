@@ -38,7 +38,7 @@ pub struct TreePreview<'a> {
     pub mesh: &'a TreeMesh,
     /// Changes with the mesh.
     pub serial: u64,
-    /// The picture on the cards of the foliage: the spray of needles.
+    /// The picture on the cards of the foliage: the spray of foliage.
     pub cards: &'a Texture,
     /// Of the trunk and of the branches.
     pub bark: &'a [Bark; 2],
@@ -66,10 +66,10 @@ struct GpuMesh {
     vertex_view: D3D12_VERTEX_BUFFER_VIEW,
     index_view: D3D12_INDEX_BUFFER_VIEW,
     segment_view: D3D12_VERTEX_BUFFER_VIEW,
-    /// Indices of the trunk, of the branches, then of the needles.
+    /// Indices of the trunk, of the branches, then of the foliage.
     trunk: u32,
     branches: u32,
-    needles: u32,
+    foliage: u32,
     segment_count: u32,
 }
 
@@ -188,8 +188,8 @@ impl TreePreviewer {
             list.DrawIndexedInstanced(mesh.branches, 1, mesh.trunk, 0, 0);
             list.SetGraphicsRootDescriptorTable(TEXTURES_ROOT, heap.gpu(TREE_SRV));
             list.SetGraphicsRoot32BitConstant(DRAW_ROOT, 1, 0);
-            let needles = mesh.trunk + mesh.branches;
-            list.DrawIndexedInstanced(mesh.needles, 1, needles, 0, 0);
+            let foliage = mesh.trunk + mesh.branches;
+            list.DrawIndexedInstanced(mesh.foliage, 1, foliage, 0, 0);
         }
     }
 }
@@ -324,8 +324,8 @@ unsafe fn upload_tree(
             size_of::<Segment>(),
         ),
         trunk: mesh.branch_start as u32,
-        branches: (mesh.needle_start - mesh.branch_start) as u32,
-        needles: (mesh.indices.len() - mesh.needle_start) as u32,
+        branches: (mesh.foliage_start - mesh.branch_start) as u32,
+        foliage: (mesh.indices.len() - mesh.foliage_start) as u32,
         segment_count: segments.len() as u32,
         _buffers: [vertices, indices, segment_buffer],
     })

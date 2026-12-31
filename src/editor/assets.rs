@@ -11,7 +11,7 @@ use super::{
 use crate::{
     biomes::biome::{Biome, BiomeTree, MAX_TREES},
     ecs::id::{MaterialId, ModelId, TextureId},
-    trees::params::ConiferParams,
+    trees::params::TreeParams,
 };
 use std::path::PathBuf;
 
@@ -183,7 +183,7 @@ impl EditorState {
 
     /// Writes a tree of the library, open or not. The one that is open shows what was
     /// written.
-    pub fn write_tree(&mut self, name: &str, tree: ConiferParams) -> Result<(), String> {
+    pub fn write_tree(&mut self, name: &str, tree: TreeParams) -> Result<(), String> {
         self.tree_editor.library.replace(name, &tree)?;
         if self.tree_editor.library.opened() == Some(name) {
             self.tree_editor.show(tree);
@@ -263,7 +263,7 @@ impl EditorState {
     pub fn new_asset(&mut self, workspace: Workspace) -> Result<Option<Asset>, String> {
         Ok(match workspace {
             Workspace::Trees => {
-                let tree = ConiferParams::default();
+                let tree = TreeParams::default();
                 let name = tree.preset_name().unwrap_or("Tree");
                 Some(Asset::Tree(self.tree_editor.library.add(name, tree)?))
             }
@@ -454,7 +454,7 @@ impl EditorState {
     }
 
     /// A tree of the library, with the edits that it has if it is open.
-    pub fn current_tree(&self, name: &str) -> Result<ConiferParams, String> {
+    pub fn current_tree(&self, name: &str) -> Result<TreeParams, String> {
         let editor = &self.tree_editor;
         if editor.library.opened() == Some(name) {
             return Ok(editor.tree());

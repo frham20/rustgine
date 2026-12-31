@@ -6,7 +6,7 @@ use super::file_name::{file_name, free_path, same_name};
 use crate::{
     biomes::{self, biome::Biome},
     content,
-    trees::{self, params::ConiferParams},
+    trees::{self, params::TreeParams},
 };
 use std::{fs, io, path::Path, path::PathBuf};
 
@@ -26,7 +26,7 @@ pub trait Saved: Clone + PartialEq {
     fn named(self, name: &str) -> Self;
 }
 
-impl Saved for ConiferParams {
+impl Saved for TreeParams {
     const KIND: &'static str = "tree";
     const SUFFIX: &'static str = trees::file::SUFFIX;
 

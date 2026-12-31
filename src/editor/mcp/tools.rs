@@ -15,7 +15,7 @@ shows the 3D view, and set_camera moves it. Edits of the terrain, the trees, the
 and the biomes of the map can be undone with undo. Edits of the atmosphere and of the \
 assets of the library cannot; the answer of set_atmosphere gives the previous values.
 
-The Asset Library holds trees (procedural conifers, which export_tree writes to .usdz and \
+The Asset Library holds trees (procedural conifers and broadleaves, which export_tree writes to .usdz and \
 import_model brings back as models), biomes (which models and grass grow on a layer of the \
 ground), models (USD files), materials and textures. They are files of the content folder, \
 and are written as soon as they are changed.";
@@ -108,8 +108,8 @@ fn asset_values() -> Vec<(&'static str, Value)> {
         (
             "preset",
             choice(
-                &["Pine", "Spruce", "Fir", "Larch"],
-                "Tree: start from this conifer, before params.",
+                &["Pine", "Spruce", "Fir", "Larch", "Birch", "Maple"],
+                "Tree: start from this tree, before params.",
             ),
         ),
         (

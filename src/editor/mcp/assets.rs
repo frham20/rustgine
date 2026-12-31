@@ -33,7 +33,7 @@ use crate::{
     },
     terrain::ground::Ground,
     textures::{self, Compression, Kind, KINDS},
-    trees::params::{ConiferParams, PRESETS},
+    trees::params::{TreeParams, PRESETS},
 };
 use serde_json::{json, Map, Value};
 use std::path::Path;
@@ -175,7 +175,7 @@ pub fn list(context: &mut Context, args: Args) -> Answer {
     ))
 }
 
-fn tree_value(state: &EditorState, mut params: ConiferParams) -> Value {
+fn tree_value(state: &EditorState, mut params: TreeParams) -> Value {
     let preset = params.preset_name();
     let mut values = Map::new();
     params.visit(&mut |key, field| {
@@ -572,18 +572,16 @@ fn only_of(args: Args, keys: &[&str]) -> Result<(), String> {
     args.only(&known)
 }
 
-fn edit_tree(state: &EditorState, tree: &mut ConiferParams, args: Args) -> Result<(), String> {
+fn edit_tree(state: &EditorState, tree: &mut TreeParams, args: Args) -> Result<(), String> {
     if let Some(name) = args.text("preset")? {
         *tree = PRESETS
             .iter()
             .find(|(preset, _)| preset.eq_ignore_ascii_case(name))
-            .map(|&(_, params): &(&str, ConiferParams)| params.wearing(tree))
+            .map(|&(_, params): &(&str, TreeParams)| params.wearing(tree))
             .ok_or_else(|| format!("There is no preset named {name}."))?;
     }
-    for (key, worn) in [
-        ("trunk_material", &mut tree.trunk_material),
-        ("branch_material", &mut tree.branch_material),
-    ] {
+    let keys = ["trunk_material", "branch_material"];
+    for (key, worn) in keys.into_iter().zip(tree.materials_mut()) {
         let Some(name) = args.text(key)? else {
             continue;
         };
@@ -819,7 +817,7 @@ pub fn create(context: &mut Context, args: Args) -> Answer {
     let asset = match kind {
         "tree" => {
             only_of(args, &TREE_KEYS)?;
-            let mut tree = ConiferParams::default();
+            let mut tree = TreeParams::default();
             edit_tree(state, &mut tree, args)?;
             let into = asked_folder(state, args)?;
             let asset = Asset::Tree(state.tree_editor.library.add(name, tree)?);

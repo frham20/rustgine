@@ -11,7 +11,7 @@ Rustgine is a terrain editor and renderer written in Rust on Direct3D 12, for Wi
 - **Clouds** in two layers at the height you choose, from cumulus to cumulonimbus and cirrus, with moving shadows.
 - **Cascaded shadow maps** for the Sun.
 - **Water:** lakes, rivers and sea with reflections, refraction, depth colour, waves, foam and the glitter of the Sun.
-- **Vegetation:** large forests of the models of the library, drawn by the GPU, a tree editor that exports conifers as `.usdz`, and animated grass.
+- **Vegetation:** large forests of the models of the library, drawn by the GPU, a tree editor that exports conifers, birches and maples as `.usdz`, and animated grass.
 - **Finish:** tone mapping, vignette and film grain.
 - **Upscaling:** AMD FSR, from native anti-aliasing to 3x (run `tools/fetch_fsr.ps1` once to get its DLLs).
 

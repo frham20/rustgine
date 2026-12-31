@@ -46,7 +46,7 @@ pub fn draw(sketch: &Sketch, editor: &mut TreeEditor, pane: &mut Pane) {
     }
     let mesh = editor.mesh();
     let facts = format!(
-        "{} triangles, {} needle cards   |   {:.1} m high, {:.1} m wide",
+        "{} triangles, {} foliage cards   |   {:.1} m high, {:.1} m wide",
         mesh.triangle_count(),
         mesh.card_count(),
         mesh.max.y,

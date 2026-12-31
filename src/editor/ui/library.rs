@@ -903,7 +903,7 @@ fn status(state: &EditorState, shell: &Shell) -> (String, String) {
                     mesh.max.y,
                     mesh.crown_diameter(),
                     mesh.triangle_count(),
-                    state.tree_editor.params.seed,
+                    state.tree_editor.params.seed(),
                 ),
                 format!("{}   |   {fps} FPS", orbit::CONTROLS),
             )

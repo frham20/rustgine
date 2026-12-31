@@ -9,7 +9,7 @@
 use super::{
     bark::{Bark, BRANCHES, TRUNK},
     model::{generate, Detail, TreeMesh},
-    params::ConiferParams,
+    params::TreeParams,
     texture::{Materials, Texture},
     zip,
 };
@@ -249,13 +249,21 @@ impl Scene {
 
 /// The package of the tree that `params` describe.
 pub fn package(
-    params: &ConiferParams,
+    params: &TreeParams,
     bark: [Option<Bark>; 2],
 ) -> Result<Package, png::EncodingError> {
     let materials = Materials::new(params, bark);
     // The trunk and the branches are one mesh while they wear the same.
-    let split = params.trunk_material != params.branch_material;
+    let [trunk, branches] = params.materials();
     let params = params.clamped();
+    // Or while the program draws them the same: a birch has darker limbs than trunk.
+    let paler = matches!(params, TreeParams::Broadleaf(p) if p.bark_white > 0.0);
+    let split = trunk != branches || (trunk.is_none() && paler);
+    // The name of the material of the foliage, and the one of its pictures.
+    let (foliage, foliage_file) = match params {
+        TreeParams::Conifer(_) => ("Needles", "needles"),
+        TreeParams::Broadleaf(_) => ("Leaves", "leaves"),
+    };
     let scope = "/Tree/Materials";
     let mut scene = Scene {
         text: String::new(),
@@ -309,14 +317,18 @@ pub fn package(
     scene.material(
         2,
         scope,
-        "Needles",
+        foliage,
         &[
             (
                 Input::Color { cut_out: true },
-                "needles_color",
-                &materials.needles.color,
+                &format!("{foliage_file}_color"),
+                &materials.foliage.color,
             ),
-            (Input::Normal, "needles_normal", &materials.needles.normal),
+            (
+                Input::Normal,
+                &format!("{foliage_file}_normal"),
+                &materials.foliage.normal,
+            ),
         ],
         0.75,
     )?;
@@ -332,7 +344,7 @@ pub fn package(
         let mut mesh = generate(&params, detail);
         mesh.tile_bark(materials.tiling());
         scene.line(2, format_args!("\"{name}\" {{"));
-        let (bark, needles) = mesh.indices.split_at(mesh.needle_start);
+        let (bark, leaves) = mesh.indices.split_at(mesh.foliage_start);
         if split {
             let (trunk, branches) = bark.split_at(mesh.branch_start);
             for (name, indices) in [("Trunk", trunk), ("Branches", branches)] {
@@ -343,8 +355,8 @@ pub fn package(
             let material = format!("{scope}/Bark");
             scene.mesh(3, "Bark", &material, &mesh, bark, false);
         }
-        let material = format!("{scope}/Needles");
-        scene.mesh(3, "Foliage", &material, &mesh, needles, true);
+        let material = format!("{scope}/{foliage}");
+        scene.mesh(3, "Foliage", &material, &mesh, leaves, true);
         scene.line(2, "}");
         levels.push((name, mesh.triangle_count()));
     }
@@ -378,7 +390,7 @@ mod tests {
     #[test]
     fn the_file_of_a_bark_has_the_upper_end_first() {
         let mut params = PRESETS[0].1;
-        params.trunk_material = MaterialId::from_bits(1);
+        *params.materials_mut()[0] = MaterialId::from_bits(1);
         // The lower end first, as a branch takes it.
         let texture = Texture {
             size: [1, 2],
