@@ -2,10 +2,11 @@
 //! materials that refer to them and for the preview of one; those that are in use are
 //! shared, so that two materials of the same texture take its memory once.
 
+use crate::profiler::memory::Category;
 use crate::{
     cache,
     ecs::id::TextureId,
-    gpu::{texture, Descriptors},
+    gpu::{label, texture, Descriptors},
     renderer::sampled_texture::upload_mips,
     textures::{cook::Cooked, Format, TextureFiles},
 };
@@ -125,6 +126,7 @@ unsafe fn upload(device: &ID3D12Device, cooked: &Cooked) -> Result<TextureUpload
         &desc,
         &[&cooked.data],
     )?;
+    label(&resource, "Texture of a material", Category::Textures);
     list.Close()?;
     Ok(TextureUpload {
         list,

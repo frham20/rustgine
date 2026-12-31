@@ -1,6 +1,10 @@
 use super::{GrassGround, GrassSettings, LODS, LOD_COUNT, MAX_BLADES, MESH_BLADES};
+use crate::profiler::memory::Category;
 use crate::{
-    gpu::{buffer, buffer_with_flags, transition, uav_barrier, upload, COPY_SOURCE, SRV, UAV},
+    gpu::{
+        buffer, buffer_with_flags, drew, label, transition, uav_barrier, upload, COPY_SOURCE, SRV,
+        UAV,
+    },
     pipeline::{root_descriptor, serialize_signature, shader, terrain_surface_table},
 };
 use std::mem::ManuallyDrop;
@@ -124,12 +128,21 @@ impl GrassOutput {
                 D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
             )
         };
-        Ok(Self {
+        let output = Self {
             patches: storage(u64::from(work.patch_capacity) * PATCH_BYTES)?,
             draw_data: storage(DRAW_DATA_BYTES)?,
             candidates: storage(u64::from(work.groups * GROUP_WIDTH) * CANDIDATE_BYTES)?,
             offsets: storage(u64::from(work.groups * work.channels()) * 4)?,
-        })
+        };
+        for (buffer, name) in [
+            (&output.patches, "Grass: patches in view"),
+            (&output.draw_data, "Grass: draw commands"),
+            (&output.candidates, "Grass: candidates"),
+            (&output.offsets, "Grass: offsets"),
+        ] {
+            label(buffer, name, Category::Vegetation);
+        }
+        Ok(output)
     }
 
     unsafe fn fits(&self, work: &GrassWork) -> bool {
@@ -264,15 +277,19 @@ impl GrassCompute {
             list.SetComputeRootShaderResourceView(index as u32 + 7, buffer.GetGPUVirtualAddress());
         }
         list.SetPipelineState(&self.classify);
+        drew();
         list.Dispatch(work.groups, 1, 1);
         uav_barrier(list);
         list.SetPipelineState(&self.scan);
+        drew();
         list.Dispatch(work.channels(), 1, 1);
         uav_barrier(list);
         list.SetPipelineState(&self.commands);
+        drew();
         list.Dispatch(1, 1, 1);
         uav_barrier(list);
         list.SetPipelineState(&self.scatter);
+        drew();
         list.Dispatch(work.groups, 1, 1);
         transition(list, &buffers.patches, UAV, SRV);
         transition(list, &buffers.draw_data, UAV, DRAW);

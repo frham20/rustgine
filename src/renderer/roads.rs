@@ -1,7 +1,7 @@
 //! The roads on the GPU: a mesh for each, uploaded again only when it changes.
 
 use crate::{
-    gpu::{buffer, transition},
+    gpu::{buffer, drew, transition},
     pipeline::{SurfacePass, SurfacePipelines, ROAD_SECTIONS_ROOT},
     roads::{
         mesh::{Part, RoadMesh, RoadVertex, Source},
@@ -284,6 +284,7 @@ impl Roads {
                 Format: DXGI_FORMAT_R32_UINT,
             }));
             for seen in &piece.seen {
+                drew();
                 list.DrawIndexedInstanced(seen.end - seen.start, 1, seen.start, 0, 0);
             }
         }

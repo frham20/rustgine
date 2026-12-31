@@ -1,12 +1,16 @@
+use crate::profiler::memory::{self, Category};
 use std::{
+    cell::Cell,
+    ffi::c_void,
     mem::{size_of_val, ManuallyDrop},
+    panic::Location,
     ptr,
 };
 use windows::{
-    core::{Error, Result},
+    core::{Error, Interface, Result},
     Win32::{
         Foundation::{CloseHandle, HANDLE, WAIT_FAILED, WAIT_OBJECT_0},
-        Graphics::{Direct3D12::*, Dxgi::Common::*},
+        Graphics::{Direct3D::ID3DDestructionNotifier, Direct3D12::*, Dxgi::Common::*},
         System::Threading::{CreateEventW, WaitForSingleObject, INFINITE},
     },
 };
@@ -137,6 +141,7 @@ impl Drop for Timeline {
     }
 }
 
+#[track_caller]
 pub unsafe fn resource(
     device: &ID3D12Device,
     heap: D3D12_HEAP_TYPE,
@@ -159,9 +164,134 @@ pub unsafe fn resource(
         clear.map(ptr::from_ref),
         &mut res,
     )?;
-    Ok(res.unwrap())
+    let res = res.unwrap();
+    track(device, &res, heap, desc, Location::caller());
+    Ok(res)
 }
 
+thread_local! {
+    static DRAWS: Cell<u32> = const { Cell::new(0) };
+}
+
+/// Counts a draw or a dispatch that this thread records, for the profiler.
+pub fn drew() {
+    DRAWS.set(DRAWS.get().wrapping_add(1));
+}
+
+/// The draws and dispatches that this thread has recorded so far.
+pub fn draws() -> u32 {
+    DRAWS.get()
+}
+
+/// What the resources made in a source file are for.
+fn category_of(file: &str) -> Category {
+    let is = |part: &str| file.contains(part);
+    if is("terrain_textures") || is("sampled_texture") || is("ground.rs") {
+        Category::Textures
+    } else if is("terrain") {
+        Category::Terrain
+    } else if is("models") {
+        Category::Models
+    } else if is("forest") || is("grove") || is("grass") {
+        Category::Vegetation
+    } else if is("inland") || is("map_sync") || is("meshes") {
+        Category::Water
+    } else if is("cloud") {
+        Category::Sky
+    } else if is("targets") || is("upscaler") || is("dof") || is("transparency") {
+        Category::Targets
+    } else if is("overlay") || is("guides") || is("road_marks") || is("icon_atlas") {
+        Category::Interface
+    } else {
+        Category::Other
+    }
+}
+
+/// The size and the format of a resource, in words.
+fn words(desc: &D3D12_RESOURCE_DESC) -> String {
+    if desc.Dimension == D3D12_RESOURCE_DIMENSION_BUFFER {
+        return "buffer".into();
+    }
+    let format = match desc.Format {
+        DXGI_FORMAT_R8G8B8A8_UNORM => "RGBA8",
+        DXGI_FORMAT_R8G8B8A8_UNORM_SRGB | DXGI_FORMAT_R8G8B8A8_TYPELESS => "RGBA8 sRGB",
+        DXGI_FORMAT_R16G16B16A16_FLOAT => "RGBA16F",
+        DXGI_FORMAT_R32G32B32A32_FLOAT => "RGBA32F",
+        DXGI_FORMAT_R16G16_FLOAT => "RG16F",
+        DXGI_FORMAT_R16G16_SNORM => "RG16",
+        DXGI_FORMAT_R32_FLOAT => "R32F",
+        DXGI_FORMAT_R32_TYPELESS | DXGI_FORMAT_D32_FLOAT => "D32",
+        DXGI_FORMAT_R32_UINT => "R32",
+        DXGI_FORMAT_R16_FLOAT => "R16F",
+        DXGI_FORMAT_R16_UNORM => "R16",
+        DXGI_FORMAT_R8_UNORM => "R8",
+        DXGI_FORMAT_BC1_UNORM | DXGI_FORMAT_BC1_UNORM_SRGB => "BC1",
+        DXGI_FORMAT_BC3_UNORM | DXGI_FORMAT_BC3_UNORM_SRGB => "BC3",
+        DXGI_FORMAT_BC4_UNORM => "BC4",
+        DXGI_FORMAT_BC5_UNORM => "BC5",
+        DXGI_FORMAT_BC7_UNORM | DXGI_FORMAT_BC7_UNORM_SRGB => "BC7",
+        _ => "other format",
+    };
+    let mut words = format!("{} x {}", desc.Width, desc.Height);
+    if desc.DepthOrArraySize > 1 {
+        words += &format!(" x {}", desc.DepthOrArraySize);
+    }
+    words += &format!(", {format}");
+    if desc.MipLevels > 1 {
+        words += &format!(", {} mips", desc.MipLevels);
+    }
+    words
+}
+
+/// Called by Direct3D once a resource is released.
+unsafe extern "system" fn released(resource: *mut c_void) {
+    memory::remove_resource(resource as usize);
+}
+
+/// Tells the profiler of a resource that was made, until it is released.
+unsafe fn track(
+    device: &ID3D12Device,
+    resource: &ID3D12Resource,
+    heap: D3D12_HEAP_TYPE,
+    desc: &D3D12_RESOURCE_DESC,
+    made_at: &Location,
+) {
+    let Ok(notifier) = resource.cast::<ID3DDestructionNotifier>() else {
+        return;
+    };
+    let address = resource.as_raw() as usize;
+    if notifier
+        .RegisterDestructionCallback(Some(released), address as *const c_void)
+        .is_err()
+    {
+        return;
+    }
+    let file = made_at.file().replace('\\', "/");
+    let category = if heap == D3D12_HEAP_TYPE_DEFAULT {
+        category_of(&file)
+    } else {
+        Category::System
+    };
+    let file = file.strip_prefix("src/").unwrap_or(&file);
+    memory::add_resource(
+        address,
+        memory::Resource {
+            name: format!("{file}:{}", made_at.line()),
+            category,
+            bytes: device
+                .GetResourceAllocationInfo(0, std::slice::from_ref(desc))
+                .SizeInBytes,
+            detail: words(desc),
+        },
+    );
+}
+
+/// Gives a resource the name and the category under which the profiler lists it.
+pub fn label(resource: &ID3D12Resource, name: &str, category: Category) {
+    memory::label(resource.as_raw() as usize, name, category);
+}
+
+#[track_caller]
 pub unsafe fn buffer(
     device: &ID3D12Device,
     bytes: u64,
@@ -171,6 +301,7 @@ pub unsafe fn buffer(
     buffer_with_flags(device, bytes, heap, state, D3D12_RESOURCE_FLAG_NONE)
 }
 
+#[track_caller]
 pub unsafe fn buffer_with_flags(
     device: &ID3D12Device,
     bytes: u64,
@@ -256,6 +387,7 @@ pub unsafe fn upload<T>(buffer: &ID3D12Resource, values: &[T]) -> Result<()> {
 }
 
 /// Keep the staging allocation alive until the upload commands finish.
+#[track_caller]
 pub unsafe fn upload_to_gpu<T>(
     device: &ID3D12Device,
     list: &ID3D12GraphicsCommandList,
@@ -273,6 +405,7 @@ pub unsafe fn upload_to_gpu<T>(
     )
 }
 
+#[track_caller]
 pub unsafe fn upload_to_gpu_with_flags<T>(
     device: &ID3D12Device,
     list: &ID3D12GraphicsCommandList,

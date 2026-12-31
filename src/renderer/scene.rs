@@ -7,8 +7,9 @@ use super::{
     sampled_texture,
     scenery::Landscape,
 };
+use crate::profiler::memory::Category;
 use crate::{
-    gpu::{texture, Descriptors},
+    gpu::{label, texture, Descriptors},
     grass::Grass,
     pipeline::{ScenePipelines, SurfacePass, TerrainGraphics},
     scene::SceneOptions,
@@ -59,6 +60,7 @@ unsafe fn upload_landforms(
         &desc,
         &mips.each_ref().map(Vec::as_slice),
     )?;
+    label(&texture, "Landforms", Category::Terrain);
     Ok(LandformMaps {
         texture,
         source,

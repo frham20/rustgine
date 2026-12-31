@@ -1,8 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod airplane;
-#[cfg(feature = "alloc-stats")]
-mod alloc_stats;
 mod atmosphere;
 mod biomes;
 mod cache;
@@ -26,6 +24,7 @@ mod materials;
 mod mcp;
 mod models;
 mod pipeline;
+mod profiler;
 mod renderer;
 mod rivers;
 mod roads;
@@ -41,9 +40,8 @@ mod vehicle;
 mod window;
 mod window_input;
 
-#[cfg(feature = "alloc-stats")]
 #[global_allocator]
-static ALLOCATOR: alloc_stats::Counting = alloc_stats::Counting;
+static HEAP: profiler::heap::Tracking = profiler::heap::Tracking;
 
 use cli::Options;
 use renderer::{Renderer, Surface};

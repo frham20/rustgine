@@ -6,7 +6,7 @@ use super::{
     layout::DEPTH_DSV, presenter::Display, shared::Shared, targets::Targets, world::World,
 };
 use crate::{
-    gpu::{buffer, upload},
+    gpu::{buffer, drew, upload},
     pipeline::PASS_CONSTANT_ROOT,
 };
 use glam::Vec3;
@@ -92,6 +92,7 @@ impl World {
         if guides.is_empty() {
             return Ok(());
         }
+        let _zone = gpu.timing.zone(&gpu.list, "Guides");
         let corners: Vec<Corner> = guides
             .iter()
             .take(MAX_GUIDES)
@@ -137,6 +138,7 @@ impl World {
                 StrideInBytes: size_of::<Corner>() as u32,
             }]),
         );
+        drew();
         list.DrawInstanced(corners.len() as u32, 1, 0, 0);
         Ok(())
     }

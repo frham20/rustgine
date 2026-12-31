@@ -9,6 +9,7 @@ use super::{
     targets::Targets,
     world::World,
 };
+use crate::profiler::memory::Category;
 use crate::{
     camera::Camera,
     gpu::*,
@@ -267,6 +268,7 @@ impl Upscaling {
             None,
         )
         .map_err(failed)?;
+        label(&motion, "FSR motion vectors", Category::Targets);
         device.CreateRenderTargetView(&motion, None, world_rtv.cpu(MOTION_RTV));
         let output = resource(
             device,
@@ -283,6 +285,7 @@ impl Upscaling {
             None,
         )
         .map_err(failed)?;
+        label(&output, "FSR output", Category::Targets);
         device.CreateShaderResourceView(&output, None, srv.cpu(UPSCALED_SRV));
         let depth = resource(
             device,
@@ -297,6 +300,7 @@ impl Upscaling {
             Some(&depth_clear(CAMERA_DEPTH_CLEAR)),
         )
         .map_err(failed)?;
+        label(&depth, "Depth at the picture's size", Category::Targets);
         device.CreateDepthStencilView(&depth, None, world_dsv.cpu(PICTURE_DSV));
         Ok(Self {
             context,
@@ -415,6 +419,7 @@ impl World {
         list.OMSetRenderTargets(1, Some(&motion_target), false, None);
         list.SetPipelineState(&upscaler.pipes.camera);
         list.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        drew();
         list.DrawInstanced(3, 1, 0, 0);
         transition(
             list,
@@ -508,6 +513,7 @@ impl World {
         list.OMSetRenderTargets(0, None, false, Some(&target));
         list.SetPipelineState(&upscaler.pipes.picture_depth);
         list.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        drew();
         list.DrawInstanced(3, 1, 0, 0);
         transition(
             list,

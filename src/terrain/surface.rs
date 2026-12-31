@@ -6,10 +6,11 @@ use super::{
 };
 use crate::{
     gpu::{
-        buffer, resource, texture, transition, transition_level, upload, upload_to_gpu,
-        Descriptors, SRV, UAV,
+        buffer, drew, label, resource, texture, transition, transition_level, upload,
+        upload_to_gpu, Descriptors, SRV, UAV,
     },
     pipeline::{serialize_signature, shader},
+    profiler::memory::Category,
 };
 use glam::UVec2;
 use rayon::prelude::*;
@@ -166,6 +167,8 @@ impl Relief {
         );
         desc.MipLevels = mips as u16;
         let normals = create(desc)?;
+        label(&heights, "Terrain heights", Category::Terrain);
+        label(&normals, "Terrain normals", Category::Terrain);
         device.CreateShaderResourceView(&heights, None, views.heights);
         device.CreateShaderResourceView(&normals, None, views.normals);
         device.CreateShaderResourceView(&heights, None, pass.heap.cpu(0));
@@ -359,6 +362,7 @@ impl Surface {
             transition_level(list, &relief.normals, level, READ, UAV);
             list.SetComputeRootDescriptorTable(2, pass.heap.gpu(slot + 1));
             list.SetComputeRoot32BitConstants(0, 5, constants.as_ptr().cast(), 0);
+            drew();
             list.Dispatch(size.x.div_ceil(GROUP), size.y.div_ceil(GROUP), 1);
             transition_level(list, &relief.normals, level, UAV, READ);
         }
@@ -430,6 +434,7 @@ impl Surface {
             SizeInBytes: 2 * INDEX_COUNT,
             Format: DXGI_FORMAT_R16_UINT,
         }));
+        drew();
         list.DrawIndexedInstanced(INDEX_COUNT, count, 0, 0, 0);
     }
 }

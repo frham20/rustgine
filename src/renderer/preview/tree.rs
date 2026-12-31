@@ -173,6 +173,7 @@ impl TreePreviewer {
         if preview.view.mode == ViewMode::Skeleton {
             list.SetPipelineState(&self.lines);
             list.IASetVertexBuffers(0, Some(&[mesh.segment_view]));
+            drew();
             list.DrawInstanced(6, mesh.segment_count, 0, 0);
             return;
         }
@@ -182,13 +183,16 @@ impl TreePreviewer {
         for pipeline in [Some(&self.tree), edges].into_iter().flatten() {
             list.SetPipelineState(pipeline);
             list.SetGraphicsRoot32BitConstant(DRAW_ROOT, 0, 0);
+            drew();
             list.DrawIndexedInstanced(mesh.trunk, 1, 0, 0, 0);
             let branches = heap.gpu(TREE_SRV + TEXTURE_COUNT);
             list.SetGraphicsRootDescriptorTable(TEXTURES_ROOT, branches);
+            drew();
             list.DrawIndexedInstanced(mesh.branches, 1, mesh.trunk, 0, 0);
             list.SetGraphicsRootDescriptorTable(TEXTURES_ROOT, heap.gpu(TREE_SRV));
             list.SetGraphicsRoot32BitConstant(DRAW_ROOT, 1, 0);
             let foliage = mesh.trunk + mesh.branches;
+            drew();
             list.DrawIndexedInstanced(mesh.foliage, 1, foliage, 0, 0);
         }
     }

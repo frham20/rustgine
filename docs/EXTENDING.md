@@ -24,7 +24,7 @@ For a new pass:
 3. **Target:** resource and views in `renderer/targets.rs`, slots in `renderer/layout.rs` (RTV and SRV chains; `OVERLAY_SRV` must stay last). The heap sizes in `World::new` (`renderer/world.rs`) follow from the last constants.
 4. **New register:** range and table in `signature` (`pipeline.rs`), a root index constant, update the `debug_assert`s, bind it in `passes.rs`.
 5. **Record it** in `passes.rs` at the right place in the frame, with its barriers; leave every resource in its resting state. Resize is covered if the target is in `Targets`.
-6. **Timing:** a `GpuMark` in `capture.rs` changes the `[f64; 10]` of `detail_milliseconds`, `Renderer::last_gpu_ms` and the names in `measure.rs`. Otherwise the pass counts in the next mark.
+6. **Timing:** `let _zone = gpu.timing.zone(list, "name");` shows it in the [profiler](PROFILER.md). A new `Section` in `renderer/timing.rs` changes the `[f64; 10]` of `section_milliseconds`, `Renderer::last_gpu_ms` and the names in `measure.rs`; otherwise the pass counts in the section around it. Call `drew()` beside each draw or dispatch.
 7. Update [RENDERING.md](RENDERING.md).
 
 A pass that happens in the output goes in `World::record_output`, which `draw` and `draw_editor` share.

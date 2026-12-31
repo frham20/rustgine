@@ -25,6 +25,13 @@ pub fn draw(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
              into the scene.",
         );
         ui.same_line();
+        if ui.button("Profiler") {
+            shell.profiler_requests += 1;
+        }
+        ui.tooltip(
+            "What the frames spend on the GPU, the CPU and the memory, in a window of its own.",
+        );
+        ui.same_line();
         ui.space();
         entity_tools(ui, state);
     });

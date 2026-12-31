@@ -11,7 +11,7 @@ use super::{
     world::World,
 };
 use crate::{
-    gpu::{buffer, upload},
+    gpu::{buffer, drew, upload},
     pipeline::{PASS_CONSTANT_ROOT, ROAD_SECTIONS_ROOT},
 };
 use glam::{Vec2, Vec3};
@@ -125,6 +125,7 @@ impl World {
         if marks.is_empty() {
             return Ok(());
         }
+        let _zone = gpu.timing.zone(&gpu.list, "Road marks");
         let address = self.slots[i].marks.fill(&gpu.device, marks)?;
         let Targets { picture, .. } = self.targets.as_ref().unwrap();
         let list = &gpu.list;
@@ -141,6 +142,7 @@ impl World {
         list.SetGraphicsRootShaderResourceView(ROAD_SECTIONS_ROOT, address);
         self.scene.terrain.bind(list);
         list.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        drew();
         list.DrawInstanced(6, marks.len() as u32, 0, 0);
         Ok(())
     }

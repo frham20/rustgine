@@ -4,7 +4,7 @@
 use super::layout::SAMPLE_STATE;
 use crate::{
     gpu::{
-        buffer, resource, texture, transition, upload, Descriptors, SAMPLE, SCENE_FORMAT,
+        buffer, drew, resource, texture, transition, upload, Descriptors, SAMPLE, SCENE_FORMAT,
         SDR_FORMAT,
     },
     interface::{Glyphs, Picture, Texture, Vertex, ATLAS_SIDE},
@@ -266,6 +266,7 @@ impl Overlay {
             let finished = u32::from(matches!(command.texture, Texture::View | Texture::Patch));
             list.SetGraphicsRoot32BitConstant(0, finished, USER_CONSTANT);
             let indices = &command.indices;
+            drew();
             list.DrawIndexedInstanced(indices.end - indices.start, 1, indices.start, 0, 0);
         }
         Ok(())

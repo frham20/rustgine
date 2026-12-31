@@ -8,6 +8,10 @@ use super::{
     material_library::{Deposit, MaterialLibrary},
     persist, references,
 };
+use crate::profiler::{
+    self,
+    heap::{self, Tag},
+};
 use crate::{
     biomes::biome::Biome,
     cache::{self, Built},
@@ -749,9 +753,13 @@ impl ModelLibrary {
     ) -> Result<(), String> {
         let (asker, questions) = mpsc::channel();
         let worker = thread::Builder::new()
-            .name("model import".into())
+            .name("Model import".into())
             .stack_size(WORKER_STACK_BYTES)
-            .spawn(move || work(asker))
+            .spawn(move || {
+                let _tag = heap::tagged(Tag::Models);
+                let _zone = profiler::zone("Import a model");
+                work(asker)
+            })
             .map_err(|error: io::Error| error.to_string())?;
         self.job = Some(Job {
             doing,

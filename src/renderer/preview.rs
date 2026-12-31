@@ -20,6 +20,7 @@ use super::{
     layout::{PICTURES_PER_MATERIAL, PREVIEW_DSV, PREVIEW_RTV, SAMPLE_STATE},
     Renderer,
 };
+use crate::profiler::memory::Category;
 use crate::{
     gpu::*,
     interface::Texture,
@@ -393,6 +394,9 @@ impl Renderer {
             SAMPLE_STATE,
             None,
         )?;
+        label(&color, "Preview of an asset", Category::Targets);
+        label(&depth, "Preview of an asset: depth", Category::Targets);
+        label(&picture, "Preview of an asset: picture", Category::Targets);
         self.gpu
             .device
             .CreateRenderTargetView(&color, None, self.map.rtv.cpu(PREVIEW_RTV));
@@ -468,6 +472,7 @@ impl Renderer {
         // A texture covers the picture with a background of its own.
         if !matches!(preview, Preview::Texture(_)) {
             list.SetPipelineState(&previewer.sky);
+            drew();
             list.DrawInstanced(3, 1, 0, 0);
         }
         match preview {

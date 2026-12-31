@@ -6,6 +6,7 @@
 mod args;
 mod assets;
 mod picture;
+mod profiler;
 mod scene;
 mod terrain;
 mod tools;
@@ -125,6 +126,8 @@ impl Mcp {
         };
         let Some(port) = port else {
             if self.server.take().is_some() || self.failed {
+                // No client can ask for it to stop any more.
+                crate::profiler::set_wanted(crate::profiler::Client::Mcp, false);
                 shell.settings.mcp_status.clear();
             }
             self.failed = false;
@@ -287,6 +290,7 @@ fn dispatch(context: &mut Context, tool: &str, arguments: &Value) -> Answer {
         "import_model" => assets::import_model(context, args),
         "reimport_model" => assets::reimport_model(context, args),
         "export_tree" => assets::export_tree(context, args),
+        "profiler" => profiler::read(context, args),
         _ => Err(format!("There is no tool named {tool}.")),
     }
 }

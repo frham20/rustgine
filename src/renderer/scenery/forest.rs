@@ -2,10 +2,11 @@
 //! culls and draws.
 
 use super::{FOREST_VIEW_COUNT, LODS_PER_VIEW};
+use crate::profiler::memory::Category;
 use crate::terrain::math::mix;
 use crate::{
     biomes::biome::{BiomeTree, MAX_TREES},
-    gpu::{buffer_with_flags, upload_to_gpu},
+    gpu::{buffer_with_flags, label, upload_to_gpu},
     terrain::{
         ground::MAX_BIOMES,
         ground_sample::Place,
@@ -330,6 +331,17 @@ pub(super) unsafe fn stand_buffers(
         D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
         staging,
     )?;
+    label(
+        &counts,
+        "Forest: counts of the trees in view",
+        Category::Vegetation,
+    );
+    label(
+        &lists,
+        "Forest: lists of the trees in view",
+        Category::Vegetation,
+    );
+    label(&stands, "Forest: stands", Category::Vegetation);
     Ok(CullBuffers {
         stands,
         counts,

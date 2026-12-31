@@ -3,7 +3,7 @@
 
 use super::{pipeline, Depth, DRAW_ROOT, TEXTURES_ROOT};
 use crate::{
-    gpu::Descriptors,
+    gpu::{drew, Descriptors},
     pipeline::{shader, MODEL_CONSTANTS},
     renderer::models::ShownTexture,
     textures::Format,
@@ -120,6 +120,7 @@ impl TexturePipe {
             std::ptr::from_ref(&view).cast(),
             0,
         );
+        drew();
         list.DrawInstanced(3, 1, 0, 0);
     }
 }

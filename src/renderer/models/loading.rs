@@ -2,9 +2,14 @@
 //! own: the frames only submit the commands that it recorded.
 
 use super::textures::{GpuTexture, TextureCache, TextureUpload};
+use crate::profiler::memory::Category;
+use crate::profiler::{
+    self,
+    heap::{self, Tag},
+};
 use crate::{
     ecs::id::{MaterialId, ModelId, TextureId},
-    gpu::{self, buffer, texture, upload_to_gpu, Descriptors},
+    gpu::{self, buffer, label, texture, upload_to_gpu, Descriptors},
     materials::{self, Params, Pbr, SLOTS},
     models::{
         hit::Solid,
@@ -131,10 +136,17 @@ impl Loader {
         let (requests, work) = channel::<Request>();
         let (done, answers) = channel();
         let device = device.clone();
-        thread::spawn(move || {
+        let work_through = move || {
             let cooked = crate::cache::root();
             let mut cache = TextureCache::new(cooked.clone());
             for Request { ticket, source } in work {
+                let (kind, tag) = match &source {
+                    Source::File(..) | Source::Made(_) => ("Load a model", Tag::Models),
+                    Source::Material(..) => ("Load a material", Tag::Textures),
+                    Source::Texture(..) => ("Load a texture", Tag::Textures),
+                };
+                let _tag = heap::tagged(tag);
+                let _zone = profiler::zone(kind);
                 let of_model = |model: std::result::Result<Model, String>| {
                     model.and_then(|model| {
                         unsafe { upload(&device, model) }.map_err(|error| error.to_string())
@@ -166,7 +178,11 @@ impl Loader {
                     return;
                 }
             }
-        });
+        };
+        thread::Builder::new()
+            .name("Model loading".into())
+            .spawn(work_through)
+            .expect("a thread for the models");
         Self { requests, answers }
     }
 
@@ -270,7 +286,9 @@ unsafe fn record(
         for (picture, levels) in some.iter().zip(ready) {
             let desc = description(picture, content(pictures.len(), &model.materials));
             let view = views.cpu(pictures.len());
-            pictures.push(upload_mips(device, list, view, staging, &desc, &[&levels])?);
+            let uploaded = upload_mips(device, list, view, staging, &desc, &[&levels])?;
+            label(&uploaded, "Picture of a model", Category::Models);
+            pictures.push(uploaded);
         }
     }
     Ok(GpuModel {
@@ -305,7 +323,7 @@ unsafe fn upload_level(
             uv: [0.0; 2],
         });
     }
-    Ok(GpuLevel {
+    let level = GpuLevel {
         vertices: upload_to_gpu(
             device,
             list,
@@ -335,7 +353,10 @@ unsafe fn upload_level(
         )?,
         index_count: level.indices.len() as u32,
         parts: level.parts,
-    })
+    };
+    label(&level.vertices, "Model: vertices", Category::Models);
+    label(&level.indices, "Model: indices", Category::Models);
+    Ok(level)
 }
 
 /// What a picture holds, which the materials that wear it say.

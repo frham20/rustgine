@@ -2,6 +2,7 @@
 //! it, before the bloom, as `dof.hlsl` draws them.
 
 use super::{layout::SAMPLE_STATE, shared::Shared, targets::create_depth_view, world::World};
+use crate::profiler::memory::Category;
 use crate::{dof::DofSettings, gpu::*, pipeline::DOF_CONSTANTS};
 use windows::{
     core::Result,
@@ -56,6 +57,9 @@ impl DofTargets {
             )
         };
         let half = [target()?, target()?];
+        for target in &half {
+            label(target, "Depth of field, at half size", Category::Targets);
+        }
         device.CreateShaderResourceView(picture, None, views.cpu(COLOR));
         device.CreateRenderTargetView(picture, None, targets.cpu(PICTURE_TARGET));
         create_depth_view(device, depth, views.cpu(DEPTH));
@@ -162,6 +166,7 @@ impl World {
             list.OMSetRenderTargets(1, Some(&target), false, None);
             gpu.viewport(width, height);
             list.SetPipelineState(pipeline);
+            drew();
             list.DrawInstanced(3, 1, 0, 0);
             transition(list, resource, drawn, SAMPLE_STATE);
         };

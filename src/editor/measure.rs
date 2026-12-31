@@ -194,18 +194,10 @@ fn env_camera(shell: &mut Shell, map: &TerrainMap) {
 
 /// What was allocated since the last call, with `--features alloc-stats`.
 fn alloc_delta(last: &mut (u64, u64)) -> (u64, u64) {
-    #[cfg(feature = "alloc-stats")]
-    {
-        let now = crate::alloc_stats::totals();
-        let delta = (now.0 - last.0, now.1 - last.1);
-        *last = now;
-        delta
-    }
-    #[cfg(not(feature = "alloc-stats"))]
-    {
-        let _ = last;
-        (0, 0)
-    }
+    let now = crate::profiler::heap::made();
+    let delta = (now.0 - last.0, now.1 - last.1);
+    *last = now;
+    delta
 }
 
 fn env_f32(name: &str) -> Option<f32> {
@@ -861,13 +853,11 @@ impl Measure {
         for (i, name) in names.iter().enumerate() {
             line += &format!(" {name}={:.3}", mean(&|s| s.gpu[i]));
         }
-        if cfg!(feature = "alloc-stats") {
-            line += &format!(
-                " allocs_mean={:.0} alloc_kb_mean={:.1}",
-                mean(&|s| s.allocations.0 as f64),
-                mean(&|s| s.allocations.1 as f64 / 1024.0)
-            );
-        }
+        line += &format!(
+            " allocs_mean={:.0} alloc_kb_mean={:.1}",
+            mean(&|s| s.allocations.0 as f64),
+            mean(&|s| s.allocations.1 as f64 / 1024.0)
+        );
         println!("{line}");
     }
 }

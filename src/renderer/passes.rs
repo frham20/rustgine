@@ -15,12 +15,12 @@ use super::{
     scenery,
     shared::Shared,
     targets::Targets,
+    timing::Section,
     world::World,
     RenderMode, WIREFRAME_BACKGROUND,
 };
 use crate::{
     camera::Camera,
-    capture::{GpuMark, SceneTimer},
     gpu::*,
     grass::GrassGround,
     pipeline::{
@@ -28,6 +28,7 @@ use crate::{
         GROUND_PAINT_ROOT, GROUND_PICTURES_ROOT, HORIZON_ROOT, LANDFORMS_ROOT, PASS_CONSTANT_ROOT,
         TERRAIN_TEXTURES_ROOT, WATER_CLOUDS_ROOT, WATER_SURFACE_ROOT,
     },
+    profiler::{self, Bypass},
     scene::{Animation, Frame, ModelInstance, SceneLight, MOVING_SHADOW_SIZE, SHADOW_CASCADES},
     terrain::vista::VistaKind,
     AppResult,
@@ -35,8 +36,11 @@ use crate::{
 use std::slice;
 use windows::Win32::Graphics::{Direct3D::D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST, Direct3D12::*};
 
+const CASCADE_ZONES: [&str; SHADOW_CASCADES] = ["Cascade 0", "Cascade 1", "Cascade 2", "Cascade 3"];
+
 impl World {
-    unsafe fn shadow_pass(&self, gpu: &Shared, draw: [bool; SHADOW_CASCADES]) {
+    /// Draws the shadows of the cascades of `draw`, or only clears them unless `cast`.
+    unsafe fn shadow_pass(&self, gpu: &Shared, draw: [bool; SHADOW_CASCADES], cast: bool) {
         let list = &gpu.list;
         transition(
             list,
@@ -47,11 +51,14 @@ impl World {
         gpu.viewport(gpu.shadow_size, gpu.shadow_size);
         let layers = SHADOW_CASCADES;
         for cascade in (0..layers).filter(|&cascade| draw[cascade]) {
+            let _zone = gpu.timing.zone(list, CASCADE_ZONES[cascade]);
             let depth = self.dsv.cpu(SHADOW_DSV + cascade);
             list.OMSetRenderTargets(0, None, false, Some(&depth));
             list.ClearDepthStencilView(depth, D3D12_CLEAR_FLAG_DEPTH, SHADOW_DEPTH_CLEAR, 0, &[]);
             list.SetGraphicsRoot32BitConstant(CASCADE_ROOT, cascade as u32, 0);
-            self.scene.draw_shadow(list, &self.srv, cascade);
+            if cast {
+                self.scene.draw_shadow(list, &self.srv, cascade);
+            }
         }
         transition(
             list,
@@ -64,6 +71,7 @@ impl World {
     /// Draws the shadows of the models that move into their own map.
     unsafe fn moving_shadow_pass(&self, gpu: &Shared) {
         let list = &gpu.list;
+        let _zone = gpu.timing.zone(list, "Shadows of what moves");
         transition(
             list,
             &self.moving_shadow,
@@ -93,6 +101,7 @@ impl World {
         let divisor = gpu.cloud_quality.resolution_divisor;
         let [width, height] = targets.size;
         let size = [width, height].map(|side| side.div_ceil(divisor));
+        let _zone = gpu.timing.zone(list, "Clouds");
         list.SetGraphicsRootDescriptorTable(TERRAIN_TEXTURES_ROOT, self.srv.gpu(CLOUD_NOISE_SRV));
         // The depth, where the clouds stop when they are seen from above.
         list.SetGraphicsRootDescriptorTable(7, self.srv.gpu(GBUFFER_SRV));
@@ -135,6 +144,7 @@ impl World {
             let [half_width, half_height] = size.map(|side| side.div_ceil(2));
             gpu.viewport(half_width, half_height);
             list.SetPipelineState(&gpu.pipes.clouds_fresh);
+            drew();
             list.DrawInstanced(3, 1, 0, 0);
             for texture in marched {
                 transition(
@@ -163,6 +173,7 @@ impl World {
         } else {
             &gpu.pipes.clouds
         });
+        drew();
         list.DrawInstanced(3, 1, 0, 0);
         for picture in pictures {
             transition(
@@ -177,6 +188,7 @@ impl World {
 
     unsafe fn cloud_shadow_pass(&self, gpu: &Shared, scenery: &scenery::Landscape) {
         let list = &gpu.list;
+        let _zone = gpu.timing.zone(list, "Cloud shadows");
         transition(
             list,
             &self.cloud_shadow,
@@ -188,6 +200,7 @@ impl World {
         list.SetGraphicsRootDescriptorTable(TERRAIN_TEXTURES_ROOT, self.srv.gpu(CLOUD_NOISE_SRV));
         list.SetPipelineState(scenery.cloud_shadow());
         list.SetGraphicsRoot32BitConstant(1, CLOUD_SHADOW_SIZE, 0);
+        drew();
         list.DrawInstanced(3, 1, 0, 0);
         transition(
             list,
@@ -200,6 +213,7 @@ impl World {
     /// Marches the air at the horizon into its table, for the frame.
     unsafe fn horizon_pass(&self, gpu: &Shared) {
         let list = &gpu.list;
+        let _zone = gpu.timing.zone(list, "Air at the horizon");
         transition(
             list,
             &self.horizon,
@@ -210,6 +224,7 @@ impl World {
         gpu.viewport(width, height);
         list.OMSetRenderTargets(1, Some(&self.rtv.cpu(HORIZON_RTV)), false, None);
         list.SetPipelineState(&gpu.pipes.horizon_table);
+        drew();
         list.DrawInstanced(3, 1, 0, 0);
         transition(
             list,
@@ -223,6 +238,7 @@ impl World {
     /// size, then lays them over the lit scene.
     unsafe fn god_ray_passes(&self, gpu: &Shared, targets: &Targets) {
         let list = &gpu.list;
+        let _zone = gpu.timing.zone(list, "God rays");
         let [width, height] = targets.size;
         transition(
             list,
@@ -236,6 +252,7 @@ impl World {
             height.div_ceil(GOD_RAYS_DIVISOR),
         );
         list.SetPipelineState(&gpu.pipes.god_rays_march);
+        drew();
         list.DrawInstanced(3, 1, 0, 0);
         transition(
             list,
@@ -247,6 +264,7 @@ impl World {
         list.OMSetRenderTargets(1, Some(&self.rtv.cpu(COLOR_RTV)), false, None);
         list.SetGraphicsRootDescriptorTable(2, self.srv.gpu(GOD_RAYS_SRV));
         list.SetPipelineState(&gpu.pipes.god_rays);
+        drew();
         list.DrawInstanced(3, 1, 0, 0);
     }
 
@@ -294,6 +312,7 @@ impl World {
         list.SetGraphicsRootDescriptorTable(WATER_SURFACE_ROOT, self.srv.gpu(WATER_SRV));
         list.SetPipelineState(&gpu.pipes.lighting);
         list.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        drew();
         list.DrawInstanced(3, 1, 0, 0);
         if self.scene.scenery.has_water() {
             self.water_pass(gpu, targets);
@@ -313,6 +332,7 @@ impl World {
     /// the water lets through. The lighting reads it to tint what lies under the water.
     unsafe fn water_surface_pass(&self, gpu: &Shared, targets: &Targets) {
         let list = &gpu.list;
+        let _zone = gpu.timing.zone(list, "Water surface");
         transition(
             list,
             &targets.water,
@@ -336,6 +356,7 @@ impl World {
     /// once.
     unsafe fn water_pass(&self, gpu: &Shared, targets: &Targets) {
         let list = &gpu.list;
+        let _zone = gpu.timing.zone(list, "Water");
         transition(
             list,
             &targets.color,
@@ -365,6 +386,7 @@ impl World {
         list.SetGraphicsRootDescriptorTable(2, self.srv.gpu(COLOR_COPY_SRV));
         list.SetGraphicsRootDescriptorTable(WATER_CLOUDS_ROOT, self.srv.gpu(CLOUD_SRV));
         list.SetPipelineState(&gpu.pipes.water_pass);
+        drew();
         list.DrawInstanced(3, 1, 0, 0);
     }
 
@@ -377,7 +399,6 @@ impl World {
         mode: RenderMode,
         frame: &Frame,
         glass: bool,
-        timer: Option<&SceneTimer>,
     ) {
         // Below the horizon, the Sun draws no beams.
         let beams = frame.god_rays.samples > 0 && frame.sun[1] > 0.015;
@@ -428,22 +449,15 @@ impl World {
             targets.keep_ground(list);
         }
         self.scene.draw_objects(list, &self.srv, base_pass);
-        if let Some(timer) = timer {
-            timer.mark(list, GpuMark::SurfacesReady);
-        }
-        if let Some(grass) = (self.scene.grass.as_ref()).filter(|_| self.ground_highlight.is_none())
-        {
+        gpu.timing.split(list, Section::Objects);
+        if let Some(grass) = (self.scene.grass.as_ref()).filter(|_| self.grass_shown()) {
             grass.draw(list, frame_index, base_pass);
         }
-        if let Some(timer) = timer {
-            timer.mark(list, GpuMark::GeometryReady);
-        }
+        gpu.timing.split(list, Section::Grass);
         if !self.keeps_ground {
             self.scene.draw_ground(list, base_pass);
         }
-        if let Some(timer) = timer {
-            timer.mark(list, GpuMark::GroundReady);
-        }
+        gpu.timing.split(list, Section::Ground);
         if mode != RenderMode::WireframeOnly {
             if self.scene.scenery.has_water() {
                 self.water_surface_pass(gpu, targets);
@@ -456,16 +470,15 @@ impl World {
                 D3D12_RESOURCE_STATE_DEPTH_WRITE,
                 SAMPLE_STATE,
             );
-            if gpu.effects.clouds {
+            if gpu.effects.clouds && !Bypass::Clouds.on() {
                 self.cloud_pass(gpu, targets, frame.reuses_clouds());
             }
         }
-        if let Some(timer) = timer {
-            timer.mark(list, GpuMark::CloudsReady);
-        }
+        gpu.timing.split(list, Section::Clouds);
         if mode != RenderMode::WireframeOnly {
             self.lighting_pass(gpu, targets, beams);
             if glass {
+                let _zone = gpu.timing.zone(list, "Glass");
                 self.glass_pass(gpu, targets);
                 // The pass leaves a root signature of its own; the wireframe and the passes
                 // of the picture need that of the scene again.
@@ -473,13 +486,12 @@ impl World {
             }
         }
         if mode != RenderMode::Normal {
+            let _zone = gpu.timing.zone(list, "Wireframe");
             list.OMSetRenderTargets(1, Some(&color), false, Some(&depth));
             self.scene.draw_ground(list, SurfacePass::Wireframe);
             self.scene
                 .draw_objects(list, &self.srv, SurfacePass::Wireframe);
-            if let Some(grass) =
-                (self.scene.grass.as_ref()).filter(|_| self.ground_highlight.is_none())
-            {
+            if let Some(grass) = (self.scene.grass.as_ref()).filter(|_| self.grass_shown()) {
                 grass.draw(list, frame_index, SurfacePass::Wireframe);
             }
         }
@@ -489,9 +501,13 @@ impl World {
             D3D12_RESOURCE_STATE_RENDER_TARGET,
             SAMPLE_STATE,
         );
-        if let Some(timer) = timer {
-            timer.mark(list, GpuMark::SceneReady);
-        }
+        gpu.timing.split(list, Section::Lighting);
+    }
+
+    /// Whether the grass is drawn: not while a layer of the ground is lit up, nor while
+    /// the profiler does without it.
+    fn grass_shown(&self) -> bool {
+        self.ground_highlight.is_none() && !Bypass::Grass.on()
     }
 
     /// The view of the scene as the picture is made of it: upscaled, or as it was drawn.
@@ -506,6 +522,7 @@ impl World {
     /// back up, leaving their sum in the first level.
     unsafe fn bloom_pass(&self, gpu: &Shared, targets: &Targets) {
         let list = &gpu.list;
+        let _zone = gpu.timing.zone(list, "Bloom");
         let levels = targets.bloom_sizes.len();
         let draw = |level: usize, source: usize, pipeline| {
             let [width, height] = targets.bloom_sizes[level];
@@ -521,6 +538,7 @@ impl World {
             list.SetGraphicsRootDescriptorTable(2, self.srv.gpu(source));
             list.SetGraphicsRoot32BitConstant(PASS_CONSTANT_ROOT, width | height << 16, 0);
             list.SetPipelineState(pipeline);
+            drew();
             list.DrawInstanced(3, 1, 0, 0);
             transition_level(
                 list,
@@ -560,8 +578,9 @@ impl World {
         fps: [u32; 4],
         lights: &[SceneLight],
         models: &[ModelInstance],
-        timer: Option<&SceneTimer>,
     ) -> AppResult<bool> {
+        let preparing = profiler::zone("Prepare the scene");
+        let grass_shown = self.grass_shown();
         let slot = &mut self.slots[i];
         let mut frame = Frame::new(
             self.targets.as_ref().unwrap().size,
@@ -581,16 +600,17 @@ impl World {
         frame.cloud_quality = gpu.cloud_quality;
         frame.god_rays = gpu.god_rays;
         // The shaders take zero samples to mean that there is nothing to do.
-        if !gpu.effects.clouds {
+        let clouds = gpu.effects.clouds && !Bypass::Clouds.on();
+        if !clouds {
             frame.cloud_quality.view_steps = 0;
             frame.cloud_quality.light_steps = 0;
             frame.cloud_quality.shadow_steps = 0;
         }
-        if !gpu.effects.god_rays || gpu.god_rays.intensity <= 0.0 {
+        if !gpu.effects.god_rays || gpu.god_rays.intensity <= 0.0 || Bypass::GodRays.on() {
             frame.god_rays.samples = 0;
         }
         frame.set_look(gpu.look);
-        self.lights_skipped = if gpu.effects.lights {
+        self.lights_skipped = if gpu.effects.lights && !Bypass::Lights.on() {
             frame.set_lights(lights)
         } else {
             0
@@ -620,13 +640,14 @@ impl World {
             frame.ground.highlight = u32::from(slot);
         }
         frame.configure_scenery(gpu.shadow_size);
-        let marches = gpu.effects.clouds && mode != RenderMode::WireframeOnly;
+        let marches = clouds && mode != RenderMode::WireframeOnly;
         let past = self.cloud_past.filter(|_| marches);
         let next_past = frame.reuse_clouds(past);
         self.cloud_past = marches.then_some(next_past);
         // What casts the shadows changed: the models that stand still, the levels of the
         // ground after an edit, or the forest. A view that moves changes none of it.
-        self.scene.models.set_see_through(gpu.transparency.enabled);
+        let see_through = gpu.transparency.enabled && !Bypass::Transparency.on();
+        self.scene.models.set_see_through(see_through);
         let shown = self.scene.models.show(models, &frame);
         let renewed = self.scene.terrain.renewed(&lod);
         let forest_renewed = self.scene.scenery.forest_renewed(&self.scene.models);
@@ -638,15 +659,44 @@ impl World {
         if !shadows {
             self.shadows.redraw();
         }
-        let shadow_plan = self.shadows.plan(&mut frame, gpu.shadow_size);
+        let mut shadow_plan = self.shadows.plan(&mut frame, gpu.shadow_size);
+        // To do without the shadows, the cascades are cleared and nothing is drawn in
+        // them; all of them are drawn again once they are wanted.
+        let unshadowed = shadows && Bypass::Shadows.on();
+        if unshadowed {
+            self.shadows.redraw();
+            shadow_plan.draw = [false; SHADOW_CASCADES];
+            shadow_plan.behind = false;
+        }
+        if shadow_plan.draw.contains(&true) {
+            profiler::event("Shadow cascades drawn again", || {
+                let cause = if shown.standing {
+                    "the models that stand still changed"
+                } else if renewed {
+                    "the ground changed"
+                } else if forest_renewed {
+                    "the forest changed"
+                } else {
+                    "the view or the Sun moved"
+                };
+                let drawn = (0..SHADOW_CASCADES)
+                    .filter(|&cascade| shadow_plan.draw[cascade])
+                    .map(|cascade| cascade.to_string())
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                format!("Cascades {drawn}: {cause}.")
+            });
+        }
         // What moves is drawn again when it or its box changed.
-        let layer = shown.layer.filter(|_| shadows);
+        let layer = shown.layer.filter(|_| shadows && !unshadowed);
         frame.set_moving_shadow(layer.as_ref());
         let draw_moving = layer.is_some() && (shown.moved || layer != self.moving_drawn);
         self.moving_drawn = layer;
         if let Some(grass) = &self.scene.grass {
             frame.grass_biomes = grass.settings.biomes();
-            frame.grass_off = u32::from(!grass.settings.enabled || self.ground_highlight.is_some());
+            frame.grass_off = u32::from(
+                !grass.settings.enabled || self.ground_highlight.is_some() || Bypass::Grass.on(),
+            );
             frame.grass_species = grass_looks::prepare(
                 &gpu.device,
                 &self.srv,
@@ -672,15 +722,20 @@ impl World {
             gpu.shadow_size,
             shadow_plan.draw,
         )?;
-        if let Some(timer) = timer {
-            timer.mark(list, GpuMark::Start);
-        }
+        drop(preparing);
+        let _recording = profiler::zone("Record the passes");
+        gpu.timing.start(list);
         // The compute shaders below read the ground through it.
         list.SetDescriptorHeaps(&[Some(self.srv.heap.clone())]);
         let terrain_changed =
             self.scene
                 .terrain
                 .prepare(&gpu.device, i, &frame, &lod, shadow_plan.draw)?;
+        if terrain_changed {
+            profiler::event("Terrain prepared again", || {
+                "Its heights or its levels changed.".into()
+            });
+        }
         let scenery = &mut self.scene.scenery;
         scenery.prepare_forest_draws(
             list,
@@ -688,9 +743,7 @@ impl World {
             &frame,
             &self.scene.models,
         );
-        if let Some(timer) = timer {
-            timer.mark(list, GpuMark::ForestReady);
-        }
+        gpu.timing.split(list, Section::Forest);
         if terrain_changed {
             scenery.anchor_trees(
                 list,
@@ -698,11 +751,8 @@ impl World {
                 &self.scene.terrain,
             );
         }
-        if let Some(timer) = timer {
-            timer.mark(list, GpuMark::TerrainReady);
-        }
-        if let Some(grass) = (self.scene.grass.as_mut()).filter(|_| self.ground_highlight.is_none())
-        {
+        gpu.timing.split(list, Section::Terrain);
+        if let Some(grass) = (self.scene.grass.as_mut()).filter(|_| grass_shown) {
             grass.prepare(
                 &gpu.device,
                 list,
@@ -714,16 +764,16 @@ impl World {
                 },
             )?;
         }
-        if let Some(timer) = timer {
-            timer.mark(list, GpuMark::GrassReady);
-        }
+        gpu.timing.split(list, Section::GrassGeneration);
         // The world drawn before this one leaves tables of its own heap, which the same root
         // signature would keep.
         list.ClearState(None);
         self.bind_scene(gpu, i);
         if shadows {
-            if shadow_plan.draw.contains(&true) {
-                self.shadow_pass(gpu, shadow_plan.draw);
+            if unshadowed {
+                self.shadow_pass(gpu, [true; SHADOW_CASCADES], false);
+            } else if shadow_plan.draw.contains(&true) {
+                self.shadow_pass(gpu, shadow_plan.draw, true);
             }
             if draw_moving {
                 self.moving_shadow_pass(gpu);
@@ -748,12 +798,11 @@ impl World {
             self.horizon_pass(gpu);
         }
         list.SetGraphicsRootDescriptorTable(HORIZON_ROOT, self.srv.gpu(HORIZON_SRV));
-        if let Some(timer) = timer {
-            timer.mark(list, GpuMark::ShadowsReady);
-        }
-        self.scene_pass(gpu, targets, i, mode, &frame, glass, timer);
+        gpu.timing.split(list, Section::Shadows);
+        self.scene_pass(gpu, targets, i, mode, &frame, glass);
         let picture = targets.picture;
         if self.upscaling.is_some() {
+            let _zone = gpu.timing.zone(list, "Upscaling");
             self.upscale(gpu, i, &frame, camera, glass, gpu.upscale.sharpness)?;
         }
         // What follows draws the picture, at its size.
@@ -762,8 +811,12 @@ impl World {
             None => &self.slots[i].constants,
         };
         let constants = constants.GetGPUVirtualAddress();
-        let dof = gpu.dof.enabled && self.depth_of_field && mode == RenderMode::Normal;
+        let dof = gpu.dof.enabled
+            && self.depth_of_field
+            && mode == RenderMode::Normal
+            && !Bypass::DepthOfField.on();
         if dof {
+            let _zone = gpu.timing.zone(list, "Depth of field");
             self.depth_of_field_passes(gpu, camera.lens.near_m)?;
         }
         // Both took the list's bindings.
@@ -795,10 +848,12 @@ impl World {
         target: D3D12_CPU_DESCRIPTOR_HANDLE,
     ) {
         let list = &gpu.list;
+        let _zone = gpu.timing.zone(list, "Tone map");
         list.OMSetRenderTargets(1, Some(&target), false, None);
         list.SetPipelineState(if hdr { &gpu.pipes.hdr } else { &gpu.pipes.sdr });
         list.SetGraphicsRootDescriptorTable(2, self.srv.gpu(self.picture_source()));
         list.SetGraphicsRootDescriptorTable(WATER_SURFACE_ROOT, self.srv.gpu(BLOOM_SRV));
+        drew();
         list.DrawInstanced(3, 1, 0, 0);
     }
 }

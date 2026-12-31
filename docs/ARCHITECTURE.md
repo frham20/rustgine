@@ -2,7 +2,7 @@
 
 One executable, two modes: the **editor** (default) and the **runtime** (`--runtime`, a fly-through of the default map). Both draw with the same `Renderer`. x64 Windows, Direct3D 12, one direct queue, no engine framework.
 
-Dependencies (`Cargo.toml`): `windows`, `glam`, `rayon`, `gpui-kit` (the interface of the editor, pinned; it needs Rust 1.100 and `fxc.exe`), `raw-window-handle` and `serde_json` (its window and its saved layouts), `png` (the icon atlas and the pictures of the models), `toml_edit` (the text files of the content, written with their comments kept), `blake3` (the names of the entries of the cache; it compiles assembly with the Build Tools too), `intel_tex_2` (the block compression of the [textures](TEXTURES.md); ISPC kernels that come built), `openusd`, `openusd-schemas` and `zune-jpeg` (the import of [models](MODELS.md)), `meshopt` (their missing levels of detail; it compiles C++, so the build needs the compiler of the Visual Studio Build Tools). Feature `alloc-stats` counts allocations.
+Dependencies (`Cargo.toml`): `windows`, `glam`, `rayon`, `gpui-kit` (the interface of the editor, pinned; it needs Rust 1.100 and `fxc.exe`), `raw-window-handle` and `serde_json` (its window and its saved layouts), `png` (the icon atlas and the pictures of the models), `toml_edit` (the text files of the content, written with their comments kept), `blake3` (the names of the entries of the cache; it compiles assembly with the Build Tools too), `intel_tex_2` (the block compression of the [textures](TEXTURES.md); ISPC kernels that come built), `openusd`, `openusd-schemas` and `zune-jpeg` (the import of [models](MODELS.md)), `meshopt` (their missing levels of detail; it compiles C++, so the build needs the compiler of the Visual Studio Build Tools). The heap of the process is counted by the [profiler](PROFILER.md).
 
 ## Source layout
 
@@ -18,7 +18,8 @@ Dependencies (`Cargo.toml`): `windows`, `glam`, `rayon`, `gpui-kit` (the interfa
 | `src/pipeline.rs` | Main root signature and the graphics pipelines |
 | `src/gpu.rs` | Small D3D12 helpers: resources, barriers, uploads, descriptors, `Timeline`, formats |
 | `src/display.rs` | Adapter choice, HDR/SDR detection and levels |
-| `src/capture.rs` | GPU timestamps and read-back of pictures |
+| `src/capture.rs` | Read-back of pictures |
+| `src/profiler.rs`, `src/profiler/` | The [profiler](PROFILER.md): the zones of the CPU, the history of the frames, the counting heap, the list of the GPU's resources, capture files (no Direct3D). `renderer/timing.rs` records the zones of the GPU, and `editor/shell/profiler.rs` is its window |
 | `src/scene.rs` | `Frame` constants, `Animation` (the clocks of the wind), the settings structs of the effects |
 | `src/camera.rs`, `src/fps.rs` | Fly camera, frame pacing |
 | `src/upscale.rs` | The choices of the upscaling, its sizes and the jitter of its camera (no Direct3D) |
@@ -101,6 +102,7 @@ For maps with hydrology, a worker thread (`WaterJob`) first works out the water,
 | Engine (editor) | The panels as forms, the views, recording, submission, file dialogs |
 | rayon pool | Generator, brushes above 16 K samples, the heights that are uploaded, sowing |
 | Generation worker (`ui/generator_panel.rs`) | `generate(params, progress)`; `Progress` carries the fraction and cancellation |
+| Model loading (`renderer/models/loading.rs`) | Models, materials and textures, one after the other |
 | Water worker (`renderer/map_sync.rs`) | `Water::new` on a snapshot of the map, with the relief as it is without roads and the shape of the rivers, then the meshes and landform texels that follow the water |
 
 ## GPU ownership and synchronisation

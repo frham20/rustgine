@@ -3,9 +3,10 @@ use crate::{
     camera::{frustum_planes, Camera},
     clouds::CloudSettings,
     ecs::id::ModelId,
+    profiler::Bypass,
     renderer::MovingShadow,
     terrain::{
-        ground::{Detail, Ground, Look, LAYERS, MAX_BIOMES, REPEAT_M, RULES},
+        ground::{Detail, Ground, Look, TilingMethod, LAYERS, MAX_BIOMES, REPEAT_M, RULES},
         quadtree::{Lod, View},
         TerrainConstants,
     },
@@ -554,7 +555,11 @@ impl GroundConstants {
             });
             out[4] = [amount, exponent, hex as f32, look as f32];
             out[TILING_VECTOR] = [
-                tiling.method as u32 as f32,
+                if Bypass::HexTiles.on() {
+                    TilingMethod::Shifted as u32 as f32
+                } else {
+                    tiling.method as u32 as f32
+                },
                 tiling.patch,
                 tiling.rotation_deg.to_radians(),
                 tiling.offset,

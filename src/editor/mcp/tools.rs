@@ -21,7 +21,7 @@ ground), models (USD files), materials and textures. They are files of the conte
 and are written as soon as they are changed.";
 
 /// The tools that change nothing of the map or of the content.
-const READ_ONLY: [&str; 9] = [
+const READ_ONLY: [&str; 10] = [
     "get_status",
     "screenshot",
     "set_camera",
@@ -31,6 +31,7 @@ const READ_ONLY: [&str; 9] = [
     "get_biome",
     "list_assets",
     "get_asset",
+    "profiler",
 ];
 
 pub fn is_read_only(tool: &str) -> bool {
@@ -271,6 +272,21 @@ pub fn list_all() -> Value {
              how many assets the library has.",
             json!({}),
             &[],
+        ),
+        tool(
+            "profiler",
+            "What the frames of the editor spend on the GPU, the CPU and the memory. Start \
+             recording, wait a few seconds while the view draws, then ask for the summary. \
+             A minimised editor draws no frames.",
+            json!({
+                "action": choice(
+                    &["start", "stop", "summary", "memory", "save"],
+                    "summary: the times of the last frames, up to 600, by zone. memory: what \
+                     is held now. save: write those frames to a capture file.",
+                ),
+                "path": text("save: absolute path of the new file, such as C:/temp/capture.json."),
+            }),
+            &["action"],
         ),
         tool(
             "screenshot",

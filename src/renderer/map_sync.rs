@@ -7,6 +7,10 @@ use super::{
     scenery::{lake_mesh, on_edge, water_changed, water_spills, Follow, WaterMeshes},
     world::{Stage, World},
 };
+use crate::profiler::{
+    self,
+    heap::{self, Tag},
+};
 use crate::{
     gpu::{buffer, transition, upload, Descriptors},
     rivers,
@@ -142,7 +146,9 @@ impl Stage<'_> {
         let landforms = scene.landforms.source;
         let spilled = scene.scenery.lake_spills();
         let rebuilds = scene.rebuilds;
-        let worker = thread::spawn(move || {
+        let job = move || {
+            let _tag = heap::tagged(Tag::Water);
+            let _zone = profiler::zone("Water and rivers");
             let started = Instant::now();
             let water = Water::new(relief, rivers.as_ref(), map.courses.shape());
             // The water follows the whole relief: a stroke can move a river far from
@@ -175,7 +181,11 @@ impl Stage<'_> {
                 patches,
                 rebuilds,
             }
-        });
+        };
+        let worker = thread::Builder::new()
+            .name("Water".into())
+            .spawn(job)
+            .expect("a thread for the water");
         self.world.map_sync.water = Some(WaterJob { worker });
     }
 

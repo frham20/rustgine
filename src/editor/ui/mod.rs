@@ -172,6 +172,8 @@ pub struct Shell {
     pub ground_highlight: Option<u8>,
     /// How many times the layout of the panels was reset, for the interface to follow.
     pub layout_resets: u32,
+    /// How many times the window of the profiler was asked for.
+    pub profiler_requests: u32,
 }
 
 impl Shell {
@@ -196,6 +198,7 @@ impl Shell {
             pane: Pane::default(),
             fps: 0,
             layout_resets: 0,
+            profiler_requests: 0,
             reset_settings: false,
             playing: None,
             through: None,
@@ -361,6 +364,9 @@ fn menus(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
     ui.menu("Edit", || sculpt::edit_menu(ui, state));
     ui.menu("View", || {
         ui.menu_toggle("Status bar", &mut shell.status_bar);
+        if ui.menu_item("Profiler", "", true) {
+            shell.profiler_requests += 1;
+        }
         ui.menu_separator();
         if ui.menu_item("Frame the map", "Home", true) {
             shell.frame_map(state);
