@@ -1,16 +1,15 @@
-//! The state of the tree editor: the parameters of the conifer, the mesh and the
+//! The state of the tree editor: the parameters of the tree, the mesh and the
 //! materials that grew from them, how the preview looks at it, the saved trees and
 //! the export. The renderer draws the preview from this.
 
 use super::asset_folder::AssetFolder;
 use crate::{
-    ecs::id::MaterialId,
     renderer::TreePreview,
     trees::{
         bark::Assigned,
         model::{generate, Detail, TreeMesh},
-        params::ConiferParams,
-        texture::Materials,
+        params::TreeParams,
+        texture::{Key, Materials},
         usd,
         view::{OrbitCamera, ViewSettings},
     },
@@ -22,14 +21,14 @@ use std::{
 
 pub struct TreeEditor {
     /// What the panel edits. The mesh follows it.
-    pub params: ConiferParams,
+    pub params: TreeParams,
     pub view: ViewSettings,
     pub camera: OrbitCamera,
     /// Whether the tree turns on its own.
     pub turntable: bool,
     /// The level of detail that the preview shows.
     pub detail: Detail,
-    pub library: AssetFolder<ConiferParams>,
+    pub library: AssetFolder<TreeParams>,
     /// Set by the Export button: the file is chosen and written after the frame.
     pub export_asked: bool,
     /// The last file that was exported.
@@ -37,10 +36,10 @@ pub struct TreeEditor {
     /// What the last export wrote.
     pub export_report: Option<String>,
     /// What the mesh was grown from.
-    grown: (ConiferParams, Detail, u64),
+    grown: (TreeParams, Detail, u64),
     mesh: TreeMesh,
     materials: Materials,
-    materials_key: (([f32; 3], [Option<MaterialId>; 2]), u64),
+    materials_key: (Key, u64),
     /// Where the materials of the library and their textures are.
     content: Option<PathBuf>,
     /// Changes when a material of the library that the tree wears does.
@@ -54,11 +53,11 @@ pub struct TreeEditor {
 impl TreeEditor {
     /// `content` is the content folder, where its library is.
     pub fn new(content: Option<PathBuf>) -> Self {
-        let params = ConiferParams::default();
+        let params = TreeParams::default();
         Self {
             params,
             view: ViewSettings::default(),
-            camera: OrbitCamera::framing(params.height_m),
+            camera: OrbitCamera::framing(params.height_m()),
             turntable: false,
             detail: Detail::Full,
             library: AssetFolder::new(content.clone()),
@@ -77,12 +76,12 @@ impl TreeEditor {
     }
 
     /// The tree as its file keeps it, with its values in their ranges.
-    pub fn tree(&self) -> ConiferParams {
+    pub fn tree(&self) -> TreeParams {
         self.params.clamped()
     }
 
     /// Edits a tree of the library in place of the last one.
-    pub fn show(&mut self, tree: ConiferParams) {
+    pub fn show(&mut self, tree: TreeParams) {
         self.params = tree;
         self.export_report = None;
         self.frame();
@@ -101,7 +100,7 @@ impl TreeEditor {
     /// Puts the camera back to see the whole tree, from the side that it looks at.
     pub fn frame(&mut self) {
         let turn = self.camera.yaw;
-        self.camera = OrbitCamera::framing(self.params.clamped().height_m);
+        self.camera = OrbitCamera::framing(self.params.clamped().height_m());
         self.camera.yaw = turn;
     }
 
@@ -139,7 +138,7 @@ impl TreeEditor {
             size,
             mesh: &self.mesh,
             serial: self.serial,
-            cards: &self.materials.needles.color,
+            cards: &self.materials.foliage.color,
             bark: &self.materials.bark,
             camera: self.camera,
             view: self.view,
@@ -170,7 +169,7 @@ impl TreeEditor {
 /// Writes a tree to a `.usdz` file, with the materials of the content folder `content`
 /// on its bark.
 pub fn write_usdz(
-    params: &ConiferParams,
+    params: &TreeParams,
     content: Option<&Path>,
     path: &Path,
 ) -> Result<usd::Package, String> {

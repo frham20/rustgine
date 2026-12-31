@@ -1,16 +1,19 @@
-//! The pictures that a tree wears: the spray of needles of every needle card and
-//! the bark of the trunk and branches, with their normal and roughness maps.
+//! The pictures that a tree wears: the spray of needles or the bunch of leaves (`leaf.rs`)
+//! of every card of foliage, and the bark of the trunk and branches, with their normal and
+//! roughness maps.
 //! The program draws them from the parameters of the tree, so that they need no
 //! file and a tree exports with the very pictures that its preview shows.
 //!
 //! In every picture row 0 is at `v = 0`: the base of a spray, and the lower end
 //! of the bark along its branch.
 
-use super::{bark::Bark, params::ConiferParams};
+use super::{bark::Bark, leaf, params::TreeParams};
 use crate::ecs::id::MaterialId;
 
 /// The size of the pictures of a spray, in pixels.
 pub const SPRAY_SIZE: [u32; 2] = [128, 256];
+/// The size of the pictures of a bunch of leaves, in pixels.
+pub const BUNCH_SIZE: [u32; 2] = [256, 256];
 /// The side of the pictures of the bark, which repeat in both directions.
 pub const BARK_SIDE: u32 = 512;
 /// The length of a branch that one picture of the bark covers, in metres.
@@ -86,35 +89,73 @@ pub struct Maps {
     pub normal: Texture,
 }
 
+/// The share of the whiteness of a birch trunk that its limbs and twigs keep: the young
+/// wood of a birch is darker than its trunk.
+const BRANCH_WHITE: f32 = 0.4;
+
 /// The materials of a tree.
 pub struct Materials {
-    pub needles: Maps,
+    pub foliage: Maps,
     /// Of the trunk and of the branches, as `bark::TRUNK` and `bark::BRANCHES`.
     pub bark: [Bark; 2],
 }
 
+/// What decides the pictures of a tree: two trees with the same key wear the same.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Key {
+    broadleaf: bool,
+    numbers: [f32; 5],
+    materials: [Option<MaterialId>; 2],
+}
+
 impl Materials {
-    /// What decides the pictures: two trees with the same key wear the same.
-    pub fn key(params: &ConiferParams) -> ([f32; 3], [Option<MaterialId>; 2]) {
-        let numbers = [params.tone, params.bark_tone, params.bark_furrows];
-        (numbers, params.materials())
+    pub fn key(params: &TreeParams) -> Key {
+        let (broadleaf, numbers) = match params {
+            TreeParams::Conifer(p) => (false, [p.tone, p.bark_tone, p.bark_furrows, 0.0, 0.0]),
+            TreeParams::Broadleaf(p) => (
+                true,
+                [
+                    p.tone,
+                    p.autumn,
+                    p.leaf_shape as f32,
+                    p.bark_white,
+                    p.bark_furrows,
+                ],
+            ),
+        };
+        Key {
+            broadleaf,
+            numbers,
+            materials: params.materials(),
+        }
     }
 
     /// The pictures of a tree. `assigned` are those of the materials of the library that
     /// its trunk and its branches wear; the program draws the bark where there is none.
-    pub fn new(params: &ConiferParams, assigned: [Option<Bark>; 2]) -> Self {
-        let p = params.clamped();
-        let drawn = || {
-            let (maps, roughness) = bark(p.bark_tone, p.bark_furrows);
+    pub fn new(params: &TreeParams, assigned: [Option<Bark>; 2]) -> Self {
+        let params = params.clamped();
+        let (foliage, [tone, white, furrows]) = match params {
+            TreeParams::Conifer(p) => (needle_spray(p.tone), [p.bark_tone, 0.0, p.bark_furrows]),
+            TreeParams::Broadleaf(p) => (
+                leaf::bunch(p.leaf_shape, p.tone, p.autumn),
+                [0.2, p.bark_white, p.bark_furrows],
+            ),
+        };
+        let drawn = |white: f32| {
+            let (maps, roughness) = bark(tone, white, furrows);
             Bark {
                 maps,
                 roughness,
                 tiling: [1.0; 2],
             }
         };
+        let [trunk, branches] = assigned;
         Self {
-            needles: needle_spray(p.tone),
-            bark: assigned.map(|assigned| assigned.unwrap_or_else(drawn)),
+            foliage,
+            bark: [
+                trunk.unwrap_or_else(|| drawn(white)),
+                branches.unwrap_or_else(|| drawn(white * BRANCH_WHITE)),
+            ],
         }
     }
 
@@ -145,13 +186,13 @@ pub fn srgb_linear(byte: u8) -> f32 {
     }
 }
 
-fn unit_byte(value: f32) -> u8 {
+pub(super) fn unit_byte(value: f32) -> u8 {
     (value.clamp(0.0, 1.0) * 255.0 + 0.5) as u8
 }
 
 /// The normal map of a relief given as heights in texels, row by row. With
 /// `wrap` the relief repeats at its edges.
-fn normal_map(heights: &[f32], size: [u32; 2], wrap: bool) -> Texture {
+pub(super) fn normal_map(heights: &[f32], size: [u32; 2], wrap: bool) -> Texture {
     let [width, height] = size.map(|side| side as usize);
     let at = |x: isize, y: isize| {
         let (x, y) = if wrap {
@@ -208,7 +249,7 @@ impl Random {
 }
 
 /// The distance from a point to a segment.
-fn distance_to_segment(p: [f32; 2], a: [f32; 2], b: [f32; 2]) -> f32 {
+pub(super) fn distance_to_segment(p: [f32; 2], a: [f32; 2], b: [f32; 2]) -> f32 {
     let ab = [b[0] - a[0], b[1] - a[1]];
     let ap = [p[0] - a[0], p[1] - a[1]];
     let length2 = (ab[0] * ab[0] + ab[1] * ab[1]).max(1e-6);
@@ -348,9 +389,10 @@ fn fractal(u: f32, v: f32, cells: [u32; 2], seed: u32) -> f32 {
     sum / 0.9375
 }
 
-/// Bark: plates separated by furrows that run along the branch. Returns its
-/// colour and normals, and its roughness.
-fn bark(tone: f32, furrows: f32) -> (Maps, Texture) {
+/// Bark: plates separated by furrows that run along the branch. `white` turns it into the
+/// bark of a birch, pale, with dashes across and black patches. Returns its colour and
+/// normals, and its roughness.
+fn bark(tone: f32, white: f32, furrows: f32) -> (Maps, Texture) {
     let size = [BARK_SIDE; 2];
     let side = BARK_SIDE as usize;
     let mut color = Texture::new(size);
@@ -369,12 +411,30 @@ fn bark(tone: f32, furrows: f32) -> (Maps, Texture) {
         let grain = fractal(u, v, [64, 24], 37);
         *height = (grain * 3.0 - groove * 11.0) * furrows;
         let shade = (1.0 - 0.7 * furrows * groove) * (0.7 + 0.6 * grain);
+        let mut albedo = base.map(|value| value * shade);
+        let mut rough = 0.75 + 0.2 * furrows * groove;
+        if white > 0.0 {
+            // Dashes lie across the branch, patches gather where the bark broke.
+            let dash = ((fractal(u, v, [5, 48], 41) - 0.6) / 0.08).clamp(0.0, 1.0);
+            let patch = fractal(u + bend, v, [4, 6], 53) + (grain - 0.5) * 0.25;
+            let patch = ((patch - 0.66) / 0.05).clamp(0.0, 1.0);
+            let mark = dash.max(patch);
+            let paper = 0.85 + 0.3 * fractal(u, v, [3, 16], 61);
+            let pale = [0.55, 0.53, 0.48];
+            for (value, pale) in albedo.iter_mut().zip(pale) {
+                let birch = pale * paper * (0.92 + 0.16 * grain) * (1.0 - 0.9 * mark) + 0.012;
+                *value += (birch - *value) * white;
+            }
+            let birch = (grain - dash * 1.5 - patch * 5.0 * furrows) * 0.8;
+            *height += (birch - *height) * white;
+            rough += (0.6 + 0.3 * mark - rough) * white;
+        }
         let texel = &mut color.rgba[4 * i..4 * i + 4];
-        for (channel, value) in texel.iter_mut().zip(base) {
-            *channel = srgb_byte(value * shade);
+        for (channel, value) in texel.iter_mut().zip(albedo) {
+            *channel = srgb_byte(value);
         }
         texel[3] = 255;
-        let rough = unit_byte(0.75 + 0.2 * furrows * groove);
+        let rough = unit_byte(rough);
         roughness.rgba[4 * i..4 * i + 4].copy_from_slice(&[rough, rough, rough, 255]);
     }
     let normal = normal_map(&heights, size, true);

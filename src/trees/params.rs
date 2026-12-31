@@ -1,5 +1,5 @@
-//! The parameters of a conifer. The same parameters and the same seed always
-//! grow the same tree.
+//! The parameters of a tree: of a conifer or of a broadleaf. The same parameters and
+//! the same seed always grow the same tree.
 
 use crate::ecs::id::MaterialId;
 
@@ -9,6 +9,14 @@ pub const MAX_HEIGHT_M: f32 = 60.0;
 pub const MAX_WHORLS: u32 = 40;
 pub const MAX_BRANCHES: u32 = 12;
 pub const MAX_SPRAYS: u32 = 14;
+pub const MAX_LIMBS: u32 = 48;
+pub const MAX_SIDE_BRANCHES: u32 = 20;
+pub const MAX_TWIGS: u32 = 8;
+pub const MAX_STEMS: u32 = 4;
+/// The shapes of a leaf, as `leaf_shape` numbers them.
+pub const LEAF_SHAPES: [&str; 2] = ["Birch", "Maple"];
+pub const BIRCH_LEAF: u32 = 0;
+pub const MAPLE_LEAF: u32 = 1;
 
 /// A conifer: a straight trunk with whorls of drooping branches, each branch
 /// carrying sprays of needles.
@@ -71,11 +79,98 @@ pub enum Field<'a> {
     Count(&'a mut u32, u32, u32),
 }
 
-pub const PRESETS: [(&str, ConiferParams); 4] = [
-    ("Pine", ConiferParams::PINE),
-    ("Spruce", ConiferParams::SPRUCE),
-    ("Fir", ConiferParams::FIR),
-    ("Larch", ConiferParams::LARCH),
+impl Field<'_> {
+    /// Brings the value into its range.
+    pub fn clamp(self) {
+        match self {
+            Field::Number(value, min, max) => *value = value.clamp(min, max),
+            Field::Count(value, min, max) => *value = (*value).clamp(min, max),
+        }
+    }
+}
+
+/// A broadleaf tree: a trunk that carries on or forks into limbs, the limbs carrying
+/// branches, the branches twigs, and the twigs bunches of leaves. The limbs grow until
+/// they meet the outline of the crown.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct BroadleafParams {
+    /// Decides every random choice.
+    pub seed: u32,
+    /// Height of the tree, in metres.
+    pub height_m: f32,
+    /// Radius of the trunk just above the root flare, in metres.
+    pub base_radius_m: f32,
+    /// How much of the radius the trunk would lose by the top of the tree, 0 to 1.
+    pub taper: f32,
+    /// How much the trunk widens at its foot, 0 to 1.
+    pub flare: f32,
+    /// How far the top leans away from the foot, as a fraction of the height.
+    pub lean: f32,
+    /// How much the trunk winds on its way up, 0 to 1.
+    pub sinuosity: f32,
+    /// How far up the crown the trunk carries on as one: 1 to near the top, 0 forks into
+    /// limbs where the crown starts.
+    pub leader: f32,
+    /// The trunks that rise from one foot.
+    pub stems: u32,
+    /// The fraction of the height that is bare under the first limb.
+    pub crown_start: f32,
+    /// The diameter of the crown, as a fraction of the height.
+    pub crown_width: f32,
+    /// How high in the crown it is widest: 0 at its foot, 1 at its top.
+    pub crown_widest: f32,
+    /// The limbs that leave the trunks.
+    pub limbs: u32,
+    /// The angle between a limb low in the crown and the trunk, in degrees: 90 is level.
+    pub limb_angle_deg: f32,
+    /// How much the limbs turn upward as they grow, 0 to 1.
+    pub upward: f32,
+    /// 1 when branches and leaves stand in opposite pairs, 0 when they alternate.
+    pub opposite: u32,
+    /// The branches along one limb.
+    pub side_branches: u32,
+    /// The twigs along one branch.
+    pub twigs: u32,
+    /// How much the twigs hang, 0 to 1.
+    pub droop: f32,
+    /// How irregular the branches are, 0 to 1.
+    pub gnarl: f32,
+    /// The shape of a leaf (`LEAF_SHAPES`).
+    pub leaf_shape: u32,
+    /// The length of a leaf, in centimetres.
+    pub leaf_size_cm: f32,
+    /// How full the foliage is, 0 to 1.
+    pub density: f32,
+    /// How much the leaves hang: 0 spread flat, 1 hanging.
+    pub leaf_hang: f32,
+    /// The green of the leaves, from dark (0) to light yellow-green (1).
+    pub tone: f32,
+    /// How far the leaves have turned to their colour of autumn, 0 to 1.
+    pub autumn: f32,
+    /// The bark that the program grows: from grey (0) to white marked with black (1).
+    pub bark_white: f32,
+    /// How deep the furrows of that bark are, 0 to 1.
+    pub bark_furrows: f32,
+    /// The materials of the library that the trunk and the branches wear, as for a
+    /// conifer.
+    pub trunk_material: Option<MaterialId>,
+    pub branch_material: Option<MaterialId>,
+}
+
+/// The parameters of a tree of either kind.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum TreeParams {
+    Conifer(ConiferParams),
+    Broadleaf(BroadleafParams),
+}
+
+pub const PRESETS: [(&str, TreeParams); 6] = [
+    ("Pine", TreeParams::Conifer(ConiferParams::PINE)),
+    ("Spruce", TreeParams::Conifer(ConiferParams::SPRUCE)),
+    ("Fir", TreeParams::Conifer(ConiferParams::FIR)),
+    ("Larch", TreeParams::Conifer(ConiferParams::LARCH)),
+    ("Birch", TreeParams::Broadleaf(BroadleafParams::BIRCH)),
+    ("Maple", TreeParams::Broadleaf(BroadleafParams::MAPLE)),
 ];
 
 impl ConiferParams {
@@ -211,14 +306,190 @@ impl ConiferParams {
         v("bark_furrows", Number(&mut self.bark_furrows, 0.0, 1.0));
     }
 
+    /// Brings every value back into the range that the generator handles.
+    pub fn clamped(mut self) -> Self {
+        self.visit(&mut |_, field| field.clamp());
+        self
+    }
+}
+impl Default for ConiferParams {
+    fn default() -> Self {
+        Self::PINE
+    }
+}
+
+impl BroadleafParams {
+    /// A silver birch in the open.
+    pub const BIRCH: Self = Self {
+        seed: 5,
+        height_m: 15.0,
+        base_radius_m: 0.21,
+        taper: 0.8,
+        flare: 0.25,
+        lean: 0.04,
+        sinuosity: 0.35,
+        leader: 0.92,
+        stems: 1,
+        crown_start: 0.25,
+        crown_width: 0.46,
+        crown_widest: 0.38,
+        limbs: 24,
+        limb_angle_deg: 50.0,
+        upward: 0.45,
+        opposite: 0,
+        side_branches: 10,
+        twigs: 4,
+        droop: 0.9,
+        gnarl: 0.4,
+        leaf_shape: BIRCH_LEAF,
+        leaf_size_cm: 6.0,
+        density: 0.8,
+        leaf_hang: 0.75,
+        tone: 0.65,
+        autumn: 0.0,
+        bark_white: 1.0,
+        bark_furrows: 0.25,
+        trunk_material: None,
+        branch_material: None,
+    };
+    /// A sugar maple in the open.
+    pub const MAPLE: Self = Self {
+        seed: 12,
+        height_m: 19.0,
+        base_radius_m: 0.48,
+        taper: 0.55,
+        flare: 0.35,
+        lean: 0.02,
+        sinuosity: 0.25,
+        leader: 0.35,
+        stems: 1,
+        crown_start: 0.26,
+        crown_width: 0.82,
+        crown_widest: 0.45,
+        limbs: 13,
+        limb_angle_deg: 62.0,
+        upward: 0.5,
+        opposite: 1,
+        side_branches: 12,
+        twigs: 4,
+        droop: 0.1,
+        gnarl: 0.35,
+        leaf_shape: MAPLE_LEAF,
+        leaf_size_cm: 13.0,
+        density: 0.85,
+        leaf_hang: 0.25,
+        tone: 0.4,
+        autumn: 0.0,
+        bark_white: 0.0,
+        bark_furrows: 0.7,
+        trunk_material: None,
+        branch_material: None,
+    };
+
+    /// Every parameter, by the name that a tree file gives it, with its range. It is
+    /// the only list of them.
+    pub fn visit(&mut self, v: &mut dyn FnMut(&'static str, Field)) {
+        use Field::{Count, Number};
+        v("seed", Count(&mut self.seed, 0, u32::MAX));
+        v(
+            "height_m",
+            Number(&mut self.height_m, MIN_HEIGHT_M, MAX_HEIGHT_M),
+        );
+        v("base_radius_m", Number(&mut self.base_radius_m, 0.03, 2.0));
+        v("taper", Number(&mut self.taper, 0.0, 0.95));
+        v("flare", Number(&mut self.flare, 0.0, 1.0));
+        v("lean", Number(&mut self.lean, 0.0, 0.4));
+        v("sinuosity", Number(&mut self.sinuosity, 0.0, 1.0));
+        v("leader", Number(&mut self.leader, 0.0, 1.0));
+        v("stems", Count(&mut self.stems, 1, MAX_STEMS));
+        v("crown_start", Number(&mut self.crown_start, 0.05, 0.8));
+        v("crown_width", Number(&mut self.crown_width, 0.2, 1.3));
+        v("crown_widest", Number(&mut self.crown_widest, 0.1, 0.9));
+        v("limbs", Count(&mut self.limbs, 3, MAX_LIMBS));
+        v(
+            "limb_angle_deg",
+            Number(&mut self.limb_angle_deg, 15.0, 100.0),
+        );
+        v("upward", Number(&mut self.upward, 0.0, 1.0));
+        v("opposite", Count(&mut self.opposite, 0, 1));
+        v(
+            "side_branches",
+            Count(&mut self.side_branches, 2, MAX_SIDE_BRANCHES),
+        );
+        v("twigs", Count(&mut self.twigs, 1, MAX_TWIGS));
+        v("droop", Number(&mut self.droop, 0.0, 1.0));
+        v("gnarl", Number(&mut self.gnarl, 0.0, 1.0));
+        v(
+            "leaf_shape",
+            Count(&mut self.leaf_shape, 0, LEAF_SHAPES.len() as u32 - 1),
+        );
+        v("leaf_size_cm", Number(&mut self.leaf_size_cm, 3.0, 25.0));
+        v("density", Number(&mut self.density, 0.1, 1.0));
+        v("leaf_hang", Number(&mut self.leaf_hang, 0.0, 1.0));
+        v("tone", Number(&mut self.tone, 0.0, 1.0));
+        v("autumn", Number(&mut self.autumn, 0.0, 1.0));
+        v("bark_white", Number(&mut self.bark_white, 0.0, 1.0));
+        v("bark_furrows", Number(&mut self.bark_furrows, 0.0, 1.0));
+    }
+
+    /// Brings every value back into the range that the generator handles.
+    pub fn clamped(mut self) -> Self {
+        self.visit(&mut |_, field| field.clamp());
+        self
+    }
+}
+
+impl TreeParams {
+    /// Every parameter of the kind of the tree, by name, with its range.
+    pub fn visit(&mut self, v: &mut dyn FnMut(&'static str, Field)) {
+        match self {
+            Self::Conifer(tree) => tree.visit(v),
+            Self::Broadleaf(tree) => tree.visit(v),
+        }
+    }
+
+    /// Brings every value back into the range that the generator handles.
+    pub fn clamped(mut self) -> Self {
+        self.visit(&mut |_, field| field.clamp());
+        self
+    }
+
+    pub fn height_m(&self) -> f32 {
+        match self {
+            Self::Conifer(tree) => tree.height_m,
+            Self::Broadleaf(tree) => tree.height_m,
+        }
+    }
+
+    pub fn seed_mut(&mut self) -> &mut u32 {
+        match self {
+            Self::Conifer(tree) => &mut tree.seed,
+            Self::Broadleaf(tree) => &mut tree.seed,
+        }
+    }
+
+    pub fn seed(mut self) -> u32 {
+        *self.seed_mut()
+    }
+
+    /// The places of the materials of the trunk and of the branches.
+    pub fn materials_mut(&mut self) -> [&mut Option<MaterialId>; 2] {
+        match self {
+            Self::Conifer(tree) => [&mut tree.trunk_material, &mut tree.branch_material],
+            Self::Broadleaf(tree) => [&mut tree.trunk_material, &mut tree.branch_material],
+        }
+    }
+
     /// The materials of the trunk and of the branches.
-    pub fn materials(&self) -> [Option<MaterialId>; 2] {
-        [self.trunk_material, self.branch_material]
+    pub fn materials(mut self) -> [Option<MaterialId>; 2] {
+        self.materials_mut().map(|worn| *worn)
     }
 
     /// The same tree with the materials of `other`.
     pub fn wearing(mut self, other: &Self) -> Self {
-        [self.trunk_material, self.branch_material] = other.materials();
+        for (worn, material) in self.materials_mut().into_iter().zip(other.materials()) {
+            *worn = material;
+        }
         self
     }
 
@@ -230,18 +501,10 @@ impl ConiferParams {
             .find(|(_, preset)| preset.wearing(self) == *self)
             .map(|(name, _)| *name)
     }
-
-    /// Brings every value back into the range that the generator handles.
-    pub fn clamped(mut self) -> Self {
-        self.visit(&mut |_, field| match field {
-            Field::Number(value, min, max) => *value = value.clamp(min, max),
-            Field::Count(value, min, max) => *value = (*value).clamp(min, max),
-        });
-        self
-    }
 }
-impl Default for ConiferParams {
+
+impl Default for TreeParams {
     fn default() -> Self {
-        Self::PINE
+        Self::Conifer(ConiferParams::default())
     }
 }

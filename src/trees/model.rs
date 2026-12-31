@@ -1,8 +1,10 @@
-//! The mesh of a conifer: a trunk and its branches as tubes, and the sprays of
-//! needles as pairs of textured cards.
+//! The mesh of a tree: its trunk and branches as tubes, and its foliage as textured
+//! cards. Here grows a conifer, with its sprays of needles as pairs of cards; a
+//! broadleaf grows in `broadleaf.rs`.
 
 use super::{
-    params::ConiferParams,
+    broadleaf,
+    params::{ConiferParams, TreeParams},
     texture::{Random, BARK_TILE_M},
 };
 use glam::{Vec2, Vec3};
@@ -14,8 +16,8 @@ use std::f32::consts::TAU;
 pub struct Vertex {
     pub position: Vec3,
     pub normal: Vec3,
-    /// On a needle card, `x` runs across the spray and `y` from its base to its
-    /// tip, as in the picture of the spray. On bark, `x` goes round the branch
+    /// On a card of foliage, `x` runs across it and `y` from its base to its
+    /// tip, as in the picture of the spray or bunch. On bark, `x` goes round the branch
     /// and `y` along it, in pictures of the bark.
     pub uv: Vec2,
     /// How much light reaches the vertex, 1 in the open and less deep inside
@@ -72,14 +74,14 @@ impl Detail {
     }
 }
 
-/// A tree: triangles that share vertices, the bark first and then the needles.
+/// A tree: triangles that share vertices, the bark first and then the foliage.
 pub struct TreeMesh {
     pub vertices: Vec<Vertex>,
     pub indices: Vec<u32>,
     /// Where the triangles of the branches start in `indices`, after those of the trunk.
     pub branch_start: usize,
-    /// Where the triangles of the needles start in `indices`.
-    pub needle_start: usize,
+    /// Where the triangles of the foliage start in `indices`.
+    pub foliage_start: usize,
     /// The trunk and the branches as lines, for the skeleton view.
     pub skeleton: Vec<Vec<Vec3>>,
     pub min: Vec3,
@@ -96,16 +98,16 @@ impl TreeMesh {
     pub fn tile_bark(&mut self, [trunk, branches]: [[f32; 2]; 2]) {
         let end = |indices: &[u32]| indices.iter().max().map_or(0, |&last| last as usize + 1);
         let trunk_end = end(&self.indices[..self.branch_start]);
-        let bark_end = end(&self.indices[..self.needle_start]);
+        let bark_end = end(&self.indices[..self.foliage_start]);
         for (i, vertex) in self.vertices[..bark_end].iter_mut().enumerate() {
             let tiling = if i < trunk_end { trunk } else { branches };
             vertex.uv *= Vec2::from(tiling);
         }
     }
 
-    /// The cards of needles, two triangles each.
+    /// The cards of foliage, two triangles each.
     pub fn card_count(&self) -> usize {
-        (self.indices.len() - self.needle_start) / 6
+        (self.indices.len() - self.foliage_start) / 6
     }
 
     /// The width of the crown at its widest, in metres.
@@ -115,20 +117,20 @@ impl TreeMesh {
 }
 
 #[derive(Default)]
-struct Part {
+pub(super) struct Part {
     vertices: Vec<Vertex>,
-    indices: Vec<u32>,
+    pub(super) indices: Vec<u32>,
 }
 
 impl Part {
-    fn vertex(&mut self, vertex: Vertex) -> u32 {
+    pub(super) fn vertex(&mut self, vertex: Vertex) -> u32 {
         self.vertices.push(vertex);
         self.vertices.len() as u32 - 1
     }
 }
 
 /// A direction that is not along `axis`, to start a frame from.
-fn any_perpendicular(axis: Vec3) -> Vec3 {
+pub(super) fn any_perpendicular(axis: Vec3) -> Vec3 {
     let reference = if axis.y.abs() < 0.95 {
         Vec3::Y
     } else {
@@ -138,14 +140,14 @@ fn any_perpendicular(axis: Vec3) -> Vec3 {
 }
 
 /// The points that a level keeps, one in `stride` and always the last.
-fn thinned<T: Copy>(values: &[T], stride: usize) -> Vec<T> {
+pub(super) fn thinned<T: Copy>(values: &[T], stride: usize) -> Vec<T> {
     let last = values.len() - 1;
     let kept = |i: &usize| i.is_multiple_of(stride) || *i == last;
     (0..=last).filter(kept).map(|i| values[i]).collect()
 }
 
 /// A tube along a line, its radius given at each point.
-fn tube(
+pub(super) fn tube(
     part: &mut Part,
     points: &[Vec3],
     radii: &[f32],
@@ -265,7 +267,14 @@ fn along(points: &[Vec3], f: f32) -> (Vec3, Vec3) {
 }
 
 /// Grows the tree that `params` describe and meshes it at `detail`.
-pub fn generate(params: &ConiferParams, detail: Detail) -> TreeMesh {
+pub fn generate(params: &TreeParams, detail: Detail) -> TreeMesh {
+    match params {
+        TreeParams::Conifer(params) => conifer(params, detail),
+        TreeParams::Broadleaf(params) => broadleaf::generate(params, detail),
+    }
+}
+
+fn conifer(params: &ConiferParams, detail: Detail) -> TreeMesh {
     let p = params.clamped();
     let level = detail.level();
     let mut random = Random::new(p.seed);
@@ -443,12 +452,22 @@ pub fn generate(params: &ConiferParams, detail: Detail) -> TreeMesh {
         );
     }
 
+    assemble(bark, needles, branch_start, skeleton)
+}
+
+/// One mesh of the bark and the foliage of a tree.
+pub(super) fn assemble(
+    bark: Part,
+    mut foliage: Part,
+    branch_start: usize,
+    skeleton: Vec<Vec<Vec3>>,
+) -> TreeMesh {
     let mut vertices = bark.vertices;
-    let needle_offset = vertices.len() as u32;
-    vertices.append(&mut needles.vertices);
+    let foliage_offset = vertices.len() as u32;
+    vertices.append(&mut foliage.vertices);
     let mut indices = bark.indices;
-    let needle_start = indices.len();
-    indices.extend(needles.indices.iter().map(|index| index + needle_offset));
+    let foliage_start = indices.len();
+    indices.extend(foliage.indices.iter().map(|index| index + foliage_offset));
     let (min, max) = vertices.iter().fold(
         (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN)),
         |(min, max), vertex| (min.min(vertex.position), max.max(vertex.position)),
@@ -457,7 +476,7 @@ pub fn generate(params: &ConiferParams, detail: Detail) -> TreeMesh {
         vertices,
         indices,
         branch_start,
-        needle_start,
+        foliage_start,
         skeleton,
         min,
         max,
