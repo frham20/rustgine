@@ -85,12 +85,7 @@ impl Chase {
                 * Quat::from_rotation_y(-self.around.x)
                 * Quat::from_rotation_x(self.around.y);
             camera.eye = fuselage.position + fuselage.rotation * eye;
-            camera.look_along(head * Vec3::NEG_Z);
-            // The turn about the view that keeps the horizon where the cabin sees it.
-            let right = Vec3::new(camera.yaw.cos(), 0.0, camera.yaw.sin());
-            let up = right.cross(camera.forward());
-            let top = head * Vec3::Y;
-            camera.roll = top.dot(right).atan2(top.dot(up));
+            camera.look_as(head);
             return;
         }
         let target = fuselage.position + Vec3::Y * TARGET_M;

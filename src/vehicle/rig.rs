@@ -6,7 +6,8 @@
 //! - above a wheel, what steers with it (`steer`, `knuckle`, `upright`), and the `axle`
 //!   that two wheels share;
 //! - the two ends of a `shock`, `spring`, `damper` or `strut`, named alike but for `upper`
-//!   and `lower` (or `top` and `bottom`), which stay aimed at each other.
+//!   and `lower` (or `top` and `bottom`), which stay aimed at each other;
+//! - `cockpit camera`, which is where the eyes of the driver are.
 //!
 //! The others follow the bone that they hang from. Such a model stands on its wheels and
 //! may face any way: the wheels tell where its front is.
@@ -65,6 +66,8 @@ pub struct Rig {
     wheels: Option<[usize; 4]>,
     /// The way that the front of the model faces, in its own space.
     front: Vec3,
+    /// Where the eyes of the driver are in the vehicle, if the model says it.
+    eye: Option<Vec3>,
 }
 
 /// The bones above this one, the nearest first.
@@ -92,6 +95,11 @@ impl Rig {
     /// The way that the front of the model faces, in its own space.
     pub fn front(&self) -> Vec3 {
         self.front
+    }
+
+    /// Where the eyes of the driver are in the vehicle, if the model says it.
+    pub fn eye(&self) -> Option<Vec3> {
+        self.eye
     }
 
     /// For a model with these bones, whose box starts at `min` and ends at `max`. `scale`
@@ -132,11 +140,13 @@ impl Rig {
                 axis: (axis * if axis.z < 0.0 { -1.0 } else { 1.0 }).normalize_or(Vec3::Z),
             });
         }
+        let eye = names.iter().position(|name| *name == ["cockpit", "camera"]);
         Self {
             to_vehicle,
+            front: turn.inverse() * Vec3::NEG_Z,
+            eye: eye.map(|bone| joints[bone].at),
             joints,
             wheels,
-            front: turn.inverse() * Vec3::NEG_Z,
         }
     }
 

@@ -1,13 +1,21 @@
-//! The camera that follows a vehicle: the mouse turns it around, and it comes back behind
-//! once the mouse is left alone.
+//! The two views of the vehicle. Behind it, the camera follows: the mouse turns it around,
+//! and it comes back behind once the mouse is left alone. In the cockpit, it is the eyes of
+//! the driver, which turn with all of the vehicle: the mouse turns their head, and they
+//! look ahead again in the same way.
 
 use super::Vehicle;
 use crate::camera::{Camera, LOOK_SENSITIVITY};
-use glam::{Vec2, Vec3};
+use glam::{Quat, Vec2, Vec3};
 use std::f32::consts::{PI, TAU};
 
 /// From the camera to what it looks at, unless another distance is asked for.
 pub const DISTANCE_M: f32 = 7.0;
+/// The eyes of the driver in the body, on the left, for a model that does not say where
+/// they are.
+pub const DRIVER_EYE: Vec3 = Vec3::new(-0.38, 0.8, 0.18);
+/// The farthest that the driver turns their head, and raises or lowers it.
+const MAX_HEAD_YAW: f32 = 2.6;
+const MAX_HEAD_PITCH: f32 = 1.2;
 /// What it looks at is this high above the center of mass.
 const TARGET_M: f32 = 0.6;
 /// Radians, positive looking up.
@@ -28,8 +36,11 @@ const OVER_WATER_M: f32 = 0.5;
 
 pub struct Chase {
     distance: f32,
+    pub cockpit: bool,
     yaw: f32,
     pitch: f32,
+    /// How far the driver has turned their head: in yaw and in pitch.
+    head: Vec2,
     /// Seconds since the mouse last moved.
     idle: f32,
     height: f32,
@@ -40,11 +51,19 @@ impl Chase {
     pub fn new(vehicle: &Vehicle, yaw: f32, distance: f32) -> Self {
         Self {
             distance,
+            cockpit: false,
             yaw,
             pitch: START_PITCH,
+            head: Vec2::ZERO,
             idle: IDLE_SECONDS,
             height: vehicle.position().y,
         }
+    }
+
+    /// Goes from a view to the other. The driver looks ahead when it comes to theirs.
+    pub fn switch(&mut self) {
+        self.cockpit = !self.cockpit;
+        self.head = Vec2::ZERO;
     }
 
     /// `mouse` is its movement in pixels.
@@ -56,28 +75,49 @@ impl Chase {
         }
         if mouse != Vec2::ZERO {
             self.idle = 0.0;
-            self.yaw += mouse.x * LOOK_SENSITIVITY;
-            self.pitch = (self.pitch - mouse.y * LOOK_SENSITIVITY).clamp(MIN_PITCH, MAX_PITCH);
-            return;
+        } else {
+            self.idle += seconds;
         }
-        self.idle += seconds;
-        if self.idle < IDLE_SECONDS || vehicle.speed() < RETURN_SPEED {
-            return;
-        }
-        if let Some(behind) = vehicle.yaw() {
+        let turned = mouse * LOOK_SENSITIVITY;
+        let comes_back = self.idle >= IDLE_SECONDS && vehicle.speed() >= RETURN_SPEED;
+        if self.cockpit {
+            self.head.x = (self.head.x + turned.x).clamp(-MAX_HEAD_YAW, MAX_HEAD_YAW);
+            self.head.y = (self.head.y - turned.y).clamp(-MAX_HEAD_PITCH, MAX_HEAD_PITCH);
+            if comes_back {
+                self.head -= self.head * ease(RETURN_RATE, seconds);
+            }
+            // So that the view behind is behind when it comes back to it.
+            self.yaw = vehicle.yaw().unwrap_or(self.yaw);
+        } else if mouse != Vec2::ZERO {
+            self.yaw += turned.x;
+            self.pitch = (self.pitch - turned.y).clamp(MIN_PITCH, MAX_PITCH);
+        } else if let Some(behind) = vehicle.yaw().filter(|_| comes_back) {
             let turn = (behind - self.yaw + PI).rem_euclid(TAU) - PI;
             self.yaw += turn * ease(RETURN_RATE, seconds);
         }
     }
 
-    /// Puts `camera` in its place. `lowest` is how low the eyes may go there.
+    /// Puts `camera` in its place. `eye` is that of the driver in the body, and `lowest`
+    /// how low the camera behind may go there.
     pub fn place(
         &self,
         camera: &mut Camera,
         vehicle: &Vehicle,
+        eye: Vec3,
         water: f32,
         lowest: impl Fn(Vec2) -> f32,
     ) {
+        if self.cockpit {
+            let pose = vehicle.shown();
+            camera.eye = pose.position + pose.rotation * eye;
+            camera.look_as(
+                pose.rotation
+                    * Quat::from_rotation_y(-self.head.x)
+                    * Quat::from_rotation_x(self.head.y),
+            );
+            return;
+        }
+        camera.roll = 0.0;
         let at = vehicle.position();
         let target = Vec3::new(at.x, self.height + TARGET_M, at.z);
         (camera.yaw, camera.pitch) = (self.yaw.rem_euclid(TAU), self.pitch);

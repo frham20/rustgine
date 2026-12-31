@@ -515,7 +515,7 @@ mod tests {
         let mut frame = |vehicle: &mut Vehicle, controls, ground: &dyn Fn(Vec2) -> f32| {
             vehicle.update(1.0 / 144.0, controls, &ground, 0.0);
             chase.update(1.0 / 144.0, Vec2::ZERO, vehicle);
-            chase.place(&mut camera, vehicle, 0.0, ground);
+            chase.place(&mut camera, vehicle, chase::DRIVER_EYE, 0.0, ground);
             (vehicle.matrix(), camera.eye)
         };
         for _ in 0..144 * 5 {

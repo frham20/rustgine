@@ -1,14 +1,15 @@
 //! The logic of the Jeep: it drives the vehicle of `crate::vehicle` with the keys, keeps
-//! the camera behind it, and brings the entity and its model along.
+//! the camera behind it or in its driver's seat, and brings the entity and its model along.
 
 use super::{Context, GameLogic, Visitor};
 use crate::{
+    camera::Lens,
     ecs::{component::Model, id::EntityId, transform::Transform},
-    interface::{Input, VK_A, VK_D, VK_S, VK_SPACE, VK_W},
+    interface::{Input, VK_A, VK_C, VK_D, VK_S, VK_SPACE, VK_W},
     renderer::Models,
     terrain::floor::Floor,
     vehicle::{
-        chase::{Chase, DISTANCE_M},
+        chase::{Chase, DISTANCE_M, DRIVER_EYE},
         looks,
         rig::Rig,
         Controls, Tuning, Vehicle,
@@ -18,13 +19,17 @@ use glam::{Vec2, Vec3};
 
 /// Km/h for a metre per second.
 const KMH: f32 = 3.6;
+/// The field of view in the cockpit.
+const COCKPIT_FOV_DEG: f32 = 72.0;
 
-/// The vehicle and the camera behind it, once the game has started.
+/// The vehicle and the camera on it, once the game has started.
 struct Driving {
     vehicle: Vehicle,
     chase: Chase,
     /// The scale of the entity in the world.
     scale: Vec3,
+    /// The lens of the camera that the game started with.
+    lens: Lens,
 }
 
 pub struct Jeep {
@@ -174,10 +179,12 @@ impl GameLogic for Jeep {
             stability_control: self.stability_control,
         };
         let chase = Chase::new(&vehicle, yaw, self.camera_m);
+        let lens = (context.player.as_ref()).map_or(Lens::EDITOR, |player| player.camera.lens);
         self.driving = Some(Driving {
             vehicle,
             chase,
             scale,
+            lens,
         });
     }
 
@@ -186,6 +193,7 @@ impl GameLogic for Jeep {
             vehicle,
             chase,
             scale,
+            lens,
         }) = &mut self.driving
         else {
             return;
@@ -200,11 +208,25 @@ impl GameLogic for Jeep {
         );
         let water = context.map.water_level;
         vehicle.update(context.seconds, controls, &|xz| floor.drawn(xz), water);
+        let worn = (context.entity).and_then(|id| context.world.get::<Model>(id));
+        let rig = rig_of(context.models, worn, *scale);
         if let Some(player) = &mut context.player {
+            if player.input.is_key_pressed(VK_C) {
+                chase.switch();
+            }
             chase.update(context.seconds, player.look, vehicle);
-            chase.place(player.camera, vehicle, water, |xz| floor.eye_level(xz));
+            let eye = rig.eye().unwrap_or(DRIVER_EYE);
+            chase.place(player.camera, vehicle, eye, water, |xz| floor.eye_level(xz));
+            player.camera.lens = if chase.cockpit {
+                Lens {
+                    fov_deg: COCKPIT_FOV_DEG,
+                    ..*lens
+                }
+            } else {
+                *lens
+            };
         }
-        self.remark = show(context, vehicle, *scale);
+        self.remark = show(context, vehicle, worn, &rig);
     }
 
     fn status(&self) -> Option<String> {
@@ -215,7 +237,7 @@ impl GameLogic for Jeep {
             .map_or_else(String::new, |remark| format!("{remark}   |   "));
         Some(format!(
             "{remark}{speed:.0} km/h   Gear {gear}   |   W accelerate   S brake, reverse   \
-             A/D steer   Space handbrake"
+             A/D steer   Space handbrake   C: view"
         ))
     }
 }
@@ -248,11 +270,14 @@ fn facing(context: &Context, id: EntityId, scale: Vec3) -> Vec3 {
 /// Brings the entity to where the vehicle is, and shows the vehicle: the model of the
 /// entity, or the boxes and cylinders if it has none. Returns what the status bar should
 /// say of the model.
-fn show(context: &mut Context, vehicle: &Vehicle, scale: Vec3) -> Option<&'static str> {
+fn show(
+    context: &mut Context,
+    vehicle: &Vehicle,
+    worn: Option<Model>,
+    rig: &Rig,
+) -> Option<&'static str> {
     let mut remark = None;
     if let Some(id) = context.entity {
-        let worn = context.world.get::<Model>(id);
-        let rig = rig_of(context.models, worn, scale);
         let place = rig.place(vehicle);
         let parent = context.world.parent_matrix(id).unwrap_or_default();
         context

@@ -144,6 +144,16 @@ impl Camera {
         (side * 0.12).clamp(100.0, 2_000.0)
     }
 
+    /// Sees as a head turned by `head`, whose front is -Z and whose top is +Y: it looks
+    /// ahead of it, with the roll that keeps the horizon where that head sees it.
+    pub fn look_as(&mut self, head: Quat) {
+        self.look_along(head * Vec3::NEG_Z);
+        let right = Vec3::new(self.yaw.cos(), 0.0, self.yaw.sin());
+        let up = right.cross(self.forward());
+        let top = head * Vec3::Y;
+        self.roll = top.dot(right).atan2(top.dot(up));
+    }
+
     pub fn forward(&self) -> Vec3 {
         let (sin_yaw, cos_yaw) = self.yaw.sin_cos();
         let (sin_pitch, cos_pitch) = self.pitch.sin_cos();

@@ -49,11 +49,15 @@ The driver has to slow down before a turn. On level ground the steering alone do
 
 ## Keys
 
-W accelerates, S brakes, A and D steer, Space is the handbrake, which locks the rear wheels and lets go of their shaft. S backs up only when it is pressed again once the vehicle has stopped; W then brakes and goes forward again.
+W accelerates, S brakes, A and D steer, C goes from the camera behind to the cockpit and back, Space is the handbrake, which locks the rear wheels and lets go of their shaft. S backs up only when it is pressed again once the vehicle has stopped; W then brakes and goes forward again.
 
 ## Camera
 
-The mouse turns it around the vehicle, 7 m away. After 1.5 s without the mouse it comes back behind a vehicle that goes forward at more than 7 km/h. It stays 1.83 m above the ground and 0.5 m above the water. It follows the height of the vehicle with a little delay, which ends once they are within a millimetre, so that the view of a vehicle at rest is still.
+There are two views, and C goes from one to the other. Play starts behind.
+
+**Behind.** The mouse turns it around the vehicle, 7 m away. After 1.5 s without the mouse it comes back behind a vehicle that goes forward at more than 7 km/h. It stays 1.83 m above the ground and 0.5 m above the water. It follows the height of the vehicle with a little delay, which ends once they are within a millimetre, so that the view of a vehicle at rest is still.
+
+**Cockpit.** The eyes of the driver, at the bone `cockpit camera` of the model, with a field of view of 72°. They turn, pitch and lean with the body. The mouse turns the head, up to 149° to each side, and after 1.5 s without it a vehicle that goes forward at more than 7 km/h looks ahead again, as behind.
 
 ## Looks
 
@@ -70,6 +74,7 @@ The vehicle is the model of the entity that has the Jeep logic (`show` in `logic
 | Solid axle | `axle`, above the two wheels in front or in the rear | goes up and down and leans so that its two hubs are where the simulation has them. Without it each wheel moves by itself |
 | Shocks | `shock`, `spring`, `damper` or `strut`, two named alike but for `upper`/`lower` or `top`/`bottom` | each points at the other; a mesh that both hold stretches between them |
 | Steering wheel | `steering wheel` | turns about its Y axis, 14 times as much as the wheels |
+| Eyes | `cockpit camera` | nothing: its place is that of the eyes in the cockpit view, which looks ahead whatever way the bone points. Without it they are where a driver sits in the placeholder |
 
 The others follow their parent. The model is turned so that its front wheels are in front, centered on its wheels and put on the ground by the lowest point of its box: it may face any way in its file. Its size stays its own, and the physics keeps that of `spec.rs`: a wheel of another radius slides a little as it rolls. A model without the bones of four wheels moves in one piece, facing -Z, and the status bar says so.
 
