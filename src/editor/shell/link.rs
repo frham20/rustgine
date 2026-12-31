@@ -104,6 +104,8 @@ pub struct Link {
     pub playing: AtomicBool,
     /// The mouse movement that the camera has not taken yet, in pixels.
     look: [AtomicI32; 2],
+    /// The engine has drawn the window as it opens.
+    ready: AtomicBool,
     finished: AtomicBool,
 }
 
@@ -128,6 +130,7 @@ impl Link {
             look_button: AtomicU8::new(0),
             playing: AtomicBool::new(false),
             look: Default::default(),
+            ready: AtomicBool::new(false),
             finished: AtomicBool::new(false),
         };
         (link, receiver)
@@ -182,6 +185,15 @@ impl Link {
 
     pub fn take_copied(&self) -> Option<String> {
         lock(&self.clipboard).take()
+    }
+
+    /// The window is built and can be shown.
+    pub fn set_ready(&self) {
+        self.ready.store(true, Release);
+    }
+
+    pub fn is_ready(&self) -> bool {
+        self.ready.load(Acquire)
     }
 
     /// The engine has let go of the window.

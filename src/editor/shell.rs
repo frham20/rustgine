@@ -12,6 +12,7 @@ mod form_view;
 mod help;
 mod link;
 mod menus;
+mod splash;
 mod view;
 mod window;
 
@@ -26,6 +27,7 @@ use crate::{
 };
 use editor::{Editor, LibraryWindow, MainWindow};
 use gpui_kit::*;
+use splash::Splash;
 use std::{
     cell::RefCell,
     path::Path,
@@ -57,6 +59,8 @@ fn fail(failure: &Failure, error: String) {
 pub fn run(options: Options) -> AppResult<()> {
     let failure = Failure::default();
     let seen = failure.clone();
+    // Before anything that takes time. A measurement keeps its window in sight.
+    let splash = (!Measure::is_asked()).then(Splash::show);
     gpui_kit::application()
         .with_assets(gpui_kit::assets::AllAssets)
         .run(move |cx| {
@@ -65,7 +69,7 @@ pub fn run(options: Options) -> AppResult<()> {
             let looks = window_options("Rustgine  |  Terrain editor", WINDOW_SIZE, cx);
             let opened = cx.open_window(looks, {
                 let failure = failure.clone();
-                move |window, cx| open(options, failure, window, cx)
+                move |window, cx| open(options, splash, failure, window, cx)
             });
             cx.spawn(async move |cx| {
                 if let Err(error) = opened.await {
@@ -138,6 +142,7 @@ fn close_through(link: &Arc<Link>, window: &Window, cx: &App) {
 /// Starts the engine in the new window, and builds its interface.
 fn open(
     options: Options,
+    splash: Option<Splash>,
     failure: Failure,
     window: &mut Window,
     cx: &mut App,
@@ -159,6 +164,10 @@ fn open(
     })
     .detach();
     let handle = window::handle(window);
+    // The window shows once it is built, behind the splash screen as that one fades.
+    if let Some(hwnd) = handle.filter(|_| splash.is_some()) {
+        unsafe { splash::cloak(hwnd, true) };
+    }
     let engine = handle
         .ok_or_else(|| "The window has no handle.".to_owned())
         .and_then(|hwnd| {
@@ -185,7 +194,7 @@ fn open(
         layouts: Rc::new(RefCell::new(layouts)),
         library: Rc::default(),
     };
-    let view = cx.new(|cx| Editor::new(main, engine, window, cx));
+    let view = cx.new(|cx| Editor::new(main, engine, splash, window, cx));
     // The root would otherwise paint the background of the theme over the views.
     cx.new(|cx| base::Root::new(view, window, cx).bg(transparent_black()))
 }

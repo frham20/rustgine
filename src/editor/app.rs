@@ -58,6 +58,11 @@ const PANELS_PERIOD: Duration = Duration::from_millis(33);
 const FPS_PERIOD: Duration = Duration::from_millis(500);
 /// Between two looks at the window while it is minimised.
 const HIDDEN_PAUSE: Duration = Duration::from_millis(20);
+// The main window is shown once its view has been drawn for this long, which lets the
+// interface settle around it, and the scene has stopped changing.
+const READY_PAUSE: Duration = Duration::from_millis(250);
+// It is shown by then even if the scene keeps changing.
+const MAX_READY_WAIT: Duration = Duration::from_secs(15);
 
 /// What the loop runs for, and who it speaks to.
 pub struct Host<'a> {
@@ -374,6 +379,8 @@ pub unsafe fn run(host: Host, renderer: &mut Renderer) -> AppResult<()> {
     let mut waited = Instant::now();
     // Whether the last frame still changed the terrain mesh, or waited for a model.
     let mut refining = true;
+    // What the splash screen waits for: since when the loop runs, and draws the view.
+    let (started, mut drawn) = (Instant::now(), None);
     let result = (|| -> AppResult<()> {
         loop {
             before_frame();
@@ -430,6 +437,8 @@ pub unsafe fn run(host: Host, renderer: &mut Renderer) -> AppResult<()> {
                     renderer,
                 };
                 mcp.watch(context, false, false);
+                // There is nothing to draw, and so nothing to wait for.
+                link.set_ready();
                 std::thread::sleep(HIDDEN_PAUSE);
                 previous = Instant::now();
                 continue;
@@ -702,6 +711,16 @@ pub unsafe fn run(host: Host, renderer: &mut Renderer) -> AppResult<()> {
                 renderer,
             };
             mcp.watch(context, refining, size.is_some());
+            if !link.is_ready() {
+                if drawn.is_none() && shell.pane.rect.is_some() {
+                    drawn = Some(Instant::now());
+                }
+                let settled =
+                    !refining && drawn.is_some_and(|since: Instant| since.elapsed() >= READY_PAUSE);
+                if settled || started.elapsed() >= MAX_READY_WAIT {
+                    link.set_ready();
+                }
+            }
             if let Some(running) = measure.as_mut() {
                 let wall_ms = now.elapsed().as_secs_f64() * 1000.0;
                 if running.after(renderer, refining, update_ms, settle_ms, wall_ms) {

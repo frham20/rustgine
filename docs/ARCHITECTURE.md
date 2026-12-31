@@ -51,9 +51,11 @@ Dependencies (`Cargo.toml`): `windows`, `glam`, `rayon`, `gpui-kit` (the interfa
 ## Startup (`main.rs`)
 
 1. `Options::parse`.
-2. The window: `editor::run` opens it with GPUI (1600×1000 interface units) and starts the thread of the engine; the runtime (1280×720) and the captures (1920×1200, hidden) use `OwnedWindow::create`.
+2. The window: `editor::run` shows the splash screen (below), then opens the window with GPUI (1600×1000 interface units) and starts the thread of the engine; the runtime (1280×720) and the captures (1920×1200, hidden) use `OwnedWindow::create`.
 3. `Renderer::new`: device (`display::choose_device`, `--warp` for software), swap chain with `BUFFER_COUNT` = 2, descriptor heaps, frame slots, `Pipelines::new`, textures, `RenderScene::new` (terrain of the default map, scenery, grass), shadow map, overlay; uploads are submitted and waited for.
 4. `app::run` or `runtime::run`.
+
+**Splash screen** (`editor/shell/splash.rs`, editor only, not in a measurement run): a layered window on a thread of its own, drawn with GDI, with the icon of the program and "Rustgine Editor". The main window is cloaked (`DWMWA_CLOAK`), so that it draws without being seen. Once the engine has drawn its view for a quarter of a second and the scene has stopped changing, or after 15 s, it calls `Link::set_ready`; the interface then uncloaks the window and the splash screen fades out over 2 s above it, letting the mouse through. An error of the start closes it at once.
 
 ## Frame loops
 
