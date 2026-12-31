@@ -198,9 +198,12 @@ fn holds_the_same(
     shared == old
 }
 
-/// Puts `planned` in the library, as `conflicts` says for the names that it has.
+/// Puts `planned` in the library, as `conflicts` says for the names that it has. A
+/// material that is added as new gets textures of its own, from the file, except those
+/// that the user takes from the library.
 fn put(
     planned: &Planned,
+    model_name: &str,
     conflicts: &[Conflict],
     deposit: &mut material_library::Deposit,
 ) -> Result<MaterialId, String> {
@@ -216,6 +219,7 @@ fn put(
     {
         return Ok(*id);
     }
+    let own = of_material.is_some();
     let mut material = planned.material.clone();
     for map in material.maps.iter_mut().flatten() {
         let (name, texture) = planned
@@ -229,32 +233,53 @@ fn put(
         });
         map.texture = match conflict {
             Some((id, conflict)) if conflict.reuse => id,
-            Some((id, conflict)) => deposit
-                .textures
-                .add_apart(&conflict.new_name, texture, id)?,
+            Some((_, conflict)) => deposit.textures.add_own(&conflict.new_name, texture)?,
+            None if own => {
+                let name = prefixed(model_name, name);
+                deposit.textures.add_own(&name, texture)?
+            }
             None => deposit.textures.add(name, texture)?,
         };
     }
     match of_material {
-        Some(Conflict {
-            existing: Existing::Material(id),
-            new_name,
-            ..
-        }) => deposit.add_apart(new_name, &material, *id),
-        _ => deposit.add(&planned.name, &material),
+        Some(conflict) => deposit.add_own(&conflict.new_name, &material),
+        None => deposit.add(&planned.name, &material),
     }
 }
 
 /// What the user is asked before an import that has names of the library goes on.
 pub struct Question {
-    /// The name of the model.
-    pub model: String,
     /// Each with the choice that the user changes.
     pub conflicts: Vec<Conflict>,
     answer: Sender<Vec<Conflict>>,
 }
 
 impl Question {
+    /// Chooses whether the asset of the library is used for the conflict at `at`. A
+    /// material that is added as new takes its textures with it, each of which can then
+    /// be chosen again.
+    pub fn choose(&mut self, at: usize, reuse: bool) {
+        let Some(conflict) = self.conflicts.get_mut(at) else {
+            return;
+        };
+        conflict.reuse = reuse;
+        if reuse || !matches!(conflict.existing, Existing::Material(_)) {
+            return;
+        }
+        for texture in &mut self.conflicts {
+            if texture.worn_by.contains(&Some(at)) {
+                texture.reuse = false;
+            }
+        }
+    }
+
+    /// The same for every conflict.
+    pub fn choose_all(&mut self, reuse: bool) {
+        for conflict in &mut self.conflicts {
+            conflict.reuse = reuse;
+        }
+    }
+
     /// Lets the import go on with the choices. An import that is gone does not.
     pub fn answer(self) {
         let _ = self.answer.send(self.conflicts);
@@ -276,11 +301,7 @@ pub fn share(
         let conflicts = conflicts(planned, model_name, deposit);
         if !conflicts.is_empty() {
             let (answer, answered) = mpsc::channel();
-            let question = Question {
-                model: model_name.to_owned(),
-                conflicts,
-                answer,
-            };
+            let question = Question { conflicts, answer };
             asker.send(question).map_err(|_| CALLED_OFF)?;
             // A question that is dropped calls the import off.
             chosen = answered.recv().map_err(|_| CALLED_OFF)?;
@@ -288,7 +309,7 @@ pub fn share(
     }
     planned
         .iter()
-        .map(|planned| put(planned, &chosen, deposit))
+        .map(|planned| put(planned, model_name, &chosen, deposit))
         .collect()
 }
 
@@ -328,38 +349,54 @@ mod tests {
     fn a_name_of_the_library_is_used_or_added_under_the_name_of_the_model() {
         let folder = format!("rustgine-names-{:x}", MaterialId::random().bits());
         let root = std::env::temp_dir().join(folder);
-        let textures = TextureLibrary::open(Some(root.clone()));
-        let materials = MaterialLibrary::open(Some(root.clone()));
-        let mut deposit = materials.deposit(&textures).unwrap();
-        let first = share(&[planned([200, 0, 0])], "Chair", &mut deposit, None).unwrap()[0];
-        assert_eq!(deposit.name(first).as_deref(), Some("Wood"));
-
-        // Imports with these choices, and says what was proposed.
-        let mut import = |rgb, reuse: Option<bool>| {
+        // An import with libraries of its own, with what the user does to the question.
+        // It says what was proposed, the material that it got and its texture.
+        let import = |rgb, user: fn(&mut Question)| {
+            let textures = TextureLibrary::open(Some(root.clone()));
+            let materials = MaterialLibrary::open(Some(root.clone()));
+            let mut deposit = materials.deposit(&textures).unwrap();
             let (asker, asked) = mpsc::channel::<Question>();
             let user = thread::spawn(move || {
-                let mut question = asked.recv().unwrap();
+                let mut question = asked.recv().ok()?;
                 let proposed: Vec<bool> = question.conflicts.iter().map(|c| c.reuse).collect();
-                for conflict in &mut question.conflicts {
-                    conflict.reuse = reuse.unwrap_or(conflict.reuse);
-                }
+                user(&mut question);
                 question.answer();
-                proposed
+                Some(proposed)
             });
             let id = share(&[planned(rgb)], "Table", &mut deposit, Some(&asker)).unwrap()[0];
-            (id, user.join().unwrap(), deposit.name(id).unwrap())
+            drop(asker);
+            let map = deposit.load(id).unwrap().maps[0].unwrap();
+            let texture = deposit.textures.name(map.texture).unwrap();
+            let proposed = user.join().unwrap().unwrap_or_default();
+            (proposed, deposit.name(id).unwrap(), texture)
         };
-        // The same: used, and one of its own only if asked for.
+        let names = |material: &str, texture: &str| (material.to_owned(), texture.to_owned());
+        let got = |(_, material, texture): (Vec<bool>, String, String)| (material, texture);
+
+        let first = import([200, 0, 0], |_| {});
+        assert_eq!(first.0, Vec::<bool>::new());
+        assert_eq!(got(first), names("Wood", "Wood color"));
+        // The same: used by default.
+        let same = import([200, 0, 0], |_| {});
+        assert_eq!(same.0, [true; 2]);
+        assert_eq!(got(same), names("Wood", "Wood color"));
+        // A material added as new takes a texture of its own, even of the same picture,
+        // and another one each time.
+        let new = |question: &mut Question| question.choose(0, false);
         assert_eq!(
-            import([200, 0, 0], None),
-            (first, vec![true; 2], "Wood".into())
+            got(import([200, 0, 0], new)),
+            names("Table Wood", "Table Wood color")
         );
-        let (own, _, name) = import([200, 0, 0], Some(false));
-        assert!(own != first && name == "Table Wood");
+        assert_eq!(
+            got(import([200, 0, 0], new)),
+            names("Table Wood 2", "Table Wood color 2")
+        );
         // Another picture: added by default, used if asked for.
-        assert_eq!(import([0, 200, 0], Some(true)).0, first);
-        let (_, proposed, name) = import([0, 200, 0], None);
-        assert_eq!((proposed, name), (vec![false; 2], "Table Wood 2".into()));
+        let kept = import([0, 200, 0], |question| question.choose_all(true));
+        assert_eq!(got(kept), names("Wood", "Wood color"));
+        let other = import([0, 200, 0], |_| {});
+        assert_eq!(other.0, [false; 2]);
+        assert_eq!(got(other), names("Table Wood 3", "Table Wood color 3"));
         std::fs::remove_dir_all(root).unwrap();
     }
 }

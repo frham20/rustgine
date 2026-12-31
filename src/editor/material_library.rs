@@ -76,6 +76,8 @@ pub struct MaterialLibrary {
 pub struct Deposit {
     folder: PathBuf,
     entries: Vec<Entry>,
+    /// How many of them the library had: those after are of this import.
+    found: usize,
     /// Where the textures of the materials go.
     pub textures: texture_library::Deposit,
     /// Whether the user is asked about the names that the library has already.
@@ -122,32 +124,29 @@ impl Deposit {
     /// The material of the library that is the same as this one and is named after
     /// `name`, or else a new one under that name, or the first free one after it.
     pub fn add(&mut self, name: &str, material: &Pbr) -> Result<MaterialId, String> {
-        self.add_but(name, material, None)
+        self.add_among(name, material, 0)
     }
 
-    /// The same, but never `other`.
-    pub fn add_apart(
+    /// A new material under `name`, or the first free one after it, whatever the library
+    /// holds already. One that this import has made so is not made twice.
+    pub fn add_own(&mut self, name: &str, material: &Pbr) -> Result<MaterialId, String> {
+        self.add_among(name, material, self.found)
+    }
+
+    /// The same as `add`, where only the materials from `first` on can be that one.
+    fn add_among(
         &mut self,
         name: &str,
         material: &Pbr,
-        other: MaterialId,
-    ) -> Result<MaterialId, String> {
-        self.add_but(name, material, Some(other))
-    }
-
-    fn add_but(
-        &mut self,
-        name: &str,
-        material: &Pbr,
-        other: Option<MaterialId>,
+        first: usize,
     ) -> Result<MaterialId, String> {
         let name = fit_name(name, NEW_NAME);
         let content = material.content();
-        let known = self.entries.iter().find(|entry| {
-            Some(entry.id) != other
-                && entry.content == content
-                && is_named_after(&entry.name, &name)
-        });
+        let known = self
+            .entries
+            .iter()
+            .skip(first)
+            .find(|entry| entry.content == content && is_named_after(&entry.name, &name));
         if let Some(known) = known {
             return Ok(known.id);
         }
@@ -459,6 +458,7 @@ impl MaterialLibrary {
     pub fn deposit(&self, textures: &TextureLibrary) -> Result<Deposit, String> {
         Ok(Deposit {
             folder: self.made_folder()?,
+            found: self.entries.len(),
             entries: self.entries.clone(),
             textures: textures.deposit()?,
             asks: false,

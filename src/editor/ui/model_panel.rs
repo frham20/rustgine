@@ -32,6 +32,8 @@ use windows::Win32::Foundation::HWND;
 
 /// The least distance that can be set, in metres.
 const MIN_DISTANCE_M: f32 = 1.0;
+/// Where the choices start in the dialog about the names that the library has.
+const NAME_COLUMN: f32 = 190.0;
 
 /// The levels of detail of the chosen model, how far each is drawn and what it is made of. Returns the material
 /// that is asked to be opened.
@@ -519,52 +521,36 @@ pub enum Answer {
 /// the library is used or a new one is added. Returns what closes the dialog.
 pub fn names_dialog(ui: &Ui, question: &mut Question) -> Option<Answer> {
     ui.dialog("Names already in the library", || {
-        ui.text_wrapped(format!(
-            "The model {} comes with materials or textures whose names the library has. \
-             Choose for each whether the one of the library is used, or a new one is added.",
-            question.model
-        ));
-        let use_all = ui.button("Use all of the library");
+        let use_all = ui.button("All existing");
         ui.same_line();
-        let add_all = ui.button("Add all as new");
+        let add_all = ui.button("All new");
         if use_all || add_all {
-            for conflict in &mut question.conflicts {
-                conflict.reuse = use_all;
-            }
+            question.choose_all(use_all);
         }
         let mut group = None;
         for at in 0..question.conflicts.len() {
-            let needed = question.conflicts[at].is_needed(&question.conflicts);
-            let conflict = &mut question.conflicts[at];
-            let (kind, title) = match conflict.existing {
-                Existing::Material(_) => ("material", "Materials"),
-                Existing::Texture(_) => ("texture", "Textures"),
+            let conflict = &question.conflicts[at];
+            let needed = conflict.is_needed(&question.conflicts);
+            let title = match conflict.existing {
+                Existing::Material(_) => "Materials",
+                Existing::Texture(_) => "Textures",
             };
             if group.replace(title) != Some(title) {
                 ui.separator(title);
             }
-            let holds = if conflict.same {
-                "same content"
-            } else {
-                "different content"
+            let help = match (needed, conflict.same) {
+                (false, _) => "Not imported: its material is the one of the library.",
+                (true, true) => "The library holds the same under this name.",
+                (true, false) => "The library holds something else under this name.",
             };
-            ui.text_wrapped(format!("{}  ({holds})", conflict.name));
-            let choices = [
-                format!("Use the {kind} of the library"),
-                format!("New: {}", conflict.new_name),
-            ];
+            let choices = ["Existing".into(), format!("New: {}", conflict.new_name)];
             let mut current = usize::from(!conflict.reuse);
+            label(ui, NAME_COLUMN, &conflict.name);
             let _unused = ui.disabled(!needed);
             if ui.combo(&format!("##name_conflict{at}"), &mut current, &choices) {
-                conflict.reuse = current == 0;
+                question.choose(at, current == 0);
             }
-            if !needed {
-                tooltip(
-                    ui,
-                    "Not imported: the materials that would wear it are taken from the \
-                     library, with their own textures.",
-                );
-            }
+            tooltip(ui, help);
         }
         ui.separator("");
         let import = ui.button("Import");

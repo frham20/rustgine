@@ -90,6 +90,8 @@ pub struct TextureLibrary {
 pub struct Deposit {
     folder: PathBuf,
     entries: Vec<Entry>,
+    /// How many of them the library had: those after are of this import.
+    found: usize,
     /// What each texture of the library holds, read when the first one is added.
     contents: Option<HashMap<u64, TextureId>>,
 }
@@ -143,23 +145,16 @@ impl Deposit {
             .map_or_else(|_| name.to_owned(), |(name, _)| name)
     }
 
-    /// The texture that is named after `name`, holds the same as this one and is not
-    /// `other`, or else a new one under that name.
-    pub fn add_apart(
-        &mut self,
-        name: &str,
-        texture: &Texture,
-        other: TextureId,
-    ) -> Result<TextureId, String> {
+    /// A new texture under `name`, or the first free one after it, whatever the library
+    /// holds already. One that this import has made so is not made twice.
+    pub fn add_own(&mut self, name: &str, texture: &Texture) -> Result<TextureId, String> {
         let name = fit_name(name, NEW_NAME);
         let content = texture.content();
-        let known = self.entries.iter().find(|entry| {
-            entry.id != other
-                && is_named_after(&entry.name, &name)
-                && self.content_of(entry.id) == Some(content)
+        let made = self.entries.iter().skip(self.found).find(|entry| {
+            is_named_after(&entry.name, &name) && self.content_of(entry.id) == Some(content)
         });
-        match known {
-            Some(known) => Ok(known.id),
+        match made {
+            Some(made) => Ok(made.id),
             None => self.add_new(&name, texture),
         }
     }
@@ -448,6 +443,7 @@ impl TextureLibrary {
             .map_err(|error| format!("Could not make {}\n\n{error}", folder.display()))?;
         Ok(Deposit {
             folder,
+            found: self.entries.len(),
             entries: self.entries.clone(),
             contents: None,
         })
