@@ -188,98 +188,105 @@ fn sections(
     model: (ModelId, &str),
     busy: bool,
 ) -> (Option<Distances>, Option<AskedLevel>) {
-    let column = value_column(ui, &["Auto-generated"]);
-    let row = |name: &str, value: String| {
-        label(ui, column, name);
-        ui.text_wrapped(value);
-    };
     let mut distances = facts.distances;
     let mut asked = None;
+    let count = facts.lods.len();
     if section(ui, "Levels of detail##model_levels", true) {
         let _busy = ui.disabled(busy);
-        asked = levels(ui, column, facts, model, &mut distances);
+        asked = levels(ui, facts, model);
+    }
+    if section(ui, "Levels of detail distances##model_distances", true) {
+        let _busy = ui.disabled(busy);
+        let radius = 0.5 * (facts.max - facts.min).length();
+        distance_rows(ui, count, &mut distances, Distances::for_radius(radius));
     }
     if section(ui, "Shadows##library_shadows", true) {
         let _busy = ui.disabled(busy);
-        shadow_rows(ui, column, facts.lods.len(), &mut distances);
+        let column = value_column(ui, &["Cast shadows"]);
+        shadow_rows(ui, column, count, &mut distances);
     }
     let changed = (distances != facts.distances).then_some(distances);
-    if section(ui, "Facts##model_facts", true) {
-        let [width, height, depth] = (facts.max - facts.min).to_array();
-        row(
-            "Size",
-            format!("{width:.2} x {height:.2} x {depth:.2} m (width, height, depth)"),
-        );
-        let sizes: Vec<String> = facts
-            .pictures
-            .iter()
-            .map(|[width, height]| format!("{width} x {height}"))
-            .collect();
-        // Those of the materials that are still in the model, and of its billboards.
-        if !sizes.is_empty() {
-            row("Pictures", sizes.join(", "));
-        }
+    if section(ui, "Infos##model_infos", true) {
+        info_rows(ui, facts);
     }
     if !facts.bones.is_empty() && section(ui, "Bones##model_bones", false) {
         for bone in &facts.bones {
             ui.text_wrapped(bone);
         }
     }
-    if !facts.warnings.is_empty() && section(ui, "Remarks of the import##model_remarks", true) {
-        for warning in &facts.warnings {
-            ui.text_wrapped(warning);
-        }
-    }
     (changed, asked)
 }
 
-/// Each level of detail: its mesh, what it is made of and where it ends. `model` is the
-/// identity of the model and the path of its folder.
-fn levels(
-    ui: &Ui,
-    column: f32,
-    facts: &Facts,
-    (id, folder): (ModelId, &str),
-    distances: &mut Distances,
-) -> Option<AskedLevel> {
-    let radius = 0.5 * (facts.max - facts.min).length();
-    let defaults = Distances::for_radius(radius);
-    let mut asked = None;
-    let count = facts.lods.len();
+/// The size of the model, that of its pictures, and what each level is made of.
+fn info_rows(ui: &Ui, facts: &Facts) {
+    let column = value_column(ui, &["Pictures"]);
+    let row = |name: &str, value: String| {
+        label(ui, column, name);
+        ui.text_wrapped(value);
+    };
+    let [width, height, depth] = (facts.max - facts.min).to_array();
+    row(
+        "Size",
+        format!("{width:.2} x {height:.2} x {depth:.2} m (width, height, depth)"),
+    );
+    let sizes: Vec<String> = facts
+        .pictures
+        .iter()
+        .map(|[width, height]| format!("{width} x {height}"))
+        .collect();
+    // Those of the materials that are still in the model, and of its billboards.
+    if !sizes.is_empty() {
+        row("Pictures", sizes.join(", "));
+    }
     for (at, (lod, &[vertices, triangles])) in facts.lods.iter().zip(&facts.levels).enumerate() {
-        ui.separator(&format!("LOD {at}"));
-        if at > 0 {
-            ui.same_line();
-            if ui.icon_button(&format!("Remove##model_lod{at}"), Picture::Trash) {
-                let mut lods = facts.lods.clone();
-                lods.remove(at);
-                let distances = lods::without(facts.distances, count, at);
-                asked = Some(AskedLevel::Lods(lods, distances));
-            }
-            tooltip(
-                ui,
-                "Remove this level, and the copy of its file if it has one. The level \
-                 before is drawn in its place.",
-            );
-        }
-        label(ui, column, "Mesh");
-        ui.text_wrapped(match (lod.auto, facts.voxels[at]) {
+        let made_of = match (lod.auto, facts.voxels[at]) {
             (Some(Auto::Billboard), _) => "One quad turned to the camera".into(),
             (Some(Auto::Voxels), count) if count > 0 => {
                 format!("{count} voxels in one box")
             }
             _ => format!("{triangles} triangles, {vertices} vertices"),
-        });
+        };
+        row(&format!("LOD {at}"), made_of);
+    }
+}
+
+/// Each level of detail: how it is made, or the file that it comes from. `model` is the
+/// identity of the model and the path of its folder.
+fn levels(ui: &Ui, facts: &Facts, (id, folder): (ModelId, &str)) -> Option<AskedLevel> {
+    let column = value_column(ui, &["Coverage"]);
+    let radius = 0.5 * (facts.max - facts.min).length();
+    let mut asked = None;
+    let count = facts.lods.len();
+    for (at, lod) in facts.lods.iter().enumerate() {
+        label(ui, column, &format!("LOD {at}"));
         // The finest level is the one that the others are made from.
-        if at > 0 {
-            if let Some(changed) = made_rows(ui, column, at, lod, [facts.min, facts.max]) {
-                let mut lods = facts.lods.clone();
-                lods[at] = changed;
-                asked = Some(AskedLevel::Settings(lods));
-            }
+        if at == 0 {
+            ui.text_dim("The mesh of the model file");
+            continue;
+        }
+        let mut changed = lod.clone();
+        made_row(ui, at, &mut changed);
+        if ui.icon_button(&format!("Remove##model_lod{at}"), Picture::Trash) {
+            let mut lods = facts.lods.clone();
+            lods.remove(at);
+            let distances = lods::without(facts.distances, count, at);
+            asked = Some(AskedLevel::Lods(lods, distances));
+        }
+        tooltip(
+            ui,
+            "Remove this level, and the copy of its file if it has one. The level \
+             before is drawn in its place.",
+        );
+        if lod.auto == Some(Auto::Voxels) {
+            voxel_rows(ui, column, at, &mut changed.voxels, [facts.min, facts.max]);
+        }
+        if changed != *lod {
+            let mut lods = facts.lods.clone();
+            lods[at] = changed;
+            asked = Some(AskedLevel::Settings(lods));
         }
         // The file of the finest level is that of the model, at the top of the panel.
-        if at > 0 && lod.auto.is_none() {
+        if lod.auto.is_none() {
             let (path, hint) = match &lod.origin {
                 Origin::File(name) => (format!("{folder}{name}"), String::new()),
                 Origin::Path(path) => (path.clone(), String::new()),
@@ -291,7 +298,7 @@ fn levels(
                     format!("Nothing yet: LOD {} is drawn", at - 1),
                 ),
             };
-            heading(ui, "From");
+            label(ui, column, "From");
             match file_row(
                 ui,
                 &format!("lod{at}_{}", id.bits()),
@@ -306,7 +313,6 @@ fn levels(
                 None => {}
             }
         }
-        distance_rows(ui, column, at, count, distances, defaults);
     }
     ui.space();
     let add = {
@@ -324,14 +330,6 @@ fn levels(
         let distances = lods::with_one_more(facts.distances, count, radius);
         asked = Some(AskedLevel::Lods(lods, distances));
     }
-    if ui.wide_button("Default distances##model_distances") {
-        *distances = Distances {
-            cast_shadows: distances.cast_shadows,
-            shadow_lod_bias: distances.shadow_lod_bias,
-            ..defaults.fitted(count)
-        };
-    }
-    tooltip(ui, "The distances that suit a model of this size.");
     asked
 }
 
@@ -364,64 +362,64 @@ fn shadow_rows(ui: &Ui, column: f32, levels: usize, distances: &mut Distances) {
     );
 }
 
-/// Whether the level `at` is made by the program, and as what. Returns the level as it is
-/// asked to be, if that changed.
-fn made_rows(ui: &Ui, column: f32, at: usize, lod: &Lod, bounds: [Vec3; 2]) -> Option<Lod> {
-    let mut asked = lod.clone();
+/// On the line of the level `at`: whether the program makes it, as what, and the size of
+/// the atlas of a billboard.
+fn made_row(ui: &Ui, at: usize, lod: &mut Lod) {
+    const AUTO_HELP: &str = "Whether the program makes this level from LOD 0, or it comes \
+                             from a file.";
     let mut auto = lod.auto.is_some();
-    toggle(
-        ui,
-        column,
-        "Auto-generated",
-        &format!("##model_auto{at}"),
-        &mut auto,
-    );
+    ui.checkbox(&format!("##model_auto{at}"), &mut auto);
+    tooltip(ui, AUTO_HELP);
+    ui.same_line();
+    // With nothing else on the line, the name takes its width.
+    if auto {
+        ui.text("Auto");
+    } else {
+        ui.text_wrapped("Auto");
+    }
+    tooltip(ui, AUTO_HELP);
+    ui.same_line();
+    if auto != lod.auto.is_some() {
+        lod.auto = auto.then_some(Auto::Mesh);
+        return;
+    }
+    let Some(kind) = lod.auto else {
+        return;
+    };
+    const KINDS: [Auto; 3] = [Auto::Mesh, Auto::Billboard, Auto::Voxels];
+    let mut current = KINDS.iter().position(|&k| k == kind).unwrap_or(0);
+    if ui.combo(
+        &format!("##model_type{at}"),
+        &mut current,
+        &["Mesh", "Billboard", "Voxels"],
+    ) {
+        lod.auto = Some(KINDS[current.min(KINDS.len() - 1)]);
+    }
     tooltip(
         ui,
-        "Whether the program makes this level from LOD 0, or it comes from a file.",
+        "Mesh: LOD 0 with fewer triangles, simplified for the distance where this level \
+         begins. Billboard: one quad turned to the camera, which wears views of LOD 0. \
+         Voxels: LOD 0 cut into the cells of a grid, each of its own colour, and drawn as \
+         one box.",
     );
-    if auto != lod.auto.is_some() {
-        asked.auto = auto.then_some(Auto::Mesh);
-    }
-    if let Some(kind) = lod.auto {
-        const KINDS: [Auto; 3] = [Auto::Mesh, Auto::Billboard, Auto::Voxels];
-        let mut current = KINDS.iter().position(|&k| k == kind).unwrap_or(0);
-        label(ui, column, "Type");
-        if ui.combo(
-            &format!("##model_type{at}"),
-            &mut current,
-            &["Mesh", "Billboard", "Voxels"],
-        ) {
-            asked.auto = Some(KINDS[current.min(KINDS.len() - 1)]);
-        }
-        tooltip(
-            ui,
-            "Mesh: LOD 0 with fewer triangles, simplified for the distance where this level \
-             begins. Billboard: one quad turned to the camera, which wears views of LOD 0. \
-             Voxels: LOD 0 cut into the cells of a grid, each of its own colour, and drawn as \
-             one box.",
-        );
-    }
-    if lod.auto == Some(Auto::Voxels) {
-        voxel_rows(ui, column, at, &mut asked.voxels, bounds);
-    }
-    if lod.auto == Some(Auto::Billboard) {
+    ui.same_line();
+    if kind == Auto::Billboard {
         let names = ATLAS_WIDTHS.map(|width| format!("{width} x {}", width / 2));
         let mut current = ATLAS_WIDTHS
             .iter()
             .position(|&width| width == lod.atlas)
             .unwrap_or(0);
-        label(ui, column, "Atlas");
         if ui.combo(&format!("##model_atlas{at}"), &mut current, &names) {
-            asked.atlas = ATLAS_WIDTHS[current.min(ATLAS_WIDTHS.len() - 1)];
+            lod.atlas = ATLAS_WIDTHS[current.min(ATLAS_WIDTHS.len() - 1)];
         }
         tooltip(
             ui,
-            "The size of the two pictures that hold the views, 16 sides of the model by 4 \
-             heights. In video memory they take about 1.4 MB, 5.6 MB, 22 MB or 89 MB.",
+            "The atlas: the size of the two pictures that hold the views, 16 sides of the \
+             model by 4 heights. In video memory they take about 1.4 MB, 5.6 MB, 22 MB or \
+             89 MB.",
         );
+        ui.same_line();
     }
-    (asked != *lod).then_some(asked)
 }
 
 /// How the voxels of the level `at` of a model in the box `bounds` are cut.
@@ -430,7 +428,7 @@ fn voxel_rows(ui: &Ui, column: f32, at: usize, voxels: &mut Voxels, [min, max]: 
     toggle(
         ui,
         column,
-        "Cubic voxels",
+        "Cubic",
         &format!("##model_cubes{at}"),
         &mut cubes,
     );
@@ -439,6 +437,7 @@ fn voxel_rows(ui: &Ui, column: f32, at: usize, voxels: &mut Voxels, [min, max]: 
         "Cubes of one size, or else a count across, up and along, whatever the shape of the \
          voxels that it gives.",
     );
+    ui.same_line();
     let counts = voxels.grid.layout(min, max).counts;
     if cubes != matches!(voxels.grid, Grid::Cubes(_)) {
         // The other way of saying it starts from the grid that there is.
@@ -451,7 +450,6 @@ fn voxel_rows(ui: &Ui, column: f32, at: usize, voxels: &mut Voxels, [min, max]: 
     }
     match &mut voxels.grid {
         Grid::Cubes(most) => {
-            label(ui, column, "Longest side");
             ui.count(
                 &format!("##model_voxels{at}"),
                 [2, MOST_A_SIDE],
@@ -464,18 +462,23 @@ fn voxel_rows(ui: &Ui, column: f32, at: usize, voxels: &mut Voxels, [min, max]: 
                  sides get as many cubes of that size as they need.",
             );
             let [width, height, depth] = voxels.grid.layout(min, max).counts;
-            label(ui, column, "Grid");
-            ui.text(format!("{width} x {height} x {depth}"));
+            ui.same_line();
+            ui.text_dim(format!("{width} x {height} x {depth}"));
+            tooltip(ui, "The grid: voxels across, up and along the model.");
         }
         Grid::Counts(counts) => {
-            for (name, count) in ["Width", "Height", "Depth"].into_iter().zip(counts) {
-                label(ui, column, name);
+            let sides = ["across", "up", "along"];
+            for (axis, (side, count)) in sides.into_iter().zip(counts).enumerate() {
+                if axis > 0 {
+                    ui.same_line();
+                }
                 ui.count(
-                    &format!("##model_voxel_{name}{at}"),
+                    &format!("##model_voxel_{side}{at}"),
                     [1, MOST_A_SIDE],
-                    "%u voxels",
+                    "%u",
                     count,
                 );
+                tooltip(ui, &format!("Voxels {side} the model."));
             }
         }
     }
@@ -491,8 +494,10 @@ fn voxel_rows(ui: &Ui, column: f32, at: usize, voxels: &mut Voxels, [min, max]: 
         "How much of the face of a voxel the surface in it must cover for the voxel to be \
          there. Low keeps thin parts and makes the model fatter, high removes them.",
     );
+    ui.same_line();
+    ui.text("Lighting");
+    ui.same_line();
     let mut current = usize::from(voxels.smooth);
-    label(ui, column, "Lighting");
     if ui.combo(
         &format!("##model_lighting{at}"),
         &mut current,
@@ -507,45 +512,49 @@ fn voxel_rows(ui: &Ui, column: f32, at: usize, voxels: &mut Voxels, [min, max]: 
     );
 }
 
-/// Where the level `at`, of `count`, ends.
-fn distance_rows(
-    ui: &Ui,
-    column: f32,
-    at: usize,
-    count: usize,
-    distances: &mut Distances,
-    defaults: Distances,
-) {
+/// Where each of the `count` levels ends, and whether the model is hidden past the last.
+fn distance_rows(ui: &Ui, count: usize, distances: &mut Distances, defaults: Distances) {
+    let column = value_column(ui, &["LOD 0"]);
     let slider = |id: &str, value: &mut f32| {
         logarithmic(ui, id, MIN_DISTANCE_M, MAX_DISTANCE_M, "%.0f m", value);
     };
-    if at + 1 < count {
-        label(ui, column, "Until");
+    for at in 0..count.saturating_sub(1) {
+        label(ui, column, &format!("LOD {at}"));
         slider(&format!("##model_end{at}"), &mut distances.ends_m[at]);
         tooltip(
             ui,
             "The distance from the camera at which this level gives way to the next one, \
              whatever the scale of the entity.",
         );
-        return;
     }
+    const HIDE_HELP: &str = "Whether the model stops being drawn past a distance. Its shadow \
+                             goes with it.";
+    label(ui, column, &format!("LOD {}", count.saturating_sub(1)));
     let mut hides = distances.hide_m.is_some();
-    toggle(ui, column, "Hide when far", "##model_hides", &mut hides);
-    tooltip(
-        ui,
-        "Whether the model stops being drawn past a distance. Its shadow goes with it.",
-    );
+    ui.checkbox("##model_hides", &mut hides);
+    tooltip(ui, HIDE_HELP);
+    ui.same_line();
+    ui.text("Hide when far");
+    tooltip(ui, HIDE_HELP);
     distances.hide_m = hides
         .then(|| distances.hide_m.or(defaults.hide_m))
         .flatten();
     if let Some(hide) = &mut distances.hide_m {
-        label(ui, column, "Until");
+        ui.same_line();
         slider("##model_hide", hide);
         tooltip(
             ui,
             "The distance from the camera past which nothing is drawn.",
         );
     }
+    if ui.wide_button("Default distances##model_default_distances") {
+        *distances = Distances {
+            cast_shadows: distances.cast_shadows,
+            shadow_lod_bias: distances.shadow_lod_bias,
+            ..defaults.fitted(count)
+        };
+    }
+    tooltip(ui, "The distances that suit a model of this size.");
 }
 
 /// What the user chose in the dialog about the names that the library has.

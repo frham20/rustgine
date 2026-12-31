@@ -144,7 +144,6 @@ fn source_written(root: Option<&Path>, path: &Path) -> String {
 /// What the interface says about a model, read from its file when it is chosen.
 pub struct Facts {
     pub source: String,
-    pub warnings: Vec<String>,
     /// The box around the finest level, in metres.
     pub min: Vec3,
     pub max: Vec3,
@@ -185,7 +184,6 @@ impl From<Built> for Facts {
             pictures: shown_pictures(&model),
             bones: model.bones.into_iter().map(|b| b.name).collect(),
             source: model.source,
-            warnings: model.warnings,
             distances: model.distances,
         }
     }

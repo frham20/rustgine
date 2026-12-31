@@ -66,7 +66,7 @@ Levels can be added and removed by hand in the Model panel, up to eight in all (
 | **Auto-generated**, **Billboard** | a [billboard](#billboards-modelsimpostorrs) of LOD 0, with an atlas of the width chosen |
 | **Auto-generated**, **Voxels** | LOD 0 cut into [voxels](#voxels-modelsvoxelsrs), with the settings chosen |
 
-A level that cannot be had (a file that is missing or cannot be read, a mesh of which nothing is left) is drawn as the one before, and the Model panel says why. So is a level from a file whose size is very unlike that of LOD 0, to catch a wrong unit, though it is drawn. A new level is added after the last, as a made mesh, before the distance where the model is hidden; removing one gives its distance to the level before and deletes the copy of its file. Ticking **Auto-generated** keeps the file of a level, so that unticking it brings it back.
+A level that cannot be had (a file that is missing or cannot be read, a mesh of which nothing is left) is drawn as the one before, and the MCP `get_asset` says why in its `warnings`. So is a level from a file whose size is very unlike that of LOD 0, to catch a wrong unit, though it is drawn. A new level is added after the last, as a made mesh, before the distance where the model is hidden; removing one gives its distance to the level before and deletes the copy of its file. Ticking **Auto-generated** keeps the file of a level, so that unticking it brings it back.
 
 The changes are made on a thread of their own (`ModelLibrary::change`): the file is copied, what the list asks for is made and cached, and then the text is written, with every level under `[[lods]]`. A model without that list has the levels of its file, those that were made among them.
 
@@ -93,7 +93,7 @@ A level of a model can be made of voxels: the boxes of a grid that the surface o
 | **Cubic voxels**, **Longest side**; `voxels` | cubes, so many of them (2 to 128) along the longest side of the model; the other sides get as many as they need | 32 |
 | **Cubic voxels** unticked, **Width**, **Height**, **Depth**; `voxel_grid` | so many voxels (1 to 128) across, up and along, whatever their shape | |
 | **Coverage**; `coverage` | a box is a voxel if the surface in it has at least this share of the area of a face of the voxel, in percent. Low keeps thin parts and makes the model fatter; high removes them | 15 |
-| **Lighting**; `smooth` | lit as the boxes that they are, or as the surface of LOD 0 that they stand for | Voxel faces |
+| **Lighting**; `smooth` | lit as the boxes that they are, or as the surface of LOD 0 that they stand for | Model surface |
 
 The colour of a voxel is the mean of that of the surface in it, weighted by area, with the colour, the texture, the tiling and the cutout of each material (those of the library included); so are its roughness, its metal and its [specular](RENDERING.md#specular). Each voxel keeps its own colour. The surface is looked at every quarter of a voxel, and a face that lies between two boxes counts for the one that it closes.
 
@@ -105,7 +105,7 @@ The colour of a voxel is the mean of that of the surface in it, weighted by area
 * **Bones** do not move the voxels: the box follows the model, not its pose. Moving copies have no motion vectors of their own, as billboards.
 * **Wireframe** shows the edges of the box.
 
-The level is made on the CPU and kept in the [cache](CONTENT.md#the-cache-cachers). A material that changes while the model is loaded shows once the model is read again. A level of which no voxel is left is drawn as the one before, and the panel says why.
+The level is made on the CPU and kept in the [cache](CONTENT.md#the-cache-cachers). A material that changes while the model is loaded shows once the model is read again. A level of which no voxel is left is drawn as the one before, and `get_asset` says why.
 
 ## Drawing (`renderer/models/`, `shaders/model.hlsl`)
 
@@ -151,7 +151,7 @@ atlas = 1024              # the width of its atlas in pixels, 2048 if left out
 #   voxels = 32             # cubes along the longest side, or else
 #   voxel_grid = [32, 16, 24]  # so many across, up and along
 #   coverage = 15           # percent
-#   smooth = false          # true: lit as the surface of LOD 0
+#   smooth = true           # false: lit as boxes
 
 [[materials]]             # one per material of the source, in its order
 name = "Paint"            # its name in the source
@@ -179,7 +179,7 @@ The window and its tree of assets are described in [EDITOR](EDITOR.md#asset-libr
 | Panel | What it does |
 |---|---|
 | Model preview (centre) | The chosen model, one level at a time: **Lit** or **Wireframe**, **LOD 0** to **LOD 3** (a billboard turns to the camera of the preview), **Ground**, **Turntable**, **Frame the model**. Middle button to turn, Shift + middle button to slide, wheel to go closer, F to frame |
-| Model (right) | **Model file**, the path of the file of the geometry, with three dots to choose it among USD files; **Levels of detail**: for each, its triangles; **Auto-generated**, then **Type** (**Mesh**, **Billboard**, with the size of its **Atlas**, or **Voxels**, with [their settings](#voxels-modelsvoxelsrs)), or else, past LOD 0, the path of its file, with three dots; **Until**, where it ends, and for the last whether the model is hidden when far and past which distance (1 m to 100 km); a button on the line of each level but the first removes it. Then **Add LOD** and **Default distances**; size, the names of the **Bones**, the remarks of the import; **Materials**: for each, the material of the library that it wears, with its thumbnail, which can be changed, and a button that opens it |
+| Model (right) | **Model file**, the path of the file of the geometry, with three dots to choose it among USD files; **Levels of detail**: a line for each level past LOD 0 with **Auto**, its type (**Mesh**, **Billboard**, with the size of its atlas, or **Voxels**, with [their settings](#voxels-modelsvoxelsrs)) and a button that removes it, or else the path of its file, with three dots; then **Add LOD**. **Levels of detail distances**: where each level ends, for the last whether the model is hidden when far and past which distance (1 m to 100 km), then **Default distances**. **Shadows**: **Cast shadows** and **LOD bias**. **Infos**: the size of the model, that of its pictures, and the triangles and vertices of each level (or its voxels, or the quad of a billboard). The names of the **Bones**; **Materials**: for each, the material of the library that it wears, with its thumbnail, which can be changed, and a button that opens it |
 
 A distance is measured from the camera to the middle of the model, whatever the scale of the entity. The scene follows a slider at once; the file is written when it is let go. A model that is being imported again cannot be edited, renamed or deleted meanwhile. None of this is in the undo history, which belongs to the map.
 
