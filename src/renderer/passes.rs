@@ -467,11 +467,9 @@ impl World {
             self.lighting_pass(gpu, targets, beams);
             if glass {
                 self.glass_pass(gpu, targets);
-                // The pass has root signatures of its own; what follows the wireframe
-                // needs that of the scene again.
-                if mode != RenderMode::Normal {
-                    self.bind_scene(gpu, frame_index);
-                }
+                // The pass leaves a root signature of its own; the wireframe and the passes
+                // of the picture need that of the scene again.
+                self.bind_scene(gpu, frame_index);
             }
         }
         if mode != RenderMode::Normal {
