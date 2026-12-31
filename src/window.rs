@@ -6,7 +6,7 @@ use crate::{
 };
 use std::time::{Duration, Instant};
 use windows::{
-    core::{w, Error},
+    core::{w, Error, PCWSTR},
     Win32::{
         Foundation::*,
         Graphics::Dwm::{
@@ -111,6 +111,8 @@ impl OwnedWindow {
             hInstance: instance,
             lpszClassName: name,
             hCursor: cursor,
+            // The icon that `build.rs` puts into the program.
+            hIcon: LoadIconW(instance, PCWSTR(1 as _))?,
             ..Default::default()
         };
         if RegisterClassW(&wc) == 0 {
