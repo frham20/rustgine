@@ -303,6 +303,22 @@ fn levels(
         }
         distance_rows(ui, column, at, count, &mut distances, defaults);
     }
+    ui.separator("Shadows");
+    label(ui, column, "LOD bias");
+    {
+        let _single = ui.disabled(count < 2);
+        ui.count(
+            "##model_shadow_bias",
+            [0, MAX_LEVELS as u32 - 1],
+            "%u levels",
+            &mut distances.shadow_lod_bias,
+        );
+    }
+    tooltip(
+        ui,
+        "How many levels of detail coarser than the one that is seen the shadow is drawn \
+         with, up to the last one. 0 casts it with the level that is seen; more is cheaper.",
+    );
     ui.space();
     let add = {
         let _full = ui.disabled(count >= MAX_LEVELS);
@@ -320,7 +336,10 @@ fn levels(
         asked = Some(AskedLevel::Lods(lods, distances));
     }
     if ui.wide_button("Default distances##model_distances") {
-        distances = defaults.fitted(count);
+        distances = Distances {
+            shadow_lod_bias: distances.shadow_lod_bias,
+            ..defaults.fitted(count)
+        };
     }
     tooltip(ui, "The distances that suit a model of this size.");
     let changed = (distances != facts.distances).then_some(distances);

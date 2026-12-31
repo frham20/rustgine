@@ -318,6 +318,7 @@ pub fn preview_sphere(id: ModelId) -> Model {
         distances: Distances {
             ends_m: [0.0; MAX_LEVELS - 1],
             hide_m: None,
+            shadow_lod_bias: 0,
         },
         min: Vec3::new(-1.0, 0.0, -1.0),
         max: Vec3::new(1.0, 2.0, 1.0),

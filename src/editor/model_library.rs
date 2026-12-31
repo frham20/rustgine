@@ -540,6 +540,7 @@ impl ModelLibrary {
         }
         settings.levels_end_m = Some(distances.ends_m[..levels.saturating_sub(1)].to_vec());
         settings.hide_m = Some(distances.hide_m.unwrap_or(0.0));
+        settings.shadow_lod_bias = distances.shadow_lod_bias;
         // The materials do not change, so the comments that name them stay.
         write_settings(&settings, &path, &|_| None)?;
         if let Some(entry) = self.entries.iter_mut().find(|entry| entry.id == id) {
@@ -1107,6 +1108,7 @@ impl ModelLibrary {
             let mut settings = Settings::of(&model);
             if let Some(before) = before {
                 settings.billboard_lod = before.billboard_lod;
+                settings.shadow_lod_bias = before.shadow_lod_bias;
                 // The list of levels stays, with its distances and with the materials
                 // that only its files have.
                 if listed {
@@ -1231,6 +1233,7 @@ fn list(settings: &mut Settings, lods: Vec<Lod>, distances: Distances) {
     settings.lods = lods;
     settings.billboard_lod = None;
     settings.hide_m = Some(distances.hide_m.unwrap_or(0.0));
+    settings.shadow_lod_bias = distances.shadow_lod_bias;
 }
 
 /// Has each material of an imported model be a material of the library: the one that

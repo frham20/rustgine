@@ -79,9 +79,9 @@ pub const REACTIVE_FORMAT: DXGI_FORMAT = DXGI_FORMAT_R8_UNORM;
 /// bloom level, or the number of levels that the output adds.
 pub const PASS_CONSTANT_ROOT: u32 = 1;
 /// The root constants of the forest's culling: the distances at which the levels of a tree
-/// end, the number of stands and of trees and the space that a tree takes, as `ForestCull`
-/// in `forest_cull.hlsl`.
-pub const FOREST_CONSTANTS: u32 = 14;
+/// end, the number of stands and of trees, the space that a tree takes and how the levels
+/// of its shadows are chosen, as `ForestCull` in `forest_cull.hlsl`.
+pub const FOREST_CONSTANTS: u32 = 16;
 
 pub const INDEXED_INSTANCE_STRIDE: u32 =
     (size_of::<u32>() + size_of::<D3D12_DRAW_INDEXED_ARGUMENTS>()) as u32;

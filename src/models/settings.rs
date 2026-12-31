@@ -2,14 +2,16 @@
 //! beside it, or from the one of the content that `source` names: a USD file, or an
 //! `.rgmodel` when there is no USD file to keep. The text
 //! says what the library adds to it: its identity, how far each level of detail is
-//! drawn, what each level is made of, and the materials of the library that it wears.
+//! drawn, which level casts its shadows, what each level is made of, and the materials
+//! of the library that it wears.
 //!
 //! ```toml
 //! version = 1
 //! id = "4be1c07a99d2305f"
 //! levels_end_m = [45.0, 110.0, 240.0]
 //! hide_m = 900.0            # 0 for a model that is never hidden
-//! billboard_lod = 2         # LOD 2 is a billboard; left out without one
+//! shadow_lod_bias = 1       # shadows drawn a level coarser; left out for 0
+//! billboard_lod = 2        # LOD 2 is a billboard; left out without one
 //! source = "Props/rock.usdz"  # from the content folder; left out for the file of
 //!                           # the same name beside this one
 //!
@@ -77,6 +79,8 @@ pub struct Settings {
     pub levels_end_m: Option<Vec<f32>>,
     /// 0 for never.
     pub hide_m: Option<f32>,
+    /// As `Distances::shadow_lod_bias`.
+    pub shadow_lod_bias: u32,
     /// The level that is a billboard made of the finest one, in place of it and of
     /// those after it: 1 to `MAX_LEVELS - 1`.
     pub billboard_lod: Option<u32>,
@@ -99,6 +103,7 @@ impl Settings {
                 model.distances.ends_m[..model.levels.len().saturating_sub(1)].to_vec(),
             ),
             hide_m: Some(model.distances.hide_m.unwrap_or(0.0)),
+            shadow_lod_bias: model.distances.shadow_lod_bias,
             // A model does not say which of its levels was asked for.
             billboard_lod: None,
             lods: Vec::new(),
@@ -148,6 +153,7 @@ impl Settings {
         if let Some(hide) = self.hide_m {
             distances.hide_m = (hide > 0.0).then_some(hide);
         }
+        distances.shadow_lod_bias = self.shadow_lod_bias;
         distances.fitted(levels)
     }
 
@@ -178,6 +184,9 @@ fn document(settings: &Settings, name_of: &dyn Fn(MaterialId) -> Option<String>)
     }
     if let Some(hide) = settings.hide_m {
         out["hide_m"] = text_file::number(hide);
+    }
+    if settings.shadow_lod_bias > 0 {
+        out["shadow_lod_bias"] = text_file::integer(settings.shadow_lod_bias);
     }
     if let Some(level) = settings.billboard_lod {
         out["billboard_lod"] = text_file::integer(level);
@@ -326,6 +335,8 @@ fn decode(document: &DocumentMut) -> Result<Settings, String> {
     let ends = file.number_list("levels_end_m", MAX_LEVELS - 1)?;
     let mut hide = f32::NAN;
     file.number("hide_m", &mut hide)?;
+    let mut shadow_lod_bias = 0;
+    file.count("shadow_lod_bias", &mut shadow_lod_bias)?;
     let mut billboard = 0;
     file.count("billboard_lod", &mut billboard)?;
     let lods: Vec<Lod> = file
@@ -361,6 +372,7 @@ fn decode(document: &DocumentMut) -> Result<Settings, String> {
         // A number that was read is finite.
         levels_end_m: ends,
         hide_m: hide.is_finite().then_some(hide),
+        shadow_lod_bias: shadow_lod_bias.min(MAX_LEVELS as u32 - 1),
         // The finest level is never a billboard.
         billboard_lod: (billboard > 0).then_some(billboard.min(MAX_LEVELS as u32 - 1)),
         lods,
@@ -425,6 +437,7 @@ mod tests {
             id: ModelId::random(),
             levels_end_m: Some(vec![10.0, 20.0, 30.0]),
             hide_m: Some(0.0),
+            shadow_lod_bias: 2,
             billboard_lod: Some(2),
             source: Some("Props/rock.usdz".into()),
             lods: vec![
@@ -461,7 +474,7 @@ mod tests {
         let bare = format!("version = 1\nid = \"{:016x}\"\n", settings.id.bits());
         let read = decode(&text_file::parse(&bare, VERSION).unwrap()).unwrap();
         assert_eq!((read.levels_end_m, read.hide_m), (None, None));
-        assert_eq!(read.billboard_lod, None);
+        assert_eq!((read.shadow_lod_bias, read.billboard_lod), (0, None));
         assert!(read.lods.is_empty());
 
         // A level cannot name a file of another folder.

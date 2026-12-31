@@ -504,6 +504,7 @@ fn model_value(state: &EditorState, asset: &Asset) -> Result<Value, String> {
             .map(rounded)
             .collect::<Vec<_>>(),
         "hide_m": rounded(model.distances.hide_m.unwrap_or(0.0)),
+        "shadow_lod_bias": model.distances.shadow_lod_bias,
         "billboard_lod": model.billboard_level().unwrap_or(0),
         "materials": materials,
         "warnings": model.warnings,
@@ -565,7 +566,13 @@ const MATERIAL_KEYS: [&str; 13] = [
     "name",
 ];
 const TEXTURE_KEYS: [&str; 4] = ["type", "compression", "mipmaps", "cutout_coverage"];
-const MODEL_KEYS: [&str; 4] = ["levels_end_m", "hide_m", "billboard_lod", "materials"];
+const MODEL_KEYS: [&str; 5] = [
+    "levels_end_m",
+    "hide_m",
+    "shadow_lod_bias",
+    "billboard_lod",
+    "materials",
+];
 
 /// Refuses values that are not those of the kind.
 fn only_of(args: Args, keys: &[&str]) -> Result<(), String> {
@@ -730,6 +737,13 @@ fn edit_model(state: &mut EditorState, asset: &Asset, args: Args) -> Result<(), 
     }
     if let Some(hide) = args.number("hide_m")? {
         settings.hide_m = Some(hide.max(0.0));
+    }
+    if let Some(bias) = args.number("shadow_lod_bias")? {
+        let most = (MAX_LEVELS - 1) as f32;
+        if bias.fract() != 0.0 || !(0.0..=most).contains(&bias) {
+            return Err(format!("`shadow_lod_bias` is 0 to {most} levels."));
+        }
+        settings.shadow_lod_bias = bias as u32;
     }
     if let Some(level) = args.number("billboard_lod")? {
         let most = (MAX_LEVELS - 1) as f32;

@@ -200,6 +200,13 @@ fn asset_values() -> Vec<(&'static str, Value)> {
             number("Model: distance past which it is not drawn; 0 for never."),
         ),
         (
+            "shadow_lod_bias",
+            number(
+                "Model: levels of detail, 0 to 7, that its shadows are drawn coarser than \
+                 what is seen, up to its last level.",
+            ),
+        ),
+        (
             "billboard_lod",
             number(
                 "Model: level of detail, 1 to 7, that is a billboard turned to the camera with \

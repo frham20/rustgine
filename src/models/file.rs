@@ -408,6 +408,8 @@ fn decode(bytes: &[u8]) -> Result<Model, String> {
     let distances = Distances {
         ends_m,
         hide_m: (hide > 0.0).then_some(hide),
+        // Its `.model.toml` says it.
+        shadow_lod_bias: 0,
     }
     .ordered();
     let (min, max) = (Vec3::from(reader.floats()?), Vec3::from(reader.floats()?));

@@ -346,6 +346,8 @@ struct Cull {
     center_height: f32,
     half_height: f32,
     stand_reach: f32,
+    shadow_lod_bias: u32,
+    last_level: u32,
 }
 
 impl Cull {
@@ -357,6 +359,8 @@ impl Cull {
             center_height: model.center_height,
             half_height: model.half_height,
             stand_reach: model.reach * largest,
+            shadow_lod_bias: model.distances.shadow_lod_bias,
+            last_level: model.levels as u32 - 1,
         }
     }
 
@@ -370,7 +374,8 @@ impl Cull {
             self.half_height,
             self.stand_reach,
         ];
-        params[MAX_LEVELS + 2..].copy_from_slice(&space.map(f32::to_bits));
+        params[MAX_LEVELS + 2..MAX_LEVELS + 6].copy_from_slice(&space.map(f32::to_bits));
+        params[MAX_LEVELS + 6..].copy_from_slice(&[self.shadow_lod_bias, self.last_level]);
         params
     }
 }

@@ -44,6 +44,10 @@ cbuffer ForestCull : register(b1) {
     float halfHeight;
     // How far the trees of the grove can reach past the boxes of their stands.
     float standReach;
+    // How many levels coarser than the one of its distance the shadow of a tree is drawn
+    // with, up to the last level of the model.
+    uint shadowLodBias;
+    uint lastLevel;
 }
 
 // One command for each part and view: a vertex root constant, the place of the list of the level
@@ -101,8 +105,8 @@ bool standSeen(Stand stand, uint view, float4x4 projection) {
     return !(view >= FIRST_SHADOW_VIEW && beyondShadowReach(view, dot(closest, closest)));
 }
 
-// The level of a tree, or CULLED, by its own distance to the camera. It is not drawn past the
-// end of the last level.
+// The level of a tree, or CULLED, by its own distance to the camera, made coarser for the
+// shadows. It is not drawn past the end of the last level.
 uint classify(float4 tree, uint view, float4x4 projection) {
     float3 center = tree.xyz + float3(0, centerHeight * tree.w, 0);
     float3 extent = tree.w * float3(halfWidth, halfHeight, halfWidth) + float3(0, GROUNDING_SLACK_METERS, 0);
@@ -113,7 +117,8 @@ uint classify(float4 tree, uint view, float4x4 projection) {
     float ends[LODS] = { nearEnds.x, nearEnds.y, nearEnds.z, nearEnds.w,
         farEnds.x, farEnds.y, farEnds.z, farEnds.w };
     [unroll] for (uint level = 0; level < LODS; ++level) {
-        if (distanceSquared < ends[level] * ends[level]) return level + 1;
+        if (distanceSquared < ends[level] * ends[level])
+            return (view < FIRST_SHADOW_VIEW ? level : min(level + shadowLodBias, lastLevel)) + 1;
     }
     return CULLED;
 }

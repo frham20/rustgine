@@ -43,7 +43,10 @@ pub(super) struct Batch {
 /// A copy that is near enough to be drawn.
 struct Placed<'a> {
     model: ModelId,
+    /// The one that the camera sees.
     level: usize,
+    /// The one that casts its shadow.
+    shadow_level: usize,
     center: Vec3,
     radius: f32,
     cast_shadows: bool,
@@ -124,20 +127,26 @@ impl Batches {
         batches
     }
 
-    /// Lists the copies that a view sees. They are in the order of the batches.
+    /// Lists the copies that a view sees, at the level of the camera or at the one of
+    /// the shadows. They are in the order of the batches of the camera, which keeps those
+    /// of a batch of shadows together, but for the posed ones among the rest.
     fn gather(&mut self, view: usize, copies: &[(u32, Placed)], sees: impl Fn(&Placed) -> bool) {
         let batches = &mut self.views[view];
         for (first, copy) in copies.iter().filter(|(_, copy)| sees(copy)) {
             let at = self.list.len() as u32;
             self.list.push(*first);
+            let (model, mut level, posed) = copy.batch();
+            if view != 0 {
+                level = copy.shadow_level;
+            }
             match batches.last_mut() {
-                Some(last) if (last.model, last.level, last.posed) == copy.batch() => {
+                Some(last) if (last.model, last.level, last.posed) == (model, level, posed) => {
                     last.run.end = at + 1;
                 }
                 _ => batches.push(Batch {
-                    model: copy.model,
-                    level: copy.level,
-                    posed: copy.pose.is_some(),
+                    model,
+                    level,
+                    posed,
                     run: at..at + 1,
                 }),
             }
@@ -182,6 +191,7 @@ fn place<'a>(instance: &'a ModelInstance, shape: &Shape, eye: Vec3) -> Option<Pl
     Some(Placed {
         model: instance.model,
         level,
+        shadow_level: shape.distances.shadow_level(level, shape.levels),
         center,
         radius,
         cast_shadows: instance.cast_shadows,
@@ -210,6 +220,8 @@ mod tests {
                 distances: Distances {
                     ends_m: [100.0, 200.0, 300.0, 400.0, 500.0, 600.0, 700.0],
                     hide_m: Some(1000.0),
+                    // The second model casts its shadow two levels coarser.
+                    shadow_lod_bias: if model == id(2) { 2 } else { 0 },
                 },
                 levels: 3,
                 bones: 0,
@@ -268,5 +280,18 @@ mod tests {
         assert_eq!(batches.shadow(0)[0].run.len(), 3);
         assert!(batches.shadow(0).iter().all(|b| b.model == id(1)));
         assert!(batches.shadow(1).is_empty());
+
+        // The shadows take the coarser level, up to the last, and the camera does not. The
+        // second cascade reaches them all.
+        let instances = [at(2, 50.0), at(2, 60.0), at(2, 150.0)].map(|instance| ModelInstance {
+            cast_shadows: true,
+            ..instance
+        });
+        let batches = Batches::new(&instances, shape, &frame, 2048, [false, true, false, false]);
+        let levels = |batches: &[Batch]| -> Vec<(usize, usize)> {
+            batches.iter().map(|b| (b.level, b.run.len())).collect()
+        };
+        assert_eq!(levels(batches.camera()), [(0, 2), (1, 1)]);
+        assert_eq!(levels(batches.shadow(1)), [(2, 3)]);
     }
 }
