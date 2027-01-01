@@ -59,6 +59,7 @@ Of an emitter:
 | `turbulence` | `{ strength = 0, scale_m = 1 }` | Swirls: an acceleration and the size of them |
 | `wind` | 0 | How much of the ground wind of the map carries a particle, 0 to 1 |
 | `collision`, `bounce` | `"none"`, 0.4 | What a particle does on the ground and the sea: `bounce` (keeping the part `bounce` of its speed), `slide` or `die` |
+| `on_objects` | false | With a `collision`, it also collides with what the view shows: models, vehicles, trees, roads. Only what was on screen in the last frame, up to 0.5 m behind what is seen, so a particle out of sight goes through. Not for `solid` particles |
 | `size_over_life`, `spin_over_life`, `opacity_over_life` | constant, constant, fading | Up to 8 `[time, factor]` keys, time from 0 at birth to 1 at death |
 | `color_over_life` | white | Up to 8 `[time, r, g, b]` keys, linear |
 | `intensity` | 1 | Factor on the colour; above 1 it is brighter than white |
@@ -98,7 +99,7 @@ While Play runs, [logics](LOGIC.md#a-game-session) show effects of their own (du
 One buffer of 2²⁰ particles of 48 bytes (48 MB), made when the first effect comes near. Each emitter of each entity has a ring of `max_particles` slots in it; one that finds no room is not shown. Each frame, for at most 256 emitters within their distance, farthest effect first:
 
 1. **Births** (`vfx::Clock`, CPU): how many, from the rate, the bursts and the duration. They take the slots after those of the last ones. One born from the deaths of another has none of these. An emitter that starts is run `warmup_s` ahead at once, but no more than its longest life.
-2. **`particle_simulate`** (compute, one dispatch an emitter, those born from deaths after the others, whose slots they read): initialises the newborn slots, spread over the step and along the way the entity came, takes those that follow the entity along with it, and moves the others: buoyancy and gravity, turbulence, drag and wind, the force fields that reach the emitter, the vortex, then the collision with the drawn ground (`terrain_surface.hlsli`) or the sea.
+2. **`particle_simulate`** (compute, one dispatch an emitter, those born from deaths after the others, whose slots they read): initialises the newborn slots, spread over the step and along the way the entity came, takes those that follow the entity along with it, and moves the others: buoyancy and gravity, turbulence, drag and wind, the force fields that reach the emitter, the vortex, then the collision with the drawn ground (`terrain_surface.hlsli`) or the sea, and for `on_objects` with the depth of the last frame.
 3. **Order** (compute), while an `alpha` emitter is in view and the slots in view are at most 131 072: a key a slot (the distance to the camera), then a bitonic sort from far to near, blocks of 1024 in group memory and the larger passes through the buffer.
 4. **`particle_vs` / `particle_ps`**: a quad a slot that faces the camera, or lies flat (a dead one has no size), in one instanced draw in that order, else in one draw an emitter. The `solid` emitters are drawn first, as 20 faces a slot (`debris_vs`), into the depth of the scene. The emitters out of the view are moved but not drawn. The colour, opacity and size over the life are 16 samples in the constants of the emitter. The vertex shader lights a `lit` particle at its centre (cascades, cloud shadows, entity lights) and puts the air in front of each particle (`aerial.hlsli`). The pixel shader reads the scene's depth to fade a particle where it meets what is behind it, and fades those at the lens.
 
@@ -113,10 +114,10 @@ A capture (`--capture`) moves the effects by 1/60 s a frame.
 ## Limits
 
 - Past 131 072 slots in view, particles are no longer sorted, which shows where `alpha` particles of different emitters overlap.
-- Rain and snow fall through roofs, vehicles and trees.
+- Rain and snow stop on what the camera sees, and fall through what it does not: under a roof seen from inside, drops still come through.
 - Transparent surfaces are behind or in front as a whole: particles are drawn after them.
 - Particles cast no shadow and take none from their own effect; the shadow they receive is looked up at their centre.
-- Collision is with the ground and the sea only: lakes, rivers, roads, models and objects let particles through.
+- Collision is with the ground and the sea, and with `on_objects` with what was in view: what is hidden or off screen lets particles through, and lakes and rivers do too unless they are seen.
 - The textures of particles are not watched: a change to one is seen once the editor reads the textures again.
 - Depth of field blurs a particle as what is behind it.
 - The runtime (without the editor) plays none.

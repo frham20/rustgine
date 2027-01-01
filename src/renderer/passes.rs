@@ -606,13 +606,25 @@ impl World {
             return Ok(false);
         };
         let _zone = gpu.timing.zone(&gpu.list, "Particles: motion");
+        // What the last frame of this view saw, for the particles to collide with: its
+        // depth is still there.
+        let seen = (self.seen_depth).zip(self.targets.as_ref());
+        let depth = seen.map(|(_, targets)| &targets.depth);
+        if let Some(depth) = depth {
+            transition(&gpu.list, depth, D3D12_RESOURCE_STATE_DEPTH_WRITE, SRV);
+        }
         let around = Surroundings {
             frame,
             constants: self.slots[i].constants.GetGPUVirtualAddress(),
             heap: &self.srv,
             terrain: &self.scene.terrain,
+            seen: seen.map(|(seen, _)| seen),
         };
-        Ok(particles.simulate(&gpu.device, &gpu.list, i, around, effects)?)
+        let moved = particles.simulate(&gpu.device, &gpu.list, i, around, effects);
+        if let Some(depth) = depth {
+            transition(&gpu.list, depth, SRV, D3D12_RESOURCE_STATE_DEPTH_WRITE);
+        }
+        Ok(moved?)
     }
 
     /// Whether the grass is drawn: not while a layer of the ground is lit up, nor while
@@ -921,6 +933,7 @@ impl World {
         list.SetGraphicsRootDescriptorTable(HORIZON_ROOT, self.srv.gpu(HORIZON_SRV));
         gpu.timing.split(list, Section::Shadows);
         self.scene_pass(gpu, targets, i, mode, &frame, glass, particles);
+        self.seen_depth = Some(frame.view_projection);
         let picture = targets.picture;
         if self.upscaling.is_some() {
             let _zone = gpu.timing.zone(list, "Upscaling");

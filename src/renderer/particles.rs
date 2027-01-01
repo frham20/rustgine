@@ -112,6 +112,9 @@ pub(super) struct Surroundings<'a> {
     pub constants: u64,
     pub heap: &'a Descriptors,
     pub terrain: &'a Terrain,
+    /// The view projection of the frame whose depth `DEPTH_SRV` holds, readable by
+    /// compute shaders, if it holds one: what particles collide with.
+    pub seen: Option<[f32; 16]>,
 }
 
 /// As the cbuffer `Emitter` of the shader.
@@ -137,6 +140,10 @@ struct EmitterConstants {
     carried: [f32; 4],
     spins: [[f32; 4]; CURVE_SAMPLES / 4],
     spare: [[f32; 4]; 5],
+    /// The camera of the depth that particles collide with, and its inverse.
+    seen: [f32; 16],
+    unseen: [f32; 16],
+    room: [[f32; 4]; 8],
 }
 
 /// As `Field` of the shader.
@@ -168,7 +175,7 @@ impl FieldData {
 }
 
 const CONSTANTS_BYTES: u64 = size_of::<EmitterConstants>() as u64;
-const _: () = assert!(CONSTANTS_BYTES == 768);
+const _: () = assert!(CONSTANTS_BYTES == 1024);
 
 /// What an emitter of an entity keeps from one frame to the next.
 struct Live {
@@ -332,7 +339,7 @@ unsafe fn signature(device: &ID3D12Device) -> Result<ID3D12RootSignature> {
         table(&shadows, all),
         table(&cloud_shadow, all),
         table(&horizon, all),
-        table(&depth, pixel),
+        table(&depth, all),
         terrain_surface_table(),
         table(&pictures, pixel),
         in_space(D3D12_ROOT_PARAMETER_TYPE_SRV, 4, 2),
@@ -628,6 +635,9 @@ fn constants(
         ],
         spins: fours(&emitter.spin_over_life),
         spare: [[0.0; 4]; 5],
+        seen: [0.0; 16],
+        unseen: [0.0; 16],
+        room: [[0.0; 4]; 8],
     }
 }
 
@@ -868,6 +878,14 @@ impl Particles {
             // They may blow its particles that far.
             reach += farther;
             values.look[3] = mask as f32;
+            let on_objects = emitter.on_objects
+                && emitter.collision != Collision::None
+                && emitter.facing != Facing::Solid;
+            if let Some(seen) = around.seen.filter(|_| on_objects) {
+                values.spare[2][0] = 1.0;
+                values.seen = seen;
+                values.unseen = Mat4::from_cols_array(&seen).inverse().to_cols_array();
+            }
             if parent.is_some() {
                 values.spare[0] = [
                     emitter.burst as f32,
@@ -934,6 +952,7 @@ impl Particles {
             around.terrain.bind_compute(list, GROUND_ROOT);
             let fields = self.fields[frame_index].GetGPUVirtualAddress();
             list.SetComputeRootShaderResourceView(FIELDS_ROOT, fields);
+            list.SetComputeRootDescriptorTable(DEPTH_ROOT, around.heap.gpu(DEPTH_SRV));
             list.SetPipelineState(&self.pipelines.simulate);
             // Those born from others after them, which see who just died.
             for born in [false, true] {

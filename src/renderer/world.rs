@@ -69,6 +69,9 @@ pub(super) struct World {
     pub(super) cloud_drift: Drift,
     /// What the last frame drew of the clouds, while the targets still hold it.
     pub(super) cloud_past: Option<CloudPast>,
+    /// The view projection of the last frame that drew the depth of the targets, none
+    /// while they hold nothing.
+    pub(super) seen_depth: Option<[f32; 16]>,
     /// How many lights that mattered the last frame left out.
     pub(super) lights_skipped: usize,
     /// Whether the scene keeps the depth of its ground, for the marks of the roads.
@@ -205,6 +208,7 @@ impl World {
             horizon,
             cloud_drift: Drift::default(),
             cloud_past: None,
+            seen_depth: None,
             lights_skipped: 0,
             keeps_ground: false,
             ground_highlight: None,
@@ -238,6 +242,7 @@ impl World {
         self.upscaling = None;
         self.targets = None;
         self.cloud_past = None;
+        self.seen_depth = None;
         self.targets = Some(Targets::new(
             &gpu.device,
             &self.rtv,

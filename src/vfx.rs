@@ -278,6 +278,8 @@ pub struct Emitter {
     pub collision: Collision,
     /// The part of its speed that a bouncing particle keeps.
     pub bounce: f32,
+    /// It also collides with what the view shows: models, vehicles, trees.
+    pub on_objects: bool,
     /// A texture of the library in place of `sprite`, with its alpha.
     pub texture: Option<TextureId>,
     pub flipbook: Flipbook,
@@ -337,6 +339,7 @@ impl Default for Emitter {
             wind: 0.0,
             collision: Collision::None,
             bounce: 0.4,
+            on_objects: false,
             texture: None,
             flipbook: Flipbook::default(),
             size_over_life: vec![[0.0, 1.0], [1.0, 1.0]],
