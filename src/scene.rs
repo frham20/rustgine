@@ -79,6 +79,8 @@ pub struct Effects {
     pub god_rays: bool,
     /// The lights of the scene's entities.
     pub lights: bool,
+    /// The particles of the effects of the scene's entities.
+    pub particles: bool,
 }
 
 impl Default for Effects {
@@ -87,6 +89,7 @@ impl Default for Effects {
             clouds: true,
             god_rays: true,
             lights: true,
+            particles: true,
         }
     }
 }

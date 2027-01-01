@@ -13,7 +13,7 @@ use super::{
 use crate::profiler::memory::Category;
 use crate::{
     gpu::*,
-    pipeline::{FRAGMENTS_ROOT, REACTIVE_FORMAT, WEIGHTED_FORMATS},
+    pipeline::{FRAGMENTS_ROOT, WEIGHTED_FORMATS},
     scene::TransparencyQuality,
 };
 use std::slice;
@@ -38,13 +38,12 @@ struct Lists {
 pub(super) struct GlassTargets {
     sum: ID3D12Resource,
     cover: ID3D12Resource,
-    /// What the upscaling takes from the new frame.
-    pub(super) reactive: ID3D12Resource,
     /// None for the weighted blend.
     lists: Option<Lists>,
 }
 
-unsafe fn target(
+/// A render target that is also sampled.
+pub(super) unsafe fn target(
     device: &ID3D12Device,
     [width, height]: [u32; 2],
     format: DXGI_FORMAT,
@@ -84,7 +83,6 @@ impl GlassTargets {
         let [sum_format, cover_format] = WEIGHTED_FORMATS;
         let sum = target(device, size, sum_format, NOTHING)?;
         let cover = target(device, size, cover_format, ALL)?;
-        let reactive = target(device, size, REACTIVE_FORMAT, NOTHING)?;
         for (i, weighted) in [&sum, &cover].into_iter().enumerate() {
             device.CreateRenderTargetView(weighted, None, rtv.cpu(WEIGHTED_RTV + i));
             device.CreateShaderResourceView(weighted, None, srv.cpu(WEIGHTED_SRV + i));
@@ -95,23 +93,12 @@ impl GlassTargets {
             "Transparency: share that goes through",
             Category::Targets,
         );
-        label(
-            &reactive,
-            "Transparency: what FSR follows",
-            Category::Targets,
-        );
-        device.CreateRenderTargetView(&reactive, None, rtv.cpu(REACTIVE_RTV));
         let lists = if quality.layers() > 0 {
             Some(Lists::new(device, srv, size, quality.room(size))?)
         } else {
             None
         };
-        Ok(Self {
-            sum,
-            cover,
-            reactive,
-            lists,
-        })
+        Ok(Self { sum, cover, lists })
     }
 }
 
@@ -205,7 +192,7 @@ impl World {
     /// and whose depth is written: both are left so. The bindings of the lighting pass are
     /// still there; the root signature, and what it had, are lost.
     pub(super) unsafe fn glass_pass(&self, gpu: &Shared, targets: &Targets) {
-        let Some(glass) = &targets.glass else {
+        let (Some(glass), Some(reactive)) = (&targets.glass, &targets.reactive) else {
             return;
         };
         let list = &gpu.list;
@@ -248,7 +235,7 @@ impl World {
         // Then each pixel puts together what it got.
         transition(
             list,
-            &glass.reactive,
+            reactive,
             SAMPLE_STATE,
             D3D12_RESOURCE_STATE_RENDER_TARGET,
         );
@@ -274,7 +261,7 @@ impl World {
         }
         transition(
             list,
-            &glass.reactive,
+            reactive,
             D3D12_RESOURCE_STATE_RENDER_TARGET,
             SAMPLE_STATE,
         );

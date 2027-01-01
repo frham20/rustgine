@@ -1,0 +1,431 @@
+//! Particle effects: what an effect of the library is, how far its particles can go and
+//! when they are born. The GPU moves and draws them (`crate::particles`), and nothing
+//! reads them back. CPU only, no Direct3D.
+
+pub mod file;
+
+pub const MAX_EMITTERS: usize = 8;
+/// The most particles of one emitter that live at once.
+pub const MAX_PARTICLES: u32 = 100_000;
+/// The longest name of an emitter, in bytes of UTF-8.
+pub const MAX_NAME_BYTES: usize = 64;
+/// The most keys of a curve over the life of a particle.
+pub const MAX_KEYS: usize = 8;
+/// The values of a curve that the GPU gets, evenly spaced over the life.
+pub const CURVE_SAMPLES: usize = 16;
+
+/// Where particles are born, around the place of their emitter.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum ShapeKind {
+    #[default]
+    Point,
+    /// Inside a ball, and each particle leaves it from its centre outward.
+    Sphere,
+    Box,
+    /// On a flat disc.
+    Disc,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Shape {
+    pub kind: ShapeKind,
+    /// Of a sphere or a disc, in metres.
+    pub radius: f32,
+    /// Of a box, in metres.
+    pub size: [f32; 3],
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Turbulence {
+    /// An acceleration in m/s².
+    pub strength: f32,
+    /// The size of the swirls, in metres.
+    pub scale_m: f32,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Blend {
+    /// Adds its light to what is behind: fire, sparks.
+    #[default]
+    Additive,
+    /// Covers what is behind: smoke, dust.
+    Alpha,
+}
+
+/// The picture of a particle, made by the shader.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Sprite {
+    /// A round glow that fades to its edge.
+    #[default]
+    Soft,
+    /// A soft round shape broken up by noise.
+    Puff,
+    /// A round dot with a hard edge.
+    Disc,
+}
+
+/// One kind of particle of an effect. Lengths are in metres and times in seconds, in the
+/// axes of the world: +Y is up.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Emitter {
+    pub name: String,
+    /// The most that live at once. Past it, the oldest make room for the newest.
+    pub max_particles: u32,
+    /// Particles born per second.
+    pub rate: f32,
+    /// Particles born at once when the emitter starts, and at the start of each loop.
+    pub burst: u32,
+    /// How long it emits; 0 for no end.
+    pub duration_s: f32,
+    /// Starts over when its duration has passed.
+    pub loops: bool,
+    /// From the entity to the middle of the shape, turned and scaled with it.
+    pub offset: [f32; 3],
+    pub shape: Shape,
+    /// How far from the +Y axis of the entity particles leave, in degrees. A sphere
+    /// sends them outward instead.
+    pub spread_deg: f32,
+    /// Each of these three is drawn between its two values for each particle.
+    pub lifetime_s: [f32; 2],
+    pub speed: [f32; 2],
+    /// The width of a particle at its birth.
+    pub size_m: [f32; 2],
+    /// How fast a particle turns on the screen, in degrees per second. One that turns
+    /// also starts at an angle of its own.
+    pub spin_deg: [f32; 2],
+    /// Accelerations in m/s², down and up.
+    pub gravity: f32,
+    pub buoyancy: f32,
+    /// The part of its speed that a particle loses, per second.
+    pub drag: f32,
+    pub turbulence: Turbulence,
+    /// `[time, factor]` keys, the time from 0 at birth to 1 at death.
+    pub size_over_life: Vec<[f32; 2]>,
+    pub opacity_over_life: Vec<[f32; 2]>,
+    /// `[time, red, green, blue]` keys, in linear colour.
+    pub color_over_life: Vec<[f32; 4]>,
+    /// A factor on the colour: above 1, a particle is brighter than white.
+    pub intensity: f32,
+    /// How long a streak a fast particle leaves: its speed times this. 0 for none.
+    pub stretch_s: f32,
+    pub blend: Blend,
+    /// Lit by the Sun and the sky instead of shining by itself.
+    pub lit: bool,
+    pub sprite: Sprite,
+    /// Beyond this distance from the camera, the emitter is neither moved nor drawn.
+    pub distance_m: f32,
+}
+
+impl Default for Emitter {
+    fn default() -> Self {
+        Self {
+            name: "Emitter".to_owned(),
+            max_particles: 256,
+            rate: 20.0,
+            burst: 0,
+            duration_s: 0.0,
+            loops: true,
+            offset: [0.0; 3],
+            shape: Shape {
+                kind: ShapeKind::Point,
+                radius: 0.5,
+                size: [1.0; 3],
+            },
+            spread_deg: 20.0,
+            lifetime_s: [1.0, 2.0],
+            speed: [0.5, 1.5],
+            size_m: [0.1, 0.2],
+            spin_deg: [0.0, 0.0],
+            gravity: 0.0,
+            buoyancy: 0.0,
+            drag: 0.0,
+            turbulence: Turbulence {
+                strength: 0.0,
+                scale_m: 1.0,
+            },
+            size_over_life: vec![[0.0, 1.0], [1.0, 1.0]],
+            opacity_over_life: vec![[0.0, 1.0], [1.0, 0.0]],
+            color_over_life: vec![[0.0, 1.0, 1.0, 1.0]],
+            intensity: 1.0,
+            stretch_s: 0.0,
+            blend: Blend::Additive,
+            lit: false,
+            sprite: Sprite::Soft,
+            distance_m: 200.0,
+        }
+    }
+}
+
+fn range([a, b]: [f32; 2], min: f32, max: f32) -> [f32; 2] {
+    let (a, b) = (a.clamp(min, max), b.clamp(min, max));
+    [a.min(b), a.max(b)]
+}
+
+/// Keys in the order of their times, which are within the life.
+fn keys<const N: usize>(mut keys: Vec<[f32; N]>, most: f32) -> Vec<[f32; N]> {
+    keys.truncate(MAX_KEYS);
+    for key in &mut keys {
+        for (at, value) in key.iter_mut().enumerate() {
+            *value = value.clamp(0.0, if at == 0 { 1.0 } else { most });
+        }
+    }
+    keys.sort_by(|a, b| a[0].total_cmp(&b[0]));
+    keys
+}
+
+/// The value at `time` of the curve of these keys, which holds its ends and is 1 with no
+/// key. `channel` is the place of the value in a key.
+pub fn curve<const N: usize>(keys: &[[f32; N]], channel: usize, time: f32) -> f32 {
+    let after = keys.iter().position(|key| key[0] >= time);
+    match after {
+        Some(0) => keys[0][channel],
+        Some(after) => {
+            let (a, b) = (keys[after - 1], keys[after]);
+            let part = (time - a[0]) / (b[0] - a[0]).max(f32::EPSILON);
+            a[channel] + (b[channel] - a[channel]) * part
+        }
+        None => keys.last().map_or(1.0, |key| key[channel]),
+    }
+}
+
+/// The time of the sample `at` of a curve.
+pub fn sample_time(at: usize) -> f32 {
+    at as f32 / (CURVE_SAMPLES - 1) as f32
+}
+
+impl Emitter {
+    /// The same emitter with its numbers in range.
+    pub fn clamped(mut self) -> Self {
+        let mut end = self.name.len().min(MAX_NAME_BYTES);
+        while !self.name.is_char_boundary(end) {
+            end -= 1;
+        }
+        self.name.truncate(end);
+        self.max_particles = self.max_particles.clamp(1, MAX_PARTICLES);
+        self.rate = self.rate.clamp(0.0, 100_000.0);
+        self.burst = self.burst.min(MAX_PARTICLES);
+        self.duration_s = self.duration_s.clamp(0.0, 3_600.0);
+        self.offset = self.offset.map(|value| value.clamp(-100.0, 100.0));
+        self.shape.radius = self.shape.radius.clamp(0.0, 100.0);
+        self.shape.size = self.shape.size.map(|value| value.clamp(0.0, 200.0));
+        self.spread_deg = self.spread_deg.clamp(0.0, 180.0);
+        self.lifetime_s = range(self.lifetime_s, 0.05, 60.0);
+        self.speed = range(self.speed, 0.0, 200.0);
+        self.size_m = range(self.size_m, 0.002, 100.0);
+        self.spin_deg = range(self.spin_deg, -1_440.0, 1_440.0);
+        self.gravity = self.gravity.clamp(0.0, 100.0);
+        self.buoyancy = self.buoyancy.clamp(0.0, 100.0);
+        self.drag = self.drag.clamp(0.0, 20.0);
+        self.turbulence.strength = self.turbulence.strength.clamp(0.0, 100.0);
+        self.turbulence.scale_m = self.turbulence.scale_m.clamp(0.05, 1_000.0);
+        self.size_over_life = keys(self.size_over_life, 20.0);
+        self.opacity_over_life = keys(self.opacity_over_life, 1.0);
+        self.color_over_life = keys(self.color_over_life, 1.0);
+        self.intensity = self.intensity.clamp(0.0, 1_000.0);
+        self.stretch_s = self.stretch_s.clamp(0.0, 1.0);
+        self.distance_m = self.distance_m.clamp(1.0, 10_000.0);
+        self
+    }
+
+    /// No particle is ever farther than this from the place of the entity, before its
+    /// scale, in metres.
+    pub fn reach_m(&self) -> f32 {
+        let shape = match self.shape.kind {
+            ShapeKind::Point => 0.0,
+            ShapeKind::Sphere | ShapeKind::Disc => self.shape.radius,
+            ShapeKind::Box => self.shape.size.iter().map(|s| s * s).sum::<f32>().sqrt() * 0.5,
+        };
+        let offset = self.offset.iter().map(|s| s * s).sum::<f32>().sqrt();
+        let life = self.lifetime_s[1];
+        // The turbulence pushes up to its strength along each of the three axes.
+        let pull = (self.buoyancy - self.gravity).abs() + self.turbulence.strength * 1.75;
+        let mut thrown = self.speed[1] * life;
+        let mut pulled = 0.5 * pull * life * life;
+        // Drag stops a throw after `speed / drag`, and caps the speed that a pull gives.
+        if self.drag > 0.0 {
+            thrown = thrown.min(self.speed[1] / self.drag);
+            pulled = pulled.min(pull / self.drag * life);
+        }
+        let largest = (self.size_over_life.iter()).fold(0.0_f32, |most, key| most.max(key[1]));
+        let streak = self.stretch_s * (self.speed[1] + pull * life);
+        shape + offset + thrown + pulled + self.size_m[1] * largest.max(1.0) + streak
+    }
+}
+
+/// An effect of the library.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Effect {
+    /// 1 to `MAX_EMITTERS`.
+    pub emitters: Vec<Emitter>,
+}
+
+impl Effect {
+    /// A wood fire: flames, sparks and smoke.
+    pub fn campfire() -> Self {
+        let disc = |radius| Shape {
+            kind: ShapeKind::Disc,
+            radius,
+            size: [1.0; 3],
+        };
+        let flames = Emitter {
+            name: "Flames".to_owned(),
+            max_particles: 300,
+            rate: 90.0,
+            offset: [0.0, 0.1, 0.0],
+            shape: disc(0.28),
+            spread_deg: 12.0,
+            lifetime_s: [0.5, 1.1],
+            speed: [0.3, 0.9],
+            size_m: [0.25, 0.45],
+            spin_deg: [-90.0, 90.0],
+            buoyancy: 2.0,
+            drag: 1.2,
+            turbulence: Turbulence {
+                strength: 2.0,
+                scale_m: 0.4,
+            },
+            size_over_life: vec![[0.0, 0.7], [0.25, 1.0], [1.0, 0.2]],
+            opacity_over_life: vec![[0.0, 0.0], [0.15, 0.7], [0.7, 0.35], [1.0, 0.0]],
+            color_over_life: vec![
+                [0.0, 1.0, 0.7, 0.25],
+                [0.35, 1.0, 0.34, 0.04],
+                [1.0, 0.45, 0.04, 0.01],
+            ],
+            intensity: 4.0,
+            sprite: Sprite::Puff,
+            ..Emitter::default()
+        };
+        let sparks = Emitter {
+            name: "Sparks".to_owned(),
+            max_particles: 100,
+            rate: 14.0,
+            offset: [0.0, 0.25, 0.0],
+            shape: disc(0.2),
+            spread_deg: 30.0,
+            lifetime_s: [0.8, 2.0],
+            speed: [0.8, 2.2],
+            size_m: [0.015, 0.03],
+            buoyancy: 1.0,
+            drag: 0.6,
+            turbulence: Turbulence {
+                strength: 3.0,
+                scale_m: 0.6,
+            },
+            opacity_over_life: vec![[0.0, 1.0], [0.7, 1.0], [1.0, 0.0]],
+            color_over_life: vec![[0.0, 1.0, 0.6, 0.2], [1.0, 1.0, 0.25, 0.03]],
+            intensity: 12.0,
+            stretch_s: 0.03,
+            sprite: Sprite::Disc,
+            distance_m: 80.0,
+            ..Emitter::default()
+        };
+        let smoke = Emitter {
+            name: "Smoke".to_owned(),
+            max_particles: 120,
+            rate: 9.0,
+            offset: [0.0, 0.8, 0.0],
+            shape: disc(0.15),
+            spread_deg: 10.0,
+            lifetime_s: [4.0, 7.0],
+            speed: [0.5, 0.9],
+            size_m: [0.4, 0.6],
+            spin_deg: [-30.0, 30.0],
+            buoyancy: 0.45,
+            drag: 0.4,
+            turbulence: Turbulence {
+                strength: 0.5,
+                scale_m: 1.5,
+            },
+            size_over_life: vec![[0.0, 0.8], [1.0, 3.5]],
+            opacity_over_life: vec![[0.0, 0.0], [0.15, 0.3], [0.6, 0.18], [1.0, 0.0]],
+            color_over_life: vec![[0.0, 0.16, 0.15, 0.14], [1.0, 0.4, 0.4, 0.42]],
+            blend: Blend::Alpha,
+            lit: true,
+            sprite: Sprite::Puff,
+            distance_m: 400.0,
+            ..Emitter::default()
+        };
+        // The smoke is drawn first, behind what shines.
+        Self {
+            emitters: vec![smoke, flames, sparks],
+        }
+    }
+}
+
+/// Where an emitter is in its time, which says how many particles are born next.
+#[derive(Clone, Copy, Default, Debug)]
+pub struct Clock {
+    time_s: f64,
+    /// The part of a particle that the rate has not yet made whole.
+    owed: f32,
+}
+
+impl Clock {
+    /// The seconds since the start, which the turbulence of the shader moves by. It
+    /// starts over every hour, as the shader keeps it in 32 bits.
+    pub fn time_s(&self) -> f32 {
+        (self.time_s % 3_600.0) as f32
+    }
+
+    /// Moves the time on by `dt` seconds and returns how many particles are born in it.
+    pub fn advance(&mut self, emitter: &Emitter, dt: f32) -> u32 {
+        if dt <= 0.0 {
+            return 0;
+        }
+        let from = self.time_s;
+        let to = from + f64::from(dt);
+        self.time_s = to;
+        let duration = f64::from(emitter.duration_s);
+        let first = u32::from(from == 0.0);
+        let (emitting, bursts) = if duration <= 0.0 {
+            (dt, first)
+        } else if emitter.loops {
+            // A loop starts at each multiple of the duration: those within the step.
+            let started = |time: f64| (time / duration).ceil();
+            (dt, (started(to) - started(from)) as u32)
+        } else {
+            ((duration.min(to) - from).max(0.0) as f32, first)
+        };
+        self.owed += emitter.rate * emitting;
+        let born = self.owed.floor();
+        self.owed -= born;
+        (born as u32)
+            .saturating_add(bursts.saturating_mul(emitter.burst))
+            .min(emitter.max_particles)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn births_follow_the_rate_the_bursts_and_the_duration() {
+        let emitter = Emitter {
+            rate: 10.0,
+            burst: 5,
+            duration_s: 1.0,
+            loops: false,
+            ..Emitter::default()
+        };
+        let mut clock = Clock::default();
+        let born: u32 = (0..120).map(|_| clock.advance(&emitter, 1.0 / 60.0)).sum();
+        assert!((14..=15).contains(&born), "{born}");
+        let looping = Emitter {
+            loops: true,
+            rate: 0.0,
+            ..emitter
+        };
+        let mut clock = Clock::default();
+        let born: u32 = (0..25).map(|_| clock.advance(&looping, 0.1)).sum();
+        assert_eq!(born, 15);
+    }
+
+    #[test]
+    fn a_curve_holds_its_ends() {
+        let keys = [[0.25, 2.0], [0.75, 4.0]];
+        assert_eq!(curve(&keys, 1, 0.0), 2.0);
+        assert_eq!(curve(&keys, 1, 0.5), 3.0);
+        assert_eq!(curve(&keys, 1, 1.0), 4.0);
+    }
+}

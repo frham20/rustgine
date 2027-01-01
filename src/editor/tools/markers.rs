@@ -3,7 +3,7 @@
 //! seen in the editor and not in the game.
 
 use crate::ecs::{
-    component::{Camera, Light, Model},
+    component::{Camera, Effect, Light, Model},
     id::EntityId,
     world::{Walk, World},
 };
@@ -28,6 +28,8 @@ fn glyph(world: &World, id: EntityId) -> Glyph {
         Glyph::Camera
     } else if world.get::<Light>(id).is_some() {
         Glyph::Light
+    } else if world.get::<Effect>(id).is_some() {
+        Glyph::Effect
     } else if world.get::<Model>(id).is_some() {
         Glyph::Model
     } else {
@@ -56,6 +58,7 @@ fn shown_by_model(world: &World, models: &Models, id: EntityId) -> bool {
     model.is_some_and(|model| models.drawable(model))
         && world.get::<Camera>(id).is_none()
         && world.get::<Light>(id).is_none()
+        && world.get::<Effect>(id).is_none()
 }
 
 /// Draws the markers, and returns what a left click on the view took. A brush owns

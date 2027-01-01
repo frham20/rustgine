@@ -664,6 +664,18 @@ pub unsafe fn run(host: Host, renderer: &mut Renderer) -> AppResult<()> {
                 },
                 &mut models,
             );
+            shell.effects.gather(
+                &state.entities,
+                &state.effects,
+                shown.map_or(&[], |shown| &shown.hidden),
+                shell.playing.is_some(),
+                // A capture does not depend on how long its frames took.
+                if capture.is_some() {
+                    1.0 / 60.0
+                } else {
+                    seconds.min(0.1)
+                },
+            );
             models.extend(shell.dropping.clone());
             models.extend(shown.iter().flat_map(|shown| shown.models.iter().cloned()));
             let kind = shell.library.workspace;

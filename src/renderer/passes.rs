@@ -8,8 +8,8 @@ use super::{
         CLOUD_SHADOW_SRV, CLOUD_SRV, COLOR_COPY_SRV, COLOR_RTV, COLOR_SRV, DEPTH_DSV, GBUFFER_RTV,
         GBUFFER_SRV, GOD_RAYS_DIVISOR, GOD_RAYS_RTV, GOD_RAYS_SRV, GRASS_PICTURES,
         GRASS_PICTURES_SRV, GROUND_PAINT_SRV, GROUND_PICTURES, GROUND_PICTURES_SRV, HORIZON_RTV,
-        HORIZON_SIZE, HORIZON_SRV, LANDFORMS_SRV, MOVING_SHADOW_DSV, SAMPLE_STATE, SHADOW_DSV,
-        SHADOW_SRV, TERRAIN_TEXTURES_SRV, UPSCALED_SRV, WATER_RTV, WATER_SRV,
+        HORIZON_SIZE, HORIZON_SRV, LANDFORMS_SRV, MOVING_SHADOW_DSV, REACTIVE_RTV, SAMPLE_STATE,
+        SHADOW_DSV, SHADOW_SRV, TERRAIN_TEXTURES_SRV, UPSCALED_SRV, WATER_RTV, WATER_SRV,
     },
     presenter::Display,
     scenery,
@@ -23,6 +23,7 @@ use crate::{
     camera::Camera,
     gpu::*,
     grass::GrassGround,
+    particles::{EffectFrame, Particles},
     pipeline::{
         SurfacePass, CASCADE_ROOT, CLOUD_HISTORY_ROOT, CLOUD_SHADOW_ROOT, GRASS_PICTURES_ROOT,
         GROUND_PAINT_ROOT, GROUND_PICTURES_ROOT, HORIZON_ROOT, LANDFORMS_ROOT, PASS_CONSTANT_ROOT,
@@ -399,6 +400,7 @@ impl World {
         mode: RenderMode,
         frame: &Frame,
         glass: bool,
+        particles: bool,
     ) {
         // Below the horizon, the Sun draws no beams.
         let beams = frame.god_rays.samples > 0 && frame.sun[1] > 0.015;
@@ -484,6 +486,11 @@ impl World {
                 // of the picture need that of the scene again.
                 self.bind_scene(gpu, frame_index);
             }
+            if particles {
+                let _zone = gpu.timing.zone(list, "Particles");
+                self.particle_pass(gpu, targets, frame_index, glass);
+                self.bind_scene(gpu, frame_index);
+            }
         }
         if mode != RenderMode::Normal {
             let _zone = gpu.timing.zone(list, "Wireframe");
@@ -502,6 +509,72 @@ impl World {
             SAMPLE_STATE,
         );
         gpu.timing.split(list, Section::Lighting);
+    }
+
+    /// Draws the particles over the lit scene and what is seen through, under the depth
+    /// of the scene, which they do not write. The mask of the upscaling keeps what the
+    /// transparent surfaces wrote in it, if they were drawn.
+    unsafe fn particle_pass(
+        &self,
+        gpu: &Shared,
+        targets: &Targets,
+        frame_index: usize,
+        glass: bool,
+    ) {
+        let (Some(particles), Some(reactive)) = (&self.particles, &targets.reactive) else {
+            return;
+        };
+        let list = &gpu.list;
+        transition(
+            list,
+            reactive,
+            SAMPLE_STATE,
+            D3D12_RESOURCE_STATE_RENDER_TARGET,
+        );
+        let views = [self.rtv.cpu(COLOR_RTV), self.rtv.cpu(REACTIVE_RTV)];
+        if !glass {
+            list.ClearRenderTargetView(views[1], &[0.0; 4], None);
+        }
+        let depth = self.dsv.cpu(DEPTH_DSV);
+        list.OMSetRenderTargets(2, Some(views.as_ptr()), false, Some(&depth));
+        gpu.viewport(targets.size[0], targets.size[1]);
+        let constants = self.slots[frame_index].constants.GetGPUVirtualAddress();
+        particles.draw(list, frame_index, constants);
+        transition(
+            list,
+            reactive,
+            D3D12_RESOURCE_STATE_RENDER_TARGET,
+            SAMPLE_STATE,
+        );
+    }
+
+    /// Counts the births of the effects and moves their particles. Returns whether there
+    /// is something to draw.
+    unsafe fn move_particles(
+        &mut self,
+        gpu: &Shared,
+        i: usize,
+        frame: &Frame,
+        effects: EffectFrame<'_>,
+    ) -> AppResult<bool> {
+        let shown = gpu.effects.particles && !Bypass::Particles.on();
+        let effects = if shown {
+            effects
+        } else {
+            EffectFrame::default()
+        };
+        if self.particles.is_none() {
+            // Nothing is made until a scene has an effect.
+            if effects.instances.is_empty() {
+                return Ok(false);
+            }
+            self.particles = Some(Particles::new(&gpu.device, self.slots.len())?);
+        }
+        let Some(particles) = &mut self.particles else {
+            return Ok(false);
+        };
+        let _zone = gpu.timing.zone(&gpu.list, "Particles: motion");
+        Ok(particles.simulate(&gpu.device, &gpu.list, i, frame, effects)?)
     }
 
     /// Whether the grass is drawn: not while a layer of the ground is lit up, nor while
@@ -578,6 +651,7 @@ impl World {
         fps: [u32; 4],
         lights: &[SceneLight],
         models: &[ModelInstance],
+        effects: EffectFrame<'_>,
     ) -> AppResult<bool> {
         let preparing = profiler::zone("Prepare the scene");
         let grass_shown = self.grass_shown();
@@ -794,6 +868,13 @@ impl World {
             let targets = self.targets.as_mut().unwrap();
             targets.need_glass(&gpu.device, &self.rtv, &self.srv, transparency.quality)?;
         }
+        let particles =
+            self.move_particles(gpu, i, &frame, effects)? && mode != RenderMode::WireframeOnly;
+        if particles {
+            let targets = self.targets.as_mut().unwrap();
+            targets.need_reactive(&gpu.device, &self.rtv)?;
+        }
+        let list = &gpu.list;
         let targets = self.targets.as_ref().unwrap();
         list.SetGraphicsRootDescriptorTable(CLOUD_SHADOW_ROOT, self.srv.gpu(CLOUD_SHADOW_SRV));
         if mode != RenderMode::WireframeOnly {
@@ -801,11 +882,12 @@ impl World {
         }
         list.SetGraphicsRootDescriptorTable(HORIZON_ROOT, self.srv.gpu(HORIZON_SRV));
         gpu.timing.split(list, Section::Shadows);
-        self.scene_pass(gpu, targets, i, mode, &frame, glass);
+        self.scene_pass(gpu, targets, i, mode, &frame, glass, particles);
         let picture = targets.picture;
         if self.upscaling.is_some() {
             let _zone = gpu.timing.zone(list, "Upscaling");
-            self.upscale(gpu, i, &frame, camera, glass, gpu.upscale.sharpness)?;
+            let reactive = glass || particles;
+            self.upscale(gpu, i, &frame, camera, reactive, gpu.upscale.sharpness)?;
         }
         // What follows draws the picture, at its size.
         let constants = match self.upscaling {

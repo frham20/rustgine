@@ -43,6 +43,7 @@ use super::{
     },
     EditorState,
 };
+use crate::editor::effect_playback::EffectPlayback;
 use crate::{
     camera::Camera,
     ecs::{component::Camera as EntityCamera, id::EntityId, world::World},
@@ -147,6 +148,8 @@ pub struct Shell {
     pub held: Option<HeldAsset>,
     /// The model that is held over the view, at the place where it would go.
     pub dropping: Option<ModelInstance>,
+    /// The effects that the entities play.
+    pub effects: EffectPlayback,
     /// Text for the clipboard, which the interface takes.
     pub copy: Option<String>,
     pub settings: settings_panel::SettingsState,
@@ -195,6 +198,7 @@ impl Shell {
             river_ui: Default::default(),
             held: None,
             dropping: None,
+            effects: Default::default(),
             copy: None,
             settings: Default::default(),
             pane: Pane::default(),

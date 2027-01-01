@@ -15,6 +15,7 @@ use crate::{
     capture::Readback,
     gpu::transition,
     interface::{Glyphs, Picture, Texture},
+    particles::EffectFrame,
     profiler,
     scene::{Animation, ModelInstance, SceneLight},
     AppResult,
@@ -36,6 +37,8 @@ pub struct SceneView<'a> {
     pub lights: &'a [SceneLight],
     /// Every copy of a model that the scene's entities show.
     pub models: &'a [ModelInstance],
+    /// The effects that the scene's entities play.
+    pub effects: EffectFrame<'a>,
     /// Lines that the editor draws into the picture, hidden by what is in front.
     pub guides: &'a [Guide],
     /// The marks of the road tools, faint behind the land.
@@ -89,6 +92,7 @@ impl World {
             [0; 4],
             view.lights,
             view.models,
+            view.effects,
         )?;
         let color = self.view.as_ref().unwrap().color.clone();
         let color = &color;

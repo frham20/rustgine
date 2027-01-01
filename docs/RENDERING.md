@@ -31,6 +31,7 @@
 | 12 | Water colour | `water_pass` (copies the scene first) | `water_ps` | no water in view | `lighting` |
 | 13 | Beams of sunlight: march, then lay over the scene | `god_ray_passes` | `god_rays_march_ps`, `god_rays_ps` | god rays off, intensity or samples 0, Sun at the horizon, wireframe only | `lighting` |
 | 13b | Transparent surfaces of the models, drawn in any order, then put together over the scene ([below](#transparency)) | `World::glass_pass` (`renderer/transparency.rs`) | `model_glass_ps` or `model_glass_layered_ps`, then `transparency_weighted_ps` or `transparency_layered_ps` | transparency off, no transparent surface in view, wireframe only | `lighting` |
+| 13c | Particles of the effects: births and motion (compute, before the shadows), then a quad a particle over the scene, without writing its depth ([VFX](VFX.md#how-it-runs-particlesrs-particleshlsl)) | `Particles::simulate`, `World::particle_pass` | `particle_simulate`, `particle_vs`, `particle_ps` | no effect near, the setting off; not drawn in wireframe only | its own zones: `Particles: motion`, `Particles` |
 | 14 | Wireframe over the picture | `scene_pass` | `wireframe_ps` | mode Standard | `lighting` |
 | 15 | Upscaling: the motion of each pixel since the last frame, from the depth, then from the models that moved, then FSR | `World::upscale` | `motion_camera_ps`, `motion_model_vs`, `motion_posed_vs`, `motion_model_ps`, FSR's own | upscaling off | `output` |
 | 16 | Depth of field: circle of confusion at half size, gather, tent, and over the scene | `depth_of_field_passes` | `dof.hlsl` | off (the default), wireframe modes, test patch | `output` |
@@ -92,7 +93,8 @@ The resolve also writes a reactive mask (the share that is covered, at most 0.9)
 | `water`: normal x/z, distance along view, kind | `R32G32B32A32_FLOAT` | scene |
 | `clouds`: premultiplied light, transmittance; how far the march of each texel went; a copy of both from the last frame | RGBA16F, `R32_FLOAT` | scene / divisor (8, 4, 2, 1) |
 | the clouds marched this frame, and how far what they see lies | RGBA16F, `R16_FLOAT` | half of `clouds` |
-| transparency, made when it is first needed: weighted sum, share that goes through, reactive mask of FSR | RGBA16F, `R16_FLOAT`, `R8_UNORM` | scene |
+| transparency, made when it is first needed: weighted sum, share that goes through | RGBA16F, `R16_FLOAT` | scene |
+| `reactive`: what FSR takes from the new frame, written by the transparency and the particles; made when one of them is first drawn | `R8_UNORM` | scene |
 | lists of the transparent fragments (the layered qualities): first of each pixel, pool, count | `R32_UINT`, buffers of 16 bytes a fragment and of 4 bytes | scene; 2 to 8 fragments a pixel |
 | `god_rays`: lit and whole scattering, distance, mean sunlight | RGBA16F | scene / 4 |
 | `bloom` mips | RGBA16F | half of the picture and down |

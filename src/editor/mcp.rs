@@ -5,6 +5,7 @@
 
 mod args;
 mod assets;
+mod effects;
 mod picture;
 mod profiler;
 mod scene;
@@ -290,6 +291,9 @@ fn dispatch(context: &mut Context, tool: &str, arguments: &Value) -> Answer {
         "import_model" => assets::import_model(context, args),
         "reimport_model" => assets::reimport_model(context, args),
         "export_tree" => assets::export_tree(context, args),
+        "get_effect" => effects::get(context, args),
+        "set_effect" => effects::set(context, args),
+        "place_effect" => effects::place(context, args),
         "profiler" => profiler::read(context, args),
         _ => Err(format!("There is no tool named {tool}.")),
     }

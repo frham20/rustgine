@@ -12,7 +12,7 @@ use super::{
 use crate::{
     camera::Camera as EditorCamera,
     ecs::{
-        component::{Camera, Light, Logic, Model},
+        component::{Camera, Effect, Light, Logic, Model},
         id::{EntityId, ModelId},
         transform::Transform,
         world::{Error, World, MAX_ENTITIES},
@@ -70,10 +70,11 @@ enum Kind {
     Camera,
     Light,
     Model,
+    Effect,
 }
 
 /// The kinds, with their names and what they are.
-const KINDS: [(Kind, (&str, &str)); 4] = [
+const KINDS: [(Kind, (&str, &str)); 5] = [
     (
         Kind::Entity,
         ("Entity", "An entity with a transform and nothing else."),
@@ -88,6 +89,13 @@ const KINDS: [(Kind, (&str, &str)); 4] = [
         (
             "Model",
             "A model of the library, which its properties choose.",
+        ),
+    ),
+    (
+        Kind::Effect,
+        (
+            "Effect",
+            "Particles such as a fire, which its properties choose.",
         ),
     ),
 ];
@@ -415,6 +423,7 @@ fn add(ui: &Ui, state: &mut EditorState, shell: &mut Shell, kind: Kind, parent: 
         Kind::Camera => "Camera",
         Kind::Light => "Light",
         Kind::Model => "Model",
+        Kind::Effect => "Effect",
     };
     let world = state.edit_entities();
     match world.spawn(name, transform, parent) {
@@ -424,6 +433,7 @@ fn add(ui: &Ui, state: &mut EditorState, shell: &mut Shell, kind: Kind, parent: 
                 Kind::Camera => drop(world.insert(id, Camera::default())),
                 Kind::Light => drop(world.insert(id, Light::default())),
                 Kind::Model => drop(world.insert(id, Model::default())),
+                Kind::Effect => drop(world.insert(id, Effect::default())),
             }
             select(state, shell, id);
             reveal(ui, state, shell, id);
@@ -603,6 +613,9 @@ fn kinds(world: &World, id: EntityId) -> String {
     }
     if world.get::<Logic>(id).is_some() {
         kinds.push("Logic");
+    }
+    if world.get::<Effect>(id).is_some() {
+        kinds.push("Effect");
     }
     kinds.join(", ")
 }

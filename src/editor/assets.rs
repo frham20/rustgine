@@ -416,6 +416,7 @@ impl EditorState {
         self.models.scan();
         self.textures.scan();
         self.materials.scan();
+        self.effects.scan();
     }
 
     /// Takes in what another program changed in the content folder. The tree and the
@@ -456,6 +457,7 @@ impl EditorState {
         self.models.scan();
         self.textures.read_again();
         self.materials.read_again();
+        self.effects.scan();
     }
 
     /// A tree of the library, with the edits that it has if it is open.

@@ -420,6 +420,7 @@ pub fn patch_view<'a>(
         // The patch has no entities.
         lights: &[],
         models: &[],
+        effects: Default::default(),
         guides: &[],
         road_marks: &[],
         ground_highlight: None,

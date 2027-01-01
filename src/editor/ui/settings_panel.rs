@@ -101,6 +101,9 @@ pub fn draw(ui: &Ui, shell: &mut Shell, renderer: &mut Renderer) {
         if section(ui, "Lights", false) {
             lights_settings(ui, &mut renderer.effects().lights);
         }
+        if section(ui, "Particles", false) {
+            particle_settings(ui, &mut renderer.effects().particles);
+        }
         if section(ui, "Transparency", false) {
             transparency_settings(ui, &mut transparency);
             if state.transparency_failed {
@@ -160,6 +163,16 @@ fn lights_settings(ui: &Ui, enabled: &mut bool) {
         ui,
         "The Point and Spot lights of the entities light the ground, the trees and the \
          grass, 32 at most per frame, with no shadows. Off, they cost nothing.",
+    );
+}
+
+fn particle_settings(ui: &Ui, enabled: &mut bool) {
+    let column = value_column(ui, &["Enabled"]);
+    toggle(ui, column, "Enabled", "##particles_enabled", enabled);
+    tooltip(
+        ui,
+        "The particles of the effects of the entities, moved and drawn by the GPU. Off, \
+         they cost nothing.",
     );
 }
 

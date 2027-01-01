@@ -132,10 +132,11 @@ pub enum Bypass {
     GroundDetails,
     HexTiles,
     Upscaling,
+    Particles,
 }
 
 impl Bypass {
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 11] = [
         Self::Shadows,
         Self::Grass,
         Self::Clouds,
@@ -146,6 +147,7 @@ impl Bypass {
         Self::GroundDetails,
         Self::HexTiles,
         Self::Upscaling,
+        Self::Particles,
     ];
 
     pub fn name(self) -> &'static str {
@@ -160,6 +162,7 @@ impl Bypass {
             Self::GroundDetails => "Ground details",
             Self::HexTiles => "Hex tiles",
             Self::Upscaling => "Upscaling",
+            Self::Particles => "Particles",
         }
     }
 

@@ -26,6 +26,7 @@ pub fn start(state: &mut EditorState, shell: &mut Shell) {
     }
     shell.through = None;
     shell.playing = Some(Session::new(world));
+    shell.effects.play_changed();
     shell.stop_play = false;
     shell.pane.input = ViewInput::default();
 }
@@ -35,6 +36,7 @@ pub fn start(state: &mut EditorState, shell: &mut Shell) {
 pub fn stop(state: &mut EditorState, shell: &mut Shell) {
     if let Some(game) = shell.playing.take() {
         game.stop(&mut state.entities);
+        shell.effects.play_changed();
     }
     shell.camera.lens = Lens::EDITOR;
     shell.camera.roll = 0.0;

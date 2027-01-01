@@ -226,6 +226,9 @@ fn main() {
         ("motion_posed_vs", "vs_6_0"),
         ("motion_model_ps", "ps_6_0"),
         ("picture_depth_ps", "ps_6_0"),
+        ("particle_simulate", "cs_6_0"),
+        ("particle_vs", "vs_6_0"),
+        ("particle_ps", "ps_6_0"),
     ];
     // Every entry point is its own run of the compiler, and they do not depend
     // on each other: compile them all at once.
@@ -258,6 +261,8 @@ fn main() {
             "shaders/model_preview.hlsl"
         } else if entry.starts_with("model_") {
             "shaders/model.hlsl"
+        } else if entry.starts_with("particle_") {
+            "shaders/particles.hlsl"
         } else if entry.starts_with("transparency_") {
             "shaders/transparency.hlsl"
         } else if entry.starts_with("god_rays_") {

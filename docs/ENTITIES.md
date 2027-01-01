@@ -36,6 +36,7 @@ A folder is an entity that only groups others in the tree (`World::spawn_folder`
 | Component | Fields |
 |---|---|
 | `Camera` | vertical field of view 10 to 120° (60), near plane 0.05 to 10 m (0.12, the editor camera's), no far plane, `play_from_here` (only one camera of a world has it: giving it to one clears the others) |
+| `Effect` | the identity of a [particle effect](VFX.md) or none, whether it plays on start (yes) and a seed (0) |
 | `Light` | kind Point or Spot (the Sun is in the atmosphere), colour, intensity 0 to 1 000, range 0.5 to 500 m, spot angle 5 to 170° (spot only) |
 | `Logic` | the name of a [game logic](LOGIC.md) and the parameters that differ from its defaults (32 at most, names of 64 bytes at most) |
 | `Model` | the identity of a model of the library ([MODELS](MODELS.md)) or none, and whether it casts shadows (yes; a model that casts none in its own settings never does, [MODELS](MODELS.md#the-levels-of-a-model-modelslodsrs)). The scene keeps the identity of a model that the library lacks |

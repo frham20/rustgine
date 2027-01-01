@@ -3,7 +3,7 @@
 //! that lacks it leaves a hole, and the entities that have it are found by
 //! walking the column.
 
-use super::id::ModelId;
+use super::id::{EffectId, ModelId};
 use std::fmt::Debug;
 
 /// Vertical field of view of a camera, in degrees.
@@ -95,6 +95,29 @@ impl Default for Model {
     }
 }
 
+/// A particle effect of the library that plays at the entity, which it is moved, turned
+/// and scaled with.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Effect {
+    /// `None` until one is chosen. The scene keeps the identity of an effect that the
+    /// library does not have.
+    pub effect: Option<EffectId>,
+    /// It plays as soon as Play does. The editor shows it either way.
+    pub play_on_start: bool,
+    /// Another number draws the particles of the same effect otherwise.
+    pub seed: u32,
+}
+
+impl Default for Effect {
+    fn default() -> Self {
+        Self {
+            effect: None,
+            play_on_start: true,
+            seed: 0,
+        }
+    }
+}
+
 /// The value of a parameter of a logic.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Value {
@@ -160,6 +183,7 @@ pub struct Columns {
     pub lights: Column<Light>,
     pub models: Column<Model>,
     pub logics: Column<Logic>,
+    pub effects: Column<Effect>,
 }
 
 /// The components of one kind, by slot.
@@ -281,6 +305,20 @@ impl Component for Model {
 
     fn column_mut(columns: &mut Columns) -> &mut Column<Self> {
         &mut columns.models
+    }
+
+    fn clamped(self) -> Self {
+        self
+    }
+}
+
+impl Component for Effect {
+    fn column(columns: &Columns) -> &Column<Self> {
+        &columns.effects
+    }
+
+    fn column_mut(columns: &mut Columns) -> &mut Column<Self> {
+        &mut columns.effects
     }
 
     fn clamped(self) -> Self {

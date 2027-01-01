@@ -948,8 +948,8 @@ mod tests {
     #[test]
     fn entities_survive_a_save() {
         use crate::ecs::{
-            component::{Camera, Light, LightKind, Logic, Model, Value},
-            id::ModelId,
+            component::{Camera, Effect, Light, LightKind, Logic, Model, Value},
+            id::{EffectId, ModelId},
             transform::Transform,
         };
         use glam::Vec3;
@@ -1023,6 +1023,16 @@ mod tests {
         let (_, none) = load(&path).unwrap();
         let _ = fs::remove_file(&path);
         assert!(none.is_empty());
+        // The binary format predates effects: only the text keeps them.
+        world.insert(
+            rig,
+            Effect {
+                effect: Some(EffectId::random()),
+                play_on_start: false,
+                seed: 7,
+            },
+        );
+        text_keeps(&map, &world, "effects");
     }
 
     /// The rivers come back with their points, over the same ground.

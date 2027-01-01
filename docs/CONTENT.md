@@ -15,6 +15,7 @@ The assets of a project are files of one folder, `content/`, which a text editor
 | Material | `Name.material.toml` | [MATERIALS](MATERIALS.md#file-namematerialtoml-materialsfilers) |
 | Texture | `Name.texture.toml`, and `Name.png` or `Name.jpg` | [TEXTURES](TEXTURES.md#files-nametexturetoml-and-its-picture-texturesfilers) |
 | Model | `Name.model.toml`, and `Name.usdz`, `.usdc`, `.usda`, `.usd` or `.rgmodel`; `Name.lod1.usdz` and the like for the levels of detail with a file of their own | [MODELS](MODELS.md#file-namemodeltoml-modelssettingsrs) |
+| Particle effect | `Name.vfx.toml` | [VFX](VFX.md#the-file-namevfxtoml-vfxfilers) |
 
 A map (`Name.map.toml` and `Name.heights`, [TERRAIN](TERRAIN.md#map-files-editormap_textrs-editorheightsrs)) can be saved there too; it is opened from the File menu, not from the Asset Library.
 

@@ -83,8 +83,8 @@ use crate::{
     atmosphere::Atmosphere,
     biomes::{self, biome::clean_name, biome::Biome},
     ecs::{
-        component::{Camera, Light, LightKind, Logic, Model, Value},
-        id::{EntityId, MaterialId, ModelId},
+        component::{Camera, Effect, Light, LightKind, Logic, Model, Value},
+        id::{EffectId, EntityId, MaterialId, ModelId},
         transform::Transform,
         world::World,
     },
@@ -611,6 +611,15 @@ fn entity_table(world: &World, id: EntityId) -> Table {
     if let Some(logic) = world.get::<Logic>(id) {
         table["logic"] = Item::Table(logic_table(&logic));
     }
+    if let Some(effect) = world.get::<Effect>(id) {
+        let mut component = Table::new();
+        if let Some(effect) = effect.effect {
+            component["effect"] = text_file::identity(effect.bits());
+        }
+        component["play_on_start"] = text_file::flag(effect.play_on_start);
+        component["seed"] = text_file::integer(effect.seed);
+        table["effect"] = Item::Table(component);
+    }
     table
 }
 
@@ -898,6 +907,16 @@ fn read_entity(world: &mut World, mut table: Reader) -> Result<(), String> {
     }
     if let Some(component) = table.table("logic")? {
         world.insert(id, read_logic(component)?);
+    }
+    if let Some(mut component) = table.table("effect")? {
+        let mut effect = Effect {
+            effect: component.identity("effect")?.and_then(EffectId::from_bits),
+            ..Effect::default()
+        };
+        component.flag("play_on_start", &mut effect.play_on_start)?;
+        component.count("seed", &mut effect.seed)?;
+        component.finish()?;
+        world.insert(id, effect);
     }
     table.finish()
 }

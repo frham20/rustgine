@@ -515,6 +515,7 @@ impl Measure {
                     "clouds" => renderer.effects().clouds = false,
                     "god_rays" => renderer.effects().god_rays = false,
                     "lights" => renderer.effects().lights = false,
+                    "particles" => renderer.effects().particles = false,
                     "transparency" => {
                         let mut transparency = renderer.transparency();
                         transparency.enabled = false;

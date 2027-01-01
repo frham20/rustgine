@@ -264,6 +264,7 @@ fn visit(v: &mut dyn Visitor, shell: &mut Shell, state: &mut EditorState, render
     v.uint("cloud_shadow_samples", &mut clouds.shadow_steps, 0, 48);
 
     v.flag("lights_enabled", &mut renderer.effects().lights);
+    v.flag("particles_enabled", &mut renderer.effects().particles);
 
     // Transparency.
     let mut transparency = renderer.transparency();

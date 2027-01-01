@@ -31,7 +31,7 @@ Dependencies (`Cargo.toml`): `windows`, `glam`, `rayon`, `gpui-kit` (the interfa
 | `src/clouds.rs` | Cloud layers, presets, drift |
 | `src/dof.rs` | The settings of the depth of field (no Direct3D; `renderer/dof.rs` draws it) |
 | `src/atmosphere.rs` | The atmosphere of a map (time, Sun, air, lens, clouds, god rays) as data, and its words in old `.rgterrain` files (no Direct3D) |
-| `src/ecs.rs`, `src/ecs/` | The entities of a scene as data: identity, names, hierarchy, transform, camera, light, model and logic components ([ENTITIES](ENTITIES.md)) (no Direct3D) |
+| `src/ecs.rs`, `src/ecs/` | The entities of a scene as data: identity, names, hierarchy, transform, camera, light, model, logic and effect components ([ENTITIES](ENTITIES.md)) (no Direct3D) |
 | `src/grass.rs`, `src/grass/compute.rs` | Grass |
 | `src/terrain.rs`, `src/terrain/` | The map and all that derives from it; the generator; the quadtree that draws it |
 | `src/splines.rs`, `src/splines/` | What roads and rivers share: the network of points and paths, curves through them, the tiles that a change reaches |
@@ -41,6 +41,8 @@ Dependencies (`Cargo.toml`): `windows`, `glam`, `rayon`, `gpui-kit` (the interfa
 | `src/trees.rs`, `src/trees/` | The procedural trees of the tree editor, conifers and broadleaves: parameters, mesh and levels of detail, textures, `.usdz` and `.tree.toml` files, camera and light of the preview ([TREES](TREES.md)). The map does not draw it: an export is imported as a model |
 | `src/models.rs`, `src/models/` | Models: the data, the `.model.toml` and `.rgmodel` files, the USD import, the levels of detail that are chosen or made, the atlases of the billboards, the voxels ([MODELS](MODELS.md)) (no Direct3D) |
 | `src/materials.rs`, `src/materials/` | The PBR materials of the library and the `.material.toml` file ([MATERIALS](MATERIALS.md)) (no Direct3D) |
+| `src/vfx.rs`, `src/vfx/` | The particle effects of the library, the `.vfx.toml` file, the births of an emitter ([VFX](VFX.md)) (no Direct3D) |
+| `src/particles.rs` | The particles on the GPU: their buffer, their compute and draw pipelines ([VFX](VFX.md)) |
 | `src/textures.rs`, `src/textures/` | The textures of the library, their mip levels and compression, the `.texture.toml` file ([TEXTURES](TEXTURES.md)) (no Direct3D) |
 | `src/mcp.rs`, `src/mcp/` | The server of the Model Context Protocol, which hands its calls to the editor (`editor/mcp.rs`) ([MCP](MCP.md)) (no Direct3D) |
 | `src/content.rs`, `src/text_file.rs` | The [content folder](CONTENT.md) and its TOML files (no Direct3D) |
@@ -49,7 +51,7 @@ Dependencies (`Cargo.toml`): `windows`, `glam`, `rayon`, `gpui-kit` (the interfa
 | `assets/` | Pictures of the roads (DDS, see [assets/terrain/README.md](../assets/terrain/README.md)), icon atlas of the editor, icon of the program (`app/`, embedded by `build.rs`: resource 1, which every window wears) |
 | `tools/` | The Python scripts that bake the cloud noise into `src/renderer/cloud_noise_data.rs` and the icon of the program into `assets/app/rustgine.ico`; `fetch_fsr.ps1`, which downloads AMD's upscaling DLLs |
 
-**Dependency rule:** the editor depends on the engine, never the reverse. `src/terrain/map.rs`, `generator/`, `trees.rs`, `vista.rs`, `water.rs`, `surroundings.rs`, `floor.rs`, everything in `src/trees/`, `src/splines/`, `src/rivers/`, `src/roads/` and everything in `src/biomes/`, `src/ecs/`, `src/models/`, `src/materials/`, `src/textures/`, `src/vehicle/`, `src/airplane/`, `src/helicopter/`, `src/linear.rs`, `src/atmosphere.rs`, `src/content.rs`, `src/text_file.rs` and `src/cache.rs` use no Direct3D. Nor does `src/logic/`, which only asks `renderer::Models` about the models that it moves.
+**Dependency rule:** the editor depends on the engine, never the reverse. `src/terrain/map.rs`, `generator/`, `trees.rs`, `vista.rs`, `water.rs`, `surroundings.rs`, `floor.rs`, everything in `src/trees/`, `src/splines/`, `src/rivers/`, `src/roads/` and everything in `src/biomes/`, `src/ecs/`, `src/models/`, `src/materials/`, `src/textures/`, `src/vfx/`, `src/vehicle/`, `src/airplane/`, `src/helicopter/`, `src/linear.rs`, `src/atmosphere.rs`, `src/content.rs`, `src/text_file.rs` and `src/cache.rs` use no Direct3D. Nor does `src/logic/`, which only asks `renderer::Models` about the models that it moves.
 
 ## Startup (`main.rs`)
 

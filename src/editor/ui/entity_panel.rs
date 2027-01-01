@@ -10,8 +10,8 @@ use super::{
 use crate::{
     ecs::{
         component::{
-            Camera, Light, LightKind, Logic, Model, Value, MAX_FOV_DEG, MAX_INTENSITY, MAX_NEAR_M,
-            MAX_RANGE_M, MAX_SPOT_ANGLE_DEG, MIN_FOV_DEG, MIN_NEAR_M, MIN_RANGE_M,
+            Camera, Effect, Light, LightKind, Logic, Model, Value, MAX_FOV_DEG, MAX_INTENSITY,
+            MAX_NEAR_M, MAX_RANGE_M, MAX_SPOT_ANGLE_DEG, MIN_FOV_DEG, MIN_NEAR_M, MIN_RANGE_M,
             MIN_SPOT_ANGLE_DEG,
         },
         id::EntityId,
@@ -20,6 +20,7 @@ use crate::{
     editor::{assets::Asset, EditorState},
     logic::{self, Visitor, LOGICS},
     terrain::floor::Floor,
+    vfx,
 };
 use glam::{Vec2, Vec3};
 
@@ -42,6 +43,7 @@ pub fn draw(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
     light(ui, state, id);
     model(ui, state, shell, id);
     logic(ui, state, id);
+    effect(ui, state, shell, id);
     ui.space();
     add_component(ui, state, id);
 }
@@ -560,13 +562,124 @@ impl Visitor for Controls<'_> {
     }
 }
 
+fn effect(ui: &Ui, state: &mut EditorState, shell: &mut Shell, id: EntityId) {
+    let Some(old) = state.entities.get::<Effect>(id) else {
+        return;
+    };
+    let open = section(ui, "Effect##entity_effect", true);
+    if remove_button(ui, "Effect") {
+        state.edit_entities().remove_component::<Effect>(id);
+        return;
+    }
+    if !open {
+        return;
+    }
+    let mut effect = old;
+    let column = value_column(ui, &["Play on start", "Effect"]);
+    label(ui, column, "Effect");
+    let entries = state.effects.entries();
+    let candidates: Vec<Candidate> = std::iter::once(Candidate::named("None"))
+        .chain(entries.iter().map(|entry| Candidate::named(&*entry.name)))
+        .collect();
+    let listed = |id| entries.iter().position(|entry| entry.id == id);
+    let current = match effect.effect {
+        None => Ok(0),
+        Some(id) => listed(id).map(|at| at + 1).ok_or("Missing effect"),
+    };
+    let missing = current.is_err();
+    if let Some(picked) = ui.reference("##effect", "Select an effect", &candidates, current) {
+        effect.effect = picked.checked_sub(1).map(|index| entries[index].id);
+    }
+    tooltip(ui, "One of the particle effects of the content folder.");
+    if missing {
+        ui.text_wrapped("The library has no effect with the identity that the scene keeps.");
+    }
+    if let Some(entry) = effect.effect.and_then(|id| state.effects.get(id)) {
+        let emitters = &entry.effect.emitters;
+        let particles: u32 = emitters.iter().map(|emitter| emitter.max_particles).sum();
+        ui.text_dim(format!(
+            "{} emitters, up to {particles} particles",
+            emitters.len()
+        ));
+        tooltip(
+            ui,
+            &format!(
+                "To change it, edit {}: the view follows the file.",
+                entry.path.display()
+            ),
+        );
+    }
+    for problem in state.effects.ignored() {
+        ui.text_warning(problem);
+    }
+    if effect.effect.is_none() {
+        if ui.wide_button("New campfire effect") {
+            match state.effects.write_new("Campfire", vfx::Effect::campfire()) {
+                Ok((made, _)) => effect.effect = Some(made),
+                Err(error) => shell.entity_ui.notice = Some(error),
+            }
+        }
+        tooltip(
+            ui,
+            "Writes a fire of flames, sparks and smoke in the content folder, and plays it here.",
+        );
+    }
+    toggle(
+        ui,
+        column,
+        "Play on start",
+        "##effect_play_on_start",
+        &mut effect.play_on_start,
+    );
+    tooltip(
+        ui,
+        "It plays as soon as Play does. The editor shows it either way.",
+    );
+    label(ui, column, "Seed");
+    let mut seed = effect.seed as f32;
+    if ui.slider(
+        "##effect_seed",
+        [0.0, 999.0],
+        Scale::Linear,
+        "%.0f",
+        &mut seed,
+    ) {
+        effect.seed = seed.round() as u32;
+    }
+    tooltip(
+        ui,
+        "Another number draws the particles of the same effect otherwise.",
+    );
+    if ui.button("Restart##effect") {
+        shell.effects.restart(id);
+    }
+    tooltip(ui, "Start the effect over. Not kept in the map.");
+    ui.same_line();
+    let paused = shell.effects.paused(id);
+    if ui.button(if paused {
+        "Resume##effect"
+    } else {
+        "Pause##effect"
+    }) {
+        shell.effects.set_paused(id, !paused);
+    }
+    tooltip(
+        ui,
+        "Freeze the particles where they are. Not kept in the map.",
+    );
+    if effect != old {
+        state.edit_entities().insert(id, effect);
+    }
+}
+
 /// The button that adds a component that the entity lacks.
 fn add_component(ui: &Ui, state: &mut EditorState, id: EntityId) {
     let has_camera = state.entities.get::<Camera>(id).is_some();
     let has_light = state.entities.get::<Light>(id).is_some();
     let has_model = state.entities.get::<Model>(id).is_some();
     let has_logic = state.entities.get::<Logic>(id).is_some();
-    let _disabled = ui.disabled(has_camera && has_light && has_model && has_logic);
+    let has_effect = state.entities.get::<Effect>(id).is_some();
+    let _disabled = ui.disabled(has_camera && has_light && has_model && has_logic && has_effect);
     let mut kinds = Vec::new();
     if !has_camera {
         kinds.push(("Camera", ""));
@@ -580,12 +693,16 @@ fn add_component(ui: &Ui, state: &mut EditorState, id: EntityId) {
     if !has_logic {
         kinds.push(("Logic", ""));
     }
+    if !has_effect {
+        kinds.push(("Effect", ""));
+    }
     let picked = ui.menu_button("Add component", &kinds);
     match picked.map(|index| kinds[index].0) {
         Some("Camera") => drop(state.edit_entities().insert(id, Camera::default())),
         Some("Light") => drop(state.edit_entities().insert(id, Light::default())),
         Some("Model") => drop(state.edit_entities().insert(id, Model::default())),
-        Some(_) => drop(state.edit_entities().insert(id, Logic::default())),
+        Some("Logic") => drop(state.edit_entities().insert(id, Logic::default())),
+        Some(_) => drop(state.edit_entities().insert(id, Effect::default())),
         None => {}
     }
 }

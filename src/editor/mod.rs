@@ -5,6 +5,8 @@ mod asset_folder;
 mod asset_tree;
 mod assets;
 mod biome_editor;
+mod effect_library;
+mod effect_playback;
 mod file_name;
 mod heights;
 mod import_names;
@@ -163,6 +165,7 @@ pub struct EditorState {
     pub materials: material_library::MaterialLibrary,
     /// The textures that the materials refer to.
     pub textures: texture_library::TextureLibrary,
+    pub effects: effect_library::EffectLibrary,
     /// How the Asset Library looks at the chosen texture.
     pub texture_view: texture_view::TextureView,
     /// Where the texture that is being imported goes, if not at the top of the library.
@@ -237,6 +240,7 @@ impl EditorState {
             model_view: Default::default(),
             materials: material_library::MaterialLibrary::open(root.clone()),
             textures: texture_library::TextureLibrary::open(root.clone()),
+            effects: effect_library::EffectLibrary::open(root.clone()),
             texture_view: Default::default(),
             texture_into: None,
             watch: watch::Watch::new(root.clone()),

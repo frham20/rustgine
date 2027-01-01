@@ -378,7 +378,9 @@ impl World {
             lights,
             models,
             logics,
+            effects,
         } = &mut self.columns;
+        effects.set(index, None);
         cameras.set(index, None);
         lights.set(index, None);
         models.set(index, None);
@@ -423,6 +425,7 @@ impl World {
                 lights,
                 models,
                 logics,
+                effects,
             } = &mut self.columns;
             let (from, to) = (handle.index as usize, copy.index as usize);
             // A copy of the camera that plays does not play.
@@ -437,6 +440,8 @@ impl World {
             lights.set(to, light);
             models.set(to, model);
             logics.set(to, logic);
+            let effect = effects.get(from).copied();
+            effects.set(to, effect);
         }
         self.entity(copies[&original])
             .map(|entity| entity.id)

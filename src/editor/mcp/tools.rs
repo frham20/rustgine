@@ -21,7 +21,7 @@ ground), models (USD files), materials and textures. They are files of the conte
 and are written as soon as they are changed.";
 
 /// The tools that change nothing of the map or of the content.
-const READ_ONLY: [&str; 10] = [
+const READ_ONLY: [&str; 11] = [
     "get_status",
     "screenshot",
     "set_camera",
@@ -31,6 +31,7 @@ const READ_ONLY: [&str; 10] = [
     "get_biome",
     "list_assets",
     "get_asset",
+    "get_effect",
     "profiler",
 ];
 
@@ -287,6 +288,39 @@ pub fn list_all() -> Value {
                 "path": text("save: absolute path of the new file, such as C:/temp/capture.json."),
             }),
             &["action"],
+        ),
+        tool(
+            "get_effect",
+            "The particle effects of the content folder, or with `name` the text of one.",
+            json!({ "name": text("Name of the effect.") }),
+            &[],
+        ),
+        tool(
+            "set_effect",
+            "Writes a particle effect, a .vfx.toml file: a new one, or over the one of that \
+             name, and every entity that plays it shows it at once. Without `toml`, a new one \
+             is the campfire. The text has `version = 1` and 1 to 8 [[emitters]] tables; \
+             get_effect of the campfire shows every key, and docs/VFX.md explains them.",
+            json!({
+                "name": text("Name of the effect, which is that of its file."),
+                "toml": text("The whole text of the effect; `id` may be left out."),
+            }),
+            &["name"],
+        ),
+        tool(
+            "place_effect",
+            "Puts a particle effect in the scene: a new entity at `position` that plays it, \
+             or the component of the entity called `entity`.",
+            json!({
+                "effect": text("Name of the effect."),
+                "position": list(
+                    number("Metres."),
+                    "[x, z] on the ground, or [x, y, z]. For a new entity.",
+                ),
+                "entity": text("Name of the entity: an existing one, or that of the new one."),
+                "seed": number("Draws the particles otherwise."),
+            }),
+            &[],
         ),
         tool(
             "screenshot",

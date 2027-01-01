@@ -20,6 +20,7 @@ use super::{
     targets::{create_cloud_targets, create_depth_views, create_shadow, Targets},
     upscaler::Upscaling,
 };
+use crate::particles::Particles;
 use crate::{
     clouds::Drift,
     gpu::*,
@@ -82,6 +83,8 @@ pub(super) struct World {
     pub(super) scene: RenderScene,
     /// The image that the editor shows in a panel.
     pub(super) view: Option<ViewTarget>,
+    /// The particles of the effects, made when a scene first has one.
+    pub(super) particles: Option<Particles>,
 }
 
 /// The heap of a world, which its shaders and those of the interface read.
@@ -210,6 +213,7 @@ impl World {
             map_sync: MapSync::new(device)?,
             scene,
             view: None,
+            particles: None,
             rtv,
             dsv,
             srv,

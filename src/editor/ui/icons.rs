@@ -84,6 +84,7 @@ pub enum Glyph {
     Camera,
     Light,
     Model,
+    Effect,
     Empty,
 }
 
@@ -135,6 +136,13 @@ impl Glyph {
                 line(center, corners[1]);
                 line(center, corners[3]);
                 line(center, corners[5]);
+            }
+            Self::Effect => {
+                // A burst: a dot with sparks that fly up from it.
+                sketch.circle_filled([x, y + h * 0.45], h * 0.4, color);
+                line([x, y - h * 0.15], [x, y - h]);
+                line([x - h * 0.4, y], [x - h * 0.9, y - h * 0.65]);
+                line([x + h * 0.4, y], [x + h * 0.9, y - h * 0.65]);
             }
             Self::Empty => {
                 let corners = [[x, y - h], [x + h, y], [x, y + h], [x - h, y]];

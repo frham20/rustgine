@@ -99,7 +99,12 @@ pub fn status(context: &mut Context, args: Args) -> Answer {
 }
 
 /// A point given as `[x, z]`, whose elevation is `above` the ground, or as `[x, y, z]`.
-fn point(args: Args, key: &str, map: &TerrainMap, above: f32) -> Result<Option<Vec3>, String> {
+pub(super) fn point(
+    args: Args,
+    key: &str,
+    map: &TerrainMap,
+    above: f32,
+) -> Result<Option<Vec3>, String> {
     let wrong = || format!("`{key}` must be [x, z] or [x, y, z] in metres.");
     let Some(value) = args.get(key) else {
         return Ok(None);

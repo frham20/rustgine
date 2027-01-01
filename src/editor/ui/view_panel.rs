@@ -465,6 +465,7 @@ pub fn scene_view<'a>(
         mode: shell.render_mode,
         lights,
         models,
+        effects: shell.effects.frame(),
         guides: &shell.guides,
         road_marks: &shell.road_marks,
         ground_highlight: shell.ground_highlight,

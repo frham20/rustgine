@@ -526,6 +526,7 @@ impl Renderer {
             fps_hud,
             &[],
             &[],
+            Default::default(),
         )?;
         let (device, list) = (&self.gpu.device, &self.gpu.list);
         let target = self.window.begin(list);

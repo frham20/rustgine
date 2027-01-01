@@ -23,6 +23,7 @@ mod logic;
 mod materials;
 mod mcp;
 mod models;
+mod particles;
 mod pipeline;
 mod profiler;
 mod renderer;
@@ -37,6 +38,7 @@ mod textures;
 mod trees;
 mod upscale;
 mod vehicle;
+mod vfx;
 mod window;
 mod window_input;
 

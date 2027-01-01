@@ -6,12 +6,14 @@ use super::{
         BLOOM_LEVELS, BLOOM_RTV, BLOOM_SRV, CLOUD_DISTANCE_RTV, CLOUD_FRESH_RTV, CLOUD_LIMIT_RTV,
         CLOUD_PAST_SRV, CLOUD_RTV, CLOUD_SRV, COLOR_COPY_SRV, COLOR_RTV, COLOR_SRV, DEPTH_DSV,
         DEPTH_SRV, GBUFFER_RTV, GBUFFER_SRV, GOD_RAYS_DIVISOR, GOD_RAYS_RTV, GOD_RAYS_SRV,
-        GROUND_DEPTH_SRV, SAMPLE_STATE, SHADOW_DSV, SHADOW_SRV, WATER_RTV, WATER_SRV,
+        GROUND_DEPTH_SRV, REACTIVE_RTV, SAMPLE_STATE, SHADOW_DSV, SHADOW_SRV, WATER_RTV, WATER_SRV,
     },
-    transparency::GlassTargets,
+    transparency::{self, GlassTargets},
     WIREFRAME_BACKGROUND,
 };
-use crate::{gpu::*, profiler::memory::Category, scene::TransparencyQuality};
+use crate::{
+    gpu::*, pipeline::REACTIVE_FORMAT, profiler::memory::Category, scene::TransparencyQuality,
+};
 use windows::{
     core::Result,
     Win32::Graphics::{Direct3D12::*, Dxgi::Common::*},
@@ -36,6 +38,9 @@ pub(super) struct Targets {
     pub(super) dof: Option<DofTargets>,
     /// What the transparent surfaces are drawn into. Made the first time that one is seen.
     pub(super) glass: Option<GlassTargets>,
+    /// What the upscaling takes from the new frame: where the transparent surfaces and
+    /// the particles are, which it has no motion of. Made when one of them first needs it.
+    pub(super) reactive: Option<ID3D12Resource>,
     pub(super) bloom: ID3D12Resource,
     /// The size of each level of the bloom.
     pub(super) bloom_sizes: Vec<[u32; 2]>,
@@ -282,6 +287,7 @@ impl Targets {
             ground_depth: None,
             dof: None,
             glass: None,
+            reactive: None,
             bloom,
             bloom_sizes,
         })
@@ -296,8 +302,24 @@ impl Targets {
         srv: &Descriptors,
         quality: TransparencyQuality,
     ) -> Result<()> {
+        self.need_reactive(device, rtv)?;
         if self.glass.is_none() {
             self.glass = Some(GlassTargets::new(device, rtv, srv, self.size, quality)?);
+        }
+        Ok(())
+    }
+
+    /// Makes `reactive`, if there is none yet.
+    pub(super) unsafe fn need_reactive(
+        &mut self,
+        device: &ID3D12Device,
+        rtv: &Descriptors,
+    ) -> Result<()> {
+        if self.reactive.is_none() {
+            let reactive = transparency::target(device, self.size, REACTIVE_FORMAT, [0.0; 4])?;
+            label(&reactive, "Targets: what FSR follows", Category::Targets);
+            device.CreateRenderTargetView(&reactive, None, rtv.cpu(REACTIVE_RTV));
+            self.reactive = Some(reactive);
         }
         Ok(())
     }
