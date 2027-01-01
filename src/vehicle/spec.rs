@@ -197,6 +197,6 @@ pub const SOLIDS: [Cuboid; 2] = [
 /// obstacle holds of its slide along it for a unit of push.
 /// A rock whose top is no higher than this under the center of mass is ground, which the
 /// wheels climb; a higher one stops the body.
-pub const CLIMBED_UNDER_M: f32 = 0.15;
+pub const CLIMBED_UNDER_M: f32 = 0.4;
 pub const CRASH_BOUNCE: f32 = 0.15;
 pub const BARK_GRIP: f32 = 0.4;

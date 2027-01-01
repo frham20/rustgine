@@ -4,6 +4,7 @@
 use super::{obstacles, Context, GameLogic, Visitor};
 use crate::{
     camera::Lens,
+    collision::Obstacles,
     ecs::{
         component::Model,
         id::{EntityId, ModelId},
@@ -25,6 +26,9 @@ use glam::{Vec2, Vec3};
 /// seconds of its speed farther.
 const REACH_M: f32 = 6.0;
 const AHEAD_SECONDS: f32 = 0.2;
+/// The farthest that a start is moved to be clear of the rocks, and by how much at a time.
+const CLEAR_M: f32 = 18.0;
+const CLEAR_STEP_M: f32 = 3.0;
 /// Km/h for a metre per second.
 const KMH: f32 = 3.6;
 /// The field of view in the cockpit.
@@ -76,6 +80,34 @@ impl Default for Jeep {
             driving: None,
         }
     }
+}
+
+/// The place to start at: `at`, or else the nearest one found around it with no rock
+/// under the Jeep, which one would throw.
+fn clear_of_rocks(context: &Context, floor: &Floor, at: Vec2, yaw: f32) -> Vec2 {
+    let mut obstacles = Obstacles::default();
+    let middle = Vec3::new(at.x, 0.0, at.y);
+    let reach = CLEAR_M + REACH_M;
+    obstacles::near(
+        context.models,
+        context.forest,
+        floor,
+        middle,
+        reach,
+        &mut obstacles,
+    );
+    let rings = 0..=(CLEAR_M / CLEAR_STEP_M) as usize;
+    let mut places = rings.flat_map(|ring| {
+        // The middle once, then eight places around, those behind first.
+        (0..if ring == 0 { 1 } else { 8 }).map(move |i| {
+            let turn = yaw + std::f32::consts::PI + i as f32 * std::f32::consts::FRAC_PI_4;
+            at + Vec2::new(turn.sin(), -turn.cos()) * (ring as f32 * CLEAR_STEP_M)
+        })
+    });
+    let ground = |xz| floor.drawn(xz);
+    places
+        .find(|&place| Vehicle::stands_clear(&obstacles.rocks, place, yaw, &ground))
+        .unwrap_or(at)
 }
 
 impl GameLogic for Jeep {
@@ -176,6 +208,7 @@ impl GameLogic for Jeep {
             (Vec2::new(at.x, at.z), way.x.atan2(-way.z))
         };
         let floor = Floor::new(context.map);
+        let at = clear_of_rocks(context, &floor, at, yaw);
         let mut vehicle = Vehicle::new(at, yaw, self.drop_m, &|xz| floor.drawn(xz));
         vehicle.tuning = Tuning {
             engine: self.engine,

@@ -257,7 +257,9 @@ impl Boulder {
     }
 
     /// Where the box `part` of a body at `position`, turned by `rotation`, is the deepest
-    /// in it, where it stands higher than `climbed`: lower, it is ground.
+    /// in it, where it stands higher than `climbed`: lower, it is ground. The contact is
+    /// level with the middle of the body, so that the push turns it without rolling it
+    /// over.
     pub fn meet(
         &self,
         position: Vec3,
@@ -282,6 +284,7 @@ impl Boulder {
         });
         let (at, _) = deepest?;
         let (normal, depth) = self.way_out(at);
+        let at = Vec3::new(at.x, position.y, at.z);
         Some(Contact { at, normal, depth })
     }
 }

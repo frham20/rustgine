@@ -13,7 +13,7 @@ mod spec;
 mod stability;
 mod tire;
 
-use crate::collision::{self, Contact, Obstacles};
+use crate::collision::{self, Boulder, Contact, Obstacles};
 use drivetrain::Drivetrain;
 use glam::{Mat4, Quat, Vec2, Vec3};
 use stability::{Help, Motion};
@@ -430,6 +430,28 @@ impl Vehicle {
         self.run_into_obstacles();
     }
 
+    /// Whether it would stand at `at`, headed as `yaw`, with no rock under it. `ground`
+    /// is the height of the ground at a place.
+    pub fn stands_clear(
+        rocks: &[Boulder],
+        at: Vec2,
+        yaw: f32,
+        ground: &impl Fn(Vec2) -> f32,
+    ) -> bool {
+        // A rock that shows less than this does not throw it.
+        const SHOWING_M: f32 = 0.2;
+        let (sin, cos) = yaw.sin_cos();
+        let (ahead, right) = (Vec2::new(sin, -cos), Vec2::new(cos, sin));
+        (-5..=5).all(|along| {
+            (-2..=2).all(|aside| {
+                let place = at + ahead * (0.5 * along as f32) + right * (0.5 * aside as f32);
+                (rocks.iter())
+                    .filter_map(|rock| rock.top(place))
+                    .all(|top| top - ground(place) <= SHOWING_M)
+            })
+        })
+    }
+
     /// The height of the rocks that it climbs: those no higher are ground.
     fn climbed(&self) -> f32 {
         self.pose.position.y - spec::CLIMBED_UNDER_M
@@ -688,6 +710,30 @@ mod tests {
             assert!(highest < 1.6, "{height}: {highest}");
             assert_eq!(highest > 0.9, passes, "{height}: {highest}");
         }
+    }
+
+    /// A rock that only the wheels of one side meet, at speed, does not roll it over.
+    #[test]
+    fn a_rock_under_one_side_does_not_roll_it() {
+        let level = rock::tests::block(Vec3::new(0.7, 0.6, 0.7), true);
+        let rock = Arc::new(rock::find(&level).unwrap());
+        let mut vehicle = Vehicle::new(Vec2::ZERO, 0.0, 0.0, &|_| 0.0);
+        drive(&mut vehicle, 1.0, Controls::default());
+        vehicle.velocity = Vec3::new(0.0, 0.0, -11.0);
+        for wheel in &mut vehicle.wheels {
+            wheel.spin = 11.0 / spec::TIRE_RADIUS_M;
+        }
+        vehicle.obstacles.rocks = vec![collision::forest_boulder(
+            rock,
+            Vec3::new(1.4, 0.0, -10.0),
+            1.0,
+        )];
+        let mut upright: f32 = 1.0;
+        for _ in 0..300 {
+            vehicle.update(1.0 / 60.0, Controls::default(), &|_| 0.0, -100.0);
+            upright = upright.min((vehicle.pose.rotation * Vec3::Y).y);
+        }
+        assert!(upright > 0.7, "{upright}");
     }
 
     fn drive_on(vehicle: &mut Vehicle, seconds: f32, ground: &impl Fn(Vec2) -> f32) {
