@@ -37,7 +37,7 @@ struct EmitterData {
     float4 ranges;     // Lifetime from, to; speed from, to.
     float4 sizes;      // Size from, to; spin from, to in radians per second.
     float4 motion;     // Turbulence, one over its size, stretch in seconds, intensity.
-    float4 look;       // Lit, additive, the scale of the entity, then unused.
+    float4 look;       // Lit, additive, the scale of the entity, the force fields (a bit each).
     uint4 picture;     // Place of the texture plus one (0: none), columns, rows, collision.
     float4 flipbook;   // Times through the pictures over a life, flat on the ground, then unused.
     float4 colors[CURVE_SAMPLES]; // Colour and opacity over the life.
@@ -55,6 +55,18 @@ struct EmitterData {
 // One emitter for the compute shaders, all of those of the frame for the draw.
 ConstantBuffer<EmitterData> emitter : register(b1);
 StructuredBuffer<EmitterData> emitters : register(t1, space2);
+
+// As `FieldData` of `src/renderer/particles.rs`: a force field of the world.
+struct Field {
+    float4 place; // Where it is, then its radius.
+    float4 axis;  // Its axis, then its strength.
+    uint4 kind;
+};
+StructuredBuffer<Field> fields : register(t4, space2);
+static const uint FIELD_VORTEX = 1;
+static const uint FIELD_PULL = 2;
+// How fast a wind or a vortex takes a particle along at its middle, per second.
+static const float FIELD_GRIP = 3;
 
 // What a dispatch or a draw is told beside the emitter: see each entry.
 cbuffer Given : register(b2) { uint4 given; }
@@ -192,6 +204,39 @@ float3 rotated(float3 v, float3 axis, float sine, float cosine) {
     return v * cosine + cross(axis, v) * sine + axis * (dot(axis, v) * (1 - cosine));
 }
 
+// What the force fields that reach its emitter do to a particle in `seconds`.
+void pushed(inout Particle particle, float seconds) {
+    uint left = (uint)emitter.look.w;
+    [loop] while (left != 0) {
+        Field field = fields[firstbitlow(left)];
+        left &= left - 1;
+        float3 away = particle.position - field.place.xyz;
+        // All of it in the middle, none of it at the radius.
+        float near = 1 - dot(away, away) / (field.place.w * field.place.w);
+        if (near <= 0) continue;
+        float3 axis = field.axis.xyz;
+        float strength = field.axis.w;
+        float grip = near * (1 - exp(-FIELD_GRIP * seconds));
+        if (field.kind.x == FIELD_PULL) {
+            float far = length(away);
+            if (far > 0.05) particle.velocity -= away / far * (strength * near * seconds);
+        } else if (field.kind.x == FIELD_VORTEX) {
+            float3 radial = away - axis * dot(away, axis);
+            float around = length(radial);
+            if (around > 0.05) {
+                float3 outward = radial / around;
+                float3 along = cross(axis, outward);
+                float speed = dot(particle.velocity, along);
+                particle.velocity += along * ((strength - speed) * grip);
+                // What holds it on its circle.
+                particle.velocity -= outward * (speed * speed / max(around, 0.5) * near * seconds);
+            }
+        } else {
+            particle.velocity += axis * ((strength - dot(particle.velocity, axis)) * grip);
+        }
+    }
+}
+
 // Takes a particle along with the entity that it follows.
 void follow(inout Particle particle) {
     float4 place = float4(particle.position, 1);
@@ -217,7 +262,8 @@ void advance(inout Particle particle, float seconds) {
     velocity.y *= keep;
     velocity.xz = air + (velocity.xz - air) * along;
     particle.velocity = velocity;
-    particle.position += velocity * seconds;
+    pushed(particle, seconds);
+    particle.position += particle.velocity * seconds;
     [branch] if (emitter.path.w != 0) {
         float3 origin = float3(emitter.worldX.w, emitter.worldY.w, emitter.worldZ.w);
         float3 axis = normalize(turned(float3(0, 1, 0)));

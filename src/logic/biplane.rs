@@ -1,14 +1,14 @@
 //! The logic of the biplane: it flies the airplane of `crate::airplane` with the keys and
 //! the mouse, keeps the camera on it, and brings the entity and its model along.
 
-use super::{Context, GameLogic, Visitor};
+use super::{Blast, Context, GameLogic, Visitor};
 use crate::{
     airplane::{
         chase::{Chase, DISTANCE_M, PILOT_EYE},
         looks, rig, Airplane, Controls, Tuning,
     },
     camera::Lens,
-    ecs::{component::Model, transform::Transform},
+    ecs::{component::Model, id::EffectId, transform::Transform},
     interface::{Input, MouseButton, VK_A, VK_C, VK_D, VK_S, VK_V, VK_W},
     scene::ModelInstance,
     terrain::{floor::Floor, map::TerrainMap},
@@ -45,6 +45,7 @@ pub struct Biplane {
     inverted: bool,
     turn_deg: f32,
     camera_m: f32,
+    crash: Option<EffectId>,
     flying: Option<Flying>,
 }
 
@@ -64,6 +65,7 @@ impl Default for Biplane {
             inverted: controls.inverted,
             turn_deg: 180.0,
             camera_m: DISTANCE_M,
+            crash: None,
             flying: None,
         }
     }
@@ -168,6 +170,11 @@ impl GameLogic for Biplane {
             "%.0f m",
             &mut self.camera_m,
         );
+        visitor.effect(
+            "Crash effect",
+            "Plays where it crashes, such as the Explosion template of the Asset Library.",
+            &mut self.crash,
+        );
     }
 
     fn plays(&self) -> bool {
@@ -233,7 +240,16 @@ impl GameLogic for Biplane {
         let floor = Floor::new(context.map);
         let ground = surface(&floor, context.map);
         flying.chase.cockpit ^= switch;
+        // A crash puts it back in the air: this is where it was.
+        let before = flying.airplane.pose().position;
         if flying.airplane.update(context.seconds, controls, &ground) {
+            if let Some(effect) = self.crash {
+                let height = ground(Vec2::new(before.x, before.z));
+                context.shown.blasts.push(Blast {
+                    effect,
+                    transform: Mat4::from_translation(before.with_y(before.y.max(height))),
+                });
+            }
             let cockpit = flying.chase.cockpit;
             flying.chase = Chase::new(&flying.airplane, self.camera_m);
             flying.chase.cockpit = cockpit;

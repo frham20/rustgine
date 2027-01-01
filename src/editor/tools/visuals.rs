@@ -5,12 +5,12 @@
 
 use super::transform_gizmo::unit_at;
 use crate::ecs::{
-    component::{Camera, Effect, Light, LightKind, Model},
+    component::{Camera, Effect, ForceField, Light, LightKind, Model},
     id::EntityId,
 };
 use crate::editor::{EditorState, ViewState};
 use crate::renderer::{Guide, Models};
-use crate::vfx::{Emitter, ShapeKind};
+use crate::vfx::{Emitter, FieldKind, ShapeKind};
 use glam::{Mat4, Quat, Vec3};
 use std::f32::consts::TAU;
 
@@ -20,14 +20,15 @@ const FRUSTUM_DEPTH: f32 = 1.2;
 const MODEL_COLOR: [f32; 3] = [1.0, 0.78, 0.25];
 const CAMERA_COLOR: [f32; 3] = [0.65, 0.85, 1.0];
 const EMITTER_COLOR: [f32; 3] = [1.0, 0.55, 0.2];
+const FIELD_COLOR: [f32; 3] = [0.45, 0.85, 1.0];
 /// How long the lines that show which way particles leave are, in metres.
 const THROW_M: f32 = 0.6;
 /// How wide a line is in pixels, not counting its halo.
 const WIDTH: f32 = 1.5;
 
 /// Adds to `lines` those of the range of the light, of the frustum of the camera, of
-/// the box of the model and of the shapes of the effect of the selected entity, if it
-/// has them.
+/// the box of the model, of the shapes of the effect and of the reach of the force field
+/// of the selected entity, if it has them.
 pub fn guides(
     state: &EditorState,
     models: &Models,
@@ -43,6 +44,9 @@ pub fn guides(
     };
     let origin = matrix.w_axis.truncate();
     let mut pen = Pen { lines };
+    if let Some(field) = world.get::<ForceField>(id) {
+        pen.field(&field, origin, rotation);
+    }
     if let Some(light) = world.get::<Light>(id) {
         pen.light(&light, origin, rotation);
     }
@@ -137,6 +141,55 @@ impl Pen<'_> {
         };
         for step in 0..SEGMENTS {
             self.line(point(step), point(step + 1), color);
+        }
+    }
+
+    /// A line with a head at `to`.
+    fn arrow(&mut self, from: Vec3, to: Vec3, color: [f32; 3]) {
+        self.line(from, to, color);
+        let along = to - from;
+        let side = along.any_orthonormal_vector() * along.length();
+        for side in [side, -side] {
+            self.line(to, to - along * 0.25 + side * 0.12, color);
+        }
+    }
+
+    /// The reach of a force field, and arrows of what it does.
+    fn field(&mut self, field: &ForceField, origin: Vec3, rotation: Quat) {
+        let (right, up, back) = (rotation * Vec3::X, rotation * Vec3::Y, rotation * Vec3::Z);
+        let radius = field.radius_m;
+        for (u, v) in [(right, up), (up, back), (back, right)] {
+            self.circle(origin, u, v, radius, FIELD_COLOR);
+        }
+        let way = field.strength.signum();
+        match field.kind {
+            FieldKind::Wind => {
+                let along = -back * (0.3 * radius * way);
+                for side in [Vec3::ZERO, right, -right, up, -up] {
+                    let middle = origin + side * (0.4 * radius);
+                    self.arrow(middle - along, middle + along, FIELD_COLOR);
+                }
+            }
+            FieldKind::Vortex => {
+                let half = 0.5 * radius;
+                self.circle(origin, right, back, half, FIELD_COLOR);
+                for side in [right, -back, -right, back] {
+                    let from = origin + side * half;
+                    // Counterclockwise seen from above, as a turn about +Y goes.
+                    let along = up.cross(side) * (0.25 * radius * way);
+                    self.arrow(from, from + along, FIELD_COLOR);
+                }
+            }
+            FieldKind::Pull => {
+                for side in [right, -right, up, -up, back, -back] {
+                    let (near, far) = (origin + side * (0.25 * radius), origin + side * radius);
+                    if way > 0.0 {
+                        self.arrow(far, near, FIELD_COLOR);
+                    } else {
+                        self.arrow(near, far, FIELD_COLOR);
+                    }
+                }
+            }
         }
     }
 

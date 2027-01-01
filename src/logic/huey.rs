@@ -2,19 +2,24 @@
 //! and the mouse, keeps the camera on it, and
 //! brings the entity and its model along.
 
-use super::{Context, GameLogic, Visitor};
+use super::{Blast, Context, GameLogic, Played, Visitor};
 use crate::{
     camera::Lens,
-    ecs::{component::Model, id::ModelId, transform::Transform},
+    ecs::{
+        component::Model,
+        id::{EffectId, ModelId},
+        transform::Transform,
+    },
     helicopter::{
         chase::{Chase, DISTANCE_M, PILOT_EYE},
-        looks, rig, Controls, Helicopter, Start, Under,
+        looks, rig, spec, Controls, Helicopter, Start, Under,
     },
     interface::{
         Input, MouseButton, VK_A, VK_C, VK_D, VK_DOWN, VK_LEFT, VK_RIGHT, VK_S, VK_UP, VK_V, VK_W,
     },
     scene::ModelInstance,
     terrain::{floor::Floor, map::TerrainMap},
+    vfx::{Field, FieldKind},
 };
 use glam::{Mat4, Quat, Vec2, Vec3};
 
@@ -27,6 +32,10 @@ const ARROW_PIXELS: f32 = 500.0;
 /// The field of view in the cockpit, and what zooming leaves of the field of view.
 const COCKPIT_FOV_DEG: f32 = 72.0;
 const ZOOM: f32 = 0.5;
+/// The wash of the rotor raises what is on the ground up to this far under it, in metres.
+const WASH_HEIGHT_M: f32 = 25.0;
+/// How fast the air goes down under the rotor, and out along the ground, at full power.
+const WASH_M_S: f32 = 14.0;
 
 /// The helicopter and the camera on it, once the game has started.
 struct Flying {
@@ -48,6 +57,8 @@ pub struct Huey {
     inverted: bool,
     turn_deg: f32,
     camera_m: f32,
+    downwash: Option<EffectId>,
+    crash: Option<EffectId>,
     flying: Option<Flying>,
 }
 
@@ -62,6 +73,8 @@ impl Default for Huey {
             inverted: false,
             turn_deg: 180.0,
             camera_m: DISTANCE_M,
+            downwash: None,
+            crash: None,
             flying: None,
         }
     }
@@ -146,6 +159,16 @@ impl GameLogic for Huey {
             "%.0f m",
             &mut self.camera_m,
         );
+        visitor.effect(
+            "Downwash",
+            "Plays on the ground under the rotor, more as it comes near with power on.",
+            &mut self.downwash,
+        );
+        visitor.effect(
+            "Crash effect",
+            "Plays where it crashes, such as the Explosion template of the Asset Library.",
+            &mut self.crash,
+        );
     }
 
     fn plays(&self) -> bool {
@@ -221,7 +244,16 @@ impl GameLogic for Huey {
         let floor = Floor::new(context.map);
         let under = surface(&floor, context.map);
         flying.chase.cockpit ^= switch;
+        // A crash puts it back at its start: this is where it was.
+        let before = flying.helicopter.fuselage().position;
         if flying.helicopter.update(context.seconds, controls, &under) {
+            if let Some(effect) = self.crash {
+                let ground = under(Vec2::new(before.x, before.z)).height;
+                context.shown.blasts.push(Blast {
+                    effect,
+                    transform: Mat4::from_translation(before.with_y(before.y.max(ground))),
+                });
+            }
             let cockpit = flying.chase.cockpit;
             flying.chase = Chase::new(&flying.helicopter, self.camera_m);
             flying.chase.cockpit = cockpit;
@@ -254,6 +286,45 @@ impl GameLogic for Huey {
             };
         }
         show(context, flying, worn);
+        let place = flying.helicopter.fuselage().position;
+        let ground = under(Vec2::new(place.x, place.z)).height;
+        wash(
+            context,
+            place,
+            ground,
+            flying.helicopter.power(),
+            self.downwash,
+        );
+    }
+}
+
+/// What the air that the rotor throws down does: it moves the particles around, and
+/// shows `effect` on the ground under the helicopter at `place`.
+fn wash(context: &mut Context, place: Vec3, ground: f32, power: f32, effect: Option<EffectId>) {
+    let near = (1.0 - (place.y - ground) / WASH_HEIGHT_M).clamp(0.0, 1.0);
+    let foot = place.with_y(ground);
+    context.shown.fields.push(Field {
+        kind: FieldKind::Wind,
+        at: place,
+        axis: Vec3::NEG_Y,
+        radius_m: 2.0 * spec::ROTOR_RADIUS_M,
+        strength: WASH_M_S * power,
+    });
+    // It goes out along the ground.
+    context.shown.fields.push(Field {
+        kind: FieldKind::Pull,
+        at: foot,
+        axis: Vec3::Y,
+        radius_m: 2.0 * spec::ROTOR_RADIUS_M,
+        strength: -WASH_M_S * power * near,
+    });
+    if let Some(effect) = effect {
+        context.shown.effects.push(Played {
+            key: Played::key(context.entity, 0),
+            effect,
+            transform: Mat4::from_translation(foot),
+            rate: power * near,
+        });
     }
 }
 

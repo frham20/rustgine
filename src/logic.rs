@@ -9,13 +9,13 @@ mod jeep;
 mod session;
 mod spin;
 
-pub use session::{Session, Shown, Tick};
+pub use session::{Blast, Played, Session, Shown, Tick};
 
 use crate::{
     camera::Camera,
     ecs::{
         component::{Logic, Value},
-        id::EntityId,
+        id::{EffectId, EntityId},
         world::World,
     },
     interface::Input,
@@ -45,6 +45,8 @@ pub trait Visitor {
         formats: [&'static str; 3],
         value: &mut [f32; 3],
     );
+    /// A particle effect of the library, which the logic shows or sets off.
+    fn effect(&mut self, name: &'static str, help: &'static str, value: &mut Option<EffectId>);
 }
 
 /// What a logic does. One is made for each entity that has it when Play starts, with
@@ -187,6 +189,12 @@ impl Visitor for Load<'_> {
             *value = kept.map(|kept| kept.clamp(min, max));
         }
     }
+
+    fn effect(&mut self, name: &'static str, _: &'static str, value: &mut Option<EffectId>) {
+        if let Some(Value::Effect(kept)) = self.0.get(name) {
+            *value = kept;
+        }
+    }
 }
 
 struct Defaults(Vec<(&'static str, Value)>);
@@ -216,5 +224,9 @@ impl Visitor for Defaults {
         value: &mut [f32; 3],
     ) {
         self.0.push((name, Value::Vector(*value)));
+    }
+
+    fn effect(&mut self, name: &'static str, _: &'static str, value: &mut Option<EffectId>) {
+        self.0.push((name, Value::Effect(*value)));
     }
 }

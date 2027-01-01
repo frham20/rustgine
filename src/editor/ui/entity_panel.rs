@@ -11,18 +11,18 @@ use super::{
 use crate::{
     ecs::{
         component::{
-            Camera, Effect, Light, LightKind, Logic, Model, Value, MAX_FOV_DEG, MAX_INTENSITY,
-            MAX_NEAR_M, MAX_RANGE_M, MAX_SPOT_ANGLE_DEG, MIN_FOV_DEG, MIN_NEAR_M, MIN_RANGE_M,
-            MIN_SPOT_ANGLE_DEG,
+            Camera, Effect, ForceField, Light, LightKind, Logic, Model, Value, MAX_FOV_DEG,
+            MAX_INTENSITY, MAX_NEAR_M, MAX_RANGE_M, MAX_SPOT_ANGLE_DEG, MIN_FOV_DEG, MIN_NEAR_M,
+            MIN_RANGE_M, MIN_SPOT_ANGLE_DEG,
         },
-        id::EntityId,
+        id::{EffectId, EntityId},
         transform::{Transform, MAX_POSITION_M, MAX_SCALE, MIN_SCALE},
     },
-    editor::{assets::Asset, EditorState},
+    editor::{assets::Asset, effect_library::EffectLibrary, EditorState},
     grass::linear,
     logic::{self, Visitor, LOGICS},
     terrain::floor::Floor,
-    vfx::{self, Exposed, Tuning},
+    vfx::{self, Exposed, FieldKind, Tuning},
 };
 use glam::{Vec2, Vec3};
 
@@ -46,6 +46,7 @@ pub fn draw(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
     model(ui, state, shell, id);
     logic(ui, state, id);
     effect(ui, state, shell, id);
+    force_field(ui, state, id);
     ui.space();
     add_component(ui, state, id);
 }
@@ -495,6 +496,7 @@ fn logic(ui: &Ui, state: &mut EditorState, id: EntityId) {
             registration.create(&old).params(&mut Controls {
                 ui,
                 column,
+                effects: &state.effects,
                 defaults: &defaults,
                 logic: &mut logic,
             });
@@ -510,6 +512,7 @@ fn logic(ui: &Ui, state: &mut EditorState, id: EntityId) {
 struct Controls<'a> {
     ui: &'a Ui,
     column: f32,
+    effects: &'a EffectLibrary,
     defaults: &'a [(&'static str, Value)],
     logic: &'a mut Logic,
 }
@@ -562,6 +565,41 @@ impl Visitor for Controls<'_> {
         }
         tooltip(self.ui, help);
     }
+
+    fn effect(&mut self, name: &'static str, help: &'static str, value: &mut Option<EffectId>) {
+        label(self.ui, self.column, name);
+        let id = format!("##logic {name}");
+        if effect_reference(self.ui, &id, self.effects, value) {
+            self.keep(name, Value::Effect(*value));
+        }
+        tooltip(self.ui, help);
+    }
+}
+
+/// Chooses one of the effects of the library, or none. Returns whether another was.
+fn effect_reference(
+    ui: &Ui,
+    id: &str,
+    library: &EffectLibrary,
+    value: &mut Option<EffectId>,
+) -> bool {
+    let entries = library.entries();
+    let candidates: Vec<Candidate> = std::iter::once(Candidate::named("None"))
+        .chain(entries.iter().map(|entry| Candidate::named(&*entry.name)))
+        .collect();
+    let current = match *value {
+        None => Ok(0),
+        Some(effect) => entries
+            .iter()
+            .position(|entry| entry.id == effect)
+            .map(|at| at + 1)
+            .ok_or("Missing effect"),
+    };
+    let picked = ui.reference(id, "Select an effect", &candidates, current);
+    if let Some(picked) = picked {
+        *value = picked.checked_sub(1).map(|index| entries[index].id);
+    }
+    picked.is_some()
 }
 
 /// The factors of an entity on the settings that its effect exposes.
@@ -621,19 +659,10 @@ fn effect(ui: &Ui, state: &mut EditorState, shell: &mut Shell, id: EntityId) {
     let mut effect = old;
     let column = value_column(ui, &["Play on start", "Effect", "Brightness"]);
     label(ui, column, "Effect");
-    let entries = state.effects.entries();
-    let candidates: Vec<Candidate> = std::iter::once(Candidate::named("None"))
-        .chain(entries.iter().map(|entry| Candidate::named(&*entry.name)))
-        .collect();
-    let listed = |id| entries.iter().position(|entry| entry.id == id);
-    let current = match effect.effect {
-        None => Ok(0),
-        Some(id) => listed(id).map(|at| at + 1).ok_or("Missing effect"),
-    };
-    let missing = current.is_err();
-    if let Some(picked) = ui.reference("##effect", "Select an effect", &candidates, current) {
-        effect.effect = picked.checked_sub(1).map(|index| entries[index].id);
-    }
+    let missing = effect
+        .effect
+        .is_some_and(|id| state.effects.get(id).is_none());
+    effect_reference(ui, "##effect", &state.effects, &mut effect.effect);
     tooltip(ui, "One of the particle effects of the content folder.");
     if missing {
         ui.text_wrapped("The library has no effect with the identity that the scene keeps.");
@@ -719,6 +748,60 @@ fn effect(ui: &Ui, state: &mut EditorState, shell: &mut Shell, id: EntityId) {
     }
 }
 
+fn force_field(ui: &Ui, state: &mut EditorState, id: EntityId) {
+    let Some(old) = state.entities.get::<ForceField>(id) else {
+        return;
+    };
+    let open = section(ui, "Force field##entity_field", true);
+    if remove_button(ui, "Force field") {
+        state.edit_entities().remove_component::<ForceField>(id);
+        return;
+    }
+    if !open {
+        return;
+    }
+    let mut field = old;
+    let column = value_column(ui, &["Strength"]);
+    label(ui, column, "Kind");
+    let mut kind = FieldKind::ALL
+        .iter()
+        .position(|&kind| kind == field.kind)
+        .unwrap_or_default();
+    let names = FieldKind::ALL.map(FieldKind::name);
+    if ui.combo("##field_kind", &mut kind, &names) {
+        field.kind = FieldKind::ALL[kind.min(names.len() - 1)];
+    }
+    tooltip(ui, field.kind.help());
+    label(ui, column, "Radius");
+    logarithmic(
+        ui,
+        "##field_radius",
+        0.5,
+        200.0,
+        "%.1f m",
+        &mut field.radius_m,
+    );
+    tooltip(ui, "It fades from the entity to nothing at this distance.");
+    let format = match field.kind {
+        FieldKind::Pull => "%.1f m/s2",
+        FieldKind::Wind | FieldKind::Vortex => "%.1f m/s",
+    };
+    label(ui, column, "Strength");
+    slider(
+        ui,
+        "##field_strength",
+        -50.0,
+        50.0,
+        format,
+        &mut field.strength,
+    );
+    tooltip(ui, "Below 0 it goes the other way.");
+    ui.text_dim("It moves the particles of effects, not the trees or the vehicles.");
+    if field != old {
+        state.edit_entities().insert(id, field);
+    }
+}
+
 /// The button that adds a component that the entity lacks.
 fn add_component(ui: &Ui, state: &mut EditorState, id: EntityId) {
     let has_camera = state.entities.get::<Camera>(id).is_some();
@@ -726,7 +809,9 @@ fn add_component(ui: &Ui, state: &mut EditorState, id: EntityId) {
     let has_model = state.entities.get::<Model>(id).is_some();
     let has_logic = state.entities.get::<Logic>(id).is_some();
     let has_effect = state.entities.get::<Effect>(id).is_some();
-    let _disabled = ui.disabled(has_camera && has_light && has_model && has_logic && has_effect);
+    let has_field = state.entities.get::<ForceField>(id).is_some();
+    let _disabled =
+        ui.disabled(has_camera && has_light && has_model && has_logic && has_effect && has_field);
     let mut kinds = Vec::new();
     if !has_camera {
         kinds.push(("Camera", ""));
@@ -743,6 +828,9 @@ fn add_component(ui: &Ui, state: &mut EditorState, id: EntityId) {
     if !has_effect {
         kinds.push(("Effect", ""));
     }
+    if !has_field {
+        kinds.push(("Force field", ""));
+    }
     let choices: Vec<_> = kinds.iter().map(|&(name, help)| (name, help, "")).collect();
     let picked = ui.menu_button("Add component", &choices);
     match picked.map(|index| kinds[index].0) {
@@ -750,7 +838,8 @@ fn add_component(ui: &Ui, state: &mut EditorState, id: EntityId) {
         Some("Light") => drop(state.edit_entities().insert(id, Light::default())),
         Some("Model") => drop(state.edit_entities().insert(id, Model::default())),
         Some("Logic") => drop(state.edit_entities().insert(id, Logic::default())),
-        Some(_) => drop(state.edit_entities().insert(id, Effect::default())),
+        Some("Effect") => drop(state.edit_entities().insert(id, Effect::default())),
+        Some(_) => drop(state.edit_entities().insert(id, ForceField::default())),
         None => {}
     }
 }

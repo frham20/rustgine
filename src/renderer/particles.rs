@@ -23,8 +23,8 @@ use crate::{
     terrain::Terrain,
     textures::TextureFiles,
     vfx::{
-        self, Blend, Clock, Collision, Effect, Emitter, Facing, ShapeKind, Sprite, Tuning,
-        CURVE_SAMPLES,
+        self, Blend, Clock, Collision, Effect, Emitter, Facing, Field, FieldKind, ShapeKind,
+        Sprite, Tuning, CURVE_SAMPLES, MAX_FIELDS,
     },
 };
 use glam::{Mat4, Vec2, Vec3};
@@ -50,6 +50,8 @@ const SORT_LIMIT: u32 = 1 << 17;
 const BLOCK: u32 = 1024;
 /// The bytes of an `Entry` of the shader.
 const ENTRY_BYTES: u64 = 8;
+/// The bytes of a `Field` of the shader.
+const FIELD_BYTES: u64 = size_of::<FieldData>() as u64;
 
 // The parameters of the root signature.
 const FRAME_ROOT: u32 = 0;
@@ -66,6 +68,7 @@ const HORIZON_ROOT: u32 = 10;
 const DEPTH_ROOT: u32 = 11;
 const GROUND_ROOT: u32 = 12;
 const PICTURES_ROOT: u32 = 13;
+const FIELDS_ROOT: u32 = 14;
 
 /// An effect that an entity plays, in one frame.
 #[derive(Clone)]
@@ -78,6 +81,8 @@ pub struct EffectInstance {
     /// A change of it starts the effect over.
     pub restarts: u32,
     pub paused: bool,
+    /// Whether it is run ahead by the warm-up of its effect when it starts.
+    pub warm: bool,
     /// What the entity makes of the settings that the effect exposes.
     pub tuning: Tuning,
 }
@@ -90,6 +95,8 @@ pub struct EffectFrame<'a> {
     pub seconds: f32,
     /// The ground wind of the map, in metres per second along x and z.
     pub wind: [f32; 2],
+    /// What moves the particles around, of which the first `MAX_FIELDS` count.
+    pub fields: &'a [Field],
     /// Where the textures that emitters name are.
     pub textures: Option<&'a TextureFiles>,
 }
@@ -126,6 +133,34 @@ struct EmitterConstants {
     carried: [f32; 4],
     spins: [[f32; 4]; CURVE_SAMPLES / 4],
     spare: [[f32; 4]; 5],
+}
+
+/// As `Field` of the shader.
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct FieldData {
+    /// Where it is, then its radius.
+    place: [f32; 4],
+    /// Its axis, then its strength.
+    axis: [f32; 4],
+    kind: [u32; 4],
+}
+
+impl FieldData {
+    fn of(field: &Field) -> Self {
+        let [x, y, z] = field.at.to_array();
+        let [across, up, along] = field.axis.to_array();
+        let kind = match field.kind {
+            FieldKind::Wind => 0,
+            FieldKind::Vortex => 1,
+            FieldKind::Pull => 2,
+        };
+        Self {
+            place: [x, y, z, field.radius_m.max(0.01)],
+            axis: [across, up, along, field.strength],
+            kind: [kind, 0, 0, 0],
+        }
+    }
 }
 
 const CONSTANTS_BYTES: u64 = size_of::<EmitterConstants>() as u64;
@@ -212,6 +247,8 @@ pub(super) struct Particles {
     pipelines: Pipelines,
     /// The constants of the emitters of each frame slot.
     constants: Vec<ID3D12Resource>,
+    /// The force fields of each frame slot.
+    fields: Vec<ID3D12Resource>,
     /// The slots of all the particles.
     slots: Written,
     /// The order of the draw.
@@ -286,6 +323,7 @@ unsafe fn signature(device: &ID3D12Device) -> Result<ID3D12RootSignature> {
         table(&depth, pixel),
         terrain_surface_table(),
         table(&pictures, pixel),
+        in_space(D3D12_ROOT_PARAMETER_TYPE_SRV, 4, 2),
     ];
     // Those that the lighting and the ground take, as the root signature of the scene
     // has them, then that of the textures of the particles.
@@ -590,10 +628,23 @@ impl Particles {
                 Ok(constants)
             })
             .collect::<Result<Vec<_>>>()?;
+        let fields = (0..frame_count)
+            .map(|_| {
+                let fields = buffer(
+                    device,
+                    MAX_FIELDS as u64 * FIELD_BYTES,
+                    D3D12_HEAP_TYPE_UPLOAD,
+                    D3D12_RESOURCE_STATE_GENERIC_READ,
+                )?;
+                label(&fields, "Particles: force fields", Category::System);
+                Ok(fields)
+            })
+            .collect::<Result<Vec<_>>>()?;
         Ok(Self {
             root,
             pipelines,
             constants,
+            fields,
             slots: None,
             order: None,
             sorted: 0,
@@ -663,8 +714,9 @@ impl Particles {
         self.live
             .retain(|key, live| keys.get(key) == Some(&(live.capacity, live.restarts)));
 
+        let fields = &effects.fields[..effects.fields.len().min(MAX_FIELDS)];
         let mut constants_of = Vec::with_capacity(near.len());
-        for (instance, place, emitter, centre, reach) in near {
+        for (instance, place, emitter, centre, mut reach) in near {
             let key = (instance.key, place);
             let mut fresh = false;
             if !self.live.contains_key(&key) {
@@ -701,7 +753,11 @@ impl Particles {
             };
             // One that starts is run ahead, of which only what can still be alive is
             // given birth to.
-            let warmup = instance.effect.warmup_s;
+            let warmup = if instance.warm {
+                instance.effect.warmup_s
+            } else {
+                0.0
+            };
             let rate = instance.tuning.rate;
             if fresh && warmup > 0.0 {
                 seconds = warmup.min(emitter.lifetime_s[1]);
@@ -742,6 +798,18 @@ impl Particles {
             }
             values.direction[1] = effects.wind[0] * emitter.wind;
             values.direction[2] = effects.wind[1] * emitter.wind;
+            // The fields whose reach meets that of the emitter, a bit each.
+            let mut mask = 0_u32;
+            let mut farther = 0.0_f32;
+            for (bit, field) in fields.iter().enumerate() {
+                if centre.distance(field.at) <= reach + field.radius_m {
+                    mask |= 1 << bit;
+                    farther = farther.max(field.radius_m);
+                }
+            }
+            // They may blow its particles that far.
+            reach += farther;
+            values.look[3] = mask as f32;
             if let (Some(id), Some(files)) = (emitter.texture, effects.textures) {
                 let place = self.pictures.place(device, list, files, id);
                 values.picture[0] = place.map_or(0, |place| place + 1);
@@ -764,6 +832,8 @@ impl Particles {
             return Ok(false);
         }
         upload(&self.constants[frame_index], &constants_of)?;
+        let fields: Vec<FieldData> = fields.iter().map(FieldData::of).collect();
+        upload(&self.fields[frame_index], &fields)?;
         self.pictures.show(device, around.heap);
 
         let drawn = || self.work.iter().filter(|work| work.draw);
@@ -777,6 +847,8 @@ impl Particles {
             list.SetComputeRootSignature(&self.root);
             list.SetComputeRootConstantBufferView(FRAME_ROOT, around.constants);
             around.terrain.bind_compute(list, GROUND_ROOT);
+            let fields = self.fields[frame_index].GetGPUVirtualAddress();
+            list.SetComputeRootShaderResourceView(FIELDS_ROOT, fields);
             list.SetPipelineState(&self.pipelines.simulate);
             for (at, work) in self.work.iter().enumerate() {
                 if !work.simulate {

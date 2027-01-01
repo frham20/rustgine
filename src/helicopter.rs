@@ -465,7 +465,6 @@ impl Helicopter {
     }
 
     /// Where the power is, from 0 to 1.
-    #[cfg(test)]
     pub fn power(&self) -> f32 {
         self.power
     }

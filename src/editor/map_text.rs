@@ -83,7 +83,7 @@ use crate::{
     atmosphere::Atmosphere,
     biomes::{self, biome::clean_name, biome::Biome},
     ecs::{
-        component::{Camera, Effect, Light, LightKind, Logic, Model, Value},
+        component::{Camera, Effect, ForceField, Light, LightKind, Logic, Model, Value},
         id::{EffectId, EntityId, MaterialId, ModelId},
         transform::Transform,
         world::World,
@@ -107,7 +107,7 @@ use crate::{
         water::convert,
     },
     text_file::{self, to_number, Reader},
-    vfx::Tuning,
+    vfx::{FieldKind, Tuning},
 };
 use glam::{Quat, Vec2, Vec3};
 use std::{
@@ -562,6 +562,8 @@ fn logic_table(logic: &Logic) -> Table {
             Value::Flag(flag) => text_file::flag(*flag),
             Value::Number(number) => text_file::number(*number),
             Value::Vector(vector) => text_file::numbers(vector),
+            Value::Effect(Some(effect)) => text_file::identity(effect.bits()),
+            Value::Effect(None) => text_file::text(""),
         };
     }
     table["params"] = Item::Table(params);
@@ -635,6 +637,17 @@ fn entity_table(world: &World, id: EntityId) -> Table {
             component["color"] = text_file::numbers(&tuning.color);
         }
         table["effect"] = Item::Table(component);
+    }
+    if let Some(field) = world.get::<ForceField>(id) {
+        let mut component = Table::new();
+        component["kind"] = text_file::text(match field.kind {
+            FieldKind::Wind => "wind",
+            FieldKind::Vortex => "vortex",
+            FieldKind::Pull => "pull",
+        });
+        component["radius_m"] = text_file::number(field.radius_m);
+        component["strength"] = text_file::number(field.strength);
+        table["force_field"] = Item::Table(component);
     }
     table
 }
@@ -842,13 +855,25 @@ fn read_logic(mut table: Reader) -> Result<Logic, String> {
                 let numbers: Option<Vec<f32>> = item.as_array()?.iter().map(to_number).collect();
                 <[f32; 3]>::try_from(numbers?).ok().map(Value::Vector)
             };
+            // An effect by its identity, or "" for none.
+            let effect = || match item.as_str()? {
+                "" => Some(Value::Effect(None)),
+                digits => {
+                    let bits = u64::from_str_radix(digits, 16).ok()?;
+                    EffectId::from_bits(bits).map(|effect| Value::Effect(Some(effect)))
+                }
+            };
             let value = item
                 .as_bool()
                 .map(Value::Flag)
                 .or_else(|| number(item).map(Value::Number))
                 .or_else(vector)
+                .or_else(effect)
                 .ok_or_else(|| {
-                    params.wrong(name, "true, false, a number or a list of 3 numbers")
+                    params.wrong(
+                        name,
+                        "true, false, a number, a list of 3 numbers or the identity of an effect",
+                    )
                 })?;
             logic.params.push((name.to_owned(), value));
         }
@@ -937,6 +962,22 @@ fn read_entity(world: &mut World, mut table: Reader) -> Result<(), String> {
         component.number("rate", &mut effect.tuning.rate)?;
         component.finish()?;
         world.insert(id, effect);
+    }
+    if let Some(mut component) = table.table("force_field")? {
+        let kind = match component.text("kind")? {
+            None | Some("wind") => FieldKind::Wind,
+            Some("vortex") => FieldKind::Vortex,
+            Some("pull") => FieldKind::Pull,
+            Some(_) => return Err(component.wrong("kind", "wind, vortex or pull")),
+        };
+        let mut field = ForceField {
+            kind,
+            ..ForceField::default()
+        };
+        component.number("radius_m", &mut field.radius_m)?;
+        component.number("strength", &mut field.strength)?;
+        component.finish()?;
+        world.insert(id, field);
     }
     table.finish()
 }

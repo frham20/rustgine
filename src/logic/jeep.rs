@@ -1,12 +1,12 @@
 //! The logic of the Jeep: it drives the vehicle of `crate::vehicle` with the keys, keeps
 //! the camera behind it or in its driver's seat, and brings the entity and its model along.
 
-use super::{Context, GameLogic, Visitor};
+use super::{Context, GameLogic, Played, Visitor};
 use crate::{
     camera::Lens,
     ecs::{
         component::Model,
-        id::{EntityId, ModelId},
+        id::{EffectId, EntityId, ModelId},
         transform::Transform,
     },
     interface::{Input, VK_A, VK_C, VK_D, VK_S, VK_SPACE, VK_W},
@@ -19,12 +19,14 @@ use crate::{
         Controls, Tuning, Vehicle,
     },
 };
-use glam::{Vec2, Vec3};
+use glam::{Mat4, Quat, Vec2, Vec3};
 
 /// Km/h for a metre per second.
 const KMH: f32 = 3.6;
 /// The field of view in the cockpit.
 const COCKPIT_FOV_DEG: f32 = 72.0;
+/// The wheels raise dust past the first speed, and all of it at the second, in m/s.
+const DUST_M_S: [f32; 2] = [1.0, 12.0];
 
 /// The vehicle and the camera on it, once the game has started.
 struct Driving {
@@ -51,6 +53,7 @@ pub struct Jeep {
     top_kmh: f32,
     stability_control: bool,
     camera_m: f32,
+    dust: Option<EffectId>,
     driving: Option<Driving>,
 }
 
@@ -69,6 +72,7 @@ impl Default for Jeep {
             top_kmh: (tuning.top_speed * KMH).round(),
             stability_control: tuning.stability_control,
             camera_m: DISTANCE_M,
+            dust: None,
             driving: None,
         }
     }
@@ -148,6 +152,12 @@ impl GameLogic for Jeep {
             [3.0, 30.0],
             "%.1f m",
             &mut self.camera_m,
+        );
+        visitor.effect(
+            "Dust",
+            "Plays under the rear wheels, more as the Jeep goes faster. The Dust template \
+             of the Asset Library is made for it.",
+            &mut self.dust,
         );
     }
 
@@ -239,6 +249,33 @@ impl GameLogic for Jeep {
             };
         }
         show(context, vehicle, worn, rig);
+        if let Some(effect) = self.dust {
+            raise_dust(context, vehicle, effect, &|xz| floor.drawn(xz), water);
+        }
+    }
+}
+
+/// Shows `effect` where each rear tire touches dry ground.
+fn raise_dust(
+    context: &mut Context,
+    vehicle: &Vehicle,
+    effect: EffectId,
+    ground: &impl Fn(Vec2) -> f32,
+    water: f32,
+) {
+    let [slow, fast] = DUST_M_S;
+    let rate = ((vehicle.speed().abs() - slow) / (fast - slow)).clamp(0.0, 1.0);
+    let turn = Quat::from_rotation_y(-vehicle.yaw().unwrap_or_default());
+    for (slot, contact) in (0u64..).zip(vehicle.rear_contacts(ground)) {
+        let dry = contact.filter(|at| at.y >= water);
+        // It stays where the tire last was, for what is in the air to go on.
+        let at = dry.unwrap_or_else(|| vehicle.position());
+        context.shown.effects.push(Played {
+            key: Played::key(context.entity, slot),
+            effect,
+            transform: Mat4::from_rotation_translation(turn, at),
+            rate: if dry.is_some() { rate } else { 0.0 },
+        });
     }
 }
 

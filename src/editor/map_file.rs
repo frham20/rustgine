@@ -948,11 +948,11 @@ mod tests {
     #[test]
     fn entities_survive_a_save() {
         use crate::ecs::{
-            component::{Camera, Effect, Light, LightKind, Logic, Model, Value},
+            component::{Camera, Effect, ForceField, Light, LightKind, Logic, Model, Value},
             id::{EffectId, ModelId},
             transform::Transform,
         };
-        use crate::vfx::Tuning;
+        use crate::vfx::{FieldKind, Tuning};
         use glam::Vec3;
         let mut map = TerrainMap::flat(1024.0, 16.0);
         map.trees.placed.push(PlacedTree {
@@ -1008,6 +1008,7 @@ mod tests {
                     ("Driven".into(), Value::Flag(false)),
                     ("Tire grip".into(), Value::Number(1.5)),
                     ("Turn speed".into(), Value::Vector([1.0, -2.0, 3.0])),
+                    ("Dust".into(), Value::Effect(Some(EffectId::random()))),
                 ],
             },
         );
@@ -1025,6 +1026,14 @@ mod tests {
         let _ = fs::remove_file(&path);
         assert!(none.is_empty());
         // The binary format predates effects: only the text keeps them.
+        world.insert(
+            lamp,
+            ForceField {
+                kind: FieldKind::Vortex,
+                radius_m: 12.0,
+                strength: -3.0,
+            },
+        );
         world.insert(
             rig,
             Effect {

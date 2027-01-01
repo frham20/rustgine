@@ -4,10 +4,11 @@
 use super::effect_library::EffectLibrary;
 use crate::{
     ecs::{
-        component::Effect,
+        component::{Effect, ForceField},
         id::{EffectId, EntityId},
         world::World,
     },
+    logic::{Blast, Played},
     renderer::{EffectFrame, EffectInstance},
     scene::SceneLight,
     textures::TextureFiles,
@@ -32,6 +33,16 @@ struct Age {
     ends: Option<f32>,
 }
 
+/// An effect that a logic set off, while it plays.
+struct Blasted {
+    blast: Blast,
+    key: u64,
+    seconds: f32,
+}
+
+/// One that never ends is stopped after this long, and then lets its particles die.
+const ENDLESS_BLAST_S: f32 = 20.0;
+
 /// What a frame moves the effects by and with.
 pub struct EffectStep {
     /// Whether the game plays: it shows only the effects that play on start.
@@ -46,6 +57,10 @@ pub struct EffectStep {
 #[derive(Default)]
 pub struct EffectPlayback {
     controls: HashMap<EntityId, Control>,
+    blasts: Vec<Blasted>,
+    /// Numbers the blasts, to tell them apart.
+    blasted: u64,
+    fields: Vec<vfx::Field>,
     /// Counts the starts and the ends of Play, which start every effect over.
     plays: u32,
     shown: Vec<EffectInstance>,
@@ -84,6 +99,7 @@ impl EffectPlayback {
     /// Called when Play starts and when it ends.
     pub fn play_changed(&mut self) {
         self.plays = self.plays.wrapping_add(1);
+        self.blasts.clear();
     }
 
     /// Collects the effects that the entities of `world` show in a frame, but for those
@@ -102,6 +118,12 @@ impl EffectPlayback {
         self.time_s = (self.time_s + step.seconds) % 3_600.0;
         self.shown.clear();
         self.lights.clear();
+        self.fields.clear();
+        self.fields.extend(
+            world
+                .components::<ForceField>()
+                .filter_map(|(id, field)| Some(field_of(&field, world.world_matrix(id)?))),
+        );
         let playing = step.playing;
         // Those of entities that no longer play are forgotten.
         let mut past = std::mem::take(&mut self.ages);
@@ -162,9 +184,101 @@ impl EffectPlayback {
                 seed: effect.seed,
                 restarts,
                 paused,
+                warm: true,
                 tuning,
             });
         }
+    }
+
+    /// Adds to what `gather` collected the effects that the logics of the game show and
+    /// set off, and what they move particles with.
+    pub fn gather_logics(
+        &mut self,
+        library: &EffectLibrary,
+        played: &[Played],
+        set_off: Vec<Blast>,
+        fields: &[vfx::Field],
+    ) {
+        self.fields.extend_from_slice(fields);
+        for &Played {
+            key,
+            effect,
+            transform,
+            rate,
+        } in played
+        {
+            self.show(library, key, effect, transform, rate, None);
+        }
+        for blast in set_off {
+            self.blasted = self.blasted.wrapping_add(1);
+            self.blasts.push(Blasted {
+                blast,
+                key: Played::key(None, self.blasted),
+                seconds: -self.seconds,
+            });
+        }
+        let mut blasts = std::mem::take(&mut self.blasts);
+        blasts.retain_mut(|blasted| {
+            let Some(entry) = library.get(blasted.blast.effect) else {
+                return false;
+            };
+            blasted.seconds += self.seconds;
+            let longest = (entry.effect.emitters.iter())
+                .map(|emitter| emitter.lifetime_s[1])
+                .fold(0.0, f32::max);
+            let ends = ends_after(&entry.effect);
+            let (end, rate) = match ends {
+                Some(end) => (end, 1.0),
+                None => {
+                    let going = f32::from(u8::from(blasted.seconds < ENDLESS_BLAST_S));
+                    (ENDLESS_BLAST_S + longest, going)
+                }
+            };
+            if blasted.seconds > end {
+                return false;
+            }
+            let Blast { effect, transform } = blasted.blast;
+            let since = Some(blasted.seconds.max(0.0));
+            self.show(library, blasted.key, effect, transform, rate, since);
+            true
+        });
+        self.blasts = blasts;
+    }
+
+    /// Shows an effect of a logic: `since` is how long ago it was set off, if it was.
+    fn show(
+        &mut self,
+        library: &EffectLibrary,
+        key: u64,
+        effect: EffectId,
+        transform: Mat4,
+        rate: f32,
+        since: Option<f32>,
+    ) {
+        let Some(entry) = library.get(effect) else {
+            return;
+        };
+        let seed = (key >> 32) as u32;
+        if let Some(mut light) = entry.effect.light {
+            light.intensity *= rate.min(1.0) * since.map_or(1.0, |s| faded(light.fade_s, s));
+            if light.intensity > 0.0 {
+                self.lights
+                    .push(light_of(light, transform, self.time_s, seed));
+            }
+        }
+        self.shown.push(EffectInstance {
+            key,
+            effect: entry.effect.clone(),
+            transform,
+            seed,
+            restarts: self.plays,
+            paused: false,
+            warm: false,
+            tuning: vfx::Tuning {
+                rate,
+                ..Default::default()
+            },
+        });
     }
 
     /// The lights that the effects of the last `gather` cast.
@@ -177,8 +291,25 @@ impl EffectPlayback {
             instances: &self.shown,
             seconds: self.seconds,
             wind: self.wind,
+            fields: &self.fields,
             textures: Some(&self.textures),
         }
+    }
+}
+
+/// A force field of an entity as the particles take it.
+fn field_of(field: &ForceField, transform: Mat4) -> vfx::Field {
+    let (scale, rotation, at) = transform.to_scale_rotation_translation();
+    let axis = match field.kind {
+        vfx::FieldKind::Wind => Vec3::NEG_Z,
+        vfx::FieldKind::Vortex | vfx::FieldKind::Pull => Vec3::Y,
+    };
+    vfx::Field {
+        kind: field.kind,
+        at,
+        axis: rotation * axis,
+        radius_m: field.radius_m * scale.abs().max_element(),
+        strength: field.strength,
     }
 }
 

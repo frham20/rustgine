@@ -3,13 +3,18 @@
 use super::{find, jeep::Jeep, Context, GameLogic, Player};
 use crate::{
     camera::Camera,
-    ecs::{component::Logic, id::EntityId, world::World},
+    ecs::{
+        component::Logic,
+        id::{EffectId, EntityId},
+        world::World,
+    },
     interface::Input,
     renderer::Models,
     scene::ModelInstance,
     terrain::map::TerrainMap,
+    vfx,
 };
-use glam::Vec2;
+use glam::{Mat4, Vec2};
 
 /// An entity of this name, in any case, gives its model to the Jeep that Play brings.
 const PLAYER: &str = "player";
@@ -20,6 +25,38 @@ pub struct Shown {
     pub models: Vec<ModelInstance>,
     /// The entities whose model a logic shows itself, among `models`.
     pub hidden: Vec<EntityId>,
+    /// The effects that play while a logic shows them, in every frame.
+    pub effects: Vec<Played>,
+    /// The effects that a logic set off in this frame.
+    pub blasts: Vec<Blast>,
+    /// What the logics move particles with.
+    pub fields: Vec<vfx::Field>,
+}
+
+/// An effect that a logic shows where it says, for as long as it does.
+#[derive(Clone, Copy)]
+pub struct Played {
+    /// Tells it from the others from one frame to the next.
+    pub key: u64,
+    pub effect: EffectId,
+    pub transform: Mat4,
+    /// A factor on the particles that are born; 0 leaves those that live.
+    pub rate: f32,
+}
+
+/// An effect that plays once from where it was set off.
+#[derive(Clone, Copy)]
+pub struct Blast {
+    pub effect: EffectId,
+    pub transform: Mat4,
+}
+
+impl Played {
+    /// The key of the effect number `slot` that the logic of `entity` shows.
+    pub fn key(entity: Option<EntityId>, slot: u64) -> u64 {
+        let entity = entity.map_or(0, EntityId::bits);
+        (entity.rotate_left(17) ^ (slot + 1)).wrapping_mul(0x9E37_79B9_7F4A_7C15)
+    }
 }
 
 /// What a frame brings to the game.
@@ -89,6 +126,9 @@ impl Session {
     pub fn update(&mut self, mut tick: Tick) {
         self.shown.models.clear();
         self.shown.hidden.clear();
+        self.shown.effects.clear();
+        self.shown.blasts.clear();
+        self.shown.fields.clear();
         if !std::mem::replace(&mut self.started, true) {
             self.each(&mut tick, |logic, context| logic.start(context));
         }

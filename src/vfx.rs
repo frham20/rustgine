@@ -6,6 +6,7 @@ pub mod file;
 pub mod templates;
 
 use crate::ecs::id::TextureId;
+use glam::Vec3;
 
 pub const MAX_EMITTERS: usize = 8;
 /// The most particles of one emitter that live at once.
@@ -70,6 +71,55 @@ pub enum Sprite {
     Puff,
     /// A round dot with a hard edge.
     Disc,
+}
+
+/// The most force fields that move particles in one frame.
+pub const MAX_FIELDS: usize = 16;
+
+/// How a force field moves the particles within its reach.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum FieldKind {
+    /// Blows them along its axis.
+    #[default]
+    Wind,
+    /// Turns them around its axis.
+    Vortex,
+    /// Pulls them to its middle, or with a strength below 0 pushes them away.
+    Pull,
+}
+
+impl FieldKind {
+    pub const ALL: [Self; 3] = [Self::Wind, Self::Vortex, Self::Pull];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Wind => "Wind",
+            Self::Vortex => "Vortex",
+            Self::Pull => "Pull",
+        }
+    }
+
+    pub fn help(self) -> &'static str {
+        match self {
+            Self::Wind => "Blows the particles the way the entity faces: against its blue axis.",
+            Self::Vortex => "Turns the particles around the green axis of the entity.",
+            Self::Pull => "Pulls the particles to the entity. Below 0 it pushes them away.",
+        }
+    }
+}
+
+/// A force field of the world, as the particles take it. The effect of one fades from
+/// its middle to nothing at its radius.
+#[derive(Clone, Copy, Debug)]
+pub struct Field {
+    pub kind: FieldKind,
+    pub at: Vec3,
+    /// Of length 1.
+    pub axis: Vec3,
+    pub radius_m: f32,
+    /// The speed of the wind or of the vortex, in m/s, or the acceleration of the pull,
+    /// in m/s².
+    pub strength: f32,
 }
 
 /// Which way the square of a particle is turned.

@@ -15,9 +15,9 @@ A logic is code of the game that runs an entity while Play does. It is written i
 
 | Name | Parameters (default) |
 |---|---|
-| Jeep | Driven (yes), Start at the camera (yes), Drop height (0.7 m), Engine torque, Tire grip, Brake force and Spring rate (factors, 1), Steering lock (36°), Top speed (160 km/h), Stability control (yes), Camera distance (7 m) |
-| Biplane | Flown (yes), Start at the camera (yes), Height (500 m), Start speed (198 km/h), Engine power and Engine effects (factors, 1), Mouse sensitivity (1), Stick centering (1.5), Inverted mouse (no), Model turn (180°), Camera distance (18 m) |
-| Huey | Flown (yes), Start at the camera (yes), Start in the air (no), Mouse sensitivity (1), Inverted mouse (no), Model turn (180°), Camera distance (18 m) |
+| Jeep | Driven (yes), Start at the camera (yes), Drop height (0.7 m), Engine torque, Tire grip, Brake force and Spring rate (factors, 1), Steering lock (36°), Top speed (160 km/h), Stability control (yes), Camera distance (7 m), Dust (none) |
+| Biplane | Flown (yes), Start at the camera (yes), Height (500 m), Start speed (198 km/h), Engine power and Engine effects (factors, 1), Mouse sensitivity (1), Stick centering (1.5), Inverted mouse (no), Model turn (180°), Camera distance (18 m), Crash effect (none) |
+| Huey | Flown (yes), Start at the camera (yes), Start in the air (no), Mouse sensitivity (1), Inverted mouse (no), Model turn (180°), Camera distance (18 m), Downwash (none), Crash effect (none) |
 | Spin | Turn speed: yaw, pitch and roll per second (45°, 0, 0) |
 
 ## A game (`Session`)
@@ -25,6 +25,12 @@ A logic is code of the game that runs an entity while Play does. It is written i
 Play makes one logic for each entity that has a Logic component with a known name, in the order of the Scene panel, with the defaults of the code and then the parameters of the entity. The first of them whose `plays` is true gets the keys, the mouse and the camera. **If none does, Play adds a Jeep**, which takes the model of the entity called `player`, in any case, unless that entity already runs a logic; so a scene without any Logic component plays as a Jeep.
 
 At each frame of the game, every `start` runs once, before the first `update`; then the `update`s, in the same order. A logic moves entities through `Context::world`, adds what it draws by itself to `Context::shown` (and hides the model of an entity that it draws), and places the camera if it has `Context::player`.
+
+**Effects and force fields.** A logic does not add entities for what it throws up: it names effects of the library in its parameters and shows them through `Context::shown` ([VFX](VFX.md#in-the-game)):
+
+- `effects`: played where the logic says for as long as it pushes them, each frame, with a factor on the births (0 lets the particles that live go on). The Jeep's **Dust** is under each rear wheel on dry ground, from 1 m/s and in full at 12. The Huey's **Downwash** is on the ground under it, from nothing 25 m up to full near the ground with full power.
+- `blasts`: set off once. The **Crash effect** of the Biplane and of the Huey plays where they crashed.
+- `fields`: force fields for this frame. The rotor of the Huey blows what is under it down, and out along the ground, with or without an effect of its own.
 
 **The scene is put back.** The session keeps a copy of the entities when the game starts and restores it when it ends, or when the window closes: nothing that a logic does is saved or enters the undo history.
 
@@ -66,4 +72,4 @@ impl GameLogic for Lift {
 
 2. Its module and a line of `LOGICS` in `logic.rs`. The editor lists it from there.
 
-A parameter is a flag, a number or three numbers (`Visitor`). Its name is what the map file keeps: renaming one loses the values that entities had for it, and the same for the name of a logic, which shows as missing.
+A parameter is a flag, a number, three numbers or an effect of the library (`Visitor`). Its name is what the map file keeps: renaming one loses the values that entities had for it, and the same for the name of a logic, which shows as missing.

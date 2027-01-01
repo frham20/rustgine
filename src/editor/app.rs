@@ -656,6 +656,11 @@ pub unsafe fn run(host: Host, renderer: &mut Renderer) -> AppResult<()> {
             let shot = measure.as_ref().and_then(|measure| measure.fly_shot());
             let camera = shell.view_camera(&state.entities);
             view_panel::scene_lights(&state.entities, &mut lights);
+            // Taken, so that a frame without a step of the game does not set them off
+            // again.
+            let blasts = (shell.playing.as_mut())
+                .map(|game| std::mem::take(&mut game.shown.blasts))
+                .unwrap_or_default();
             // What the logics of the game show, in place of some of the models of the
             // entities.
             let shown = shell.playing.as_ref().map(|game| &game.shown);
@@ -685,6 +690,11 @@ pub unsafe fn run(host: Host, renderer: &mut Renderer) -> AppResult<()> {
                     textures: state.textures.files().clone(),
                 },
             );
+            if let Some(shown) = shown {
+                shell
+                    .effects
+                    .gather_logics(&state.effects, &shown.effects, blasts, &shown.fields);
+            }
             if on_patch == Some(Workspace::Effects) {
                 let textures = state.textures.files().clone();
                 state

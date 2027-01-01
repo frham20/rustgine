@@ -80,6 +80,9 @@ impl Default for Tuning {
     }
 }
 
+/// A tire this far over the ground still throws it up.
+const CONTACT_M: f32 = 0.12;
+
 /// Where the body is.
 #[derive(Clone, Copy)]
 struct Pose {
@@ -269,6 +272,17 @@ impl Vehicle {
             position: self.previous.position.lerp(self.pose.position, blend),
             rotation: self.previous.rotation.slerp(self.pose.rotation, blend),
         }
+    }
+
+    /// Where the rear tires touch the ground: none for one that is off it.
+    pub fn rear_contacts(&self, ground: &impl Fn(Vec2) -> f32) -> [Option<Vec3>; 2] {
+        let matrix = self.matrix();
+        [&self.wheels[2], &self.wheels[3]].map(|wheel| {
+            let hub = matrix.transform_point3(wheel.rest + Vec3::Y * wheel.travel);
+            let height = ground(Vec2::new(hub.x, hub.z));
+            let off = hub.y - spec::TIRE_RADIUS_M - height;
+            (off < CONTACT_M).then_some(hub.with_y(height))
+        })
     }
 
     /// From the space of the body to the world.

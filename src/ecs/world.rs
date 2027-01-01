@@ -379,7 +379,9 @@ impl World {
             models,
             logics,
             effects,
+            force_fields,
         } = &mut self.columns;
+        force_fields.set(index, None);
         effects.set(index, None);
         cameras.set(index, None);
         lights.set(index, None);
@@ -426,6 +428,7 @@ impl World {
                 models,
                 logics,
                 effects,
+                force_fields,
             } = &mut self.columns;
             let (from, to) = (handle.index as usize, copy.index as usize);
             // A copy of the camera that plays does not play.
@@ -442,6 +445,8 @@ impl World {
             logics.set(to, logic);
             let effect = effects.get(from).copied();
             effects.set(to, effect);
+            let field = force_fields.get(from).copied();
+            force_fields.set(to, field);
         }
         self.entity(copies[&original])
             .map(|entity| entity.id)

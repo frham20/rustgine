@@ -12,7 +12,7 @@ use super::{
 use crate::{
     camera::Camera as EditorCamera,
     ecs::{
-        component::{Camera, Effect, Light, Logic, Model},
+        component::{Camera, Effect, ForceField, Light, Logic, Model},
         id::{EffectId, EntityId, ModelId},
         transform::Transform,
         world::{Error, World, MAX_ENTITIES},
@@ -71,10 +71,11 @@ enum Kind {
     Light,
     Model,
     Effect,
+    ForceField,
 }
 
 /// The kinds, with their names and what they are.
-const KINDS: [(Kind, (&str, &str)); 5] = [
+const KINDS: [(Kind, (&str, &str)); 6] = [
     (
         Kind::Entity,
         ("Entity", "An entity with a transform and nothing else."),
@@ -96,6 +97,13 @@ const KINDS: [(Kind, (&str, &str)); 5] = [
         (
             "Effect",
             "Particles such as a fire, which its properties choose.",
+        ),
+    ),
+    (
+        Kind::ForceField,
+        (
+            "Force field",
+            "Wind, a vortex or a pull that moves the particles around it.",
         ),
     ),
 ];
@@ -444,6 +452,7 @@ fn add(ui: &Ui, state: &mut EditorState, shell: &mut Shell, kind: Kind, parent: 
         Kind::Light => "Light",
         Kind::Model => "Model",
         Kind::Effect => "Effect",
+        Kind::ForceField => "Force field",
     };
     let world = state.edit_entities();
     match world.spawn(name, transform, parent) {
@@ -454,6 +463,7 @@ fn add(ui: &Ui, state: &mut EditorState, shell: &mut Shell, kind: Kind, parent: 
                 Kind::Light => drop(world.insert(id, Light::default())),
                 Kind::Model => drop(world.insert(id, Model::default())),
                 Kind::Effect => drop(world.insert(id, Effect::default())),
+                Kind::ForceField => drop(world.insert(id, ForceField::default())),
             }
             select(state, shell, id);
             reveal(ui, state, shell, id);
@@ -636,6 +646,9 @@ fn kinds(world: &World, id: EntityId) -> String {
     }
     if world.get::<Effect>(id).is_some() {
         kinds.push("Effect");
+    }
+    if world.get::<ForceField>(id).is_some() {
+        kinds.push("Force field");
     }
     kinds.join(", ")
 }

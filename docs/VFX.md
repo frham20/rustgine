@@ -72,12 +72,28 @@ Of an emitter:
 
 The wind is that of the map: **Ground wind** in the Atmosphere group of Properties (1 m/s to begin with). A change to the file of an effect from outside the panel, or a Restart, starts it over.
 
+## Force fields
+
+An entity with the `ForceField` component moves the particles around it, those of every effect. Its effect fades from the entity to nothing at its radius, and its radius follows the scale of the entity.
+
+| Kind | What it does | Strength |
+|---|---|---|
+| Wind | Takes particles along the way the entity faces, its -Z | Speed of the air, m/s |
+| Vortex | Turns them about the +Y of the entity, and holds them on their circle | Speed around, m/s |
+| Pull | Draws them to the entity | Acceleration, m/s² |
+
+A strength below 0 goes the other way: a Pull pushes away. At most 16 fields count in a frame, those of the entities before those of the game. The preview of the Asset Library has none.
+
+## In the game
+
+While Play runs, [logics](LOGIC.md#a-game-session) show effects of their own (dust, downwash, crash) and add force fields. An effect that a logic shows starts without its warm-up; a factor of the logic replaces the births that an entity would set. An effect that a logic sets off plays once; one that never ends is stopped after 20 s.
+
 ## How it runs (`renderer/particles.rs`, `particles.hlsl`)
 
 One buffer of 2²⁰ particles of 48 bytes (48 MB), made when the first effect comes near. Each emitter of each entity has a ring of `max_particles` slots in it; one that finds no room is not shown. Each frame, for at most 256 emitters within their distance, farthest effect first:
 
 1. **Births** (`vfx::Clock`, CPU): how many, from the rate, the bursts and the duration. They take the slots after those of the last ones. An emitter that starts is run `warmup_s` ahead at once, but no more than its longest life.
-2. **`particle_simulate`** (compute, one dispatch an emitter): initialises the newborn slots, spread over the step and along the way the entity came, takes those that follow the entity along with it, and moves the others: buoyancy and gravity, turbulence, drag and wind, the vortex, then the collision with the drawn ground (`terrain_surface.hlsli`) or the sea.
+2. **`particle_simulate`** (compute, one dispatch an emitter): initialises the newborn slots, spread over the step and along the way the entity came, takes those that follow the entity along with it, and moves the others: buoyancy and gravity, turbulence, drag and wind, the force fields that reach the emitter, the vortex, then the collision with the drawn ground (`terrain_surface.hlsli`) or the sea.
 3. **Order** (compute), while an `alpha` emitter is in view and the slots in view are at most 131 072: a key a slot (the distance to the camera), then a bitonic sort from far to near, blocks of 1024 in group memory and the larger passes through the buffer.
 4. **`particle_vs` / `particle_ps`**: a quad a slot that faces the camera, or lies flat (a dead one has no size), in one instanced draw in that order, else in one draw an emitter. The emitters out of the view are moved but not drawn. The colour, opacity and size over the life are 16 samples in the constants of the emitter. The vertex shader lights a `lit` particle at its centre (cascades, cloud shadows, entity lights) and puts the air in front of each particle (`aerial.hlsli`). The pixel shader reads the scene's depth to fade a particle where it meets what is behind it, and fades those at the lens.
 

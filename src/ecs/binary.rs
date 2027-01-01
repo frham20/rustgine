@@ -14,15 +14,15 @@
 //!   model, the identity of the model as `u64` (0 for none) and a `u32` flag for
 //!   its shadows; logic, the name it is registered under (length and bytes, padded as
 //!   the entity's, possibly empty), a `u32` count of parameters, then for each its name
-//!   the same way, a `u32` kind (0 flag, 1 number, 2 vector) and its value: a `u32`, an
-//!   `f32` or three `f32`;
+//!   the same way, a `u32` kind (0 flag, 1 number, 2 vector, 3 effect) and its value: a
+//!   `u32`, an `f32`, three `f32` or the identity of the effect as `u64` (0 for none);
 //! - the length in bytes of the whole section, itself included, as a `u32`. The
 //!   biome before the section takes whatever the file has left, so this last
 //!   word is what says where the section begins.
 
 use super::{
     component::{Camera, Light, LightKind, Logic, Model, Value, MAX_LOGIC_NAME_BYTES, MAX_PARAMS},
-    id::{EntityId, ModelId},
+    id::{EffectId, EntityId, ModelId},
     transform::Transform,
     world::{World, MAX_ENTITIES, MAX_NAME_BYTES},
 };
@@ -36,6 +36,7 @@ const LOGIC: u32 = 16;
 const FLAG: u32 = 0;
 const NUMBER: u32 = 1;
 const VECTOR: u32 = 2;
+const EFFECT: u32 = 3;
 /// The count and the length: a scene without entities.
 pub const MIN_BYTES: usize = 8;
 /// The longest an entity can be: the name at its longest, the transform, the
@@ -122,6 +123,10 @@ pub fn encode(world: &World) -> Vec<u8> {
                     Value::Vector(vector) => {
                         bytes.extend(VECTOR.to_le_bytes());
                         floats(&mut bytes, &vector);
+                    }
+                    Value::Effect(effect) => {
+                        bytes.extend(EFFECT.to_le_bytes());
+                        bytes.extend(effect.map_or(0, EffectId::bits).to_le_bytes());
                     }
                 }
             }
@@ -335,6 +340,7 @@ impl Reader<'_> {
                     finite(self.float()?)?,
                     finite(self.float()?)?,
                 ]),
+                EFFECT => Value::Effect(EffectId::from_bits(self.long()?)),
                 _ => return None,
             };
             if name.is_empty() || logic.get(&name).is_some() {

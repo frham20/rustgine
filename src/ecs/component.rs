@@ -4,7 +4,7 @@
 //! walking the column.
 
 use super::id::{EffectId, ModelId};
-use crate::vfx::Tuning;
+use crate::vfx::{FieldKind, Tuning};
 use std::fmt::Debug;
 
 /// Vertical field of view of a camera, in degrees.
@@ -122,18 +122,40 @@ impl Default for Effect {
     }
 }
 
+/// Moves the particles of the effects around the entity: a fan, a whirl, a draught.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct ForceField {
+    pub kind: FieldKind,
+    /// Its effect fades from the entity to nothing at this distance.
+    pub radius_m: f32,
+    /// See `vfx::Field`. A wind blows along -Z of the entity, a vortex turns about +Y.
+    pub strength: f32,
+}
+
+impl Default for ForceField {
+    fn default() -> Self {
+        Self {
+            kind: FieldKind::Wind,
+            radius_m: 6.0,
+            strength: 6.0,
+        }
+    }
+}
+
 /// The value of a parameter of a logic.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Value {
     Flag(bool),
     Number(f32),
     Vector([f32; 3]),
+    /// A particle effect of the library, or none.
+    Effect(Option<EffectId>),
 }
 
 impl Value {
     fn is_finite(self) -> bool {
         match self {
-            Self::Flag(_) => true,
+            Self::Flag(_) | Self::Effect(_) => true,
             Self::Number(number) => number.is_finite(),
             Self::Vector(vector) => vector.iter().all(|value| value.is_finite()),
         }
@@ -188,6 +210,7 @@ pub struct Columns {
     pub models: Column<Model>,
     pub logics: Column<Logic>,
     pub effects: Column<Effect>,
+    pub force_fields: Column<ForceField>,
 }
 
 /// The components of one kind, by slot.
@@ -327,6 +350,22 @@ impl Component for Effect {
 
     fn clamped(mut self) -> Self {
         self.tuning = self.tuning.clamped();
+        self
+    }
+}
+
+impl Component for ForceField {
+    fn column(columns: &Columns) -> &Column<Self> {
+        &columns.force_fields
+    }
+
+    fn column_mut(columns: &mut Columns) -> &mut Column<Self> {
+        &mut columns.force_fields
+    }
+
+    fn clamped(mut self) -> Self {
+        self.radius_m = self.radius_m.clamp(0.1, 500.0);
+        self.strength = self.strength.clamp(-200.0, 200.0);
         self
     }
 }
