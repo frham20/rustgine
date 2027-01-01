@@ -22,6 +22,7 @@ use crate::{
     vfx::{Field, FieldKind},
 };
 use glam::{Mat4, Quat, Vec2, Vec3};
+use std::f32::consts::TAU;
 
 /// A start at the camera is this far in front of it, so that it is seen.
 const AHEAD_M: f32 = 20.0;
@@ -36,6 +37,11 @@ const ZOOM: f32 = 0.5;
 const WASH_HEIGHT_M: f32 = 25.0;
 /// How fast the air goes down under the rotor, and out along the ground, at full power.
 const WASH_M_S: f32 = 14.0;
+/// Where the effect of the downwash plays: at so many places of a ring of this radius,
+/// with this factor on its births at each.
+const WASH_SPOTS: u64 = 8;
+const WASH_RING_M: f32 = 0.6 * spec::ROTOR_RADIUS_M;
+const WASH_BIRTHS: f32 = 4.0;
 
 /// The helicopter and the camera on it, once the game has started.
 struct Flying {
@@ -287,11 +293,10 @@ impl GameLogic for Huey {
         }
         show(context, flying, worn);
         let place = flying.helicopter.fuselage().position;
-        let ground = under(Vec2::new(place.x, place.z)).height;
         wash(
             context,
             place,
-            ground,
+            &under,
             flying.helicopter.power(),
             self.downwash,
         );
@@ -299,8 +304,15 @@ impl GameLogic for Huey {
 }
 
 /// What the air that the rotor throws down does: it moves the particles around, and
-/// shows `effect` on the ground under the helicopter at `place`.
-fn wash(context: &mut Context, place: Vec3, ground: f32, power: f32, effect: Option<EffectId>) {
+/// shows `effect` on a ring of the ground under the helicopter at `place`.
+fn wash(
+    context: &mut Context,
+    place: Vec3,
+    under: &impl Fn(Vec2) -> Under,
+    power: f32,
+    effect: Option<EffectId>,
+) {
+    let ground = under(Vec2::new(place.x, place.z)).height;
     let near = (1.0 - (place.y - ground) / WASH_HEIGHT_M).clamp(0.0, 1.0);
     let foot = place.with_y(ground);
     context.shown.fields.push(Field {
@@ -319,12 +331,18 @@ fn wash(context: &mut Context, place: Vec3, ground: f32, power: f32, effect: Opt
         strength: -WASH_M_S * power * near,
     });
     if let Some(effect) = effect {
-        context.shown.effects.push(Played {
-            key: Played::key(context.entity, 0),
-            effect,
-            transform: Mat4::from_translation(foot),
-            rate: power * near,
-        });
+        // The effect alone is lost in what the rotor blows around, so that it plays at
+        // several places, with more births at each.
+        for spot in 0..WASH_SPOTS {
+            let angle = TAU * spot as f32 / WASH_SPOTS as f32;
+            let xz = Vec2::new(foot.x, foot.z) + Vec2::from_angle(angle) * WASH_RING_M;
+            context.shown.effects.push(Played {
+                key: Played::key(context.entity, spot),
+                effect,
+                transform: Mat4::from_translation(Vec3::new(xz.x, under(xz).height, xz.y)),
+                rate: power * near * WASH_BIRTHS,
+            });
+        }
     }
 }
 
