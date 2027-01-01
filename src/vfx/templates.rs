@@ -34,7 +34,7 @@ pub const TEMPLATES: [Template; 11] = [
     },
     Template {
         name: "Explosion",
-        help: "One blast: fireball, smoke, debris sparks and a ring of dust.",
+        help: "One blast: fireball, smoke, embers, flying rocks and a ring of dust.",
         make: explosion,
     },
     Template {
@@ -410,8 +410,27 @@ fn explosion() -> Effect {
         distance_m: 300.0,
         ..blast("Embers", 120)
     };
+    let debris = Emitter {
+        offset: [0.0, 0.5, 0.0],
+        shape: shape(ShapeKind::Sphere, 0.5),
+        lifetime_s: [2.0, 4.0],
+        speed: [4.0, 13.0],
+        size_m: [0.08, 0.28],
+        spin_deg: [-540.0, 540.0],
+        gravity: 9.8,
+        drag: 0.25,
+        collision: Collision::Bounce,
+        bounce: 0.3,
+        size_over_life: vec![[0.0, 1.0], [0.85, 1.0], [1.0, 0.0]],
+        spin_over_life: vec![[0.0, 1.0], [0.5, 0.5], [1.0, 0.0]],
+        color_over_life: vec![[0.0, 0.17, 0.13, 0.09]],
+        facing: Facing::Solid,
+        lit: true,
+        distance_m: 400.0,
+        ..blast("Debris", 45)
+    };
     Effect {
-        emitters: vec![ring, smoke, fire, embers],
+        emitters: vec![ring, smoke, fire, embers, debris],
         warmup_s: 0.0,
         light: Some(EffectLight {
             color: [1.0, 0.55, 0.2],

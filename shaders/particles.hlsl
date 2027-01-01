@@ -631,6 +631,99 @@ Drawn particle_vs(uint vertex : SV_VertexID, uint instance : SV_InstanceID) {
     return drawn;
 }
 
+struct Laid {
+    float4 color : SV_Target0;
+    // What the upscaling takes from the new frame, as it has no motion of a particle.
+    float reactive : SV_Target1;
+};
+
+// --- Debris: each particle a small rock. ---
+
+// The 12 corners of an icosahedron, and its 20 faces.
+static const float PHI = 1.618034;
+static const float3 CORNERS[12] = {
+    float3(-1, PHI, 0), float3(1, PHI, 0), float3(-1, -PHI, 0), float3(1, -PHI, 0),
+    float3(0, -1, PHI), float3(0, 1, PHI), float3(0, -1, -PHI), float3(0, 1, -PHI),
+    float3(PHI, 0, -1), float3(PHI, 0, 1), float3(-PHI, 0, -1), float3(-PHI, 0, 1),
+};
+static const uint FACES[60] = {
+    0, 11, 5, 0, 5, 1, 0, 1, 7, 0, 7, 10, 0, 10, 11,
+    1, 5, 9, 5, 11, 4, 11, 10, 2, 10, 7, 6, 7, 1, 8,
+    3, 9, 4, 3, 4, 2, 3, 2, 6, 3, 6, 8, 3, 8, 9,
+    4, 9, 5, 2, 4, 11, 6, 2, 10, 8, 6, 7, 9, 8, 1,
+};
+
+// A corner of the rock of `seed`, from its middle, for a size of 1: pushed in or out,
+// and the whole squashed, so that no two are alike.
+float3 rockCorner(uint seed, uint at) {
+    uint state = scramble(seed ^ (at * 2654435761u));
+    float reach = 0.6 + 0.65 * next(state);
+    uint whole = scramble(seed);
+    float3 squash = float3(1, 0.55 + 0.45 * next(whole), 0.7 + 0.5 * next(whole));
+    return CORNERS[at] * (0.526 * 0.5 * reach) * squash;
+}
+
+Drawn debris_vs(uint vertex : SV_VertexID, uint instance : SV_InstanceID) {
+    Drawn drawn = (Drawn)0;
+    uint index = given.y;
+    Particle particle = particles[given.x + instance];
+    if (!(particle.age < particle.life)) return drawn;
+    float age = saturate(particle.age / particle.life);
+    float size = particle.size * grown(index, age);
+
+    // It turns about an axis of its own.
+    uint random = scramble(particle.seed + 7);
+    float up = next(random) * 2 - 1, around = next(random) * TURN;
+    float level = sqrt(saturate(1 - up * up));
+    float3 axis = float3(level * cos(around), up, level * sin(around));
+    float sine, cosine;
+    sincos(particle.angle, sine, cosine);
+    uint face = vertex / 3;
+    float3 corners[3];
+    for (uint i = 0; i < 3; ++i) {
+        corners[i] = rotated(rockCorner(particle.seed, FACES[face * 3 + i]), axis, sine, cosine) * size;
+    }
+    float3 centre = bent(particle.position);
+    float3 middle = (corners[0] + corners[1] + corners[2]) / 3;
+    float3 normal = normalize(cross(corners[1] - corners[0], corners[2] - corners[0]));
+    if (dot(normal, middle) < 0) normal = -normal;
+
+    drawn.position = mul(viewProjection, float4(centre + corners[vertex % 3], 1));
+    float4 color = coloured(index, age);
+    color.rgb *= emitters[index].motion.w;
+    // A face is lit as a whole, at its middle.
+    float3 world = particle.position + middle;
+    float3 toCamera = normalize(camera.xyz - world);
+    if (emitters[index].look.x > 0) {
+        float irradiance = sun.w * 0.65 * smoothstep(0.0, 0.11, sun.y);
+        float3 light = 0;
+        [branch] if (irradiance > 0) {
+            light = irradiance * float3(1.0, 0.926, 0.82) * 0.35 * saturate(dot(normal, sun.xyz))
+                  * visibility(world, sun.xyz) * cloudVisibility(world);
+        }
+        const float3 skyLight = float3(0.26, 0.30, 0.34), groundLight = float3(0.10, 0.09, 0.07);
+        light += daylightFill() * lerp(groundLight, skyLight, 0.5 + 0.5 * normal.y);
+        float3 lit = color.rgb * light;
+        [branch] if (lightCount > 0) {
+            lit += entityLights(world, normal, toCamera, color.rgb, 0, 0.9, 0.2, false, 0);
+        }
+        color.rgb = lit;
+    }
+    drawn.color = color;
+    float3 direction = -toCamera;
+    float3 horizon = horizonRadiance(direction);
+    drawn.veil = aerialColor(camera.xyz, world, 0, horizon);
+    drawn.through = aerialColor(camera.xyz, world, 1, horizon) - drawn.veil;
+    return drawn;
+}
+
+Laid debris_ps(Drawn drawn) {
+    Laid laid;
+    laid.color = float4(drawn.through * drawn.color.rgb + drawn.veil, 1);
+    laid.reactive = 0.9;
+    return laid;
+}
+
 float speckle(float2 place) {
     int2 cell = (int2)floor(place);
     float2 part = frac(place);
@@ -639,12 +732,6 @@ float speckle(float2 place) {
     float c = corner(int3(cell + int2(0, 1), 0)).x, d = corner(int3(cell + int2(1, 1), 0)).x;
     return lerp(lerp(a, b, part.x), lerp(c, d, part.x), part.y);
 }
-
-struct Laid {
-    float4 color : SV_Target0;
-    // What the upscaling takes from the new frame, as it has no motion of a particle.
-    float reactive : SV_Target1;
-};
 
 Laid particle_ps(Drawn drawn) {
     float3 color = drawn.color.rgb;

@@ -145,6 +145,8 @@ pub enum Facing {
     Flat,
     /// A strip from each particle to the one born before it: a trail in one piece.
     Ribbon,
+    /// Not a picture but a small rock, which hides what is behind it: debris.
+    Solid,
 }
 
 /// What a particle does when it meets the ground or the sea.

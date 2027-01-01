@@ -234,6 +234,8 @@ fn main() {
         ("particle_sort_pass", "cs_6_0"),
         ("particle_vs", "vs_6_0"),
         ("particle_ps", "ps_6_0"),
+        ("debris_vs", "vs_6_0"),
+        ("debris_ps", "ps_6_0"),
     ];
     // Every entry point is its own run of the compiler, and they do not depend
     // on each other: compile them all at once.
@@ -266,7 +268,7 @@ fn main() {
             "shaders/model_preview.hlsl"
         } else if entry.starts_with("model_") {
             "shaders/model.hlsl"
-        } else if entry.starts_with("particle_") {
+        } else if entry.starts_with("particle_") || entry.starts_with("debris_") {
             "shaders/particles.hlsl"
         } else if entry.starts_with("transparency_") {
             "shaders/transparency.hlsl"

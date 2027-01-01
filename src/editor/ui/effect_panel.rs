@@ -37,10 +37,11 @@ const COLLISIONS: [(&str, Collision); 4] = [
     ("Die", Collision::Die),
 ];
 const BLENDS: [(&str, Blend); 2] = [("Additive", Blend::Additive), ("Alpha", Blend::Alpha)];
-const FACINGS: [(&str, Facing); 3] = [
+const FACINGS: [(&str, Facing); 4] = [
     ("Camera", Facing::Camera),
     ("Flat", Facing::Flat),
     ("Ribbon", Facing::Ribbon),
+    ("Solid", Facing::Solid),
 ];
 const SPRITES: [(&str, Sprite); 3] = [
     ("Soft glow", Sprite::Soft),
@@ -734,8 +735,9 @@ impl Fields<'_> {
         choose(ui, &self.id("facing"), &FACINGS, &mut emitter.facing);
         tooltip(
             ui,
-            "The camera, flat on the ground as a ring of dust, or a ribbon: a strip from \
-             each particle to the one born before it, as a trail in one piece.",
+            "The camera, flat on the ground as a ring of dust, a ribbon: a strip from each \
+             particle to the one born before it, as a trail in one piece, or solid: a small \
+             rock that hides what is behind it, for debris.",
         );
         self.flag("Lit", "lit", &mut emitter.lit);
         tooltip(
