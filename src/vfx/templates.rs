@@ -11,7 +11,7 @@ pub struct Template {
     pub make: fn() -> Effect,
 }
 
-pub const TEMPLATES: [Template; 10] = [
+pub const TEMPLATES: [Template; 11] = [
     Template {
         name: "Campfire",
         help: "Flames, sparks and smoke, with their light.",
@@ -61,6 +61,11 @@ pub const TEMPLATES: [Template; 10] = [
         name: "Fireworks",
         help: "Rockets that burst into stars.",
         make: fireworks,
+    },
+    Template {
+        name: "Trail",
+        help: "A glowing ribbon behind what moves.",
+        make: trail,
     },
 ];
 
@@ -653,6 +658,36 @@ fn fireworks() -> Effect {
     };
     Effect {
         emitters: vec![rockets, stars],
+        warmup_s: 0.0,
+        light: None,
+        exposed: ALL_EXPOSED,
+    }
+}
+
+fn trail() -> Effect {
+    let ribbon = Emitter {
+        name: "Ribbon".to_owned(),
+        max_particles: 600,
+        rate: 30.0,
+        per_metre: 3.0,
+        lifetime_s: [1.5, 1.5],
+        speed: [0.0, 0.0],
+        size_m: [0.25, 0.25],
+        turbulence: Turbulence {
+            strength: 0.3,
+            scale_m: 1.5,
+        },
+        wind: 0.3,
+        size_over_life: vec![[0.0, 1.0], [1.0, 0.2]],
+        opacity_over_life: vec![[0.0, 0.9], [1.0, 0.0]],
+        color_over_life: vec![[0.0, 0.4, 0.75, 1.0], [1.0, 0.1, 0.2, 0.8]],
+        intensity: 4.0,
+        facing: Facing::Ribbon,
+        distance_m: 400.0,
+        ..Emitter::default()
+    };
+    Effect {
+        emitters: vec![ribbon],
         warmup_s: 0.0,
         light: None,
         exposed: ALL_EXPOSED,

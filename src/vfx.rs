@@ -143,6 +143,8 @@ pub enum Facing {
     Camera,
     /// Flat on the ground: a ring of dust, a ripple.
     Flat,
+    /// A strip from each particle to the one born before it: a trail in one piece.
+    Ribbon,
 }
 
 /// What a particle does when it meets the ground or the sea.

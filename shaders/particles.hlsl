@@ -39,7 +39,7 @@ struct EmitterData {
     float4 motion;     // Turbulence, one over its size, stretch in seconds, intensity.
     float4 look;       // Lit, additive, the scale of the entity, the force fields (a bit each).
     uint4 picture;     // Place of the texture plus one (0: none), columns, rows, collision.
-    float4 flipbook;   // Times through the pictures over a life, flat on the ground, then unused.
+    float4 flipbook;   // Times through the pictures over a life, flat on the ground, a ribbon, then unused.
     float4 colors[CURVE_SAMPLES]; // Colour and opacity over the life.
     float4 growth[CURVE_SAMPLES / 4]; // The factor on the size over the life.
     // What moved the entity in the step, by rows, for the particles that follow it.
@@ -49,7 +49,10 @@ struct EmitterData {
     float4 path;       // From the emitter to where it was a step ago, then the vortex in radians per second.
     float4 carried;    // The velocity that a birth takes from the entity, then whether particles follow it.
     float4 spins[CURVE_SAMPLES / 4]; // The factor on the spin over the life.
-    float4 spare[5];   // 0: for one born from deaths, births at each, then whether only at hits.
+    // 0: for one born from deaths, births at each, whether only at hits, and the part of
+    // its speed that they take. 1: for a ribbon, the first slot, the slots, and that of
+    // the next birth.
+    float4 spare[5];
 };
 
 // One emitter for the compute shaders, all of those of the frame for the draw.
@@ -480,6 +483,71 @@ float3 lightAt(float3 world, float3 toCamera) {
     return light;
 }
 
+float4 coloured(uint index, float age) {
+    float time = age * (CURVE_SAMPLES - 1);
+    uint at = min((uint)time, CURVE_SAMPLES - 2);
+    return lerp(emitters[index].colors[at], emitters[index].colors[at + 1], time - at);
+}
+
+float grown(uint index, float age) {
+    float time = age * (CURVE_SAMPLES - 1);
+    uint at = min((uint)time, CURVE_SAMPLES - 2);
+    return lerp(emitters[index].growth[at / 4][at % 4], emitters[index].growth[(at + 1) / 4][(at + 1) % 4], time - at);
+}
+
+// The farthest that two births of a ribbon are apart without it being cut, in metres.
+static const float RIBBON_BREAK = 30;
+
+// The slot of a ribbon `steps` births from `slot`: after it, or before it if below 0.
+uint along(uint slot, int steps, uint3 ring) {
+    return ring.x + (slot - ring.x + ring.y + steps) % ring.y;
+}
+
+// Whether the particle of `other` is the one that comes right after that of `one`.
+bool joined(Particle one, Particle other) {
+    float3 apart = other.position - one.position;
+    float reach = dot(apart, apart);
+    return one.age < one.life && other.age < other.life && one.age >= other.age
+        && reach > 1e-8 && reach < RIBBON_BREAK * RIBBON_BREAK;
+}
+
+// The corner `vertex` of the strip from the birth before `slot` to its particle. Where
+// they are, how wide, and which particle of the two is at this corner.
+bool ribbon(uint vertex, uint slot, uint index, out Particle end, out float3 world, out float half_size) {
+    uint3 ring = (uint3)emitters[index].spare[1].xyz;
+    end = particles[slot];
+    world = 0;
+    half_size = 0;
+    // The slot of the next birth holds the oldest, which nothing comes before.
+    if (slot - ring.x == ring.z) return false;
+    uint before = along(slot, -1, ring);
+    Particle older = particles[before];
+    if (!joined(older, end)) return false;
+    // The way of the ribbon at each end is that from its neighbour to its other one, so
+    // that two strips meet without a gap.
+    float3 from = older.position, to = end.position;
+    if (vertex >> 1) {
+        uint next = along(slot, 1, ring);
+        Particle newer = particles[next];
+        if (next - ring.x != ring.z && joined(end, newer)) to = newer.position;
+        from = older.position;
+    } else {
+        end = older;
+        if (before - ring.x != ring.z) {
+            Particle oldest = particles[along(before, -1, ring)];
+            if (joined(oldest, older)) from = oldest.position;
+        }
+    }
+    float age = saturate(end.age / end.life);
+    half_size = 0.5 * end.size * grown(index, age);
+    float3 centre = bent(end.position);
+    float3 side = cross(to - from, camera.xyz - centre);
+    float wide = length(side);
+    side = wide > 1e-6 ? side / wide : float3(1, 0, 0);
+    world = centre + side * ((vertex & 1) ? half_size : -half_size);
+    return true;
+}
+
 Drawn particle_vs(uint vertex : SV_VertexID, uint instance : SV_InstanceID) {
     Drawn drawn = (Drawn)0;
     // Sorted (`given.z`), one draw is for all the emitters. Else there is one for each,
@@ -497,13 +565,18 @@ Drawn particle_vs(uint vertex : SV_VertexID, uint instance : SV_InstanceID) {
     // A strip of two triangles.
     float2 uv = float2(vertex >> 1, vertex & 1) * 2 - 1;
     float age = saturate(particle.age / particle.life);
-    float time = age * (CURVE_SAMPLES - 1);
-    uint at = min((uint)time, CURVE_SAMPLES - 2);
-    float part = time - at;
-    float4 color = lerp(emitters[index].colors[at], emitters[index].colors[at + 1], part);
-    float factor = lerp(emitters[index].growth[at / 4][at % 4],
-                        emitters[index].growth[(at + 1) / 4][(at + 1) % 4], part);
-    float half_size = 0.5 * particle.size * factor;
+    float half_size = 0.5 * particle.size * grown(index, age);
+    bool strip = emitters[index].flipbook.z > 0;
+    float3 ribboned = 0;
+    if (strip) {
+        Particle end;
+        if (!ribbon(vertex, slot, index, end, ribboned, half_size)) return drawn;
+        particle = end;
+        age = saturate(particle.age / particle.life);
+        // The picture goes along each strip, and a round sprite fades to its sides.
+        uv = float2(uv.y, emitters[index].picture.x != 0 ? uv.x : 0);
+    }
+    float4 color = coloured(index, age);
 
     float3 centre = bent(particle.position);
     float3 toCamera = camera.xyz - centre;
@@ -522,7 +595,7 @@ Drawn particle_vs(uint vertex : SV_VertexID, uint instance : SV_InstanceID) {
     float3 above = top * cosine - side * sine;
     float tall = half_size;
     float4 motion = emitters[index].motion;
-    [branch] if (motion.z > 0 && !flat) {
+    [branch] if (motion.z > 0 && !flat && !strip) {
         // Drawn along the way it goes, as far as the camera sees that way.
         float3 across = particle.velocity - forward * dot(particle.velocity, forward);
         float speed = length(across);
@@ -532,7 +605,7 @@ Drawn particle_vs(uint vertex : SV_VertexID, uint instance : SV_InstanceID) {
             tall += 0.5 * speed * motion.z;
         }
     }
-    float3 world = centre + right * (uv.x * half_size) + above * (uv.y * tall);
+    float3 world = strip ? ribboned : centre + right * (uv.x * half_size) + above * (uv.y * tall);
     drawn.position = mul(viewProjection, float4(world, 1));
     drawn.depth = drawn.position.w;
     // A flat one lies close over the ground, which must not fade it away.

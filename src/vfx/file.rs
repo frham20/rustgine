@@ -42,7 +42,11 @@ const SHAPES: [(&str, ShapeKind); 5] = [
     ("disc", ShapeKind::Disc),
     ("cone", ShapeKind::Cone),
 ];
-const FACINGS: [(&str, Facing); 2] = [("camera", Facing::Camera), ("flat", Facing::Flat)];
+const FACINGS: [(&str, Facing); 3] = [
+    ("camera", Facing::Camera),
+    ("flat", Facing::Flat),
+    ("ribbon", Facing::Ribbon),
+];
 const SPACES: [(&str, Space); 3] = [
     ("world", Space::World),
     ("entity", Space::Entity),

@@ -17,7 +17,7 @@ The effect follows the place, the rotation and the scale of its entity: +Y of th
 
 ## In the Asset Library
 
-**Add** › **Effect** makes one from a template: Campfire, Chimney smoke, Sparks, Dust, Explosion, Fountain, Rain, Snow, Fireflies or Fireworks. Rain, Snow and Fireflies are born around the camera: one entity that plays one makes it rain, snow or blink wherever the view goes. Its preview plays it on the test patch, in a light wind, seen from a camera that turns around it (middle button) or flies (right button). **Restart**, **Pause** and **Frame** (Home) are above it; one that ends plays again after a second.
+**Add** › **Effect** makes one from a template: Campfire, Chimney smoke, Sparks, Dust, Explosion, Fountain, Rain, Snow, Fireflies, Fireworks or Trail. Rain, Snow and Fireflies are born around the camera: one entity that plays one makes it rain, snow or blink wherever the view goes. Its preview plays it on the test patch, in a light wind, seen from a camera that turns around it (middle button) or flies (right button). **Restart**, **Pause** and **Frame** (Home) are above it; one that ends plays again after a second.
 
 The panel (`editor/ui/effect_panel.rs`) has the warm-up, what entities can change, the light, and a group for each emitter with all the keys below, which it can add, copy, remove and reorder. The size, spin and opacity over the life are curves, and the colour a gradient: drag a key, double-click to add one, right-click to remove one. A change shows at once, in the preview and in the scene, without starting the effect over; the file is written when the mouse lets go.
 
@@ -64,7 +64,7 @@ Of an emitter:
 | `intensity` | 1 | Factor on the colour; above 1 it is brighter than white |
 | `stretch_s` | 0 | A streak as long as the speed times this. A particle that streaks is turned along its way, not by `spin_deg` |
 | `blend` | `"additive"` | `additive` adds light (fire, sparks), `alpha` covers (smoke, dust) |
-| `facing` | `"camera"` | `camera`: the square of a particle faces it. `flat`: it lies level, as a ring of dust or a ripple |
+| `facing` | `"camera"` | `camera`: the square of a particle faces it. `flat`: it lies level, as a ring of dust or a ripple. `ribbon`: a strip from each particle to the one born before it, as a trail in one piece, as wide as the particles; `spin_deg` and `stretch_s` then mean nothing, a texture runs along each strip, and births 30 m apart are not joined |
 | `lit` | false | Lit by the Sun (and its shadows and those of the clouds), the sky, and the lights of the entities and of the effects, instead of shining by itself |
 | `sprite` | `"soft"` | `soft` glow, `puff` broken up by noise, `disc` with a hard edge |
 | `texture` | none | The identity of a [texture](TEXTURES.md) of the library, its 16 digits in quotes, in place of `sprite`: its colour and its alpha |

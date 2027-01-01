@@ -600,7 +600,7 @@ fn constants(
         flipbook: [
             emitter.flipbook.cycles,
             f32::from(u8::from(emitter.facing == Facing::Flat)),
-            0.0,
+            f32::from(u8::from(emitter.facing == Facing::Ribbon)),
             0.0,
         ],
         colors,
@@ -868,6 +868,13 @@ impl Particles {
                 values.picture[0] = place.map_or(0, |place| place + 1);
             }
             live.head = (live.head + births) % live.capacity;
+            // Where a ribbon ends: its slots, and that of the next birth after these.
+            values.spare[1] = [
+                live.base as f32,
+                live.capacity as f32,
+                live.head as f32,
+                0.0,
+            ];
             live.born = live.born.wrapping_add(births);
             self.work.push(Work {
                 base: live.base,
