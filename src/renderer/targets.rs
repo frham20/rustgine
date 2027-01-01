@@ -5,8 +5,9 @@ use super::{
     layout::{
         BLOOM_LEVELS, BLOOM_RTV, BLOOM_SRV, CLOUD_DISTANCE_RTV, CLOUD_FRESH_RTV, CLOUD_LIMIT_RTV,
         CLOUD_PAST_SRV, CLOUD_RTV, CLOUD_SRV, COLOR_COPY_SRV, COLOR_RTV, COLOR_SRV, DEPTH_DSV,
-        DEPTH_SRV, GBUFFER_RTV, GBUFFER_SRV, GOD_RAYS_DIVISOR, GOD_RAYS_RTV, GOD_RAYS_SRV,
-        GROUND_DEPTH_SRV, REACTIVE_RTV, SAMPLE_STATE, SHADOW_DSV, SHADOW_SRV, WATER_RTV, WATER_SRV,
+        DEPTH_READ_DSV, DEPTH_SRV, GBUFFER_RTV, GBUFFER_SRV, GOD_RAYS_DIVISOR, GOD_RAYS_RTV,
+        GOD_RAYS_SRV, GROUND_DEPTH_SRV, REACTIVE_RTV, SAMPLE_STATE, SHADOW_DSV, SHADOW_SRV,
+        WATER_RTV, WATER_SRV,
     },
     transparency::{self, GlassTargets},
     WIREFRAME_BACKGROUND,
@@ -273,6 +274,13 @@ impl Targets {
         )?;
         label(&depth, "Scene depth", Category::Targets);
         create_depth_views(device, &depth, dsv.cpu(DEPTH_DSV), srv.cpu(DEPTH_SRV));
+        let read_only = D3D12_DEPTH_STENCIL_VIEW_DESC {
+            Format: DEPTH_FORMAT,
+            ViewDimension: D3D12_DSV_DIMENSION_TEXTURE2D,
+            Flags: D3D12_DSV_FLAG_READ_ONLY_DEPTH,
+            ..Default::default()
+        };
+        device.CreateDepthStencilView(&depth, Some(&read_only), dsv.cpu(DEPTH_READ_DSV));
         let (bloom, bloom_sizes) = create_bloom_target(device, rtv, srv, picture)?;
         Ok(Self {
             size: [width, height],

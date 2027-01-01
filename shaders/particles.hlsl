@@ -1,14 +1,15 @@
-// The particles of the effects: a compute shader gives them birth and moves them, then
-// each one is drawn as a quad that faces the camera. One emitter is one dispatch and one
-// draw, over a ring of slots of its own in the buffer: the births take the slots after
-// those of the last ones. See `src/particles.rs`.
+// The particles of the effects: compute shaders give them birth, move them and sort them,
+// then each one is drawn as a quad that faces the camera. An emitter is one dispatch over
+// a ring of slots of its own in the buffer: the births take the slots after those of the
+// last ones. See `src/renderer/particles.rs`.
 
-#include "lighting.hlsli"
+#include "terrain_surface.hlsli"
+#include "aerial.hlsli"
 
 static const uint CURVE_SAMPLES = 16;
 
-// As `Particle` of `src/particles.rs`, 48 bytes. One whose age is past its life is dead,
-// and so is one that has none.
+// As `Particle` of `src/renderer/particles.rs`, 48 bytes. One whose age is past its life
+// is dead, and so is one that has none.
 struct Particle {
     float3 position;
     float age;
@@ -20,8 +21,8 @@ struct Particle {
     uint seed;
 };
 
-// As `EmitterConstants` of `src/particles.rs`.
-cbuffer Emitter : register(b1) {
+// As `EmitterConstants` of `src/renderer/particles.rs`, 768 bytes.
+struct EmitterData {
     // The matrix of the emitter by rows: a row of its axes, then where it is.
     float4 worldX;
     float4 worldY;
@@ -32,21 +33,40 @@ cbuffer Emitter : register(b1) {
     uint4 kind;
     float4 timing;     // Seconds to move by, time for the turbulence, drag, upward pull.
     float4 shape;      // Radius, then the sides of a box.
-    float4 direction;  // Cosine of the spread, then unused.
+    float4 direction;  // Cosine of the spread, the wind that carries (x, z), bounce.
     float4 ranges;     // Lifetime from, to; speed from, to.
     float4 sizes;      // Size from, to; spin from, to in radians per second.
     float4 motion;     // Turbulence, one over its size, stretch in seconds, intensity.
     float4 look;       // Lit, additive, the scale of the entity, then unused.
+    uint4 picture;     // Place of the texture plus one (0: none), columns, rows, collision.
+    float4 flipbook;   // Times through the pictures over a life, then unused.
     float4 colors[CURVE_SAMPLES]; // Colour and opacity over the life.
     float4 growth[CURVE_SAMPLES / 4]; // The factor on the size over the life.
+    float4 spare[14];
 };
 
-static const uint SHAPE_POINT = 0;
+// One emitter for the compute shaders, all of those of the frame for the draw.
+ConstantBuffer<EmitterData> emitter : register(b1);
+StructuredBuffer<EmitterData> emitters : register(t1, space2);
+
+// What a dispatch or a draw is told beside the emitter: see each entry.
+cbuffer Given : register(b2) { uint4 given; }
+
+// A particle in the order of the draw: the square of its distance to the camera, below 0
+// for a dead one, then the place of its emitter and its slot.
+struct Entry {
+    float key;
+    uint id;
+};
+static const uint SLOT_BITS = 20;
+
 static const uint SHAPE_SPHERE = 1;
 static const uint SHAPE_BOX = 2;
 static const uint SHAPE_DISC = 3;
 static const uint SPRITE_SOFT = 0;
 static const uint SPRITE_PUFF = 1;
+static const uint COLLISION_BOUNCE = 1;
+static const uint COLLISION_DIE = 3;
 
 static const float TURN = 6.2831853;
 
@@ -63,7 +83,7 @@ float next(inout uint state) {
 }
 
 float3 turned(float3 local) {
-    return float3(dot(worldX.xyz, local), dot(worldY.xyz, local), dot(worldZ.xyz, local));
+    return float3(dot(emitter.worldX.xyz, local), dot(emitter.worldY.xyz, local), dot(emitter.worldZ.xyz, local));
 }
 
 // A value from -1 to 1 for each axis, smooth over space.
@@ -85,90 +105,253 @@ float3 swirl(float3 place) {
 }
 
 Particle born(uint number) {
-    uint random = scramble(kind.z ^ scramble(number));
+    uint random = scramble(emitter.kind.z ^ scramble(number));
     // A direction on the whole sphere, for the sphere and for a place inside it.
     float up = next(random) * 2 - 1, around = next(random) * TURN;
     float level = sqrt(saturate(1 - up * up));
     float3 outward = float3(level * cos(around), up, level * sin(around));
     float3 place = 0;
     float3 inside = float3(next(random), next(random), next(random));
-    if (kind.x == SHAPE_SPHERE) {
-        place = outward * shape.x * pow(inside.x, 1.0 / 3.0);
-    } else if (kind.x == SHAPE_BOX) {
-        place = (inside - 0.5) * shape.yzw;
-    } else if (kind.x == SHAPE_DISC) {
-        float reach = shape.x * sqrt(inside.x), turn = inside.y * TURN;
+    if (emitter.kind.x == SHAPE_SPHERE) {
+        place = outward * emitter.shape.x * pow(inside.x, 1.0 / 3.0);
+    } else if (emitter.kind.x == SHAPE_BOX) {
+        place = (inside - 0.5) * emitter.shape.yzw;
+    } else if (emitter.kind.x == SHAPE_DISC) {
+        float reach = emitter.shape.x * sqrt(inside.x), turn = inside.y * TURN;
         place = float3(reach * cos(turn), 0, reach * sin(turn));
     }
     // Evenly over the cap of the sphere that the spread leaves around +Y.
-    float height = lerp(1, direction.x, next(random));
+    float height = lerp(1, emitter.direction.x, next(random));
     float flat = sqrt(saturate(1 - height * height)), heading = next(random) * TURN;
-    float3 away = kind.x == SHAPE_SPHERE
-        ? outward
-        : float3(flat * cos(heading), height, flat * sin(heading));
+    float3 away = float3(flat * cos(heading), height, flat * sin(heading));
+    if (emitter.kind.x == SHAPE_SPHERE) away = outward;
 
     Particle particle;
-    particle.position = float3(worldX.w, worldY.w, worldZ.w) + turned(place);
-    particle.velocity = turned(away) * lerp(ranges.z, ranges.w, next(random));
+    particle.position = float3(emitter.worldX.w, emitter.worldY.w, emitter.worldZ.w) + turned(place);
+    particle.velocity = turned(away) * lerp(emitter.ranges.z, emitter.ranges.w, next(random));
     particle.age = 0;
-    particle.life = lerp(ranges.x, ranges.y, next(random));
-    particle.size = lerp(sizes.x, sizes.y, next(random)) * look.z;
-    particle.spin = lerp(sizes.z, sizes.w, next(random));
-    particle.angle = (sizes.z != 0 || sizes.w != 0) ? next(random) * TURN : 0;
+    particle.life = lerp(emitter.ranges.x, emitter.ranges.y, next(random));
+    particle.size = lerp(emitter.sizes.x, emitter.sizes.y, next(random)) * emitter.look.z;
+    particle.spin = lerp(emitter.sizes.z, emitter.sizes.w, next(random));
+    particle.angle = (emitter.sizes.z != 0 || emitter.sizes.w != 0) ? next(random) * TURN : 0;
     particle.seed = random;
     return particle;
 }
 
-void advance(inout Particle particle, float seconds) {
-    float3 pull = float3(0, timing.w, 0);
-    [branch] if (motion.x > 0) {
-        // The swirls rise and drift, so that a still particle is still pushed about.
-        float3 drift = float3(0.31, -0.87, 0.19) * timing.y;
-        pull += swirl(particle.position * motion.y + drift) * motion.x;
+// Keeps a particle over the ground and the sea, as its emitter says.
+void collide(inout Particle particle) {
+    uint mode = emitter.picture.w;
+    [branch] if (mode == 0) return;
+    float4 ground = groundSurface(particle.position.xz);
+    float height = ground.x;
+    float3 normal = ground.yzw;
+    if (waterTint.w > 0.5 && lakeLevel > height) {
+        height = lakeLevel;
+        normal = float3(0, 1, 0);
     }
-    particle.velocity = (particle.velocity + pull * seconds) * exp(-timing.z * seconds);
-    particle.position += particle.velocity * seconds;
+    if (particle.position.y >= height) return;
+    if (mode == COLLISION_DIE) {
+        particle.age = particle.life;
+        return;
+    }
+    particle.position.y = height;
+    float into = dot(particle.velocity, normal);
+    if (into >= 0) return;
+    // Bouncing throws it back with a part of its speed; sliding only takes away what
+    // goes into the ground.
+    if (mode == COLLISION_BOUNCE) {
+        particle.velocity = (particle.velocity - 2 * into * normal) * emitter.direction.w;
+    } else {
+        particle.velocity -= into * normal;
+    }
+}
+
+void advance(inout Particle particle, float seconds) {
+    float3 pull = float3(0, emitter.timing.w, 0);
+    [branch] if (emitter.motion.x > 0) {
+        // The swirls rise and drift, so that a still particle is still pushed about.
+        float3 drift = float3(0.31, -0.87, 0.19) * emitter.timing.y;
+        pull += swirl(particle.position * emitter.motion.y + drift) * emitter.motion.x;
+    }
+    float3 velocity = particle.velocity + pull * seconds;
+    float keep = exp(-emitter.timing.z * seconds);
+    // The drag holds a particle back against the air, which the wind moves. The wind
+    // takes along even a particle that has next to no drag.
+    float2 air = emitter.direction.yz;
+    float along = any(air != 0) ? exp(-max(emitter.timing.z, 0.7) * seconds) : keep;
+    velocity.y *= keep;
+    velocity.xz = air + (velocity.xz - air) * along;
+    particle.velocity = velocity;
+    particle.position += velocity * seconds;
     particle.angle += particle.spin * seconds;
     particle.age += seconds;
+    collide(particle);
 }
 
 RWStructuredBuffer<Particle> slots : register(u0);
 
 [numthreads(64, 1, 1)]
 void particle_simulate(uint3 thread : SV_DispatchThreadID) {
-    uint slot = thread.x, capacity = births.x;
+    uint slot = thread.x, capacity = emitter.births.x;
     if (slot >= capacity) return;
-    uint rank = (slot + capacity - births.y) % capacity;
-    if (rank < births.z) {
-        // The births are spread over the step, so that they do not come in layers.
-        float age = timing.x * (1 - (rank + 0.5) / births.z);
-        Particle particle = born(births.w + rank);
-        advance(particle, age);
+    uint rank = (slot + capacity - emitter.births.y) % capacity;
+    if (rank < emitter.births.z) {
+        // The births are spread over the step, so that they do not come in layers. The
+        // step of an effect that starts is long, and is taken in parts.
+        float age = emitter.timing.x * (1 - (rank + 0.5) / emitter.births.z);
+        Particle particle = born(emitter.births.w + rank);
+        uint parts = clamp((uint)ceil(age * 15), 1u, 64u);
+        [loop] for (uint part = 0; part < parts && particle.age < particle.life; ++part) {
+            advance(particle, age / parts);
+        }
         slots[slot] = particle;
-    } else if (kind.y != 0) {
+    } else if (emitter.kind.y != 0) {
         slots[slot] = (Particle)0;
     } else {
         Particle particle = slots[slot];
-        if (particle.age >= particle.life) return;
-        advance(particle, timing.x);
+        if (particle.age >= particle.life || emitter.timing.x <= 0) return;
+        advance(particle, emitter.timing.x);
         slots[slot] = particle;
     }
 }
 
-StructuredBuffer<Particle> particles : register(t0);
+// --- The order of the draw: the far ones first. ---
+
+RWStructuredBuffer<Entry> keys : register(u1);
+
+// Writes an entry for each slot of an emitter, from `given.x` of the order. Its slots
+// start at `given.y` of the buffer, and it is the emitter `given.z` of the frame.
+[numthreads(64, 1, 1)]
+void particle_keys(uint3 thread : SV_DispatchThreadID) {
+    uint slot = thread.x;
+    if (slot >= emitter.births.x) return;
+    Particle particle = slots[slot];
+    float3 away = particle.position - camera.xyz;
+    Entry entry;
+    entry.key = particle.age < particle.life ? dot(away, away) : -1;
+    entry.id = (given.z << SLOT_BITS) | (given.y + slot);
+    keys[given.x + slot] = entry;
+}
+
+// Fills `given.y` entries from `given.x` with dead ones, up to a power of two.
+[numthreads(64, 1, 1)]
+void particle_pad(uint3 thread : SV_DispatchThreadID) {
+    if (thread.x >= given.y) return;
+    Entry entry;
+    entry.key = -1;
+    entry.id = 0;
+    keys[given.x + thread.x] = entry;
+}
+
+// A bitonic sort, from the largest key to the smallest. A group sorts a block of entries
+// in its own memory; what spans more than a block goes through the buffer.
+static const uint BLOCK = 1024; // As `BLOCK` of `particles.rs`.
+groupshared Entry block[BLOCK];
+
+void order_block(uint a, uint b) {
+    Entry first = block[a], second = block[b];
+    if (first.key < second.key) {
+        block[a] = second;
+        block[b] = first;
+    }
+}
+
+// Orders the pairs half of `height` apart, within each run of `height` of the block.
+void disperse_block(uint pair, uint height) {
+    uint half_height = height / 2;
+    uint first = (pair / half_height) * height + pair % half_height;
+    order_block(first, first + half_height);
+}
+
+void load_block(uint pair, uint start) {
+    block[pair] = keys[start + pair];
+    block[pair + BLOCK / 2] = keys[start + pair + BLOCK / 2];
+}
+
+void store_block(uint pair, uint start) {
+    keys[start + pair] = block[pair];
+    keys[start + pair + BLOCK / 2] = block[pair + BLOCK / 2];
+}
+
+// Sorts a block.
+[numthreads(512, 1, 1)]
+void particle_sort_block(uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID) {
+    uint pair = local.x, start = group.x * BLOCK;
+    load_block(pair, start);
+    for (uint height = 2; height <= BLOCK; height *= 2) {
+        GroupMemoryBarrierWithGroupSync();
+        // The first pass of a height compares each entry with its mirror in the run.
+        uint half_height = height / 2;
+        uint run = (pair / half_height) * height, offset = pair % half_height;
+        order_block(run + offset, run + height - 1 - offset);
+        for (uint smaller = half_height; smaller > 1; smaller /= 2) {
+            GroupMemoryBarrierWithGroupSync();
+            disperse_block(pair, smaller);
+        }
+    }
+    GroupMemoryBarrierWithGroupSync();
+    store_block(pair, start);
+}
+
+// Ends a height that is larger than a block, within each block.
+[numthreads(512, 1, 1)]
+void particle_sort_merge(uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID) {
+    uint pair = local.x, start = group.x * BLOCK;
+    load_block(pair, start);
+    for (uint height = BLOCK; height > 1; height /= 2) {
+        GroupMemoryBarrierWithGroupSync();
+        disperse_block(pair, height);
+    }
+    GroupMemoryBarrierWithGroupSync();
+    store_block(pair, start);
+}
+
+// One pass over the buffer, of the height `given.y`: against the mirror in the run if
+// `given.z` is 0, else half of the height apart.
+[numthreads(64, 1, 1)]
+void particle_sort_pass(uint3 thread : SV_DispatchThreadID) {
+    uint pair = thread.x, height = given.y, half_height = height / 2;
+    uint run = (pair / half_height) * height, offset = pair % half_height;
+    uint a = run + offset;
+    uint b = given.z == 0 ? run + height - 1 - offset : a + half_height;
+    Entry first = keys[a], second = keys[b];
+    if (first.key < second.key) {
+        keys[a] = second;
+        keys[b] = first;
+    }
+}
+
+// --- The draw. ---
+
+StructuredBuffer<Particle> particles : register(t0, space2);
+Texture2D<float> sceneDepth : register(t2, space2);
+StructuredBuffer<Entry> order : register(t3, space2);
+Texture2D<float4> pictures[32] : register(t0, space1); // As `PARTICLE_PICTURES` of `layout.rs`.
+SamplerState pictureSampler : register(s0, space1);
 
 struct Drawn {
     float4 position : SV_Position;
     float2 uv : UV;
     float4 color : COLOR;
+    // The air between the camera and the particle: what it adds, and what it lets through.
+    float3 veil : VEIL;
+    float3 through : THROUGH;
+    float depth : DEPTH; // Along the view, in metres.
+    nointerpolation float soft : SOFT; // How far in front of what is behind it it fades.
     nointerpolation float seed : SEED;
+    nointerpolation uint4 mode : MODE; // Sprite, additive, texture plus one, frame.
+    nointerpolation uint2 grid : GRID;
 };
 
 // The light that a particle without a light of its own gets: the Sun and the sky as on a
-// small cloud, which light from behind goes through, and the lights of the entities.
+// small cloud, which light from behind goes through, and the lights of the entities and
+// of the effects.
 float3 lightAt(float3 world, float3 toCamera) {
     float irradiance = sun.w * 0.65 * smoothstep(0.0, 0.11, sun.y);
-    float3 light = irradiance * float3(1.0, 0.926, 0.82) * 0.2;
+    float3 light = 0;
+    [branch] if (irradiance > 0) {
+        light = irradiance * float3(1.0, 0.926, 0.82) * 0.2 * visibility(world, sun.xyz) * cloudVisibility(world);
+    }
     const float3 skyLight = float3(0.26, 0.30, 0.34), groundLight = float3(0.10, 0.09, 0.07);
     light += daylightFill() * lerp(groundLight, skyLight, 0.75);
     [branch] if (lightCount > 0) {
@@ -177,20 +360,29 @@ float3 lightAt(float3 world, float3 toCamera) {
     return light;
 }
 
-Drawn particle_vs(uint vertex : SV_VertexID, uint slot : SV_InstanceID) {
-    Particle particle = particles[slot];
+Drawn particle_vs(uint vertex : SV_VertexID, uint instance : SV_InstanceID) {
     Drawn drawn = (Drawn)0;
+    // Sorted (`given.z`), one draw is for all the emitters. Else there is one for each,
+    // whose slots start at `given.x` and which is the emitter `given.y`.
+    uint slot = given.x + instance, index = given.y;
+    if (given.z != 0) {
+        Entry entry = order[instance];
+        if (entry.key < 0) return drawn;
+        slot = entry.id & ((1u << SLOT_BITS) - 1);
+        index = entry.id >> SLOT_BITS;
+    }
+    Particle particle = particles[slot];
     // A dead one is a quad of no size.
     if (!(particle.age < particle.life)) return drawn;
-    const float2 corners[6] = {
-        float2(-1, -1), float2(-1, 1), float2(1, 1), float2(-1, -1), float2(1, 1), float2(1, -1),
-    };
-    float2 uv = corners[vertex];
-    float time = saturate(particle.age / particle.life) * (CURVE_SAMPLES - 1);
+    // A strip of two triangles.
+    float2 uv = float2(vertex >> 1, vertex & 1) * 2 - 1;
+    float age = saturate(particle.age / particle.life);
+    float time = age * (CURVE_SAMPLES - 1);
     uint at = min((uint)time, CURVE_SAMPLES - 2);
     float part = time - at;
-    float4 color = lerp(colors[at], colors[at + 1], part);
-    float factor = lerp(growth[at / 4][at % 4], growth[(at + 1) / 4][(at + 1) % 4], part);
+    float4 color = lerp(emitters[index].colors[at], emitters[index].colors[at + 1], part);
+    float factor = lerp(emitters[index].growth[at / 4][at % 4],
+                        emitters[index].growth[(at + 1) / 4][(at + 1) % 4], part);
     float half_size = 0.5 * particle.size * factor;
 
     float3 centre = bent(particle.position);
@@ -199,11 +391,12 @@ Drawn particle_vs(uint vertex : SV_VertexID, uint slot : SV_InstanceID) {
     float3 side = cross(float3(0, 1, 0), forward);
     side = dot(side, side) > 1e-6 ? normalize(side) : float3(1, 0, 0);
     float3 top = cross(forward, side);
-    float angle = particle.angle, sine, cosine;
-    sincos(angle, sine, cosine);
+    float sine, cosine;
+    sincos(particle.angle, sine, cosine);
     float3 right = side * cosine + top * sine;
     float3 above = top * cosine - side * sine;
     float tall = half_size;
+    float4 motion = emitters[index].motion;
     [branch] if (motion.z > 0) {
         // Drawn along the way it goes, as far as the camera sees that way.
         float3 across = particle.velocity - forward * dot(particle.velocity, forward);
@@ -216,11 +409,26 @@ Drawn particle_vs(uint vertex : SV_VertexID, uint slot : SV_InstanceID) {
     }
     float3 world = centre + right * (uv.x * half_size) + above * (uv.y * tall);
     drawn.position = mul(viewProjection, float4(world, 1));
+    drawn.depth = drawn.position.w;
+    drawn.soft = max(half_size, 0.02);
     drawn.uv = uv;
     color.rgb *= motion.w;
-    if (look.x > 0) color.rgb *= lightAt(particle.position, forward);
+    if (emitters[index].look.x > 0) color.rgb *= lightAt(particle.position, forward);
     drawn.color = color;
+
+    float3 along = particle.position - camera.xyz;
+    float3 direction = along / max(length(along), 1e-4);
+    float3 horizon = horizonRadiance(direction);
+    drawn.veil = aerialColor(camera.xyz, particle.position, 0, horizon);
+    drawn.through = aerialColor(camera.xyz, particle.position, 1, horizon) - drawn.veil;
+
     drawn.seed = (particle.seed & 1023) / 8.0;
+    uint4 picture = emitters[index].picture;
+    uint frames = picture.y * picture.z;
+    // A life ends on the last picture rather than back on the first one.
+    uint frame = (uint)(min(age, 0.9999) * emitters[index].flipbook.x * frames) % frames;
+    drawn.mode = uint4(emitters[index].kind.w, emitters[index].look.y > 0, picture.x, frame);
+    drawn.grid = picture.yz;
     return drawn;
 }
 
@@ -240,21 +448,42 @@ struct Laid {
 };
 
 Laid particle_ps(Drawn drawn) {
-    float edge = saturate(1 - dot(drawn.uv, drawn.uv));
+    float3 color = drawn.color.rgb;
     float alpha;
-    if (kind.w == SPRITE_SOFT) {
-        alpha = edge * edge;
-    } else if (kind.w == SPRITE_PUFF) {
-        float2 place = drawn.uv * 2.2 + drawn.seed;
-        float broken = 0.65 * speckle(place) + 0.35 * speckle(place * 2.3);
-        alpha = saturate(edge * edge * (1.25 + 1.4 * broken));
+    if (drawn.mode.z != 0) {
+        float2 cell = float2(drawn.mode.w % drawn.grid.x, drawn.mode.w / drawn.grid.x);
+        float2 uv = (cell + drawn.uv * float2(0.5, -0.5) + 0.5) / drawn.grid;
+        float4 texel = pictures[NonUniformResourceIndex(drawn.mode.z - 1)].Sample(pictureSampler, uv);
+        color *= texel.rgb;
+        alpha = texel.a;
     } else {
-        alpha = smoothstep(0.0, 0.35, edge);
+        float edge = saturate(1 - dot(drawn.uv, drawn.uv));
+        if (drawn.mode.x == SPRITE_SOFT) {
+            alpha = edge * edge;
+        } else if (drawn.mode.x == SPRITE_PUFF) {
+            float2 place = drawn.uv * 2.2 + drawn.seed;
+            float broken = 0.65 * speckle(place) + 0.35 * speckle(place * 2.3);
+            alpha = saturate(edge * edge * (1.25 + 1.4 * broken));
+        } else {
+            alpha = smoothstep(0.0, 0.35, edge);
+        }
     }
     alpha *= drawn.color.a;
+    // Where a particle meets what is behind it, or the camera, it fades instead of being
+    // cut. The sky has no depth.
+    float behind = sceneDepth.Load(int3(drawn.position.xy, 0));
+    if (behind > 0) {
+        float room = depthProjection.y / (behind + depthProjection.x) - drawn.depth;
+        alpha *= saturate(room / drawn.soft);
+    }
+    alpha *= saturate((drawn.depth - 0.15) / 0.5);
+
+    bool additive = drawn.mode.y != 0;
     Laid laid;
-    // Premultiplied: what adds its light covers nothing of what is behind.
-    laid.color = float4(drawn.color.rgb * alpha, look.y > 0 ? 0 : alpha);
+    // Premultiplied: what adds its light covers nothing of what is behind. The air's own
+    // light is already in what is behind, so only what covers brings it again.
+    float3 seen = drawn.through * color + (additive ? 0 : drawn.veil);
+    laid.color = float4(seen * alpha, additive ? 0 : alpha);
     laid.reactive = min(alpha, 0.9);
     return laid;
 }

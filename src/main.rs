@@ -23,7 +23,6 @@ mod logic;
 mod materials;
 mod mcp;
 mod models;
-mod particles;
 mod pipeline;
 mod profiler;
 mod renderer;

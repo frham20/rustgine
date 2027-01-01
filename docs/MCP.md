@@ -21,7 +21,7 @@ There is no password: any program of this computer can connect, and so act on th
 | `generate_terrain`, `get_terrain`, `set_terrain`, `sculpt_terrain` | Generate as the Terrain panel does; heights and a map seen from above; water level, vista; the brushes |
 | `get_ground`, `set_ground`, `paint_ground` | The stack of layers of the ground, their looks, the rules that place them, their order, painting |
 | `edit_trees` | The models of the biomes placed by hand, which the map calls its trees: plant, place one by one, erase |
-| `get_atmosphere`, `set_atmosphere` | Sun, haze, lens, clouds (with their presets), god rays |
+| `get_atmosphere`, `set_atmosphere` | Sun, haze, lens, clouds (with their presets), god rays, ground wind |
 | `get_biome`, `set_biome` | A biome of the map (`map`) or of the library (`asset`); `set_ground` gives a biome to a layer |
 | `list_assets`, `get_asset`, `show_asset` | What the library holds, all about an asset, opening it in its window |
 | `create_asset`, `update_asset`, `rename_asset`, `duplicate_asset`, `delete_asset`, `move_asset`, `edit_folder` | Trees, biomes and materials, the settings of textures (type, compression, mipmaps) and of models (distances, materials), folders |

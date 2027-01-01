@@ -48,6 +48,8 @@ pub(super) const MOVING_SHADOW_DSV: usize = SHADOW_DSV + SHADOW_CASCADES;
 pub(super) const PREVIEW_DSV: usize = MOVING_SHADOW_DSV + 1;
 /// The depth at the size of the picture, when the scene is upscaled.
 pub(super) const PICTURE_DSV: usize = PREVIEW_DSV + 1;
+/// The depth of the scene as it is tested against while a shader reads it.
+pub(super) const DEPTH_READ_DSV: usize = PICTURE_DSV + 1;
 pub(super) const COLOR_SRV: usize = 0;
 pub(super) const SHADOW_SRV: usize = 1;
 /// The shadow map of what moves, bound with the cascades as one table.
@@ -102,6 +104,11 @@ pub(super) const HORIZON_SRV: usize = CLOUD_PAST_SRV + 4;
 pub(super) const WEIGHTED_SRV: usize = HORIZON_SRV + 1;
 /// The lists of their fragments, as `FRAGMENTS_ROOT` binds them.
 pub(super) const FRAGMENTS_UAV: usize = WEIGHTED_SRV + 2;
-pub(super) const OVERLAY_SRV: usize = FRAGMENTS_UAV + 3;
+/// The textures of the particles, a table of `PARTICLE_PICTURES` for each frame slot.
+pub(super) const PARTICLE_PICTURES_SRV: usize = FRAGMENTS_UAV + 3;
+/// The textures that the particles of a scene can wear at once, as the array `pictures`
+/// of `particles.hlsl`.
+pub(super) const PARTICLE_PICTURES: usize = 32;
+pub(super) const OVERLAY_SRV: usize = PARTICLE_PICTURES_SRV + PARTICLE_PICTURES * BUFFER_COUNT;
 
 pub(super) const SAMPLE_STATE: D3D12_RESOURCE_STATES = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;

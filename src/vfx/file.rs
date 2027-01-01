@@ -21,9 +21,12 @@
 //! A value that the file lacks is that of a new emitter, and a number out of its range
 //! comes back into it. A key that is not known is refused.
 
-use super::{Blend, Effect, Emitter, ShapeKind, Sprite, MAX_EMITTERS, MAX_KEYS};
+use super::{
+    Blend, Collision, Effect, EffectLight, Emitter, Flipbook, ShapeKind, Sprite, MAX_EMITTERS,
+    MAX_KEYS, MAX_WARMUP_S,
+};
 use crate::{
-    ecs::id::EffectId,
+    ecs::id::{EffectId, TextureId},
     text_file::{self, Reader},
 };
 use std::{io, path::Path};
@@ -39,6 +42,12 @@ const SHAPES: [(&str, ShapeKind); 4] = [
     ("disc", ShapeKind::Disc),
 ];
 const BLENDS: [(&str, Blend); 2] = [("additive", Blend::Additive), ("alpha", Blend::Alpha)];
+const COLLISIONS: [(&str, Collision); 4] = [
+    ("none", Collision::None),
+    ("bounce", Collision::Bounce),
+    ("slide", Collision::Slide),
+    ("die", Collision::Die),
+];
 const SPRITES: [(&str, Sprite); 3] = [
     ("soft", Sprite::Soft),
     ("puff", Sprite::Puff),
@@ -120,6 +129,16 @@ fn emitter(mut table: Reader) -> Result<Emitter, String> {
         turbulence.number("scale_m", &mut emitter.turbulence.scale_m)?;
         turbulence.finish()?;
     }
+    table.number("wind", &mut emitter.wind)?;
+    choice(&mut table, "collision", &COLLISIONS, &mut emitter.collision)?;
+    table.number("bounce", &mut emitter.bounce)?;
+    emitter.texture = table.identity("texture")?.and_then(TextureId::from_bits);
+    if let Some(mut flipbook) = table.table("flipbook")? {
+        flipbook.count("columns", &mut emitter.flipbook.columns)?;
+        flipbook.count("rows", &mut emitter.flipbook.rows)?;
+        flipbook.number("cycles", &mut emitter.flipbook.cycles)?;
+        flipbook.finish()?;
+    }
     curve_keys(&mut table, "size_over_life", &mut emitter.size_over_life)?;
     curve_keys(
         &mut table,
@@ -142,6 +161,21 @@ fn emitter(mut table: Reader) -> Result<Emitter, String> {
 fn decode(document: &DocumentMut) -> Result<(Option<EffectId>, Effect), String> {
     let mut file = Reader::new(document);
     let id = file.identity("id")?.and_then(EffectId::from_bits);
+    let mut warmup_s = 0.0_f32;
+    file.number("warmup_s", &mut warmup_s)?;
+    let light = match file.table("light")? {
+        Some(mut table) => {
+            let mut light = EffectLight::default();
+            table.numbers("color", &mut light.color)?;
+            table.number("intensity", &mut light.intensity)?;
+            table.number("range_m", &mut light.range_m)?;
+            table.numbers("offset", &mut light.offset)?;
+            table.number("flicker", &mut light.flicker)?;
+            table.finish()?;
+            Some(light.clamped())
+        }
+        None => None,
+    };
     let emitters: Vec<Emitter> = (file.tables("emitters")?.into_iter())
         .map(emitter)
         .collect::<Result<_, _>>()?;
@@ -152,7 +186,12 @@ fn decode(document: &DocumentMut) -> Result<(Option<EffectId>, Effect), String> 
             emitters.len()
         ));
     }
-    Ok((id, Effect { emitters }))
+    let effect = Effect {
+        emitters,
+        warmup_s: warmup_s.clamp(0.0, MAX_WARMUP_S),
+        light,
+    };
+    Ok((id, effect))
 }
 
 /// The effect of a text that was typed or sent, and its identity if it says one.
@@ -208,6 +247,22 @@ fn table(emitter: &Emitter) -> Table {
         ("strength", text_file::number(emitter.turbulence.strength)),
         ("scale_m", text_file::number(emitter.turbulence.scale_m)),
     ]);
+    out["wind"] = text_file::number(emitter.wind);
+    out["collision"] = text_file::text(word(&COLLISIONS, emitter.collision));
+    // Left out where it means nothing.
+    if emitter.collision == Collision::Bounce {
+        out["bounce"] = text_file::number(emitter.bounce);
+    }
+    if let Some(texture) = emitter.texture {
+        out["texture"] = text_file::identity(texture.bits());
+        if emitter.flipbook != Flipbook::default() {
+            out["flipbook"] = inline(&[
+                ("columns", text_file::integer(emitter.flipbook.columns)),
+                ("rows", text_file::integer(emitter.flipbook.rows)),
+                ("cycles", text_file::number(emitter.flipbook.cycles)),
+            ]);
+        }
+    }
     out["size_over_life"] = keys(&emitter.size_over_life);
     out["opacity_over_life"] = keys(&emitter.opacity_over_life);
     out["color_over_life"] = keys(&emitter.color_over_life);
@@ -224,6 +279,16 @@ fn table(emitter: &Emitter) -> Table {
 pub fn document(id: EffectId, effect: &Effect) -> DocumentMut {
     let mut out = text_file::new(VERSION);
     out["id"] = text_file::identity(id.bits());
+    out["warmup_s"] = text_file::number(effect.warmup_s);
+    if let Some(light) = effect.light {
+        let mut table = Table::new();
+        table["color"] = text_file::numbers(&light.color);
+        table["intensity"] = text_file::number(light.intensity);
+        table["range_m"] = text_file::number(light.range_m);
+        table["offset"] = text_file::numbers(&light.offset);
+        table["flicker"] = text_file::number(light.flicker);
+        out["light"] = Item::Table(table);
+    }
     let mut emitters = ArrayOfTables::new();
     for emitter in &effect.emitters {
         emitters.push(table(emitter));

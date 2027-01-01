@@ -45,7 +45,7 @@ Where to start for a change:
 | A material | MATERIALS | `src/materials/`, `src/editor/material_library.rs` |
 | A texture or its compression | TEXTURES | `src/textures/`, `src/editor/texture_library.rs` |
 | A logic of the game | LOGIC | `src/logic.rs`, `src/logic/` |
-| A particle effect | VFX | `src/vfx.rs`, `src/particles.rs`, `shaders/particles.hlsl` |
+| A particle effect | VFX | `src/vfx.rs`, `src/renderer/particles.rs`, `shaders/particles.hlsl` |
 | The Jeep or its driving | VEHICLE | `src/vehicle.rs`, `src/vehicle/` |
 | The biplane or its flight | AIRPLANE | `src/airplane.rs`, `src/airplane/` |
 | The Huey or its flight | HELICOPTER | `src/helicopter.rs`, `src/helicopter/` |

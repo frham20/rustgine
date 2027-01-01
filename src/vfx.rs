@@ -4,6 +4,8 @@
 
 pub mod file;
 
+use crate::ecs::id::TextureId;
+
 pub const MAX_EMITTERS: usize = 8;
 /// The most particles of one emitter that live at once.
 pub const MAX_PARTICLES: u32 = 100_000;
@@ -13,6 +15,8 @@ pub const MAX_NAME_BYTES: usize = 64;
 pub const MAX_KEYS: usize = 8;
 /// The values of a curve that the GPU gets, evenly spaced over the life.
 pub const CURVE_SAMPLES: usize = 16;
+/// The most that an effect is run ahead of its start.
+pub const MAX_WARMUP_S: f32 = 30.0;
 
 /// Where particles are born, around the place of their emitter.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -64,6 +68,75 @@ pub enum Sprite {
     Disc,
 }
 
+/// What a particle does when it meets the ground or the sea.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Collision {
+    /// It goes through.
+    #[default]
+    None,
+    /// It is thrown back, with a part of its speed.
+    Bounce,
+    /// It keeps the part of its speed that goes along the ground.
+    Slide,
+    Die,
+}
+
+/// A grid of pictures in the texture of a particle, shown one after the other.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Flipbook {
+    pub columns: u32,
+    pub rows: u32,
+    /// How many times the pictures are gone through over the life of a particle.
+    pub cycles: f32,
+}
+
+impl Default for Flipbook {
+    fn default() -> Self {
+        Self {
+            columns: 1,
+            rows: 1,
+            cycles: 1.0,
+        }
+    }
+}
+
+/// The light that an effect casts on the scene, as a Point light of an entity does.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct EffectLight {
+    /// Linear red, green and blue, 0 to 1.
+    pub color: [f32; 3],
+    /// As that of a `Light` component.
+    pub intensity: f32,
+    pub range_m: f32,
+    /// From the entity, turned and scaled with it.
+    pub offset: [f32; 3],
+    /// How much the intensity wavers, 0 to 1.
+    pub flicker: f32,
+}
+
+impl Default for EffectLight {
+    fn default() -> Self {
+        Self {
+            color: [1.0, 0.55, 0.2],
+            intensity: 10.0,
+            range_m: 10.0,
+            offset: [0.0, 0.5, 0.0],
+            flicker: 0.0,
+        }
+    }
+}
+
+impl EffectLight {
+    pub fn clamped(mut self) -> Self {
+        self.color = self.color.map(|value| value.clamp(0.0, 1.0));
+        self.intensity = self.intensity.clamp(0.0, 1_000.0);
+        self.range_m = self.range_m.clamp(0.5, 500.0);
+        self.offset = self.offset.map(|value| value.clamp(-100.0, 100.0));
+        self.flicker = self.flicker.clamp(0.0, 1.0);
+        self
+    }
+}
+
 /// One kind of particle of an effect. Lengths are in metres and times in seconds, in the
 /// axes of the world: +Y is up.
 #[derive(Clone, PartialEq, Debug)]
@@ -99,6 +172,14 @@ pub struct Emitter {
     /// The part of its speed that a particle loses, per second.
     pub drag: f32,
     pub turbulence: Turbulence,
+    /// How much of the ground wind of the map carries a particle, 0 to 1.
+    pub wind: f32,
+    pub collision: Collision,
+    /// The part of its speed that a bouncing particle keeps.
+    pub bounce: f32,
+    /// A texture of the library in place of `sprite`, with its alpha.
+    pub texture: Option<TextureId>,
+    pub flipbook: Flipbook,
     /// `[time, factor]` keys, the time from 0 at birth to 1 at death.
     pub size_over_life: Vec<[f32; 2]>,
     pub opacity_over_life: Vec<[f32; 2]>,
@@ -143,6 +224,11 @@ impl Default for Emitter {
                 strength: 0.0,
                 scale_m: 1.0,
             },
+            wind: 0.0,
+            collision: Collision::None,
+            bounce: 0.4,
+            texture: None,
+            flipbook: Flipbook::default(),
             size_over_life: vec![[0.0, 1.0], [1.0, 1.0]],
             opacity_over_life: vec![[0.0, 1.0], [1.0, 0.0]],
             color_over_life: vec![[0.0, 1.0, 1.0, 1.0]],
@@ -218,6 +304,11 @@ impl Emitter {
         self.drag = self.drag.clamp(0.0, 20.0);
         self.turbulence.strength = self.turbulence.strength.clamp(0.0, 100.0);
         self.turbulence.scale_m = self.turbulence.scale_m.clamp(0.05, 1_000.0);
+        self.wind = self.wind.clamp(0.0, 1.0);
+        self.bounce = self.bounce.clamp(0.0, 1.0);
+        self.flipbook.columns = self.flipbook.columns.clamp(1, 64);
+        self.flipbook.rows = self.flipbook.rows.clamp(1, 64);
+        self.flipbook.cycles = self.flipbook.cycles.clamp(0.0, 1_000.0);
         self.size_over_life = keys(self.size_over_life, 20.0);
         self.opacity_over_life = keys(self.opacity_over_life, 1.0);
         self.color_over_life = keys(self.color_over_life, 1.0);
@@ -228,8 +319,8 @@ impl Emitter {
     }
 
     /// No particle is ever farther than this from the place of the entity, before its
-    /// scale, in metres.
-    pub fn reach_m(&self) -> f32 {
+    /// scale, in metres, in a ground wind of `wind_ms`.
+    pub fn reach_m(&self, wind_ms: f32) -> f32 {
         let shape = match self.shape.kind {
             ShapeKind::Point => 0.0,
             ShapeKind::Sphere | ShapeKind::Disc => self.shape.radius,
@@ -248,7 +339,8 @@ impl Emitter {
         }
         let largest = (self.size_over_life.iter()).fold(0.0_f32, |most, key| most.max(key[1]));
         let streak = self.stretch_s * (self.speed[1] + pull * life);
-        shape + offset + thrown + pulled + self.size_m[1] * largest.max(1.0) + streak
+        let carried = self.wind * wind_ms * life;
+        shape + offset + thrown + pulled + carried + self.size_m[1] * largest.max(1.0) + streak
     }
 }
 
@@ -257,6 +349,9 @@ impl Emitter {
 pub struct Effect {
     /// 1 to `MAX_EMITTERS`.
     pub emitters: Vec<Emitter>,
+    /// How far it is run ahead when it starts, so that a fire does not begin empty.
+    pub warmup_s: f32,
+    pub light: Option<EffectLight>,
 }
 
 impl Effect {
@@ -290,6 +385,7 @@ impl Effect {
                 [0.35, 1.0, 0.34, 0.04],
                 [1.0, 0.45, 0.025, 0.0],
             ],
+            wind: 0.25,
             intensity: 1.9,
             stretch_s: 0.14,
             sprite: Sprite::Puff,
@@ -311,6 +407,8 @@ impl Effect {
                 strength: 3.0,
                 scale_m: 0.6,
             },
+            wind: 0.4,
+            collision: Collision::Bounce,
             opacity_over_life: vec![[0.0, 1.0], [0.7, 1.0], [1.0, 0.0]],
             color_over_life: vec![[0.0, 1.0, 0.6, 0.2], [1.0, 1.0, 0.25, 0.03]],
             intensity: 12.0,
@@ -336,6 +434,7 @@ impl Effect {
                 strength: 0.5,
                 scale_m: 1.5,
             },
+            wind: 1.0,
             size_over_life: vec![[0.0, 0.8], [1.0, 3.5]],
             opacity_over_life: vec![[0.0, 0.0], [0.15, 0.3], [0.6, 0.18], [1.0, 0.0]],
             color_over_life: vec![[0.0, 0.16, 0.15, 0.14], [1.0, 0.4, 0.4, 0.42]],
@@ -348,6 +447,14 @@ impl Effect {
         // The smoke is drawn first, behind what shines.
         Self {
             emitters: vec![smoke, flames, sparks],
+            warmup_s: 7.0,
+            light: Some(EffectLight {
+                color: [1.0, 0.48, 0.16],
+                intensity: 14.0,
+                range_m: 14.0,
+                offset: [0.0, 0.7, 0.0],
+                flicker: 0.25,
+            }),
         }
     }
 }

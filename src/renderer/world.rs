@@ -5,13 +5,14 @@
 use super::{
     guides,
     layout::{
-        BUFFER_COUNT, CLOUD_SHADOW_RTV, CLOUD_SHADOW_SIZE, CLOUD_SHADOW_SRV, HORIZON_RTV,
-        HORIZON_SIZE, HORIZON_SRV, MOVING_SHADOW_DSV, MOVING_SHADOW_SRV, OVERLAY_SRV, PICTURE_DSV,
+        BUFFER_COUNT, CLOUD_SHADOW_RTV, CLOUD_SHADOW_SIZE, CLOUD_SHADOW_SRV, DEPTH_READ_DSV,
+        HORIZON_RTV, HORIZON_SIZE, HORIZON_SRV, MOVING_SHADOW_DSV, MOVING_SHADOW_SRV, OVERLAY_SRV,
         REACTIVE_RTV, SAMPLE_STATE, VIEW_RTV,
     },
     map_sync::MapSync,
     models::MovingShadow,
     overlay,
+    particles::Particles,
     presenter::Display,
     road_marks::MarkBuffer,
     scene::RenderScene,
@@ -20,7 +21,6 @@ use super::{
     targets::{create_cloud_targets, create_depth_views, create_shadow, Targets},
     upscaler::Upscaling,
 };
-use crate::particles::Particles;
 use crate::{
     clouds::Drift,
     gpu::*,
@@ -122,7 +122,7 @@ impl World {
         let dsv = Descriptors::new(
             device,
             D3D12_DESCRIPTOR_HEAP_TYPE_DSV,
-            PICTURE_DSV as u32 + 1,
+            DEPTH_READ_DSV as u32 + 1,
         )?;
         let bytes = size_of::<Frame>()
             .next_multiple_of(D3D12_CONSTANT_BUFFER_DATA_PLACEMENT_ALIGNMENT as usize);

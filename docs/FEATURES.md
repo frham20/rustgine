@@ -4,7 +4,7 @@ Defaults are in brackets. The editor's controls are in `editor/ui/settings_panel
 
 ## Atmosphere and lens — `Atmosphere` (`atmosphere.rs`), `LookSettings`, `Animation` (`scene.rs`)
 
-This group, with the place of the Sun, the clouds and the god rays are the atmosphere of the map: they are saved in the file of the map ([TERRAIN](TERRAIN.md#map-files-editormap_textrs-editorheightsrs)), a new map has the defaults, and Undo does not take them back. The editor keeps them in `TerrainMap::atmosphere` and gives them to the renderer when they change (`Renderer::set_atmosphere`). There is no time of day: the Sun stays where it is placed. `Animation` only holds the clocks of the wind.
+This group, the ground wind (speed 0 to 30 m/s (1) and direction, which carries particles), the place of the Sun, the clouds and the god rays are the atmosphere of the map: they are saved in the file of the map ([TERRAIN](TERRAIN.md#map-files-editormap_textrs-editorheightsrs)), a new map has the defaults, and Undo does not take them back. The editor keeps them in `TerrainMap::atmosphere` and gives them to the renderer when they change (`Renderer::set_atmosphere`). There is no time of day: the Sun stays where it is placed. `Animation` only holds the clocks of the wind.
 
 Sun elevation -90 to 90 degrees above the horizon (53.4), Sun azimuth 0 to 360 degrees from +x toward +z, like the wind (212.1), Sun size 0.5 to 3 degrees of diameter (1), Sun glow 0 to 3 (1), haze 0 to 3 (1), sky depth 0 to 1 (0.7), bloom 0 to 1 (0.5), Sun rays 0 to 6 (0.5), ray softness 0 to 1 (0.6), vignette 0 to 1 (0.4), grain 0 to 1 (0.25), curvature 0 to 10 (1: the real Earth, 0: flat). RG: `RG_SUN`, `RG_LOOK`.
 
@@ -44,9 +44,9 @@ Editing a layer makes the preset read "Custom".
 
 Enabled (on; Settings › Lights, saved as `lights_enabled`; off sends none and costs nothing). Point and Spot components light the terrain, trees, grass and what lies under water: 32 at most per frame, the strongest in view; intensity 0 to 1 000 is the irradiance at 1 m in the Sun's unit, range 0.5 to 500 m, a spot's opening 5 to 170°. No shadows, and no light on the water surface, clouds or haze. In the editor view and in Play. RG: `RG_OFF=lights`, `RG_LIGHTS=count,range,intensity` (measurement). See [RENDERING](RENDERING.md#lights-of-the-entities).
 
-## Particle effects — `vfx.rs`, `particles.rs`, `particles.hlsl`
+## Particle effects — `vfx.rs`, `renderer/particles.rs`, `particles.hlsl`
 
-Fire, smoke and sparks of the `Effect` components, moved and drawn by the GPU from `.vfx.toml` files ([VFX](VFX.md)). Settings **Particles** › Enabled; `RG_OFF=particles`.
+Fire, smoke and sparks of the `Effect` components, moved, sorted and drawn by the GPU from `.vfx.toml` files: lit, shadowed, hazed and blown by the ground wind, with textures and flipbooks, a light of their own, and collision with the ground and the sea ([VFX](VFX.md)). Settings **Particles** › Enabled; `RG_OFF=particles`.
 
 ## Water — `WaterSettings` (`scene.rs`), `water.hlsl`, `water.hlsli`
 

@@ -5,7 +5,7 @@
 use super::file_name::{fit_name, free_path, same_name};
 use crate::{
     content,
-    ecs::id::EffectId,
+    ecs::id::{EffectId, TextureId},
     vfx::{file, Effect},
 };
 use std::{
@@ -57,6 +57,20 @@ impl EffectLibrary {
 
     pub fn get(&self, id: EffectId) -> Option<&Entry> {
         self.entries.iter().find(|entry| entry.id == id)
+    }
+
+    /// The names of the effects whose particles wear a texture.
+    pub fn users(&self, texture: TextureId) -> Vec<String> {
+        let wears = |entry: &&Entry| {
+            let emitters = &entry.effect.emitters;
+            emitters
+                .iter()
+                .any(|emitter| emitter.texture == Some(texture))
+        };
+        (self.entries.iter())
+            .filter(wears)
+            .map(|entry| entry.name.clone())
+            .collect()
     }
 
     /// The effect of that name, whatever its case.

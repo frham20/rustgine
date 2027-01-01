@@ -14,6 +14,7 @@ use crate::{
 pub fn draw(ui: &Ui, atmosphere: &mut Atmosphere) {
     if section(ui, "Atmosphere", true) {
         atmosphere_settings(ui, &mut atmosphere.look);
+        ground_wind(ui, atmosphere);
     }
     if section(ui, "Clouds", false) {
         clouds(ui, &mut atmosphere.clouds_enabled, &mut atmosphere.clouds);
@@ -151,6 +152,34 @@ fn atmosphere_settings(ui: &Ui, look: &mut LookSettings) {
         };
     }
     tooltip(ui, "Everything in this group but the place of the Sun.");
+}
+
+fn ground_wind(ui: &Ui, atmosphere: &mut Atmosphere) {
+    ui.separator("Ground wind");
+    let column = value_column(ui, &["Wind direction"]);
+    label(ui, column, "Wind speed");
+    slider(
+        ui,
+        "##ground_wind_speed",
+        0.0,
+        Atmosphere::MAX_GROUND_WIND,
+        "%.1f m/s",
+        &mut atmosphere.ground_wind_speed,
+    );
+    tooltip(
+        ui,
+        "The wind near the ground, which carries smoke and other particles.",
+    );
+    label(ui, column, "Wind direction");
+    slider(
+        ui,
+        "##ground_wind_direction",
+        0.0,
+        360.0,
+        "%.0f deg",
+        &mut atmosphere.ground_wind_direction,
+    );
+    tooltip(ui, "Where it blows to, from +x toward +z.");
 }
 
 fn clouds(ui: &Ui, enabled: &mut bool, sky: &mut CloudSettings) {

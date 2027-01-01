@@ -42,7 +42,7 @@ Dependencies (`Cargo.toml`): `windows`, `glam`, `rayon`, `gpui-kit` (the interfa
 | `src/models.rs`, `src/models/` | Models: the data, the `.model.toml` and `.rgmodel` files, the USD import, the levels of detail that are chosen or made, the atlases of the billboards, the voxels ([MODELS](MODELS.md)) (no Direct3D) |
 | `src/materials.rs`, `src/materials/` | The PBR materials of the library and the `.material.toml` file ([MATERIALS](MATERIALS.md)) (no Direct3D) |
 | `src/vfx.rs`, `src/vfx/` | The particle effects of the library, the `.vfx.toml` file, the births of an emitter ([VFX](VFX.md)) (no Direct3D) |
-| `src/particles.rs` | The particles on the GPU: their buffer, their compute and draw pipelines ([VFX](VFX.md)) |
+| `src/renderer/particles.rs`, `renderer/particles/` | The particles on the GPU: their buffer, their compute, sort and draw pipelines, their textures ([VFX](VFX.md)) |
 | `src/textures.rs`, `src/textures/` | The textures of the library, their mip levels and compression, the `.texture.toml` file ([TEXTURES](TEXTURES.md)) (no Direct3D) |
 | `src/mcp.rs`, `src/mcp/` | The server of the Model Context Protocol, which hands its calls to the editor (`editor/mcp.rs`) ([MCP](MCP.md)) (no Direct3D) |
 | `src/content.rs`, `src/text_file.rs` | The [content folder](CONTENT.md) and its TOML files (no Direct3D) |

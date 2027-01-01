@@ -5,12 +5,14 @@ use super::{
     layout::{
         BLOOM_RTV, BLOOM_SRV, CLOUD_DISTANCE_RTV, CLOUD_FRESH_RTV, CLOUD_LIMIT_RTV,
         CLOUD_NOISE_SRV, CLOUD_PAST_SRV, CLOUD_RTV, CLOUD_SHADOW_RTV, CLOUD_SHADOW_SIZE,
-        CLOUD_SHADOW_SRV, CLOUD_SRV, COLOR_COPY_SRV, COLOR_RTV, COLOR_SRV, DEPTH_DSV, GBUFFER_RTV,
-        GBUFFER_SRV, GOD_RAYS_DIVISOR, GOD_RAYS_RTV, GOD_RAYS_SRV, GRASS_PICTURES,
-        GRASS_PICTURES_SRV, GROUND_PAINT_SRV, GROUND_PICTURES, GROUND_PICTURES_SRV, HORIZON_RTV,
-        HORIZON_SIZE, HORIZON_SRV, LANDFORMS_SRV, MOVING_SHADOW_DSV, REACTIVE_RTV, SAMPLE_STATE,
-        SHADOW_DSV, SHADOW_SRV, TERRAIN_TEXTURES_SRV, UPSCALED_SRV, WATER_RTV, WATER_SRV,
+        CLOUD_SHADOW_SRV, CLOUD_SRV, COLOR_COPY_SRV, COLOR_RTV, COLOR_SRV, DEPTH_DSV,
+        DEPTH_READ_DSV, GBUFFER_RTV, GBUFFER_SRV, GOD_RAYS_DIVISOR, GOD_RAYS_RTV, GOD_RAYS_SRV,
+        GRASS_PICTURES, GRASS_PICTURES_SRV, GROUND_PAINT_SRV, GROUND_PICTURES, GROUND_PICTURES_SRV,
+        HORIZON_RTV, HORIZON_SIZE, HORIZON_SRV, LANDFORMS_SRV, MOVING_SHADOW_DSV, REACTIVE_RTV,
+        SAMPLE_STATE, SHADOW_DSV, SHADOW_SRV, TERRAIN_TEXTURES_SRV, UPSCALED_SRV, WATER_RTV,
+        WATER_SRV,
     },
+    particles::{EffectFrame, Particles, Surroundings},
     presenter::Display,
     scenery,
     shared::Shared,
@@ -23,7 +25,6 @@ use crate::{
     camera::Camera,
     gpu::*,
     grass::GrassGround,
-    particles::{EffectFrame, Particles},
     pipeline::{
         SurfacePass, CASCADE_ROOT, CLOUD_HISTORY_ROOT, CLOUD_SHADOW_ROOT, GRASS_PICTURES_ROOT,
         GROUND_PAINT_ROOT, GROUND_PICTURES_ROOT, HORIZON_ROOT, LANDFORMS_ROOT, PASS_CONSTANT_ROOT,
@@ -531,15 +532,42 @@ impl World {
             SAMPLE_STATE,
             D3D12_RESOURCE_STATE_RENDER_TARGET,
         );
+        // The vertex shader lights each particle and puts the air in front of it.
+        let lit_by = [
+            &self.shadow,
+            &self.moving_shadow,
+            &self.cloud_shadow,
+            &self.horizon,
+        ];
+        for resource in lit_by {
+            transition(list, resource, SAMPLE_STATE, SAMPLE_STATE | SRV);
+        }
+        // The pixel shader reads the depth that the particles are tested against.
+        let read_depth = D3D12_RESOURCE_STATE_DEPTH_READ | SAMPLE_STATE;
+        transition(
+            list,
+            &targets.depth,
+            D3D12_RESOURCE_STATE_DEPTH_WRITE,
+            read_depth,
+        );
         let views = [self.rtv.cpu(COLOR_RTV), self.rtv.cpu(REACTIVE_RTV)];
         if !glass {
             list.ClearRenderTargetView(views[1], &[0.0; 4], None);
         }
-        let depth = self.dsv.cpu(DEPTH_DSV);
+        let depth = self.dsv.cpu(DEPTH_READ_DSV);
         list.OMSetRenderTargets(2, Some(views.as_ptr()), false, Some(&depth));
         gpu.viewport(targets.size[0], targets.size[1]);
         let constants = self.slots[frame_index].constants.GetGPUVirtualAddress();
-        particles.draw(list, frame_index, constants);
+        particles.draw(list, frame_index, constants, &self.srv);
+        transition(
+            list,
+            &targets.depth,
+            read_depth,
+            D3D12_RESOURCE_STATE_DEPTH_WRITE,
+        );
+        for resource in lit_by {
+            transition(list, resource, SAMPLE_STATE | SRV, SAMPLE_STATE);
+        }
         transition(
             list,
             reactive,
@@ -574,7 +602,13 @@ impl World {
             return Ok(false);
         };
         let _zone = gpu.timing.zone(&gpu.list, "Particles: motion");
-        Ok(particles.simulate(&gpu.device, &gpu.list, i, frame, effects)?)
+        let around = Surroundings {
+            frame,
+            constants: self.slots[i].constants.GetGPUVirtualAddress(),
+            heap: &self.srv,
+            terrain: &self.scene.terrain,
+        };
+        Ok(particles.simulate(&gpu.device, &gpu.list, i, around, effects)?)
     }
 
     /// Whether the grass is drawn: not while a layer of the ground is lit up, nor while
@@ -920,7 +954,9 @@ impl World {
         list.SetGraphicsRoot32BitConstant(PASS_CONSTANT_ROOT, levels as u32, 0);
         gpu.viewport(picture[0], picture[1]);
         let accumulating = (self.upscaling.as_ref()).is_some_and(|upscaling| !upscaling.settled());
-        Ok(accumulating || terrain_changed || shadow_plan.behind || self.scene.models.loading())
+        let loading = self.scene.models.loading()
+            || (self.particles.as_ref()).is_some_and(Particles::loading);
+        Ok(accumulating || terrain_changed || shadow_plan.behind || loading)
     }
 
     /// Tone maps the recorded scene into a target of its size, in the format of

@@ -8,14 +8,13 @@ use super::{
     shared::Shared,
     timing::Section,
     world::World,
-    Guide, RenderMode, Renderer, RoadMark,
+    EffectFrame, Guide, RenderMode, Renderer, RoadMark,
 };
 use crate::{
     camera::Camera,
     capture::Readback,
     gpu::transition,
     interface::{Glyphs, Picture, Texture},
-    particles::EffectFrame,
     profiler,
     scene::{Animation, ModelInstance, SceneLight},
     AppResult,

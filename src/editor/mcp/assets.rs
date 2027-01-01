@@ -414,6 +414,7 @@ fn texture_value(state: &EditorState, asset: &Asset) -> Result<Value, String> {
         "source": texture.source,
         "picture_file": state.textures.picture(id),
         "used_by_materials": state.materials.users(id),
+        "used_by_effects": state.effects.users(id),
     }))
 }
 
@@ -912,7 +913,7 @@ pub fn delete(context: &mut Context, args: Args) -> Answer {
             return Err("It has edits that are not saved. Ask the user, then set force.".into());
         }
         let users = match asset {
-            Asset::Texture(id) => state.materials.users(id),
+            Asset::Texture(id) => [state.materials.users(id), state.effects.users(id)].concat(),
             Asset::Material(id) => [state.models.users(id), state.trees_wearing(id)].concat(),
             Asset::Model(id) => model_users(state, id),
             // Nothing refers to a tree: what an export of it became is a model.

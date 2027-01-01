@@ -1,5 +1,5 @@
 //! The air and the sky of a map: where the Sun stands and how it looks, the haze
-//! and the lens, the clouds and the god rays. A map holds one, `TerrainMap::atmosphere`,
+//! and the lens, the clouds, the god rays and the wind on the ground. A map holds one, `TerrainMap::atmosphere`,
 //! and the editor gives it to the renderer. CPU only, no Direct3D.
 
 use crate::{
@@ -16,6 +16,10 @@ pub struct Atmosphere {
     pub clouds: CloudSettings,
     pub god_rays_enabled: bool,
     pub god_rays: GodRaySettings,
+    /// The wind on the ground, which carries particles, in m/s.
+    pub ground_wind_speed: f32,
+    /// Where it blows to in degrees, from +x toward +z, as the wind of the clouds.
+    pub ground_wind_direction: f32,
 }
 
 impl Default for Atmosphere {
@@ -26,6 +30,8 @@ impl Default for Atmosphere {
             clouds: CloudSettings::default(),
             god_rays_enabled: true,
             god_rays: GodRaySettings::default(),
+            ground_wind_speed: 1.0,
+            ground_wind_direction: 30.0,
         }
     }
 }
@@ -38,6 +44,14 @@ fn flag(v: &mut dyn FnMut(&str, Field), key: &str, value: &mut bool) {
 }
 
 impl Atmosphere {
+    pub const MAX_GROUND_WIND: f32 = 30.0;
+
+    /// The wind on the ground as a velocity along x and z, in m/s.
+    pub fn ground_wind(&self) -> [f32; 2] {
+        let (sin, cos) = self.ground_wind_direction.to_radians().sin_cos();
+        [cos, sin].map(|axis| axis * self.ground_wind_speed)
+    }
+
     /// Every number of the atmosphere, in file order, with the range that it
     /// keeps to. It is the only list of them: the file and the clamping read it.
     pub fn visit(&mut self, v: &mut dyn FnMut(&str, Field)) {
@@ -176,6 +190,15 @@ impl Atmosphere {
             "god_rays_intensity",
             Number(&mut rays.intensity, 0.0, GodRaySettings::MAX_INTENSITY),
         );
+        // What was added since the binary files comes after what they hold.
+        v(
+            "ground_wind_speed",
+            Number(&mut self.ground_wind_speed, 0.0, Self::MAX_GROUND_WIND),
+        );
+        v(
+            "ground_wind_direction",
+            Number(&mut self.ground_wind_direction, 0.0, 360.0),
+        );
     }
 
     /// The same atmosphere with every number brought into its range.
@@ -188,9 +211,9 @@ impl Atmosphere {
     }
 }
 
-/// The atmosphere as the `.rgterrain` file keeps it: the numbers of
-/// `Atmosphere::visit`, in its order, one word of four bytes each (`f32`, or `u32`
-/// for a count and a flag).
+/// The atmosphere as the binary `.rgterrain` files kept it: the first `FIELDS` numbers
+/// of `Atmosphere::visit`, in its order, one word of four bytes each (`f32`, or `u32`
+/// for a count and a flag). What was added since keeps its default.
 pub mod binary {
     use super::Atmosphere;
     use crate::trees::params::Field;
@@ -213,6 +236,7 @@ pub mod binary {
             Field::Number(value, ..) => bytes.extend(value.to_le_bytes()),
             Field::Count(value, ..) => bytes.extend(value.to_le_bytes()),
         });
+        bytes.truncate(BYTES);
         bytes
     }
 
@@ -253,7 +277,9 @@ pub mod binary {
         let mut atmosphere = Atmosphere::default();
         let mut finite = true;
         atmosphere.visit(&mut |_, field| {
-            let word = words.next().unwrap_or_default();
+            let Some(word) = words.next() else {
+                return;
+            };
             match field {
                 Field::Number(value, ..) => {
                     *value = f32::from_le_bytes(word);
@@ -273,12 +299,12 @@ pub mod binary {
 mod tests {
     use super::*;
 
-    /// The section has a fixed length in the file.
+    /// The section has a fixed length in the file, which leaves out the ground wind.
     #[test]
     fn the_fields_match_the_file() {
         let mut count = 0;
         Atmosphere::default().visit(&mut |_, _| count += 1);
-        assert_eq!(count, binary::FIELDS);
+        assert_eq!(count, binary::FIELDS + 2);
     }
 
     /// An atmosphere comes back from its words, and a number that is out of range

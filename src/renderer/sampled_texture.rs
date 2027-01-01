@@ -1,9 +1,33 @@
-use crate::gpu::{buffer, resource, transition, upload};
+use crate::{
+    gpu::{buffer, resource, transition, upload},
+    textures::Format,
+};
 use std::mem::ManuallyDrop;
 use windows::{
     core::{Error, Result},
-    Win32::{Foundation::E_INVALIDARG, Graphics::Direct3D12::*},
+    Win32::{
+        Foundation::E_INVALIDARG,
+        Graphics::{Direct3D12::*, Dxgi::Common::*},
+    },
 };
+
+/// The format that samples a cooked texture.
+pub(super) fn dxgi(format: Format, srgb: bool) -> DXGI_FORMAT {
+    let (linear, encoded) = match format {
+        Format::Rgba8 => (DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_FORMAT_R8G8B8A8_UNORM_SRGB),
+        Format::R8 => (DXGI_FORMAT_R8_UNORM, DXGI_FORMAT_R8_UNORM),
+        Format::Bc1 => (DXGI_FORMAT_BC1_UNORM, DXGI_FORMAT_BC1_UNORM_SRGB),
+        Format::Bc3 => (DXGI_FORMAT_BC3_UNORM, DXGI_FORMAT_BC3_UNORM_SRGB),
+        Format::Bc4 => (DXGI_FORMAT_BC4_UNORM, DXGI_FORMAT_BC4_UNORM),
+        Format::Bc5 => (DXGI_FORMAT_BC5_UNORM, DXGI_FORMAT_BC5_UNORM),
+        Format::Bc7 => (DXGI_FORMAT_BC7_UNORM, DXGI_FORMAT_BC7_UNORM_SRGB),
+    };
+    if srgb {
+        encoded
+    } else {
+        linear
+    }
+}
 
 // Box-filter linear data in 2×2 or 2×2×2 blocks. Keep accumulation in integers
 // and round once per output texel so channels stay independent through 1×1.

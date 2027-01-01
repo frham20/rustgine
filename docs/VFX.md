@@ -18,7 +18,16 @@ There is no panel for an effect yet: its file is edited as text, and the view fo
 
 ## The file: `Name.vfx.toml` (`vfx/file.rs`)
 
-`version = 1`, `id` (16 hexadecimal digits, which the maps keep) and 1 to 8 `[[emitters]]`, each one kind of particle. A key that is left out takes the value of a new emitter, a number out of range comes back into it, and a key that is not known is refused. Lengths are in metres and times in seconds.
+`version = 1`, `id` (16 hexadecimal digits, which the maps keep), `warmup_s`, an optional `[light]` and 1 to 8 `[[emitters]]`, each one kind of particle. A key that is left out takes the value of a new emitter, a number out of range comes back into it, and a key that is not known is refused. Lengths are in metres and times in seconds.
+
+Of the effect:
+
+| Key | Left out | Meaning |
+|---|---|---|
+| `warmup_s` | 0 | How far the effect is run ahead when it starts, 0 to 30, so that a fire does not begin empty. An explosion wants 0 |
+| `[light]` | none | The light that it casts on the scene, as a Point light: `color` (`[1, 0.55, 0.2]`), `intensity` (10), `range_m` (10), `offset` from the entity (`[0, 0.5, 0]`) and `flicker`, 0 to 1 (0). It goes out with the last particle of an effect that ends |
+
+Of an emitter:
 
 | Key | New emitter | Meaning |
 |---|---|---|
@@ -35,31 +44,44 @@ There is no panel for an effect yet: its file is edited as text, and the view fo
 | `gravity`, `buoyancy` | 0, 0 | Accelerations down and up, m/s² |
 | `drag` | 0 | The part of its speed that a particle loses per second |
 | `turbulence` | `{ strength = 0, scale_m = 1 }` | Swirls: an acceleration and the size of them |
+| `wind` | 0 | How much of the ground wind of the map carries a particle, 0 to 1 |
+| `collision`, `bounce` | `"none"`, 0.4 | What a particle does on the ground and the sea: `bounce` (keeping the part `bounce` of its speed), `slide` or `die` |
 | `size_over_life`, `opacity_over_life` | constant, fading | Up to 8 `[time, factor]` keys, time from 0 at birth to 1 at death |
 | `color_over_life` | white | Up to 8 `[time, r, g, b]` keys, linear |
 | `intensity` | 1 | Factor on the colour; above 1 it is brighter than white |
 | `stretch_s` | 0 | A streak as long as the speed times this. A particle that streaks is turned along its way, not by `spin_deg` |
 | `blend` | `"additive"` | `additive` adds light (fire, sparks), `alpha` covers (smoke, dust) |
-| `lit` | false | Lit by the Sun, the sky and the entities' lights instead of shining by itself |
-| `sprite` | `"soft"` | `soft` glow, `puff` broken up by noise, `disc` with a hard edge. Pictures of the library come later |
+| `lit` | false | Lit by the Sun (and its shadows and those of the clouds), the sky, and the lights of the entities and of the effects, instead of shining by itself |
+| `sprite` | `"soft"` | `soft` glow, `puff` broken up by noise, `disc` with a hard edge |
+| `texture` | none | The identity of a [texture](TEXTURES.md) of the library, its 16 digits in quotes, in place of `sprite`: its colour and its alpha |
+| `flipbook` | `{ columns = 1, rows = 1, cycles = 1 }` | A grid of pictures in the texture, read row by row, `cycles` times over the life of a particle |
 | `distance_m` | 200 | Beyond it the emitter is neither moved nor drawn, and starts empty when it comes back |
 
-## How it runs (`particles.rs`, `particles.hlsl`)
+The wind is that of the map: **Ground wind** in the Atmosphere group of Properties (1 m/s to begin with). A change to the file of an effect, or a Restart, starts it over.
+
+## How it runs (`renderer/particles.rs`, `particles.hlsl`)
 
 One buffer of 2²⁰ particles of 48 bytes (48 MB), made when the first effect comes near. Each emitter of each entity has a ring of `max_particles` slots in it; one that finds no room is not shown. Each frame, for at most 256 emitters within their distance, farthest effect first:
 
-1. **Births** (`vfx::Clock`, CPU): how many, from the rate, the bursts and the duration. They take the slots after those of the last ones.
-2. **`particle_simulate`** (compute, one dispatch an emitter): initialises the newborn slots, spread over the step, and moves the others: buoyancy and gravity, turbulence, drag.
-3. **`particle_vs` / `particle_ps`**: one instanced draw an emitter, a quad a slot that faces the camera (a dead one has no size). The emitters out of the view are moved but not drawn. The colour, opacity and size over the life are 16 samples in the constants of the emitter.
+1. **Births** (`vfx::Clock`, CPU): how many, from the rate, the bursts and the duration. They take the slots after those of the last ones. An emitter that starts is run `warmup_s` ahead at once, but no more than its longest life.
+2. **`particle_simulate`** (compute, one dispatch an emitter): initialises the newborn slots, spread over the step, and moves the others: buoyancy and gravity, turbulence, drag and wind, then the collision with the drawn ground (`terrain_surface.hlsli`) or the sea.
+3. **Order** (compute), while an `alpha` emitter is in view and the slots in view are at most 131 072: a key a slot (the distance to the camera), then a bitonic sort from far to near, blocks of 1024 in group memory and the larger passes through the buffer.
+4. **`particle_vs` / `particle_ps`**: a quad a slot that faces the camera (a dead one has no size), in one instanced draw in that order, else in one draw an emitter. The emitters out of the view are moved but not drawn. The colour, opacity and size over the life are 16 samples in the constants of the emitter. The vertex shader lights a `lit` particle at its centre (cascades, cloud shadows, entity lights) and puts the air in front of each particle (`aerial.hlsli`). The pixel shader reads the scene's depth to fade a particle where it meets what is behind it, and fades those at the lens.
 
 The draw comes after the lighting and the transparent surfaces, over the scene, tested against its depth without writing it. One blend does both kinds: the colour is premultiplied, and an additive particle covers nothing. The particles also write the mask by which FSR takes what moved from the new frame ([RENDERING](RENDERING.md)).
+
+A texture is read on a thread of its own the first time that an emitter near enough wears it (the [cache](CONTENT.md#the-cache-cachers) may have to compress it), and the emitter shows its `sprite` until then. A scene's particles wear at most 32 textures at once.
+
+The light of an effect is one of the lights of the scene ([ENTITIES](ENTITIES.md)): it counts among the 32 of a frame.
 
 A capture (`--capture`) moves the effects by 1/60 s a frame.
 
 ## Limits
 
-- Particles are drawn in the order of their slots, not sorted, which only shows where `alpha` particles of different colours overlap.
+- Past 131 072 slots in view, particles are no longer sorted, which shows where `alpha` particles of different emitters overlap.
 - Transparent surfaces are behind or in front as a whole: particles are drawn after them.
-- No shadow, cast or received, no haze, no soft edge where a particle meets the ground, no collision, no wind, and an effect gives no light: these are the next step.
+- Particles cast no shadow and take none from their own effect; the shadow they receive is looked up at their centre.
+- Collision is with the ground and the sea only: lakes, rivers, roads, models and objects let particles through.
+- The textures of particles are not watched: a change to one is seen once the editor reads the textures again.
 - Depth of field blurs a particle as what is behind it.
 - The runtime (without the editor) plays none.

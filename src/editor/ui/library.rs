@@ -1007,7 +1007,7 @@ fn delete_dialog(
     if (library.users.as_ref()).is_none_or(|(counted, _)| *counted != asset) {
         let users = match &asset {
             Asset::Material(id) => state.models.users(*id).len() + state.trees_wearing(*id).len(),
-            Asset::Texture(id) => state.materials.users(*id).len(),
+            Asset::Texture(id) => state.materials.users(*id).len() + state.effects.users(*id).len(),
             _ => 0,
         };
         library.users = Some((asset.clone(), users));
@@ -1062,8 +1062,8 @@ fn delete_dialog(
             Asset::Texture(id) => {
                 if users > 0 {
                     let wear = match users {
-                        1 => "material wears",
-                        _ => "materials wear",
+                        1 => "material or effect wears",
+                        _ => "materials and effects wear",
                     };
                     ui.text_wrapped(format!("{users} {wear} it, and would be drawn without it."));
                 }

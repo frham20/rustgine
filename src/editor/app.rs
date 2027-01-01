@@ -2,6 +2,7 @@
 //! of the Asset Library, while it is open.
 
 use super::{
+    effect_playback::EffectStep,
     map_text,
     material_library::PREVIEW_SPHERE,
     mcp::{Context, Mcp},
@@ -668,14 +669,22 @@ pub unsafe fn run(host: Host, renderer: &mut Renderer) -> AppResult<()> {
                 &state.entities,
                 &state.effects,
                 shown.map_or(&[], |shown| &shown.hidden),
-                shell.playing.is_some(),
-                // A capture does not depend on how long its frames took.
-                if capture.is_some() {
-                    1.0 / 60.0
-                } else {
-                    seconds.min(0.1)
+                EffectStep {
+                    playing: shell.playing.is_some(),
+                    // A capture does not depend on how long its frames took.
+                    seconds: if capture.is_some() {
+                        1.0 / 60.0
+                    } else {
+                        seconds.min(0.1)
+                    },
+                    wind: state.map.atmosphere.ground_wind(),
+                    textures: state.textures.files().clone(),
                 },
             );
+            // Their light goes with the particles, which the settings can turn off.
+            if renderer.effects().particles {
+                lights.extend_from_slice(shell.effects.lights());
+            }
             models.extend(shell.dropping.clone());
             models.extend(shown.iter().flat_map(|shown| shown.models.iter().cloned()));
             let kind = shell.library.workspace;

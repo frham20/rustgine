@@ -227,6 +227,11 @@ fn main() {
         ("motion_model_ps", "ps_6_0"),
         ("picture_depth_ps", "ps_6_0"),
         ("particle_simulate", "cs_6_0"),
+        ("particle_keys", "cs_6_0"),
+        ("particle_pad", "cs_6_0"),
+        ("particle_sort_block", "cs_6_0"),
+        ("particle_sort_merge", "cs_6_0"),
+        ("particle_sort_pass", "cs_6_0"),
         ("particle_vs", "vs_6_0"),
         ("particle_ps", "ps_6_0"),
     ];

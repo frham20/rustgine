@@ -4,14 +4,36 @@
 use super::effect_library::EffectLibrary;
 use crate::{
     ecs::{component::Effect, id::EntityId, world::World},
-    particles::{EffectFrame, EffectInstance},
+    renderer::{EffectFrame, EffectInstance},
+    scene::SceneLight,
+    textures::TextureFiles,
+    vfx,
 };
-use std::collections::HashMap;
+use glam::{Mat4, Vec3};
+use std::{collections::HashMap, sync::Arc};
 
 #[derive(Clone, Copy, Default)]
 struct Control {
     restarts: u32,
     paused: bool,
+}
+
+/// How long an effect has played, for its light to go out when it ends.
+#[derive(Clone, Copy)]
+struct Age {
+    restarts: u32,
+    seconds: f32,
+}
+
+/// What a frame moves the effects by and with.
+pub struct EffectStep {
+    /// Whether the game plays: it shows only the effects that play on start.
+    pub playing: bool,
+    pub seconds: f32,
+    /// The ground wind of the map, in metres per second along x and z.
+    pub wind: [f32; 2],
+    /// Where the textures that emitters name are.
+    pub textures: Arc<TextureFiles>,
 }
 
 #[derive(Default)]
@@ -20,7 +42,14 @@ pub struct EffectPlayback {
     /// Counts the starts and the ends of Play, which start every effect over.
     plays: u32,
     shown: Vec<EffectInstance>,
+    ages: HashMap<EntityId, Age>,
     seconds: f32,
+    wind: [f32; 2],
+    textures: Arc<TextureFiles>,
+    /// The lights of the effects that `gather` found.
+    lights: Vec<SceneLight>,
+    /// Seconds that the flicker of the lights moves by.
+    time_s: f32,
 }
 
 impl EffectPlayback {
@@ -43,42 +72,126 @@ impl EffectPlayback {
         self.plays = self.plays.wrapping_add(1);
     }
 
-    /// Collects the effects that the entities of `world` show in a frame of `seconds`,
-    /// but for those of the entities `without`. The game, while it plays, shows those
-    /// that play on start.
+    /// Collects the effects that the entities of `world` show in a frame, but for those
+    /// of the entities `without`, and their lights.
     pub fn gather(
         &mut self,
         world: &World,
         library: &EffectLibrary,
         without: &[EntityId],
-        playing: bool,
-        seconds: f32,
+        step: EffectStep,
     ) {
-        self.seconds = seconds;
+        self.seconds = step.seconds;
+        self.wind = step.wind;
+        self.textures = step.textures;
+        // It starts over every hour, long before a float loses the flicker.
+        self.time_s = (self.time_s + step.seconds) % 3_600.0;
         self.shown.clear();
+        self.lights.clear();
+        let playing = step.playing;
+        // Those of entities that no longer play are forgotten.
+        let mut past = std::mem::take(&mut self.ages);
         let effects = world
             .components::<Effect>()
-            .filter(|(id, effect)| !without.contains(id) && (effect.play_on_start || !playing))
-            .filter_map(|(id, effect)| {
-                let entry = library.get(effect.effect?)?;
-                let control = self.controls.get(&id).copied().unwrap_or_default();
-                Some(EffectInstance {
-                    key: id.bits(),
-                    effect: entry.effect.clone(),
-                    transform: world.world_matrix(id)?,
-                    seed: effect.seed,
-                    // Each is a count that only grows, so their sum changes with either.
-                    restarts: self.plays.wrapping_add(control.restarts),
-                    paused: control.paused && !playing,
-                })
+            .filter(|(id, effect)| !without.contains(id) && (effect.play_on_start || !playing));
+        for (id, effect) in effects {
+            let Some(entry) = effect.effect.and_then(|effect| library.get(effect)) else {
+                continue;
+            };
+            let Some(transform) = world.world_matrix(id) else {
+                continue;
+            };
+            let control = self.controls.get(&id).copied().unwrap_or_default();
+            // Each is a count that only grows, so their sum changes with either.
+            let restarts = self.plays.wrapping_add(control.restarts);
+            let paused = control.paused && !playing;
+            let mut age = past
+                .remove(&id)
+                .filter(|age| age.restarts == restarts)
+                .unwrap_or(Age {
+                    restarts,
+                    seconds: -step.seconds,
+                });
+            if !paused {
+                age.seconds += step.seconds;
+            }
+            self.ages.insert(id, age);
+            let played = age.seconds.max(0.0) + entry.effect.warmup_s;
+            if let Some(light) = entry.effect.light {
+                if ends_after(&entry.effect).is_none_or(|end| played < end) {
+                    let time = if paused { 0.0 } else { self.time_s };
+                    let seed = effect.seed.wrapping_add(id.bits() as u32);
+                    self.lights.push(light_of(light, transform, time, seed));
+                }
+            }
+            self.shown.push(EffectInstance {
+                key: id.bits(),
+                effect: entry.effect.clone(),
+                transform,
+                seed: effect.seed,
+                restarts,
+                paused,
             });
-        self.shown.extend(effects);
+        }
+    }
+
+    /// The lights that the effects of the last `gather` cast.
+    pub fn lights(&self) -> &[SceneLight] {
+        &self.lights
     }
 
     pub fn frame(&self) -> EffectFrame<'_> {
         EffectFrame {
             instances: &self.shown,
             seconds: self.seconds,
+            wind: self.wind,
+            textures: Some(&self.textures),
         }
+    }
+}
+
+/// When the last particle of an effect is gone, in seconds from its start, or `None` for
+/// one that never ends.
+fn ends_after(effect: &vfx::Effect) -> Option<f32> {
+    effect.emitters.iter().try_fold(0.0_f32, |end, emitter| {
+        let finite = emitter.duration_s > 0.0 && !emitter.loops;
+        finite.then(|| end.max(emitter.duration_s + emitter.lifetime_s[1]))
+    })
+}
+
+/// The light of an effect as the renderer takes it, `time_s` seconds into its flicker.
+fn light_of(light: vfx::EffectLight, transform: Mat4, time_s: f32, seed: u32) -> SceneLight {
+    // Three waves that do not line up, so that the flicker is not seen to repeat.
+    let phase = (seed % 1_000) as f32;
+    let wave = |rate: f32| (time_s * rate + phase).sin();
+    let flicker = 0.5 * wave(11.3) + 0.3 * wave(23.7) + 0.2 * wave(5.1);
+    let scale = transform.x_axis.truncate().length();
+    SceneLight {
+        position: transform.transform_point3(Vec3::from(light.offset)),
+        color: light.color,
+        intensity: light.intensity * (1.0 + light.flicker * flicker),
+        range_m: light.range_m * scale,
+        spot: None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ends_after;
+    use crate::vfx::{Effect, Emitter};
+
+    #[test]
+    fn an_effect_ends_once_each_emitter_has() {
+        let mut effect = Effect::campfire();
+        assert_eq!(ends_after(&effect), None);
+        let short = Emitter {
+            duration_s: 1.0,
+            loops: false,
+            lifetime_s: [0.5, 2.0],
+            ..Emitter::default()
+        };
+        effect.emitters = vec![short.clone(), short];
+        effect.emitters[1].duration_s = 4.0;
+        assert_eq!(ends_after(&effect), Some(6.0));
     }
 }

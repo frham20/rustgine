@@ -7,7 +7,7 @@ use crate::{
     cache,
     ecs::id::TextureId,
     gpu::{label, texture, Descriptors},
-    renderer::sampled_texture::upload_mips,
+    renderer::sampled_texture::{dxgi, upload_mips},
     textures::{cook::Cooked, Format, TextureFiles},
 };
 use std::{
@@ -15,10 +15,7 @@ use std::{
     path::PathBuf,
     sync::{Arc, Weak},
 };
-use windows::{
-    core::Result,
-    Win32::Graphics::{Direct3D12::*, Dxgi::Common::*},
-};
+use windows::{core::Result, Win32::Graphics::Direct3D12::*};
 
 /// A texture that can be sampled.
 pub(super) struct GpuTexture {
@@ -83,23 +80,6 @@ impl TextureCache {
         self.held.insert(id, (file.revision, Arc::downgrade(&made)));
         uploads.push(upload);
         Ok(made)
-    }
-}
-
-fn dxgi(format: Format, srgb: bool) -> DXGI_FORMAT {
-    let (linear, encoded) = match format {
-        Format::Rgba8 => (DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_FORMAT_R8G8B8A8_UNORM_SRGB),
-        Format::R8 => (DXGI_FORMAT_R8_UNORM, DXGI_FORMAT_R8_UNORM),
-        Format::Bc1 => (DXGI_FORMAT_BC1_UNORM, DXGI_FORMAT_BC1_UNORM_SRGB),
-        Format::Bc3 => (DXGI_FORMAT_BC3_UNORM, DXGI_FORMAT_BC3_UNORM_SRGB),
-        Format::Bc4 => (DXGI_FORMAT_BC4_UNORM, DXGI_FORMAT_BC4_UNORM),
-        Format::Bc5 => (DXGI_FORMAT_BC5_UNORM, DXGI_FORMAT_BC5_UNORM),
-        Format::Bc7 => (DXGI_FORMAT_BC7_UNORM, DXGI_FORMAT_BC7_UNORM_SRGB),
-    };
-    if srgb {
-        encoded
-    } else {
-        linear
     }
 }
 
