@@ -207,9 +207,13 @@ impl Mcp {
         *frames += 1;
         let (what, width) = (*what, *width);
         let waited = since.elapsed();
-        let opening = !matches!(what, Grabbed::Scene)
-            && context.shell.library.pane.rect.is_none()
-            && waited < LIBRARY_WAIT;
+        let window = match what {
+            Grabbed::Scene => None,
+            Grabbed::Patch | Grabbed::Preview => Some(&context.shell.library),
+            Grabbed::Tree => Some(&context.shell.tree_editor),
+        };
+        let opening =
+            window.is_some_and(|window| window.pane.rect.is_none()) && waited < LIBRARY_WAIT;
         let settled =
             *frames >= MIN_PICTURE_FRAMES && waited >= MIN_PICTURE_WAIT && !refining && !opening;
         if visible && !settled && waited < MAX_PICTURE_WAIT {

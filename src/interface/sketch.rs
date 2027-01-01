@@ -23,8 +23,10 @@ pub enum Texture {
     View,
     /// The image of the test patch of the biome editor, encoded alike.
     Patch,
-    /// The picture of the preview of the tree editor or of the models.
+    /// The picture of the preview of a model, a material or a texture.
     Preview,
+    /// The picture of the preview of the tree editor.
+    TreePreview,
 }
 
 #[repr(C)]

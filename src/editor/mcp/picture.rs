@@ -68,7 +68,8 @@ pub fn ask(context: &mut Context, args: Args) -> Answer {
         "scene" => Grabbed::Scene,
         "asset" if context.shell.library.workspace == Workspace::Biomes => Grabbed::Patch,
         "asset" => Grabbed::Preview,
-        _ => return Err("`view` is scene or asset.".into()),
+        "tree" => Grabbed::Tree,
+        _ => return Err("`view` is scene, asset or tree.".into()),
     };
     let width = args.count("max_width")?.unwrap_or(DEFAULT_WIDTH);
     Ok(Outcome::Later(Pending::Picture {
@@ -84,6 +85,7 @@ pub fn take(context: Context, what: Grabbed, width: u32, changing: bool) -> Resu
     let hidden = match what {
         Grabbed::Scene => context.shell.pane.rect.is_none(),
         Grabbed::Patch | Grabbed::Preview => context.shell.library.pane.rect.is_none(),
+        Grabbed::Tree => context.shell.tree_editor.pane.rect.is_none(),
     };
     let picture = if hidden {
         None
@@ -93,6 +95,7 @@ pub fn take(context: Context, what: Grabbed, width: u32, changing: bool) -> Resu
     };
     let picture = picture.ok_or(match what {
         Grabbed::Scene => "The view of the scene is not shown.",
+        Grabbed::Tree => "The Tree Editor shows no preview. Open a tree with show_asset first.",
         _ => "The Asset Library shows no preview. Open an asset with show_asset first.",
     })?;
     let picture = shrunk(picture, width);

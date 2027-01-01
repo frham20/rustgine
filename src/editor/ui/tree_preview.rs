@@ -8,7 +8,7 @@ use super::{
 };
 use crate::{
     editor::tree_editor::TreeEditor,
-    interface::Sketch,
+    interface::{Sketch, Texture},
     trees::{model::Detail, view::ViewMode},
 };
 
@@ -41,7 +41,8 @@ pub fn draw(sketch: &Sketch, editor: &mut TreeEditor, pane: &mut Pane) {
         return;
     }
     editor.refresh(area.pixels, sketch.seconds);
-    if orbit::show(sketch, &area, pane, &mut editor.camera) {
+    let picture = Texture::TreePreview;
+    if orbit::show(sketch, &area, pane, picture, &mut editor.camera) {
         editor.frame();
     }
     let mesh = editor.mesh();

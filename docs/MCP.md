@@ -1,6 +1,6 @@
 # MCP server: the editor in Claude Code
 
-The editor listens for clients of the [Model Context Protocol](https://modelcontextprotocol.io) such as Claude Code, which can then read and edit what is open in it: the terrain, its ground and biomes, trees and atmosphere, and everything of the Asset Library.
+The editor listens for clients of the [Model Context Protocol](https://modelcontextprotocol.io) such as Claude Code, which can then read and edit what is open in it: the terrain, its ground and biomes, trees and atmosphere, and everything of the Asset Library and of the Tree Editor.
 
 ## Connecting Claude Code
 
@@ -16,7 +16,7 @@ There is no password: any program of this computer can connect, and so act on th
 
 | Tool | Does |
 |---|---|
-| `get_status`, `screenshot`, `set_camera`, `undo` | What is open, a picture of the 3D view or of the preview of an asset, the camera, undo and redo |
+| `get_status`, `screenshot`, `set_camera`, `undo` | What is open, a picture of the 3D view, of the preview of an asset (`view`: `asset`) or of that of a tree (`tree`), the camera, undo and redo |
 | `new_map`, `open_map`, `save_map` | The files of maps |
 | `generate_terrain`, `get_terrain`, `set_terrain`, `sculpt_terrain` | Generate as the Terrain panel does; heights and a map seen from above; water level, vista; the brushes |
 | `get_ground`, `set_ground`, `paint_ground` | The stack of layers of the ground, their looks, the rules that place them, their order, painting |

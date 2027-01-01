@@ -15,8 +15,8 @@ shows the 3D view, and set_camera moves it. Edits of the terrain, the trees, the
 and the biomes of the map can be undone with undo. Edits of the atmosphere and of the \
 assets of the library cannot; the answer of set_atmosphere gives the previous values.
 
-The Asset Library holds trees (procedural conifers and broadleaves, which export_tree writes to .usdz and \
-import_model brings back as models), biomes (which models and grass grow on a layer of the \
+The Tree Editor holds trees (procedural conifers and broadleaves, which export_tree writes to .usdz and \
+import_model brings back as models). The Asset Library holds biomes (which models and grass grow on a layer of the \
 ground), models (USD files), materials and textures. They are files of the content folder, \
 and are written as soon as they are changed.";
 
@@ -304,9 +304,10 @@ pub fn list_all() -> Value {
         tool(
             "screenshot",
             "A picture of the 3D view, without the panels, once the scene has settled; or of \
-             the preview of the asset that the Asset Library shows (see show_asset).",
+             the preview of the asset that the Asset Library shows, or of the tree that the Tree \
+             Editor shows (see show_asset).",
             json!({
-                "view": choice(&["scene", "asset"], "Default: scene."),
+                "view": choice(&["scene", "asset", "tree"], "Default: scene."),
                 "max_width": number("Pixels; 1280 by default."),
             }),
             &[],
@@ -568,7 +569,8 @@ pub fn list_all() -> Value {
         ),
         tool(
             "show_asset",
-            "Opens an asset in the Asset Library window, to then take a screenshot of it.",
+            "Opens an asset in the Asset Library window, or a tree in the Tree Editor window, to \
+             then take a screenshot of it.",
             json!({ "kind": kind(), "name": name(), "discard_unsaved": discard() }),
             &["kind", "name"],
         ),

@@ -8,7 +8,7 @@ use super::{
 };
 use crate::{
     editor::{model_library::ModelLibrary, model_view::ModelView, EditorState},
-    interface::Sketch,
+    interface::{Sketch, Texture},
     models::lods::Auto,
     renderer::Models,
     trees::view::ViewMode,
@@ -40,7 +40,8 @@ pub fn draw(sketch: &Sketch, state: &mut EditorState, models: &Models, pane: &mu
     };
     let bounds = [facts.min, facts.max];
     view.refresh(area.pixels, sketch.seconds, id, bounds, facts.levels.len());
-    if orbit::show(sketch, &area, pane, &mut view.camera) {
+    let picture = Texture::Preview;
+    if orbit::show(sketch, &area, pane, picture, &mut view.camera) {
         view.frame();
     }
     let levels = facts.levels.len();

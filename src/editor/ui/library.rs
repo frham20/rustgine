@@ -1,6 +1,6 @@
-//! The Asset Library, a window of its own: the tree of the assets of every kind, in the
-//! folders that the user makes, and around it the view and the panels that edit the one
-//! that is open.
+//! The Asset Library, a window of its own: the tree of the assets, in the folders that
+//! the user makes, and around it the view and the panels that edit the one that is open.
+//! The Tree Editor is a second window of the same make, for the trees alone (`Side`).
 
 use super::{
     biome_panel, biome_preview,
@@ -9,19 +9,23 @@ use super::{
     texture_preview, tree_panel, tree_preview,
     view_panel::{self, Pane, ViewInput},
     visits::{Visits, Way},
-    Shell, Workspace,
+    Shell, Side, Workspace,
 };
 use crate::{
     camera::Camera,
     ecs::{component::Model, id::MaterialId},
-    editor::{asset_tree::FolderId, assets::Asset, EditorState},
+    editor::{
+        asset_tree::{Folder, FolderId},
+        assets::Asset,
+        EditorState,
+    },
     interface::{Sketch, VK_D, VK_DELETE, VK_F2, VK_HOME, VK_S},
     models::settings,
     renderer::{RenderMode, Renderer, SceneView},
     scene::Animation,
     textures,
 };
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use windows::{
     core::{w, HSTRING},
     Win32::{Foundation::HWND, UI::WindowsAndMessaging::*},
@@ -57,7 +61,9 @@ enum Target {
     Folder(FolderId),
 }
 
+/// What one of the two windows lists and has open.
 pub struct Library {
+    side: Side,
     /// How many times the window was asked for, for the interface to open it or to bring
     /// it to the front.
     pub requests: u32,
@@ -90,11 +96,15 @@ pub struct Library {
     returns_to: Option<Workspace>,
 }
 
-impl Default for Library {
-    fn default() -> Self {
+impl Library {
+    pub fn new(side: Side) -> Self {
         Self {
+            side,
             requests: 0,
-            workspace: Workspace::Trees,
+            workspace: match side {
+                Side::Library => Workspace::Biomes,
+                Side::Trees => Workspace::Trees,
+            },
             pane: Pane::default(),
             render_mode: RenderMode::default(),
             layout_resets: 0,
@@ -110,9 +120,7 @@ impl Default for Library {
             returns_to: None,
         }
     }
-}
 
-impl Library {
     /// Asks for the window, as it was left.
     pub fn show(&mut self) {
         self.requests += 1;
@@ -275,16 +283,17 @@ fn is_busy(state: &EditorState, asset: &Asset) -> bool {
     matches!(asset, Asset::Model(id) if state.models.is_busy(*id))
 }
 
-/// The panels, the menus and the dialogs of the window.
-pub fn panels(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
-    toolbar(ui, state, &mut shell.library);
-    assets(ui, state, shell);
-    let library = &mut shell.library;
+/// The panels, the menus and the dialogs of one of the two windows.
+pub fn panels(ui: &Ui, state: &mut EditorState, shell: &mut Shell, side: Side) {
+    toolbar(ui, state, shell.side_mut(side));
+    assets(ui, state, shell.side_mut(side));
+    let library = shell.side_mut(side);
     match library.workspace {
         Workspace::Scene => {}
         Workspace::Trees => {
+            // The materials are in the Asset Library.
             if let Some(material) = trees(ui, state) {
-                library.open(state, Asset::Material(material));
+                shell.show_asset(state, Asset::Material(material));
             }
         }
         Workspace::Biomes => {
@@ -315,12 +324,12 @@ pub fn panels(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
             texture_preview::toolbar(ui, &mut state.textures, &mut state.texture_view);
         }
     }
-    menus(ui, state, shell);
+    menus(ui, state, shell, side);
     if shell.status_bar {
-        let (mut left, right) = status(state, shell);
+        let (mut left, right) = status(state, shell, side);
         // A model that is imported or changed is said here, whatever is open, and not
         // by its panel, which the line would push down.
-        if let Some(doing) = state.models.working() {
+        if let Some(doing) = state.models.working().filter(|_| side == Side::Library) {
             if !left.is_empty() {
                 left.push_str("   |   ");
             }
@@ -328,7 +337,7 @@ pub fn panels(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
         }
         ui.status(left, right);
     }
-    dialogs(ui, state, &mut shell.library);
+    dialogs(ui, state, shell.side_mut(side));
 }
 
 /// The bar under the menu bar: Back and Forward, which the side buttons of the mouse
@@ -436,7 +445,7 @@ fn shortcuts(sketch: &Sketch, state: &mut EditorState, library: &mut Library) {
     if ctrl && sketch.is_key_pressed(VK_S) {
         library.save(state);
     }
-    if sketch.is_key_pressed(VK_HOME) {
+    if library.side == Side::Library && sketch.is_key_pressed(VK_HOME) {
         state.biomes.reset_camera();
     }
     let Some(target) = library.selected(state) else {
@@ -475,7 +484,7 @@ struct Menus {
 }
 
 impl Menus {
-    fn new(importing: bool) -> Self {
+    fn new(side: Side, importing: bool) -> Self {
         let item = |name, shortcut, choice| ContextEntry::Item {
             name,
             shortcut,
@@ -488,6 +497,7 @@ impl Menus {
         let new = || {
             let kinds = NEW.iter().enumerate();
             let entries = kinds
+                .filter(|(_, &(kind, ..))| Side::of(kind) == side)
                 .map(|(index, &(_, name, _))| item(name, "", index))
                 .chain([ContextEntry::Separator, item("Folder", "", NEW_FOLDER)])
                 .collect();
@@ -514,9 +524,8 @@ impl Menus {
 
 /// The tree of the assets and their folders, under the buttons that add to it and its
 /// filter, which stay when it scrolls.
-fn assets(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
+fn assets(ui: &Ui, state: &mut EditorState, library: &mut Library) {
     ui.panel(Panel::Assets, || {
-        let library = &mut shell.library;
         buttons(ui, state, library);
         ui.filter("##asset_filter", &mut library.filter);
         ui.scroll_below();
@@ -527,15 +536,17 @@ fn assets(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
         if let Some(asked) = asked {
             answer(ui, state, library, asked);
         }
-        let ignored = [
-            state.content_problems.as_slice(),
-            state.tree_editor.library.ignored(),
-            state.biomes.library.ignored(),
-            state.models.ignored(),
-            state.materials.ignored(),
-            state.textures.ignored(),
-        ]
-        .concat();
+        let own = match library.side {
+            Side::Library => [
+                state.biomes.library.ignored(),
+                state.models.ignored(),
+                state.materials.ignored(),
+                state.textures.ignored(),
+            ]
+            .concat(),
+            Side::Trees => state.tree_editor.library.ignored().to_vec(),
+        };
+        let ignored = [state.content_problems.as_slice(), &own].concat();
         if !ignored.is_empty() {
             ui.space();
             ui.text_dim("Files with problems");
@@ -574,8 +585,10 @@ fn reveal(ui: &Ui, state: &EditorState, target: &Target) {
 struct Tree<'a> {
     ui: &'a Ui,
     state: &'a EditorState,
-    /// What each folder holds, `None` being the top, by name.
+    /// What each folder holds of what the window lists, `None` being the top, by name.
     assets: HashMap<Option<FolderId>, Vec<(Asset, String)>>,
+    /// The folders that hold an asset which the other window lists.
+    elsewhere: HashSet<Option<FolderId>>,
     /// Only the names that hold this are listed, if it is not empty.
     filter: String,
     selected: Option<Target>,
@@ -585,9 +598,14 @@ struct Tree<'a> {
 impl<'a> Tree<'a> {
     fn new(ui: &'a Ui, state: &'a EditorState, library: &Library) -> Self {
         let mut assets: HashMap<_, Vec<_>> = HashMap::new();
+        let mut elsewhere = HashSet::new();
         for (asset, name) in state.all_assets() {
             let folder = state.folder_of(&asset);
-            assets.entry(folder).or_default().push((asset, name));
+            if Side::of(asset.workspace()) == library.side {
+                assets.entry(folder).or_default().push((asset, name));
+            } else {
+                elsewhere.insert(folder);
+            }
         }
         let selected = match library.selected_folder(state) {
             Some(folder) => Some(Target::Folder(folder)),
@@ -597,9 +615,10 @@ impl<'a> Tree<'a> {
             ui,
             state,
             assets,
+            elsewhere,
             filter: library.filter.trim().to_lowercase(),
             selected,
-            menus: Menus::new(state.models.working().is_some()),
+            menus: Menus::new(library.side, state.models.working().is_some()),
         }
     }
 
@@ -627,6 +646,26 @@ impl<'a> Tree<'a> {
         is_listed(name, &self.filter)
     }
 
+    /// Whether a folder, or one under it, is in `holding`.
+    fn holds(&self, id: FolderId, holding: &dyn Fn(Option<FolderId>) -> bool) -> bool {
+        holding(Some(id))
+            || (self.state.folders.children(Some(id)).iter())
+                .any(|child| self.holds(child.id, holding))
+    }
+
+    /// Whether a folder is of this window: it is not if all that it holds is for the
+    /// other one. An empty folder is of both.
+    fn belongs(&self, id: FolderId) -> bool {
+        self.holds(id, &|folder| self.assets.contains_key(&folder))
+            || !self.holds(id, &|folder| self.elsewhere.contains(&folder))
+    }
+
+    /// The folders of `parent` that are of this window.
+    fn folders(&self, parent: Option<FolderId>) -> impl Iterator<Item = &Folder> {
+        let folders = self.state.folders.children(parent).into_iter();
+        folders.filter(|folder| self.belongs(folder.id))
+    }
+
     /// Whether a folder is listed: its name is found, or that of something that it holds.
     fn listed(&self, id: FolderId) -> bool {
         let found = |assets: &Vec<(Asset, String)>| assets.iter().any(|(_, name)| self.found(name));
@@ -637,7 +676,7 @@ impl<'a> Tree<'a> {
                 .name(id)
                 .is_some_and(|name| self.found(name))
             || self.assets.get(&Some(id)).is_some_and(found)
-            || (self.state.folders.children(Some(id)).iter()).any(|child| self.listed(child.id))
+            || self.folders(Some(id)).any(|child| self.listed(child.id))
     }
 
     /// What a folder holds: its folders first, then its assets.
@@ -649,13 +688,13 @@ impl<'a> Tree<'a> {
         asked: &mut Option<Asked>,
         typing: &mut bool,
     ) {
-        for folder in self.state.folders.children(parent) {
+        for folder in self.folders(parent) {
             if !self.listed(folder.id) {
                 continue;
             }
             let id = folder.id;
-            let count = self.state.folders.children(Some(id)).len()
-                + self.assets.get(&Some(id)).map_or(0, Vec::len);
+            let count =
+                self.folders(Some(id)).count() + self.assets.get(&Some(id)).map_or(0, Vec::len);
             // What is found shows, whatever was closed.
             let open =
                 count > 0 && (!self.filter.is_empty() || self.ui.is_line_open(folder_key(id)));
@@ -692,7 +731,8 @@ impl<'a> Tree<'a> {
             let (picture, help) = match asset {
                 Asset::Tree(_) => (
                     Picture::Tree,
-                    "Tree. Export it as .usdz from the Tree editor, then import that model.",
+                    "Tree. Export it as .usdz from the Tree panel, then import that model in the \
+                     Asset Library.",
                 ),
                 Asset::Biome(_) => (
                     Picture::Biome,
@@ -840,10 +880,30 @@ fn choose(
 
 /// Add and New folder, above the tree. What acts on a row is in its menu.
 fn buttons(ui: &Ui, state: &mut EditorState, library: &mut Library) {
-    let added = ui.menu_button("Add", &NEW.map(|(_, name, help)| (name, help)));
-    ui.tooltip("Add an asset at the top of the tree. The right button on a folder adds in it.");
-    if let Some(&(workspace, ..)) = added.and_then(|index| NEW.get(index)) {
-        library.add(state, workspace, None);
+    match library.side {
+        Side::Library => {
+            let kinds: Vec<_> = (NEW.iter())
+                .filter(|&&(kind, ..)| Side::of(kind) == library.side)
+                .collect();
+            let entries: Vec<_> = kinds.iter().map(|&&(_, name, help)| (name, help)).collect();
+            let added = ui.menu_button("Add", &entries);
+            ui.tooltip(
+                "Add an asset at the top of the tree. The right button on a folder adds in it.",
+            );
+            if let Some(&&(workspace, ..)) = added.and_then(|index| kinds.get(index)) {
+                library.add(state, workspace, None);
+            }
+        }
+        // A single kind: no menu to choose from.
+        Side::Trees => {
+            let added = ui.button("New tree");
+            ui.tooltip(
+                "Add a tree at the top of the list. The right button on a folder adds in it.",
+            );
+            if added {
+                library.add(state, Workspace::Trees, None);
+            }
+        }
     }
     ui.same_line();
     let folder = ui.picture_button("New folder", Picture::NewFolder, false);
@@ -854,32 +914,34 @@ fn buttons(ui: &Ui, state: &mut EditorState, library: &mut Library) {
 }
 
 /// The menu bar. The interface adds what shows and hides the panels to the View menu.
-fn menus(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
+fn menus(ui: &Ui, state: &mut EditorState, shell: &mut Shell, side: Side) {
     ui.menu("File", || {
         let unsaved = state
-            .opened(shell.library.workspace)
+            .opened(shell.side(side).workspace)
             .is_some_and(|asset| state.is_asset_unsaved(&asset));
         if ui.menu_item("Save", "Ctrl+S", unsaved) {
-            shell.library.save(state);
+            shell.side_mut(side).save(state);
         }
     });
     ui.menu("View", || {
         ui.menu_toggle("Status bar", &mut shell.status_bar);
         ui.menu_separator();
-        let biomes = shell.library.workspace == Workspace::Biomes;
-        if ui.menu_item("Frame the test patch", "Home", biomes) {
-            state.biomes.reset_camera();
+        if side == Side::Library {
+            let biomes = shell.library.workspace == Workspace::Biomes;
+            if ui.menu_item("Frame the test patch", "Home", biomes) {
+                state.biomes.reset_camera();
+            }
         }
         if ui.menu_item("Reset layout", "", true) {
-            shell.library.layout_resets += 1;
+            shell.side_mut(side).layout_resets += 1;
         }
     });
 }
 
 /// The facts of the open asset on the left, and the controls on the right.
-fn status(state: &EditorState, shell: &Shell) -> (String, String) {
+fn status(state: &EditorState, shell: &Shell, side: Side) -> (String, String) {
     let fps = shell.fps;
-    let workspace = shell.library.workspace;
+    let workspace = shell.side(side).workspace;
     let Some(asset) = state.opened(workspace) else {
         return (String::new(), format!("{fps} FPS"));
     };
@@ -934,7 +996,7 @@ fn status(state: &EditorState, shell: &Shell) -> (String, String) {
 /// The dialogs, one at a time.
 fn dialogs(ui: &Ui, state: &mut EditorState, library: &mut Library) {
     if let Some(message) = &library.error {
-        let closed = ui.dialog("Asset Library", || {
+        let closed = ui.dialog(library.side.name(), || {
             ui.text_wrapped(message);
             ui.button("OK") || ui.dismissed()
         });
@@ -945,7 +1007,9 @@ fn dialogs(ui: &Ui, state: &mut EditorState, library: &mut Library) {
         library.leaving = leaving_dialog(ui, state, library, next);
     } else if let Some(asset) = library.deleting.take() {
         library.deleting = delete_dialog(ui, state, library, asset);
-    } else if let Some(question) = state.models.question() {
+    } else if let Some(question) =
+        (state.models.question()).filter(|_| library.side == Side::Library)
+    {
         match model_panel::names_dialog(ui, question) {
             Some(model_panel::Answer::Import) => state.models.answer(true),
             Some(model_panel::Answer::Cancel) => {
