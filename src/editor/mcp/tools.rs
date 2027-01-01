@@ -526,6 +526,9 @@ pub fn list_all() -> Value {
                 "map": text("Biome of the map to change, by name."),
                 "load": text("Library biome that `map` becomes, before the other changes."),
                 "forest_density": number("0 to 2: a factor on the densities of all the models."),
+                "undergrowth_density": number(
+                    "0 to 2: a factor on the covers of all of the undergrowth.",
+                ),
                 "grass": object(
                     "density_percent (0-500), height_percent (10-300), color ([r, g, b]), \
                      material (name of a material of the blades, \"\" for none), atlas \

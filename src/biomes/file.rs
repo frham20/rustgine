@@ -15,6 +15,7 @@
 //!
 //! The bushes of the undergrowth are `[[undergrowth]]` tables, which hold a `cover` in
 //! place of `forest_density`: the share of the ground that their colonies cover.
+//! `undergrowth_density` multiplies those covers; a biome without any leaves it out.
 //!
 //! The plants of the grass are `[[grass_plants]]` tables, and the materials of the grass and
 //! of its plants are named by their identities (`grass_material`, `material`).
@@ -72,10 +73,14 @@ pub fn document(biome: &Biome) -> DocumentMut {
         Some((at, key)) => trees[at][key] = text_file::field(&field),
         None => out[key] = text_file::field(&field),
     });
-    copy.visit_undergrowth(&mut |key, field| {
-        if let Some((at, key)) = of_entry(key, "bush") {
-            bushes[at][key] = text_file::field(&field);
+    let grows_bushes = !bushes.is_empty();
+    copy.visit_undergrowth(&mut |key, field| match of_entry(key, "bush") {
+        Some((at, key)) => bushes[at][key] = text_file::field(&field),
+        // Its density, which says nothing where it keeps its default with no bush.
+        None if grows_bushes || biome.undergrowth_density != 1.0 => {
+            out[key] = text_file::field(&field)
         }
+        None => {}
     });
     let trees: ArrayOfTables = trees.into_iter().collect();
     out["trees"] = Item::ArrayOfTables(trees);
@@ -218,10 +223,11 @@ pub fn decode(mut file: Reader) -> Result<(Biome, u8), String> {
     }
     let mut failed = Ok(());
     biome.visit_undergrowth(&mut |key: &str, field: Field| {
-        if let Some((at, key)) = of_entry(key, "bush") {
-            failed =
-                std::mem::replace(&mut failed, Ok(())).and_then(|()| kept[at].field(key, field));
-        }
+        failed =
+            std::mem::replace(&mut failed, Ok(())).and_then(|()| match of_entry(key, "bush") {
+                Some((at, key)) => kept[at].field(key, field),
+                None => file.field(key, field),
+            });
     });
     failed?;
     for table in kept {
@@ -346,6 +352,7 @@ mod tests {
         let mut biome = Biome {
             name: "Mixed".into(),
             forest_density: 0.75,
+            undergrowth_density: 1.5,
             ..Biome::default()
         };
         biome.grass.color = [0.1, 0.55, 0.3];

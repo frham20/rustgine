@@ -227,6 +227,7 @@ fn biome_value(state: &EditorState, biome: &Biome) -> Value {
     json!({
         "name": biome.name,
         "forest_density": rounded(biome.forest_density),
+        "undergrowth_density": rounded(biome.undergrowth_density),
         "grass": {
             "density_percent": biome.grass.density_percent,
             "height_percent": biome.grass.height_percent,
@@ -1145,6 +1146,9 @@ fn edit_biome(state: &EditorState, biome: &mut Biome, args: Args) -> Result<(), 
     biome.forest_density = args
         .number("forest_density")?
         .unwrap_or(biome.forest_density);
+    biome.undergrowth_density = args
+        .number("undergrowth_density")?
+        .unwrap_or(biome.undergrowth_density);
     if let Some(grass) = args.object("grass")? {
         grass.only(&[
             "density_percent",
@@ -1230,6 +1234,7 @@ pub fn set_biome(context: &mut Context, args: Args) -> Answer {
         "map",
         "load",
         "forest_density",
+        "undergrowth_density",
         "grass",
         "undergrowth",
         "add",

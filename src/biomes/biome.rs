@@ -20,6 +20,8 @@ pub const MAX_TREE_DENSITY: f32 = 1.0;
 pub const DEFAULT_TREE_DENSITY: f32 = 0.25;
 /// The densities of the models of a biome add up, times a factor of at most this.
 pub const MAX_FOREST_DENSITY: f32 = 2.0;
+/// The covers of the undergrowth of a biome add up, times a factor of at most this.
+pub const MAX_UNDERGROWTH_DENSITY: f32 = 2.0;
 pub const MAX_DENSITY_PERCENT: u32 = 500;
 pub const MIN_HEIGHT_PERCENT: u32 = 10;
 pub const MAX_HEIGHT_PERCENT: u32 = 300;
@@ -233,6 +235,8 @@ pub struct Biome {
     /// `MAX_UNDERGROWTH`. The `density` of each is the share of the ground that its
     /// colonies cover.
     pub undergrowth: Vec<BiomeTree>,
+    /// A factor on the covers of all of the undergrowth, apart from `forest_density`.
+    pub undergrowth_density: f32,
     pub grass: GrassLook,
 }
 
@@ -245,6 +249,7 @@ impl Default for Biome {
             forest_density: 1.0,
             trees: Vec::new(),
             undergrowth: Vec::new(),
+            undergrowth_density: 1.0,
             grass: GrassLook::default(),
         }
     }
@@ -259,12 +264,17 @@ impl Biome {
             .map(|tree| tree.model)
     }
 
-    /// The share of the ground that the colonies of the undergrowth cover together.
+    /// The share of the ground that the colonies of the undergrowth cover together:
+    /// the covers of its models, times `undergrowth_density`, up to all of it.
     pub fn undergrowth_cover(&self) -> f32 {
-        let cover: f32 = (self.undergrowth.iter())
+        (self.undergrowth_density * self.bush_covers()).min(1.0)
+    }
+
+    /// The covers of the models of the undergrowth added up, as each is set.
+    pub fn bush_covers(&self) -> f32 {
+        (self.undergrowth.iter())
             .map(|bush| bush.density.max(0.0))
-            .sum();
-        cover.min(1.0)
+            .sum()
     }
 
     /// How much of the forest that the ground allows the biome grows: the densities of
@@ -316,6 +326,7 @@ impl Biome {
     pub fn sows_like(&self, other: &Self) -> bool {
         let sowing = |tree: &BiomeTree| (tree.density, tree.size_range());
         self.forest_density == other.forest_density
+            && self.undergrowth_cover() == other.undergrowth_cover()
             && (self.trees.iter().map(sowing)).eq(other.trees.iter().map(sowing))
             && (self.undergrowth.iter().map(sowing)).eq(other.undergrowth.iter().map(sowing))
     }
@@ -363,11 +374,15 @@ impl Biome {
         }
     }
 
-    /// Every number of the undergrowth, by the key that a file gives it (`bush.N.` and
-    /// the key of the parameter). Apart from `visit`, whose order the old binary files
-    /// follow.
+    /// Every number of the undergrowth, by the key that a file gives it: its density,
+    /// then those of each model (`bush.N.` and the key of the parameter). Apart from
+    /// `visit`, whose order the old binary files follow.
     pub fn visit_undergrowth(&mut self, v: &mut dyn FnMut(&str, Field)) {
         use Field::Number;
+        v(
+            "undergrowth_density",
+            Number(&mut self.undergrowth_density, 0.0, MAX_UNDERGROWTH_DENSITY),
+        );
         for (i, bush) in self.undergrowth.iter_mut().enumerate() {
             v(
                 &format!("bush.{i}.cover"),
