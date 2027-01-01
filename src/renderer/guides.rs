@@ -17,7 +17,7 @@ use windows::{
 };
 
 /// The most lines that a frame draws; those beyond it are left out.
-pub const MAX_GUIDES: usize = 1024;
+pub const MAX_GUIDES: usize = 8192;
 const CORNERS: [[f32; 2]; 6] = [
     [-1.0, 0.0],
     [1.0, 0.0],

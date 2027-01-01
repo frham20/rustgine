@@ -15,13 +15,14 @@ const ROCK_RADIUS_M: f32 = 20.0;
 
 /// Puts into `found` what is solid of the copies that are within `reach` of `at` on the
 /// map plane: the trees whose foot is, and the rocks that reach in. A copy of a model in
-/// which nothing is found solid, or that is not loaded yet, is not there.
+/// which nothing is found solid, or that is not loaded yet, is not there, and neither is
+/// a bush of the undergrowth unless it is a rock.
 pub fn near(models: &Models, forest: Forest, at: Vec3, reach: f32, found: &mut Obstacles) {
     found.trunks.clear();
     found.canopies.clear();
     found.rocks.clear();
     let at = Vec2::new(at.x, at.z);
-    forest.near(at, reach + ROCK_RADIUS_M, |model, origin, scale| {
+    forest.near(at, reach + ROCK_RADIUS_M, |model, origin, scale, bush| {
         let away = Vec2::new(origin.x, origin.z).distance(at);
         if let Some(rock) = models.rock(model) {
             let boulder = collision::forest_boulder(rock, origin, scale);
@@ -29,7 +30,7 @@ pub fn near(models: &Models, forest: Forest, at: Vec3, reach: f32, found: &mut O
                 found.rocks.push(boulder);
             }
         }
-        let Some(tree) = models.tree(model).filter(|_| away <= reach) else {
+        let Some(tree) = models.tree(model).filter(|_| !bush && away <= reach) else {
             return;
         };
         found.trunks.extend(

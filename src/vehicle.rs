@@ -490,12 +490,7 @@ impl Vehicle {
         for part in &spec::SOLIDS {
             collision::outline_box(pose.position, pose.rotation, part, lines);
         }
-        for trunk in &self.obstacles.trunks {
-            collision::outline_trunk(trunk, lines);
-        }
-        for rock in &self.obstacles.rocks {
-            collision::outline_boulder(rock, lines);
-        }
+        self.obstacles.outline(pose.position, false, lines);
     }
 
     /// The parts of the body that hit the ground.

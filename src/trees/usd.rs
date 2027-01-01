@@ -262,7 +262,7 @@ pub fn package(
     // The name of the material of the foliage, and the one of its pictures.
     let (foliage, foliage_file) = match params {
         TreeParams::Conifer(_) => ("Needles", "needles"),
-        TreeParams::Broadleaf(_) => ("Leaves", "leaves"),
+        TreeParams::Broadleaf(_) | TreeParams::Shrub(_) => ("Leaves", "leaves"),
     };
     let scope = "/Tree/Materials";
     let mut scene = Scene {

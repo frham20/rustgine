@@ -109,8 +109,21 @@ fn asset_values() -> Vec<(&'static str, Value)> {
         (
             "preset",
             choice(
-                &["Pine", "Spruce", "Fir", "Larch", "Birch", "Maple"],
-                "Tree: start from this tree, before params.",
+                &[
+                    "Pine",
+                    "Spruce",
+                    "Fir",
+                    "Larch",
+                    "Birch",
+                    "Maple",
+                    "Juniper",
+                    "Willow",
+                    "Dogwood",
+                    "Blueberry",
+                    "Rose",
+                    "Sumac",
+                ],
+                "Tree: start from this tree or shrub, before params.",
             ),
         ),
         (
@@ -495,8 +508,8 @@ pub fn list_all() -> Value {
         ),
         tool(
             "get_biome",
-            "A biome of the map or of the library: forest density, grass and models. Without \
-             either, all the biomes of the map.",
+            "A biome of the map or of the library: forest density, grass, models and \
+             undergrowth. Without either, all the biomes of the map.",
             json!({
                 "asset": text("Library biome."),
                 "map": text("Biome of the map, by name."),
@@ -519,6 +532,13 @@ pub fn list_all() -> Value {
                      ([columns, rows] of variants in its pictures), plants (at most 4, replacing \
                      all: shape \"blade\", \"leaf\" or \"flower\", share_percent, cover_percent, \
                      patch_m, height_m, width_m, color, heart, material, atlas).",
+                ),
+                "undergrowth": list(
+                    object("A low plant."),
+                    "At most 8, replacing all: bushes that grow in colonies about 2 m apart, \
+                     drawn near the camera only. Each entry: \"model\" (library asset name), \
+                     \"cover\" (0 to 1, the share of the ground that its colonies cover, 0.25 \
+                     by default), \"scale_min\"/\"scale_max\".",
                 ),
                 "add": list(object("A model."), model_of_biome),
                 "change": list(

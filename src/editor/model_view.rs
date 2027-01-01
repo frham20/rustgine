@@ -29,7 +29,7 @@ impl Default for ModelView {
     fn default() -> Self {
         Self {
             view: ViewSettings::default(),
-            camera: OrbitCamera::framing(2.0 * RADIUS),
+            camera: OrbitCamera::framing(2.0 * RADIUS, 0.0),
             turntable: false,
             level: 0,
             framed: None,
@@ -58,7 +58,7 @@ impl ModelView {
         self.camera = OrbitCamera {
             distance: tall.max(wide),
             target: Vec3::Y * half.y,
-            ..OrbitCamera::framing(1.0)
+            ..OrbitCamera::framing(1.0, 0.0)
         };
         self.camera.yaw = turn;
     }

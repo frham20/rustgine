@@ -310,6 +310,7 @@ impl Renderer {
         let mut bare = map.clone();
         for biome in bare.ground.biomes.iter_mut().flatten() {
             biome.trees.clear();
+            biome.undergrowth.clear();
         }
         let heap = world::texture_heap(&self.gpu.device)?;
         self.patch = Some(World::new(&mut self.gpu, heap, &bare)?);

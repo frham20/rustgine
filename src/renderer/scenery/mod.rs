@@ -5,12 +5,17 @@ mod forest;
 mod grove;
 mod inland;
 mod meshes;
+mod pool;
 
-use self::forest::{forest_grid, scatter_tile, tiles_under, Tile, TileTrees};
+use self::forest::{
+    distance_to_tile, forest_grid, scatter_tile, scatter_undergrowth, tiles_under,
+    undergrowth_window, Tile, TileTrees, UNDERGROWTH_REACH_M,
+};
 use self::grove::Grove;
 use self::inland::{Inland, InlandPatches};
 pub(super) use self::meshes::{lake_mesh, on_edge, water_changed, water_spills, Mesh};
 use self::meshes::{outer_ranges, GpuMesh};
+use self::pool::Pool;
 use super::models::{Drawing, Models, Scattered};
 use crate::{
     ecs::id::ModelId,
@@ -74,8 +79,23 @@ struct Scenery {
     /// The lakes and rivers above the water level.
     inland: Option<Inland>,
     ranges: GpuMesh,
-    /// The trees of the forest, a grove for each tree of the biomes of the ground.
+    /// The trees of the forest, a grove for each tree of the biomes of the ground, then
+    /// its undergrowth, a grove for each of their models of it.
     groves: Vec<Grove>,
+    /// How many of `groves` are trees.
+    trees: usize,
+    /// The tiles whose undergrowth is sown: those around the camera.
+    window: BTreeSet<u32>,
+    /// The replaced buffers of the groves, to be written again.
+    pool: Pool,
+}
+
+/// The models of the forest of `ground`, in the order of its groves.
+fn models_of(ground: &Ground) -> impl Iterator<Item = ModelId> + '_ {
+    ground
+        .trees()
+        .chain(ground.undergrowth())
+        .map(|entry| entry.model)
 }
 
 /// Sows the whole forest, a list of tiles for each tree of the biomes.
@@ -97,18 +117,104 @@ fn sow(map: &TerrainMap, water_level: f32, water: Option<&Water>) -> Vec<Vec<Til
     forests
 }
 
+/// Scatters the undergrowth of each of `tiles` again.
+fn scatter_bushes(
+    map: &TerrainMap,
+    water_level: f32,
+    water: Option<&Water>,
+    tiles: Vec<u32>,
+) -> Vec<(usize, Vec<Tile>)> {
+    let by_hand = TileTrees::new(map);
+    tiles
+        .into_par_iter()
+        .map(|tile| {
+            (
+                tile as usize,
+                scatter_undergrowth(map, water_level, water, &by_hand, tile),
+            )
+        })
+        .collect()
+}
+
+/// Sows the undergrowth of the tiles of `window`, a list of all the tiles for each of
+/// its models, those out of the window being empty.
+fn sow_undergrowth(
+    map: &TerrainMap,
+    water_level: f32,
+    water: Option<&Water>,
+    window: &BTreeSet<u32>,
+) -> Vec<Vec<Tile>> {
+    let (tiles, _) = forest_grid(map);
+    let mut forests: Vec<Vec<Tile>> = (map.ground.undergrowth())
+        .map(|_| (0..tiles * tiles).map(|_| Tile::empty()).collect())
+        .collect();
+    if forests.is_empty() {
+        return forests;
+    }
+    let window = window.iter().copied().collect();
+    for (i, sown) in scatter_bushes(map, water_level, water, window) {
+        for (forest, tile) in forests.iter_mut().zip(sown) {
+            forest[i] = tile;
+        }
+    }
+    forests
+}
+
+/// Gives the groves the tiles of `scattered`, a list for each tile of its part in each
+/// grove, where they are not those that they have.
+unsafe fn replace_changed(
+    device: &ID3D12Device,
+    list: &ID3D12GraphicsCommandList,
+    pool: &mut Pool,
+    map: &TerrainMap,
+    groves: &mut [Grove],
+    scattered: Vec<(usize, Vec<Tile>)>,
+) -> Result<()> {
+    let mut fresh: Vec<Vec<(usize, Tile)>> = groves.iter().map(|_| Vec::new()).collect();
+    for (i, tiles) in scattered {
+        for ((grove, list), tile) in groves.iter().zip(&mut fresh).zip(tiles) {
+            if tile.trees != grove.forest[i].trees {
+                list.push((i, tile));
+            }
+        }
+    }
+    for (grove, scattered) in groves.iter_mut().zip(fresh) {
+        if !scattered.is_empty() {
+            grove.replace_tiles(device, list, pool, map, scattered)?;
+        }
+    }
+    Ok(())
+}
+
+/// The groves of the forest of `map`, trees then undergrowth, and how many are trees.
+/// The undergrowth is that of the tiles of `window`, which is emptied if there is none.
 unsafe fn upload_groves(
     device: &ID3D12Device,
     list: &ID3D12GraphicsCommandList,
     staging: &mut Vec<ID3D12Resource>,
-    map: &TerrainMap,
-    water_level: f32,
+    pool: &mut Pool,
+    terrain: &Terrain,
     water: Option<&Water>,
-) -> Result<Vec<Grove>> {
-    sow(map, water_level, water)
-        .into_iter()
-        .map(|forest| Grove::new(device, list, staging, map, forest))
-        .collect()
+    window: &mut BTreeSet<u32>,
+) -> Result<(Vec<Grove>, usize)> {
+    let map = terrain.map();
+    let water_level = terrain.constants().water_level;
+    let mut forests = sow(map, water_level, water);
+    let trees = forests.len();
+    let bushes = sow_undergrowth(map, water_level, water, window);
+    if bushes.is_empty() {
+        window.clear();
+    }
+    forests.extend(bushes);
+    let mut groves = Vec::with_capacity(forests.len());
+    for (i, forest) in forests.into_iter().enumerate() {
+        let mut grove = Grove::new(device, list, staging, pool, map, forest)?;
+        if i >= trees {
+            grove.reach = UNDERGROWTH_REACH_M;
+        }
+        groves.push(grove);
+    }
+    Ok((groves, trees))
 }
 
 unsafe fn upload_lake(
@@ -146,13 +252,25 @@ impl Scenery {
     ) -> Result<Self> {
         let map = terrain.map();
         let water_level = terrain.constants().water_level;
-        let groves = upload_groves(device, list, staging, map, water_level, water)?;
+        let (mut window, mut pool) = (BTreeSet::new(), Pool::default());
+        let (groves, trees) = upload_groves(
+            device,
+            list,
+            staging,
+            &mut pool,
+            terrain,
+            water,
+            &mut window,
+        )?;
         Ok(Self {
             lake: upload_lake(device, list, staging, lake_mesh(map, around, water_level))?,
             lake_spills: water_spills(map, water_level),
             inland: upload_inland(device, list, staging, map, water)?,
             ranges: GpuMesh::upload(outer_ranges(map, around), device, list, staging)?,
             groves,
+            trees,
+            window,
+            pool,
         })
     }
 
@@ -175,7 +293,7 @@ impl Scenery {
         } = follow;
         let map = terrain.map();
         let water_level = terrain.constants().water_level;
-        self.update_forest(device, list, staging, terrain, water, scenery)?;
+        self.update_forest(device, list, terrain, water, scenery)?;
         let (inland, lake) = match meshes {
             Some(meshes) => (
                 Some(Inland::upload(device, list, staging, meshes.inland)?),
@@ -243,7 +361,6 @@ impl Scenery {
         &mut self,
         device: &ID3D12Device,
         list: &ID3D12GraphicsCommandList,
-        staging: &mut Vec<ID3D12Resource>,
         terrain: &Terrain,
         water: Option<&Water>,
         changes: &Changes,
@@ -256,7 +373,7 @@ impl Scenery {
             let hi = map.position(change.rect.max.x - 1, change.rect.max.y - 1) + map.step_m;
             touched.extend(tiles_under(map, lo, hi));
         }
-        self.scatter_again(device, list, staging, terrain, water, touched)
+        self.scatter_again(device, list, terrain, water, touched)
     }
 
     // Scatters the tiles under `area` again, after the trees placed by hand or
@@ -265,52 +382,86 @@ impl Scenery {
         &mut self,
         device: &ID3D12Device,
         list: &ID3D12GraphicsCommandList,
-        staging: &mut Vec<ID3D12Resource>,
         terrain: &Terrain,
         water: Option<&Water>,
         area: Area,
     ) -> Result<()> {
         let touched = tiles_under(terrain.map(), area.min, area.max).collect();
-        self.scatter_again(device, list, staging, terrain, water, touched)
+        self.scatter_again(device, list, terrain, water, touched)
     }
 
     unsafe fn scatter_again(
         &mut self,
         device: &ID3D12Device,
         list: &ID3D12GraphicsCommandList,
-        staging: &mut Vec<ID3D12Resource>,
         terrain: &Terrain,
         water: Option<&Water>,
         touched: BTreeSet<u32>,
     ) -> Result<()> {
+        self.pool.turn(terrain.upload_slot);
         let map = terrain.map();
         let water_level = terrain.constants().water_level;
         let by_hand = TileTrees::new(map);
-        let touched: Vec<u32> = touched.into_iter().collect();
-        let scattered: Vec<(usize, Vec<Tile>)> = touched
-            .into_par_iter()
-            .map(|i| {
-                (
-                    i as usize,
-                    scatter_tile(map, water_level, water, &by_hand, i),
-                )
-            })
-            .collect();
-        // What each grove gets: the tiles whose trees are not those that it has.
-        let mut fresh: Vec<Vec<(usize, Tile)>> = self.groves.iter().map(|_| Vec::new()).collect();
-        for (i, tiles) in scattered {
-            for ((grove, list), tile) in self.groves.iter().zip(&mut fresh).zip(tiles) {
-                if tile.trees != grove.forest[i].trees {
-                    list.push((i, tile));
-                }
-            }
+        let (trees, bushes) = self.groves.split_at_mut(self.trees);
+        if !trees.is_empty() {
+            let scattered = (touched.par_iter())
+                .map(|&i| {
+                    (
+                        i as usize,
+                        scatter_tile(map, water_level, water, &by_hand, i),
+                    )
+                })
+                .collect();
+            replace_changed(device, list, &mut self.pool, map, trees, scattered)?;
         }
-        for (grove, scattered) in self.groves.iter_mut().zip(fresh) {
-            if !scattered.is_empty() {
-                grove.replace_tiles(device, list, staging, map, scattered)?;
-            }
+        let sown = touched.intersection(&self.window).copied().collect();
+        if !bushes.is_empty() {
+            let scattered = scatter_bushes(map, water_level, water, sown);
+            replace_changed(device, list, &mut self.pool, map, bushes, scattered)?;
         }
         Ok(())
+    }
+
+    /// The tiles whose undergrowth is to be sown for a camera at `eye`, when they are
+    /// not those that are.
+    fn new_window(&self, map: &TerrainMap, eye: Vec3) -> Option<BTreeSet<u32>> {
+        if self.groves.len() == self.trees {
+            return None;
+        }
+        // Asked at every frame: the set is only made when it changes.
+        let window = || undergrowth_window(map, eye, &self.window);
+        (!window().eq(self.window.iter().copied())).then(|| window().collect())
+    }
+
+    /// Sows the undergrowth around a camera at `eye`, where it is not: the tiles that
+    /// came within reach, and it takes away that of those that left. Returns whether
+    /// what is drawn changed: tiles mostly come and go past the reach of the bushes.
+    unsafe fn follow_camera(
+        &mut self,
+        device: &ID3D12Device,
+        list: &ID3D12GraphicsCommandList,
+        terrain: &Terrain,
+        water: Option<&Water>,
+        eye: Vec3,
+    ) -> Result<bool> {
+        let map = terrain.map();
+        let Some(window) = self.new_window(map, eye) else {
+            return Ok(false);
+        };
+        self.pool.turn(terrain.upload_slot);
+        let water_level = terrain.constants().water_level;
+        let came: Vec<u32> = window.difference(&self.window).copied().collect();
+        let at = Vec2::new(eye.x, eye.z);
+        let seen = (came.iter()).any(|&tile| distance_to_tile(map, at, tile) < UNDERGROWTH_REACH_M);
+        let mut scattered = scatter_bushes(map, water_level, water, came);
+        let bushes = &mut self.groves[self.trees..];
+        scattered.extend(self.window.difference(&window).map(|&tile| {
+            let empty = bushes.iter().map(|_| Tile::empty()).collect();
+            (tile as usize, empty)
+        }));
+        replace_changed(device, list, &mut self.pool, map, bushes, scattered)?;
+        self.window = window;
+        Ok(seen)
     }
 
     /// Sows the forest again from the ground of the terrain. Replaced buffers move
@@ -323,8 +474,16 @@ impl Scenery {
         terrain: &Terrain,
         water: Option<&Water>,
     ) -> Result<()> {
-        let water_level = terrain.constants().water_level;
-        let groves = upload_groves(device, list, staging, terrain.map(), water_level, water)?;
+        let (groves, trees) = upload_groves(
+            device,
+            list,
+            staging,
+            &mut self.pool,
+            terrain,
+            water,
+            &mut self.window,
+        )?;
+        self.trees = trees;
         for old in std::mem::replace(&mut self.groves, groves) {
             staging.extend([
                 old.instances,
@@ -352,15 +511,16 @@ struct Cull {
 }
 
 impl Cull {
-    /// The copies of a model, the largest at `largest` times its size.
-    fn new(model: &Scattered, largest: f32) -> Self {
+    /// The copies of a model, the largest at `largest` times its size, drawn up to
+    /// `reach` metres. Those that have a reach cast their shadows a level coarser.
+    fn new(model: &Scattered, largest: f32, reach: f32) -> Self {
         Self {
-            ends: model.distances.level_ends(model.levels),
+            ends: (model.distances.level_ends(model.levels)).map(|end| end.min(reach)),
             half_width: model.half_width,
             center_height: model.center_height,
             half_height: model.half_height,
             stand_reach: model.reach * largest,
-            shadow_lod_bias: model.distances.shadow_lod_bias,
+            shadow_lod_bias: model.distances.shadow_lod_bias + u32::from(reach.is_finite()),
             last_level: model.levels as u32 - 1,
         }
     }
@@ -390,8 +550,8 @@ pub struct Forest<'a> {
 
 impl Forest<'_> {
     /// Tells `each` the copies whose origin is within `reach` of `at` on the map plane:
-    /// their model, their origin and their scale.
-    pub fn near(&self, at: Vec2, reach: f32, each: impl FnMut(ModelId, Vec3, f32)) {
+    /// their model, their origin, their scale and whether they are of the undergrowth.
+    pub fn near(&self, at: Vec2, reach: f32, each: impl FnMut(ModelId, Vec3, f32, bool)) {
         self.landscape.copies_near(self.map, at, reach, each);
     }
 }
@@ -399,8 +559,15 @@ impl Forest<'_> {
 pub(in crate::renderer) struct Landscape {
     pipes: SceneryPipelines,
     /// The models that the biomes sow, which the groves of the forest are in the order
-    /// of. `Models` draws them.
+    /// of: trees, then undergrowth. `Models` draws them.
     sets: Vec<ModelId>,
+    /// How many of `sets` are trees.
+    tree_sets: usize,
+    /// Where the camera was when the forest was last culled.
+    eye: Option<Vec3>,
+    /// Buffers of the forest were replaced without anything on screen changing: it is
+    /// to be culled again, and the shadows that were drawn stay good.
+    recull: bool,
     /// What the culling knew of each of those models when it last ran.
     model_states: Vec<Option<(u64, Distances)>>,
     scenery: Scenery,
@@ -427,6 +594,9 @@ impl Landscape {
         let mut landscape = Self {
             scenery: Scenery::new(device, list, staging, terrain, around, None)?,
             sets: Vec::new(),
+            tree_sets: 0,
+            eye: None,
+            recull: false,
             model_states: Vec::new(),
             pipes,
             last_view: None,
@@ -439,16 +609,14 @@ impl Landscape {
 
     /// Whether the models of the forest are those of `ground`.
     pub(super) fn shows(&self, ground: &Ground) -> bool {
-        self.sets
-            .iter()
-            .copied()
-            .eq(ground.trees().map(|tree| tree.model))
+        self.tree_sets == ground.trees().count() && self.sets.iter().copied().eq(models_of(ground))
     }
 
     /// Takes the models of the biomes of `ground` as those of the forest. It has to be
     /// sown again if they are not as many as before: see `resow`.
     pub(super) fn set_models(&mut self, ground: &Ground) {
-        self.sets = ground.trees().map(|tree| tree.model).collect();
+        self.sets = models_of(ground).collect();
+        self.tree_sets = ground.trees().count();
         // The commands that cull the forest hold the parts of the models.
         self.last_view = None;
     }
@@ -519,14 +687,38 @@ impl Landscape {
         &mut self,
         device: &ID3D12Device,
         list: &ID3D12GraphicsCommandList,
-        staging: &mut Vec<ID3D12Resource>,
         terrain: &Terrain,
         water: Option<&Water>,
         area: Area,
     ) -> Result<()> {
         self.scenery
-            .update_trees(device, list, staging, terrain, water, area)?;
+            .update_trees(device, list, terrain, water, area)?;
         self.last_view = None;
+        Ok(())
+    }
+
+    /// Whether the camera has moved so that the undergrowth is to be sown around it.
+    pub(super) fn undergrowth_due(&self, map: &TerrainMap) -> bool {
+        (self.eye).is_some_and(|eye| self.scenery.new_window(map, eye).is_some())
+    }
+
+    /// Sows the undergrowth around the camera, where it is not.
+    pub(super) unsafe fn follow_camera(
+        &mut self,
+        device: &ID3D12Device,
+        list: &ID3D12GraphicsCommandList,
+        terrain: &Terrain,
+        water: Option<&Water>,
+    ) -> Result<()> {
+        if let Some(eye) = self.eye {
+            if self
+                .scenery
+                .follow_camera(device, list, terrain, water, eye)?
+            {
+                self.last_view = None;
+            }
+            self.recull = true;
+        }
         Ok(())
     }
 
@@ -536,22 +728,25 @@ impl Landscape {
     }
 
     /// Tells `each` the copies of the forest of `map` whose origin is within `reach` of
-    /// `at` on the map plane: their model, their origin and their scale.
+    /// `at` on the map plane: their model, their origin, their scale and whether they are
+    /// of the undergrowth.
     pub(super) fn copies_near(
         &self,
         map: &TerrainMap,
         at: Vec2,
         reach: f32,
-        mut each: impl FnMut(ModelId, Vec3, f32),
+        mut each: impl FnMut(ModelId, Vec3, f32, bool),
     ) {
         for tile in tiles_under(map, at - reach, at + reach) {
-            for (grove, &model) in self.scenery.groves.iter().zip(&self.sets) {
+            let groves = self.scenery.groves.iter().zip(&self.sets);
+            for (i, (grove, &model)) in groves.enumerate() {
+                let bush = i >= self.scenery.trees;
                 let Some(tile) = grove.forest.get(tile as usize) else {
                     continue;
                 };
                 for &[x, y, z, scale] in &tile.trees {
                     if Vec2::new(x, z).distance_squared(at) <= reach * reach {
-                        each(model, Vec3::new(x, y, z), scale);
+                        each(model, Vec3::new(x, y, z), scale, bush);
                     }
                 }
             }
@@ -594,12 +789,13 @@ impl Landscape {
         frame: &Frame,
         models: &Models,
     ) {
+        self.eye = Some(Vec3::from_slice(&frame.camera[..3]));
         let view = ForestView {
             camera: frame.steady_view_projection,
             lights: frame.light_projection,
             eye: frame.camera,
         };
-        if self.last_view.as_ref() == Some(&view) {
+        if !std::mem::take(&mut self.recull) && self.last_view.as_ref() == Some(&view) {
             return;
         }
         let indirect = D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT;
@@ -613,7 +809,7 @@ impl Landscape {
             let Some(model) = models.scattered(set) else {
                 continue;
             };
-            let cull = Cull::new(&model, grove.largest);
+            let cull = Cull::new(&model, grove.largest, grove.reach);
             let (lists_before, commands_before) = if grove.culled {
                 (read, indirect)
             } else {
@@ -655,15 +851,19 @@ impl Landscape {
         self.last_view = Some(view);
     }
 
+    /// Settles on the ground the copies that are new, or all of them when `moved`, the
+    /// ground having changed under them.
     pub(super) unsafe fn anchor_trees(
-        &self,
+        &mut self,
         list: &ID3D12GraphicsCommandList,
         frame: u64,
         terrain: &Terrain,
+        moved: bool,
     ) {
         let srv = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
         let uav = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
-        for grove in self.scenery.groves.iter().filter(|g| g.tree_count != 0) {
+        let groves = self.scenery.groves.iter_mut();
+        for grove in groves.filter(|g| g.tree_count != 0 && (moved || !g.anchored)) {
             transition(list, &grove.instances, srv, uav);
             list.SetComputeRootSignature(&self.pipes.forest_root);
             list.SetComputeRootConstantBufferView(0, frame);
@@ -675,6 +875,7 @@ impl Landscape {
             drew();
             list.Dispatch(grove.tree_count.div_ceil(64).min(65_535), 1, 1);
             transition(list, &grove.instances, uav, srv);
+            grove.anchored = true;
         }
     }
 

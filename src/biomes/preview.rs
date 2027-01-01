@@ -2,7 +2,8 @@
 //! with a round forest of trees placed by hand, picked from the biome by their
 //! densities. The real forest only grows where the ground of a map allows it, which
 //! on a small piece of ground may be nowhere; here every tree of the biome is
-//! seen, with the grass and the sky of the editor.
+//! seen, with the grass and the sky of the editor. The undergrowth grows as on a map,
+//! around the camera.
 
 use super::biome::Biome;
 use crate::terrain::{

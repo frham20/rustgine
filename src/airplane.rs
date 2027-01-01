@@ -295,7 +295,7 @@ impl Airplane {
     pub fn outline(&self, lines: &mut Vec<[Vec3; 2]>) {
         let pose = self.pose();
         collision::outline_parts(pose.position, pose.rotation, &spec::PARTS, lines);
-        self.obstacles.outline(pose.position, lines);
+        self.obstacles.outline(pose.position, true, lines);
     }
 
     /// The pose between the last two physics steps.

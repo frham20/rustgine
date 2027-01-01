@@ -41,11 +41,11 @@ The springs and the tires never quite stop: left alone, the body keeps moving by
 
 The trunks of the forest stop the Jeep. Each is a capsule, standing or leaning as in its model ([trees](MODELS.md#what-is-solid-modelstreers-modelsrockrs)), placed with the turn and the size of its copy (`collision::forest_trunk`, which shares the turn with `scatteredPlacement` of `model.hlsl`). At each frame the logic gathers those within 6 m and 0.2 s of speed (`logic/obstacles.rs`). The body is met by two boxes (`SOLIDS`): the chassis and hood from the bumper to the spare wheel, and the cabin over it. A trunk only pushes the body aside, it does not hold it up.
 
-The rocks of the forest are ground and walls. A rock whose top is no higher than 0.15 m under the center of mass, about 0.6 m above the ground that the Jeep stands on, is ground: the wheels climb it and the hull rests on it, as on a step of the terrain. A higher one stops the body, whose boxes are tried against it at places 0.5 m apart, and is pushed out by its nearest side. A rock is its 26 planes (`collision::Boulder`), so a hollow or an overhang of it is filled in.
+The rocks of the forest, of its undergrowth too, are ground and walls. A rock whose top is no higher than 0.15 m under the center of mass, about 0.6 m above the ground that the Jeep stands on, is ground: the wheels climb it and the hull rests on it, as on a step of the terrain. A higher one stops the body, whose boxes are tried against it at places 0.5 m apart, and is pushed out down the slope of the rock. A rock is the height of its top (`collision::Boulder`), so a hollow or an overhang of it is filled in.
 
 The foliage does not stop the Jeep; it does stop the [airplane](AIRPLANE.md#start-and-crash) and the [helicopter](HELICOPTER.md#crashes).
 
-**F3** shows or hides what is solid: the two boxes, rings around the trunks and a net over the rocks that are near.
+**F3** shows or hides what is solid: the two boxes, rings around the trunks and a net over the rocks that are near, the nearest first and as many as a view draws (`MAX_GUIDES`). The land and the foliage hide the lines behind them.
 
 ## What it can do
 
@@ -99,7 +99,7 @@ The others follow their parent. The model is turned so that its front wheels are
 - What is under the entity follows its body, not its wheels, and the ground does not stop it.
 - Vehicles do not collide with each other.
 - One kind of ground: mud, snow and asphalt grip the same.
-- Only the trunks and the rocks of the forest are solid: not the branches or the entities, and no tree gives way, however thin. A forest model in which no trunk is found and whose mesh is open is not solid. The camera behind does not go around a rock.
+- Only the trunks and the rocks of the forest are solid: not the branches, the bushes of the undergrowth or the entities, and no tree gives way, however thin. A forest model in which no trunk is found and whose mesh is open is not solid. The camera behind does not go around a rock. A rock that stands half a metre or more out of the ground, taken at speed under one side, can roll the Jeep over, as a step of the terrain would.
 - No low range, no lockers, no sound. Water only slows the vehicle.
 - A vehicle on its roof stays there: Escape, then Play, starts again.
 - The sun shadows of the Jeep are drawn apart from those of what stands still ([Shadows](RENDERING.md#shadows)), so driving does not draw the forest again at each frame.

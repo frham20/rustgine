@@ -358,18 +358,37 @@ impl Obstacles {
             .fold(f32::MIN, f32::max)
     }
 
-    /// Adds the shapes of what is near `at` to `lines`.
-    pub fn outline(&self, at: Vec3, lines: &mut Vec<[Vec3; 2]>) {
+    /// Adds the shapes of what is near `at` to `lines`, the nearest first and as many as
+    /// the view can draw; the crowns only with `crowns`.
+    pub fn outline(&self, at: Vec3, crowns: bool, lines: &mut Vec<[Vec3; 2]>) {
         const NEAR_M: f32 = 25.0;
-        let near = |tree: Vec3| Vec2::new(tree.x - at.x, tree.z - at.z).length() < NEAR_M;
-        for trunk in self.trunks.iter().filter(|trunk| near(trunk.from)) {
-            outline_trunk(trunk, lines);
+        const MOST_LINES: usize = 7_000;
+        let away = |tree: Vec3| Vec2::new(tree.x - at.x, tree.z - at.z).length();
+        enum Shape<'a> {
+            Trunk(&'a Capsule),
+            Crown(&'a Canopy),
+            Rock(&'a Boulder),
         }
-        for canopy in self.canopies.iter().filter(|canopy| near(canopy.base)) {
-            outline_canopy(canopy, lines);
-        }
-        for rock in self.rocks.iter().filter(|rock| near(rock.origin)) {
-            outline_boulder(rock, lines);
+        let trunks = self.trunks.iter().map(|t| (away(t.from), Shape::Trunk(t)));
+        let canopies =
+            (self.canopies.iter().filter(|_| crowns)).map(|c| (away(c.base), Shape::Crown(c)));
+        let rocks = (self.rocks.iter()).map(|r| {
+            // A large rock is near long before its middle is.
+            (away(r.origin) - r.radius(), Shape::Rock(r))
+        });
+        let mut near: Vec<_> = (trunks.chain(canopies).chain(rocks))
+            .filter(|&(distance, _)| distance < NEAR_M)
+            .collect();
+        near.sort_by(|a, b| a.0.total_cmp(&b.0));
+        for (_, shape) in near {
+            if lines.len() >= MOST_LINES {
+                break;
+            }
+            match shape {
+                Shape::Trunk(trunk) => outline_trunk(trunk, lines),
+                Shape::Crown(canopy) => outline_canopy(canopy, lines),
+                Shape::Rock(rock) => outline_boulder(rock, lines),
+            }
         }
     }
 
@@ -535,14 +554,20 @@ pub fn outline_box(position: Vec3, rotation: Quat, part: &Cuboid, lines: &mut Ve
     }
 }
 
-/// Adds a level ring of `radius` around `middle` to `lines`.
-fn outline_ring(middle: Vec3, [right, up]: [Vec3; 2], radius: f32, lines: &mut Vec<[Vec3; 2]>) {
-    const SIDES: usize = 16;
+/// Adds a ring of `sides` and of `radius` around `middle`, in the plane of the two ways,
+/// to `lines`.
+fn outline_ring(
+    middle: Vec3,
+    [right, up]: [Vec3; 2],
+    radius: f32,
+    sides: usize,
+    lines: &mut Vec<[Vec3; 2]>,
+) {
     let around = |i: usize| {
-        let (sin, cos) = (TAU * i as f32 / SIDES as f32).sin_cos();
+        let (sin, cos) = (TAU * i as f32 / sides as f32).sin_cos();
         middle + (right * cos + up * sin) * radius
     };
-    lines.extend((0..SIDES).map(|i| [around(i), around(i + 1)]));
+    lines.extend((0..sides).map(|i| [around(i), around(i + 1)]));
 }
 
 /// Adds the foot of the capsule of a trunk to `lines`, as high as a Jeep reaches: rings a
@@ -553,7 +578,7 @@ pub fn outline_trunk(capsule: &Capsule, lines: &mut Vec<[Vec3; 2]>) {
     let on_axis = |above: f32| capsule.from + axis * ((SUNK_M + above) / axis.y.max(1e-3));
     let radius = capsule.radius + 0.04;
     for height in HEIGHTS {
-        outline_ring(on_axis(height), [Vec3::X, Vec3::Z], radius, lines);
+        outline_ring(on_axis(height), [Vec3::X, Vec3::Z], radius, 8, lines);
     }
     for side in [Vec3::X, Vec3::Z, Vec3::NEG_X, Vec3::NEG_Z] {
         let [low, high] = [0.0, HEIGHTS[2]].map(|height| on_axis(height) + side * radius);
@@ -561,11 +586,11 @@ pub fn outline_trunk(capsule: &Capsule, lines: &mut Vec<[Vec3; 2]>) {
     }
 }
 
-/// Adds the shape of a crown to `lines`: a ring for each slice, and four profiles.
+/// Adds the shape of a crown to `lines`: a ring for every other slice, and four profiles.
 pub fn outline_canopy(canopy: &Canopy, lines: &mut Vec<[Vec3; 2]>) {
     let middle = |i: usize| canopy.base + Vec3::Y * (canopy.step * (i as f32 + 0.5));
-    for (i, &radius) in canopy.radii.iter().enumerate() {
-        outline_ring(middle(i), [Vec3::X, Vec3::Z], radius, lines);
+    for (i, &radius) in canopy.radii.iter().enumerate().step_by(2) {
+        outline_ring(middle(i), [Vec3::X, Vec3::Z], radius, 12, lines);
     }
     for side in [Vec3::X, Vec3::Z, Vec3::NEG_X, Vec3::NEG_Z] {
         for i in 1..SLICES {
@@ -577,8 +602,8 @@ pub fn outline_canopy(canopy: &Canopy, lines: &mut Vec<[Vec3; 2]>) {
 
 /// Adds the top of a rock to `lines`, as a net over it.
 pub fn outline_boulder(rock: &Boulder, lines: &mut Vec<[Vec3; 2]>) {
-    const STRANDS: usize = 8;
-    const PLACES: usize = 24;
+    const STRANDS: usize = 6;
+    const PLACES: usize = 16;
     let radius = rock.radius();
     let flat = Vec2::new(rock.origin.x, rock.origin.z);
     let across = |i: usize, count: usize| radius * (2.0 * i as f32 / count as f32 - 1.0);
@@ -609,8 +634,8 @@ pub fn outline_parts(position: Vec3, rotation: Quat, parts: &[Part], lines: &mut
                 let axis = (to - from).try_normalize().unwrap_or(Vec3::Y);
                 let (right, up) = axis.any_orthonormal_pair();
                 let ring = [rotation * right, rotation * up];
-                outline_ring(placed(from), ring, radius, lines);
-                outline_ring(placed(to), ring, radius, lines);
+                outline_ring(placed(from), ring, radius, 8, lines);
+                outline_ring(placed(to), ring, radius, 8, lines);
                 for side in [right, up, -right, -up] {
                     lines.push([placed(from + side * radius), placed(to + side * radius)]);
                 }
@@ -622,7 +647,7 @@ pub fn outline_parts(position: Vec3, rotation: Quat, parts: &[Part], lines: &mut
             } => {
                 let (right, up) = normal.any_orthonormal_pair();
                 let ring = [rotation * right, rotation * up];
-                outline_ring(placed(center), ring, radius, lines);
+                outline_ring(placed(center), ring, radius, 24, lines);
             }
         }
     }

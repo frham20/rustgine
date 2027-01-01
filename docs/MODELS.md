@@ -113,7 +113,7 @@ For what runs into the copies of the forest, what is solid of a model is found i
 
 - **Trunks.** A level plane cuts the mesh 1.8 m above the origin, which the forest sets 0.8 m into the ground: each closed line of the cut that is about round, 0.08 to 1.2 m in radius, no thicker than a tenth of the height of the model and within 2 m of the origin is a trunk, the four thickest at most. Cuts at 1.3 and 2.3 m say which way it leans, and it goes up to 80 % of the height. Leaves and cards close no ring. A model lower than 3 m, such as a rock or a bush, has none.
 - **Crown.** Only for a model with a trunk: the height is cut into 12 slices, and each gets a radius around the vertical through the origin, within which three quarters of the points of the slice are: a little less than the foliage reaches.
-- **Rock.** A model without a trunk whose mesh is closed (under a tenth of its edges, with its corners welded, are on one triangle alone) is a rock: its shape is the 26 planes that close it in, facing the faces, edges and corners of a cube. Bushes and grass made of cards are open, so they are not solid.
+- **Rock.** A model without a trunk whose mesh is closed (under a tenth of its edges, with its corners welded, are on one triangle alone) is a rock: its shape is the height of its top over a grid of 48 cells a side, as the mesh has it. Bushes and grass made of cards are open, so they are not solid, and in the undergrowth only rocks are.
 
 ## Drawing (`renderer/models/`, `shaders/model.hlsl`)
 

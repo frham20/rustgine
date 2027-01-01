@@ -16,9 +16,10 @@ use crate::{
         tree_editor::TreeEditor, EditorState,
     },
     trees::params::{
-        BroadleafParams, ConiferParams, TreeParams, LEAF_SHAPES, MAX_BRANCHES, MAX_HEIGHT_M,
-        MAX_LIMBS, MAX_SIDE_BRANCHES, MAX_SPRAYS, MAX_STEMS, MAX_TWIGS, MAX_WHORLS, MIN_HEIGHT_M,
-        PRESETS,
+        BroadleafParams, ConiferParams, ShrubParams, TreeParams, FIRST_SHRUB_PRESET, FLOWER_SHAPES,
+        FRUIT_SHAPES, LEAF_SHAPES, MAX_BRANCHES, MAX_HEIGHT_M, MAX_LIMBS, MAX_SHRUB_BRANCHES,
+        MAX_SHRUB_HEIGHT_M, MAX_SHRUB_STEMS, MAX_SIDE_BRANCHES, MAX_SPRAYS, MAX_STEMS, MAX_TWIGS,
+        MAX_WHORLS, MIN_HEIGHT_M, MIN_SHRUB_HEIGHT_M, PRESETS, SHRUB_LEAVES,
     },
 };
 use std::{
@@ -42,25 +43,34 @@ pub fn parameters(
             ui.text_dim("No tree is open.");
             return;
         }
-        let column = value_column(ui, &["Branches per whorl", "Sprays per side"]);
+        let column = value_column(
+            ui,
+            &["Branches per whorl", "Sprays per side", "Bark redness"],
+        );
         if section(ui, "Species", true) {
             species(ui, column, editor);
         }
         // The two parts of the bark wear their material whatever the kind of tree.
         let mut worn = editor.params.materials();
         let [trunk_worn, branch_worn] = &mut worn;
-        if section(ui, "Trunk", true) {
+        let shrub = matches!(editor.params, TreeParams::Shrub(_));
+        if section(ui, if shrub { "Stems" } else { "Trunk" }, true) {
             let asked = bark_material(ui, "trunk", trunk_worn, materials, textures);
             open = open.or(asked);
             match &mut editor.params {
                 TreeParams::Conifer(params) => trunk(ui, column, params),
                 TreeParams::Broadleaf(params) => broadleaf_trunk(ui, column, params),
+                TreeParams::Shrub(params) => shrub_stems(ui, column, params),
             }
         }
-        if let TreeParams::Broadleaf(params) = &mut editor.params {
-            if section(ui, "Crown", true) {
+        match &mut editor.params {
+            TreeParams::Broadleaf(params) if section(ui, "Crown", true) => {
                 crown(ui, column, params);
             }
+            TreeParams::Shrub(params) if section(ui, "Shape", true) => {
+                shrub_shape(ui, column, params);
+            }
+            _ => {}
         }
         if section(ui, "Branches", true) {
             let asked = bark_material(ui, "branch", branch_worn, materials, textures);
@@ -68,12 +78,19 @@ pub fn parameters(
             match &mut editor.params {
                 TreeParams::Conifer(params) => branches(ui, column, params),
                 TreeParams::Broadleaf(params) => limbs(ui, column, params),
+                TreeParams::Shrub(params) => shrub_branches(ui, column, params),
             }
         }
         if section(ui, "Foliage", true) {
             match &mut editor.params {
                 TreeParams::Conifer(params) => foliage(ui, column, params),
                 TreeParams::Broadleaf(params) => leaves(ui, column, params),
+                TreeParams::Shrub(params) => shrub_leaves(ui, column, params),
+            }
+        }
+        if let TreeParams::Shrub(params) = &mut editor.params {
+            if section(ui, "Flowers and fruits", true) {
+                accents(ui, column, params);
             }
         }
         for (place, material) in editor.params.materials_mut().into_iter().zip(worn) {
@@ -134,15 +151,23 @@ fn bark_material(
 }
 
 fn species(ui: &Ui, column: f32, editor: &mut TreeEditor) {
-    let buttons = PRESETS.map(|(name, params)| ToolButton {
-        name,
-        help: "Start again from this kind of tree.",
-        active: editor.params == params.wearing(&editor.params),
-        icon: None,
-    });
-    if let Some(picked) = button_grid(ui, "##species", buttons, BUTTON_HEIGHT) {
-        editor.params = PRESETS[picked].1.wearing(&editor.params);
-        editor.frame();
+    let [trees, shrubs] = [0, FIRST_SHRUB_PRESET]
+        .map(|first| -> [_; FIRST_SHRUB_PRESET] { std::array::from_fn(|i| PRESETS[first + i]) });
+    for (title, id, presets) in [
+        ("Trees", "##species_trees", trees),
+        ("Shrubs", "##species_shrubs", shrubs),
+    ] {
+        heading(ui, title);
+        let buttons = presets.map(|(name, params)| ToolButton {
+            name,
+            help: "Start again from this kind of tree or shrub.",
+            active: editor.params == params.wearing(&editor.params),
+            icon: None,
+        });
+        if let Some(picked) = button_grid(ui, id, buttons, BUTTON_HEIGHT) {
+            editor.params = presets[picked].1.wearing(&editor.params);
+            editor.frame();
+        }
     }
     let seed = editor.params.seed_mut();
     label(ui, column, "Seed");
@@ -486,6 +511,173 @@ fn leaves(ui: &Ui, column: f32, params: &mut BroadleafParams) {
         "##tree_autumn",
         &mut params.autumn,
         "How far the leaves have turned: yellow for a birch, orange and red for a maple.",
+    );
+}
+
+fn shrub_stems(ui: &Ui, column: f32, params: &mut ShrubParams) {
+    label(ui, column, "Stems");
+    let stems = &mut params.stems;
+    count(ui, "##shrub_stems", 1, MAX_SHRUB_STEMS, stems);
+    tooltip(ui, "The stems that rise from the foot of the shrub.");
+    label(ui, column, "Foot radius");
+    let foot = &mut params.foot_radius_m;
+    slider(ui, "##shrub_foot", 0.0, 2.0, "%.2f m", foot);
+    tooltip(ui, "The patch of ground that the stems rise from.");
+    label(ui, column, "Thickness");
+    let radius = &mut params.stem_radius_m;
+    slider(ui, "##shrub_radius", 0.003, 0.2, "%.3f m", radius);
+    tooltip(ui, "Radius of a stem at its foot.");
+    label(ui, column, "Opening");
+    let angle = &mut params.stem_angle_deg;
+    slider(ui, "##shrub_angle", 0.0, 85.0, "%.0f deg", angle);
+    tooltip(
+        ui,
+        "Between an outer stem and the vertical where it leaves the ground.",
+    );
+    fraction(
+        ui,
+        column,
+        "Arching",
+        "##shrub_arch",
+        &mut params.arch,
+        "How much the stems bend over under their weight.",
+    );
+    fraction(
+        ui,
+        column,
+        "Gnarl",
+        "##shrub_gnarl",
+        &mut params.gnarl,
+        "How irregular the stems and branches are.",
+    );
+    // The bark that the shrub grows: not seen under two materials of the library.
+    let worn = params.trunk_material.is_some() && params.branch_material.is_some();
+    let _greyed = ui.disabled(worn);
+    fraction(
+        ui,
+        column,
+        "Bark redness",
+        "##shrub_bark_tone",
+        &mut params.bark_tone,
+        "Of the generated bark: from grey brown to the red of a dogwood.",
+    );
+    fraction(
+        ui,
+        column,
+        "Bark furrows",
+        "##shrub_bark_furrows",
+        &mut params.bark_furrows,
+        "How deep the furrows of the generated bark are.",
+    );
+}
+
+fn shrub_shape(ui: &Ui, column: f32, params: &mut ShrubParams) {
+    label(ui, column, "Height");
+    let height = &mut params.height_m;
+    slider(
+        ui,
+        "##tree_height",
+        MIN_SHRUB_HEIGHT_M,
+        MAX_SHRUB_HEIGHT_M,
+        "%.2f m",
+        height,
+    );
+    tooltip(ui, "Height of the shrub, in metres.");
+    label(ui, column, "Width");
+    let spread = &mut params.spread;
+    slider(ui, "##shrub_spread", 0.4, 5.0, "%.2f", spread);
+    tooltip(
+        ui,
+        "The diameter of the shrub, as a multiple of its height.",
+    );
+    label(ui, column, "Widest at");
+    let widest = &mut params.widest;
+    slider(ui, "##shrub_widest", 0.1, 0.9, "%.2f", widest);
+    tooltip(ui, "How high the shrub is widest.");
+}
+
+fn shrub_branches(ui: &Ui, column: f32, params: &mut ShrubParams) {
+    label(ui, column, "Side branches");
+    let side = &mut params.side_branches;
+    count(ui, "##shrub_branches", 0, MAX_SHRUB_BRANCHES, side);
+    tooltip(ui, "The branches along one stem.");
+    label(ui, column, "Twigs");
+    count(ui, "##shrub_twigs", 1, MAX_TWIGS, &mut params.twigs);
+    tooltip(ui, "The twigs along one branch.");
+}
+
+fn shrub_leaves(ui: &Ui, column: f32, params: &mut ShrubParams) {
+    label(ui, column, "Leaf");
+    let mut shape = params.leaf_shape as usize;
+    ui.combo("##shrub_leaf_shape", &mut shape, &SHRUB_LEAVES);
+    tooltip(ui, "The shape of the leaves.");
+    params.leaf_shape = shape as u32;
+    label(ui, column, "Leaf size");
+    let size = &mut params.leaf_size_cm;
+    slider(ui, "##shrub_leaf_size", 0.5, 60.0, "%.1f cm", size);
+    tooltip(
+        ui,
+        "The length of a needle, of a leaf or of a whole compound leaf. It sizes the cards \
+         of foliage.",
+    );
+    label(ui, column, "Density");
+    slider(ui, "##tree_density", 0.1, 1.0, "%.2f", &mut params.density);
+    tooltip(
+        ui,
+        "How full the foliage is. Lower values leave fewer cards.",
+    );
+    fraction(
+        ui,
+        column,
+        "Hanging",
+        "##shrub_leaf_hang",
+        &mut params.leaf_hang,
+        "From leaves spread toward the light to leaves and twigs that hang.",
+    );
+    fraction(
+        ui,
+        column,
+        "Tone",
+        "##tree_tone",
+        &mut params.tone,
+        "The green of the leaves, from dark to light.",
+    );
+    fraction(
+        ui,
+        column,
+        "Autumn",
+        "##tree_autumn",
+        &mut params.autumn,
+        "How far the leaves have turned to their colour of autumn.",
+    );
+}
+
+fn accents(ui: &Ui, column: f32, params: &mut ShrubParams) {
+    label(ui, column, "Flower");
+    let mut flower = params.flower_shape as usize;
+    ui.combo("##shrub_flower_shape", &mut flower, &FLOWER_SHAPES);
+    tooltip(ui, "What the flowers look like.");
+    params.flower_shape = flower as u32;
+    fraction(
+        ui,
+        column,
+        "Flowers",
+        "##shrub_flowers",
+        &mut params.flowers,
+        "The share of the outer twigs that end in a flower.",
+    );
+    label(ui, column, "Fruit");
+    let mut fruit = params.fruit_shape as usize;
+    ui.combo("##shrub_fruit_shape", &mut fruit, &FRUIT_SHAPES);
+    tooltip(ui, "What the fruits look like.");
+    params.fruit_shape = fruit as u32;
+    fraction(
+        ui,
+        column,
+        "Fruits",
+        "##shrub_fruits",
+        &mut params.fruits,
+        "The share of the other outer twigs that end in fruits.",
     );
 }
 

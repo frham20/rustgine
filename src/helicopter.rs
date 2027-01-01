@@ -467,7 +467,7 @@ impl Helicopter {
     pub fn outline(&self, lines: &mut Vec<[Vec3; 2]>) {
         let pose = self.fuselage();
         collision::outline_parts(pose.position, pose.rotation, &spec::parts(), lines);
-        self.obstacles.outline(pose.position, lines);
+        self.obstacles.outline(pose.position, true, lines);
     }
 
     /// The pose of the fuselage between the last two physics steps.
