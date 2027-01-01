@@ -26,7 +26,7 @@
 
 use super::biome::{clean_name, Biome, BiomeTree, Plant, PlantShape, Skin, MAX_PLANTS, MAX_TREES};
 use crate::{
-    ecs::id::{MaterialId, ModelId},
+    ecs::id::{EffectId, MaterialId, ModelId},
     text_file::{self, Reader},
     trees::params::Field,
 };
@@ -62,6 +62,9 @@ pub fn document(biome: &Biome) -> DocumentMut {
     });
     let trees: ArrayOfTables = trees.into_iter().collect();
     out["trees"] = Item::ArrayOfTables(trees);
+    if let Some(effect) = biome.ambiance {
+        out["ambiance"] = text_file::identity(effect.bits());
+    }
     let grass = &biome.grass;
     write_skin(out.as_table_mut(), "grass_", grass.skin);
     let plants: ArrayOfTables = grass.plants.iter().flatten().map(plant_table).collect();
@@ -173,6 +176,7 @@ pub fn decode(mut file: Reader) -> Result<(Biome, u8), String> {
     for table in kept {
         table.finish()?;
     }
+    biome.ambiance = file.identity("ambiance")?.and_then(EffectId::from_bits);
     biome.grass.skin = read_skin(&mut file, "grass_")?;
     let plants = file.tables("grass_plants")?;
     if plants.len() > MAX_PLANTS {

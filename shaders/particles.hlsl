@@ -39,7 +39,7 @@ struct EmitterData {
     float4 motion;     // Turbulence, one over its size, stretch in seconds, intensity.
     float4 look;       // Lit, additive, the scale of the entity, the force fields (a bit each).
     uint4 picture;     // Place of the texture plus one (0: none), columns, rows, collision.
-    float4 flipbook;   // Times through the pictures over a life, flat on the ground, then unused.
+    float4 flipbook;   // Times through the pictures over a life, flat on the ground, a ribbon, then unused.
     float4 colors[CURVE_SAMPLES]; // Colour and opacity over the life.
     float4 growth[CURVE_SAMPLES / 4]; // The factor on the size over the life.
     // What moved the entity in the step, by rows, for the particles that follow it.
@@ -49,6 +49,9 @@ struct EmitterData {
     float4 path;       // From the emitter to where it was a step ago, then the vortex in radians per second.
     float4 carried;    // The velocity that a birth takes from the entity, then whether particles follow it.
     float4 spins[CURVE_SAMPLES / 4]; // The factor on the spin over the life.
+    // 0: for one born from deaths, births at each, whether only at hits, and the part of
+    // its speed that they take. 1: for a ribbon, the first slot, the slots, and that of
+    // the next birth.
     float4 spare[5];
 };
 
@@ -90,6 +93,11 @@ static const uint COLLISION_DIE = 3;
 
 static const float TURN = 6.2831853;
 
+// The age of a particle that died: one that met the ground or the sea and was stopped
+// there has `HIT` or more, and one whose death has been seen has `GONE`.
+static const float HIT = 1e6;
+static const float GONE = 2e9;
+
 uint scramble(uint value) {
     // PCG: one step, then its output permutation.
     uint state = value * 747796405u + 2891336453u;
@@ -124,7 +132,7 @@ float3 swirl(float3 place) {
     return lerp(low, high, part.z);
 }
 
-Particle born(uint number) {
+Particle born(uint number, float3 origin) {
     uint random = scramble(emitter.kind.z ^ scramble(number));
     // A direction on the whole sphere, for the sphere and for a place inside it.
     float up = next(random) * 2 - 1, around = next(random) * TURN;
@@ -153,7 +161,7 @@ Particle born(uint number) {
     }
 
     Particle particle;
-    particle.position = float3(emitter.worldX.w, emitter.worldY.w, emitter.worldZ.w) + turned(place);
+    particle.position = origin + turned(place);
     particle.velocity = turned(away) * lerp(emitter.ranges.z, emitter.ranges.w, next(random));
     particle.velocity += emitter.carried.xyz;
     particle.age = 0;
@@ -178,7 +186,7 @@ void collide(inout Particle particle) {
     }
     if (particle.position.y >= height) return;
     if (mode == COLLISION_DIE) {
-        particle.age = particle.life;
+        particle.age = HIT;
         return;
     }
     particle.position.y = height;
@@ -278,17 +286,33 @@ void advance(inout Particle particle, float seconds) {
 }
 
 RWStructuredBuffer<Particle> slots : register(u0);
+// The slots of the emitter that one born from deaths is born from.
+RWStructuredBuffer<Particle> parents : register(u2);
 
 [numthreads(64, 1, 1)]
 void particle_simulate(uint3 thread : SV_DispatchThreadID) {
     uint slot = thread.x, capacity = emitter.births.x;
     if (slot >= capacity) return;
+    uint per_death = (uint)emitter.spare[0].x;
+    [branch] if (per_death > 0 && emitter.timing.x > 0) {
+        // Each slot of the other has `per_death` of these. It was moved before.
+        Particle parent = parents[slot / per_death];
+        float least = emitter.spare[0].y > 0 ? HIT : parent.life;
+        if (parent.life > 0 && parent.age >= least && parent.age < GONE) {
+            float3 place = parent.position + float3(0, 0.02, 0);
+            Particle child = born(slot ^ parent.seed, place);
+            child.velocity += parent.velocity * emitter.spare[0].z;
+            slots[slot] = child;
+            return;
+        }
+    }
     uint rank = (slot + capacity - emitter.births.y) % capacity;
     if (rank < emitter.births.z) {
         // The births are spread over the step, so that they do not come in layers. The
         // step of an effect that starts is long, and is taken in parts.
         float age = emitter.timing.x * (1 - (rank + 0.5) / emitter.births.z);
-        Particle particle = born(emitter.births.w + rank);
+        float3 origin = float3(emitter.worldX.w, emitter.worldY.w, emitter.worldZ.w);
+        Particle particle = born(emitter.births.w + rank, origin);
         // Along the way that the entity came, so that a trail has no gaps.
         if (emitter.timing.x > 0) particle.position += emitter.path.xyz * (age / emitter.timing.x);
         uint parts = clamp((uint)ceil(age * 15), 1u, 64u);
@@ -300,7 +324,14 @@ void particle_simulate(uint3 thread : SV_DispatchThreadID) {
         slots[slot] = (Particle)0;
     } else {
         Particle particle = slots[slot];
-        if (particle.age >= particle.life) return;
+        if (particle.age >= particle.life) {
+            // Those born from its death have seen it.
+            if (emitter.timing.x > 0 && particle.life > 0 && particle.age < GONE) {
+                particle.age = GONE;
+                slots[slot] = particle;
+            }
+            return;
+        }
         if (emitter.carried.w > 0) follow(particle);
         if (emitter.timing.x > 0) advance(particle, emitter.timing.x);
         slots[slot] = particle;
@@ -452,6 +483,71 @@ float3 lightAt(float3 world, float3 toCamera) {
     return light;
 }
 
+float4 coloured(uint index, float age) {
+    float time = age * (CURVE_SAMPLES - 1);
+    uint at = min((uint)time, CURVE_SAMPLES - 2);
+    return lerp(emitters[index].colors[at], emitters[index].colors[at + 1], time - at);
+}
+
+float grown(uint index, float age) {
+    float time = age * (CURVE_SAMPLES - 1);
+    uint at = min((uint)time, CURVE_SAMPLES - 2);
+    return lerp(emitters[index].growth[at / 4][at % 4], emitters[index].growth[(at + 1) / 4][(at + 1) % 4], time - at);
+}
+
+// The farthest that two births of a ribbon are apart without it being cut, in metres.
+static const float RIBBON_BREAK = 30;
+
+// The slot of a ribbon `steps` births from `slot`: after it, or before it if below 0.
+uint along(uint slot, int steps, uint3 ring) {
+    return ring.x + (slot - ring.x + ring.y + steps) % ring.y;
+}
+
+// Whether the particle of `other` is the one that comes right after that of `one`.
+bool joined(Particle one, Particle other) {
+    float3 apart = other.position - one.position;
+    float reach = dot(apart, apart);
+    return one.age < one.life && other.age < other.life && one.age >= other.age
+        && reach > 1e-8 && reach < RIBBON_BREAK * RIBBON_BREAK;
+}
+
+// The corner `vertex` of the strip from the birth before `slot` to its particle. Where
+// they are, how wide, and which particle of the two is at this corner.
+bool ribbon(uint vertex, uint slot, uint index, out Particle end, out float3 world, out float half_size) {
+    uint3 ring = (uint3)emitters[index].spare[1].xyz;
+    end = particles[slot];
+    world = 0;
+    half_size = 0;
+    // The slot of the next birth holds the oldest, which nothing comes before.
+    if (slot - ring.x == ring.z) return false;
+    uint before = along(slot, -1, ring);
+    Particle older = particles[before];
+    if (!joined(older, end)) return false;
+    // The way of the ribbon at each end is that from its neighbour to its other one, so
+    // that two strips meet without a gap.
+    float3 from = older.position, to = end.position;
+    if (vertex >> 1) {
+        uint next = along(slot, 1, ring);
+        Particle newer = particles[next];
+        if (next - ring.x != ring.z && joined(end, newer)) to = newer.position;
+        from = older.position;
+    } else {
+        end = older;
+        if (before - ring.x != ring.z) {
+            Particle oldest = particles[along(before, -1, ring)];
+            if (joined(oldest, older)) from = oldest.position;
+        }
+    }
+    float age = saturate(end.age / end.life);
+    half_size = 0.5 * end.size * grown(index, age);
+    float3 centre = bent(end.position);
+    float3 side = cross(to - from, camera.xyz - centre);
+    float wide = length(side);
+    side = wide > 1e-6 ? side / wide : float3(1, 0, 0);
+    world = centre + side * ((vertex & 1) ? half_size : -half_size);
+    return true;
+}
+
 Drawn particle_vs(uint vertex : SV_VertexID, uint instance : SV_InstanceID) {
     Drawn drawn = (Drawn)0;
     // Sorted (`given.z`), one draw is for all the emitters. Else there is one for each,
@@ -469,13 +565,18 @@ Drawn particle_vs(uint vertex : SV_VertexID, uint instance : SV_InstanceID) {
     // A strip of two triangles.
     float2 uv = float2(vertex >> 1, vertex & 1) * 2 - 1;
     float age = saturate(particle.age / particle.life);
-    float time = age * (CURVE_SAMPLES - 1);
-    uint at = min((uint)time, CURVE_SAMPLES - 2);
-    float part = time - at;
-    float4 color = lerp(emitters[index].colors[at], emitters[index].colors[at + 1], part);
-    float factor = lerp(emitters[index].growth[at / 4][at % 4],
-                        emitters[index].growth[(at + 1) / 4][(at + 1) % 4], part);
-    float half_size = 0.5 * particle.size * factor;
+    float half_size = 0.5 * particle.size * grown(index, age);
+    bool strip = emitters[index].flipbook.z > 0;
+    float3 ribboned = 0;
+    if (strip) {
+        Particle end;
+        if (!ribbon(vertex, slot, index, end, ribboned, half_size)) return drawn;
+        particle = end;
+        age = saturate(particle.age / particle.life);
+        // The picture goes along each strip, and a round sprite fades to its sides.
+        uv = float2(uv.y, emitters[index].picture.x != 0 ? uv.x : 0);
+    }
+    float4 color = coloured(index, age);
 
     float3 centre = bent(particle.position);
     float3 toCamera = camera.xyz - centre;
@@ -494,7 +595,7 @@ Drawn particle_vs(uint vertex : SV_VertexID, uint instance : SV_InstanceID) {
     float3 above = top * cosine - side * sine;
     float tall = half_size;
     float4 motion = emitters[index].motion;
-    [branch] if (motion.z > 0 && !flat) {
+    [branch] if (motion.z > 0 && !flat && !strip) {
         // Drawn along the way it goes, as far as the camera sees that way.
         float3 across = particle.velocity - forward * dot(particle.velocity, forward);
         float speed = length(across);
@@ -504,7 +605,7 @@ Drawn particle_vs(uint vertex : SV_VertexID, uint instance : SV_InstanceID) {
             tall += 0.5 * speed * motion.z;
         }
     }
-    float3 world = centre + right * (uv.x * half_size) + above * (uv.y * tall);
+    float3 world = strip ? ribboned : centre + right * (uv.x * half_size) + above * (uv.y * tall);
     drawn.position = mul(viewProjection, float4(world, 1));
     drawn.depth = drawn.position.w;
     // A flat one lies close over the ground, which must not fade it away.
@@ -530,6 +631,99 @@ Drawn particle_vs(uint vertex : SV_VertexID, uint instance : SV_InstanceID) {
     return drawn;
 }
 
+struct Laid {
+    float4 color : SV_Target0;
+    // What the upscaling takes from the new frame, as it has no motion of a particle.
+    float reactive : SV_Target1;
+};
+
+// --- Debris: each particle a small rock. ---
+
+// The 12 corners of an icosahedron, and its 20 faces.
+static const float PHI = 1.618034;
+static const float3 CORNERS[12] = {
+    float3(-1, PHI, 0), float3(1, PHI, 0), float3(-1, -PHI, 0), float3(1, -PHI, 0),
+    float3(0, -1, PHI), float3(0, 1, PHI), float3(0, -1, -PHI), float3(0, 1, -PHI),
+    float3(PHI, 0, -1), float3(PHI, 0, 1), float3(-PHI, 0, -1), float3(-PHI, 0, 1),
+};
+static const uint FACES[60] = {
+    0, 11, 5, 0, 5, 1, 0, 1, 7, 0, 7, 10, 0, 10, 11,
+    1, 5, 9, 5, 11, 4, 11, 10, 2, 10, 7, 6, 7, 1, 8,
+    3, 9, 4, 3, 4, 2, 3, 2, 6, 3, 6, 8, 3, 8, 9,
+    4, 9, 5, 2, 4, 11, 6, 2, 10, 8, 6, 7, 9, 8, 1,
+};
+
+// A corner of the rock of `seed`, from its middle, for a size of 1: pushed in or out,
+// and the whole squashed, so that no two are alike.
+float3 rockCorner(uint seed, uint at) {
+    uint state = scramble(seed ^ (at * 2654435761u));
+    float reach = 0.6 + 0.65 * next(state);
+    uint whole = scramble(seed);
+    float3 squash = float3(1, 0.55 + 0.45 * next(whole), 0.7 + 0.5 * next(whole));
+    return CORNERS[at] * (0.526 * 0.5 * reach) * squash;
+}
+
+Drawn debris_vs(uint vertex : SV_VertexID, uint instance : SV_InstanceID) {
+    Drawn drawn = (Drawn)0;
+    uint index = given.y;
+    Particle particle = particles[given.x + instance];
+    if (!(particle.age < particle.life)) return drawn;
+    float age = saturate(particle.age / particle.life);
+    float size = particle.size * grown(index, age);
+
+    // It turns about an axis of its own.
+    uint random = scramble(particle.seed + 7);
+    float up = next(random) * 2 - 1, around = next(random) * TURN;
+    float level = sqrt(saturate(1 - up * up));
+    float3 axis = float3(level * cos(around), up, level * sin(around));
+    float sine, cosine;
+    sincos(particle.angle, sine, cosine);
+    uint face = vertex / 3;
+    float3 corners[3];
+    for (uint i = 0; i < 3; ++i) {
+        corners[i] = rotated(rockCorner(particle.seed, FACES[face * 3 + i]), axis, sine, cosine) * size;
+    }
+    float3 centre = bent(particle.position);
+    float3 middle = (corners[0] + corners[1] + corners[2]) / 3;
+    float3 normal = normalize(cross(corners[1] - corners[0], corners[2] - corners[0]));
+    if (dot(normal, middle) < 0) normal = -normal;
+
+    drawn.position = mul(viewProjection, float4(centre + corners[vertex % 3], 1));
+    float4 color = coloured(index, age);
+    color.rgb *= emitters[index].motion.w;
+    // A face is lit as a whole, at its middle.
+    float3 world = particle.position + middle;
+    float3 toCamera = normalize(camera.xyz - world);
+    if (emitters[index].look.x > 0) {
+        float irradiance = sun.w * 0.65 * smoothstep(0.0, 0.11, sun.y);
+        float3 light = 0;
+        [branch] if (irradiance > 0) {
+            light = irradiance * float3(1.0, 0.926, 0.82) * 0.35 * saturate(dot(normal, sun.xyz))
+                  * visibility(world, sun.xyz) * cloudVisibility(world);
+        }
+        const float3 skyLight = float3(0.26, 0.30, 0.34), groundLight = float3(0.10, 0.09, 0.07);
+        light += daylightFill() * lerp(groundLight, skyLight, 0.5 + 0.5 * normal.y);
+        float3 lit = color.rgb * light;
+        [branch] if (lightCount > 0) {
+            lit += entityLights(world, normal, toCamera, color.rgb, 0, 0.9, 0.2, false, 0);
+        }
+        color.rgb = lit;
+    }
+    drawn.color = color;
+    float3 direction = -toCamera;
+    float3 horizon = horizonRadiance(direction);
+    drawn.veil = aerialColor(camera.xyz, world, 0, horizon);
+    drawn.through = aerialColor(camera.xyz, world, 1, horizon) - drawn.veil;
+    return drawn;
+}
+
+Laid debris_ps(Drawn drawn) {
+    Laid laid;
+    laid.color = float4(drawn.through * drawn.color.rgb + drawn.veil, 1);
+    laid.reactive = 0.9;
+    return laid;
+}
+
 float speckle(float2 place) {
     int2 cell = (int2)floor(place);
     float2 part = frac(place);
@@ -538,12 +732,6 @@ float speckle(float2 place) {
     float c = corner(int3(cell + int2(0, 1), 0)).x, d = corner(int3(cell + int2(1, 1), 0)).x;
     return lerp(lerp(a, b, part.x), lerp(c, d, part.x), part.y);
 }
-
-struct Laid {
-    float4 color : SV_Target0;
-    // What the upscaling takes from the new frame, as it has no motion of a particle.
-    float reactive : SV_Target1;
-};
 
 Laid particle_ps(Drawn drawn) {
     float3 color = drawn.color.rgb;

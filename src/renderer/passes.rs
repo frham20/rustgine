@@ -513,7 +513,7 @@ impl World {
     }
 
     /// Draws the particles over the lit scene and what is seen through, under the depth
-    /// of the scene, which they do not write. The mask of the upscaling keeps what the
+    /// of the scene, which only the rocks write. The mask of the upscaling keeps what the
     /// transparent surfaces wrote in it, if they were drawn.
     unsafe fn particle_pass(
         &self,
@@ -542,6 +542,16 @@ impl World {
         for resource in lit_by {
             transition(list, resource, SAMPLE_STATE, SAMPLE_STATE | SRV);
         }
+        let views = [self.rtv.cpu(COLOR_RTV), self.rtv.cpu(REACTIVE_RTV)];
+        if !glass {
+            list.ClearRenderTargetView(views[1], &[0.0; 4], None);
+        }
+        gpu.viewport(targets.size[0], targets.size[1]);
+        let constants = self.slots[frame_index].constants.GetGPUVirtualAddress();
+        // The rocks first, which write the depth that the others are behind or before.
+        let depth = self.dsv.cpu(DEPTH_DSV);
+        list.OMSetRenderTargets(2, Some(views.as_ptr()), false, Some(&depth));
+        particles.draw_solid(list, frame_index, constants, &self.srv);
         // The pixel shader reads the depth that the particles are tested against.
         let read_depth = D3D12_RESOURCE_STATE_DEPTH_READ | SAMPLE_STATE;
         transition(
@@ -550,14 +560,8 @@ impl World {
             D3D12_RESOURCE_STATE_DEPTH_WRITE,
             read_depth,
         );
-        let views = [self.rtv.cpu(COLOR_RTV), self.rtv.cpu(REACTIVE_RTV)];
-        if !glass {
-            list.ClearRenderTargetView(views[1], &[0.0; 4], None);
-        }
         let depth = self.dsv.cpu(DEPTH_READ_DSV);
         list.OMSetRenderTargets(2, Some(views.as_ptr()), false, Some(&depth));
-        gpu.viewport(targets.size[0], targets.size[1]);
-        let constants = self.slots[frame_index].constants.GetGPUVirtualAddress();
         particles.draw(list, frame_index, constants, &self.srv);
         transition(
             list,

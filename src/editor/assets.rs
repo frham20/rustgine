@@ -11,7 +11,7 @@ use super::{
 use crate::{
     biomes::biome::{Biome, BiomeTree, MAX_TREES},
     ecs::{
-        component::Effect,
+        component::{Effect, Logic, Value},
         id::{EffectId, MaterialId, ModelId, TextureId},
     },
     trees::params::TreeParams,
@@ -392,9 +392,19 @@ impl EditorState {
 
     /// The names of the entities of the open scene that play the effect.
     pub fn effect_users(&self, effect: EffectId) -> Vec<String> {
+        let biomes = (self.map.ground.biomes.iter().flatten())
+            .filter(|biome| biome.ambiance == Some(effect))
+            .map(|biome| format!("biome {}", biome.name));
+        let wanted = Value::Effect(Some(effect));
+        let logics = (self.entities.components::<Logic>())
+            .filter(move |(_, logic)| logic.params.iter().any(|(_, value)| *value == wanted))
+            .map(|(id, _)| id);
         (self.entities.components::<Effect>())
             .filter(|(_, component)| component.effect == Some(effect))
-            .filter_map(|(id, _)| self.entities.name(id).map(str::to_owned))
+            .map(|(id, _)| id)
+            .chain(logics)
+            .filter_map(|id| self.entities.name(id).map(str::to_owned))
+            .chain(biomes)
             .collect()
     }
 

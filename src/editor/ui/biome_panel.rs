@@ -3,7 +3,7 @@
 
 use super::form::{Candidate, Drag, Line, LineButton, Panel, Picture, Scale, Takes, Thumbnail, Ui};
 use super::panels::{heading, label, section, slider, tooltip, value_column};
-use super::thumbnails;
+use super::{entity_panel::effect_reference, thumbnails};
 use crate::{
     biomes::biome::{
         GrassLook, Plant, PlantShape, Skin, DEFAULT_TREE_DENSITY, MAX_ATLAS_CELLS,
@@ -66,6 +66,13 @@ fn general(ui: &Ui, column: f32, state: &mut EditorState) {
     if biome.forest_density * trees > 1.0 {
         ui.text_dim("The forest is full: more density only changes the proportions.");
     }
+    label(ui, column, "Ambiance");
+    effect_reference(ui, "##biome_ambiance", &state.effects, &mut biome.ambiance);
+    tooltip(
+        ui,
+        "An effect that plays around the camera while it is over this biome, such as the \
+         Fireflies or the Snow template. The scene shows it, not this preview.",
+    );
 }
 
 /// Puts a model of the library in the biome.

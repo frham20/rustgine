@@ -1,7 +1,7 @@
 //! The biome of a map and the numbers that describe it.
 
 use crate::{
-    ecs::id::{MaterialId, ModelId},
+    ecs::id::{EffectId, MaterialId, ModelId},
     trees::params::Field,
 };
 
@@ -225,6 +225,9 @@ pub struct Biome {
     /// At most `MAX_TREES`. With none, the forest sows nothing.
     pub trees: Vec<BiomeTree>,
     pub grass: GrassLook,
+    /// An effect that plays around the camera while it is over the biome: fireflies,
+    /// falling snow.
+    pub ambiance: Option<EffectId>,
 }
 
 impl Default for Biome {
@@ -236,6 +239,7 @@ impl Default for Biome {
             forest_density: 1.0,
             trees: Vec::new(),
             grass: GrassLook::default(),
+            ambiance: None,
         }
     }
 }

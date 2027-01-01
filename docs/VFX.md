@@ -17,7 +17,7 @@ The effect follows the place, the rotation and the scale of its entity: +Y of th
 
 ## In the Asset Library
 
-**Add** › **Effect** makes one from a template: Campfire, Chimney smoke, Sparks, Dust, Explosion, Fountain, Rain, Snow or Fireflies. The last three are born around the camera: one entity that plays one makes it rain, snow or blink wherever the view goes. Its preview plays it on the test patch, bare of grass, in a light wind, seen from a camera that turns around it (middle button) or flies (right button). **Restart**, **Pause** and **Frame** (Home) are above it; one that ends plays again after a second.
+**Add** › **Effect** makes one from a template: Campfire, Chimney smoke, Sparks, Dust, Explosion, Fountain, Rain, Snow, Fireflies, Fireworks or Trail. Rain, Snow and Fireflies are born around the camera: one entity that plays one makes it rain, snow or blink wherever the view goes. Its preview plays it on the test patch, bare of grass, in a light wind, seen from a camera that turns around it (middle button) or flies (right button). **Restart**, **Pause** and **Frame** (Home) are above it; one that ends plays again after a second.
 
 The panel (`editor/ui/effect_panel.rs`) has the warm-up, what entities can change, the light, and a group for each emitter with all the keys below, which it can add, copy, remove and reorder. The size, spin and opacity over the life are curves, and the colour a gradient: drag a key, double-click to add one, right-click to remove one. A change shows at once, in the preview and in the scene, without starting the effect over; the file is written when the mouse lets go.
 
@@ -40,6 +40,7 @@ Of an emitter:
 | Key | New emitter | Meaning |
 |---|---|---|
 | `name` | `"Emitter"` | |
+| `born_from`, `on_hit` | none, false | The name of an emitter of the effect at whose deaths these are born, `burst` of them at each, or only at the deaths against the ground or the sea (`on_hit`, which needs `collision = "die"` on the other). `rate`, `per_metre`, `duration_s`, `loop`, the shape's `offset` from the entity and `max_particles` then mean nothing: there are as many slots as the other has particles times `burst`, 100 000 at most. `inherit` is the part of the speed of the dead particle. The other must have births of its own, and gives `distance_m` if it is the shorter. Deaths during the warm-up leave nothing |
 | `max_particles` | 256 | The most that live at once, 1 to 100 000. Past it the oldest make room |
 | `rate` | 20 | Births per second |
 | `burst` | 0 | Births at once, at the start and at the start of each loop |
@@ -63,7 +64,7 @@ Of an emitter:
 | `intensity` | 1 | Factor on the colour; above 1 it is brighter than white |
 | `stretch_s` | 0 | A streak as long as the speed times this. A particle that streaks is turned along its way, not by `spin_deg` |
 | `blend` | `"additive"` | `additive` adds light (fire, sparks), `alpha` covers (smoke, dust) |
-| `facing` | `"camera"` | `camera`: the square of a particle faces it. `flat`: it lies level, as a ring of dust or a ripple |
+| `facing` | `"camera"` | `camera`: the square of a particle faces it. `flat`: it lies level, as a ring of dust or a ripple. `ribbon`: a strip from each particle to the one born before it, as a trail in one piece, as wide as the particles; `spin_deg` and `stretch_s` then mean nothing, a texture runs along each strip, and births 30 m apart are not joined. `solid`: not a picture but a small rock of its own shape, `size_m` across, which turns with `spin_deg`, hides what is behind it and writes the depth; `opacity_over_life`, `blend`, `sprite`, `texture` and `stretch_s` then mean nothing (shrink it with `size_over_life`), and a `lit` one is shaded face by face |
 | `lit` | false | Lit by the Sun (and its shadows and those of the clouds), the sky, and the lights of the entities and of the effects, instead of shining by itself |
 | `sprite` | `"soft"` | `soft` glow, `puff` broken up by noise, `disc` with a hard edge |
 | `texture` | none | The identity of a [texture](TEXTURES.md) of the library, its 16 digits in quotes, in place of `sprite`: its colour and its alpha |
@@ -71,6 +72,10 @@ Of an emitter:
 | `distance_m` | 200 | Beyond it the emitter is neither moved nor drawn, and starts empty when it comes back |
 
 The wind is that of the map: **Ground wind** in the Atmosphere group of Properties (1 m/s to begin with). A change to the file of an effect from outside the panel, or a Restart, starts it over.
+
+## Biome ambiance
+
+A biome may name an effect (**Ambiance** in the biome panel, `ambiance` in its file). It plays around the camera, in the editor and in Play, while the layer that covers the most of the ground under the camera grows that biome: fireflies in a forest, snow on the heights. It comes and goes over 3 s as the camera crosses from one to another. Its emitters are placed at the camera, so one of `space = "camera"` suits it best. The preview of the Asset Library does not show it.
 
 ## Force fields
 
@@ -92,10 +97,10 @@ While Play runs, [logics](LOGIC.md#a-game-session) show effects of their own (du
 
 One buffer of 2²⁰ particles of 48 bytes (48 MB), made when the first effect comes near. Each emitter of each entity has a ring of `max_particles` slots in it; one that finds no room is not shown. Each frame, for at most 256 emitters within their distance, farthest effect first:
 
-1. **Births** (`vfx::Clock`, CPU): how many, from the rate, the bursts and the duration. They take the slots after those of the last ones. An emitter that starts is run `warmup_s` ahead at once, but no more than its longest life.
-2. **`particle_simulate`** (compute, one dispatch an emitter): initialises the newborn slots, spread over the step and along the way the entity came, takes those that follow the entity along with it, and moves the others: buoyancy and gravity, turbulence, drag and wind, the force fields that reach the emitter, the vortex, then the collision with the drawn ground (`terrain_surface.hlsli`) or the sea.
+1. **Births** (`vfx::Clock`, CPU): how many, from the rate, the bursts and the duration. They take the slots after those of the last ones. One born from the deaths of another has none of these. An emitter that starts is run `warmup_s` ahead at once, but no more than its longest life.
+2. **`particle_simulate`** (compute, one dispatch an emitter, those born from deaths after the others, whose slots they read): initialises the newborn slots, spread over the step and along the way the entity came, takes those that follow the entity along with it, and moves the others: buoyancy and gravity, turbulence, drag and wind, the force fields that reach the emitter, the vortex, then the collision with the drawn ground (`terrain_surface.hlsli`) or the sea.
 3. **Order** (compute), while an `alpha` emitter is in view and the slots in view are at most 131 072: a key a slot (the distance to the camera), then a bitonic sort from far to near, blocks of 1024 in group memory and the larger passes through the buffer.
-4. **`particle_vs` / `particle_ps`**: a quad a slot that faces the camera, or lies flat (a dead one has no size), in one instanced draw in that order, else in one draw an emitter. The emitters out of the view are moved but not drawn. The colour, opacity and size over the life are 16 samples in the constants of the emitter. The vertex shader lights a `lit` particle at its centre (cascades, cloud shadows, entity lights) and puts the air in front of each particle (`aerial.hlsli`). The pixel shader reads the scene's depth to fade a particle where it meets what is behind it, and fades those at the lens.
+4. **`particle_vs` / `particle_ps`**: a quad a slot that faces the camera, or lies flat (a dead one has no size), in one instanced draw in that order, else in one draw an emitter. The `solid` emitters are drawn first, as 20 faces a slot (`debris_vs`), into the depth of the scene. The emitters out of the view are moved but not drawn. The colour, opacity and size over the life are 16 samples in the constants of the emitter. The vertex shader lights a `lit` particle at its centre (cascades, cloud shadows, entity lights) and puts the air in front of each particle (`aerial.hlsli`). The pixel shader reads the scene's depth to fade a particle where it meets what is behind it, and fades those at the lens.
 
 The draw comes after the lighting and the transparent surfaces, over the scene, tested against its depth without writing it. One blend does both kinds: the colour is premultiplied, and an additive particle covers nothing. The particles also write the mask by which FSR takes what moved from the new frame ([RENDERING](RENDERING.md)).
 

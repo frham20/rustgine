@@ -31,7 +31,10 @@ use glam::{Mat4, Vec2, Vec3};
 use std::{collections::HashMap, mem::ManuallyDrop, sync::Arc};
 use windows::{
     core::Result,
-    Win32::Graphics::{Direct3D::D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP, Direct3D12::*},
+    Win32::Graphics::{
+        Direct3D::{D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST, D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP},
+        Direct3D12::*,
+    },
 };
 
 /// The particles that the buffer holds for all the emitters together.
@@ -69,6 +72,7 @@ const DEPTH_ROOT: u32 = 11;
 const GROUND_ROOT: u32 = 12;
 const PICTURES_ROOT: u32 = 13;
 const FIELDS_ROOT: u32 = 14;
+const PARENT_ROOT: u32 = 15;
 
 /// An effect that an entity plays, in one frame.
 #[derive(Clone)]
@@ -213,6 +217,12 @@ struct Work {
     draw: bool,
     /// Whether its particles cover what is behind them, so that their order shows.
     covers: bool,
+    /// Whether they are rocks, which `draw_solid` draws and `draw` does not.
+    solid: bool,
+    /// For one born from the deaths of another: the key of that one, and its first slot
+    /// once every emitter has its own.
+    parent: Option<(u64, usize)>,
+    parent_base: u32,
 }
 
 /// The first of `size` free slots between those that are `taken`.
@@ -236,6 +246,8 @@ struct Pipelines {
     sort_merge: ID3D12PipelineState,
     sort_pass: ID3D12PipelineState,
     draw: ID3D12PipelineState,
+    /// That of the emitters of `Facing::Solid`.
+    debris: ID3D12PipelineState,
 }
 
 /// A buffer of the GPU that compute shaders write and the draw reads, made when it is
@@ -324,6 +336,7 @@ unsafe fn signature(device: &ID3D12Device) -> Result<ID3D12RootSignature> {
         terrain_surface_table(),
         table(&pictures, pixel),
         in_space(D3D12_ROOT_PARAMETER_TYPE_SRV, 4, 2),
+        root_descriptor(D3D12_ROOT_PARAMETER_TYPE_UAV, 2),
     ];
     // Those that the lighting and the ground take, as the root signature of the scene
     // has them, then that of the textures of the particles.
@@ -461,6 +474,11 @@ unsafe fn pipelines(device: &ID3D12Device, root: &ID3D12RootSignature) -> Result
     desc.RTVFormats[0] = SCENE_FORMAT;
     desc.RTVFormats[1] = REACTIVE_FORMAT;
     let draw = device.CreateGraphicsPipelineState(&desc);
+    // Rocks hide what is behind them, each other too.
+    desc.VS = shader!("debris_vs");
+    desc.PS = shader!("debris_ps");
+    desc.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ALL;
+    let debris = device.CreateGraphicsPipelineState(&desc);
     ManuallyDrop::drop(&mut desc.pRootSignature);
     Ok(Pipelines {
         simulate: compute(shader!("particle_simulate"))?,
@@ -470,6 +488,7 @@ unsafe fn pipelines(device: &ID3D12Device, root: &ID3D12RootSignature) -> Result
         sort_merge: compute(shader!("particle_sort_merge"))?,
         sort_pass: compute(shader!("particle_sort_pass"))?,
         draw: draw?,
+        debris: debris?,
     })
 }
 
@@ -594,7 +613,7 @@ fn constants(
         flipbook: [
             emitter.flipbook.cycles,
             f32::from(u8::from(emitter.facing == Facing::Flat)),
-            0.0,
+            f32::from(u8::from(emitter.facing == Facing::Ribbon)),
             0.0,
         ],
         colors,
@@ -702,18 +721,29 @@ impl Particles {
         // The emitters that are near enough, with the place and the size of each.
         let mut near = Vec::new();
         for instance in order {
-            for (place, emitter) in instance.effect.emitters.iter().enumerate() {
-                let matrix = placed(emitter, instance, eye);
+            let effect = &instance.effect;
+            for (place, emitter) in effect.emitters.iter().enumerate() {
+                // One born from another is where that one is, and one that names none
+                // that there is emits nothing.
+                let parent = effect.parent_of(place);
+                if !emitter.born_from.is_empty() && (parent.is_none() || emitter.burst == 0) {
+                    continue;
+                }
+                let source = parent.map_or(emitter, |parent| &effect.emitters[parent]);
+                let matrix = placed(source, instance, eye);
                 let scale = scale_of(&matrix);
-                let centre = matrix.transform_point3(Vec3::from(emitter.offset));
-                let mut reach =
-                    emitter.reach_m(wind_ms) * scale.max(1.0) * instance.tuning.size.max(1.0);
+                let centre = matrix.transform_point3(Vec3::from(source.offset));
+                let grown = scale.max(1.0) * instance.tuning.size.max(1.0);
+                let mut reach = emitter.reach_m(wind_ms) * grown;
+                if parent.is_some() {
+                    reach += source.reach_m(wind_ms) * grown;
+                }
                 // What an entity that moves has left behind it.
                 if emitter.space == Space::World {
                     let live = self.live.get(&(instance.key, place));
                     reach += live.map_or(0.0, |live| live.speed * emitter.lifetime_s[1]);
                 }
-                if centre.distance(eye) - reach <= emitter.distance_m
+                if centre.distance(eye) - reach <= source.distance_m.min(emitter.distance_m)
                     && near.len() < MAX_LIVE_EMITTERS
                 {
                     near.push((instance, place, emitter, centre, reach));
@@ -723,8 +753,8 @@ impl Particles {
         // Those that are gone, far or of another size give their slots back.
         let keys: HashMap<(u64, usize), (u32, u32)> = near
             .iter()
-            .map(|&(instance, place, emitter, ..)| {
-                let wanted = (emitter.max_particles, instance.restarts);
+            .map(|&(instance, place, ..)| {
+                let wanted = (instance.effect.capacity_of(place), instance.restarts);
                 ((instance.key, place), wanted)
             })
             .collect();
@@ -742,7 +772,8 @@ impl Particles {
                     .values()
                     .map(|live| (live.base, live.capacity))
                     .collect();
-                let Some(base) = room(&mut taken, emitter.max_particles, BUDGET) else {
+                let capacity = instance.effect.capacity_of(place);
+                let Some(base) = room(&mut taken, capacity, BUDGET) else {
                     continue;
                 };
                 fresh = true;
@@ -750,7 +781,7 @@ impl Particles {
                     key,
                     Live {
                         base,
-                        capacity: emitter.max_particles,
+                        capacity,
                         head: 0,
                         born: 0,
                         clock: Clock::default(),
@@ -799,7 +830,12 @@ impl Particles {
                 let fading = live.speed * (1.0 - (seconds / emitter.lifetime_s[1]).min(1.0));
                 live.speed = fading.max(gone / seconds);
             }
-            let births = live.clock.advance(emitter, seconds, gone, rate);
+            let parent = instance.effect.parent_of(place);
+            let mut births = live.clock.advance(emitter, seconds, gone, rate);
+            if parent.is_some() {
+                // The GPU finds them, in the slots of the other.
+                births = 0;
+            }
             let mut values = constants(emitter, instance, matrix, live.clock.time_s());
             values.births = [live.capacity, live.head, births, live.born];
             values.kind[1] = u32::from(fresh);
@@ -832,11 +868,26 @@ impl Particles {
             // They may blow its particles that far.
             reach += farther;
             values.look[3] = mask as f32;
+            if parent.is_some() {
+                values.spare[0] = [
+                    emitter.burst as f32,
+                    f32::from(u8::from(emitter.on_hit)),
+                    emitter.inherit,
+                    0.0,
+                ];
+            }
             if let (Some(id), Some(files)) = (emitter.texture, effects.textures) {
                 let place = self.pictures.place(device, list, files, id);
                 values.picture[0] = place.map_or(0, |place| place + 1);
             }
             live.head = (live.head + births) % live.capacity;
+            // Where a ribbon ends: its slots, and that of the next birth after these.
+            values.spare[1] = [
+                live.base as f32,
+                live.capacity as f32,
+                live.head as f32,
+                0.0,
+            ];
             live.born = live.born.wrapping_add(births);
             self.work.push(Work {
                 base: live.base,
@@ -846,19 +897,31 @@ impl Particles {
                     || seconds > 0.0
                     || (emitter.space == Space::Entity && movement.delta != Mat4::IDENTITY),
                 draw: around.frame.sees_ball(centre, reach),
-                covers: emitter.blend == Blend::Alpha,
+                covers: emitter.blend == Blend::Alpha && emitter.facing != Facing::Solid,
+                solid: emitter.facing == Facing::Solid,
+                parent: parent.map(|parent| (instance.key, parent)),
+                parent_base: 0,
             });
             constants_of.push(values);
         }
         if self.work.is_empty() {
             return Ok(false);
         }
+        for work in &mut self.work {
+            if let Some(key) = work.parent {
+                match self.live.get(&key) {
+                    Some(parent) => work.parent_base = parent.base,
+                    // It has no slots, so there is no death to be born from.
+                    None => (work.simulate, work.draw) = (false, false),
+                }
+            }
+        }
         upload(&self.constants[frame_index], &constants_of)?;
         let fields: Vec<FieldData> = fields.iter().map(FieldData::of).collect();
         upload(&self.fields[frame_index], &fields)?;
         self.pictures.show(device, around.heap);
 
-        let drawn = || self.work.iter().filter(|work| work.draw);
+        let drawn = || self.work.iter().filter(|work| work.draw && !work.solid);
         let total: u32 = drawn().map(|work| work.capacity).sum();
         if drawn().any(|work| work.covers) && total <= SORT_LIMIT {
             self.sorted = total;
@@ -872,13 +935,24 @@ impl Particles {
             let fields = self.fields[frame_index].GetGPUVirtualAddress();
             list.SetComputeRootShaderResourceView(FIELDS_ROOT, fields);
             list.SetPipelineState(&self.pipelines.simulate);
-            for (at, work) in self.work.iter().enumerate() {
-                if !work.simulate {
-                    continue;
+            // Those born from others after them, which see who just died.
+            for born in [false, true] {
+                if born && self.work.iter().any(|work| work.parent.is_some()) {
+                    uav_barrier(list);
                 }
-                self.bind_emitter(list, frame_index, at, &slots);
-                drew();
-                list.Dispatch(work.capacity.div_ceil(GROUP), 1, 1);
+                for (at, work) in self.work.iter().enumerate() {
+                    if !work.simulate || work.parent.is_some() != born {
+                        continue;
+                    }
+                    self.bind_emitter(list, frame_index, at, &slots);
+                    let parents = u64::from(work.parent_base) * PARTICLE_BYTES;
+                    list.SetComputeRootUnorderedAccessView(
+                        PARENT_ROOT,
+                        slots.GetGPUVirtualAddress() + parents,
+                    );
+                    drew();
+                    list.Dispatch(work.capacity.div_ceil(GROUP), 1, 1);
+                }
             }
             if self.sorted > 0 {
                 uav_barrier(list);
@@ -928,7 +1002,7 @@ impl Particles {
         list.SetPipelineState(&self.pipelines.keys);
         let mut total = 0;
         for (at, work) in self.work.iter().enumerate() {
-            if !work.draw {
+            if !work.draw || work.solid {
                 continue;
             }
             self.bind_emitter(list, frame_index, at, slots);
@@ -983,20 +1057,10 @@ impl Particles {
         let Some(slots) = &self.slots else {
             return;
         };
-        list.SetGraphicsRootSignature(&self.root);
-        list.SetGraphicsRootConstantBufferView(FRAME_ROOT, constants);
-        for (root, slot) in [
-            (SHADOWS_ROOT, SHADOW_SRV),
-            (CLOUD_SHADOW_ROOT, CLOUD_SHADOW_SRV),
-            (HORIZON_ROOT, HORIZON_SRV),
-            (DEPTH_ROOT, DEPTH_SRV),
-            (PICTURES_ROOT, pictures::table(frame_index)),
-        ] {
-            list.SetGraphicsRootDescriptorTable(root, heap.gpu(slot));
-        }
-        let emitters = self.constants[frame_index].GetGPUVirtualAddress();
-        list.SetGraphicsRootShaderResourceView(EMITTERS_ROOT, emitters);
-        list.SetGraphicsRootShaderResourceView(PARTICLES_ROOT, slots.GetGPUVirtualAddress());
+        self.bind_draw(list, frame_index, constants, heap, slots);
+        list.SetGraphicsRootDescriptorTable(DEPTH_ROOT, heap.gpu(DEPTH_SRV));
+        let pictures = heap.gpu(pictures::table(frame_index));
+        list.SetGraphicsRootDescriptorTable(PICTURES_ROOT, pictures);
         // Without an order, the shader does not read it; something must still be bound.
         let order = self.order.as_ref().unwrap_or(slots);
         list.SetGraphicsRootShaderResourceView(ORDER_ROOT, order.GetGPUVirtualAddress());
@@ -1012,10 +1076,64 @@ impl Particles {
             return;
         }
         for (at, work) in self.work.iter().enumerate() {
-            if work.draw {
+            if work.draw && !work.solid {
                 quads([work.base, at as u32, 0, 0], work.capacity);
             }
         }
+    }
+
+    /// Draws the rocks of what `simulate` moved, into the same targets as `draw` but
+    /// writing the depth, which therefore cannot be read at the same time. The root
+    /// signature and what was bound to it are lost.
+    pub unsafe fn draw_solid(
+        &self,
+        list: &ID3D12GraphicsCommandList,
+        frame_index: usize,
+        constants: u64,
+        heap: &Descriptors,
+    ) {
+        let solid = || {
+            self.work
+                .iter()
+                .enumerate()
+                .filter(|(_, w)| w.draw && w.solid)
+        };
+        let (Some(slots), true) = (&self.slots, solid().next().is_some()) else {
+            return;
+        };
+        self.bind_draw(list, frame_index, constants, heap, slots);
+        list.SetPipelineState(&self.pipelines.debris);
+        list.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        for (at, work) in solid() {
+            let given = [work.base, at as u32, 0, 0];
+            list.SetGraphicsRoot32BitConstants(GIVEN_ROOT, 4, given.as_ptr().cast(), 0);
+            drew();
+            // The 20 faces of a rock.
+            list.DrawInstanced(60, work.capacity, 0, 0);
+        }
+    }
+
+    /// What both draws read, but for the depth of the scene.
+    unsafe fn bind_draw(
+        &self,
+        list: &ID3D12GraphicsCommandList,
+        frame_index: usize,
+        constants: u64,
+        heap: &Descriptors,
+        slots: &ID3D12Resource,
+    ) {
+        list.SetGraphicsRootSignature(&self.root);
+        list.SetGraphicsRootConstantBufferView(FRAME_ROOT, constants);
+        for (root, slot) in [
+            (SHADOWS_ROOT, SHADOW_SRV),
+            (CLOUD_SHADOW_ROOT, CLOUD_SHADOW_SRV),
+            (HORIZON_ROOT, HORIZON_SRV),
+        ] {
+            list.SetGraphicsRootDescriptorTable(root, heap.gpu(slot));
+        }
+        let emitters = self.constants[frame_index].GetGPUVirtualAddress();
+        list.SetGraphicsRootShaderResourceView(EMITTERS_ROOT, emitters);
+        list.SetGraphicsRootShaderResourceView(PARTICLES_ROOT, slots.GetGPUVirtualAddress());
     }
 }
 

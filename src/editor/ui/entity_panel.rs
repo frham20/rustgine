@@ -577,7 +577,7 @@ impl Visitor for Controls<'_> {
 }
 
 /// Chooses one of the effects of the library, or none. Returns whether another was.
-fn effect_reference(
+pub(super) fn effect_reference(
     ui: &Ui,
     id: &str,
     library: &EffectLibrary,
