@@ -79,10 +79,9 @@ pub fn draw(
         let particles: u32 = (effect.emitters.iter())
             .map(|emitter| emitter.max_particles)
             .sum();
-        ui.text_dim(format!(
-            "{} emitters, up to {particles} particles",
-            effect.emitters.len()
-        ));
+        let count = effect.emitters.len();
+        let word = if count == 1 { "emitter" } else { "emitters" };
+        ui.text_dim(format!("{count} {word}, up to {particles} particles"));
         ui.space();
         let column = value_column(ui, &NAMES);
         general(ui, column, &mut effect);

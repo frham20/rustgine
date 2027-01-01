@@ -86,14 +86,17 @@ fn camera_for(effect: Option<&vfx::Effect>) -> (Camera, Vec3) {
 }
 
 impl EffectView {
-    /// The patch to show the effect on, made when the preview opens.
+    /// The patch to show the effect on, made when the preview opens. It is bare: grass
+    /// would hide the effects that stay low, as dust.
     pub fn enter(&mut self) -> &TerrainMap {
-        self.patch.insert(preview::patch(&Biome::default()))
+        let mut bare = Biome::default();
+        bare.grass.density_percent = 0;
+        self.patch.insert(preview::patch(&bare))
     }
 
     /// The ground of the patch, which its world takes after it is made.
-    pub fn patch_ground(&self) -> Option<Ground> {
-        self.patch.as_ref().map(|patch| patch.ground.clone())
+    pub fn patch_ground(&self) -> Option<&Ground> {
+        self.patch.as_ref().map(|patch| &patch.ground)
     }
 
     /// The preview is no longer on screen.

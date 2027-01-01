@@ -866,7 +866,7 @@ pub unsafe fn run(host: Host, renderer: &mut Renderer) -> AppResult<()> {
                 if let (Some(mut patch), Some(ground)) =
                     (renderer.patch(), state.effect_view.patch_ground())
                 {
-                    patch.update_ground(&ground)?;
+                    patch.update_ground(ground)?;
                 }
             }
             if let Some(mut patch) = renderer

@@ -670,10 +670,9 @@ fn effect(ui: &Ui, state: &mut EditorState, shell: &mut Shell, id: EntityId) {
     if let Some(entry) = effect.effect.and_then(|id| state.effects.get(id)) {
         let emitters = &entry.effect.emitters;
         let particles: u32 = emitters.iter().map(|emitter| emitter.max_particles).sum();
-        ui.text_dim(format!(
-            "{} emitters, up to {particles} particles",
-            emitters.len()
-        ));
+        let count = emitters.len();
+        let word = if count == 1 { "emitter" } else { "emitters" };
+        ui.text_dim(format!("{count} {word}, up to {particles} particles"));
         tooltip(
             ui,
             &format!(

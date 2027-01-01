@@ -1109,8 +1109,12 @@ fn delete_dialog(
             }
             Asset::Effect(_) => {
                 if users > 0 {
+                    let times = match users {
+                        1 => "once".to_owned(),
+                        _ => format!("{users} times"),
+                    };
                     ui.text_wrapped(format!(
-                        "The open scene plays it {users} times, and would no longer."
+                        "The open scene plays it {times}, and would no longer."
                     ));
                 }
             }

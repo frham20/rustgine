@@ -17,7 +17,7 @@ The effect follows the place, the rotation and the scale of its entity: +Y of th
 
 ## In the Asset Library
 
-**Add** › **Effect** makes one from a template: Campfire, Chimney smoke, Sparks, Dust, Explosion, Fountain, Rain, Snow or Fireflies. The last three are born around the camera: one entity that plays one makes it rain, snow or blink wherever the view goes. Its preview plays it on the test patch, in a light wind, seen from a camera that turns around it (middle button) or flies (right button). **Restart**, **Pause** and **Frame** (Home) are above it; one that ends plays again after a second.
+**Add** › **Effect** makes one from a template: Campfire, Chimney smoke, Sparks, Dust, Explosion, Fountain, Rain, Snow or Fireflies. The last three are born around the camera: one entity that plays one makes it rain, snow or blink wherever the view goes. Its preview plays it on the test patch, bare of grass, in a light wind, seen from a camera that turns around it (middle button) or flies (right button). **Restart**, **Pause** and **Frame** (Home) are above it; one that ends plays again after a second.
 
 The panel (`editor/ui/effect_panel.rs`) has the warm-up, what entities can change, the light, and a group for each emitter with all the keys below, which it can add, copy, remove and reorder. The size, spin and opacity over the life are curves, and the colour a gradient: drag a key, double-click to add one, right-click to remove one. A change shows at once, in the preview and in the scene, without starting the effect over; the file is written when the mouse lets go.
 
