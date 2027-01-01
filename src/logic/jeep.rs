@@ -218,7 +218,7 @@ impl GameLogic for Jeep {
         );
         let water = context.map.water_level;
         let at = vehicle.position();
-        obstacles::trees(
+        obstacles::near(
             context.models,
             context.forest,
             at,

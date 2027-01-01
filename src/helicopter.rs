@@ -63,6 +63,9 @@ const BREAKING_M_S: f32 = 9.0;
 const BREAKING_SLIDE_M_S: f32 = 15.0;
 /// What the ground takes from a slide, in m/s².
 const FRICTION_M_S2: f32 = 6.0;
+/// A place of it that is suddenly this far under what is below has flown into the side of
+/// a rock.
+const MOST_SUNK_M: f32 = 1.0;
 /// Of the skids: four places each, and the tail skid.
 const SKIDS: usize = 9;
 /// Heights of the ground under the skids that differ by more are too steep to start on.
@@ -284,6 +287,16 @@ impl Helicopter {
         under: &impl Fn(Vec2) -> Under,
     ) -> bool {
         let seconds = seconds.clamp(0.0, MAX_CATCH_UP);
+        // The rocks are ground, which it lands on and strikes.
+        let rocks = self.obstacles.rocks.clone();
+        let under = &|at: Vec2| {
+            let below = under(at);
+            let height = collision::ground_with(&rocks, at, below.height, f32::MAX);
+            Under {
+                height,
+                water: below.water && height == below.height,
+            }
+        };
         if !self.grounded {
             // Moved back, the mouse raises the nose.
             self.pending += controls.mouse * (controls.sensitivity * TILT_PER_COUNT);
@@ -415,7 +428,7 @@ impl Helicopter {
             if sinking > BREAKING_M_S || sliding > BREAKING_SLIDE_M_S {
                 return Some(Crash::HardLanding);
             }
-            if !self.grounded && (self.attitude * Vec3::Y).y < TIPPED.cos() {
+            if deep > MOST_SUNK_M || !self.grounded && (self.attitude * Vec3::Y).y < TIPPED.cos() {
                 return Some(Crash::Struck);
             }
             self.position.y += deep;
@@ -528,6 +541,7 @@ impl Helicopter {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::models::rock::{self, Rock};
 
     const FRAME: f32 = 1.0 / 60.0;
 
@@ -649,6 +663,28 @@ mod tests {
         assert!(fly(&mut helicopter, 0.1, NONE, Vec2::ZERO));
         assert!(!fly(&mut helicopter, 1.0, NONE, Vec2::ZERO));
         assert!(!helicopter.grounded && helicopter.position.y > 20.0);
+    }
+
+    /// A rock is ground on its top, and its side is struck.
+    #[test]
+    fn it_lands_on_a_rock_and_strikes_its_side() {
+        let half = Vec3::new(20.0, 6.0, 20.0);
+        let rock = Rock {
+            planes: rock::ways().map(|way| way.abs().dot(half)),
+            radius: half.x * std::f32::consts::SQRT_2,
+        };
+        let mut helicopter = at(20.0, true);
+        helicopter.obstacles.rocks = vec![collision::forest_boulder(rock, Vec3::ZERO, 1.0)];
+        helicopter.power = 0.45;
+        assert!(!fly(&mut helicopter, 20.0, NONE, Vec2::ZERO));
+        let skids = helicopter.position.y + spec::SKID_BOTTOM_Y;
+        assert!(helicopter.grounded && (skids - 6.0).abs() < 0.05, "{skids}");
+        // Flown level into it from beside, lower than its top.
+        helicopter.grounded = false;
+        helicopter.position = Vec3::new(40.0, 4.0, 0.0);
+        helicopter.velocity = Vec3::new(-20.0, 0.0, 0.0);
+        helicopter.power = HOLD_POWER;
+        assert!(fly(&mut helicopter, 2.0, NONE, Vec2::ZERO));
     }
 
     /// It takes off with W and lands with a little less than the power that holds it.

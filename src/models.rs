@@ -10,6 +10,7 @@ pub mod lods;
 pub mod model;
 pub mod picture;
 pub(crate) mod raster;
+pub mod rock;
 pub mod settings;
 pub mod shapes;
 pub mod simplify;

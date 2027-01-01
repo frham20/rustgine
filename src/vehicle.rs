@@ -13,7 +13,7 @@ mod spec;
 mod stability;
 mod tire;
 
-use crate::collision::{self, Obstacles};
+use crate::collision::{self, Contact, Obstacles};
 use drivetrain::Drivetrain;
 use glam::{Mat4, Quat, Vec2, Vec3};
 use stability::{Help, Motion};
@@ -115,7 +115,7 @@ struct Sleep {
 pub struct Vehicle {
     pub tuning: Tuning,
     /// What around it is solid besides the ground: the trees that are near, whose trunks
-    /// are all that stops it.
+    /// are all that stops it, and the rocks.
     pub obstacles: Obstacles,
     pose: Pose,
     /// The pose a step ago, to draw between the two.
@@ -202,6 +202,10 @@ impl Vehicle {
         ground: &impl Fn(Vec2) -> f32,
         water: f32,
     ) {
+        // The rocks that it climbs are ground to all that follows.
+        let rocks = self.obstacles.rocks.clone();
+        let climbed = self.climbed();
+        let ground = &|at: Vec2| collision::ground_with(&rocks, at, ground(at), climbed);
         let idle = !controls.accelerate && !controls.brake && controls.steer == 0.0;
         let as_left = Sleep {
             handbrake: controls.handbrake,
@@ -426,41 +430,58 @@ impl Vehicle {
         self.run_into_obstacles();
     }
 
-    /// The obstacles that the body has run into stop it: they do not give way, so that
-    /// what carries the body toward one is taken from its motion at once, whatever its
-    /// speed, and the body is put back outside.
+    /// The height of the rocks that it climbs: those no higher are ground.
+    fn climbed(&self) -> f32 {
+        self.pose.position.y - spec::CLIMBED_UNDER_M
+    }
+
+    /// The trunks and the rocks that the body has run into stop it.
     fn run_into_obstacles(&mut self) {
+        let obstacles = std::mem::take(&mut self.obstacles);
+        for part in &spec::SOLIDS {
+            for trunk in &obstacles.trunks {
+                let pose = self.pose;
+                if let Some(contact) = collision::meet(pose.position, pose.rotation, part, trunk) {
+                    self.bounce_off(contact);
+                }
+            }
+            for rock in &obstacles.rocks {
+                let pose = self.pose;
+                let climbed = self.climbed();
+                if let Some(contact) = rock.meet(pose.position, pose.rotation, part, climbed) {
+                    self.bounce_off(contact);
+                }
+            }
+        }
+        self.obstacles = obstacles;
+    }
+
+    /// What the body has run into does not give way, so that what carries the body toward
+    /// it is taken from its motion at once, whatever its speed, and the body is put back
+    /// outside.
+    fn bounce_off(&mut self, contact: Contact) {
         let rotation = self.pose.rotation;
         // The turn that a moment of momentum gives.
         let turn = |moment: Vec3| rotation * (rotation.inverse() * moment / spec::INERTIA);
-        for obstacle in &self.obstacles.trunks {
-            for part in &spec::SOLIDS {
-                let Some(contact) = collision::meet(self.pose.position, rotation, part, obstacle)
-                else {
-                    continue;
-                };
-                let arm = contact.at - self.pose.position;
-                let normal = contact.normal;
-                let moving = self.velocity + self.angular_velocity.cross(arm);
-                let closing = -moving.dot(normal);
-                if closing > 0.0 {
-                    // The speed that a unit of impulse along `way` gives the contact.
-                    let give =
-                        |way: Vec3| 1.0 / spec::MASS_KG + way.dot(turn(arm.cross(way)).cross(arm));
-                    let push = (1.0 + spec::CRASH_BOUNCE) * closing / give(normal);
-                    // Only along the ground: nothing holds the body up on a trunk.
-                    let mut sliding = moving + normal * closing;
-                    sliding.y = 0.0;
-                    let rub = sliding.try_normalize().map_or(Vec3::ZERO, |way| {
-                        way * (sliding.length() / give(way)).min(spec::BARK_GRIP * push)
-                    });
-                    let impulse = normal * push - rub;
-                    self.velocity += impulse / spec::MASS_KG;
-                    self.angular_velocity += turn(arm.cross(impulse));
-                }
-                self.pose.position += normal * contact.depth;
-            }
+        let arm = contact.at - self.pose.position;
+        let normal = contact.normal;
+        let moving = self.velocity + self.angular_velocity.cross(arm);
+        let closing = -moving.dot(normal);
+        if closing > 0.0 {
+            // The speed that a unit of impulse along `way` gives the contact.
+            let give = |way: Vec3| 1.0 / spec::MASS_KG + way.dot(turn(arm.cross(way)).cross(arm));
+            let push = (1.0 + spec::CRASH_BOUNCE) * closing / give(normal);
+            // Only along the ground: nothing holds the body up on a side.
+            let mut sliding = moving + normal * closing;
+            sliding.y = 0.0;
+            let rub = sliding.try_normalize().map_or(Vec3::ZERO, |way| {
+                way * (sliding.length() / give(way)).min(spec::BARK_GRIP * push)
+            });
+            let impulse = normal * push - rub;
+            self.velocity += impulse / spec::MASS_KG;
+            self.angular_velocity += turn(arm.cross(impulse));
         }
+        self.pose.position += normal * contact.depth;
     }
 
     /// Adds the edges of what of it and around it is solid to `lines`.
@@ -469,8 +490,11 @@ impl Vehicle {
         for part in &spec::SOLIDS {
             collision::outline_box(pose.position, pose.rotation, part, lines);
         }
-        for obstacle in &self.obstacles.trunks {
-            collision::outline_trunk(obstacle, lines);
+        for trunk in &self.obstacles.trunks {
+            collision::outline_trunk(trunk, lines);
+        }
+        for rock in &self.obstacles.rocks {
+            collision::outline_boulder(rock, lines);
         }
     }
 
@@ -516,7 +540,10 @@ impl Vehicle {
 mod tests {
     use super::*;
     use crate::camera::Camera;
-    use crate::collision::Capsule;
+    use crate::{
+        collision::Capsule,
+        models::rock::{self, Rock},
+    };
 
     fn drive(vehicle: &mut Vehicle, seconds: f32, controls: Controls) {
         for _ in 0..(seconds * 60.0) as usize {
@@ -638,6 +665,40 @@ mod tests {
             heading.x > 0.1 && vehicle.velocity.length() < 10.0,
             "{heading}"
         );
+    }
+
+    /// The wheels climb a low rock, and a high one stops the body.
+    #[test]
+    fn the_jeep_climbs_a_low_rock_and_stops_at_a_high_one() {
+        let go = Controls {
+            accelerate: true,
+            ..Default::default()
+        };
+        // A rock of this half height and of 1.5 m around, its middle on level ground.
+        let rock = |height: f32| {
+            let half = Vec3::new(1.5, height, 1.5);
+            let planes = rock::ways().map(|way| way.abs().dot(half));
+            let rock = Rock {
+                planes,
+                radius: 1.5 * std::f32::consts::SQRT_2,
+            };
+            collision::forest_boulder(rock, Vec3::new(0.0, 0.0, -10.0), 1.0)
+        };
+        for (height, passes) in [(0.3, true), (2.0, false)] {
+            let mut vehicle = Vehicle::new(Vec2::ZERO, 0.0, 0.0, &|_| 0.0);
+            drive(&mut vehicle, 1.0, Controls::default());
+            vehicle.obstacles.rocks = vec![rock(height)];
+            let (mut highest, mut farthest): (f32, f32) = (0.0, 0.0);
+            for _ in 0..300 {
+                vehicle.update(1.0 / 60.0, go, &|_| 0.0, -100.0);
+                highest = highest.max(vehicle.position().y);
+                farthest = farthest.min(vehicle.position().z);
+            }
+            assert_eq!(farthest < -13.0, passes, "{height}: {farthest}");
+            // Up onto the low one, and never thrown up by either.
+            assert!(highest < 1.6, "{height}: {highest}");
+            assert_eq!(highest > 0.9, passes, "{height}: {highest}");
+        }
     }
 
     fn drive_on(vehicle: &mut Vehicle, seconds: f32, ground: &impl Fn(Vec2) -> f32) {

@@ -29,7 +29,7 @@ Metres, kilograms, seconds, newtons, radians. In the space of the body the origi
 5. **Stability control** (`stability::help`), as in the real Jeep, with only the brakes and the engine to act. When the vehicle turns more than it is steered, it brakes the outer front wheel; when it turns less, the inner rear one; and it lets the engine go. When the body is about to lean as far as its springs let it, it brakes the outer front wheel, which then lets go of the ground sideways instead of tipping the body over. It does nothing under 18 km/h or with the handbrake.
 6. **Body.** The forces of the wheels, of the hull where it touches the ground (16 points), of the air and of the water turn and move it.
 
-7. **Trunks.** Where the body has run into a [solid thing](#solid-things), the speed that carries it there is taken away at once, with a small bounce (`CRASH_BOUNCE`) and the rub of the bark along the ground (`BARK_GRIP`), and the body is put back outside. A hit off the middle turns it. This holds at any speed that the Jeep reaches.
+7. **Solid things.** Where the body has run into a [trunk or a rock](#solid-things), the speed that carries it there is taken away at once, with a small bounce (`CRASH_BOUNCE`) and the rub of the bark along the ground (`BARK_GRIP`), and the body is put back outside. A hit off the middle turns it. This holds at any speed that the Jeep reaches.
 
 The ground is `Floor::drawn`: the triangles that are drawn near the camera, and the roads. The pose that is drawn is between the last two steps. A frame of 60 a second costs under 0.1 ms.
 
@@ -39,11 +39,13 @@ The springs and the tires never quite stop: left alone, the body keeps moving by
 
 ## Solid things
 
-The trunks of the forest stop the Jeep. Each is a capsule, standing or leaning as in its model ([trees](MODELS.md#trees-modelstreers)), placed with the turn and the size of its copy (`collision::forest_trunk`, which shares the turn with `scatteredPlacement` of `model.hlsl`). At each frame the logic gathers those within 6 m and 0.2 s of speed (`logic/obstacles.rs`). The body is met by two boxes (`SOLIDS`): the chassis and hood from the bumper to the spare wheel, and the cabin over it. A trunk only pushes the body aside, it does not hold it up.
+The trunks of the forest stop the Jeep. Each is a capsule, standing or leaning as in its model ([trees](MODELS.md#what-is-solid-modelstreers-modelsrockrs)), placed with the turn and the size of its copy (`collision::forest_trunk`, which shares the turn with `scatteredPlacement` of `model.hlsl`). At each frame the logic gathers those within 6 m and 0.2 s of speed (`logic/obstacles.rs`). The body is met by two boxes (`SOLIDS`): the chassis and hood from the bumper to the spare wheel, and the cabin over it. A trunk only pushes the body aside, it does not hold it up.
+
+The rocks of the forest are ground and walls. A rock whose top is no higher than 0.15 m under the center of mass, about 0.6 m above the ground that the Jeep stands on, is ground: the wheels climb it and the hull rests on it, as on a step of the terrain. A higher one stops the body, whose boxes are tried against it at places 0.5 m apart, and is pushed out by its nearest side. A rock is its 26 planes (`collision::Boulder`), so a hollow or an overhang of it is filled in.
 
 The foliage does not stop the Jeep; it does stop the [airplane](AIRPLANE.md#start-and-crash) and the [helicopter](HELICOPTER.md#crashes).
 
-**F3** shows or hides what is solid: the two boxes, and rings around the trunks that are near.
+**F3** shows or hides what is solid: the two boxes, rings around the trunks and a net over the rocks that are near.
 
 ## What it can do
 
@@ -97,7 +99,7 @@ The others follow their parent. The model is turned so that its front wheels are
 - What is under the entity follows its body, not its wheels, and the ground does not stop it.
 - Vehicles do not collide with each other.
 - One kind of ground: mud, snow and asphalt grip the same.
-- Only the trunks of the forest are solid: not the branches, the rocks or the entities, and no tree gives way, however thin. A forest model in which no trunk is found is not solid.
+- Only the trunks and the rocks of the forest are solid: not the branches or the entities, and no tree gives way, however thin. A forest model in which no trunk is found and whose mesh is open is not solid. The camera behind does not go around a rock.
 - No low range, no lockers, no sound. Water only slows the vehicle.
 - A vehicle on its roof stays there: Escape, then Play, starts again.
 - The sun shadows of the Jeep are drawn apart from those of what stands still ([Shadows](RENDERING.md#shadows)), so driving does not draw the forest again at each frame.

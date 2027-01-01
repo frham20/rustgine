@@ -233,7 +233,7 @@ impl GameLogic for Biplane {
         let floor = Floor::new(context.map);
         let ground = surface(&floor, context.map);
         flying.chase.cockpit ^= switch;
-        obstacles::trees(
+        obstacles::near(
             context.models,
             context.forest,
             flying.airplane.pose().position,

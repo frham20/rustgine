@@ -26,7 +26,7 @@ Dependencies (`Cargo.toml`): `windows`, `glam`, `rayon`, `gpui-kit` (the interfa
 | `src/vehicle.rs`, `src/vehicle/` | The Jeep of Play: its physics, its camera, the bones of its model and its placeholder ([VEHICLE](VEHICLE.md)) (no Direct3D) |
 | `src/airplane.rs`, `src/airplane/` | The biplane of Play: its flight, its camera, its placeholder ([AIRPLANE](AIRPLANE.md)) (no Direct3D) |
 | `src/helicopter.rs`, `src/helicopter/` | The Huey of Play: its flight, its cameras, its placeholder ([HELICOPTER](HELICOPTER.md)) (no Direct3D) |
-| `src/collision.rs` | What is solid beside the ground: the trunks and crowns of the forest and the shapes of a vehicle's body, and where they meet ([VEHICLE](VEHICLE.md#solid-things)) (no Direct3D) |
+| `src/collision.rs` | What is solid beside the ground: the trunks, crowns and rocks of the forest and the shapes of a vehicle's body, and where they meet ([VEHICLE](VEHICLE.md#solid-things)) (no Direct3D) |
 | `src/linear.rs` | Solves the small linear systems of the trims (no Direct3D) |
 | `src/logic.rs`, `src/logic/` | The game logic that runs the entities while Play does ([LOGIC](LOGIC.md)) |
 | `src/clouds.rs` | Cloud layers, presets, drift |

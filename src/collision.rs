@@ -1,15 +1,22 @@
-//! What is solid in the world beside the ground: the trunks and the crowns of the forest,
-//! and the shapes that stand for the body of a vehicle. Whether the two meet, where and
+//! What is solid in the world beside the ground: the trunks, the crowns and the rocks of
+//! the forest, and the shapes that stand for the body of a vehicle. Whether the two meet, where and
 //! how deep. No Direct3D.
 
-use crate::models::tree::{Crown, Trunk, SLICES};
+use crate::models::{
+    rock::{self, Rock},
+    tree::{Crown, Trunk, SLICES},
+};
 use glam::{Quat, Vec2, Vec3};
 use std::f32::consts::TAU;
 
 /// How deep the forest sets the origin of its copies into the ground.
 pub const SUNK_M: f32 = 0.8;
-/// The places over a part that a crown is tried against are at most this far apart.
+/// The places over a part that a crown is tried against are at most this far apart, and
+/// those over a box that a rock is.
 const SPACING_M: f32 = 1.0;
+const ROCK_SPACING_M: f32 = 0.5;
+/// A rock pushes a body by the sides whose way up is under this cosine.
+const STEEP: f32 = 0.8;
 /// The halvings that find the place of a capsule that is the deepest in a box.
 const SEARCH: usize = 24;
 /// A face whose normal is closer than this cosine to the axis of a capsule is not one of
@@ -129,20 +136,7 @@ impl Part {
                     each(from.lerp(to, i as f32 / count as f32), radius);
                 }
             }
-            Self::Box(Cuboid { center, half }) => {
-                let count = half.to_array().map(|half| steps(2.0 * half));
-                let place = |i: usize, axis: usize| {
-                    half[axis] * (2.0 * i as f32 / count[axis] as f32 - 1.0)
-                };
-                for x in 0..=count[0] {
-                    for y in 0..=count[1] {
-                        for z in 0..=count[2] {
-                            let at = Vec3::new(place(x, 0), place(y, 1), place(z, 2));
-                            each(center + at, 0.0);
-                        }
-                    }
-                }
-            }
+            Self::Box(ref cuboid) => cuboid.sample(SPACING_M, &mut |at| each(at, 0.0)),
             Self::Disc {
                 center,
                 normal,
@@ -168,6 +162,146 @@ impl Part {
             Self::Disc { center, radius, .. } => center.length() + radius,
         }
     }
+}
+
+impl Cuboid {
+    /// Tells `each` places over it, at most `spacing` apart.
+    fn sample(&self, spacing: f32, each: &mut impl FnMut(Vec3)) {
+        let half = self.half;
+        let count = half
+            .to_array()
+            .map(|half| (2.0 * half / spacing).ceil().max(1.0) as usize);
+        let place =
+            |i: usize, axis: usize| half[axis] * (2.0 * i as f32 / count[axis] as f32 - 1.0);
+        for x in 0..=count[0] {
+            for y in 0..=count[1] {
+                for z in 0..=count[2] {
+                    each(self.center + Vec3::new(place(x, 0), place(y, 1), place(z, 2)));
+                }
+            }
+        }
+    }
+}
+
+/// A rock of the forest.
+#[derive(Clone, Copy, Debug)]
+pub struct Boulder {
+    /// The origin of the copy.
+    pub origin: Vec3,
+    /// The sine and the cosine of its turn about the vertical.
+    turn: (f32, f32),
+    scale: f32,
+    /// Those of its model.
+    rock: Rock,
+}
+
+impl Boulder {
+    /// How far it goes from the vertical through its origin.
+    pub fn radius(&self) -> f32 {
+        self.rock.radius * self.scale
+    }
+
+    /// The height of its highest point.
+    fn highest(&self) -> f32 {
+        let up = rock::ways().iter().position(|&way| way == Vec3::Y);
+        self.origin.y + up.map_or(0.0, |up| self.rock.planes[up] * self.scale)
+    }
+
+    /// A place of the world in the space of its model.
+    fn local(&self, point: Vec3) -> Vec3 {
+        let (sin, cos) = self.turn;
+        let at = (point - self.origin) / self.scale;
+        Vec3::new(cos * at.x - sin * at.z, at.y, sin * at.x + cos * at.z)
+    }
+
+    /// The height of its top over a place of the map plane, if it is there.
+    pub fn top(&self, at: Vec2) -> Option<f32> {
+        let flat = Vec2::new(self.origin.x, self.origin.z);
+        if at.distance_squared(flat) > self.radius() * self.radius() {
+            return None;
+        }
+        let from = self.local(Vec3::new(at.x, self.origin.y, at.y));
+        let (mut low, mut high) = (f32::MIN, f32::MAX);
+        for (plane, way) in self.rock.planes.into_iter().zip(rock::ways()) {
+            // How far this side of the plane the place of the origin's height is.
+            let room = plane - way.x * from.x - way.z * from.z;
+            if way.y > 0.0 {
+                high = high.min(room / way.y);
+            } else if way.y < 0.0 {
+                low = low.max(room / way.y);
+            } else if room < 0.0 {
+                return None;
+            }
+        }
+        (high >= low).then_some(self.origin.y + high * self.scale)
+    }
+
+    /// For a point inside it, the shortest way out by a side, along the map plane: its
+    /// direction in the world and how far.
+    fn way_out(&self, point: Vec3) -> Option<(Vec3, f32)> {
+        let local = self.local(point);
+        let mut best: Option<(Vec3, f32)> = None;
+        for (plane, way) in self.rock.planes.into_iter().zip(rock::ways()) {
+            let deep = plane - way.dot(local);
+            if deep < 0.0 {
+                return None;
+            }
+            let flat = Vec2::new(way.x, way.z).length();
+            if way.y.abs() < STEEP && best.is_none_or(|(_, least)| deep / flat < least) {
+                best = Some((way, deep / flat));
+            }
+        }
+        let (way, deep) = best?;
+        let (sin, cos) = self.turn;
+        let turned = Vec3::new(cos * way.x + sin * way.z, 0.0, cos * way.z - sin * way.x);
+        Some((turned.normalize(), deep * self.scale))
+    }
+
+    /// Where the box `part` of a body at `position`, turned by `rotation`, is the deepest
+    /// in it, where it stands higher than `climbed`: lower, it is ground.
+    pub fn meet(
+        &self,
+        position: Vec3,
+        rotation: Quat,
+        part: &Cuboid,
+        climbed: f32,
+    ) -> Option<Contact> {
+        let mut deepest: Option<Contact> = None;
+        part.sample(ROCK_SPACING_M, &mut |at| {
+            let at = position + rotation * at;
+            let Some((normal, depth)) = self.way_out(at) else {
+                return;
+            };
+            if deepest.is_none_or(|other| depth > other.depth)
+                && self
+                    .top(Vec2::new(at.x, at.z))
+                    .is_some_and(|top| top > climbed)
+            {
+                deepest = Some(Contact { at, normal, depth });
+            }
+        });
+        deepest
+    }
+}
+
+/// The rock of a copy of the forest, whose origin is at `origin` and that is `scale` times
+/// the size of its model.
+pub fn forest_boulder(rock: Rock, origin: Vec3, scale: f32) -> Boulder {
+    Boulder {
+        origin,
+        turn: forest_turn(Vec2::new(origin.x, origin.z)).sin_cos(),
+        scale,
+        rock,
+    }
+}
+
+/// The height of the ground at a place where it is `ground`, with the rocks on it that
+/// stand no higher than `climbed`.
+pub fn ground_with(rocks: &[Boulder], at: Vec2, ground: f32, climbed: f32) -> f32 {
+    (rocks.iter())
+        .filter_map(|rock| rock.top(at))
+        .filter(|&top| top <= climbed)
+        .fold(ground, f32::max)
 }
 
 /// The foliage of a copy: around an upright axis, a radius for each slice of its height.
@@ -206,6 +340,8 @@ impl Canopy {
 pub struct Obstacles {
     pub trunks: Vec<Capsule>,
     pub canopies: Vec<Canopy>,
+    /// The rocks are met as ground, and by their sides.
+    pub rocks: Vec<Boulder>,
 }
 
 impl Obstacles {
@@ -214,10 +350,11 @@ impl Obstacles {
         let trunks = self.trunks.iter().map(|trunk| trunk.to.y);
         trunks
             .chain(self.canopies.iter().map(Canopy::top))
+            .chain(self.rocks.iter().map(Boulder::highest))
             .fold(f32::MIN, f32::max)
     }
 
-    /// Adds the shapes of the trees near `at` to `lines`.
+    /// Adds the shapes of what is near `at` to `lines`.
     pub fn outline(&self, at: Vec3, lines: &mut Vec<[Vec3; 2]>) {
         const NEAR_M: f32 = 25.0;
         let near = |tree: Vec3| Vec2::new(tree.x - at.x, tree.z - at.z).length() < NEAR_M;
@@ -226,6 +363,9 @@ impl Obstacles {
         }
         for canopy in self.canopies.iter().filter(|canopy| near(canopy.base)) {
             outline_canopy(canopy, lines);
+        }
+        for rock in self.rocks.iter().filter(|rock| near(rock.origin)) {
+            outline_boulder(rock, lines);
         }
     }
 
@@ -410,6 +550,30 @@ pub fn outline_canopy(canopy: &Canopy, lines: &mut Vec<[Vec3; 2]>) {
         for i in 1..SLICES {
             let at = |i: usize| middle(i) + side * canopy.radii[i];
             lines.push([at(i - 1), at(i)]);
+        }
+    }
+}
+
+/// Adds the top of a rock to `lines`, as a net over it.
+pub fn outline_boulder(rock: &Boulder, lines: &mut Vec<[Vec3; 2]>) {
+    const STRANDS: usize = 8;
+    const PLACES: usize = 24;
+    let radius = rock.radius();
+    let flat = Vec2::new(rock.origin.x, rock.origin.z);
+    let across = |i: usize, count: usize| radius * (2.0 * i as f32 / count as f32 - 1.0);
+    for strand in 1..STRANDS {
+        for along_x in [true, false] {
+            let place = |i: usize| {
+                let (a, b) = (across(i, PLACES), across(strand, STRANDS));
+                let at = flat
+                    + if along_x {
+                        Vec2::new(a, b)
+                    } else {
+                        Vec2::new(b, a)
+                    };
+                rock.top(at).map(|top| Vec3::new(at.x, top, at.y))
+            };
+            lines.extend((0..PLACES).filter_map(|i| Some([place(i)?, place(i + 1)?])));
         }
     }
 }

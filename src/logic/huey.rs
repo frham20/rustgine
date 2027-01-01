@@ -221,7 +221,7 @@ impl GameLogic for Huey {
         let floor = Floor::new(context.map);
         let under = surface(&floor, context.map);
         flying.chase.cockpit ^= switch;
-        obstacles::trees(
+        obstacles::near(
             context.models,
             context.forest,
             flying.helicopter.fuselage().position,

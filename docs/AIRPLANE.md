@@ -41,9 +41,9 @@ The parameters are the height and speed of the start, factors of the power and o
 
 It flies from the start, level, at 198 km/h, with the throttle and the trim that hold this. With **Start at the camera** it starts where the camera is, headed where it looks (a camera less than 2.6 m above the ground or the water is lifted that high); otherwise 500 m above its entity. The trim is found by Newton's method from the numbers of `spec.rs`, so other numbers need no other change. Left alone at that throttle it keeps its height and heading. Another throttle makes it climb or descend, and since the trim no longer cancels the torque, it slowly starts to turn: the pilot holds the wings level.
 
-When any of its points (wheels, tail wheel, propeller, nose, tips) reaches the ground or the water, or any part of it a tree of the forest, it starts again above that place, level, headed as it was. There is no landing and no take-off. Entities and rocks are not solid.
+When any of its points (wheels, tail wheel, propeller, nose, tips) reaches the ground, a rock of the forest or the water, or any part of it a tree, it starts again above that place, level, headed as it was. There is no landing and no take-off. Entities are not solid.
 
-**Trees.** The shapes that meet them are `spec::PARTS`: rods for the fuselage and the gear, boxes for the wings and the tail, and the disc of the propeller. A trunk is met exactly, and the [crown](MODELS.md#trees-modelstreers) at places over the shapes, at most 1 m apart, within 35 m (`collision.rs`, `logic/obstacles.rs`). **F3** shows the shapes, and the trunks and crowns within 25 m.
+**Trees.** The shapes that meet them are `spec::PARTS`: rods for the fuselage and the gear, boxes for the wings and the tail, and the disc of the propeller. A trunk is met exactly, and the [crown](MODELS.md#what-is-solid-modelstreers-modelsrockrs) at places over the shapes, at most 1 m apart, within 35 m (`collision.rs`, `logic/obstacles.rs`). **F3** shows the shapes, and the trunks, crowns and rocks within 25 m.
 
 ## What it does
 

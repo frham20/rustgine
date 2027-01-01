@@ -215,6 +215,9 @@ impl Airplane {
         ground: &impl Fn(Vec2) -> f32,
     ) -> bool {
         let seconds = seconds.clamp(0.0, MAX_CATCH_UP);
+        // It hits the rocks as it does the ground.
+        let rocks = self.obstacles.rocks.clone();
+        let ground = &|at: Vec2| collision::ground_with(&rocks, at, ground(at), f32::MAX);
         self.pilot.update(seconds, controls);
         self.time += seconds;
         while self.time >= STEP {

@@ -107,12 +107,13 @@ The colour of a voxel is the mean of that of the surface in it, weighted by area
 
 The level is made on the CPU and kept in the [cache](CONTENT.md#the-cache-cachers). A material that changes while the model is loaded shows once the model is read again. A level of which no voxel is left is drawn as the one before, and `get_asset` says why.
 
-## Trees (`models/tree.rs`)
+## What is solid (`models/tree.rs`, `models/rock.rs`)
 
-For what runs into the copies of the forest, the trunks and the crown of a model are found in its finest level when it is loaded; nothing is kept in a file.
+For what runs into the copies of the forest, what is solid of a model is found in its finest level when it is loaded; nothing is kept in a file. A model is a tree, a rock or nothing.
 
 - **Trunks.** A level plane cuts the mesh 1.8 m above the origin, which the forest sets 0.8 m into the ground: each closed line of the cut that is about round, 0.08 to 1.2 m in radius, no thicker than a tenth of the height of the model and within 2 m of the origin is a trunk, the four thickest at most. Cuts at 1.3 and 2.3 m say which way it leans, and it goes up to 80 % of the height. Leaves and cards close no ring. A model lower than 3 m, such as a rock or a bush, has none.
 - **Crown.** Only for a model with a trunk: the height is cut into 12 slices, and each gets a radius around the vertical through the origin, within which three quarters of the points of the slice are: a little less than the foliage reaches.
+- **Rock.** A model without a trunk whose mesh is closed (under a tenth of its edges, with its corners welded, are on one triangle alone) is a rock: its shape is the 26 planes that close it in, facing the faces, edges and corners of a cube. Bushes and grass made of cards are open, so they are not solid.
 
 ## Drawing (`renderer/models/`, `shaders/model.hlsl`)
 

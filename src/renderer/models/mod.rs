@@ -27,6 +27,7 @@ use crate::{
     materials::Params,
     models::{
         model::{Bone, Distances, Material, Model, Part, Shading, Skin, Vertex},
+        rock::Rock,
         tree::Tree,
     },
     pipeline::{
@@ -597,9 +598,14 @@ impl Models {
         Some(&self.ready(id)?.gpu.bones)
     }
 
-    /// What was found solid in a model, if it is there.
+    /// The trunks and the crown found in a model, if it is there.
     pub fn tree(&self, id: ModelId) -> Option<&Tree> {
         Some(&self.ready(id)?.gpu.tree)
+    }
+
+    /// The shape of a model that is a rock, if it is there.
+    pub fn rock(&self, id: ModelId) -> Option<Rock> {
+        self.ready(id)?.gpu.rock
     }
 
     /// Sets how far a model is drawn, in place of what its file said.
