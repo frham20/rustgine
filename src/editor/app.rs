@@ -695,6 +695,16 @@ pub unsafe fn run(host: Host, renderer: &mut Renderer) -> AppResult<()> {
                     .effects
                     .gather_logics(&state.effects, &shown.effects, blasts, &shown.fields);
             }
+            // The effect of the biome that the camera is over.
+            let ground = &state.map.ground;
+            let under = Vec2::new(camera.eye.x, camera.eye.z);
+            let biome = ground.layer_at(&state.map, under).biome;
+            let ambiance = biome
+                .and_then(|at| ground.biomes.get(usize::from(at)))
+                .and_then(|biome| biome.as_ref()?.ambiance);
+            shell
+                .effects
+                .gather_ambiance(&state.effects, ambiance, camera.eye);
             if on_patch == Some(Workspace::Effects) {
                 let textures = state.textures.files().clone();
                 state

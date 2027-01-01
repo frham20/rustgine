@@ -73,6 +73,10 @@ Of an emitter:
 
 The wind is that of the map: **Ground wind** in the Atmosphere group of Properties (1 m/s to begin with). A change to the file of an effect from outside the panel, or a Restart, starts it over.
 
+## Biome ambiance
+
+A biome may name an effect (**Ambiance** in the biome panel, `ambiance` in its file). It plays around the camera, in the editor and in Play, while the layer that covers the most of the ground under the camera grows that biome: fireflies in a forest, snow on the heights. It comes and goes over 3 s as the camera crosses from one to another. Its emitters are placed at the camera, so one of `space = "camera"` suits it best. The preview of the Asset Library does not show it.
+
 ## Force fields
 
 An entity with the `ForceField` component moves the particles around it, those of every effect. Its effect fades from the entity to nothing at its radius, and its radius follows the scale of the entity.

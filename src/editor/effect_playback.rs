@@ -42,6 +42,8 @@ struct Blasted {
 
 /// One that never ends is stopped after this long, and then lets its particles die.
 const ENDLESS_BLAST_S: f32 = 20.0;
+/// How long the effect of a biome takes to come or to go, in seconds.
+const AMBIANCE_FADE_S: f32 = 3.0;
 
 /// What a frame moves the effects by and with.
 pub struct EffectStep {
@@ -61,6 +63,9 @@ pub struct EffectPlayback {
     /// Numbers the blasts, to tell them apart.
     blasted: u64,
     fields: Vec<vfx::Field>,
+    /// The effects of the biomes around the camera, each with how much of it plays,
+    /// from 0 to 1 as it comes, and below 0 once it is gone, while its particles die.
+    ambiance: Vec<(EffectId, f32)>,
     /// Counts the starts and the ends of Play, which start every effect over.
     plays: u32,
     shown: Vec<EffectInstance>,
@@ -245,6 +250,44 @@ impl EffectPlayback {
             true
         });
         self.blasts = blasts;
+    }
+
+    /// Adds to what `gather` collected `effect`, that of the biome under the camera at
+    /// `eye`, around it. One comes as another goes.
+    pub fn gather_ambiance(
+        &mut self,
+        library: &EffectLibrary,
+        effect: Option<EffectId>,
+        eye: Vec3,
+    ) {
+        if let Some(effect) = effect {
+            if !self.ambiance.iter().any(|&(known, _)| known == effect) {
+                self.ambiance.push((effect, 0.0));
+            }
+        }
+        let step = self.seconds / AMBIANCE_FADE_S;
+        let mut ambiance = std::mem::take(&mut self.ambiance);
+        ambiance.retain_mut(|(known, part)| {
+            let Some(entry) = library.get(*known) else {
+                return false;
+            };
+            if effect == Some(*known) {
+                *part = (part.max(0.0) + step).min(1.0);
+            } else {
+                *part -= step;
+                let longest = (entry.effect.emitters.iter())
+                    .map(|emitter| emitter.lifetime_s[1])
+                    .fold(0.0, f32::max);
+                if *part * AMBIANCE_FADE_S < -longest {
+                    return false;
+                }
+            }
+            let key = Played::key(None, known.bits());
+            let around = Mat4::from_translation(eye);
+            self.show(library, key, *known, around, part.max(0.0), None);
+            true
+        });
+        self.ambiance = ambiance;
     }
 
     /// Shows an effect of a logic: `since` is how long ago it was set off, if it was.
