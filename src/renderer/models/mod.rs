@@ -604,8 +604,8 @@ impl Models {
     }
 
     /// The shape of a model that is a rock, if it is there.
-    pub fn rock(&self, id: ModelId) -> Option<Rock> {
-        self.ready(id)?.gpu.rock
+    pub fn rock(&self, id: ModelId) -> Option<Arc<Rock>> {
+        self.ready(id)?.gpu.rock.clone()
     }
 
     /// Sets how far a model is drawn, in place of what its file said.

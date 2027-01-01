@@ -540,10 +540,8 @@ impl Vehicle {
 mod tests {
     use super::*;
     use crate::camera::Camera;
-    use crate::{
-        collision::Capsule,
-        models::rock::{self, Rock},
-    };
+    use crate::{collision::Capsule, models::rock};
+    use std::sync::Arc;
 
     fn drive(vehicle: &mut Vehicle, seconds: f32, controls: Controls) {
         for _ in 0..(seconds * 60.0) as usize {
@@ -676,12 +674,8 @@ mod tests {
         };
         // A rock of this half height and of 1.5 m around, its middle on level ground.
         let rock = |height: f32| {
-            let half = Vec3::new(1.5, height, 1.5);
-            let planes = rock::ways().map(|way| way.abs().dot(half));
-            let rock = Rock {
-                planes,
-                radius: 1.5 * std::f32::consts::SQRT_2,
-            };
+            let level = rock::tests::block(Vec3::new(1.5, height, 1.5), true);
+            let rock = Arc::new(rock::find(&level).unwrap());
             collision::forest_boulder(rock, Vec3::new(0.0, 0.0, -10.0), 1.0)
         };
         for (height, passes) in [(0.3, true), (2.0, false)] {

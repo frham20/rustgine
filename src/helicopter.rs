@@ -541,7 +541,8 @@ impl Helicopter {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::models::rock::{self, Rock};
+    use crate::models::rock;
+    use std::sync::Arc;
 
     const FRAME: f32 = 1.0 / 60.0;
 
@@ -668,11 +669,8 @@ mod tests {
     /// A rock is ground on its top, and its side is struck.
     #[test]
     fn it_lands_on_a_rock_and_strikes_its_side() {
-        let half = Vec3::new(20.0, 6.0, 20.0);
-        let rock = Rock {
-            planes: rock::ways().map(|way| way.abs().dot(half)),
-            radius: half.x * std::f32::consts::SQRT_2,
-        };
+        let level = rock::tests::block(Vec3::new(20.0, 6.0, 20.0), true);
+        let rock = Arc::new(rock::find(&level).unwrap());
         let mut helicopter = at(20.0, true);
         helicopter.obstacles.rocks = vec![collision::forest_boulder(rock, Vec3::ZERO, 1.0)];
         helicopter.power = 0.45;

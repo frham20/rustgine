@@ -3,11 +3,11 @@
 //! how deep. No Direct3D.
 
 use crate::models::{
-    rock::{self, Rock},
+    rock::Rock,
     tree::{Crown, Trunk, SLICES},
 };
 use glam::{Quat, Vec2, Vec3};
-use std::f32::consts::TAU;
+use std::{f32::consts::TAU, sync::Arc};
 
 /// How deep the forest sets the origin of its copies into the ground.
 pub const SUNK_M: f32 = 0.8;
@@ -15,8 +15,12 @@ pub const SUNK_M: f32 = 0.8;
 /// those over a box that a rock is.
 const SPACING_M: f32 = 1.0;
 const ROCK_SPACING_M: f32 = 0.5;
-/// A rock pushes a body by the sides whose way up is under this cosine.
-const STEEP: f32 = 0.8;
+/// The steps by which the way out of a rock is looked for, and the distance over which
+/// the slope of its top is measured.
+const STEP_OUT_M: f32 = 0.05;
+const SLOPE_M: f32 = 0.5;
+/// An aircraft is struck by a rock that a part of it is this far under the top of.
+const ROCK_DEPTH_M: f32 = 0.3;
 /// The halvings that find the place of a capsule that is the deepest in a box.
 const SEARCH: usize = 24;
 /// A face whose normal is closer than this cosine to the axis of a capsule is not one of
@@ -158,13 +162,18 @@ impl Part {
     fn extent(&self) -> f32 {
         match *self {
             Self::Rod { from, to, radius } => from.length().max(to.length()) + radius,
-            Self::Box(Cuboid { center, half }) => (center.abs() + half).length(),
+            Self::Box(ref cuboid) => cuboid.reach(),
             Self::Disc { center, radius, .. } => center.length() + radius,
         }
     }
 }
 
 impl Cuboid {
+    /// How far from the origin of the body it goes.
+    fn reach(&self) -> f32 {
+        (self.center.abs() + self.half).length()
+    }
+
     /// Tells `each` places over it, at most `spacing` apart.
     fn sample(&self, spacing: f32, each: &mut impl FnMut(Vec3)) {
         let half = self.half;
@@ -184,15 +193,15 @@ impl Cuboid {
 }
 
 /// A rock of the forest.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct Boulder {
     /// The origin of the copy.
     pub origin: Vec3,
     /// The sine and the cosine of its turn about the vertical.
     turn: (f32, f32),
     scale: f32,
-    /// Those of its model.
-    rock: Rock,
+    /// That of its model.
+    rock: Arc<Rock>,
 }
 
 impl Boulder {
@@ -203,58 +212,50 @@ impl Boulder {
 
     /// The height of its highest point.
     fn highest(&self) -> f32 {
-        let up = rock::ways().iter().position(|&way| way == Vec3::Y);
-        self.origin.y + up.map_or(0.0, |up| self.rock.planes[up] * self.scale)
-    }
-
-    /// A place of the world in the space of its model.
-    fn local(&self, point: Vec3) -> Vec3 {
-        let (sin, cos) = self.turn;
-        let at = (point - self.origin) / self.scale;
-        Vec3::new(cos * at.x - sin * at.z, at.y, sin * at.x + cos * at.z)
+        self.origin.y + self.rock.highest * self.scale
     }
 
     /// The height of its top over a place of the map plane, if it is there.
     pub fn top(&self, at: Vec2) -> Option<f32> {
-        let flat = Vec2::new(self.origin.x, self.origin.z);
-        if at.distance_squared(flat) > self.radius() * self.radius() {
+        let from = at - Vec2::new(self.origin.x, self.origin.z);
+        if from.length_squared() > self.radius() * self.radius() {
             return None;
         }
-        let from = self.local(Vec3::new(at.x, self.origin.y, at.y));
-        let (mut low, mut high) = (f32::MIN, f32::MAX);
-        for (plane, way) in self.rock.planes.into_iter().zip(rock::ways()) {
-            // How far this side of the plane the place of the origin's height is.
-            let room = plane - way.x * from.x - way.z * from.z;
-            if way.y > 0.0 {
-                high = high.min(room / way.y);
-            } else if way.y < 0.0 {
-                low = low.max(room / way.y);
-            } else if room < 0.0 {
-                return None;
-            }
-        }
-        (high >= low).then_some(self.origin.y + high * self.scale)
+        let (sin, cos) = self.turn;
+        let local = Vec2::new(cos * from.x - sin * from.y, sin * from.x + cos * from.y);
+        let top = self.rock.top(local / self.scale)?;
+        Some(self.origin.y + top * self.scale)
     }
 
-    /// For a point inside it, the shortest way out by a side, along the map plane: its
-    /// direction in the world and how far.
-    fn way_out(&self, point: Vec3) -> Option<(Vec3, f32)> {
-        let local = self.local(point);
-        let mut best: Option<(Vec3, f32)> = None;
-        for (plane, way) in self.rock.planes.into_iter().zip(rock::ways()) {
-            let deep = plane - way.dot(local);
-            if deep < 0.0 {
-                return None;
-            }
-            let flat = Vec2::new(way.x, way.z).length();
-            if way.y.abs() < STEEP && best.is_none_or(|(_, least)| deep / flat < least) {
-                best = Some((way, deep / flat));
-            }
-        }
-        let (way, deep) = best?;
-        let (sin, cos) = self.turn;
-        let turned = Vec3::new(cos * way.x + sin * way.z, 0.0, cos * way.z - sin * way.x);
-        Some((turned.normalize(), deep * self.scale))
+    /// How far `point` is under its top.
+    fn under_top(&self, point: Vec3) -> f32 {
+        self.top(Vec2::new(point.x, point.z))
+            .map_or(f32::MIN, |top| top - point.y)
+    }
+
+    /// For a point inside it, the way out along the map plane, down the slope of the top
+    /// or else away from the middle: its direction and how far.
+    fn way_out(&self, point: Vec3) -> (Vec3, f32) {
+        let height = |x: f32, z: f32| {
+            let at = Vec2::new(point.x + x, point.z + z);
+            self.top(at).unwrap_or(self.origin.y)
+        };
+        let half = 0.5 * SLOPE_M;
+        let down = Vec3::new(
+            height(-half, 0.0) - height(half, 0.0),
+            0.0,
+            height(0.0, -half) - height(0.0, half),
+        );
+        let away = (point - self.origin) * Vec3::new(1.0, 0.0, 1.0);
+        let way = (down.try_normalize())
+            .filter(|_| down.length() > 0.1)
+            .or_else(|| away.try_normalize())
+            .unwrap_or(Vec3::X);
+        let steps = (2.0 * self.radius() / STEP_OUT_M) as usize;
+        let depth = (1..=steps)
+            .map(|step| step as f32 * STEP_OUT_M)
+            .find(|&far| self.under_top(point + way * far) <= 0.0);
+        (way, depth.unwrap_or(STEP_OUT_M))
     }
 
     /// Where the box `part` of a body at `position`, turned by `rotation`, is the deepest
@@ -266,27 +267,30 @@ impl Boulder {
         part: &Cuboid,
         climbed: f32,
     ) -> Option<Contact> {
-        let mut deepest: Option<Contact> = None;
+        let flat = |at: Vec3| Vec2::new(at.x, at.z);
+        if flat(position).distance(flat(self.origin)) > self.radius() + part.reach() {
+            return None;
+        }
+        let mut deepest: Option<(Vec3, f32)> = None;
         part.sample(ROCK_SPACING_M, &mut |at| {
             let at = position + rotation * at;
-            let Some((normal, depth)) = self.way_out(at) else {
-                return;
-            };
-            if deepest.is_none_or(|other| depth > other.depth)
-                && self
-                    .top(Vec2::new(at.x, at.z))
-                    .is_some_and(|top| top > climbed)
+            let under = self.under_top(at);
+            if under > 0.0
+                && under + at.y > climbed
+                && deepest.is_none_or(|(_, other)| under > other)
             {
-                deepest = Some(Contact { at, normal, depth });
+                deepest = Some((at, under));
             }
         });
-        deepest
+        let (at, _) = deepest?;
+        let (normal, depth) = self.way_out(at);
+        Some(Contact { at, normal, depth })
     }
 }
 
 /// The rock of a copy of the forest, whose origin is at `origin` and that is `scale` times
 /// the size of its model.
-pub fn forest_boulder(rock: Rock, origin: Vec3, scale: f32) -> Boulder {
+pub fn forest_boulder(rock: Arc<Rock>, origin: Vec3, scale: f32) -> Boulder {
     Boulder {
         origin,
         turn: forest_turn(Vec2::new(origin.x, origin.z)).sin_cos(),
@@ -370,7 +374,7 @@ impl Obstacles {
     }
 
     /// The first of `parts`, of a body at `position` turned by `rotation`, that is in a
-    /// trunk, or else in a crown.
+    /// trunk, or else in a crown or a rock.
     pub fn struck<'a>(
         &self,
         position: Vec3,
@@ -403,6 +407,23 @@ impl Obstacles {
                 let mut inside = false;
                 part.sample(&mut |at, radius| {
                     inside |= canopy.holds(position + rotation * at, radius);
+                });
+                inside
+            });
+            if hit.is_some() {
+                return hit;
+            }
+        }
+        for rock in &self.rocks {
+            if flat(position).distance(flat(rock.origin)) > extent + rock.radius()
+                || position.y - extent > rock.highest()
+            {
+                continue;
+            }
+            let hit = parts.iter().find(|part| {
+                let mut inside = false;
+                part.sample(&mut |at, _| {
+                    inside |= rock.under_top(position + rotation * at) > ROCK_DEPTH_M;
                 });
                 inside
             });

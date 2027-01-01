@@ -68,7 +68,7 @@ pub(super) struct GpuModel {
     pub solid: Solid,
     /// What of a copy in the forest is solid: that of a tree, or else that of a rock.
     pub tree: Tree,
-    pub rock: Option<Rock>,
+    pub rock: Option<Arc<Rock>>,
     pub levels: Vec<GpuLevel>,
     /// For each part of each level, in order, its level and its run of indices, as the
     /// culling of the forest reads them.
@@ -262,7 +262,8 @@ unsafe fn record(
         .unwrap_or_default();
     let rock = (model.levels.first())
         .filter(|_| tree.trunks.is_empty())
-        .and_then(rock::find);
+        .and_then(rock::find)
+        .map(Arc::new);
     let mut parts: Vec<[u32; 3]> = (0..)
         .zip(&model.levels)
         .flat_map(|(at, level)| {
