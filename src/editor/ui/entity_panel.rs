@@ -795,7 +795,7 @@ fn force_field(ui: &Ui, state: &mut EditorState, id: EntityId) {
         &mut field.strength,
     );
     tooltip(ui, "Below 0 it goes the other way.");
-    ui.text_dim("It moves the particles of effects, not the trees or the vehicles.");
+    ui.text_wrapped("It moves the particles of effects, not the trees or the vehicles.");
     if field != old {
         state.edit_entities().insert(id, field);
     }
