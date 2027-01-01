@@ -1,15 +1,17 @@
-//! The trunks of a model that stands like a tree, found in its mesh, for what runs into a
-//! copy of it: the rings that a level plane cuts out of the mesh. A leaf, a card or a
-//! wall gives a line that does not close, or one that is not the ring of a trunk.
+//! What of a model that stands like a tree is solid, found in its mesh, for what runs into
+//! a copy of it. A trunk is a ring that a level plane cuts out of the mesh: a leaf, a card
+//! or a wall gives a line that does not close, or one that is not the ring of a trunk. The
+//! crown is how far from the middle the mesh reaches at each height.
 
 use super::model::Level;
 use glam::{Vec2, Vec3};
 use std::{collections::HashMap, f32::consts::TAU};
 
 /// The height that the trunks are looked for at, in metres above the origin, and the two
-/// around it that tell which way they lean.
-const HEIGHT_M: f32 = 1.0;
-const LEAN_M: [f32; 2] = [0.5, 1.5];
+/// around it that tell which way they lean. The forest sets the origin 0.8 m into the
+/// ground.
+const HEIGHT_M: f32 = 1.8;
+const LEAN_M: [f32; 2] = [1.3, 2.3];
 /// A model that is lower than this is no tree. A ring thinner than the least radius is a
 /// branch, one thicker than the most, or than a tenth of the height, is no trunk, and
 /// neither is one this far from the origin.
@@ -22,6 +24,10 @@ const MOST_AWAY_M: f32 = 2.0;
 const MOST: usize = 4;
 /// The part of the height of the model that a trunk goes up to.
 const TOP: f32 = 0.8;
+/// The slices that the height of a crown is cut into, and the part of the points of a
+/// slice that are within its radius: a little less than the foliage reaches.
+pub const SLICES: usize = 12;
+const WITHIN: f32 = 0.75;
 /// Points of a cut that are this close are the same one.
 const WELD_M: f32 = 1e-4;
 
@@ -36,6 +42,23 @@ pub struct Trunk {
     pub height: f32,
 }
 
+/// The foliage, around the vertical through the origin.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Crown {
+    /// How far above the origin it goes.
+    pub height: f32,
+    /// For each slice of that height, from the origin up.
+    pub radii: [f32; SLICES],
+}
+
+/// What is solid of a model.
+#[derive(Clone, PartialEq, Default, Debug)]
+pub struct Tree {
+    pub trunks: Vec<Trunk>,
+    /// Only of a model that has a trunk.
+    pub crown: Option<Crown>,
+}
+
 /// A closed line of a cut that is about round.
 #[derive(Clone, Copy)]
 struct Ring {
@@ -43,9 +66,35 @@ struct Ring {
     radius: f32,
 }
 
-/// The trunks of the model whose finest level is `level` and that reaches `top` metres
+/// What is solid of the model whose finest level is `level` and that reaches `top` metres
 /// above its origin.
-pub fn find(level: &Level, top: f32) -> Vec<Trunk> {
+pub fn find(level: &Level, top: f32) -> Tree {
+    let trunks = trunks(level, top);
+    let crown = (!trunks.is_empty()).then(|| crown(level, top));
+    Tree { trunks, crown }
+}
+
+/// How far the mesh reaches from the middle at each height.
+fn crown(level: &Level, top: f32) -> Crown {
+    let mut slices: [Vec<f32>; SLICES] = Default::default();
+    for vertex in &level.vertices {
+        let [x, y, z] = vertex.position;
+        if (0.0..=top).contains(&y) {
+            let slice = ((y / top * SLICES as f32) as usize).min(SLICES - 1);
+            slices[slice].push(Vec2::new(x, z).length());
+        }
+    }
+    let radii = slices.map(|mut away| {
+        if away.is_empty() {
+            return 0.0;
+        }
+        let at = (WITHIN * (away.len() - 1) as f32).round() as usize;
+        *away.select_nth_unstable_by(at, f32::total_cmp).1
+    });
+    Crown { height: top, radii }
+}
+
+fn trunks(level: &Level, top: f32) -> Vec<Trunk> {
     if top < LEAST_HEIGHT_M {
         return Vec::new();
     }
@@ -207,7 +256,7 @@ mod tests {
     }
 
     #[test]
-    fn the_trunks_of_a_tree_are_found() {
+    fn the_trunks_and_the_crown_of_a_tree_are_found() {
         let mut level = Level::default();
         tube(
             &mut level,
@@ -225,7 +274,12 @@ mod tests {
             vertex(1.5, 0.0, 1.0),
         ]);
         level.indices.extend([card, card + 1, card + 2]);
-        let trunks = find(&level, 15.0);
+        let tree = find(&level, 15.0);
+        let trunks = tree.trunks;
+        // The crown reaches as far as most of the mesh at each height, none where
+        // there is nothing.
+        let radii = tree.crown.unwrap().radii;
+        assert!(radii[0] > 0.3 && radii[5] == 0.0, "{radii:?}");
         assert_eq!(trunks.len(), 2);
         let (thick, thin) = (trunks[0], trunks[1]);
         assert!((thick.radius - 0.3).abs() < 0.02 && (thin.radius - 0.2).abs() < 0.02);
@@ -236,9 +290,9 @@ mod tests {
         // A low rock, and a wall all around, are no trees.
         let mut rock = Level::default();
         tube(&mut rock, Vec2::ZERO, Vec2::ZERO, 1.0, 2.0);
-        assert!(find(&rock, 2.0).is_empty());
+        assert_eq!(find(&rock, 2.0), Tree::default());
         let mut wall = Level::default();
         tube(&mut wall, Vec2::ZERO, Vec2::ZERO, 3.0, 8.0);
-        assert!(find(&wall, 8.0).is_empty());
+        assert_eq!(find(&wall, 8.0), Tree::default());
     }
 }

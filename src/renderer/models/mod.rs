@@ -27,7 +27,7 @@ use crate::{
     materials::Params,
     models::{
         model::{Bone, Distances, Material, Model, Part, Shading, Skin, Vertex},
-        trunk::Trunk,
+        tree::Tree,
     },
     pipeline::{
         ModelFaces, ModelMotion, ModelPipelines, SurfacePass, INDEXED_INSTANCE_STRIDE,
@@ -597,9 +597,9 @@ impl Models {
         Some(&self.ready(id)?.gpu.bones)
     }
 
-    /// The trunks found in a model, none while it is not there.
-    pub fn trunks(&self, id: ModelId) -> &[Trunk] {
-        self.ready(id).map_or(&[], |ready| &ready.gpu.trunks)
+    /// What was found solid in a model, if it is there.
+    pub fn tree(&self, id: ModelId) -> Option<&Tree> {
+        Some(&self.ready(id)?.gpu.tree)
     }
 
     /// Sets how far a model is drawn, in place of what its file said.

@@ -1,10 +1,15 @@
-//! What is solid in the world beside the ground: the trunks of the forest, and the boxes
-//! that stand for the body of a vehicle. Where the two meet, and how deep. No Direct3D.
+//! What is solid in the world beside the ground: the trunks and the crowns of the forest,
+//! and the shapes that stand for the body of a vehicle. Whether the two meet, where and
+//! how deep. No Direct3D.
 
-use crate::models::trunk::Trunk;
+use crate::models::tree::{Crown, Trunk, SLICES};
 use glam::{Quat, Vec2, Vec3};
 use std::f32::consts::TAU;
 
+/// How deep the forest sets the origin of its copies into the ground.
+pub const SUNK_M: f32 = 0.8;
+/// The places over a part that a crown is tried against are at most this far apart.
+const SPACING_M: f32 = 1.0;
 /// The halvings that find the place of a capsule that is the deepest in a box.
 const SEARCH: usize = 24;
 /// A face whose normal is closer than this cosine to the axis of a capsule is not one of
@@ -17,6 +22,21 @@ pub struct Capsule {
     pub from: Vec3,
     pub to: Vec3,
     pub radius: f32,
+}
+
+/// A piece of the body of an aircraft, in its space.
+#[derive(Clone, Copy)]
+pub enum Part {
+    /// A segment with a radius around it: a boom, a skid.
+    Rod { from: Vec3, to: Vec3, radius: f32 },
+    /// A box along the axes of the body: a cabin, a wing.
+    Box(Cuboid),
+    /// A flat round: what a rotor or a propeller sweeps.
+    Disc {
+        center: Vec3,
+        normal: Vec3,
+        radius: f32,
+    },
 }
 
 /// A box in the space of a body.
@@ -44,6 +64,216 @@ fn distance_to(half: Vec3, point: Vec3) -> f32 {
     out.max(Vec3::ZERO).length() + out.max_element().min(0.0)
 }
 
+/// The parameter, from 0 to 1, where a convex `distance` along a segment is the lowest.
+fn lowest(distance: impl Fn(f32) -> f32) -> f32 {
+    let (mut low, mut high) = (0.0_f32, 1.0_f32);
+    for _ in 0..SEARCH {
+        let third = (high - low) / 3.0;
+        let (a, b) = (low + third, high - third);
+        if distance(a) < distance(b) {
+            high = b;
+        } else {
+            low = a;
+        }
+    }
+    0.5 * (low + high)
+}
+
+impl Part {
+    /// Whether it, of a body at `position` turned by `rotation`, meets `capsule`.
+    pub fn strikes(&self, position: Vec3, rotation: Quat, capsule: &Capsule) -> bool {
+        let inverse = rotation.inverse();
+        let from = inverse * (capsule.from - position);
+        let along = inverse * (capsule.to - position) - from;
+        // The distance to a segment and to a disc is convex, as that to a box.
+        let reaches = |distance: &dyn Fn(Vec3) -> f32, within: f32| {
+            distance(from + along * lowest(|t| distance(from + along * t))) < within
+        };
+        match *self {
+            Self::Rod {
+                from: a,
+                to: b,
+                radius,
+            } => {
+                let rod = b - a;
+                let to_rod = |point: Vec3| {
+                    let t = (point - a).dot(rod) / rod.length_squared().max(1e-8);
+                    point.distance(a + rod * t.clamp(0.0, 1.0))
+                };
+                reaches(&to_rod, radius + capsule.radius)
+            }
+            Self::Box(ref cuboid) => meet(position, rotation, cuboid, capsule).is_some(),
+            Self::Disc {
+                center,
+                normal,
+                radius,
+            } => {
+                let to_disc = |point: Vec3| {
+                    let from_center = point - center;
+                    let off = from_center.dot(normal);
+                    let out = (from_center - normal * off).length() - radius;
+                    Vec2::new(off, out.max(0.0)).length()
+                };
+                reaches(&to_disc, capsule.radius)
+            }
+        }
+    }
+
+    /// Tells `each` places over it, and how far around each it reaches.
+    fn sample(&self, each: &mut impl FnMut(Vec3, f32)) {
+        let steps = |length: f32| (length / SPACING_M).ceil().max(1.0) as usize;
+        match *self {
+            Self::Rod { from, to, radius } => {
+                let count = steps(from.distance(to));
+                for i in 0..=count {
+                    each(from.lerp(to, i as f32 / count as f32), radius);
+                }
+            }
+            Self::Box(Cuboid { center, half }) => {
+                let count = half.to_array().map(|half| steps(2.0 * half));
+                let place = |i: usize, axis: usize| {
+                    half[axis] * (2.0 * i as f32 / count[axis] as f32 - 1.0)
+                };
+                for x in 0..=count[0] {
+                    for y in 0..=count[1] {
+                        for z in 0..=count[2] {
+                            let at = Vec3::new(place(x, 0), place(y, 1), place(z, 2));
+                            each(center + at, 0.0);
+                        }
+                    }
+                }
+            }
+            Self::Disc {
+                center,
+                normal,
+                radius,
+            } => {
+                let (right, up) = normal.any_orthonormal_pair();
+                each(center, 0.0);
+                for (part, count) in [(1.0 / 3.0, 12), (2.0 / 3.0, 24), (1.0, 36)] {
+                    for i in 0..count {
+                        let (sin, cos) = (TAU * i as f32 / count as f32).sin_cos();
+                        each(center + (right * cos + up * sin) * (radius * part), 0.0);
+                    }
+                }
+            }
+        }
+    }
+
+    /// How far from the origin of the body it goes.
+    fn extent(&self) -> f32 {
+        match *self {
+            Self::Rod { from, to, radius } => from.length().max(to.length()) + radius,
+            Self::Box(Cuboid { center, half }) => (center.abs() + half).length(),
+            Self::Disc { center, radius, .. } => center.length() + radius,
+        }
+    }
+}
+
+/// The foliage of a copy: around an upright axis, a radius for each slice of its height.
+#[derive(Clone, Copy, Debug)]
+pub struct Canopy {
+    /// The foot of the axis.
+    pub base: Vec3,
+    /// The height of a slice.
+    pub step: f32,
+    pub radii: [f32; SLICES],
+}
+
+impl Canopy {
+    pub fn top(&self) -> f32 {
+        self.base.y + self.step * SLICES as f32
+    }
+
+    fn widest(&self) -> f32 {
+        self.radii.into_iter().fold(0.0, f32::max)
+    }
+
+    /// Whether a ball of `radius` around `point` is in it.
+    fn holds(&self, point: Vec3, radius: f32) -> bool {
+        let slice = (point.y - self.base.y) / self.step;
+        if !(0.0..SLICES as f32).contains(&slice) {
+            return false;
+        }
+        let around = self.radii[slice as usize];
+        around > 0.0
+            && Vec2::new(point.x - self.base.x, point.z - self.base.z).length() < around + radius
+    }
+}
+
+/// The solid things around a body.
+#[derive(Default)]
+pub struct Obstacles {
+    pub trunks: Vec<Capsule>,
+    pub canopies: Vec<Canopy>,
+}
+
+impl Obstacles {
+    /// The height of the highest of them.
+    pub fn top(&self) -> f32 {
+        let trunks = self.trunks.iter().map(|trunk| trunk.to.y);
+        trunks
+            .chain(self.canopies.iter().map(Canopy::top))
+            .fold(f32::MIN, f32::max)
+    }
+
+    /// Adds the shapes of the trees near `at` to `lines`.
+    pub fn outline(&self, at: Vec3, lines: &mut Vec<[Vec3; 2]>) {
+        const NEAR_M: f32 = 25.0;
+        let near = |tree: Vec3| Vec2::new(tree.x - at.x, tree.z - at.z).length() < NEAR_M;
+        for trunk in self.trunks.iter().filter(|trunk| near(trunk.from)) {
+            outline_trunk(trunk, lines);
+        }
+        for canopy in self.canopies.iter().filter(|canopy| near(canopy.base)) {
+            outline_canopy(canopy, lines);
+        }
+    }
+
+    /// The first of `parts`, of a body at `position` turned by `rotation`, that is in a
+    /// trunk, or else in a crown.
+    pub fn struck<'a>(
+        &self,
+        position: Vec3,
+        rotation: Quat,
+        parts: &'a [Part],
+    ) -> Option<&'a Part> {
+        let extent = parts.iter().map(Part::extent).fold(0.0, f32::max);
+        let flat = |at: Vec3| Vec2::new(at.x, at.z);
+        for trunk in &self.trunks {
+            let lean = flat(trunk.to).distance(flat(trunk.from));
+            if flat(position).distance(flat(trunk.from)) > extent + trunk.radius + lean
+                || position.y - extent > trunk.to.y + trunk.radius
+            {
+                continue;
+            }
+            let hit = parts
+                .iter()
+                .find(|part| part.strikes(position, rotation, trunk));
+            if hit.is_some() {
+                return hit;
+            }
+        }
+        for canopy in &self.canopies {
+            if flat(position).distance(flat(canopy.base)) > extent + canopy.widest()
+                || position.y - extent > canopy.top()
+            {
+                continue;
+            }
+            let hit = parts.iter().find(|part| {
+                let mut inside = false;
+                part.sample(&mut |at, radius| {
+                    inside |= canopy.holds(position + rotation * at, radius);
+                });
+                inside
+            });
+            if hit.is_some() {
+                return hit;
+            }
+        }
+        None
+    }
+}
+
 /// Where the box `part` of a body at `position`, turned by `rotation`, meets `capsule`.
 pub fn meet(position: Vec3, rotation: Quat, part: &Cuboid, capsule: &Capsule) -> Option<Contact> {
     let inverse = rotation.inverse();
@@ -52,17 +282,7 @@ pub fn meet(position: Vec3, rotation: Quat, part: &Cuboid, capsule: &Capsule) ->
     let along = to - from;
     let half = part.half;
     // The distance to a box is convex, so that along a segment it has one lowest place.
-    let (mut low, mut high) = (0.0_f32, 1.0_f32);
-    for _ in 0..SEARCH {
-        let third = (high - low) / 3.0;
-        let (a, b) = (low + third, high - third);
-        if distance_to(half, from + along * a) < distance_to(half, from + along * b) {
-            high = b;
-        } else {
-            low = a;
-        }
-    }
-    let mut point = from + along * (0.5 * (low + high));
+    let mut point = from + along * lowest(|t| distance_to(half, from + along * t));
     let mut distance = distance_to(half, point);
     if distance >= capsule.radius {
         return None;
@@ -118,16 +338,25 @@ fn forest_turn(foot: Vec2) -> f32 {
     (hash >> 8) as f32 / 16_777_216.0 * TAU
 }
 
-/// The trunk of a copy of the forest, which stands at `foot` on ground of height `ground`
-/// at `scale` times the size of its model.
-pub fn forest_trunk(trunk: Trunk, foot: Vec2, ground: f32, scale: f32) -> Capsule {
-    let (sin, cos) = forest_turn(foot).sin_cos();
+/// The trunk of a copy of the forest, whose origin is at `origin` and that is `scale`
+/// times the size of its model.
+pub fn forest_trunk(trunk: Trunk, origin: Vec3, scale: f32) -> Capsule {
+    let (sin, cos) = forest_turn(Vec2::new(origin.x, origin.z)).sin_cos();
     let turned = |at: Vec2| Vec3::new(cos * at.x + sin * at.y, 0.0, cos * at.y - sin * at.x);
-    let base = Vec3::new(foot.x, ground, foot.y) + turned(trunk.foot * scale);
+    let base = origin + turned(trunk.foot * scale);
     Capsule {
         from: base,
         to: base + (turned(trunk.lean) + Vec3::Y) * (trunk.height * scale),
         radius: trunk.radius * scale,
+    }
+}
+
+/// The crown of such a copy.
+pub fn forest_canopy(crown: Crown, origin: Vec3, scale: f32) -> Canopy {
+    Canopy {
+        base: origin,
+        step: crown.height * scale / SLICES as f32,
+        radii: crown.radii.map(|radius| radius * scale),
     }
 }
 
@@ -145,24 +374,71 @@ pub fn outline_box(position: Vec3, rotation: Quat, part: &Cuboid, lines: &mut Ve
     }
 }
 
-/// Adds the foot of the capsule of a trunk to `lines`, as high as a vehicle reaches:
-/// rings a little outside it, so that the bark does not hide them.
-pub fn outline_trunk(capsule: &Capsule, lines: &mut Vec<[Vec3; 2]>) {
-    const SIDES: usize = 12;
-    const HEIGHTS: [f32; 3] = [0.3, 1.2, 2.4];
-    let radius = capsule.radius + 0.04;
-    let around = |i: usize, height: f32| {
+/// Adds a level ring of `radius` around `middle` to `lines`.
+fn outline_ring(middle: Vec3, [right, up]: [Vec3; 2], radius: f32, lines: &mut Vec<[Vec3; 2]>) {
+    const SIDES: usize = 16;
+    let around = |i: usize| {
         let (sin, cos) = (TAU * i as f32 / SIDES as f32).sin_cos();
-        let axis = capsule.to - capsule.from;
-        let on_axis = capsule.from + axis * (height / axis.y.max(1e-3));
-        on_axis + Vec3::new(cos * radius, 0.0, sin * radius)
+        middle + (right * cos + up * sin) * radius
     };
-    for i in 0..SIDES {
-        for height in HEIGHTS {
-            lines.push([around(i, height), around(i + 1, height)]);
+    lines.extend((0..SIDES).map(|i| [around(i), around(i + 1)]));
+}
+
+/// Adds the foot of the capsule of a trunk to `lines`, as high as a Jeep reaches: rings a
+/// little outside it, so that the bark does not hide them.
+pub fn outline_trunk(capsule: &Capsule, lines: &mut Vec<[Vec3; 2]>) {
+    const HEIGHTS: [f32; 3] = [0.3, 1.2, 2.4];
+    let axis = capsule.to - capsule.from;
+    let on_axis = |above: f32| capsule.from + axis * ((SUNK_M + above) / axis.y.max(1e-3));
+    let radius = capsule.radius + 0.04;
+    for height in HEIGHTS {
+        outline_ring(on_axis(height), [Vec3::X, Vec3::Z], radius, lines);
+    }
+    for side in [Vec3::X, Vec3::Z, Vec3::NEG_X, Vec3::NEG_Z] {
+        let [low, high] = [0.0, HEIGHTS[2]].map(|height| on_axis(height) + side * radius);
+        lines.push([low, high]);
+    }
+}
+
+/// Adds the shape of a crown to `lines`: a ring for each slice, and four profiles.
+pub fn outline_canopy(canopy: &Canopy, lines: &mut Vec<[Vec3; 2]>) {
+    let middle = |i: usize| canopy.base + Vec3::Y * (canopy.step * (i as f32 + 0.5));
+    for (i, &radius) in canopy.radii.iter().enumerate() {
+        outline_ring(middle(i), [Vec3::X, Vec3::Z], radius, lines);
+    }
+    for side in [Vec3::X, Vec3::Z, Vec3::NEG_X, Vec3::NEG_Z] {
+        for i in 1..SLICES {
+            let at = |i: usize| middle(i) + side * canopy.radii[i];
+            lines.push([at(i - 1), at(i)]);
         }
-        if i % 3 == 0 {
-            lines.push([around(i, 0.0), around(i, HEIGHTS[2])]);
+    }
+}
+
+/// Adds the edges of the parts of a body to `lines`.
+pub fn outline_parts(position: Vec3, rotation: Quat, parts: &[Part], lines: &mut Vec<[Vec3; 2]>) {
+    let placed = |at: Vec3| position + rotation * at;
+    for part in parts {
+        match *part {
+            Part::Box(ref cuboid) => outline_box(position, rotation, cuboid, lines),
+            Part::Rod { from, to, radius } => {
+                let axis = (to - from).try_normalize().unwrap_or(Vec3::Y);
+                let (right, up) = axis.any_orthonormal_pair();
+                let ring = [rotation * right, rotation * up];
+                outline_ring(placed(from), ring, radius, lines);
+                outline_ring(placed(to), ring, radius, lines);
+                for side in [right, up, -right, -up] {
+                    lines.push([placed(from + side * radius), placed(to + side * radius)]);
+                }
+            }
+            Part::Disc {
+                center,
+                normal,
+                radius,
+            } => {
+                let (right, up) = normal.any_orthonormal_pair();
+                let ring = [rotation * right, rotation * up];
+                outline_ring(placed(center), ring, radius, lines);
+            }
         }
     }
 }
@@ -198,5 +474,46 @@ mod tests {
         assert!((inside.depth - 0.45).abs() < 1e-3);
         let corner = meet(1.1, -2.1).unwrap();
         assert!(corner.normal.y.abs() < 1e-3 && corner.normal.x < 0.0 && corner.normal.z > 0.0);
+    }
+
+    /// A trunk is struck by what of a body is in it, thin as it is against a disc, and a
+    /// crown only as far as its slice reaches.
+    #[test]
+    fn a_tree_strikes_what_is_in_it() {
+        let disc = Part::Disc {
+            center: Vec3::Y * 2.0,
+            normal: Vec3::Y,
+            radius: 7.0,
+        };
+        let wing = Part::Box(Cuboid {
+            center: Vec3::ZERO,
+            half: Vec3::new(5.0, 0.1, 0.8),
+        });
+        let parts = [wing, disc];
+        let mut trees = Obstacles {
+            trunks: vec![post(6.5, 3.0)],
+            ..Default::default()
+        };
+        let struck = |trees: &Obstacles, at| trees.struck(at, Quat::IDENTITY, &parts);
+        assert!(matches!(
+            struck(&trees, Vec3::ZERO),
+            Some(Part::Disc { .. })
+        ));
+        assert!(struck(&trees, Vec3::new(-2.0, 0.0, 0.0)).is_none());
+        // Over its top.
+        assert!(struck(&trees, Vec3::Y * 9.0).is_none());
+        let mut radii = [0.0; SLICES];
+        radii[2] = 3.0;
+        trees = Obstacles {
+            canopies: vec![Canopy {
+                base: Vec3::new(7.9, -2.5, 0.0),
+                step: 1.0,
+                radii,
+            }],
+            ..Default::default()
+        };
+        assert!(matches!(struck(&trees, Vec3::ZERO), Some(Part::Box(_))));
+        assert!(struck(&trees, Vec3::new(-1.0, 0.0, 0.0)).is_none());
+        assert!(struck(&trees, Vec3::Y * 2.0).is_none());
     }
 }

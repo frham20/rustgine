@@ -13,7 +13,7 @@ mod spec;
 mod stability;
 mod tire;
 
-use crate::collision::{self, Capsule};
+use crate::collision::{self, Obstacles};
 use drivetrain::Drivetrain;
 use glam::{Mat4, Quat, Vec2, Vec3};
 use stability::{Help, Motion};
@@ -114,8 +114,9 @@ struct Sleep {
 
 pub struct Vehicle {
     pub tuning: Tuning,
-    /// What around it is solid besides the ground: the trunks that are near.
-    pub obstacles: Vec<Capsule>,
+    /// What around it is solid besides the ground: the trees that are near, whose trunks
+    /// are all that stops it.
+    pub obstacles: Obstacles,
     pose: Pose,
     /// The pose a step ago, to draw between the two.
     previous: Pose,
@@ -176,7 +177,7 @@ impl Vehicle {
         let pose = Pose { position, rotation };
         Self {
             tuning: Tuning::default(),
-            obstacles: Vec::new(),
+            obstacles: Obstacles::default(),
             pose,
             previous: pose,
             velocity: Vec3::ZERO,
@@ -432,7 +433,7 @@ impl Vehicle {
         let rotation = self.pose.rotation;
         // The turn that a moment of momentum gives.
         let turn = |moment: Vec3| rotation * (rotation.inverse() * moment / spec::INERTIA);
-        for obstacle in &self.obstacles {
+        for obstacle in &self.obstacles.trunks {
             for part in &spec::SOLIDS {
                 let Some(contact) = collision::meet(self.pose.position, rotation, part, obstacle)
                 else {
@@ -468,7 +469,7 @@ impl Vehicle {
         for part in &spec::SOLIDS {
             collision::outline_box(pose.position, pose.rotation, part, lines);
         }
-        for obstacle in &self.obstacles {
+        for obstacle in &self.obstacles.trunks {
             collision::outline_trunk(obstacle, lines);
         }
     }
@@ -515,6 +516,7 @@ impl Vehicle {
 mod tests {
     use super::*;
     use crate::camera::Camera;
+    use crate::collision::Capsule;
 
     fn drive(vehicle: &mut Vehicle, seconds: f32, controls: Controls) {
         for _ in 0..(seconds * 60.0) as usize {
@@ -618,7 +620,7 @@ mod tests {
             for wheel in &mut vehicle.wheels {
                 wheel.spin = speed / spec::TIRE_RADIUS_M;
             }
-            vehicle.obstacles = vec![post(0.0, -20.0)];
+            vehicle.obstacles.trunks = vec![post(0.0, -20.0)];
             drive(&mut vehicle, 12.0, go);
             // The front bumper, 2.2 m ahead of the center of mass, rests on the bark.
             let z = vehicle.position().z;
@@ -628,7 +630,7 @@ mod tests {
         let mut vehicle = Vehicle::new(Vec2::ZERO, 0.0, 0.0, &|_| 0.0);
         drive(&mut vehicle, 1.0, Controls::default());
         vehicle.velocity = Vec3::new(0.0, 0.0, -10.0);
-        vehicle.obstacles = vec![post(0.9, -10.0)];
+        vehicle.obstacles.trunks = vec![post(0.9, -10.0)];
         drive(&mut vehicle, 2.0, Controls::default());
         // Its right corner is held back, so that it swings to the right.
         let heading = vehicle.pose.rotation * Vec3::NEG_Z;

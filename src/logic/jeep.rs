@@ -218,11 +218,10 @@ impl GameLogic for Jeep {
         );
         let water = context.map.water_level;
         let at = vehicle.position();
-        obstacles::trunks(
+        obstacles::trees(
             context.models,
             context.forest,
-            &floor,
-            Vec2::new(at.x, at.z),
+            at,
             REACH_M + vehicle.speed().abs() * AHEAD_SECONDS,
             &mut vehicle.obstacles,
         );

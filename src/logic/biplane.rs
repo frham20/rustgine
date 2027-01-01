@@ -1,7 +1,7 @@
 //! The logic of the biplane: it flies the airplane of `crate::airplane` with the keys and
 //! the mouse, keeps the camera on it, and brings the entity and its model along.
 
-use super::{Context, GameLogic, Visitor};
+use super::{obstacles, Context, GameLogic, Visitor};
 use crate::{
     airplane::{
         chase::{Chase, DISTANCE_M, PILOT_EYE},
@@ -233,10 +233,20 @@ impl GameLogic for Biplane {
         let floor = Floor::new(context.map);
         let ground = surface(&floor, context.map);
         flying.chase.cockpit ^= switch;
+        obstacles::trees(
+            context.models,
+            context.forest,
+            flying.airplane.pose().position,
+            obstacles::AIRCRAFT_REACH_M,
+            &mut flying.airplane.obstacles,
+        );
         if flying.airplane.update(context.seconds, controls, &ground) {
             let cockpit = flying.chase.cockpit;
             flying.chase = Chase::new(&flying.airplane, self.camera_m);
             flying.chase.cockpit = cockpit;
+        }
+        if context.show_solids {
+            flying.airplane.outline(&mut context.shown.lines);
         }
         flying
             .chase

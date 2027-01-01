@@ -12,7 +12,7 @@ Play drives a Jeep Wrangler Rubicon with four doors. It is the **Jeep** [logic](
 | `vehicle/chase.rs` | the camera that follows |
 | `vehicle/rig.rs` | the model of the Jeep: its bones, found and moved |
 | `vehicle/looks.rs` | the placeholder: boxes and cylinders |
-| `collision.rs` | what is solid beside the ground, and where the body meets it (shared) |
+| `collision.rs` | what is solid beside the ground, and where a body meets it (shared with the aircraft) |
 
 `logic/jeep.rs` joins them to the game: the keys, the start, the camera and the entity.
 
@@ -39,7 +39,9 @@ The springs and the tires never quite stop: left alone, the body keeps moving by
 
 ## Solid things
 
-The trunks of the forest stop the Jeep. Each is a capsule, standing or leaning as in its model ([trunks](MODELS.md#trunks-modelstrunkrs)), placed with the turn and the size of its copy (`collision::forest_trunk`, which shares the turn with `scatteredPlacement` of `model.hlsl`). At each frame the logic gathers those within 6 m and 0.2 s of speed (`logic/obstacles.rs`). The body is met by two boxes (`SOLIDS`): the chassis and hood from the bumper to the spare wheel, and the cabin over it. A trunk only pushes the body aside, it does not hold it up.
+The trunks of the forest stop the Jeep. Each is a capsule, standing or leaning as in its model ([trees](MODELS.md#trees-modelstreers)), placed with the turn and the size of its copy (`collision::forest_trunk`, which shares the turn with `scatteredPlacement` of `model.hlsl`). At each frame the logic gathers those within 6 m and 0.2 s of speed (`logic/obstacles.rs`). The body is met by two boxes (`SOLIDS`): the chassis and hood from the bumper to the spare wheel, and the cabin over it. A trunk only pushes the body aside, it does not hold it up.
+
+The foliage does not stop the Jeep; it does stop the [airplane](AIRPLANE.md#start-and-crash) and the [helicopter](HELICOPTER.md#crashes).
 
 **F3** shows or hides what is solid: the two boxes, and rings around the trunks that are near.
 

@@ -2,7 +2,8 @@
 //! touches the ground. Metres and radians. The lengths to the rotors and the lean of the
 //! mast are those of NASA TM-73254.
 
-use glam::Vec3;
+use crate::collision::{Cuboid, Part};
+use glam::{Quat, Vec3};
 
 const DEGREE: f32 = std::f32::consts::PI / 180.0;
 /// Metres in an inch.
@@ -48,5 +49,43 @@ pub const HARD_POINTS: [Vec3; 13] = [
     Vec3::new(-1.3, -0.95, -1.2),
     Vec3::new(0.0, 0.3, -3.3),
 ];
+/// Where the tail rotor turns, on the left of the fin.
+pub const TAIL_HUB: Vec3 = station(479.4, 137.5, -0.38);
+
+/// Where the main rotor turns, up the mast.
+pub fn hub() -> Vec3 {
+    Quat::from_rotation_x(-MAST_TILT) * (Vec3::Y * HUB_UP_M)
+}
+
+/// What runs into the trees: the cabin and the housing of the engine over it, the boom,
+/// the fin, the stabilizer, the skids and the two rotors.
+pub fn parts() -> [Part; 9] {
+    let rod = |from: Vec3, to: Vec3, radius| Part::Rod { from, to, radius };
+    let block = |center, half| Part::Box(Cuboid { center, half });
+    let skid = |side: f32| {
+        let at = |back| Vec3::new(side * SKID_HALF_TRACK_M, SKID_BOTTOM_Y + 0.08, back);
+        rod(at(-1.7), at(1.3), 0.08)
+    };
+    [
+        block(Vec3::new(0.0, -0.05, -0.8), Vec3::new(1.3, 1.1, 2.65)),
+        block(Vec3::new(0.0, 1.3, 0.3), Vec3::new(0.7, 0.35, 1.5)),
+        rod(Vec3::new(0.0, -0.1, 1.8), Vec3::new(0.0, 0.5, 8.4), 0.4),
+        rod(Vec3::new(0.0, 0.4, 8.4), Vec3::new(0.0, 2.5, 9.0), 0.25),
+        rod(Vec3::new(-1.35, 0.25, 6.1), Vec3::new(1.35, 0.25, 6.1), 0.1),
+        skid(-1.0),
+        skid(1.0),
+        Part::Disc {
+            center: hub(),
+            normal: Quat::from_rotation_x(-MAST_TILT) * Vec3::Y,
+            radius: ROTOR_RADIUS_M,
+        },
+        Part::Disc {
+            center: TAIL_HUB,
+            normal: Vec3::X,
+            radius: TAIL_ROTOR_RADIUS_M,
+        },
+    ]
+}
+
 /// The box of the whole airframe, for the camera and for a model to be fitted in.
 pub const NOSE_Z: f32 = -3.55;

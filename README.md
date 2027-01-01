@@ -26,7 +26,7 @@ A 16 km map takes about 4.5 to 6.5 ms of GPU time per frame on an RTX 3080.
 - **Claude Code:** the editor has an [MCP server](docs/MCP.md), so that Claude can sculpt and generate terrain, change the sky and the ground, and make and import assets in the map that you watch.
 - **Undo and redo**, and save and open maps (`.map.toml`, with the heights beside it).
 - **Look around** with a fly camera, or an orbit camera around the selected entity, in lit, wireframe overlay or wireframe only mode.
-- **Play:** drive a Jeep on the map (W, S, A, D, Space for the handbrake), with a suspension for each wheel and the mouse to look around, from behind or from the driver's seat (C). The trunks of the forest stop it. An entity called `player` gives it its model, whose bones move.
+- **Play:** drive a Jeep on the map (W, S, A, D, Space for the handbrake), with a suspension for each wheel and the mouse to look around, from behind or from the driver's seat (C). The trunks of the forest stop it, and its trees bring down an aircraft. An entity called `player` gives it its model, whose bones move.
 - **Fly** a biplane (a Super Stearman 450): give its model the Biplane logic, then W/S for the throttle, A/D for the rudder and the mouse for roll and pitch, from behind or from the cockpit (C).
 - **Fly** a helicopter (a Bell UH-1H "Huey"): give an entity the Huey logic, then tilt it with the mouse, set its power with W/S and turn its tail with A/D, from behind or from the cockpit (C).
 - **Game logic:** write a logic in Rust, give it to an entity with a Logic component, and tune its parameters in the editor. The Jeep, the biplane and the Huey are three.

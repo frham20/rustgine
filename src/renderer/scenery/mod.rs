@@ -28,7 +28,7 @@ use crate::{
         Changes, Projection, Terrain,
     },
 };
-use glam::Vec2;
+use glam::{Vec2, Vec3};
 use rayon::prelude::*;
 use std::collections::BTreeSet;
 use windows::{core::Result, Win32::Graphics::Direct3D12::*};
@@ -391,7 +391,7 @@ pub struct Forest<'a> {
 impl Forest<'_> {
     /// Tells `each` the copies whose origin is within `reach` of `at` on the map plane:
     /// their model, their origin and their scale.
-    pub fn near(&self, at: Vec2, reach: f32, each: impl FnMut(ModelId, Vec2, f32)) {
+    pub fn near(&self, at: Vec2, reach: f32, each: impl FnMut(ModelId, Vec3, f32)) {
         self.landscape.copies_near(self.map, at, reach, each);
     }
 }
@@ -542,17 +542,16 @@ impl Landscape {
         map: &TerrainMap,
         at: Vec2,
         reach: f32,
-        mut each: impl FnMut(ModelId, Vec2, f32),
+        mut each: impl FnMut(ModelId, Vec3, f32),
     ) {
         for tile in tiles_under(map, at - reach, at + reach) {
             for (grove, &model) in self.scenery.groves.iter().zip(&self.sets) {
                 let Some(tile) = grove.forest.get(tile as usize) else {
                     continue;
                 };
-                for &[x, _, z, scale] in &tile.trees {
-                    let foot = Vec2::new(x, z);
-                    if foot.distance_squared(at) <= reach * reach {
-                        each(model, foot, scale);
+                for &[x, y, z, scale] in &tile.trees {
+                    if Vec2::new(x, z).distance_squared(at) <= reach * reach {
+                        each(model, Vec3::new(x, y, z), scale);
                     }
                 }
             }

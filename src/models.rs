@@ -13,7 +13,7 @@ pub(crate) mod raster;
 pub mod settings;
 pub mod shapes;
 pub mod simplify;
+pub mod tree;
 mod triangulate;
-pub mod trunk;
 pub mod usd;
 pub mod voxels;

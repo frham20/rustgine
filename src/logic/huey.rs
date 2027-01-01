@@ -2,7 +2,7 @@
 //! and the mouse, keeps the camera on it, and
 //! brings the entity and its model along.
 
-use super::{Context, GameLogic, Visitor};
+use super::{obstacles, Context, GameLogic, Visitor};
 use crate::{
     camera::Lens,
     ecs::{component::Model, id::ModelId, transform::Transform},
@@ -221,10 +221,20 @@ impl GameLogic for Huey {
         let floor = Floor::new(context.map);
         let under = surface(&floor, context.map);
         flying.chase.cockpit ^= switch;
+        obstacles::trees(
+            context.models,
+            context.forest,
+            flying.helicopter.fuselage().position,
+            obstacles::AIRCRAFT_REACH_M,
+            &mut flying.helicopter.obstacles,
+        );
         if flying.helicopter.update(context.seconds, controls, &under) {
             let cockpit = flying.chase.cockpit;
             flying.chase = Chase::new(&flying.helicopter, self.camera_m);
             flying.chase.cockpit = cockpit;
+        }
+        if context.show_solids {
+            flying.helicopter.outline(&mut context.shown.lines);
         }
         flying
             .chase

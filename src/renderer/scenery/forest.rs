@@ -6,6 +6,7 @@ use crate::profiler::memory::Category;
 use crate::terrain::math::mix;
 use crate::{
     biomes::biome::{BiomeTree, MAX_TREES},
+    collision::SUNK_M,
     gpu::{buffer_with_flags, label, upload_to_gpu},
     terrain::{
         ground::MAX_BIOMES,
@@ -219,7 +220,7 @@ pub(super) fn scatter_tile(
             let [low, high] = kind.size_range();
             let h = low + (high - low) * rand(11);
             let grove = &mut groves[species];
-            grove.trees.push([p.x, y - 0.8, p.y, h]);
+            grove.trees.push([p.x, y - SUNK_M, p.y, h]);
             grove.lo = grove.lo.min(y - 1.0);
             grove.hi = grove.hi.max(y + h);
         }
@@ -242,7 +243,7 @@ pub(super) fn scatter_tile(
         let grove = &mut groves[species];
         grove
             .trees
-            .push([tree.position.x, y - 0.8, tree.position.y, size]);
+            .push([tree.position.x, y - SUNK_M, tree.position.y, size]);
         grove.lo = grove.lo.min(y - 1.0);
         grove.hi = grove.hi.max(y + size);
     }

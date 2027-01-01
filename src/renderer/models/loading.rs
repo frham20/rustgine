@@ -18,7 +18,7 @@ use crate::{
             MAX_MATERIALS,
         },
         picture::{level_count, with_levels, Content},
-        trunk::{self, Trunk},
+        tree::{self, Tree},
     },
     renderer::{layout::PICTURES_PER_MATERIAL, sampled_texture::upload_mips},
     textures::TextureFiles,
@@ -66,7 +66,7 @@ pub(super) struct GpuModel {
     /// For the clicks in the editor's view.
     pub solid: Solid,
     /// What of a copy in the forest is solid.
-    pub trunks: Vec<Trunk>,
+    pub tree: Tree,
     pub levels: Vec<GpuLevel>,
     /// For each part of each level, in order, its level and its run of indices, as the
     /// culling of the forest reads them.
@@ -255,7 +255,9 @@ unsafe fn record(
     model: Model,
 ) -> Result<GpuModel> {
     let solid = Solid::new(&model.levels);
-    let trunks = (model.levels.first()).map_or_else(Vec::new, |l| trunk::find(l, model.max.y));
+    let tree = (model.levels.first())
+        .map(|level| tree::find(level, model.max.y))
+        .unwrap_or_default();
     let mut parts: Vec<[u32; 3]> = (0..)
         .zip(&model.levels)
         .flat_map(|(at, level)| {
@@ -306,7 +308,7 @@ unsafe fn record(
         radius: (model.max - model.min).length() * 0.5,
         distances: model.distances,
         bones: model.bones,
-        trunks,
+        tree,
         solid,
         levels,
         part_table,

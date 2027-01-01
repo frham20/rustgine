@@ -51,7 +51,9 @@ The other parameters are the start (at the camera or at the entity, on the groun
 
 ## Crashes
 
-It starts again where it started after touching the ground while sinking faster than 9 m/s or moving faster than 54 km/h or tilted more than 40°, striking the ground with the rotor, the tail or the airframe, or reaching the water. Trees and entities are not solid. Nothing on screen says why it crashed.
+It starts again where it started after touching the ground while sinking faster than 9 m/s or moving faster than 54 km/h or tilted more than 40°, striking the ground with the rotor, the tail or the airframe, reaching the water, or meeting a tree of the forest. Entities and rocks are not solid. Nothing on screen says why it crashed.
+
+**Trees.** The shapes that meet them are `spec::parts`: boxes for the cabin and the housing of the engine, rods for the boom, the fin, the stabilizer and the skids, and the whole discs of the two rotors. A trunk is met exactly, and the [crown](MODELS.md#trees-modelstreers) at places over the shapes, within 35 m (`collision.rs`, `logic/obstacles.rs`). A start among trees, whose rotor would strike at once, is in a hover 5 m above them instead. **F3** shows the shapes, and the trunks and crowns within 25 m.
 
 ## Looks
 

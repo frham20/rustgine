@@ -11,6 +11,7 @@
 //! the mass as flown, the inertia, the areas of the tail, the propeller and everything of
 //! the aerodynamic coefficients.
 
+use crate::collision::{Cuboid, Part};
 use glam::Vec3;
 
 /// With a pilot and fuel.
@@ -121,5 +122,44 @@ pub const HULL: [Vec3; 15] = [
     Vec3::new(0.0, 1.38, 0.15),
     Vec3::new(0.0, -0.9, 1.0),
 ];
+
+/// What runs into the trees: the fuselage, the two wings, the tail, the propeller and the
+/// gear.
+pub const PARTS: [Part; 12] = [
+    rod([0.0, 0.0, -1.5], [0.0, 0.0, 4.6], 0.6),
+    rod([0.0, 0.0, 4.6], [0.0, -0.1, 5.8], 0.25),
+    // The upper and the lower wing.
+    panel([0.0, 1.28, 0.15], [4.89, 0.12, 0.76]),
+    panel([0.0, -0.55, 0.55], [4.69, 0.12, 0.76]),
+    // The tail plane and the fin.
+    panel([0.0, -0.1, 5.0], [1.97, 0.1, 0.45]),
+    panel([0.0, 0.6, 5.4], [0.08, 0.68, 0.45]),
+    Part::Disc {
+        center: Vec3::new(0.0, 0.0, -1.8),
+        normal: Vec3::Z,
+        radius: PROP_RADIUS_M,
+    },
+    // The legs, the wheels and the tail wheel.
+    rod([-0.5, -0.5, -0.6], [-1.15, -1.75, -0.6], 0.08),
+    rod([0.5, -0.5, -0.6], [1.15, -1.75, -0.6], 0.08),
+    rod([-1.15, -1.75, -0.6], [-1.15, -1.75, -0.6], 0.33),
+    rod([1.15, -1.75, -0.6], [1.15, -1.75, -0.6], 0.33),
+    rod([0.0, -0.85, 5.33], [0.0, -0.85, 5.33], 0.21),
+];
+
+const fn rod(from: [f32; 3], to: [f32; 3], radius: f32) -> Part {
+    Part::Rod {
+        from: Vec3::from_array(from),
+        to: Vec3::from_array(to),
+        radius,
+    }
+}
+
+const fn panel(center: [f32; 3], half: [f32; 3]) -> Part {
+    Part::Box(Cuboid {
+        center: Vec3::from_array(center),
+        half: Vec3::from_array(half),
+    })
+}
 
 const DEGREE: f32 = std::f32::consts::PI / 180.0;
