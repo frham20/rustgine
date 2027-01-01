@@ -170,7 +170,8 @@ fn collision_rows(
         });
     }
     match collision.mode {
-        Mode::Auto => {
+        // What is found is that of a copy in the forest, which a vehicle is not.
+        Mode::Auto if !rigged => {
             let solids = found.solids(&collision);
             ui.text_wrapped(match (solids.trunks.len(), solids.rocks.len()) {
                 (0, 0) => "Nothing is found solid: the vehicles go through it.".into(),
@@ -179,7 +180,7 @@ fn collision_rows(
                 (trunks, _) => format!("Found: {trunks} trunks, and foliage."),
             });
         }
-        Mode::None => {}
+        Mode::Auto | Mode::None => {}
         Mode::Manual => {
             shape_rows(ui, column, found, &mut collision.shapes);
             if found.tree.crown.is_some() {
