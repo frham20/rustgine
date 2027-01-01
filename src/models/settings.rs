@@ -39,6 +39,7 @@
 //! [[materials]]
 //! name = "Paint"            # its name in the source file
 //! material = "9f3a61c2d07b4e18"
+//! file_pictures = { base_color = "5be0...", normal = "1c9a..." }  # what the file held
 //! ```
 //!
 //! A distance that the file lacks is the one that the size of the model gives.
@@ -52,13 +53,14 @@ use super::{
 use crate::{
     content,
     ecs::id::{MaterialId, ModelId},
+    materials::{file::key as slot_key, SLOTS},
     text_file::{self, Reader},
 };
 use std::{
     io,
     path::{Path, PathBuf},
 };
-use toml_edit::{ArrayOfTables, DocumentMut, Item, Table};
+use toml_edit::{ArrayOfTables, DocumentMut, InlineTable, Item, Table};
 
 pub const SUFFIX: &str = ".model.toml";
 const VERSION: u32 = 1;
@@ -71,7 +73,14 @@ pub struct Worn {
     /// Its name in the source file.
     pub name: String,
     pub material: Option<MaterialId>,
+    /// The checksum of the picture that the source file gave each slot when it was last
+    /// read, in the order of `SLOTS`. A texture of the library that still holds it was
+    /// not changed, and takes the new picture of a file that was.
+    pub pictures: Pictures,
 }
+
+/// The pictures of a material of a source, as `Worn::pictures` keeps them.
+pub type Pictures = [Option<u64>; SLOTS.len()];
 
 #[derive(Clone, PartialEq, Debug)]
 pub struct Settings {
@@ -117,6 +126,7 @@ impl Settings {
                 .map(|material| Worn {
                     name: material.name.clone(),
                     material: material.link,
+                    pictures: Pictures::default(),
                 })
                 .collect(),
         }
@@ -218,6 +228,15 @@ fn document(settings: &Settings, name_of: &dyn Fn(MaterialId) -> Option<String>)
                     Some(name) => text_file::explained(&format!("{bits:016x}"), &name),
                     None => text_file::identity(bits),
                 };
+            }
+            let mut pictures = InlineTable::new();
+            for (slot, picture) in SLOTS.into_iter().zip(worn.pictures) {
+                if let Some(picture) = picture {
+                    pictures.insert(slot_key(slot), format!("{picture:016x}").into());
+                }
+            }
+            if !pictures.is_empty() {
+                table["file_pictures"] = Item::Value(pictures.into());
             }
             table
         })
@@ -373,8 +392,19 @@ fn decode(document: &DocumentMut) -> Result<Settings, String> {
             .ok_or_else(|| table.wrong("name", "there"))?
             .to_owned();
         let material = table.identity("material")?.and_then(MaterialId::from_bits);
+        let mut pictures = Pictures::default();
+        if let Some(mut read) = table.table("file_pictures")? {
+            for (slot, picture) in SLOTS.into_iter().zip(&mut pictures) {
+                *picture = read.identity(slot_key(slot))?;
+            }
+            read.finish()?;
+        }
         table.finish()?;
-        materials.push(Worn { name, material });
+        materials.push(Worn {
+            name,
+            material,
+            pictures,
+        });
     }
     file.finish()?;
     Ok(Settings {
@@ -472,10 +502,12 @@ mod tests {
                 Worn {
                     name: "Paint".into(),
                     material: Some(MaterialId::random()),
+                    pictures: [Some(7), None, Some(u64::MAX), None],
                 },
                 Worn {
                     name: "Glass".into(),
                     material: None,
+                    pictures: Pictures::default(),
                 },
             ],
         };

@@ -116,6 +116,27 @@ impl Deposit {
         file::load(&entry.path).ok().map(|(_, material)| material)
     }
 
+    /// The materials that wear a texture.
+    pub fn wearers(&self, texture: TextureId) -> Vec<MaterialId> {
+        let wears = |entry: &&Entry| entry.textures.contains(&texture);
+        let entries = self.entries.iter().filter(wears);
+        entries.map(|entry| entry.id).collect()
+    }
+
+    /// Writes over a material, which keeps its identity and its name.
+    pub fn replace(&mut self, id: MaterialId, material: &Pbr) -> Result<(), String> {
+        let entry = self.entries.iter_mut().find(|entry| entry.id == id);
+        let entry = entry.ok_or("The material is missing.")?;
+        let name_of = |texture| self.textures.name(texture);
+        file::save(id, material, &entry.path, &name_of)
+            .map_err(|error| format!("Could not save {}\n\n{error}", entry.path.display()))?;
+        entry.content = material.content();
+        entry.textures = worn(material);
+        entry.base_color = base_color(material);
+        entry.stamp = content::stamp(&entry.path);
+        Ok(())
+    }
+
     /// `name`, or the first after it that no material has.
     pub fn free_name(&self, name: &str) -> String {
         let taken = |name: &str| self.named(name).is_some();

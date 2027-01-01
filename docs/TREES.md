@@ -58,7 +58,7 @@ The **Level of detail** drop-down of the preview toolbar shows any of the three.
 
 **Export .usdz...** at the bottom of the Tree panel, with no settings. The package is a zip without compression, each file starting on a multiple of 64 bytes: `tree.usda` first, then `textures/*.png`.
 
-* **Scene:** `Tree`, an `Xform` with the variant set `lod` (`lod0`, `lod1`, `lod2`, `lod0` selected); the meshes `Bark` (or `Trunk` and `Branches`, when they wear different materials or are a white grown bark) and `Foliage`, with normals, `primvars:st` and `primvars:occlusion`. The foliage is double-sided. Y is up and the units are metres. The importer reads the variants as the three levels of the model.
+* **Scene:** `Tree`, an `Xform` with the variant set `lod` (`lod0`, `lod1`, `lod2`, `lod0` selected); the meshes `Bark` (or `Trunk` and `Branches`, when they wear different materials or are a white grown bark) and `Foliage`, with normals, `primvars:st` and `primvars:occlusion`. The foliage is double-sided. Y is up and the units are metres. The importer reads the variants as the three levels of the model. After a tree is exported again, read the file again in its model (**Model file**) for the library to take the pictures that changed ([Files read again](MATERIALS.md#files-read-again)).
 * **Materials:** `UsdPreviewSurface`. Bark, one material for each of its meshes, has colour, normal and roughness maps; the foliage (`Needles` or `Leaves`) has colour and normal maps, cut out by the alpha (`opacityThreshold` 0.5).
 
 The file is written beside its place first, then renamed, so a failure keeps the old one.

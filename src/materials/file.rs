@@ -40,7 +40,7 @@ const VERSION: u32 = 1;
 const CHANNELS: [&str; 4] = ["r", "g", "b", "a"];
 
 /// What a slot is called in a file.
-fn key(slot: Slot) -> &'static str {
+pub fn key(slot: Slot) -> &'static str {
     match slot {
         Slot::Color => "base_color",
         Slot::Normal => "normal",
