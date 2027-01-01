@@ -600,10 +600,12 @@ pub fn outline_canopy(canopy: &Canopy, lines: &mut Vec<[Vec3; 2]>) {
     }
 }
 
-/// Adds the top of a rock to `lines`, as a net over it.
+/// Adds the top of a rock to `lines`, as a net a little over it, so that the rock does
+/// not hide it.
 pub fn outline_boulder(rock: &Boulder, lines: &mut Vec<[Vec3; 2]>) {
     const STRANDS: usize = 6;
     const PLACES: usize = 16;
+    const OVER_M: f32 = 0.08;
     let radius = rock.radius();
     let flat = Vec2::new(rock.origin.x, rock.origin.z);
     let across = |i: usize, count: usize| radius * (2.0 * i as f32 / count as f32 - 1.0);
@@ -617,7 +619,7 @@ pub fn outline_boulder(rock: &Boulder, lines: &mut Vec<[Vec3; 2]>) {
                     } else {
                         Vec2::new(b, a)
                     };
-                rock.top(at).map(|top| Vec3::new(at.x, top, at.y))
+                rock.top(at).map(|top| Vec3::new(at.x, top + OVER_M, at.y))
             };
             lines.extend((0..PLACES).filter_map(|i| Some([place(i)?, place(i + 1)?])));
         }
