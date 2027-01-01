@@ -10,7 +10,7 @@ use super::{
     persist::Persist,
     shell::{Command, Link, OpenedLibrary, Places, Published},
     ui::{
-        self, file_menu,
+        self, effect_panel, file_menu,
         form::{Event, Ui},
         library, material_panel, model_panel, texture_panel, tree_panel, view_panel, Shell,
         Workspace,
@@ -29,7 +29,7 @@ use crate::{
         heap::{self, Tag},
         memory,
     },
-    renderer::{EditorFrame, ModelPreview, Preview, Renderer},
+    renderer::{EditorFrame, ModelPreview, Preview, Renderer, SceneView},
     scene::Animation,
     terrain::{floor::Floor, trees::Area, vista::VistaParams},
     textures,
@@ -367,8 +367,8 @@ impl Follow {
     }
 }
 
-/// What `RG_WORKSPACE` asks to see: `trees`, `biomes`, `models`, `materials` or
-/// `textures`, with the name of an asset after a slash, or else the first one of the kind.
+/// What `RG_WORKSPACE` asks to see: `trees`, `biomes`, `models`, `materials`,
+/// `textures` or `effects`, with the name of an asset after a slash, or else the first one of the kind.
 fn asked_workspace() -> Option<(Workspace, Option<String>)> {
     let asked = std::env::var("RG_WORKSPACE").ok()?;
     let (kind, name) = match asked.split_once('/') {
@@ -381,6 +381,7 @@ fn asked_workspace() -> Option<(Workspace, Option<String>)> {
         Workspace::Models,
         Workspace::Materials,
         Workspace::Textures,
+        Workspace::Effects,
     ];
     let workspace = kinds
         .into_iter()
@@ -442,8 +443,8 @@ pub unsafe fn run(host: Host, renderer: &mut Renderer) -> AppResult<()> {
     if measure.as_ref().is_some_and(Measure::idle) {
         measure = None;
     }
-    // Whether the renderer has the test patch of the biome editor.
-    let mut on_patch = false;
+    // The kind of asset that the renderer has its test patch for, if it has it.
+    let mut on_patch: Option<Workspace> = None;
     let mut follow = Follow::new(&state, first_sky);
     // A run that takes a picture or measures is not one that its user can see.
     let mut mcp = Mcp::new(persist.is_some() && capture.is_none() && measure.is_none());
@@ -622,7 +623,8 @@ pub unsafe fn run(host: Host, renderer: &mut Renderer) -> AppResult<()> {
                     None => (&screen, &glyphs[0]),
                 };
                 let sketch = screen.sketch(shell.library.pane.scale, seconds, glyphs);
-                library::views(&sketch, &mut state, &mut shell.library, renderer, on_patch);
+                let ready = on_patch == Some(shell.library.workspace);
+                library::views(&sketch, &mut state, &mut shell.library, renderer, ready);
             }
             screen.input.next_frame();
             if let Some(library) = &mut library {
@@ -645,6 +647,7 @@ pub unsafe fn run(host: Host, renderer: &mut Renderer) -> AppResult<()> {
             // rises under the camera lifts it before it is drawn.
             shell.camera.keep_above(&Floor::new(&state.map));
             state.biomes.keep_camera_above_ground();
+            state.effect_view.keep_camera_above_ground();
             let capture_now = capture.filter(|_| {
                 measure.is_none()
                     && frame >= MIN_CAPTURE_FRAME
@@ -665,22 +668,29 @@ pub unsafe fn run(host: Host, renderer: &mut Renderer) -> AppResult<()> {
                 },
                 &mut models,
             );
+            // A capture does not depend on how long its frames took.
+            let effect_seconds = if capture.is_some() {
+                1.0 / 60.0
+            } else {
+                seconds.min(0.1)
+            };
             shell.effects.gather(
                 &state.entities,
                 &state.effects,
                 shown.map_or(&[], |shown| &shown.hidden),
                 EffectStep {
                     playing: shell.playing.is_some(),
-                    // A capture does not depend on how long its frames took.
-                    seconds: if capture.is_some() {
-                        1.0 / 60.0
-                    } else {
-                        seconds.min(0.1)
-                    },
+                    seconds: effect_seconds,
                     wind: state.map.atmosphere.ground_wind(),
                     textures: state.textures.files().clone(),
                 },
             );
+            if on_patch == Some(Workspace::Effects) {
+                let textures = state.textures.files().clone();
+                state
+                    .effect_view
+                    .gather(&state.effects, effect_seconds, textures);
+            }
             // Their light goes with the particles, which the settings can turn off.
             if renderer.effects().particles {
                 lights.extend_from_slice(shell.effects.lights());
@@ -692,7 +702,9 @@ pub unsafe fn run(host: Host, renderer: &mut Renderer) -> AppResult<()> {
             let previewed = (kind == Workspace::Models && shows_preview)
                 .then(|| state.models.selected())
                 .flatten();
-            let (of_map, mut of_patch) = renderer.models_of_worlds();
+            let (of_map, of_patch) = renderer.models_of_worlds();
+            // Only the patch of a biome has models and grass to draw.
+            let mut of_patch = of_patch.filter(|_| on_patch == Some(Workspace::Biomes));
             state.models.serve(
                 of_map,
                 of_patch
@@ -739,8 +751,25 @@ pub unsafe fn run(host: Host, renderer: &mut Renderer) -> AppResult<()> {
                 }),
                 _ => None,
             };
-            let patch = library::patch_view(&shell.library, &state.biomes.camera, shell.animation)
-                .filter(|_| shows_library && on_patch && kind == Workspace::Biomes);
+            let particles = renderer.effects().particles;
+            let played = state.effect_view.playback();
+            let of_effect = (kind == Workspace::Effects).then(|| played.frame());
+            let patch_camera = match of_effect {
+                Some(_) => &state.effect_view.camera,
+                None => &state.biomes.camera,
+            };
+            // The light of the effect goes with its particles, as in the scene.
+            let patch_lights = match of_effect {
+                Some(_) if particles => played.lights(),
+                _ => &[],
+            };
+            let patch = library::patch_view(&shell.library, patch_camera, shell.animation)
+                .map(|view| SceneView {
+                    lights: patch_lights,
+                    effects: of_effect.unwrap_or_default(),
+                    ..view
+                })
+                .filter(|_| shows_library && on_patch == Some(kind));
             let pictures = [
                 size.map(|_| screen.picture.borrow()),
                 (library.as_ref())
@@ -785,6 +814,7 @@ pub unsafe fn run(host: Host, renderer: &mut Renderer) -> AppResult<()> {
                 .and(model_panel::perform(owner, &mut state))
                 .and(material_panel::perform(owner, &mut state))
                 .and(texture_panel::perform(owner, &mut state))
+                .and(effect_panel::perform(&mut state.effects))
                 .err();
             if let Some(error) = failed {
                 // An import can end once the library is closed.
@@ -802,20 +832,37 @@ pub unsafe fn run(host: Host, renderer: &mut Renderer) -> AppResult<()> {
             if state.models.receive_question() {
                 shell.library.show();
             }
+            let has_patch = matches!(kind, Workspace::Biomes | Workspace::Effects);
             let patch_wanted =
-                shows_library && kind == Workspace::Biomes && state.opened(kind).is_some();
+                (shows_library && has_patch && state.opened(kind).is_some()).then_some(kind);
             if patch_wanted != on_patch {
-                on_patch = patch_wanted;
-                if on_patch {
-                    renderer.open_patch(state.biomes.enter())?;
-                    // A capture waits for it.
-                    refining = true;
-                } else {
+                if on_patch.is_some() {
                     state.biomes.leave();
+                    state.effect_view.leave();
                     renderer.close_patch()?;
                 }
+                on_patch = patch_wanted;
+                if let Some(of) = on_patch {
+                    let map = match of {
+                        Workspace::Effects => state.effect_view.enter(),
+                        _ => state.biomes.enter(),
+                    };
+                    renderer.open_patch(map)?;
+                    // A capture waits for it.
+                    refining = true;
+                }
             }
-            if let Some(mut patch) = renderer.patch() {
+            if on_patch == Some(Workspace::Effects) {
+                if let (Some(mut patch), Some(ground)) =
+                    (renderer.patch(), state.effect_view.patch_ground())
+                {
+                    patch.update_ground(&ground)?;
+                }
+            }
+            if let Some(mut patch) = renderer
+                .patch()
+                .filter(|_| on_patch == Some(Workspace::Biomes))
+            {
                 if let Some(trees) = state.biomes.forest_change() {
                     patch
                         .update_trees(trees, Area::around(Vec2::ZERO, preview::FOREST_RADIUS_M))?;

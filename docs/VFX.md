@@ -4,17 +4,24 @@ Fire, smoke, sparks and the like. An **effect** is an asset of the content folde
 
 ## Using one
 
-Scene panel, **Add** (or **New** in the menu of the tree) › **Effect**, or **Add component** on an entity. In Properties, choose the effect, or **New campfire effect**, which writes `Campfire.vfx.toml` in the content folder. The other values:
+Drag an effect from the [Asset Library](#in-the-asset-library) into the scene. Or: Scene panel, **Add** (or **New** in the menu of the tree) › **Effect**, or **Add component** on an entity, then choose the effect in Properties, or **New campfire effect**, which writes `Campfire.vfx.toml` in the content folder. The other values:
 
 | Value | What it does |
 |---|---|
 | Play on start | It plays as soon as Play does. The editor shows it either way |
 | Seed | Another number draws the particles of the same effect otherwise. Two entities differ even with one seed |
+| Brightness, Colour, Size, Rate | Factors on the effect, for the settings that it exposes |
 | Restart, Pause | Start over, or freeze. Not kept in the map |
 
 The effect follows the place, the rotation and the scale of its entity: +Y of the entity is where particles leave toward, and the scale sizes the shape, the speed and the particles. Particles that have left stay where they are in the world when the entity moves, but for those of an emitter whose `space` is `entity`.
 
-There is no panel for an effect yet: its file is edited as text, and the view follows it. Over [MCP](MCP.md): `get_effect`, `set_effect`, `place_effect`.
+## In the Asset Library
+
+**Add** › **Effect** makes one from a template: Campfire, Chimney smoke, Sparks, Dust, Explosion or Fountain. Its preview plays it on the test patch, in a light wind, seen from a camera that turns around it (middle button) or flies (right button). **Restart**, **Pause** and **Frame** (Home) are above it; one that ends plays again after a second.
+
+The panel (`editor/ui/effect_panel.rs`) has the warm-up, what entities can change, the light, and a group for each emitter with all the keys below, which it can add, copy, remove and reorder. The size, spin and opacity over the life are curves, and the colour a gradient: drag a key, double-click to add one, right-click to remove one. A change shows at once, in the preview and in the scene, without starting the effect over; the file is written when the mouse lets go.
+
+The file can also be edited in a text editor, and the view follows it, starting the effect over. Over [MCP](MCP.md): `get_effect`, `set_effect`, `place_effect`, and the tools of the assets with `kind` `effect`.
 
 ## The file: `Name.vfx.toml` (`vfx/file.rs`)
 
@@ -63,7 +70,7 @@ Of an emitter:
 | `flipbook` | `{ columns = 1, rows = 1, cycles = 1 }` | A grid of pictures in the texture, read row by row, `cycles` times over the life of a particle |
 | `distance_m` | 200 | Beyond it the emitter is neither moved nor drawn, and starts empty when it comes back |
 
-The wind is that of the map: **Ground wind** in the Atmosphere group of Properties (1 m/s to begin with). A change to the file of an effect, or a Restart, starts it over.
+The wind is that of the map: **Ground wind** in the Atmosphere group of Properties (1 m/s to begin with). A change to the file of an effect from outside the panel, or a Restart, starts it over.
 
 ## How it runs (`renderer/particles.rs`, `particles.hlsl`)
 

@@ -1,6 +1,7 @@
 //! Shows a form of the engine (`ui::form`) with the controls of GPUI, and sends back
 //! what the user does to them.
 
+mod chart;
 mod field;
 mod gallery;
 mod icons;
@@ -16,11 +17,12 @@ pub fn init(cx: &mut App) {
 
 use super::{
     help::{help, Dragged},
-    pixel_rect, Command, Shared,
+    pixel_rect, Command, Link, Shared,
 };
 use crate::editor::ui::form::{
     Action, Candidate, Choice, Control, Event, Form, Id, Item, Panel, Row, Tone, Tool,
 };
+use chart::{Chart, ChartDrag};
 use component::{
     button::Button,
     checkbox::Checkbox,
@@ -42,6 +44,25 @@ const ROW: f32 = 24.0;
 const THUMBNAIL: f32 = 32.0;
 /// A colour counts as one edit until it has stood this long.
 const COLOR_PAUSE: Duration = Duration::from_millis(700);
+
+/// An entry of the menu of a button, which sends its place among the choices.
+fn choice_item(id: Id, index: usize, choice: &Choice, link: &Arc<Link>) -> PopupMenuItem {
+    let (link, choice) = (link.clone(), choice.clone());
+    let item = PopupMenuItem::element(move |_, cx| {
+        div().v_flex().child(choice.name.clone()).child(
+            div()
+                .text_xs()
+                .text_color(cx.theme().muted_foreground)
+                .child(choice.help.clone()),
+        )
+    });
+    item.on_click(move |_, _, _| {
+        link.event(Event {
+            id,
+            action: Action::Index(index),
+        });
+    })
+}
 
 /// A value that the user set and that the forms may not show yet.
 #[derive(Clone, Copy)]
@@ -89,6 +110,9 @@ pub struct FormView {
     swatches: HashMap<Id, Swatch>,
     numbers: HashMap<Id, Sent<f64>>,
     drag: Option<NumberDrag>,
+    /// The curves and gradients that the mouse changed, and the key that it holds.
+    charts: HashMap<Id, Sent<Chart>>,
+    chart_drag: Option<ChartDrag>,
     /// The scroll of the list to choose from, and its control.
     gallery: Option<(Id, UniformListScrollHandle)>,
     /// The lists that are long enough to show only a part, by their row: where the top
@@ -113,6 +137,8 @@ impl FormView {
             swatches: HashMap::new(),
             numbers: HashMap::new(),
             drag: None,
+            charts: HashMap::new(),
+            chart_drag: None,
             gallery: None,
             lists: Rc::default(),
             unfolded: None,
@@ -299,6 +325,8 @@ impl FormView {
                 tall,
             } => self.gallery(id, items, *current, *total, *tall, cx),
             Control::Color(color) => self.color(id, *color, window, cx),
+            Control::Curve { keys, top, most } => self.curve(id, keys, [*top, *most], enabled, cx),
+            Control::Gradient { keys, picked } => self.gradient(id, keys, *picked, enabled, cx),
             Control::Tools { tools, side } => self.tools(id, tools, *side, enabled, cx),
             Control::Menu { name, choices } => {
                 wide = false;
@@ -472,27 +500,24 @@ impl FormView {
             .label(name.to_owned())
             .dropdown_caret(true)
             .disabled(!enabled)
-            .dropdown_menu(move |menu, _, _| {
-                choices
-                    .iter()
-                    .enumerate()
-                    .fold(menu, |menu, (index, choice)| {
-                        let (link, choice) = (link.clone(), choice.clone());
-                        let item = PopupMenuItem::element(move |_, cx| {
-                            div().v_flex().child(choice.name.clone()).child(
-                                div()
-                                    .text_xs()
-                                    .text_color(cx.theme().muted_foreground)
-                                    .child(choice.help.clone()),
-                            )
+            .dropdown_menu(move |menu, window, cx| {
+                let mut menu = menu;
+                let mut start = 0;
+                for run in choices.chunk_by(|a, b| !a.group.is_empty() && a.group == b.group) {
+                    let group = run[0].group;
+                    if group.is_empty() {
+                        menu = menu.item(choice_item(id, start, &run[0], &link));
+                    } else {
+                        let (run, link) = (run.to_vec(), link.clone());
+                        menu = menu.submenu(group, window, cx, move |menu, _, _| {
+                            (run.iter().enumerate()).fold(menu, |menu, (at, choice)| {
+                                menu.item(choice_item(id, start + at, choice, &link))
+                            })
                         });
-                        menu.item(item.on_click(move |_, _, _| {
-                            link.event(Event {
-                                id,
-                                action: Action::Index(index),
-                            });
-                        }))
-                    })
+                    }
+                    start += run.len();
+                }
+                menu
             })
             .on_open_change(self.unfold(id, cx))
             .into_any_element()

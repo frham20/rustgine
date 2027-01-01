@@ -3,7 +3,11 @@
 
 use super::effect_library::EffectLibrary;
 use crate::{
-    ecs::{component::Effect, id::EntityId, world::World},
+    ecs::{
+        component::Effect,
+        id::{EffectId, EntityId},
+        world::World,
+    },
     renderer::{EffectFrame, EffectInstance},
     scene::SceneLight,
     textures::TextureFiles,
@@ -20,9 +24,12 @@ struct Control {
 
 /// What an entity played last, and for how long, for its light to go out when it ends.
 struct Age {
-    effect: Arc<vfx::Effect>,
+    effect: EffectId,
+    revision: u32,
     restarts: u32,
     seconds: f32,
+    /// As `ends_after` of the effect.
+    ends: Option<f32>,
 }
 
 /// What a frame moves the effects by and with.
@@ -57,6 +64,13 @@ impl EffectPlayback {
     pub fn restart(&mut self, id: EntityId) {
         let control = self.controls.entry(id).or_default();
         control.restarts = control.restarts.wrapping_add(1);
+    }
+
+    /// Whether the effect of the entity has been over for `seconds`, if it ends at all.
+    pub fn ended_for(&self, id: EntityId, seconds: f32) -> bool {
+        self.ages
+            .get(&id)
+            .is_some_and(|age| age.ends.is_some_and(|end| age.seconds > end + seconds))
     }
 
     pub fn paused(&self, id: EntityId) -> bool {
@@ -103,7 +117,8 @@ impl EffectPlayback {
             };
             let before = past.remove(&id);
             // Its file changed, or the entity plays another one: it starts over.
-            if (before.as_ref()).is_some_and(|age| !Arc::ptr_eq(&age.effect, &entry.effect)) {
+            let changed = |age: &Age| age.effect != entry.id || age.revision != entry.revision;
+            if before.as_ref().is_some_and(changed) {
                 self.restart(id);
             }
             let control = self.controls.get(&id).copied().unwrap_or_default();
@@ -114,21 +129,26 @@ impl EffectPlayback {
             let mut age = before
                 .filter(|age| age.restarts == restarts)
                 .unwrap_or_else(|| Age {
-                    effect: entry.effect.clone(),
+                    effect: entry.id,
+                    revision: entry.revision,
                     restarts,
                     seconds: -step.seconds,
+                    ends: None,
                 });
+            (age.effect, age.revision) = (entry.id, entry.revision);
+            age.ends = ends_after(&entry.effect);
             if !paused {
                 age.seconds += step.seconds;
             }
             let played = age.seconds.max(0.0) + entry.effect.warmup_s;
+            let ended = age.ends;
             self.ages.insert(id, age);
             if let Some(mut light) = entry.effect.light {
                 light.intensity *= tuning.intensity * faded(light.fade_s, played);
                 for (color, tint) in light.color.iter_mut().zip(tuning.color) {
                     *color *= tint;
                 }
-                let over = ends_after(&entry.effect).is_some_and(|end| played >= end);
+                let over = ended.is_some_and(|end| played >= end);
                 if !over && light.intensity > 0.0 {
                     let time = if paused { 0.0 } else { self.time_s };
                     let seed = effect.seed.wrapping_add(id.bits() as u32);

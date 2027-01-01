@@ -32,9 +32,9 @@
 | Entity selected (not typing, no field held) | F2, Del, Ctrl+D | Rename in the tree, delete, duplicate |
 | Viewport | Left button on a handle | Drag it with the Move, Rotate or Scale tool (Ctrl snaps, Escape cancels the drag) |
 | Viewport | Left button on an entity's symbol or on its model | Select that entity |
-| Asset Library | Drag an asset over the Viewport of the main window | A model goes there, a biome goes to the layer of the ground under it; Escape cancels |
+| Asset Library | Drag an asset over the Viewport of the main window | A model or an effect goes there, a biome goes to the layer of the ground under it; Escape cancels |
 | Asset Library, over a preview | Middle button held; Shift + middle button held; wheel | Turn around the tree, the model or the middle of the test patch; slide; go closer or away |
-| Asset Library, over the preview of a biome | Right button held | Fly, as with the Fly camera |
+| Asset Library, over the preview of a biome or of an effect | Right button held | Fly, as with the Fly camera |
 | Asset Library | Ctrl+S, F2, Del, Ctrl+D | Save the open asset; rename, delete, copy the selected row (a folder is not copied) |
 | Viewport | Left button on nothing that can be selected (not on a handle, not with a brush) | Select nothing: Properties shows "Nothing selected" |
 | Anywhere (not typing, not flying) | Q, W, E, R | Select, Move, Rotate, Scale tool |
@@ -76,7 +76,7 @@ The engine thread makes the dialog (`Ui::pick` in `ui/form.rs`), so a panel only
 
 ## Asset Library (`ui/library.rs`)
 
-A window of its own for the trees, the biomes, the models, the materials and the textures, beside the scene, which stays on screen and alive. The **Asset Library** button opens it or brings it to the front; so do the buttons that edit the biome or the material of a layer and the one that opens the library from the Model component, on their asset. Closing it leaves the editor open, with the edits that are not saved; closing the main window closes both.
+A window of its own for the trees, the biomes, the models, the materials, the textures and the [particle effects](VFX.md), beside the scene, which stays on screen and alive. The **Asset Library** button opens it or brings it to the front; so do the buttons that edit the biome or the material of a layer and the one that opens the library from the Model component, on their asset. Closing it leaves the editor open, with the edits that are not saved; closing the main window closes both.
 
 * **Back and Forward** (the bar under the menu bar, and the side buttons of the mouse): go through the assets that the window showed, as a browser goes through pages (`ui/visits.rs`). Whatever way an asset came to show is a visit; a folder that is selected is not one. Choosing an asset after going back forgets what was ahead. A deleted asset is passed over, a renamed one is followed, and going to an asset asks about unsaved edits as a click does. As in a browser, the first side button (XBUTTON1, often called button 4) goes back and the second (XBUTTON2, button 5) forward. The last 100 visits are kept until the editor closes; they are not saved.
 * **Assets** (on the left at first): one tree of folders and of assets of every kind (`editor/assets.rs`). It is a docked panel like the others: it moves by its tab, its × hides it and View shows it again. On top, one row that stays there: **Add**, the folder button and the **Filter** field (`Ui::filter`). Under it the tree, which scrolls with a scrollbar that always shows (`Ui::scroll_below`); the Scene panel has the same row and behaves the same. Nothing groups the assets by kind: the icon of a row says what it is, and any asset goes in any folder. **Add** makes a tree, a biome or a material, or imports a model or a texture, at the top of the tree; the folder button beside it makes a folder there. What acts on a row is in the menu of the right button, which adds in a folder (or beside an asset), renames, copies (the copy goes beside the original; a folder is not copied) and deletes, and on the keys: F2 (or a double click) renames, Ctrl+D copies, Del deletes. The filter lists the names that hold what is typed, with the folders that hold them; adding or renaming clears it. The tree starts folded each time the window opens: a folder opens with its arrow, or because something under it has to show (an asset that is opened from elsewhere or added in it, a filter). Changes made to the content folder by another program show on their own ([CONTENT](CONTENT.md#changes-made-outside-the-editor-editorwatchrs)); **Read the files again** loads every material and texture anew. Files that cannot be listed are named under the tree.
@@ -89,7 +89,7 @@ A window of its own for the trees, the biomes, the models, the materials and the
 
 Windows sends the messages of a drag to the window where it began, so the library follows the mouse over the main window itself (`Editor::carry` in `shell/editor.rs`, `window::mouse_in`) and tells the engine through the link of that window (`Command::HoldAsset`).
 
-`RG_WORKSPACE=trees`, `biomes`, `models`, `materials` or `textures` opens the library on the first asset of that kind, and `RG_WORKSPACE=trees/Pine` on that one. A `--capture` then shows the view of the library in place of the scene.
+`RG_WORKSPACE=trees`, `biomes`, `models`, `materials`, `textures` or `effects` opens the library on the first asset of that kind, and `RG_WORKSPACE=trees/Pine` on that one. A `--capture` then shows the view of the library in place of the scene.
 
 ## Tools
 

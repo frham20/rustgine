@@ -3,7 +3,7 @@
 //! that is open.
 
 use super::{
-    biome_panel, biome_preview,
+    biome_panel, biome_preview, effect_panel, effect_preview,
     form::{is_listed, ContextEntry, ContextMenu, Drag, Line, Panel, Picture, Takes, Ui},
     material_panel, material_preview, model_panel, model_preview, orbit, texture_panel,
     texture_preview, tree_panel, tree_preview,
@@ -20,6 +20,7 @@ use crate::{
     renderer::{RenderMode, Renderer, SceneView},
     scene::Animation,
     textures,
+    vfx::templates::TEMPLATES,
 };
 use std::collections::HashMap;
 use windows::{
@@ -27,7 +28,7 @@ use windows::{
     Win32::{Foundation::HWND, UI::WindowsAndMessaging::*},
 };
 
-/// What can be added: its kind, its name and what that does.
+/// What can be added besides an effect: its kind, its name and what that does.
 const NEW: [(Workspace, &str, &str); 5] = [
     (Workspace::Trees, "Tree", "Make a new tree."),
     (Workspace::Biomes, "Biome", "Make a new biome."),
@@ -44,8 +45,9 @@ const NEW: [(Workspace, &str, &str); 5] = [
     ),
 ];
 
-/// The choices of the menus of the right button: first the places in `NEW`, then these.
-const NEW_FOLDER: usize = NEW.len();
+/// The choices of the menus: first the places in `NEW`, then the templates that an effect
+/// starts from, then these.
+const NEW_FOLDER: usize = NEW.len() + TEMPLATES.len();
 const RENAME: usize = NEW_FOLDER + 1;
 const DUPLICATE: usize = NEW_FOLDER + 2;
 const DELETE: usize = NEW_FOLDER + 3;
@@ -186,13 +188,7 @@ impl Library {
             return;
         }
         match state.new_asset(workspace) {
-            Ok(Some(asset)) => {
-                self.filter.clear();
-                let placed = state.place_asset(&asset, folder);
-                self.open(state, asset.clone());
-                self.rename = Some(Target::Asset(asset));
-                self.error = self.error.take().or(placed.err());
-            }
+            Ok(Some(asset)) => self.show_added(state, Ok(asset), folder),
             Ok(None) if workspace == Workspace::Textures => {
                 self.workspace = workspace;
                 self.folder = None;
@@ -205,6 +201,35 @@ impl Library {
                 self.folder = None;
                 state.import_into = folder;
                 state.models.import_asked = true;
+            }
+            Err(error) => self.error = Some(error),
+        }
+    }
+
+    /// Makes what the choice of a menu asks for: see `NEW_FOLDER`.
+    fn add_choice(&mut self, state: &mut EditorState, choice: usize, folder: Option<FolderId>) {
+        if let Some(&(workspace, ..)) = NEW.get(choice) {
+            self.add(state, workspace, folder);
+        } else if choice < NEW_FOLDER {
+            let made = state.new_effect(choice - NEW.len());
+            self.show_added(state, made, folder);
+        }
+    }
+
+    /// Opens an asset that was just made, in `folder`, for its name to be typed.
+    fn show_added(
+        &mut self,
+        state: &mut EditorState,
+        made: Result<Asset, String>,
+        folder: Option<FolderId>,
+    ) {
+        match made {
+            Ok(asset) => {
+                self.filter.clear();
+                let placed = state.place_asset(&asset, folder);
+                self.open(state, asset.clone());
+                self.rename = Some(Target::Asset(asset));
+                self.error = self.error.take().or(placed.err());
             }
             Err(error) => self.error = Some(error),
         }
@@ -314,6 +339,15 @@ pub fn panels(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
             texture_panel::draw(ui, &mut state.textures);
             texture_preview::toolbar(ui, &mut state.textures, &mut state.texture_view);
         }
+        Workspace::Effects => {
+            effect_panel::draw(
+                ui,
+                &mut state.effects,
+                &state.textures,
+                &mut state.effect_view,
+            );
+            effect_preview::toolbar(ui, &state.effects, &mut state.effect_view);
+        }
     }
     menus(ui, state, shell);
     if shell.status_bar {
@@ -400,6 +434,7 @@ pub fn views(
         Workspace::Models => model_preview::draw(sketch, state, renderer.models(), pane),
         Workspace::Materials => material_preview::draw(sketch, state, renderer.models(), pane),
         Workspace::Textures => texture_preview::draw(sketch, state, renderer.models(), pane),
+        Workspace::Effects => effect_preview::draw(sketch, state, pane, patch),
     }
     if pane.rect.is_none() {
         pane.input = ViewInput::default();
@@ -439,6 +474,7 @@ fn shortcuts(sketch: &Sketch, state: &mut EditorState, library: &mut Library) {
     }
     if sketch.is_key_pressed(VK_HOME) {
         state.biomes.reset_camera();
+        state.effect_view.reset_camera(&state.effects);
     }
     let Some(target) = library.selected(state) else {
         return;
@@ -488,9 +524,21 @@ impl Menus {
         };
         let new = || {
             let kinds = NEW.iter().enumerate();
+            let effects = TEMPLATES
+                .iter()
+                .enumerate()
+                .map(|(at, template)| item(template.name, "", NEW.len() + at))
+                .collect();
             let entries = kinds
                 .map(|(index, &(_, name, _))| item(name, "", index))
-                .chain([ContextEntry::Separator, item("Folder", "", NEW_FOLDER)])
+                .chain([
+                    ContextEntry::Submenu {
+                        name: "Effect",
+                        entries: effects,
+                    },
+                    ContextEntry::Separator,
+                    item("Folder", "", NEW_FOLDER),
+                ])
                 .collect();
             ContextEntry::Submenu {
                 name: "New",
@@ -535,6 +583,7 @@ fn assets(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
             state.models.ignored(),
             state.materials.ignored(),
             state.textures.ignored(),
+            state.effects.ignored(),
         ]
         .concat();
         if !ignored.is_empty() {
@@ -711,6 +760,10 @@ impl<'a> Tree<'a> {
                     Picture::Texture,
                     "Texture. The materials that refer to it wear it.",
                 ),
+                Asset::Effect(_) => (
+                    Picture::Effect,
+                    "Particle effect. Drag it into the scene to put it there.",
+                ),
             };
             let unsaved = self.state.is_asset_unsaved(asset);
             let line = Line {
@@ -832,8 +885,8 @@ fn choose(
             }
             if choice == NEW_FOLDER {
                 library.add_folder(state, folder);
-            } else if let Some(&(workspace, ..)) = NEW.get(choice) {
-                library.add(state, workspace, folder);
+            } else {
+                library.add_choice(state, choice, folder);
             }
         }
     }
@@ -841,10 +894,13 @@ fn choose(
 
 /// Add and New folder, above the tree. What acts on a row is in its menu.
 fn buttons(ui: &Ui, state: &mut EditorState, library: &mut Library) {
-    let added = ui.menu_button("Add", &NEW.map(|(_, name, help)| (name, help)));
+    let choices: Vec<_> = (NEW.iter().map(|&(_, name, help)| (name, help, "")))
+        .chain(TEMPLATES.iter().map(|t| (t.name, t.help, "Effect")))
+        .collect();
+    let added = ui.menu_button("Add", &choices);
     ui.tooltip("Add an asset at the top of the tree. The right button on a folder adds in it.");
-    if let Some(&(workspace, ..)) = added.and_then(|index| NEW.get(index)) {
-        library.add(state, workspace, None);
+    if let Some(choice) = added {
+        library.add_choice(state, choice, None);
     }
     ui.same_line();
     let folder = ui.picture_button("New folder", Picture::NewFolder, false);
@@ -916,6 +972,10 @@ fn status(state: &EditorState, shell: &Shell) -> (String, String) {
         }
         Workspace::Materials => (
             format!("Material {name}"),
+            format!("{}   |   {fps} FPS", orbit::CONTROLS),
+        ),
+        Workspace::Effects => (
+            format!("Effect {name}"),
             format!("{}   |   {fps} FPS", orbit::CONTROLS),
         ),
         Workspace::Textures => {
@@ -1008,6 +1068,7 @@ fn delete_dialog(
         let users = match &asset {
             Asset::Material(id) => state.models.users(*id).len() + state.trees_wearing(*id).len(),
             Asset::Texture(id) => state.materials.users(*id).len() + state.effects.users(*id).len(),
+            Asset::Effect(id) => state.effect_users(*id).len(),
             _ => 0,
         };
         library.users = Some((asset.clone(), users));
@@ -1044,6 +1105,13 @@ fn delete_dialog(
                 match named {
                     Some(named) => ui.text_dim(format!("Its file, {named}, stays.")),
                     None => ui.text_dim("The USD file that it came from is not deleted."),
+                }
+            }
+            Asset::Effect(_) => {
+                if users > 0 {
+                    ui.text_wrapped(format!(
+                        "The open scene plays it {users} times, and would no longer."
+                    ));
                 }
             }
             Asset::Material(_) => {

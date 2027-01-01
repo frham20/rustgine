@@ -70,6 +70,14 @@ pub fn over(
                 None => Ok(()),
             }
         }
+        Asset::Effect(effect) => {
+            let (eye, direction) = view.ray_through(mouse);
+            let at = scene_panel::placement_along(state, eye, direction);
+            if held.dropped {
+                scene_panel::add_effect(state, shell, *effect, at);
+            }
+            Ok(())
+        }
         // A material goes on a model, and a texture in a material, in the library. A tree of
         // the tree editor is only a file to export from there.
         Asset::Tree(_) | Asset::Material(_) | Asset::Texture(_) => Ok(()),

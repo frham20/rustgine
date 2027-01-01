@@ -77,7 +77,7 @@ fn forward_mouse(link: &Arc<Link>, focus: &FocusHandle, hitbox: &Hitbox, window:
             let moves_camera = match (published.workspace, published.camera_mode) {
                 (Workspace::Scene, CameraMode::Fly) => bit == RIGHT,
                 (Workspace::Scene, CameraMode::Orbit) => bit == MIDDLE,
-                (Workspace::Biomes, _) => bit == RIGHT || bit == MIDDLE,
+                (Workspace::Biomes | Workspace::Effects, _) => bit == RIGHT || bit == MIDDLE,
                 (
                     Workspace::Trees
                     | Workspace::Models

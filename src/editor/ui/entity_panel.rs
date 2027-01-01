@@ -3,6 +3,7 @@
 
 use super::form::{Candidate, Picture, Scale, Ui};
 use super::{
+    effect_panel,
     panels::{label, logarithmic, section, slider, toggle, tooltip, value_column},
     scene_panel::{self, selected_entity},
     Shell,
@@ -18,9 +19,10 @@ use crate::{
         transform::{Transform, MAX_POSITION_M, MAX_SCALE, MIN_SCALE},
     },
     editor::{assets::Asset, EditorState},
+    grass::linear,
     logic::{self, Visitor, LOGICS},
     terrain::floor::Floor,
-    vfx,
+    vfx::{self, Exposed, Tuning},
 };
 use glam::{Vec2, Vec3};
 
@@ -562,6 +564,48 @@ impl Visitor for Controls<'_> {
     }
 }
 
+/// The factors of an entity on the settings that its effect exposes.
+fn exposed_settings(ui: &Ui, column: f32, exposed: Exposed, tuning: &mut Tuning) {
+    let factors = [
+        (
+            exposed.intensity,
+            "Brightness",
+            "##effect_intensity",
+            [0.0, 10.0],
+            &mut tuning.intensity,
+        ),
+        (
+            exposed.size,
+            "Size",
+            "##effect_size",
+            [0.05, 10.0],
+            &mut tuning.size,
+        ),
+        (
+            exposed.rate,
+            "Rate",
+            "##effect_rate",
+            [0.0, 10.0],
+            &mut tuning.rate,
+        ),
+    ];
+    for (shown, name, id, range, value) in factors {
+        if shown {
+            label(ui, column, name);
+            ui.slider(id, range, Scale::Drag(0.01), "x %.2f", value);
+            tooltip(ui, "A factor on what the effect has.");
+        }
+    }
+    if exposed.color {
+        label(ui, column, "Colour");
+        let mut shown = tuning.color.map(effect_panel::screen);
+        if ui.color("##effect_color", &mut shown) {
+            tuning.color = shown.map(linear);
+        }
+        tooltip(ui, "Multiplies the colours of the effect.");
+    }
+}
+
 fn effect(ui: &Ui, state: &mut EditorState, shell: &mut Shell, id: EntityId) {
     let Some(old) = state.entities.get::<Effect>(id) else {
         return;
@@ -575,7 +619,7 @@ fn effect(ui: &Ui, state: &mut EditorState, shell: &mut Shell, id: EntityId) {
         return;
     }
     let mut effect = old;
-    let column = value_column(ui, &["Play on start", "Effect"]);
+    let column = value_column(ui, &["Play on start", "Effect", "Brightness"]);
     label(ui, column, "Effect");
     let entries = state.effects.entries();
     let candidates: Vec<Candidate> = std::iter::once(Candidate::named("None"))
@@ -650,6 +694,9 @@ fn effect(ui: &Ui, state: &mut EditorState, shell: &mut Shell, id: EntityId) {
         ui,
         "Another number draws the particles of the same effect otherwise.",
     );
+    let chosen = effect.effect.and_then(|id| state.effects.get(id));
+    let exposed = chosen.map(|entry| entry.effect.exposed).unwrap_or_default();
+    exposed_settings(ui, column, exposed, &mut effect.tuning);
     if ui.button("Restart##effect") {
         shell.effects.restart(id);
     }
@@ -696,7 +743,8 @@ fn add_component(ui: &Ui, state: &mut EditorState, id: EntityId) {
     if !has_effect {
         kinds.push(("Effect", ""));
     }
-    let picked = ui.menu_button("Add component", &kinds);
+    let choices: Vec<_> = kinds.iter().map(|&(name, help)| (name, help, "")).collect();
+    let picked = ui.menu_button("Add component", &choices);
     match picked.map(|index| kinds[index].0) {
         Some("Camera") => drop(state.edit_entities().insert(id, Camera::default())),
         Some("Light") => drop(state.edit_entities().insert(id, Light::default())),

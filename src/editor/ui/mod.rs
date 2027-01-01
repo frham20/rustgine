@@ -8,6 +8,8 @@ pub mod biome_panel;
 pub mod biome_preview;
 pub mod camera_mode;
 pub mod drop_asset;
+pub mod effect_panel;
+mod effect_preview;
 pub mod entity_panel;
 pub mod file_menu;
 pub mod form;
@@ -77,15 +79,18 @@ pub enum Workspace {
     Materials,
     /// The textures: the mip levels of one, what it holds and its compression.
     Textures,
+    /// The particle effects: the preview of one on the test patch, and its emitters.
+    Effects,
 }
 
-pub const WORKSPACES: [Workspace; 6] = [
+pub const WORKSPACES: [Workspace; 7] = [
     Workspace::Scene,
     Workspace::Trees,
     Workspace::Biomes,
     Workspace::Models,
     Workspace::Materials,
     Workspace::Textures,
+    Workspace::Effects,
 ];
 
 impl Workspace {
@@ -97,6 +102,7 @@ impl Workspace {
             Self::Models => "Models",
             Self::Materials => "Materials",
             Self::Textures => "Textures",
+            Self::Effects => "Effects",
         }
     }
 }

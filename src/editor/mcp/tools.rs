@@ -86,7 +86,7 @@ fn color(description: &str) -> Value {
     list(json!({ "type": "number" }), description)
 }
 
-const KINDS: [&str; 5] = ["tree", "biome", "model", "material", "texture"];
+const KINDS: [&str; 6] = ["tree", "biome", "model", "material", "texture", "effect"];
 
 fn kind() -> Value {
     choice(&KINDS, "The kind of asset.")

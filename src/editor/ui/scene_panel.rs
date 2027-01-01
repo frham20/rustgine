@@ -13,7 +13,7 @@ use crate::{
     camera::Camera as EditorCamera,
     ecs::{
         component::{Camera, Effect, Light, Logic, Model},
-        id::{EntityId, ModelId},
+        id::{EffectId, EntityId, ModelId},
         transform::Transform,
         world::{Error, World, MAX_ENTITIES},
     },
@@ -293,7 +293,7 @@ fn buttons(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
     let full = state.entities.len() >= MAX_ENTITIES;
     let added = {
         let _disabled = ui.disabled(full);
-        ui.menu_button("Add", &KINDS.map(|(_, choice)| choice))
+        ui.menu_button("Add", &KINDS.map(|(_, (name, help))| (name, help, "")))
     };
     ui.tooltip(if full {
         "A scene has at most 10 000 entities."
@@ -400,6 +400,26 @@ pub fn add_model(state: &mut EditorState, shell: &mut Shell, model: ModelId, at:
                 id,
                 Model {
                     model: Some(model),
+                    ..Default::default()
+                },
+            );
+            select(state, shell, id);
+        }
+        Err(error) => shell.entity_ui.notice = Some(error.to_string()),
+    }
+}
+
+/// The same for an effect.
+pub fn add_effect(state: &mut EditorState, shell: &mut Shell, effect: EffectId, at: Vec3) {
+    let name = state.effects.name(effect).unwrap_or("Effect").to_owned();
+    shell.entity_ui.filter.clear();
+    let world = state.edit_entities();
+    match world.spawn(&name, Transform::at(at), None) {
+        Ok(id) => {
+            world.insert(
+                id,
+                Effect {
+                    effect: Some(effect),
                     ..Default::default()
                 },
             );

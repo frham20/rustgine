@@ -41,6 +41,7 @@ pub fn path(picture: Picture) -> &'static str {
         Picture::Model => "icons/box.svg",
         Picture::Material => "icons/palette.svg",
         Picture::Texture => "icons/image.svg",
+        Picture::Effect => "icons/flame.svg",
     }
 }
 

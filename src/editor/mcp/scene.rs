@@ -90,6 +90,7 @@ pub fn status(context: &mut Context, args: Args) -> Answer {
             "models": count(Workspace::Models),
             "materials": count(Workspace::Materials),
             "textures": count(Workspace::Textures),
+            "effects": count(Workspace::Effects),
             "content_folder": state.folders.root().map(|root| root.display().to_string()),
         },
         "entities": state.entities.len(),

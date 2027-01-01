@@ -36,6 +36,7 @@ pub enum Panel {
     Model,
     Material,
     Texture,
+    Effect,
     /// The HDR calibration, over the view.
     Calibration,
     /// The dialog that blocks the rest.
@@ -90,6 +91,10 @@ pub enum Action {
     Index(usize),
     Text(String),
     Color([f32; 3]),
+    /// The keys of a curve that was changed.
+    Curve(Vec<[f32; 2]>),
+    /// The same of a gradient, with the key that is picked.
+    Gradient(Vec<[f32; 4]>, usize),
     Drop(Drag),
     /// A field was left with its text, or a slider let go.
     Leave,
@@ -320,6 +325,9 @@ pub struct RoomActions {
 pub struct Choice {
     pub name: String,
     pub help: String,
+    /// Those that follow each other with the same group open in a submenu of that name;
+    /// empty for one of the menu itself.
+    pub group: &'static str,
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -369,6 +377,18 @@ pub enum Control {
         tall: bool,
     },
     Color([f32; 3]),
+    /// A curve of a value over a life, whose keys the mouse moves.
+    Curve {
+        keys: Vec<[f32; 2]>,
+        /// The value at the top of the chart, and the most that a key may have.
+        top: f32,
+        most: f32,
+    },
+    /// Colours over a life, in linear red, green and blue, with their keys.
+    Gradient {
+        keys: Vec<[f32; 4]>,
+        picked: usize,
+    },
     Tools {
         tools: Vec<Tool>,
         /// The height of a button, in interface units.
@@ -427,6 +447,7 @@ pub enum Picture {
     Model,
     Material,
     Texture,
+    Effect,
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -1135,14 +1156,20 @@ impl Ui {
         clicked
     }
 
-    /// A button that opens a menu. Returns the choice that was made.
-    pub fn menu_button(&self, label: &str, choices: &[(&str, &str)]) -> Option<usize> {
+    /// A button that opens a menu of `(name, help, group)` choices (see `Choice`).
+    /// Returns the choice that was made.
+    pub fn menu_button(
+        &self,
+        label: &str,
+        choices: &[(&str, &str, &'static str)],
+    ) -> Option<usize> {
         let id = self.id(label);
         let choices: Vec<Choice> = choices
             .iter()
-            .map(|(name, help)| Choice {
-                name: (*name).to_owned(),
-                help: (*help).to_owned(),
+            .map(|&(name, help, group)| Choice {
+                name: name.to_owned(),
+                help: help.to_owned(),
+                group,
             })
             .collect();
         let count = choices.len();
@@ -1163,6 +1190,63 @@ impl Ui {
             _ => false,
         });
         self.put(id, Control::Color(*value));
+        changed
+    }
+
+    /// A chart of `[time, value]` keys that the mouse moves, adds and removes, of values
+    /// from 0 to `most`. Returns whether the user changed them.
+    pub fn curve(&self, label: &str, most: f32, keys: &mut Vec<[f32; 2]>) -> bool {
+        let id = self.id(label);
+        let mut changed = false;
+        self.take(id, |action| match action {
+            Action::Curve(moved) => {
+                keys.clone_from(moved);
+                changed = true;
+                true
+            }
+            _ => false,
+        });
+        // The first of these that holds the highest key, with a little room over it.
+        let highest = keys.iter().fold(0.0_f32, |high, key| high.max(key[1]));
+        let top = [1.0, 2.0, 4.0, 8.0, 16.0, 32.0]
+            .into_iter()
+            .find(|&top| highest <= top)
+            .unwrap_or(most)
+            .min(most);
+        self.put(
+            id,
+            Control::Curve {
+                keys: keys.clone(),
+                top,
+                most,
+            },
+        );
+        changed
+    }
+
+    /// A bar of colours with `[time, red, green, blue]` keys that the mouse moves, adds
+    /// and removes. `picked` is the key whose colour the caller shows. Returns whether
+    /// the user changed the keys.
+    pub fn gradient(&self, label: &str, keys: &mut Vec<[f32; 4]>, picked: &mut usize) -> bool {
+        let id = self.id(label);
+        let mut changed = false;
+        self.take(id, |action| match action {
+            Action::Gradient(moved, chosen) => {
+                changed = moved != keys;
+                keys.clone_from(moved);
+                *picked = *chosen;
+                true
+            }
+            _ => false,
+        });
+        *picked = (*picked).min(keys.len().saturating_sub(1));
+        self.put(
+            id,
+            Control::Gradient {
+                keys: keys.clone(),
+                picked: *picked,
+            },
+        );
         changed
     }
 

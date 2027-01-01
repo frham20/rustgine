@@ -42,7 +42,7 @@ const VIEW_PART: f32 = 0.7;
 
 /// The view and the form of each kind of asset, which share the two columns beside the
 /// tree.
-const KINDS: [(Workspace, Entry, Entry); 5] = [
+const KINDS: [(Workspace, Entry, Entry); 6] = [
     (
         Workspace::Trees,
         ("tree_preview", "Preview", None),
@@ -67,6 +67,11 @@ const KINDS: [(Workspace, Entry, Entry); 5] = [
         Workspace::Textures,
         ("texture_preview", "Texture preview", None),
         ("texture", "Texture", Some(Panel::Texture)),
+    ),
+    (
+        Workspace::Effects,
+        ("effect_preview", "Effect preview", None),
+        ("effect", "Effect", Some(Panel::Effect)),
     ),
 ];
 

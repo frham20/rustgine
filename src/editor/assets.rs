@@ -10,8 +10,12 @@ use super::{
 };
 use crate::{
     biomes::biome::{Biome, BiomeTree, MAX_TREES},
-    ecs::id::{MaterialId, ModelId, TextureId},
+    ecs::{
+        component::Effect,
+        id::{EffectId, MaterialId, ModelId, TextureId},
+    },
     trees::params::TreeParams,
+    vfx::templates::TEMPLATES,
 };
 use std::path::PathBuf;
 
@@ -23,6 +27,7 @@ pub enum Asset {
     Model(ModelId),
     Material(MaterialId),
     Texture(TextureId),
+    Effect(EffectId),
 }
 
 impl Asset {
@@ -34,6 +39,7 @@ impl Asset {
             Self::Model(_) => Workspace::Models,
             Self::Material(_) => Workspace::Materials,
             Self::Texture(_) => Workspace::Textures,
+            Self::Effect(_) => Workspace::Effects,
         }
     }
 
@@ -44,6 +50,7 @@ impl Asset {
             Self::Model(_) => "model",
             Self::Material(_) => "material",
             Self::Texture(_) => "texture",
+            Self::Effect(_) => "effect",
         }
     }
 }
@@ -58,6 +65,7 @@ impl EditorState {
             Workspace::Models => self.models.selected().map(Asset::Model),
             Workspace::Materials => self.materials.selected().map(Asset::Material),
             Workspace::Textures => self.textures.selected().map(Asset::Texture),
+            Workspace::Effects => self.effects.selected().map(Asset::Effect),
         }
     }
 
@@ -82,6 +90,10 @@ impl EditorState {
                 let entries = self.textures.entries().iter();
                 entries.map(|entry| Asset::Texture(entry.id)).collect()
             }
+            Workspace::Effects => {
+                let entries = self.effects.entries().iter();
+                entries.map(|entry| Asset::Effect(entry.id)).collect()
+            }
         }
     }
 
@@ -93,6 +105,7 @@ impl EditorState {
             Asset::Model(id) => self.models.entries().iter().any(|entry| entry.id == *id),
             Asset::Material(id) => self.materials.entries().iter().any(|entry| entry.id == *id),
             Asset::Texture(id) => self.textures.entries().iter().any(|entry| entry.id == *id),
+            Asset::Effect(id) => self.effects.get(*id).is_some(),
         }
     }
 
@@ -122,11 +135,15 @@ impl EditorState {
                 let name = self.textures.name(*id);
                 name.unwrap_or("Missing texture").to_owned()
             }
+            Asset::Effect(id) => {
+                let name = self.effects.name(*id);
+                name.unwrap_or("Missing effect").to_owned()
+            }
         }
     }
 
     /// Whether the asset is open and has edits that its file does not have. Those of a
-    /// model, of a material and of a texture are saved as they are made.
+    /// model, of a material, of a texture and of an effect are saved as they are made.
     pub fn is_asset_unsaved(&self, asset: &Asset) -> bool {
         let trees = &self.tree_editor;
         match asset {
@@ -137,7 +154,7 @@ impl EditorState {
                 self.biomes.library.opened() == Some(name)
                     && self.biomes.library.is_unsaved(&self.biomes.edited)
             }
-            Asset::Model(_) | Asset::Material(_) | Asset::Texture(_) => false,
+            Asset::Model(_) | Asset::Material(_) | Asset::Texture(_) | Asset::Effect(_) => false,
         }
     }
 
@@ -159,6 +176,7 @@ impl EditorState {
             Asset::Model(id) => self.models.select(*id),
             Asset::Material(id) => self.materials.select(*id),
             Asset::Texture(id) => self.textures.select(*id),
+            Asset::Effect(id) => self.effects.select(*id),
         }
         Ok(())
     }
@@ -175,9 +193,11 @@ impl EditorState {
                 self.update_map_biome(&self.biomes.edited.clone());
                 Ok(())
             }
-            Workspace::Scene | Workspace::Models | Workspace::Materials | Workspace::Textures => {
-                Ok(())
-            }
+            Workspace::Scene
+            | Workspace::Models
+            | Workspace::Materials
+            | Workspace::Textures
+            | Workspace::Effects => Ok(()),
         }
     }
 
@@ -272,8 +292,18 @@ impl EditorState {
                 Some(Asset::Biome(self.biomes.library.add("Biome", biome)?))
             }
             Workspace::Materials => Some(Asset::Material(self.materials.add()?)),
+            Workspace::Effects => Some(self.new_effect(0)?),
             Workspace::Scene | Workspace::Models | Workspace::Textures => None,
         })
+    }
+
+    /// Adds an effect that starts from the template at `template` of `TEMPLATES`.
+    pub fn new_effect(&mut self, template: usize) -> Result<Asset, String> {
+        let template = TEMPLATES
+            .get(template)
+            .ok_or("There is no such template.")?;
+        let (id, _) = self.effects.write_new(template.name, (template.make)())?;
+        Ok(Asset::Effect(id))
     }
 
     /// Adds a copy of an asset, with the edits that it has, in the folder of the original.
@@ -290,6 +320,7 @@ impl EditorState {
             Asset::Model(id) => Asset::Model(self.models.duplicate(*id)?),
             Asset::Material(id) => Asset::Material(self.materials.duplicate(*id)?),
             Asset::Texture(id) => Asset::Texture(self.textures.duplicate(*id)?),
+            Asset::Effect(id) => Asset::Effect(self.effects.duplicate(*id)?),
         };
         self.place_asset(&copy, self.folder_of(asset))?;
         Ok(copy)
@@ -325,6 +356,10 @@ impl EditorState {
                 self.textures.rename(*id, name)?;
                 asset.clone()
             }
+            Asset::Effect(id) => {
+                self.effects.rename(*id, name)?;
+                asset.clone()
+            }
         };
         Ok(renamed)
     }
@@ -351,7 +386,16 @@ impl EditorState {
             Asset::Model(id) => self.models.delete(*id),
             Asset::Material(id) => self.materials.delete(*id),
             Asset::Texture(id) => self.textures.delete(*id),
+            Asset::Effect(id) => self.effects.delete(*id),
         }
+    }
+
+    /// The names of the entities of the open scene that play the effect.
+    pub fn effect_users(&self, effect: EffectId) -> Vec<String> {
+        (self.entities.components::<Effect>())
+            .filter(|(_, component)| component.effect == Some(effect))
+            .filter_map(|(id, _)| self.entities.name(id).map(str::to_owned))
+            .collect()
     }
 
     /// The files of an asset, the one of its text first.
@@ -362,6 +406,7 @@ impl EditorState {
             Asset::Model(id) => return self.models.files_of(*id),
             Asset::Material(id) => self.materials.path(*id),
             Asset::Texture(id) => return self.textures.files_of(*id),
+            Asset::Effect(id) => self.effects.file(*id).map(PathBuf::from),
         };
         file.into_iter().collect()
     }
@@ -376,6 +421,7 @@ impl EditorState {
             Asset::Model(id) => self.models.file(*id),
             Asset::Material(id) => self.materials.file(*id),
             Asset::Texture(id) => self.textures.file(*id),
+            Asset::Effect(id) => self.effects.file(*id),
         };
         self.folders.at(file?.parent()?)
     }

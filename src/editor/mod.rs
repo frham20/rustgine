@@ -7,6 +7,7 @@ mod assets;
 mod biome_editor;
 mod effect_library;
 mod effect_playback;
+mod effect_view;
 mod file_name;
 mod heights;
 mod import_names;
@@ -180,6 +181,7 @@ pub struct EditorState {
     pub import_into: Option<asset_tree::FolderId>,
     /// How the Asset Library looks at the chosen material, on its sphere.
     pub material_view: model_view::ModelView,
+    pub effect_view: effect_view::EffectView,
     /// Taken by the frame loop after each frame.
     pub change: MapChange,
     /// Where the trees placed by hand changed, taken after each frame like
@@ -248,6 +250,7 @@ impl EditorState {
             content_problems,
             import_into: None,
             material_view: Default::default(),
+            effect_view: Default::default(),
             change: MapChange::None,
             tree_change: None,
             paint_change: None,

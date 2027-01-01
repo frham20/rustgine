@@ -38,12 +38,13 @@ use crate::{
 use serde_json::{json, Map, Value};
 use std::path::Path;
 
-const KIND_WORKSPACES: [(&str, Workspace); 5] = [
+const KIND_WORKSPACES: [(&str, Workspace); 6] = [
     ("tree", Workspace::Trees),
     ("biome", Workspace::Biomes),
     ("model", Workspace::Models),
     ("material", Workspace::Materials),
     ("texture", Workspace::Textures),
+    ("effect", Workspace::Effects),
 ];
 
 fn workspace(kind: &str) -> Result<Workspace, String> {
@@ -51,7 +52,7 @@ fn workspace(kind: &str) -> Result<Workspace, String> {
         .into_iter()
         .find(|(name, _)| *name == kind)
         .map(|(_, workspace)| workspace)
-        .ok_or_else(|| "`kind` is tree, biome, model, material or texture.".into())
+        .ok_or_else(|| "`kind` is tree, biome, model, material, texture or effect.".into())
 }
 
 /// The asset of a kind that has this name, in the same letter case if one has it so.
@@ -522,6 +523,13 @@ fn value(state: &EditorState, asset: &Asset) -> Result<Value, String> {
         Asset::Model(_) => model_value(state, asset)?,
         Asset::Material(_) => material_value(state, asset)?,
         Asset::Texture(_) => texture_value(state, asset)?,
+        Asset::Effect(id) => {
+            let entry = (state.effects.get(*id)).ok_or("The effect is missing.")?;
+            json!({
+                "toml": crate::vfx::file::document(*id, &entry.effect).to_string(),
+                "used_by": state.effect_users(*id),
+            })
+        }
     };
     let entry = entry(state, asset);
     for (key, about) in entry.as_object().into_iter().flatten() {
@@ -817,6 +825,7 @@ pub fn update(context: &mut Context, args: Args) -> Answer {
             state.write_tree(name, tree)?;
         }
         Asset::Biome(_) => return Err("A biome is changed with set_biome.".into()),
+        Asset::Effect(_) => return Err("An effect is changed with set_effect.".into()),
         Asset::Material(_) => {
             only_of(args, &MATERIAL_KEYS)?;
             edit_material(state, &asset, args)?;
@@ -916,6 +925,7 @@ pub fn delete(context: &mut Context, args: Args) -> Answer {
             Asset::Texture(id) => [state.materials.users(id), state.effects.users(id)].concat(),
             Asset::Material(id) => [state.models.users(id), state.trees_wearing(id)].concat(),
             Asset::Model(id) => model_users(state, id),
+            Asset::Effect(id) => state.effect_users(id),
             // Nothing refers to a tree: what an export of it became is a model.
             Asset::Tree(_) | Asset::Biome(_) => Vec::new(),
         };
