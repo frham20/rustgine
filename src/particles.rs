@@ -412,7 +412,7 @@ impl Particles {
                 .seed
                 .wrapping_mul(0x9E37_79B9)
                 .wrapping_add(entity)
-                .wrapping_add(place as u32 * 0x85EB_CA6B);
+                .wrapping_add((place as u32).wrapping_mul(0x85EB_CA6B));
             values.timing[0] = seconds;
             live.head = (live.head + births) % live.capacity;
             live.born = live.born.wrapping_add(births);
