@@ -34,20 +34,24 @@ pub fn near(
         let away = foot.distance(at);
         // A copy is drawn with its origin on the ground.
         let origin = Vec3::new(foot.x, floor.drawn(foot), foot.y);
-        if let Some(rock) = models.rock(model) {
-            let boulder = collision::forest_boulder(rock, origin, scale);
+        let Some(solids) = models.solids(model) else {
+            return;
+        };
+        for rock in &solids.rocks {
+            let boulder = collision::forest_boulder(rock.clone(), origin, scale);
             if away < reach + boulder.radius() {
                 found.rocks.push(boulder);
             }
         }
-        let Some(tree) = models.tree(model).filter(|_| !bush && away <= reach) else {
+        // Of a bush, only the rocks, unless what is solid in it was set by hand.
+        if (bush && !solids.chosen) || away > reach {
             return;
-        };
+        }
         found.trunks.extend(
-            (tree.trunks.iter()).map(|&trunk| collision::forest_trunk(trunk, origin, scale)),
+            (solids.trunks.iter()).map(|&trunk| collision::forest_trunk(trunk, origin, scale)),
         );
         found
             .canopies
-            .extend((tree.crown).map(|crown| collision::forest_canopy(crown, origin, scale)));
+            .extend((solids.crown).map(|crown| collision::forest_canopy(crown, origin, scale)));
     });
 }

@@ -27,8 +27,7 @@ use crate::{
     materials::Params,
     models::{
         model::{Bone, Distances, Material, Model, Part, Shading, Skin, Vertex},
-        rock::Rock,
-        tree::Tree,
+        solid::{Collision, Solids},
     },
     pipeline::{
         ModelFaces, ModelMotion, ModelPipelines, SurfacePass, INDEXED_INSTANCE_STRIDE,
@@ -598,14 +597,18 @@ impl Models {
         Some(&self.ready(id)?.gpu.bones)
     }
 
-    /// The trunks and the crown found in a model, if it is there.
-    pub fn tree(&self, id: ModelId) -> Option<&Tree> {
-        Some(&self.ready(id)?.gpu.tree)
+    /// What is solid of a model, if it is there.
+    pub fn solids(&self, id: ModelId) -> Option<&Solids> {
+        Some(&self.ready(id)?.gpu.solids)
     }
 
-    /// The shape of a model that is a rock, if it is there.
-    pub fn rock(&self, id: ModelId) -> Option<Arc<Rock>> {
-        self.ready(id)?.gpu.rock.clone()
+    /// Says what is solid of a model, in place of what its file said.
+    pub fn set_collision(&mut self, id: ModelId, collision: &Collision) {
+        let ready = self.entries.get_mut(&id).and_then(|e| e.ready.as_mut());
+        if let Some(ready) = ready.filter(|ready| ready.gpu.collision != *collision) {
+            ready.gpu.solids = ready.gpu.found.solids(collision);
+            ready.gpu.collision = collision.clone();
+        }
     }
 
     /// Sets how far a model is drawn, in place of what its file said.

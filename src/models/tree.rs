@@ -37,7 +37,8 @@ pub struct Trunk {
     /// How far its axis goes aside for each metre up.
     pub lean: Vec2,
     pub radius: f32,
-    /// How far above the origin it goes.
+    /// How far above the origin it starts and ends.
+    pub base: f32,
     pub height: f32,
 }
 
@@ -132,6 +133,7 @@ fn trunks(level: &Level, top: f32) -> Vec<Trunk> {
                 foot: ring.middle - lean * HEIGHT_M,
                 lean,
                 radius: ring.radius,
+                base: 0.0,
                 height: TOP * top,
             }
         })

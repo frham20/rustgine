@@ -14,6 +14,7 @@ pub mod rock;
 pub mod settings;
 pub mod shapes;
 pub mod simplify;
+pub mod solid;
 pub mod tree;
 mod triangulate;
 pub mod usd;

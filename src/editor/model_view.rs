@@ -87,6 +87,26 @@ impl ModelView {
         self.size = Some(size);
     }
 
+    /// Where the point `at` of the space of the model is in the preview, from its top
+    /// left corner, in parts of its size. `None` behind the camera.
+    pub fn project(&self, at: Vec3) -> Option<Vec2> {
+        let (_, min, max) = self.framed?;
+        let [width, height] = self.size?.map(|side| side as f32);
+        let origin = Vec3::new(0.5 * (min.x + max.x), min.y, 0.5 * (min.z + max.z));
+        let from = (at - origin) * fit(min, max) - self.camera.eye();
+        let (forward, right, up) = self.camera.basis();
+        let depth = from.dot(forward);
+        if depth < 0.1 {
+            return None;
+        }
+        let half = depth * (FOV_Y * 0.5).tan();
+        let across = from.dot(right) / (half * width / height);
+        Some(Vec2::new(
+            0.5 + 0.5 * across,
+            0.5 - 0.5 * from.dot(up) / half,
+        ))
+    }
+
     /// What the renderer draws in the preview.
     pub fn preview(&self, id: ModelId) -> Option<ModelPreview> {
         let (_, min, max) = self.framed.filter(|(framed, ..)| *framed == id)?;

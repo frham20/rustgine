@@ -28,6 +28,22 @@ pub struct Rock {
 }
 
 impl Rock {
+    /// It, `margin` metres wider and taller, or tighter if the margin is negative.
+    pub fn grown(&self, margin: f32) -> Self {
+        let factor = |size: f32| ((size + margin) / size.max(1e-3)).max(0.05);
+        let (across, up) = (factor(self.radius), factor(self.highest));
+        Self {
+            low: self.low * across,
+            cell: self.cell * across,
+            // What is under the origin stays.
+            tops: (self.tops.iter())
+                .map(|&top| if top > 0.0 { top * up } else { top })
+                .collect(),
+            radius: self.radius * across,
+            highest: self.highest * up,
+        }
+    }
+
     /// The height of its top over a place of the map plane of its model, if it is there.
     pub fn top(&self, at: Vec2) -> Option<f32> {
         let place = (at - self.low) / self.cell;
@@ -46,8 +62,14 @@ impl Rock {
 }
 
 /// The shape of the model whose finest level is `level`, if its mesh is closed.
+#[cfg(test)]
 pub fn find(level: &Level) -> Option<Rock> {
-    if level.indices.is_empty() || !closed(level) {
+    relief(level).filter(|_| closed(level))
+}
+
+/// The height of the top of the mesh of `level`, closed or not.
+pub fn relief(level: &Level) -> Option<Rock> {
+    if level.indices.is_empty() {
         return None;
     }
     let (mut low, mut high) = (Vec3::MAX, Vec3::MIN);
@@ -108,7 +130,8 @@ fn raise(tops: &mut [f32], [a, b, c]: [Vec3; 3]) {
     }
 }
 
-fn closed(level: &Level) -> bool {
+/// Whether the mesh has next to no edge on one triangle alone.
+pub fn closed(level: &Level) -> bool {
     // A mesh has its corners once for each place of a picture that they show.
     let mut known: HashMap<[i32; 3], u32> = HashMap::new();
     let welded: Vec<u32> = (level.vertices.iter())

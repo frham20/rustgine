@@ -4,6 +4,7 @@
 
 use crate::models::{
     rock::Rock,
+    solid::{Collision, Found, Mode, Shape},
     tree::{Crown, Trunk, SLICES},
 };
 use glam::{Quat, Vec2, Vec3};
@@ -524,10 +525,11 @@ fn forest_turn(foot: Vec2) -> f32 {
 pub fn forest_trunk(trunk: Trunk, origin: Vec3, scale: f32) -> Capsule {
     let (sin, cos) = forest_turn(Vec2::new(origin.x, origin.z)).sin_cos();
     let turned = |at: Vec2| Vec3::new(cos * at.x + sin * at.y, 0.0, cos * at.y - sin * at.x);
-    let base = origin + turned(trunk.foot * scale);
+    let foot = origin + turned(trunk.foot * scale);
+    let axis = turned(trunk.lean) + Vec3::Y;
     Capsule {
-        from: base,
-        to: base + (turned(trunk.lean) + Vec3::Y) * (trunk.height * scale),
+        from: foot + axis * (trunk.base * scale),
+        to: foot + axis * (trunk.height * scale),
         radius: trunk.radius * scale,
     }
 }
@@ -552,6 +554,70 @@ pub fn outline_box(position: Vec3, rotation: Quat, part: &Cuboid, lines: &mut Ve
         for bits in (0..8).filter(|bits| bits >> axis & 1 == 0) {
             lines.push([corner(bits), corner(bits | 1 << axis)]);
         }
+    }
+}
+
+/// Adds to `lines` what is solid of a model as `collision` has it, in the space of the
+/// model: a copy that is neither turned nor scaled.
+pub fn outline_model(found: &Found, collision: &Collision, lines: &mut Vec<[Vec3; 2]>) {
+    let solids = found.solids(collision);
+    for trunk in &solids.trunks {
+        let axis = Vec3::new(trunk.lean.x, 1.0, trunk.lean.y);
+        let foot = Vec3::new(trunk.foot.x, 0.0, trunk.foot.y);
+        let [low, high] = [trunk.base, trunk.height].map(|height| foot + axis * height);
+        for at in [low, low.lerp(high, 0.5), high] {
+            outline_ring(at, [Vec3::X, Vec3::Z], trunk.radius, 16, lines);
+        }
+        for side in [Vec3::X, Vec3::Z, Vec3::NEG_X, Vec3::NEG_Z] {
+            lines.push([low + side * trunk.radius, high + side * trunk.radius]);
+        }
+    }
+    if let Some(crown) = solids.crown {
+        let canopy = Canopy {
+            base: Vec3::ZERO,
+            step: crown.height / SLICES as f32,
+            radii: crown.radii,
+        };
+        outline_canopy(&canopy, lines);
+    }
+    // A box is shown by its edges, the other rocks by a net over them.
+    let boxes = (collision.shapes.iter()).filter(|_| collision.mode == Mode::Manual);
+    let mut rocks = solids.rocks.into_iter();
+    for &shape in boxes {
+        match shape.within_limits() {
+            Shape::Capsule { .. } => {}
+            Shape::Box {
+                center,
+                size,
+                turn_deg,
+            } => {
+                let cuboid = Cuboid {
+                    center: Vec3::ZERO,
+                    half: size * 0.5,
+                };
+                let turn = Quat::from_rotation_y(turn_deg.to_radians());
+                outline_box(center, turn, &cuboid, lines);
+                rocks.next();
+            }
+            Shape::Relief { .. } => {
+                if let Some(rock) = rocks.next() {
+                    outline_boulder(&unturned(rock), lines);
+                }
+            }
+        }
+    }
+    for rock in rocks {
+        outline_boulder(&unturned(rock), lines);
+    }
+}
+
+/// A rock as its model has it.
+fn unturned(rock: Arc<Rock>) -> Boulder {
+    Boulder {
+        origin: Vec3::ZERO,
+        turn: (0.0, 1.0),
+        scale: 1.0,
+        rock,
     }
 }
 

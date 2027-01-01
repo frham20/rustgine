@@ -29,6 +29,7 @@ use crate::{
         lods::{self, Auto, Lod, Origin},
         model::{Model, MAX_LEVELS},
         settings,
+        solid::{Mode, Shape, MOST_SHAPES},
         voxels::Grid,
     },
     terrain::ground::Ground,
@@ -515,6 +516,13 @@ fn model_value(state: &EditorState, asset: &Asset) -> Result<Value, String> {
         "shadow_lod_bias": model.distances.shadow_lod_bias,
         "billboard_lod": model.billboard_level().unwrap_or(0),
         "materials": materials,
+        "collision": match settings.collision.mode {
+            Mode::Auto => "auto",
+            Mode::None => "none",
+            Mode::Manual => "manual",
+        },
+        "collision_foliage": settings.collision.foliage,
+        "collision_shapes": settings.collision.shapes.iter().map(shape_value).collect::<Vec<_>>(),
         "warnings": model.warnings,
         "used_by": model_users(state, id),
     }))
@@ -574,7 +582,10 @@ const MATERIAL_KEYS: [&str; 13] = [
     "name",
 ];
 const TEXTURE_KEYS: [&str; 4] = ["type", "compression", "mipmaps", "cutout_coverage"];
-const MODEL_KEYS: [&str; 6] = [
+const MODEL_KEYS: [&str; 9] = [
+    "collision",
+    "collision_foliage",
+    "collision_shapes",
     "levels_end_m",
     "hide_m",
     "cast_shadows",
@@ -719,6 +730,86 @@ fn edit_texture(state: &mut EditorState, asset: &Asset, args: Args) -> Result<()
     Ok(())
 }
 
+/// A shape of the collision of a model, as `get_asset` says it and `update_asset` takes it.
+fn shape_value(shape: &Shape) -> Value {
+    let list = |values: &[f32]| {
+        values
+            .iter()
+            .map(|&value| rounded(value))
+            .collect::<Vec<_>>()
+    };
+    match *shape {
+        Shape::Capsule {
+            at,
+            bottom,
+            top,
+            radius,
+        } => json!({
+            "shape": "capsule",
+            "at": list(&at.to_array()),
+            "bottom_m": rounded(bottom),
+            "top_m": rounded(top),
+            "radius_m": rounded(radius),
+        }),
+        Shape::Box {
+            center,
+            size,
+            turn_deg,
+        } => json!({
+            "shape": "box",
+            "center": list(&center.to_array()),
+            "size": list(&size.to_array()),
+            "turn_deg": rounded(turn_deg),
+        }),
+        Shape::Relief { margin } => json!({ "shape": "relief", "margin_m": rounded(margin) }),
+    }
+}
+
+fn shape_given(args: Args) -> Result<Shape, String> {
+    /// The list of `N` numbers of `key`, or `default` without it.
+    fn numbers<const N: usize>(
+        args: Args,
+        key: &str,
+        default: [f32; N],
+    ) -> Result<[f32; N], String> {
+        if !args.has(key) {
+            return Ok(default);
+        }
+        let given: Option<Vec<f32>> = args.list(key)?.iter().map(super::args::number).collect();
+        given
+            .and_then(|given| given.try_into().ok())
+            .ok_or_else(|| format!("`{key}` is a list of {N} numbers."))
+    }
+    let number = |key, default| Ok::<_, String>(args.number(key)?.unwrap_or(default));
+    let shape = match args.name("shape")? {
+        "capsule" => {
+            args.only(&["shape", "at", "bottom_m", "top_m", "radius_m"])?;
+            Shape::Capsule {
+                at: numbers(args, "at", [0.0; 2])?.into(),
+                bottom: number("bottom_m", 0.0)?,
+                top: number("top_m", 2.0)?,
+                radius: number("radius_m", 0.3)?,
+            }
+        }
+        "box" => {
+            args.only(&["shape", "center", "size", "turn_deg"])?;
+            Shape::Box {
+                center: numbers(args, "center", [0.0, 0.5, 0.0])?.into(),
+                size: numbers(args, "size", [1.0; 3])?.into(),
+                turn_deg: number("turn_deg", 0.0)?,
+            }
+        }
+        "relief" => {
+            args.only(&["shape", "margin_m"])?;
+            Shape::Relief {
+                margin: number("margin_m", 0.0)?,
+            }
+        }
+        _ => return Err("`shape` is capsule, box or relief.".into()),
+    };
+    Ok(shape.within_limits())
+}
+
 fn edit_model(state: &mut EditorState, asset: &Asset, args: Args) -> Result<(), String> {
     let Asset::Model(id) = *asset else {
         return Err("It is not a model.".into());
@@ -729,6 +820,28 @@ fn edit_model(state: &mut EditorState, asset: &Asset, args: Args) -> Result<(), 
     let path = state.models.path(id).ok_or("The model is missing.")?;
     let mut settings = settings::load(&path)?;
     let model = read_model(state, id)?;
+    if let Some(mode) = args.text("collision")? {
+        settings.collision.mode = match mode {
+            "auto" => Mode::Auto,
+            "none" => Mode::None,
+            "manual" => Mode::Manual,
+            _ => return Err("`collision` is auto, none or manual.".into()),
+        };
+    }
+    if let Some(foliage) = args.flag("collision_foliage")? {
+        settings.collision.foliage = foliage;
+    }
+    if args.has("collision_shapes") {
+        let given = args.list("collision_shapes")?;
+        if given.len() > MOST_SHAPES {
+            return Err(format!(
+                "`collision_shapes` is at most {MOST_SHAPES} shapes."
+            ));
+        }
+        settings.collision.shapes = (given.iter())
+            .map(|value| shape_given(Args::new(value)?))
+            .collect::<Result<_, _>>()?;
+    }
     let ends = args.list("levels_end_m")?;
     if !ends.is_empty() {
         let ends: Option<Vec<f32>> = ends.iter().map(super::args::number).collect();

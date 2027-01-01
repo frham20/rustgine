@@ -107,13 +107,21 @@ The colour of a voxel is the mean of that of the surface in it, weighted by area
 
 The level is made on the CPU and kept in the [cache](CONTENT.md#the-cache-cachers). A material that changes while the model is loaded shows once the model is read again. A level of which no voxel is left is drawn as the one before, and `get_asset` says why.
 
-## What is solid (`models/tree.rs`, `models/rock.rs`)
+## What is solid (`models/solid.rs`, `models/tree.rs`, `models/rock.rs`)
 
-For what runs into the copies of the forest, what is solid of a model is found in its finest level when it is loaded; nothing is kept in a file. A model is a tree, a rock or nothing.
+For what runs into the copies of the forest, what is solid of a model is found in its finest level when it is loaded, and by default nothing is kept in a file: a model is a tree, a rock or nothing.
 
 - **Trunks.** A level plane cuts the mesh 1 m above the origin, which a copy has on the ground: each closed line of the cut that is about round, 0.08 to 1.2 m in radius, no thicker than a tenth of the height of the model and within 2 m of the origin is a trunk, the four thickest at most. Cuts at 0.5 and 1.5 m say which way it leans, and it goes up to 80 % of the height. Leaves and cards close no ring. A model lower than 3 m, such as a rock or a bush, has none.
 - **Crown.** Only for a model with a trunk: the height is cut into 12 slices, and each gets a radius around the vertical through the origin, within which three quarters of the points of the slice are: a little less than the foliage reaches.
 - **Rock.** A model without a trunk whose mesh is closed (under a tenth of its edges, with its corners welded, are on one triangle alone) is a rock: its shape is the height of its top over a grid of 48 cells a side, as the mesh has it. Bushes and grass made of cards are open, so they are not solid, and in the undergrowth only rocks are.
+
+**Set by hand.** The **Collision** group of the Model panel, or `collision` in the [file](#file-namemodeltoml-modelssettingsrs), says what is solid instead: **Automatic**, **None**, or **Manual** with up to 16 shapes in the space of the model. A list starts from what is found. Its shapes are:
+
+- **capsule**: an upright post, with its radius, bottom, top and place along X and Z. A trunk that leans stands upright once it is set by hand.
+- **box**: its center, size and turn about the vertical. It is solid from its top down to the ground, and low ones are climbed as rocks are.
+- **relief**: the top of the mesh, as for a rock, with a margin that widens or tightens it. It can be added to any model, closed or not.
+
+**Foliage** keeps or drops the foliage found in a tree. A bush of the undergrowth with shapes set by hand keeps all of them. **Collision** over the preview draws what is solid, which every change in the group turns on. The scene follows a change at once, and the file when the number is let go.
 
 ## Drawing (`renderer/models/`, `shaders/model.hlsl`)
 
@@ -139,6 +147,8 @@ levels_end_m = [45.0, 110.0, 240.0] # where each level but the last ends, at mos
 hide_m = 900.0            # 0 for a model that is never hidden
 cast_shadows = false      # no copy casts a shadow; left out if they can
 shadow_lod_bias = 1       # shadows drawn a level coarser; left out for 0
+collision = "manual"      # or "none"; left out for what is found in the mesh
+collision_foliage = false # left out unless the aircraft go through the leaves
 billboard_lod = 2         # LOD 2 is a billboard; left out without one
 # source = "Props/boulder.usdz"  # from the content folder, instead of Name.usdz
 
@@ -161,6 +171,12 @@ atlas = 1024              # the width of its atlas in pixels, 2048 if left out
 #   coverage = 15           # percent
 #   smooth = true           # false: lit as boxes
 
+[[collision_shapes]]      # in manual mode, in metres in the space of the model
+shape = "capsule"         # or "box", with center, size and turn_deg, or "relief", with margin_m
+at = [0.0, 0.0]           # along X and Z
+bottom_m = 0.0
+top_m = 6.0
+radius_m = 0.3
 [[materials]]             # one per material of the source, in its order
 name = "Paint"            # its name in the source
 material = "9f3a61c2d07b4e18"  # Red paint
@@ -186,8 +202,8 @@ The window and its tree of assets are described in [EDITOR](EDITOR.md#asset-libr
 
 | Panel | What it does |
 |---|---|
-| Model preview (centre) | The chosen model, one level at a time: **Lit** or **Wireframe**, **LOD 0** to **LOD 3** (a billboard turns to the camera of the preview), **Ground**, **Turntable**, **Frame the model**. Middle button to turn, Shift + middle button to slide, wheel to go closer, F to frame |
-| Model (right) | **Model file**, the path of the file of the geometry, with three dots to choose it among USD files; **Levels of detail**: a line for each level past LOD 0 with **Auto**, its type (**Mesh**, **Billboard**, with the size of its atlas, or **Voxels**, with [their settings](#voxels-modelsvoxelsrs)) and a button that removes it, or else the path of its file, with three dots; then **Add LOD**. **Levels of detail distances**: where each level ends, for the last whether the model is hidden when far and past which distance (1 m to 100 km), then **Default distances**. **Shadows**: **Cast shadows** and **LOD bias**. **Infos**: the size of the model, that of its pictures, and the triangles and vertices of each level (or its voxels, or the quad of a billboard). The names of the **Bones**; **Materials**: for each, the material of the library that it wears, with its thumbnail, which can be changed, and a button that opens it |
+| Model preview (centre) | The chosen model, one level at a time: **Lit** or **Wireframe**, **LOD 0** to **LOD 3** (a billboard turns to the camera of the preview), **Ground**, **Collision** (what is solid, in yellow lines over the model), **Turntable**, **Frame the model**. Middle button to turn, Shift + middle button to slide, wheel to go closer, F to frame |
+| Model (right) | **Model file**, the path of the file of the geometry, with three dots to choose it among USD files; **Levels of detail**: a line for each level past LOD 0 with **Auto**, its type (**Mesh**, **Billboard**, with the size of its atlas, or **Voxels**, with [their settings](#voxels-modelsvoxelsrs)) and a button that removes it, or else the path of its file, with three dots; then **Add LOD**. **Levels of detail distances**: where each level ends, for the last whether the model is hidden when far and past which distance (1 m to 100 km), then **Default distances**. **Shadows**: **Cast shadows** and **LOD bias**. **Collision**: **Solid** (Automatic, None or Manual), and in Manual the shapes, the buttons that add one and **Foliage** ([What is solid](#what-is-solid-modelssolidrs-modelstreers-modelsrockrs)). **Infos**: the size of the model, that of its pictures, and the triangles and vertices of each level (or its voxels, or the quad of a billboard). The names of the **Bones**; **Materials**: for each, the material of the library that it wears, with its thumbnail, which can be changed, and a button that opens it |
 
 A distance is measured from the camera to the middle of the model, whatever the scale of the entity. The scene follows a slider at once; the file is written when it is let go. A model that is being imported again cannot be edited, renamed or deleted meanwhile. None of this is in the undo history, which belongs to the map.
 

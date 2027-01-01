@@ -232,6 +232,29 @@ fn asset_values() -> Vec<(&'static str, Value)> {
             ),
         ),
         (
+            "collision",
+            choice(
+                &["auto", "none", "manual"],
+                "Model: what vehicles run into of its copies in the forest: what is found in \
+                 the mesh, nothing, or `collision_shapes`.",
+            ),
+        ),
+        (
+            "collision_foliage",
+            flag("Model: whether aircraft meet the foliage found in the mesh, in manual mode."),
+        ),
+        (
+            "collision_shapes",
+            list(
+                json!({ "type": "object" }),
+                "Model: its shapes in manual mode, in metres in its own space. \
+                 {\"shape\": \"capsule\", \"at\": [x, z], \"bottom_m\", \"top_m\", \"radius_m\"}, \
+                 {\"shape\": \"box\", \"center\": [x, y, z], \"size\": [x, y, z], \"turn_deg\"} \
+                 (solid down to the ground), or {\"shape\": \"relief\", \"margin_m\"}, the top of \
+                 the mesh.",
+            ),
+        ),
+        (
             "materials",
             object(
                 "Model: library material of its materials, {\"name in the model\": \

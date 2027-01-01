@@ -3,7 +3,7 @@
 
 use super::{
     file_menu::{choose_path, Dialog},
-    form::{Candidate, Panel, Picture, Ui},
+    form::{Candidate, Panel, Picture, Scale, Ui},
     panels::{
         file_row, heading, label, logarithmic, section, toggle, tooltip, value_column, FileAsked,
     },
@@ -23,11 +23,12 @@ use crate::{
     models::{
         lods::{self, Auto, Lod, Origin, ATLAS_WIDTHS},
         model::{Distances, MAX_DISTANCE_M, MAX_LEVELS},
+        solid::{Collision, Found, Mode, Shape, MARGIN_M, MOST_SHAPES, RADIUS_M, SIDE_M},
         usd,
         voxels::{Grid, Voxels, MOST_A_SIDE},
     },
 };
-use glam::Vec3;
+use glam::{Vec2, Vec3};
 use windows::Win32::Foundation::HWND;
 
 /// The least distance that can be set, in metres.
@@ -86,6 +87,7 @@ pub fn draw(
         };
         let (changed, asked_level) = sections(ui, facts, (id, &folder), busy || working);
         let asked = material_rows(ui, facts, materials, textures, busy);
+        let solid = collision_rows(ui, &facts.found, &facts.collision, busy || working);
         if let Some(Asked::Open(material)) = asked {
             open = Some(material);
         } else if let Some(Asked::Assign(index, material)) = asked {
@@ -93,6 +95,9 @@ pub fn draw(
         }
         if let Some(changed) = changed {
             library.set_distances(changed);
+        }
+        if let Some(solid) = solid {
+            library.set_collision(solid);
         }
         match asked_level {
             Some(AskedLevel::Lods(lods, distances)) => library.lods_asked = Some((lods, distances)),
@@ -102,12 +107,174 @@ pub fn draw(
             None => {}
         }
         // Once the slider is let go.
-        library.save_asked |= library.distances_changed && ui.held.get().is_none();
+        let changed = library.distances_changed || library.collision_changed;
+        library.save_asked |= changed && ui.held.get().is_none();
         if library.lods_edited && ui.held.get().is_none() {
             library.save_lods();
         }
     });
     open
+}
+
+const MODES: [(Mode, &str); 3] = [
+    (Mode::Auto, "Automatic"),
+    (Mode::None, "None"),
+    (Mode::Manual, "Manual"),
+];
+
+/// What the vehicles run into of a copy of the model in the forest. Returns what it is to
+/// be, if that was changed.
+fn collision_rows(ui: &Ui, found: &Found, current: &Collision, busy: bool) -> Option<Collision> {
+    if !section(ui, "Collision##model_collision", true) {
+        return None;
+    }
+    let _busy = ui.disabled(busy);
+    let column = value_column(ui, &["Position", "Foliage"]);
+    let mut collision = current.clone();
+    let mut mode = MODES
+        .iter()
+        .position(|&(mode, _)| mode == collision.mode)
+        .unwrap_or(0);
+    label(ui, column, "Solid");
+    if ui.combo("##model_solid", &mut mode, &MODES.map(|(_, name)| name)) {
+        collision.mode = MODES[mode.min(MODES.len() - 1)].0;
+        // A list set by hand starts from what is found.
+        if collision.mode == Mode::Manual && collision.shapes.is_empty() {
+            collision.shapes = found.shapes();
+        }
+    }
+    tooltip(
+        ui,
+        "What the vehicles run into of the copies of this model in the forest. Automatic: \
+         the trunks and the foliage of a tree, or the shape of a rock, as found in the mesh. \
+         Manual: the shapes of the list.",
+    );
+    match collision.mode {
+        Mode::Auto => {
+            let solids = found.solids(&collision);
+            ui.text_wrapped(match (solids.trunks.len(), solids.rocks.len()) {
+                (0, 0) => "Nothing is found solid: the vehicles go through it.".into(),
+                (0, _) => "Found: the shape of a rock.".into(),
+                (1, _) => "Found: a trunk, and foliage that the aircraft meet.".to_owned(),
+                (trunks, _) => format!("Found: {trunks} trunks, and foliage."),
+            });
+        }
+        Mode::None => {}
+        Mode::Manual => {
+            shape_rows(ui, column, found, &mut collision.shapes);
+            if found.tree.crown.is_some() {
+                toggle(
+                    ui,
+                    column,
+                    "Foliage",
+                    "##model_foliage",
+                    &mut collision.foliage,
+                );
+                tooltip(
+                    ui,
+                    "Whether the aircraft meet the foliage found in the mesh.",
+                );
+            }
+        }
+    }
+    (collision != *current).then_some(collision)
+}
+
+/// The shapes set by hand, and the buttons that add one.
+fn shape_rows(ui: &Ui, column: f32, found: &Found, shapes: &mut Vec<Shape>) {
+    let mut removed = None;
+    for (at, shape) in shapes.iter_mut().enumerate() {
+        let name = match shape {
+            Shape::Capsule { .. } => "capsule",
+            Shape::Box { .. } => "box",
+            Shape::Relief { .. } => "relief",
+        };
+        heading(ui, &format!("Shape {}: {name}", at + 1));
+        ui.same_line();
+        if ui.icon_button(&format!("Remove##model_shape{at}"), Picture::Trash) {
+            removed = Some(at);
+        }
+        tooltip(ui, "Remove this shape.");
+        shape_row(ui, column, at, shape);
+    }
+    if let Some(at) = removed {
+        shapes.remove(at);
+    }
+    ui.space();
+    let _full = ui.disabled(shapes.len() >= MOST_SHAPES);
+    let mut added = None;
+    if ui.wide_button("Add capsule##model_shapes") {
+        added = Some(Shape::Capsule {
+            at: Vec2::ZERO,
+            bottom: 0.0,
+            top: 2.0,
+            radius: 0.3,
+        });
+    }
+    tooltip(ui, "An upright post, as for a trunk.");
+    if ui.wide_button("Add box##model_shapes") {
+        added = Some(Shape::Box {
+            center: Vec3::new(0.0, 0.5, 0.0),
+            size: Vec3::ONE,
+            turn_deg: 0.0,
+        });
+    }
+    tooltip(ui, "A box, solid from its top down to the ground.");
+    {
+        let _open = ui.disabled(found.relief.is_none());
+        if ui.wide_button("Add relief##model_shapes") {
+            added = Some(Shape::Relief { margin: 0.0 });
+        }
+    }
+    tooltip(ui, "The top of the mesh, as for a rock.");
+    shapes.extend(added.filter(|_| shapes.len() < MOST_SHAPES));
+}
+
+/// The numbers of the shape at `at`.
+fn shape_row(ui: &Ui, column: f32, at: usize, shape: &mut Shape) {
+    let row = |name: &str, values: &mut [&mut f32], limits: [f32; 2], format: &str| {
+        label(ui, column, name);
+        for (i, value) in values.iter_mut().enumerate() {
+            if i > 0 {
+                ui.same_line();
+            }
+            let id = format!("##model_{name}{at}_{i}");
+            ui.slider(&id, limits, Scale::Drag(0.02), format, value);
+        }
+    };
+    const PLACES: [f32; 2] = [-100.0, 200.0];
+    match shape {
+        Shape::Capsule {
+            at: place,
+            bottom,
+            top,
+            radius,
+        } => {
+            row("Radius", &mut [radius], RADIUS_M, "%.2f m");
+            row("Bottom", &mut [bottom], PLACES, "%.2f m");
+            row("Top", &mut [top], PLACES, "%.2f m");
+            row(
+                "Position",
+                &mut [&mut place.x, &mut place.y],
+                PLACES,
+                "%.2f",
+            );
+        }
+        Shape::Box {
+            center,
+            size,
+            turn_deg,
+        } => {
+            let [x, y, z] = [&mut center.x, &mut center.y, &mut center.z];
+            row("Center", &mut [x, y, z], PLACES, "%.2f");
+            let [x, y, z] = [&mut size.x, &mut size.y, &mut size.z];
+            row("Size", &mut [x, y, z], SIDE_M, "%.2f");
+            row("Turn", &mut [turn_deg], [-180.0, 180.0], "%.0f deg");
+        }
+        Shape::Relief { margin } => {
+            row("Margin", &mut [margin], MARGIN_M, "%.2f m");
+        }
+    }
 }
 
 /// What a row of a material was asked for.
@@ -631,7 +798,13 @@ pub fn perform(hwnd: HWND, state: &mut EditorState) -> Result<(), String> {
     // An import of the interface asks about the names that the library has already.
     let deposit = |textures: &TextureLibrary| materials.deposit(textures).map(Deposit::asking);
     if std::mem::take(&mut models.save_asked) {
-        result = result.and(models.save_distances());
+        // The distances last, as they can have the model made again.
+        if models.collision_changed {
+            result = result.and(models.save_collision());
+        }
+        if models.distances_changed {
+            result = result.and(models.save_distances());
+        }
     }
     if let Some((lods, distances)) = models.lods_asked.take() {
         result = result.and(models.set_lods(lods, distances));

@@ -22,6 +22,7 @@ use crate::{
         lods::{Auto, Lod, Origin},
         model::{Distances, Model, Shading},
         settings::{self, Pictures, Settings, Worn},
+        solid::{self, Collision, Found},
         usd,
     },
     renderer::Models,
@@ -160,6 +161,9 @@ pub struct Facts {
     /// How many voxels each level is made of, 0 for one that is not of voxels.
     pub voxels: Vec<usize>,
     pub distances: Distances,
+    /// What is found solid in the mesh, and what the model says of it.
+    pub found: Found,
+    pub collision: Collision,
     /// The name of each material, and the one of the library that it refers to.
     pub materials: Vec<(String, Option<MaterialId>)>,
     pub bones: Vec<String>,
@@ -170,7 +174,12 @@ pub struct Facts {
 impl From<Built> for Facts {
     fn from(built: Built) -> Self {
         let model = built.model;
+        let found = (model.levels.first())
+            .map(|level| solid::find(level, model.max.y))
+            .unwrap_or_default();
         Self {
+            found,
+            collision: Collision::default(),
             lods: built.lods,
             source_levels: built.source_levels,
             voxels: built.voxels,
@@ -332,8 +341,12 @@ pub struct ModelLibrary {
     pub level_file_asked: Option<usize>,
     /// The distances of the chosen model are not in its file yet.
     pub distances_changed: bool,
-    /// Asks for them to be saved, between frames.
+    /// What is solid of the chosen model is not in its file yet.
+    pub collision_changed: bool,
+    /// Asks for what was changed to be saved, between frames.
     pub save_asked: bool,
+    /// Whether the preview shows what is solid of the model.
+    pub show_collision: bool,
 }
 
 impl ModelLibrary {
@@ -357,7 +370,9 @@ impl ModelLibrary {
             lods_edited: false,
             level_file_asked: None,
             distances_changed: false,
+            collision_changed: false,
             save_asked: false,
+            show_collision: false,
         };
         library.scan();
         library
@@ -486,6 +501,7 @@ impl ModelLibrary {
         let known = self.name(id).is_some();
         self.selection = known.then_some(Selection { id, facts: None });
         self.distances_changed = false;
+        self.collision_changed = false;
         self.lods_edited = false;
     }
 
@@ -500,7 +516,11 @@ impl ModelLibrary {
         let cache = self.cache.as_deref();
         let read = || {
             let settings = settings::load(&path)?;
-            cache::build(&path, &settings, cache).map(Facts::from)
+            let built = cache::build(&path, &settings, cache)?;
+            Ok::<_, String>(Facts {
+                collision: settings.collision.clone(),
+                ..Facts::from(built)
+            })
         };
         let facts = selection.facts.get_or_insert_with(read);
         Some(facts.as_ref().map_err(|error| error.as_str()))
@@ -514,6 +534,38 @@ impl ModelLibrary {
             facts.distances = distances.fitted(facts.levels.len());
             self.distances_changed = true;
         }
+    }
+
+    /// Sets what is solid of the chosen model. The scene follows at once, the file once
+    /// `save_collision` is called.
+    pub fn set_collision(&mut self, collision: Collision) {
+        let facts = self.selection.as_mut().and_then(|s| s.facts.as_mut());
+        if let Some(Ok(facts)) = facts {
+            facts.collision = collision;
+            self.collision_changed = true;
+            self.show_collision = true;
+        }
+    }
+
+    pub fn save_collision(&mut self) -> Result<(), String> {
+        self.collision_changed = false;
+        let Some(Selection {
+            id,
+            facts: Some(Ok(facts)),
+        }) = &self.selection
+        else {
+            return Ok(());
+        };
+        let path = self.path(*id).ok_or("The model is missing.")?;
+        let mut settings = settings::load(&path)?;
+        settings.collision = facts.collision.clone();
+        // The materials do not change, so the comments that name them stay.
+        write_settings(&settings, &path, &|_| None)?;
+        let id = *id;
+        if let Some(entry) = self.entries.iter_mut().find(|entry| entry.id == id) {
+            entry.stamp = stamps(&path);
+        }
+        Ok(())
     }
 
     /// Changes the settings of the levels of the chosen model, which stay as many as
@@ -1260,13 +1312,14 @@ impl ModelLibrary {
                 }
             }
         }
-        // The distances that are being changed are not in the file.
+        // What is being changed is not in the file.
         if let Some(Selection {
             id,
             facts: Some(Ok(facts)),
         }) = &self.selection
         {
             models.set_distances(*id, facts.distances);
+            models.set_collision(*id, &facts.collision);
         }
     }
 

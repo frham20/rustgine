@@ -43,7 +43,7 @@ It flies from the start, level, at 198 km/h, with the throttle and the trim that
 
 When any of its points (wheels, tail wheel, propeller, nose, tips) reaches the ground, a rock of the forest or the water, or any part of it a tree, it starts again above that place, level, headed as it was. There is no landing and no take-off. Entities are not solid.
 
-**Trees.** The shapes that meet them are `spec::PARTS`: rods for the fuselage and the gear, boxes for the wings and the tail, and the disc of the propeller. A rock that a part of them is 0.3 m into brings it down too. A trunk is met exactly, and the [crown](MODELS.md#what-is-solid-modelstreers-modelsrockrs) at places over the shapes, at most 1 m apart, within 35 m (`collision.rs`, `logic/obstacles.rs`). **F3** shows the shapes, and the trunks, crowns and rocks within 25 m.
+**Trees.** The shapes that meet them are `spec::PARTS`: rods for the fuselage and the gear, boxes for the wings and the tail, and the disc of the propeller. A rock that a part of them is 0.3 m into brings it down too. A trunk is met exactly, and the [crown](MODELS.md#what-is-solid-modelssolidrs-modelstreers-modelsrockrs) at places over the shapes, at most 1 m apart, within 35 m (`collision.rs`, `logic/obstacles.rs`). **F3** shows the shapes, and the trunks, crowns and rocks within 25 m.
 
 ## What it does
 

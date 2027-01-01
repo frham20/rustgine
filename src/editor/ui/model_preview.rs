@@ -7,12 +7,16 @@ use super::{
     view_panel::Pane,
 };
 use crate::{
+    collision,
     editor::{model_library::ModelLibrary, model_view::ModelView, EditorState},
     interface::Sketch,
     models::lods::Auto,
     renderer::Models,
     trees::view::ViewMode,
 };
+
+/// The color of the lines of what is solid.
+const SOLID_COLOR: [f32; 4] = [1.0, 0.8, 0.2, 0.9];
 
 const VIEW_MODES: [(ViewMode, &str, &str); 2] = [
     (ViewMode::Lit, "Lit", "The model as it is lit."),
@@ -33,6 +37,7 @@ pub fn draw(sketch: &Sketch, state: &mut EditorState, models: &Models, pane: &mu
         orbit::labels(sketch, &area, "No model is open.", "");
         return;
     };
+    let show_collision = library.show_collision;
     let facts = match library.facts() {
         Some(Ok(facts)) => facts,
         // The Model panel says why.
@@ -42,6 +47,20 @@ pub fn draw(sketch: &Sketch, state: &mut EditorState, models: &Models, pane: &mu
     view.refresh(area.pixels, sketch.seconds, id, bounds, facts.levels.len());
     if orbit::show(sketch, &area, pane, &mut view.camera) {
         view.frame();
+    }
+    if show_collision {
+        let mut lines = Vec::new();
+        collision::outline_model(&facts.found, &facts.collision, &mut lines);
+        let end = area.min + area.size;
+        sketch.clipped(area.min.to_array(), end.to_array(), || {
+            for line in &lines {
+                let [Some(a), Some(b)] = line.map(|point| view.project(point)) else {
+                    continue;
+                };
+                let [a, b] = [a, b].map(|at| (area.min + at * area.size).to_array());
+                sketch.line(a, b, SOLID_COLOR, 1.5);
+            }
+        });
     }
     let levels = facts.levels.len();
     let from = view.level.checked_sub(1).map(|i| facts.distances.ends_m[i]);
@@ -79,6 +98,7 @@ pub fn draw(sketch: &Sketch, state: &mut EditorState, models: &Models, pane: &mu
 /// framing.
 pub fn toolbar(ui: &Ui, library: &mut ModelLibrary, view: &mut ModelView) {
     ui.panel(Panel::ViewBar, || {
+        let mut show_collision = library.show_collision;
         let Some(Ok(facts)) = library.facts() else {
             return;
         };
@@ -105,6 +125,11 @@ pub fn toolbar(ui: &Ui, library: &mut ModelLibrary, view: &mut ModelView) {
         }
         ui.tooltip("The ground and the shadow under the model.");
         ui.same_line();
+        if ui.toggle_button("Collision", show_collision) {
+            show_collision = !show_collision;
+        }
+        ui.tooltip("What the vehicles run into, drawn over the model.");
+        ui.same_line();
         if ui.toggle_button("Turntable", view.turntable) {
             view.turntable = !view.turntable;
         }
@@ -114,5 +139,6 @@ pub fn toolbar(ui: &Ui, library: &mut ModelLibrary, view: &mut ModelView) {
             view.frame();
         }
         ui.tooltip("Back to a view of the whole model. F does the same over the preview.");
+        library.show_collision = show_collision;
     });
 }
