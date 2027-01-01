@@ -86,12 +86,17 @@ impl EffectLibrary {
         self.ignored.clear();
         for (name, path) in found {
             let entry = match file::load(&path) {
-                Ok((id, effect)) => Entry {
-                    name,
-                    id,
-                    effect: Arc::new(effect),
-                    path,
-                },
+                Ok((id, effect)) => {
+                    // One that did not change stays the same to those that play it.
+                    let kept =
+                        (before.iter()).find(|entry| entry.path == path && *entry.effect == effect);
+                    Entry {
+                        name,
+                        id,
+                        effect: kept.map_or_else(|| Arc::new(effect), |kept| kept.effect.clone()),
+                        path,
+                    }
+                }
                 Err(error) => {
                     self.ignored.push(format!("{name}: {error}"));
                     let kept = before.iter().find(|entry| entry.path == path);

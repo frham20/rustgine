@@ -18,9 +18,9 @@ struct Control {
     paused: bool,
 }
 
-/// How long an effect has played, for its light to go out when it ends.
-#[derive(Clone, Copy)]
+/// What an entity played last, and for how long, for its light to go out when it ends.
 struct Age {
+    effect: Arc<vfx::Effect>,
     restarts: u32,
     seconds: f32,
 }
@@ -101,22 +101,27 @@ impl EffectPlayback {
             let Some(transform) = world.world_matrix(id) else {
                 continue;
             };
+            let before = past.remove(&id);
+            // Its file changed, or the entity plays another one: it starts over.
+            if (before.as_ref()).is_some_and(|age| !Arc::ptr_eq(&age.effect, &entry.effect)) {
+                self.restart(id);
+            }
             let control = self.controls.get(&id).copied().unwrap_or_default();
             // Each is a count that only grows, so their sum changes with either.
             let restarts = self.plays.wrapping_add(control.restarts);
             let paused = control.paused && !playing;
-            let mut age = past
-                .remove(&id)
+            let mut age = before
                 .filter(|age| age.restarts == restarts)
-                .unwrap_or(Age {
+                .unwrap_or_else(|| Age {
+                    effect: entry.effect.clone(),
                     restarts,
                     seconds: -step.seconds,
                 });
             if !paused {
                 age.seconds += step.seconds;
             }
-            self.ages.insert(id, age);
             let played = age.seconds.max(0.0) + entry.effect.warmup_s;
+            self.ages.insert(id, age);
             if let Some(light) = entry.effect.light {
                 if ends_after(&entry.effect).is_none_or(|end| played < end) {
                     let time = if paused { 0.0 } else { self.time_s };
