@@ -38,6 +38,8 @@ struct Flying {
     /// 0 to 1.
     lens: Lens,
     zoom: f32,
+    /// The model that the helicopter has its parts from, and its load.
+    fitted: Option<(ModelId, u64)>,
 }
 
 pub struct Huey {
@@ -200,6 +202,7 @@ impl GameLogic for Huey {
             scale,
             lens: player.camera.lens,
             zoom: 0.0,
+            fitted: None,
         });
     }
 
@@ -221,6 +224,17 @@ impl GameLogic for Huey {
         let floor = Floor::new(context.map);
         let under = surface(&floor, context.map);
         flying.chase.cockpit ^= switch;
+        let model = context.entity.and_then(|id| context.world.get::<Model>(id));
+        let loaded = model
+            .and_then(|model| model.model)
+            .and_then(|id| Some((id, context.models.stamp(id)?)));
+        if flying.fitted != loaded {
+            flying.fitted = loaded;
+            let turn = self.turn_deg.to_radians();
+            let own = worn(context, flying.scale, turn)
+                .and_then(|worn| obstacles::own_parts(context.models, worn.id, worn.fit?));
+            flying.helicopter.set_parts(own);
+        }
         obstacles::near(
             context.models,
             context.forest,

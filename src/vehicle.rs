@@ -13,7 +13,7 @@ mod spec;
 mod stability;
 mod tire;
 
-use crate::collision::{self, Boulder, Contact, Obstacles};
+use crate::collision::{self, Boulder, Contact, Cuboid, Obstacles, Part};
 use drivetrain::Drivetrain;
 use glam::{Mat4, Quat, Vec2, Vec3};
 use stability::{Help, Motion};
@@ -117,6 +117,9 @@ pub struct Vehicle {
     /// What around it is solid besides the ground: the trees that are near, whose trunks
     /// are all that stops it, and the rocks.
     pub obstacles: Obstacles,
+    /// The boxes of the body that run into them: `spec::SOLIDS`, or those set by hand
+    /// on its model.
+    pub solids: Vec<Cuboid>,
     pose: Pose,
     /// The pose a step ago, to draw between the two.
     previous: Pose,
@@ -178,6 +181,7 @@ impl Vehicle {
         Self {
             tuning: Tuning::default(),
             obstacles: Obstacles::default(),
+            solids: spec::SOLIDS.to_vec(),
             pose,
             previous: pose,
             velocity: Vec3::ZERO,
@@ -460,7 +464,8 @@ impl Vehicle {
     /// The trunks and the rocks that the body has run into stop it.
     fn run_into_obstacles(&mut self) {
         let obstacles = std::mem::take(&mut self.obstacles);
-        for part in &spec::SOLIDS {
+        let solids = std::mem::take(&mut self.solids);
+        for part in &solids {
             for trunk in &obstacles.trunks {
                 let pose = self.pose;
                 if let Some(contact) = collision::meet(pose.position, pose.rotation, part, trunk) {
@@ -476,6 +481,7 @@ impl Vehicle {
             }
         }
         self.obstacles = obstacles;
+        self.solids = solids;
     }
 
     /// What the body has run into does not give way, so that what carries the body toward
@@ -506,10 +512,18 @@ impl Vehicle {
         self.pose.position += normal * contact.depth;
     }
 
+    /// Gives its body the parts set by hand on its model, as boxes, or back its own.
+    pub fn set_parts(&mut self, own: Option<Vec<Part>>) {
+        self.solids = own.map_or_else(
+            || spec::SOLIDS.to_vec(),
+            |parts| parts.iter().map(Part::bounds).collect(),
+        );
+    }
+
     /// Adds the edges of what of it and around it is solid to `lines`.
     pub fn outline(&self, lines: &mut Vec<[Vec3; 2]>) {
         let pose = self.shown();
-        for part in &spec::SOLIDS {
+        for part in &self.solids {
             collision::outline_box(pose.position, pose.rotation, part, lines);
         }
         self.obstacles.outline(pose.position, false, lines);

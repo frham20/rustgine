@@ -166,6 +166,9 @@ pub struct Helicopter {
     start: Start,
     /// What around it is solid besides the ground: the trees that are near.
     pub obstacles: Obstacles,
+    /// What of it runs into them: `spec::parts`, or those set by hand on its model,
+    /// with the discs of the rotors.
+    pub parts: Vec<Part>,
     position: Vec3,
     /// Of the fuselage, which may be any way up.
     attitude: Quat,
@@ -195,6 +198,7 @@ impl Helicopter {
         let mut helicopter = Self {
             start,
             obstacles: Obstacles::default(),
+            parts: spec::parts().to_vec(),
             position: start.at,
             attitude: level(start.yaw),
             heading: start.yaw,
@@ -254,7 +258,7 @@ impl Helicopter {
     /// What of it a tree strikes, if any does.
     fn struck(&self) -> Option<Part> {
         (self.obstacles)
-            .struck(self.position, self.attitude, &spec::parts())
+            .struck(self.position, self.attitude, &self.parts)
             .copied()
     }
 
@@ -463,10 +467,22 @@ impl Helicopter {
         })
     }
 
+    /// Gives it the parts set by hand on its model, with the discs of the rotors, or
+    /// back its own.
+    pub fn set_parts(&mut self, own: Option<Vec<Part>>) {
+        let discs = spec::parts()
+            .into_iter()
+            .filter(|part| matches!(part, Part::Disc { .. }));
+        self.parts = own.map_or_else(
+            || spec::parts().to_vec(),
+            |parts| parts.into_iter().chain(discs).collect(),
+        );
+    }
+
     /// Adds the edges of what of it and around it is solid to `lines`.
     pub fn outline(&self, lines: &mut Vec<[Vec3; 2]>) {
         let pose = self.fuselage();
-        collision::outline_parts(pose.position, pose.rotation, &spec::parts(), lines);
+        collision::outline_parts(pose.position, pose.rotation, &self.parts, lines);
         self.obstacles.outline(pose.position, true, lines);
     }
 

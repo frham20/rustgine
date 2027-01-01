@@ -602,6 +602,11 @@ impl Models {
         Some(&self.ready(id)?.gpu.solids)
     }
 
+    /// What the file of a model says of what is solid in it, if it is there.
+    pub fn collision(&self, id: ModelId) -> Option<&Collision> {
+        Some(&self.ready(id)?.gpu.collision)
+    }
+
     /// Says what is solid of a model, in place of what its file said.
     pub fn set_collision(&mut self, id: ModelId, collision: &Collision) {
         let ready = self.entries.get_mut(&id).and_then(|e| e.ready.as_mut());

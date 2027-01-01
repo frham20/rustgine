@@ -270,7 +270,13 @@ impl GameLogic for Jeep {
         if rig.as_ref().is_some_and(|(of, _)| *of != loaded) {
             *rig = None;
         }
-        let (_, rig) = rig.get_or_insert_with(|| (loaded, rig_of(context.models, worn, *scale)));
+        let (_, rig) = rig.get_or_insert_with(|| {
+            let rig = rig_of(context.models, worn, *scale);
+            let own =
+                loaded.and_then(|(id, _)| obstacles::own_parts(context.models, id, rig.fit()));
+            vehicle.set_parts(own);
+            (loaded, rig)
+        });
         if let Some(player) = &mut context.player {
             if player.input.is_key_pressed(VK_C) {
                 chase.switch();

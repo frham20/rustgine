@@ -15,7 +15,7 @@ pub use aero::Surfaces;
 pub use pilot::{Controls, Pilot};
 
 use crate::{
-    collision::{self, Obstacles},
+    collision::{self, Obstacles, Part},
     linear::solve,
 };
 use aero::{Engine, Flow};
@@ -143,6 +143,8 @@ pub struct Airplane {
     tuning: Tuning,
     /// What around it is solid besides the ground: the trees that are near.
     pub obstacles: Obstacles,
+    /// What of it runs into them: `spec::PARTS`, or those set by hand on its model.
+    pub parts: Vec<Part>,
     pose: Pose,
     /// The pose a step ago, to draw between the two.
     previous: Pose,
@@ -175,6 +177,7 @@ impl Airplane {
         let mut airplane = Self {
             tuning,
             obstacles: Obstacles::default(),
+            parts: spec::PARTS.to_vec(),
             pose,
             previous: pose,
             velocity: Vec3::ZERO,
@@ -287,14 +290,26 @@ impl Airplane {
                 at.y <= ground(Vec2::new(at.x, at.z))
             })
             || (self.obstacles)
-                .struck(self.pose.position, self.pose.rotation, &spec::PARTS)
+                .struck(self.pose.position, self.pose.rotation, &self.parts)
                 .is_some()
+    }
+
+    /// Gives it the parts set by hand on its model, with the disc of the propeller, or
+    /// back its own.
+    pub fn set_parts(&mut self, own: Option<Vec<Part>>) {
+        let discs = spec::PARTS
+            .into_iter()
+            .filter(|part| matches!(part, Part::Disc { .. }));
+        self.parts = own.map_or_else(
+            || spec::PARTS.to_vec(),
+            |parts| parts.into_iter().chain(discs).collect(),
+        );
     }
 
     /// Adds the edges of what of it and around it is solid to `lines`.
     pub fn outline(&self, lines: &mut Vec<[Vec3; 2]>) {
         let pose = self.pose();
-        collision::outline_parts(pose.position, pose.rotation, &spec::PARTS, lines);
+        collision::outline_parts(pose.position, pose.rotation, &self.parts, lines);
         self.obstacles.outline(pose.position, true, lines);
     }
 

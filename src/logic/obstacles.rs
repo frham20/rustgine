@@ -1,11 +1,12 @@
 //! What a vehicle can run into besides the ground: the trees and the rocks of the forest.
 
 use crate::{
-    collision::{self, Obstacles},
+    collision::{self, Obstacles, Part},
+    ecs::id::ModelId,
     renderer::{Forest, Models},
     terrain::floor::Floor,
 };
-use glam::{Vec2, Vec3};
+use glam::{Mat4, Vec2, Vec3};
 
 /// Trees whose foot is this far from an aircraft can meet it, with what it flies in a
 /// frame.
@@ -54,4 +55,10 @@ pub fn near(
             .canopies
             .extend((solids.crown).map(|crown| collision::forest_canopy(crown, origin, scale)));
     });
+}
+
+/// The parts that the shapes set by hand on the model `id`, which `fit` places in the
+/// body of a vehicle, give it in place of its own.
+pub fn own_parts(models: &Models, id: ModelId, fit: Mat4) -> Option<Vec<Part>> {
+    collision::body_parts(models.collision(id)?, fit)
 }

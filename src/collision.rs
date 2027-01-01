@@ -7,7 +7,7 @@ use crate::models::{
     solid::{Collision, Found, Mode, Shape},
     tree::{Crown, Trunk, SLICES},
 };
-use glam::{Quat, Vec2, Vec3};
+use glam::{Mat4, Quat, Vec2, Vec3};
 use std::{f32::consts::TAU, sync::Arc};
 
 /// The places over a part that a crown is tried against are at most this far apart, and
@@ -34,7 +34,7 @@ pub struct Capsule {
     pub radius: f32,
 }
 
-/// A piece of the body of an aircraft, in its space.
+/// A piece of the body of a vehicle, in its space.
 #[derive(Clone, Copy)]
 pub enum Part {
     /// A segment with a radius around it: a boom, a skid.
@@ -47,6 +47,54 @@ pub enum Part {
         normal: Vec3,
         radius: f32,
     },
+}
+
+/// The parts that the shapes set by hand on the model of a vehicle give its body, which
+/// `fit` takes the space of the model to: a box is the one along the axes of the body
+/// that holds it, a capsule a rod. `None` without any, for the vehicle to keep its own.
+pub fn body_parts(collision: &Collision, fit: Mat4) -> Option<Vec<Part>> {
+    if collision.mode != Mode::Manual {
+        return None;
+    }
+    let grows = fit.x_axis.truncate().length();
+    let parts: Vec<Part> = (collision.shapes.iter())
+        .filter_map(|shape| match shape.within_limits() {
+            Shape::Capsule {
+                at,
+                bottom,
+                top,
+                radius,
+            } => {
+                let end = |height| fit.transform_point3(Vec3::new(at.x, height, at.y));
+                Some(Part::Rod {
+                    from: end(bottom),
+                    to: end(top),
+                    radius: radius * grows,
+                })
+            }
+            Shape::Box {
+                center,
+                size,
+                turn_deg,
+            } => {
+                let turn = Quat::from_rotation_y(turn_deg.to_radians());
+                let (mut low, mut high) = (Vec3::MAX, Vec3::MIN);
+                for bits in 0..8 {
+                    let side = |axis: usize| if bits >> axis & 1 == 0 { -0.5 } else { 0.5 };
+                    let corner = size * Vec3::new(side(0), side(1), side(2));
+                    let at = fit.transform_point3(center + turn * corner);
+                    (low, high) = (low.min(at), high.max(at));
+                }
+                Some(Part::Box(Cuboid {
+                    center: 0.5 * (low + high),
+                    half: 0.5 * (high - low),
+                }))
+            }
+            // The mesh of a vehicle is no rock.
+            Shape::Relief { .. } => None,
+        })
+        .collect();
+    (!parts.is_empty()).then_some(parts)
 }
 
 /// A box in the space of a body.
@@ -90,6 +138,25 @@ fn lowest(distance: impl Fn(f32) -> f32) -> f32 {
 }
 
 impl Part {
+    /// The box along the axes of the body that holds it.
+    pub fn bounds(&self) -> Cuboid {
+        match *self {
+            Self::Box(cuboid) => cuboid,
+            Self::Rod { from, to, radius } => Cuboid {
+                center: 0.5 * (from + to),
+                half: 0.5 * (to - from).abs() + Vec3::splat(radius),
+            },
+            Self::Disc {
+                center,
+                normal,
+                radius,
+            } => Cuboid {
+                center,
+                half: radius * (Vec3::ONE - normal.abs()).max(Vec3::ZERO),
+            },
+        }
+    }
+
     /// Whether it, of a body at `position` turned by `rotation`, meets `capsule`.
     pub fn strikes(&self, position: Vec3, rotation: Quat, capsule: &Capsule) -> bool {
         let inverse = rotation.inverse();

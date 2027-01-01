@@ -121,6 +121,8 @@ For what runs into the copies of the forest, what is solid of a model is found i
 - **box**: its center, size and turn about the vertical. It is solid from its top down to the ground, and low ones are climbed as rocks are.
 - **relief**: the top of the mesh, as for a rock, with a margin that widens or tightens it. It can be added to any model, closed or not.
 
+On the model of a **vehicle**, the capsules and boxes of a manual list replace the shapes of its body that meet the trees and the rocks: the two boxes of the Jeep, or the rods and boxes of an aircraft, whose propeller and rotor discs stay. A box or a capsule of the Jeep is the box along its axes that holds it. The wheels and what touches the ground do not change, and with no capsule or box the vehicle keeps its own shapes. **F3** in Play shows those that it has.
+
 **Foliage** keeps or drops the foliage found in a tree. A bush of the undergrowth with shapes set by hand keeps all of them. **Collision** over the preview draws what is solid, which every change in the group turns on. The scene follows a change at once, and the file when the number is let go.
 
 ## Drawing (`renderer/models/`, `shaders/model.hlsl`)

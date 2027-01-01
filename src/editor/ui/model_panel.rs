@@ -147,7 +147,8 @@ fn collision_rows(ui: &Ui, found: &Found, current: &Collision, busy: bool) -> Op
         ui,
         "What the vehicles run into of the copies of this model in the forest. Automatic: \
          the trunks and the foliage of a tree, or the shape of a rock, as found in the mesh. \
-         Manual: the shapes of the list.",
+         Manual: the shapes of the list. On the model of a vehicle, the capsules and boxes of a \
+         manual list replace the shapes of its body.",
     );
     match collision.mode {
         Mode::Auto => {
