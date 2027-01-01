@@ -7,7 +7,7 @@ use crate::{
     scene::{GRASS_SPECIES, SHADOW_CASCADES},
     terrain::ground::{DETAILS, LAYERS, MAX_BIOMES},
 };
-use windows::Win32::Graphics::Direct3D12::*;
+use windows::Win32::Graphics::{Direct3D12::*, Dxgi::Common::*};
 
 pub(super) const BUFFER_COUNT: usize = 2;
 pub(super) const COLOR_RTV: usize = 0;
@@ -30,9 +30,14 @@ pub(super) const CLOUD_FRESH_RTV: usize = CLOUD_LIMIT_RTV + 1;
 pub(super) const CLOUD_DISTANCE_RTV: usize = CLOUD_FRESH_RTV + 1;
 /// The table of the air at the horizon.
 pub(super) const HORIZON_RTV: usize = CLOUD_DISTANCE_RTV + 1;
+/// The map of the shadows of the particles.
+pub(super) const PARTICLE_SHADOW_RTV: usize = HORIZON_RTV + 1;
+pub(super) const PARTICLE_SHADOW_FORMAT: DXGI_FORMAT = DXGI_FORMAT_R16G16B16A16_UNORM;
+/// Nothing in the way of the Sun, and no caster.
+pub(super) const PARTICLE_SHADOW_CLEAR: [f32; 4] = [1.0; 4];
 /// The weighted blend of the transparent surfaces, its two targets in a row, then the mask
 /// of the upscaling.
-pub(super) const WEIGHTED_RTV: usize = HORIZON_RTV + 1;
+pub(super) const WEIGHTED_RTV: usize = PARTICLE_SHADOW_RTV + 1;
 pub(super) const REACTIVE_RTV: usize = WEIGHTED_RTV + 2;
 /// Its size, as `HORIZON_TABLE` in `aerial.hlsli`.
 pub(super) const HORIZON_SIZE: [u32; 2] = [128, 64];
@@ -54,7 +59,9 @@ pub(super) const COLOR_SRV: usize = 0;
 pub(super) const SHADOW_SRV: usize = 1;
 /// The shadow map of what moves, bound with the cascades as one table.
 pub(super) const MOVING_SHADOW_SRV: usize = SHADOW_SRV + 1;
-pub(super) const GBUFFER_SRV: usize = MOVING_SHADOW_SRV + 1;
+/// The map of the shadows of the particles, bound with the two above.
+pub(super) const PARTICLE_SHADOW_SRV: usize = MOVING_SHADOW_SRV + 1;
+pub(super) const GBUFFER_SRV: usize = PARTICLE_SHADOW_SRV + 1;
 pub(super) const DEPTH_SRV: usize = GBUFFER_SRV + GBUFFER_FORMATS.len();
 pub(super) const TERRAIN_TEXTURES_SRV: usize = DEPTH_SRV + 1;
 pub(super) const CLOUD_NOISE_SRV: usize = TERRAIN_TEXTURES_SRV + 1;

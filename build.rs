@@ -236,6 +236,8 @@ fn main() {
         ("particle_ps", "ps_6_0"),
         ("debris_vs", "vs_6_0"),
         ("debris_ps", "ps_6_0"),
+        ("particle_shadow_vs", "vs_6_0"),
+        ("particle_shadow_ps", "ps_6_0"),
     ];
     // Every entry point is its own run of the compiler, and they do not depend
     // on each other: compile them all at once.

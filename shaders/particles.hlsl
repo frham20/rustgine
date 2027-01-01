@@ -52,7 +52,12 @@ struct EmitterData {
     // 0: for one born from deaths, births at each, whether only at hits, and the part of
     // its speed that they take. 1: for a ribbon, the first slot, the slots, and that of
     // the next birth.
+    // 2: whether it collides with what the last frame saw.
     float4 spare[5];
+    // The camera of the depth that it collides with, and its inverse.
+    column_major float4x4 seen;
+    column_major float4x4 unseen;
+    float4 room[8];
 };
 
 // One emitter for the compute shaders, all of those of the frame for the draw.
@@ -88,6 +93,7 @@ static const uint SHAPE_DISC = 3;
 static const uint SHAPE_CONE = 4;
 static const uint SPRITE_SOFT = 0;
 static const uint SPRITE_PUFF = 1;
+static const uint SPRITE_DISC = 2;
 static const uint COLLISION_BOUNCE = 1;
 static const uint COLLISION_DIE = 3;
 
@@ -201,6 +207,64 @@ void collide(inout Particle particle) {
     }
 }
 
+Texture2D<float> sceneDepth : register(t2, space2);
+
+// How far behind what is seen a particle can be and still have hit it, in metres.
+static const float THICKNESS = 0.5;
+
+// Where the surface at a pixel of the last frame is.
+float3 seenPoint(int2 pixel, float2 size, float depth) {
+    float2 ndc = ((pixel + 0.5) / size) * float2(2, -2) + float2(-1, 1);
+    float4 place = mul(emitter.unseen, float4(ndc, depth, 1));
+    return flattened(place.xyz / place.w);
+}
+
+// The way along the surface from a pixel to its neighbour `step` away, from whichever
+// side is nearer, so that the edge of an object does not count.
+float3 seenSlope(int2 pixel, int2 step, float2 size, float3 here) {
+    float after = sceneDepth.Load(int3(pixel + step, 0)), before = sceneDepth.Load(int3(pixel - step, 0));
+    float3 ahead = seenPoint(pixel + step, size, max(after, 1e-7)) - here;
+    float3 behind = here - seenPoint(pixel - step, size, max(before, 1e-7));
+    return dot(ahead, ahead) < dot(behind, behind) ? ahead : behind;
+}
+
+// Keeps a particle out of what the last frame saw: models, vehicles, trees. Only what
+// was in view, and no farther behind it than `THICKNESS`.
+void collideSeen(inout Particle particle) {
+    uint mode = emitter.picture.w;
+    [branch] if (emitter.spare[2].x == 0 || particle.age >= particle.life) return;
+    float4 clip = mul(emitter.seen, float4(bent(particle.position), 1));
+    if (clip.w <= 0.1) return;
+    float2 ndc = clip.xy / clip.w;
+    if (any(abs(ndc) >= 0.99)) return;
+    uint width, height;
+    sceneDepth.GetDimensions(width, height);
+    float2 size = float2(width, height);
+    int2 pixel = int2((ndc * float2(0.5, -0.5) + 0.5) * size);
+    float depth = sceneDepth.Load(int3(pixel, 0));
+    if (depth <= 0) return;
+    float behind = clip.w - depthProjection.y / (depth + depthProjection.x);
+    if (behind < 0.02 || behind > THICKNESS) return;
+    if (mode == COLLISION_DIE) {
+        particle.age = HIT;
+        return;
+    }
+    float3 here = seenPoint(pixel, size, depth);
+    float3 normal = cross(seenSlope(pixel, int2(1, 0), size, here), seenSlope(pixel, int2(0, 1), size, here));
+    float area = length(normal);
+    if (area < 1e-10) return;
+    normal /= area;
+    if (dot(normal, camera.xyz - here) < 0) normal = -normal;
+    particle.position = here + normal * 0.02;
+    float into = dot(particle.velocity, normal);
+    if (into >= 0) return;
+    if (mode == COLLISION_BOUNCE) {
+        particle.velocity = (particle.velocity - 2 * into * normal) * emitter.direction.w;
+    } else {
+        particle.velocity -= into * normal;
+    }
+}
+
 // A value of a curve of one number, `age` of the way through a life.
 float sampled(float4 curve[CURVE_SAMPLES / 4], float age) {
     float time = saturate(age) * (CURVE_SAMPLES - 1);
@@ -283,6 +347,7 @@ void advance(inout Particle particle, float seconds) {
     particle.angle += particle.spin * sampled(emitter.spins, particle.age / particle.life) * seconds;
     particle.age += seconds;
     collide(particle);
+    collideSeen(particle);
 }
 
 RWStructuredBuffer<Particle> slots : register(u0);
@@ -447,7 +512,6 @@ void particle_sort_pass(uint3 thread : SV_DispatchThreadID) {
 // --- The draw. ---
 
 StructuredBuffer<Particle> particles : register(t0, space2);
-Texture2D<float> sceneDepth : register(t2, space2);
 StructuredBuffer<Entry> order : register(t3, space2);
 Texture2D<float4> pictures[32] : register(t0, space1); // As `PARTICLE_PICTURES` of `layout.rs`.
 SamplerState pictureSampler : register(s0, space1);
@@ -722,6 +786,51 @@ Laid debris_ps(Drawn drawn) {
     laid.color = float4(drawn.through * drawn.color.rgb + drawn.veil, 1);
     laid.reactive = 0.9;
     return laid;
+}
+
+// --- Shadows: each particle seen from the Sun, into the map of their shadows. ---
+
+struct Shading {
+    float4 position : SV_Position;
+    float2 uv : UV;
+    nointerpolation float opacity : OPACITY;
+    nointerpolation uint sprite : SPRITE;
+};
+
+// A quad that faces the Sun, for the particle `given.x + instance` of the emitter
+// `given.y`, which is a rock if `given.z` is set.
+Shading particle_shadow_vs(uint vertex : SV_VertexID, uint instance : SV_InstanceID) {
+    Shading shading = (Shading)0;
+    uint index = given.y;
+    Particle particle = particles[given.x + instance];
+    if (!(particle.age < particle.life)) return shading;
+    float2 uv = float2(vertex >> 1, vertex & 1) * 2 - 1;
+    float age = saturate(particle.age / particle.life);
+    bool rock = given.z != 0;
+    // A rock is about half as wide as its size.
+    float half_size = (rock ? 0.25 : 0.5) * particle.size * grown(index, age);
+    // The rows of an orthographic camera lie along its axes.
+    float3 right = normalize(particleShadowProjection[0].xyz);
+    float3 above = normalize(particleShadowProjection[1].xyz);
+    float3 world = particle.position + (right * uv.x + above * uv.y) * half_size;
+    shading.position = mul(particleShadowProjection, float4(world, 1));
+    shading.uv = uv;
+    shading.opacity = rock ? 1 : coloured(index, age).a;
+    shading.sprite = rock ? SPRITE_DISC : emitters[index].kind.w;
+    return shading;
+}
+
+// The blend multiplies the first channel by what the particle lets through, and keeps
+// in the last the depth that is the nearest to the Sun.
+float4 particle_shadow_ps(Shading shading) : SV_Target0 {
+    float edge = saturate(1 - dot(shading.uv, shading.uv));
+    float cover = edge * edge;
+    if (shading.sprite == SPRITE_PUFF) cover = saturate(1.9 * cover);
+    if (shading.sprite == SPRITE_DISC) cover = smoothstep(0.0, 0.35, edge);
+    cover = saturate(cover * shading.opacity);
+    // What covers nothing must not count as the nearest of those that cast.
+    if (cover < 0.004) discard;
+    return float4(1 - cover, 0, 0, shading.position.z);
 }
 
 float speckle(float2 place) {

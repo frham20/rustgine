@@ -46,7 +46,7 @@ Enabled (on; Settings › Lights, saved as `lights_enabled`; off sends none and 
 
 ## Particle effects — `vfx.rs`, `renderer/particles.rs`, `particles.hlsl`
 
-Fire, smoke and sparks of the `Effect` components, moved, sorted and drawn by the GPU from `.vfx.toml` files: lit, shadowed, hazed and blown by the ground wind, with textures and flipbooks, a light of their own, force fields (`ForceField` components), effects that the logics of the game show (dust, downwash, crash), and collision with the ground and the sea ([VFX](VFX.md)). Settings **Particles** › Enabled; `RG_OFF=particles`.
+Fire, smoke and sparks of the `Effect` components, moved, sorted and drawn by the GPU from `.vfx.toml` files: lit, shadowed, hazed and blown by the ground wind, with textures and flipbooks, a light of their own, force fields (`ForceField` components), effects that the logics of the game show (dust, downwash, crash), ribbons and solid debris, effects born where particles die, rain and snow and the ambiance of a biome around the camera, shadows of smoke and debris, and collision with the ground, the sea and what the view shows ([VFX](VFX.md)). Settings **Particles** › Enabled; `RG_OFF=particles`.
 
 ## Water — `WaterSettings` (`scene.rs`), `water.hlsl`, `water.hlsli`
 

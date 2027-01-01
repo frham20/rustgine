@@ -278,6 +278,10 @@ pub struct Emitter {
     pub collision: Collision,
     /// The part of its speed that a bouncing particle keeps.
     pub bounce: f32,
+    /// It also collides with what the view shows: models, vehicles, trees.
+    pub on_objects: bool,
+    /// Its particles shade the world from the Sun, near the camera. Not for a ribbon.
+    pub casts_shadow: bool,
     /// A texture of the library in place of `sprite`, with its alpha.
     pub texture: Option<TextureId>,
     pub flipbook: Flipbook,
@@ -337,6 +341,8 @@ impl Default for Emitter {
             wind: 0.0,
             collision: Collision::None,
             bounce: 0.4,
+            on_objects: false,
+            casts_shadow: false,
             texture: None,
             flipbook: Flipbook::default(),
             size_over_life: vec![[0.0, 1.0], [1.0, 1.0]],
@@ -479,6 +485,11 @@ pub struct Effect {
 }
 
 impl Effect {
+    /// Whether the particles of any of its emitters shade the world.
+    pub fn casts_shadow(&self) -> bool {
+        self.emitters.iter().any(|emitter| emitter.casts_shadow)
+    }
+
     /// The place of the emitter at whose particles' deaths those of the one at `at` are
     /// born. None for an emitter with births of its own, and for one that names no
     /// other such one.

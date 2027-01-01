@@ -72,6 +72,10 @@ cbuffer Frame : register(b0) {
     float4 cloudReuse;
     // How many fragments the pool of the transparent surfaces holds, then three unused.
     uint4 transparencyRoom;
+    // From the world to the map of the shadows of the particles, then the half width of
+    // what it covers in metres (zero without the map) and its depth in metres.
+    column_major float4x4 particleShadowProjection;
+    float4 particleShadow;
 };
 cbuffer ShadowPass : register(b3) { uint shadowSlice; }
 
@@ -137,6 +141,25 @@ float movingVisibility(float3 world) {
         }
     }
     return sum / 9;
+}
+
+// What the particles that cast shadows let through of the Sun: how much in the first
+// channel, and in the last how near to the Sun the nearest of them is.
+Texture2D<float4> particleShadowMap : register(t17);
+
+// How much of the Sun the particles let through to `world`. The particles do not ask
+// for it: they would shade themselves.
+float particleVisibility(float3 world) {
+    if (particleShadow.x <= 0) return 1;
+    float4 light = mul(particleShadowProjection, float4(world, 1));
+    float2 uv = light.xy * float2(0.5, -0.5) + 0.5;
+    if (any(uv < 0) || any(uv > 1)) return 1;
+    float4 cast = particleShadowMap.SampleLevel(cloudSampler, uv, 0);
+    // What stands nearer to the Sun than every particle is not in their shade, which
+    // comes in over half a metre below them.
+    float under = saturate((min(light.z, 1) - cast.a) * particleShadow.y * 2);
+    float edge = max(abs(2 * uv.x - 1), abs(2 * uv.y - 1));
+    return lerp(1, cast.r, under * (1 - smoothstep(0.85, 1, edge)));
 }
 
 float visibility(float3 world, float3 n) {
@@ -290,7 +313,8 @@ float3 shadeSurface(float3 world, float3 n, float3 base, float metal, float roug
     float3 color = 0;
     if (irradiance > 0.0 && dot(n, l) > 0.0) {
         color = surfaceResponse(l, v, n, base, metal, rough, specular, matteGround) * irradiance
-              * float3(1.0, 0.926, 0.82) * visibility(world + l * lift, n) * cloudVisibility(world) * sunlit;
+              * float3(1.0, 0.926, 0.82) * visibility(world + l * lift, n) * cloudVisibility(world)
+              * particleVisibility(world) * sunlit;
     }
     [branch] if (lightCount > 0) {
         color += entityLights(world, n, v, base, metal, rough, specular, matteGround, blades);

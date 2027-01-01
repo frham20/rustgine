@@ -8,9 +8,9 @@ use super::{
         CLOUD_SHADOW_SRV, CLOUD_SRV, COLOR_COPY_SRV, COLOR_RTV, COLOR_SRV, DEPTH_DSV,
         DEPTH_READ_DSV, GBUFFER_RTV, GBUFFER_SRV, GOD_RAYS_DIVISOR, GOD_RAYS_RTV, GOD_RAYS_SRV,
         GRASS_PICTURES, GRASS_PICTURES_SRV, GROUND_PAINT_SRV, GROUND_PICTURES, GROUND_PICTURES_SRV,
-        HORIZON_RTV, HORIZON_SIZE, HORIZON_SRV, LANDFORMS_SRV, MOVING_SHADOW_DSV, REACTIVE_RTV,
-        SAMPLE_STATE, SHADOW_DSV, SHADOW_SRV, TERRAIN_TEXTURES_SRV, UPSCALED_SRV, WATER_RTV,
-        WATER_SRV,
+        HORIZON_RTV, HORIZON_SIZE, HORIZON_SRV, LANDFORMS_SRV, MOVING_SHADOW_DSV,
+        PARTICLE_SHADOW_CLEAR, PARTICLE_SHADOW_RTV, REACTIVE_RTV, SAMPLE_STATE, SHADOW_DSV,
+        SHADOW_SRV, TERRAIN_TEXTURES_SRV, UPSCALED_SRV, WATER_RTV, WATER_SRV,
     },
     particles::{EffectFrame, Particles, Surroundings},
     presenter::Display,
@@ -31,7 +31,10 @@ use crate::{
         TERRAIN_TEXTURES_ROOT, WATER_CLOUDS_ROOT, WATER_SURFACE_ROOT,
     },
     profiler::{self, Bypass},
-    scene::{Animation, Frame, ModelInstance, SceneLight, MOVING_SHADOW_SIZE, SHADOW_CASCADES},
+    scene::{
+        Animation, Frame, ModelInstance, SceneLight, MOVING_SHADOW_SIZE, PARTICLE_SHADOW_SIZE,
+        SHADOW_CASCADES,
+    },
     terrain::vista::VistaKind,
     AppResult,
 };
@@ -606,13 +609,53 @@ impl World {
             return Ok(false);
         };
         let _zone = gpu.timing.zone(&gpu.list, "Particles: motion");
+        // What the last frame of this view saw, for the particles to collide with: its
+        // depth is still there.
+        let seen = (self.seen_depth).zip(self.targets.as_ref());
+        let depth = seen.map(|(_, targets)| &targets.depth);
+        if let Some(depth) = depth {
+            transition(&gpu.list, depth, D3D12_RESOURCE_STATE_DEPTH_WRITE, SRV);
+        }
         let around = Surroundings {
             frame,
             constants: self.slots[i].constants.GetGPUVirtualAddress(),
             heap: &self.srv,
             terrain: &self.scene.terrain,
+            seen: seen.map(|(seen, _)| seen),
         };
-        Ok(particles.simulate(&gpu.device, &gpu.list, i, around, effects)?)
+        let moved = particles.simulate(&gpu.device, &gpu.list, i, around, effects);
+        if let Some(depth) = depth {
+            transition(&gpu.list, depth, SRV, D3D12_RESOURCE_STATE_DEPTH_WRITE);
+        }
+        Ok(moved?)
+    }
+
+    /// Draws the particles that cast shadows into their map, as the Sun sees them.
+    unsafe fn particle_shadow_pass(&self, gpu: &Shared, i: usize) {
+        let list = &gpu.list;
+        let _zone = gpu.timing.zone(list, "Particles: shadows");
+        transition(
+            list,
+            &self.particle_shadow,
+            SAMPLE_STATE,
+            D3D12_RESOURCE_STATE_RENDER_TARGET,
+        );
+        let view = self.rtv.cpu(PARTICLE_SHADOW_RTV);
+        gpu.viewport(PARTICLE_SHADOW_SIZE, PARTICLE_SHADOW_SIZE);
+        list.OMSetRenderTargets(1, Some(&view), false, None);
+        list.ClearRenderTargetView(view, &PARTICLE_SHADOW_CLEAR, None);
+        if let Some(particles) = &self.particles {
+            let constants = self.slots[i].constants.GetGPUVirtualAddress();
+            particles.draw_shadows(list, i, constants, &self.srv);
+            // It took the bindings of the scene.
+            self.bind_scene(gpu, i);
+        }
+        transition(
+            list,
+            &self.particle_shadow,
+            D3D12_RESOURCE_STATE_RENDER_TARGET,
+            SAMPLE_STATE,
+        );
     }
 
     /// Whether the grass is drawn: not while a layer of the ground is lit up, nor while
@@ -752,6 +795,14 @@ impl World {
             frame.ground.highlight = u32::from(slot);
         }
         frame.configure_scenery(gpu.shadow_size);
+        let casters = gpu.effects.particles
+            && mode != RenderMode::WireframeOnly
+            && !Bypass::Particles.on()
+            && !Bypass::Shadows.on()
+            && (effects.instances.iter()).any(|instance| instance.effect.casts_shadow());
+        if casters {
+            frame.set_particle_shadow();
+        }
         let marches = clouds && mode != RenderMode::WireframeOnly;
         let past = self.cloud_past.filter(|_| marches);
         let next_past = frame.reuse_clouds(past);
@@ -908,6 +959,9 @@ impl World {
         }
         let particles =
             self.move_particles(gpu, i, &frame, effects)? && mode != RenderMode::WireframeOnly;
+        if frame.shades_by_particles() {
+            self.particle_shadow_pass(gpu, i);
+        }
         if particles {
             let targets = self.targets.as_mut().unwrap();
             targets.need_reactive(&gpu.device, &self.rtv)?;
@@ -921,6 +975,7 @@ impl World {
         list.SetGraphicsRootDescriptorTable(HORIZON_ROOT, self.srv.gpu(HORIZON_SRV));
         gpu.timing.split(list, Section::Shadows);
         self.scene_pass(gpu, targets, i, mode, &frame, glass, particles);
+        self.seen_depth = Some(frame.view_projection);
         let picture = targets.picture;
         if self.upscaling.is_some() {
             let _zone = gpu.timing.zone(list, "Upscaling");

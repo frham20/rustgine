@@ -9,7 +9,9 @@
 mod pictures;
 
 use self::pictures::Pictures;
-use super::layout::{CLOUD_SHADOW_SRV, DEPTH_SRV, HORIZON_SRV, PARTICLE_PICTURES, SHADOW_SRV};
+use super::layout::{
+    CLOUD_SHADOW_SRV, DEPTH_SRV, HORIZON_SRV, PARTICLE_PICTURES, PARTICLE_SHADOW_FORMAT, SHADOW_SRV,
+};
 use crate::{
     gpu::{
         buffer, buffer_with_flags, drew, label, transition, uav_barrier, upload, Descriptors,
@@ -34,6 +36,7 @@ use windows::{
     Win32::Graphics::{
         Direct3D::{D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST, D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP},
         Direct3D12::*,
+        Dxgi::Common::DXGI_FORMAT_UNKNOWN,
     },
 };
 
@@ -112,6 +115,9 @@ pub(super) struct Surroundings<'a> {
     pub constants: u64,
     pub heap: &'a Descriptors,
     pub terrain: &'a Terrain,
+    /// The view projection of the frame whose depth `DEPTH_SRV` holds, readable by
+    /// compute shaders, if it holds one: what particles collide with.
+    pub seen: Option<[f32; 16]>,
 }
 
 /// As the cbuffer `Emitter` of the shader.
@@ -137,6 +143,10 @@ struct EmitterConstants {
     carried: [f32; 4],
     spins: [[f32; 4]; CURVE_SAMPLES / 4],
     spare: [[f32; 4]; 5],
+    /// The camera of the depth that particles collide with, and its inverse.
+    seen: [f32; 16],
+    unseen: [f32; 16],
+    room: [[f32; 4]; 8],
 }
 
 /// As `Field` of the shader.
@@ -168,7 +178,7 @@ impl FieldData {
 }
 
 const CONSTANTS_BYTES: u64 = size_of::<EmitterConstants>() as u64;
-const _: () = assert!(CONSTANTS_BYTES == 768);
+const _: () = assert!(CONSTANTS_BYTES == 1024);
 
 /// What an emitter of an entity keeps from one frame to the next.
 struct Live {
@@ -219,6 +229,8 @@ struct Work {
     covers: bool,
     /// Whether they are rocks, which `draw_solid` draws and `draw` does not.
     solid: bool,
+    /// Whether `draw_shadows` draws them.
+    shades: bool,
     /// For one born from the deaths of another: the key of that one, and its first slot
     /// once every emitter has its own.
     parent: Option<(u64, usize)>,
@@ -248,6 +260,8 @@ struct Pipelines {
     draw: ID3D12PipelineState,
     /// That of the emitters of `Facing::Solid`.
     debris: ID3D12PipelineState,
+    /// The particles seen from the Sun, into the map of their shadows.
+    shadow: ID3D12PipelineState,
 }
 
 /// A buffer of the GPU that compute shaders write and the draw reads, made when it is
@@ -332,7 +346,7 @@ unsafe fn signature(device: &ID3D12Device) -> Result<ID3D12RootSignature> {
         table(&shadows, all),
         table(&cloud_shadow, all),
         table(&horizon, all),
-        table(&depth, pixel),
+        table(&depth, all),
         terrain_surface_table(),
         table(&pictures, pixel),
         in_space(D3D12_ROOT_PARAMETER_TYPE_SRV, 4, 2),
@@ -479,6 +493,27 @@ unsafe fn pipelines(device: &ID3D12Device, root: &ID3D12RootSignature) -> Result
     desc.PS = shader!("debris_ps");
     desc.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ALL;
     let debris = device.CreateGraphicsPipelineState(&desc);
+    // The map of the shadows multiplies what each particle lets through, and keeps in its
+    // alpha the depth that is the nearest to the Sun, whatever their order.
+    let cast = D3D12_RENDER_TARGET_BLEND_DESC {
+        SrcBlend: D3D12_BLEND_ZERO,
+        DestBlend: D3D12_BLEND_SRC_COLOR,
+        DestBlendAlpha: D3D12_BLEND_ONE,
+        BlendOpAlpha: D3D12_BLEND_OP_MIN,
+        ..color
+    };
+    desc.VS = shader!("particle_shadow_vs");
+    desc.PS = shader!("particle_shadow_ps");
+    desc.BlendState = D3D12_BLEND_DESC {
+        RenderTarget: [cast; 8],
+        ..Default::default()
+    };
+    desc.DepthStencilState = D3D12_DEPTH_STENCIL_DESC::default();
+    desc.DSVFormat = DXGI_FORMAT_UNKNOWN;
+    desc.NumRenderTargets = 1;
+    desc.RTVFormats = Default::default();
+    desc.RTVFormats[0] = PARTICLE_SHADOW_FORMAT;
+    let shadow = device.CreateGraphicsPipelineState(&desc);
     ManuallyDrop::drop(&mut desc.pRootSignature);
     Ok(Pipelines {
         simulate: compute(shader!("particle_simulate"))?,
@@ -489,6 +524,7 @@ unsafe fn pipelines(device: &ID3D12Device, root: &ID3D12RootSignature) -> Result
         sort_pass: compute(shader!("particle_sort_pass"))?,
         draw: draw?,
         debris: debris?,
+        shadow: shadow?,
     })
 }
 
@@ -628,6 +664,9 @@ fn constants(
         ],
         spins: fours(&emitter.spin_over_life),
         spare: [[0.0; 4]; 5],
+        seen: [0.0; 16],
+        unseen: [0.0; 16],
+        room: [[0.0; 4]; 8],
     }
 }
 
@@ -868,6 +907,14 @@ impl Particles {
             // They may blow its particles that far.
             reach += farther;
             values.look[3] = mask as f32;
+            let on_objects = emitter.on_objects
+                && emitter.collision != Collision::None
+                && emitter.facing != Facing::Solid;
+            if let Some(seen) = around.seen.filter(|_| on_objects) {
+                values.spare[2][0] = 1.0;
+                values.seen = seen;
+                values.unseen = Mat4::from_cols_array(&seen).inverse().to_cols_array();
+            }
             if parent.is_some() {
                 values.spare[0] = [
                     emitter.burst as f32,
@@ -899,6 +946,10 @@ impl Particles {
                 draw: around.frame.sees_ball(centre, reach),
                 covers: emitter.blend == Blend::Alpha && emitter.facing != Facing::Solid,
                 solid: emitter.facing == Facing::Solid,
+                // A ribbon is too thin to shade anything.
+                shades: emitter.casts_shadow
+                    && emitter.facing != Facing::Ribbon
+                    && around.frame.in_particle_shadow(centre, reach),
                 parent: parent.map(|parent| (instance.key, parent)),
                 parent_base: 0,
             });
@@ -912,7 +963,7 @@ impl Particles {
                 match self.live.get(&key) {
                     Some(parent) => work.parent_base = parent.base,
                     // It has no slots, so there is no death to be born from.
-                    None => (work.simulate, work.draw) = (false, false),
+                    None => (work.simulate, work.draw, work.shades) = (false, false, false),
                 }
             }
         }
@@ -934,6 +985,7 @@ impl Particles {
             around.terrain.bind_compute(list, GROUND_ROOT);
             let fields = self.fields[frame_index].GetGPUVirtualAddress();
             list.SetComputeRootShaderResourceView(FIELDS_ROOT, fields);
+            list.SetComputeRootDescriptorTable(DEPTH_ROOT, around.heap.gpu(DEPTH_SRV));
             list.SetPipelineState(&self.pipelines.simulate);
             // Those born from others after them, which see who just died.
             for born in [false, true] {
@@ -1113,7 +1165,32 @@ impl Particles {
         }
     }
 
-    /// What both draws read, but for the depth of the scene.
+    /// Draws what `simulate` moved that casts shadows into the map of them, which is bound
+    /// and cleared, seen from the Sun. The shadow maps must be as the draws find them.
+    /// The root signature and what was bound to it are lost.
+    pub unsafe fn draw_shadows(
+        &self,
+        list: &ID3D12GraphicsCommandList,
+        frame_index: usize,
+        constants: u64,
+        heap: &Descriptors,
+    ) {
+        let casters = || self.work.iter().enumerate().filter(|(_, w)| w.shades);
+        let (Some(slots), true) = (&self.slots, casters().next().is_some()) else {
+            return;
+        };
+        self.bind_draw(list, frame_index, constants, heap, slots);
+        list.SetPipelineState(&self.pipelines.shadow);
+        list.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
+        for (at, work) in casters() {
+            let given = [work.base, at as u32, u32::from(work.solid), 0];
+            list.SetGraphicsRoot32BitConstants(GIVEN_ROOT, 4, given.as_ptr().cast(), 0);
+            drew();
+            list.DrawInstanced(4, work.capacity, 0, 0);
+        }
+    }
+
+    /// What the draws read, but for the depth of the scene.
     unsafe fn bind_draw(
         &self,
         list: &ID3D12GraphicsCommandList,

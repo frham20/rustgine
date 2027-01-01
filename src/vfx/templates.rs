@@ -158,6 +158,7 @@ impl Effect {
             },
             wind: 0.4,
             collision: Collision::Bounce,
+            on_objects: true,
             opacity_over_life: vec![[0.0, 1.0], [0.7, 1.0], [1.0, 0.0]],
             color_over_life: vec![[0.0, 1.0, 0.6, 0.2], [1.0, 1.0, 0.25, 0.03]],
             intensity: 12.0,
@@ -190,6 +191,7 @@ impl Effect {
             blend: Blend::Alpha,
             lit: true,
             sprite: Sprite::Puff,
+            casts_shadow: true,
             distance_m: 400.0,
             ..Emitter::default()
         };
@@ -234,6 +236,7 @@ fn chimney_smoke() -> Effect {
         blend: Blend::Alpha,
         lit: true,
         sprite: Sprite::Puff,
+        casts_shadow: true,
         distance_m: 600.0,
         ..Emitter::default()
     };
@@ -259,6 +262,7 @@ fn sparks() -> Effect {
         gravity: 9.8,
         drag: 0.4,
         collision: Collision::Bounce,
+        on_objects: true,
         opacity_over_life: vec![[0.0, 1.0], [0.6, 1.0], [1.0, 0.0]],
         color_over_life: vec![
             [0.0, 0.85, 0.92, 1.0],
@@ -315,6 +319,7 @@ fn dust() -> Effect {
         blend: Blend::Alpha,
         lit: true,
         sprite: Sprite::Puff,
+        casts_shadow: true,
         distance_m: 300.0,
         ..Emitter::default()
     };
@@ -369,6 +374,7 @@ fn explosion() -> Effect {
         blend: Blend::Alpha,
         lit: true,
         sprite: Sprite::Puff,
+        casts_shadow: true,
         distance_m: 600.0,
         ..blast("Smoke", 60)
     };
@@ -402,6 +408,7 @@ fn explosion() -> Effect {
         gravity: 9.8,
         drag: 0.5,
         collision: Collision::Bounce,
+        on_objects: true,
         opacity_over_life: vec![[0.0, 1.0], [0.7, 1.0], [1.0, 0.0]],
         color_over_life: vec![[0.0, 1.0, 0.7, 0.3], [1.0, 1.0, 0.2, 0.02]],
         intensity: 14.0,
@@ -426,6 +433,7 @@ fn explosion() -> Effect {
         color_over_life: vec![[0.0, 0.17, 0.13, 0.09]],
         facing: Facing::Solid,
         lit: true,
+        casts_shadow: true,
         distance_m: 400.0,
         ..blast("Debris", 45)
     };
@@ -458,6 +466,7 @@ fn fountain() -> Effect {
         drag: 0.1,
         wind: 0.15,
         collision: Collision::Die,
+        on_objects: true,
         opacity_over_life: vec![[0.0, 0.8], [0.8, 0.5], [1.0, 0.0]],
         color_over_life: vec![[0.0, 0.7, 0.82, 0.9]],
         blend: Blend::Alpha,
@@ -530,6 +539,7 @@ fn rain() -> Effect {
         drag: 1.1,
         wind: 1.0,
         collision: Collision::Die,
+        on_objects: true,
         opacity_over_life: vec![[0.0, 0.0], [0.08, 0.45], [1.0, 0.45]],
         color_over_life: vec![[0.0, 0.62, 0.68, 0.76]],
         blend: Blend::Alpha,
@@ -578,6 +588,7 @@ fn snow() -> Effect {
         },
         wind: 1.0,
         collision: Collision::Die,
+        on_objects: true,
         opacity_over_life: vec![[0.0, 0.0], [0.1, 0.85], [0.85, 0.85], [1.0, 0.0]],
         color_over_life: vec![[0.0, 0.9, 0.92, 0.96]],
         blend: Blend::Alpha,

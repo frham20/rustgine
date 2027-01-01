@@ -21,6 +21,7 @@
 | 4 | Grass generation (compute) | `Grass::prepare` | `grass_generate.hlsl` | grass off | `grass_gen` |
 | 5 | Shadow cascades (4), then the map of what moves | `shadow_pass`, `moving_shadow_pass` | `terrain_vs`, `land_vs`, `model_vs`, `model_scattered_vs` | Sun below horizon, wireframe only, or what each map holds is kept | `shadows` |
 | 6 | Cloud shadow map, 256² `R8` | `cloud_shadow_pass` | `cloud_shadow_ps` | Sun below horizon, shadow samples 0 | `shadows` |
+| 6a | Particles of the effects moved (compute), then those that cast [shadows](VFX.md#shadows) drawn from the Sun into a map of 1024² | `move_particles`, `particle_shadow_pass` | `particle_simulate`, `particle_shadow_vs` / `_ps` | no effect in the scene; the map: no caster, Sun below horizon, wireframe only | `shadows` |
 | 6b | Haze at the horizon, a table of 128 × 64 by the angle from the Sun and the height of the view: `horizonRadiance` reads it in passes 10 to 12 instead of marching the air at each pixel | `horizon_pass` | `horizon_table_ps` | wireframe only | `shadows` |
 | 7 | G-buffer: ranges, trees, models | `scene_pass` → `RenderScene::draw_objects` | `land_ps`, `model_ps`, `model_cutout_ps` (the models of the biomes are drawn with the forest) | | `surfaces` |
 | 8 | G-buffer: grass | `Grass::draw` | `grass.hlsl` | grass off | `grass` |
@@ -127,7 +128,7 @@ Main graphics root signature (`pipeline.rs`, `signature`):
 | 0 | | CBV `b0`: `Frame` |
 | 1 | `PASS_CONSTANT_ROOT` | one constant `b1` (projection, draw flags, bloom level size or count, cloud shadow size) |
 | 2 | | table `t0` (scene colour, cloud layer, bloom source) |
-| 3 | | table `t1` shadow array, `t20` shadow map of what moves |
+| 3 | | table `t1` shadow array, `t20` shadow map of what moves, `t17` shadow map of the particles |
 | 4 | `GRASS_PATCHES_ROOT`, `ROAD_SECTIONS_ROOT`, `WATER_VERTICES_ROOT` | root SRV `t2` (grass patches, tree instances, places of the models, sections of the roads or vertices of the lakes and rivers) |
 | 5 | `TERRAIN_PATCHES_ROOT` | root SRV `t7`: the patches of the ground of the view being drawn, or those of its water |
 | 6 | `TERRAIN_SURFACE_ROOT` | table `t3`, `t4`: the heights and the normals of the ground, for every stage, bound for the whole frame |

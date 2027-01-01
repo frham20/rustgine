@@ -665,6 +665,14 @@ impl Fields<'_> {
             &mut emitter.collision,
         );
         tooltip(ui, "What a particle does on the ground and the sea.");
+        if emitter.collision != Collision::None {
+            self.flag("Hits objects", "on_objects", &mut emitter.on_objects);
+            tooltip(
+                ui,
+                "Models, vehicles and trees too, as far as the view shows them: not what \
+                 is hidden, and not for solid particles.",
+            );
+        }
         if emitter.collision == Collision::Bounce {
             self.number(
                 "Bounce keeps",
@@ -743,6 +751,14 @@ impl Fields<'_> {
             ui,
             "Lit by the Sun, the sky and the lights, instead of shining by itself.",
         );
+        if emitter.facing != Facing::Ribbon {
+            self.flag("Casts shadows", "casts_shadow", &mut emitter.casts_shadow);
+            tooltip(
+                ui,
+                "Shades the ground and what stands under the particles from the Sun, near \
+                 the camera: for smoke, dust and debris. Particles are not shaded by it.",
+            );
+        }
         label(ui, self.column, "Picture");
         choose(ui, &self.id("sprite"), &SPRITES, &mut emitter.sprite);
         heading(ui, "Texture");

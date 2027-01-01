@@ -16,7 +16,7 @@ Remove an entry in the commit that fixes it.
 * A change of the cutout of a material does not change the coverage that the mip levels of its texture keep: that is a setting of the texture.
 * Transparent materials cast no shadow, and clouds, depth of field and the beams of sunlight ignore them: they take what is behind. The water does not mirror them. Billboards and voxels draw them opaque, and the previews of the Asset Library blend them in the order of the mesh, the far faces of two-sided ones first.
 * Moving the running window between an HDR and an SDR screen has not been verified.
-* The particles of the effects cast no shadow, and pass through lakes, rivers, roads and models ([VFX](VFX.md#limits)).
+* The particles of the effects shade each other with nothing, and pass through the lakes, rivers, roads and models that the view does not show ([VFX](VFX.md#limits)).
 
 ## Robustness
 

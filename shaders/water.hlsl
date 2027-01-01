@@ -218,7 +218,8 @@ float4 water_ps(float4 position : SV_Position) : SV_Target {
     // Where the ray meets the land, the Sun is hidden behind it.
     float3 glitter = sunGlitter(n, view, waterRoughness(meters)) * (trace.hit ? 1 - trace.fade : 1);
     [branch] if (any(glitter > 0.001)) {
-        float sunlit = visibility(world, float3(0, 1, 0)) * sunOnWater(world);
+        float sunlit = visibility(world, float3(0, 1, 0)) * sunOnWater(world)
+                     * particleVisibility(world);
         color += glitter * (sunlit * behindClouds * waterReflection.z * 0.7
                             * (1 - 0.8 * aerosolHaze(camera.xyz, world)));
     }
@@ -231,7 +232,8 @@ float4 water_ps(float4 position : SV_Position) : SV_Target {
     if (foam > 0) {
         float detail = 1 - smoothstep(90, 760, distance(world, camera.xyz));
         foam *= 0.35 + 0.65 * detail * mottling(world.xz * 0.45);
-        float sunlit = sun.y > 0.025 ? visibility(world, float3(0, 1, 0)) * cloudVisibility(world) : 0;
+        float sunlit = sun.y > 0.025 ? visibility(world, float3(0, 1, 0)) * cloudVisibility(world)
+                     * particleVisibility(world) : 0;
         float3 foamColor = aerialColor(camera.xyz, world, 0.55 * daylightFill() * (0.48 + 0.52 * sunlit), horizon);
         color = lerp(color, foamColor, foam);
     }

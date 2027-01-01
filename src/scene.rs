@@ -27,6 +27,12 @@ pub const SHADOW_CASCADES: usize = 4;
 pub const SHADOW_BOX: f32 = 1.02;
 /// Texels a side of the shadow map of what moves (`renderer/models/moving.rs`).
 pub const MOVING_SHADOW_SIZE: u32 = 1024;
+/// The map of the shadows of the particles, and half the width of the box around the
+/// camera that it covers, in metres.
+pub const PARTICLE_SHADOW_SIZE: u32 = 1024;
+const PARTICLE_SHADOW_RANGE_M: f32 = 96.0;
+/// How far toward the Sun and away from it the box reaches.
+const PARTICLE_SHADOW_DEPTH_M: f32 = 500.0;
 /// How many lights the lighting pass takes in one frame. Kept equal by hand to
 /// the size of `lights` in `lighting.hlsli`.
 pub const MAX_LIGHTS: usize = 32;
@@ -446,6 +452,11 @@ pub struct Frame {
     cloud_reuse: [f32; 4],
     /// `TransparencyQuality::room`, then three unused.
     pub transparency_room: [u32; 4],
+    /// From the world to the map of the shadows of the particles.
+    particle_shadow_projection: [f32; 16],
+    /// The half width of what that map covers in metres, zero without the map, then its
+    /// depth in metres and two unused.
+    particle_shadow: [f32; 4],
     /// `view_projection` without the jitter of the upscaling. No shader reads it: it
     /// tells what stands still, and it draws what goes over the upscaled picture.
     pub steady_view_projection: [f32; 16],
@@ -721,6 +732,8 @@ impl Frame {
             cloud_previous: [0.0; 16],
             cloud_reuse: [0.0, 0.0, 0.0, -1.0],
             transparency_room: [0; 4],
+            particle_shadow_projection: [0.0; 16],
+            particle_shadow: [0.0; 4],
             steady_view_projection: view_projection.to_cols_array(),
         }
     }
@@ -936,6 +949,46 @@ impl Frame {
     pub fn light_center(&self) -> Vec3 {
         let [x, y, z, _] = self.camera;
         self.light_basis().transform_point3(Vec3::new(x, y, z))
+    }
+
+    /// Makes the box of the map of the shadows of the particles, around the camera and
+    /// along the Sun. Nothing is shaded by particles in a frame without this, nor while
+    /// the Sun is down.
+    pub fn set_particle_shadow(&mut self) {
+        if self.sun[1] <= 0.02 {
+            return;
+        }
+        let center = self.light_center();
+        let extent = PARTICLE_SHADOW_RANGE_M;
+        // Snapped to its texels, so that they stay still while the camera moves.
+        let texel = 2.0 * extent / PARTICLE_SHADOW_SIZE as f32;
+        let x = (center.x / texel).round() * texel;
+        let y = (center.y / texel).round() * texel;
+        let projection = Mat4::orthographic_rh(
+            x - extent,
+            x + extent,
+            y - extent,
+            y + extent,
+            -center.z - PARTICLE_SHADOW_DEPTH_M,
+            -center.z + PARTICLE_SHADOW_DEPTH_M,
+        );
+        self.particle_shadow_projection = (projection * self.light_basis()).to_cols_array();
+        self.particle_shadow = [extent, 2.0 * PARTICLE_SHADOW_DEPTH_M, 0.0, 0.0];
+    }
+
+    /// Whether the frame has a map of the shadows of the particles.
+    pub fn shades_by_particles(&self) -> bool {
+        self.particle_shadow[0] > 0.0
+    }
+
+    /// Whether a ball of `radius` at `centre` can be in that map.
+    pub fn in_particle_shadow(&self, centre: Vec3, radius: f32) -> bool {
+        if !self.shades_by_particles() {
+            return false;
+        }
+        let projection = Mat4::from_cols_array(&self.particle_shadow_projection);
+        let at = projection.project_point3(centre);
+        at.x.abs().max(at.y.abs()) <= 1.0 + radius / self.particle_shadow[0]
     }
 
     /// The outer radius of each shadow cascade, in metres.

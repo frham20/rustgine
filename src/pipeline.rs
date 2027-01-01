@@ -213,8 +213,8 @@ unsafe fn signature(device: &ID3D12Device) -> Result<ID3D12RootSignature> {
             },
         },
     };
-    // The shadow cascades, then the shadow map of what moves.
-    let shadows = [(1, 0), (20, 1)].map(|(register, offset)| D3D12_DESCRIPTOR_RANGE {
+    // The shadow cascades, the shadow map of what moves, then that of the particles.
+    let shadows = [(1, 0), (20, 1), (17, 2)].map(|(register, offset)| D3D12_DESCRIPTOR_RANGE {
         RangeType: D3D12_DESCRIPTOR_RANGE_TYPE_SRV,
         NumDescriptors: 1,
         BaseShaderRegister: register,
