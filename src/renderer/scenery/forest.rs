@@ -357,7 +357,9 @@ pub(super) fn scatter_undergrowth(
             let models = (ground.biomes.iter().enumerate())
                 .filter_map(|(slot, biome)| Some((shares[slot], biome.as_ref()?)))
                 .flat_map(|(share, biome)| {
-                    (biome.undergrowth.iter()).map(move |bush| share * bush.density.max(0.0))
+                    // What its density and the bound of all the ground make of the covers.
+                    let part = share * biome.undergrowth_cover() / biome.bush_covers().max(1e-6);
+                    (biome.undergrowth.iter()).map(move |bush| part * bush.density.max(0.0))
                 });
             let mut left = (mix(colony ^ 31) >> 8) as f32 / 16_777_216.0;
             left *= models.clone().sum::<f32>();

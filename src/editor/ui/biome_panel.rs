@@ -8,8 +8,9 @@ use crate::{
     biomes::biome::{
         GrassLook, Plant, PlantShape, Skin, DEFAULT_TREE_DENSITY, MAX_ATLAS_CELLS,
         MAX_DENSITY_PERCENT, MAX_FOREST_DENSITY, MAX_HEIGHT_PERCENT, MAX_PATCH_M,
-        MAX_PLANT_HEIGHT_M, MAX_PLANT_WIDTH_M, MAX_SCALE, MAX_TREE_DENSITY, MIN_HEIGHT_PERCENT,
-        MIN_PATCH_M, MIN_PLANT_HEIGHT_M, MIN_PLANT_WIDTH_M, MIN_SCALE,
+        MAX_PLANT_HEIGHT_M, MAX_PLANT_WIDTH_M, MAX_SCALE, MAX_TREE_DENSITY,
+        MAX_UNDERGROWTH_DENSITY, MIN_HEIGHT_PERCENT, MIN_PATCH_M, MIN_PLANT_HEIGHT_M,
+        MIN_PLANT_WIDTH_M, MIN_SCALE,
     },
     ecs::id::ModelId,
     editor::{
@@ -28,7 +29,7 @@ pub fn draw(ui: &Ui, state: &mut EditorState, error: &mut Option<String>) {
             return;
         }
         let mut added = None;
-        let column = value_column(ui, &["Forest density", "Atlas columns"]);
+        let column = value_column(ui, &["Undergrowth density", "Atlas columns"]);
         if section(ui, "Biome", true) {
             general(ui, column, state);
         }
@@ -71,6 +72,23 @@ fn general(ui: &Ui, column: f32, state: &mut EditorState) {
     let trees: f32 = biome.trees.iter().map(|tree| tree.density).sum();
     if biome.forest_density * trees > 1.0 {
         ui.text_dim("The forest is full: more density only changes the proportions.");
+    }
+    label(ui, column, "Undergrowth density");
+    slider(
+        ui,
+        "##undergrowth_density",
+        0.0,
+        MAX_UNDERGROWTH_DENSITY,
+        "%.2f",
+        &mut biome.undergrowth_density,
+    );
+    tooltip(
+        ui,
+        "Multiplies the covers of all the bushes of the undergrowth: 1 leaves them as \
+         they are, 0 grows none. The forest density does not change them.",
+    );
+    if biome.undergrowth_density * biome.bush_covers() > 1.0 {
+        ui.text_dim("The undergrowth covers all the ground: more density changes nothing.");
     }
 }
 
