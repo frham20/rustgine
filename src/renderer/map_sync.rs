@@ -334,8 +334,8 @@ impl Stage<'_> {
         }
         if same_models {
             // The forest is sown again once the edits pause, when they change how it is.
-            if self.world.scene.terrain.set_ground(ground) && self.world.scene.terrain.map().forest
-            {
+            // The test patch has no automatic forest, but its undergrowth follows.
+            if self.world.scene.terrain.set_ground(ground) {
                 self.world.map_sync.resow = true;
                 self.world.map_sync.edited = Instant::now();
             }
