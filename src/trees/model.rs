@@ -1,10 +1,11 @@
 //! The mesh of a tree: its trunk and branches as tubes, and its foliage as textured
 //! cards. Here grows a conifer, with its sprays of needles as pairs of cards; a
-//! broadleaf grows in `broadleaf.rs`.
+//! broadleaf grows in `broadleaf.rs` and a shrub in `shrub.rs`.
 
 use super::{
     broadleaf,
     params::{ConiferParams, TreeParams},
+    shrub,
     texture::{Random, BARK_TILE_M},
 };
 use glam::{Vec2, Vec3};
@@ -84,6 +85,8 @@ pub struct TreeMesh {
     pub foliage_start: usize,
     /// The trunk and the branches as lines, for the skeleton view.
     pub skeleton: Vec<Vec<Vec3>>,
+    /// How many of the lines, the first ones, are trunks or stems.
+    pub trunk_lines: usize,
     pub min: Vec3,
     pub max: Vec3,
 }
@@ -271,6 +274,7 @@ pub fn generate(params: &TreeParams, detail: Detail) -> TreeMesh {
     match params {
         TreeParams::Conifer(params) => conifer(params, detail),
         TreeParams::Broadleaf(params) => broadleaf::generate(params, detail),
+        TreeParams::Shrub(params) => shrub::generate(params, detail),
     }
 }
 
@@ -452,7 +456,7 @@ fn conifer(params: &ConiferParams, detail: Detail) -> TreeMesh {
         );
     }
 
-    assemble(bark, needles, branch_start, skeleton)
+    assemble(bark, needles, branch_start, skeleton, 1)
 }
 
 /// One mesh of the bark and the foliage of a tree.
@@ -461,6 +465,7 @@ pub(super) fn assemble(
     mut foliage: Part,
     branch_start: usize,
     skeleton: Vec<Vec<Vec3>>,
+    trunk_lines: usize,
 ) -> TreeMesh {
     let mut vertices = bark.vertices;
     let foliage_offset = vertices.len() as u32;
@@ -478,6 +483,7 @@ pub(super) fn assemble(
         branch_start,
         foliage_start,
         skeleton,
+        trunk_lines,
         min,
         max,
     }

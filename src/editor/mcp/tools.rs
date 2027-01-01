@@ -109,8 +109,21 @@ fn asset_values() -> Vec<(&'static str, Value)> {
         (
             "preset",
             choice(
-                &["Pine", "Spruce", "Fir", "Larch", "Birch", "Maple"],
-                "Tree: start from this tree, before params.",
+                &[
+                    "Pine",
+                    "Spruce",
+                    "Fir",
+                    "Larch",
+                    "Birch",
+                    "Maple",
+                    "Juniper",
+                    "Willow",
+                    "Dogwood",
+                    "Blueberry",
+                    "Rose",
+                    "Sumac",
+                ],
+                "Tree: start from this tree or shrub, before params.",
             ),
         ),
         (

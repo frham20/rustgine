@@ -1,10 +1,10 @@
 //! `.tree.toml`: the parameters of a tree, which grow the same tree again, and the
 //! materials of the library that it wears. A file says `kind = "broadleaf"` for a
-//! broadleaf; without it the tree is a conifer. A value that the file lacks is that of the
-//! default tree of its kind (the Pine or the Birch preset), and one out of its range comes
-//! back into it.
+//! broadleaf and `kind = "shrub"` for a shrub; without it the tree is a conifer. A value
+//! that the file lacks is that of the default tree of its kind (the Pine, Birch or Dogwood
+//! preset), and one out of its range comes back into it.
 
-use super::params::{BroadleafParams, ConiferParams, Field, TreeParams};
+use super::params::{BroadleafParams, ConiferParams, Field, ShrubParams, TreeParams};
 use crate::{
     ecs::id::MaterialId,
     text_file::{self, Reader},
@@ -17,6 +17,7 @@ const VERSION: u32 = 1;
 const KIND_KEY: &str = "kind";
 const CONIFER: &str = "conifer";
 const BROADLEAF: &str = "broadleaf";
+const SHRUB: &str = "shrub";
 /// The keys of the materials of the trunk and of the branches, absent without one.
 const MATERIAL_KEYS: [&str; 2] = ["trunk_material", "branch_material"];
 /// The keys of files of when the map grew the trees: the identity that biomes named one
@@ -32,8 +33,13 @@ const DROPPED_KEYS: [&str; 5] = [
 fn document(tree: &TreeParams) -> DocumentMut {
     let mut out = text_file::new(VERSION);
     // Left out for a conifer, as in the files from before there were broadleaves.
-    if let TreeParams::Broadleaf(_) = tree {
-        out[KIND_KEY] = text_file::text(BROADLEAF);
+    let kind = match tree {
+        TreeParams::Conifer(_) => None,
+        TreeParams::Broadleaf(_) => Some(BROADLEAF),
+        TreeParams::Shrub(_) => Some(SHRUB),
+    };
+    if let Some(kind) = kind {
+        out[KIND_KEY] = text_file::text(kind);
     }
     let mut copy = *tree;
     copy.visit(&mut |key, field| out[key] = text_file::field(&field));
@@ -50,7 +56,8 @@ fn decode(document: &DocumentMut) -> Result<TreeParams, String> {
     let mut tree = match file.text(KIND_KEY)? {
         None | Some(CONIFER) => TreeParams::Conifer(ConiferParams::default()),
         Some(BROADLEAF) => TreeParams::Broadleaf(BroadleafParams::BIRCH),
-        Some(_) => return Err(file.wrong(KIND_KEY, "\"conifer\" or \"broadleaf\"")),
+        Some(SHRUB) => TreeParams::Shrub(ShrubParams::DOGWOOD),
+        Some(_) => return Err(file.wrong(KIND_KEY, "\"conifer\", \"broadleaf\" or \"shrub\"")),
     };
     let mut failed = Ok(());
     let mut read = |key: &str, field: Field| {
@@ -106,5 +113,8 @@ mod tests {
 
         let maple = TreeParams::Broadleaf(BroadleafParams::MAPLE);
         assert_eq!(read(&document(&maple).to_string()), Ok(maple));
+
+        let rose = TreeParams::Shrub(ShrubParams::ROSE);
+        assert_eq!(read(&document(&rose).to_string()), Ok(rose));
     }
 }
