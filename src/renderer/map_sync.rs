@@ -306,7 +306,7 @@ impl Stage<'_> {
         }
         // The forest follows the biomes of what is painted.
         let map = self.world.scene.terrain.map();
-        if !map.forest || !map.ground.has_trees() {
+        if !map.forest || !map.ground.has_flora() {
             return Ok(());
         }
         let texel = map.side_m() / paint.side() as f32;
@@ -409,8 +409,22 @@ impl Stage<'_> {
                 Ok(())
             })?;
         }
+        // The undergrowth is only sown around the camera, which may have moved.
+        let scene = &self.world.scene;
+        let moved = scene.scenery.undergrowth_due(scene.terrain.map());
+        if moved {
+            self.submit(|device, list, staging, scene| {
+                scene.scenery.follow_camera(
+                    device,
+                    list,
+                    staging,
+                    &scene.terrain,
+                    scene.water.as_deref(),
+                )
+            })?;
+        }
         let sync = &self.world.map_sync;
-        Ok(sync.water.is_some() || sync.resow || !sync.changes.is_empty())
+        Ok(moved || sync.water.is_some() || sync.resow || !sync.changes.is_empty())
     }
 
     /// Submits commands between frames without waiting for them. The queue runs

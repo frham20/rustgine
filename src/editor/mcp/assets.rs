@@ -10,14 +10,14 @@ use super::{
 };
 use crate::{
     biomes::biome::{
-        Biome, GrassLook, Plant, PlantShape, Skin, DEFAULT_TREE_DENSITY, MAX_ATLAS_CELLS,
-        MAX_PLANTS,
+        Biome, BiomeTree, GrassLook, Plant, PlantShape, Skin, DEFAULT_TREE_DENSITY,
+        MAX_ATLAS_CELLS, MAX_PLANTS,
     },
     cache,
     ecs::{component::Model as ModelComponent, id::ModelId},
     editor::{
         asset_tree::FolderId,
-        assets::{model_for, Asset},
+        assets::{bush_for, model_for, Asset},
         file_name::same_name,
         tree_editor,
         ui::{model_panel, Workspace},
@@ -202,22 +202,27 @@ fn tree_value(state: &EditorState, mut params: TreeParams) -> Value {
 }
 
 fn biome_value(state: &EditorState, biome: &Biome) -> Value {
+    // The density of an entry of the undergrowth is the share of the ground that it covers.
+    let entry_value = |entry: &BiomeTree, density: &str| {
+        let model = state.models.name(entry.model);
+        let mut value = json!({
+            "name": entry.name,
+            "model": model,
+            "scale_min": rounded(entry.scale_min),
+            "scale_max": rounded(entry.scale_max),
+        });
+        value[density] = json!(rounded(entry.density));
+        // Its model was deleted from the library, so the forest grows nothing of it.
+        if model.is_none() {
+            value["missing"] = json!(true);
+        }
+        value
+    };
     let models: Vec<Value> = (biome.trees.iter())
-        .map(|entry| {
-            let model = state.models.name(entry.model);
-            let mut value = json!({
-                "name": entry.name,
-                "model": model,
-                "density": rounded(entry.density),
-                "scale_min": rounded(entry.scale_min),
-                "scale_max": rounded(entry.scale_max),
-            });
-            // Its model was deleted from the library, so the forest grows nothing of it.
-            if model.is_none() {
-                value["missing"] = json!(true);
-            }
-            value
-        })
+        .map(|entry| entry_value(entry, "density"))
+        .collect();
+    let undergrowth: Vec<Value> = (biome.undergrowth.iter())
+        .map(|entry| entry_value(entry, "cover"))
         .collect();
     json!({
         "name": biome.name,
@@ -231,6 +236,7 @@ fn biome_value(state: &EditorState, biome: &Biome) -> Value {
             "plants": plants_value(state, &biome.grass),
         },
         "models": models,
+        "undergrowth": undergrowth,
     })
 }
 
@@ -1165,6 +1171,23 @@ fn edit_biome(state: &EditorState, biome: &mut Biome, args: Args) -> Result<(), 
             }
         }
     }
+    if args.has("undergrowth") {
+        let entries = args.list("undergrowth")?;
+        biome.undergrowth.clear();
+        for entry in entries {
+            let entry = Args::new(entry)?;
+            entry.only(&["model", "cover", "scale_min", "scale_max"])?;
+            let asset = find(state, "model", entry.name("model")?)?;
+            let Asset::Model(id) = asset else {
+                return Err("It is not a model.".into());
+            };
+            let mut bush = bush_for(biome, &state.asset_name(&asset), id)?;
+            bush.density = entry.number("cover")?.unwrap_or(bush.density);
+            bush.scale_min = entry.number("scale_min")?.unwrap_or(bush.scale_min);
+            bush.scale_max = entry.number("scale_max")?.unwrap_or(bush.scale_max);
+            biome.undergrowth.push(bush);
+        }
+    }
     let at = |biome: &Biome, name: &str| {
         biome
             .trees
@@ -1205,6 +1228,7 @@ pub fn set_biome(context: &mut Context, args: Args) -> Answer {
         "load",
         "forest_density",
         "grass",
+        "undergrowth",
         "add",
         "change",
         "remove",

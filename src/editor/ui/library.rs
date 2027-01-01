@@ -890,7 +890,7 @@ fn status(state: &EditorState, shell: &Shell) -> (String, String) {
             (
                 format!(
                     "Biome {name}   |   {} models   |   Forest density x {:.2}   |   Grass {} %",
-                    biome.trees.len(),
+                    biome.models().count(),
                     biome.forest_density,
                     biome.grass.density_percent,
                 ),
@@ -1032,7 +1032,8 @@ fn delete_dialog(
                         "The open scene shows it {users} times, and would no longer."
                     ));
                 }
-                let grown = (state.map.ground.trees()).any(|tree| tree.model == *id);
+                let ground = &state.map.ground;
+                let grown = (ground.trees().chain(ground.undergrowth())).any(|t| t.model == *id);
                 if grown {
                     ui.text_wrapped("A biome of the map grows it, and would no longer.");
                 }

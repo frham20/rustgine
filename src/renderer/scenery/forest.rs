@@ -1,5 +1,6 @@
 //! The forest: trees sown on tiles of the map, grouped into stands that the GPU
-//! culls and draws.
+//! culls and draws. Its undergrowth is sown on the same tiles, but only on those
+//! around the camera.
 
 use super::{FOREST_VIEW_COUNT, LODS_PER_VIEW};
 use crate::profiler::memory::Category;
@@ -16,7 +17,8 @@ use crate::{
         water::Water,
     },
 };
-use glam::Vec2;
+use glam::{IVec2, Vec2, Vec3};
+use std::collections::BTreeSet;
 use windows::{core::Result, Win32::Graphics::Direct3D12::*};
 
 #[repr(C)]
@@ -29,6 +31,15 @@ pub(super) struct Stand {
 
 // Trees and stands on square tiles of about 125 m, each sown on a grid.
 const TILE_CELLS: u32 = 16;
+
+/// Past this distance from the camera no bush of the undergrowth is drawn.
+pub(super) const UNDERGROWTH_REACH_M: f32 = 120.0;
+/// The distance between two spots of the undergrowth.
+const BUSH_SPACING_M: f32 = 2.0;
+/// The size of the colonies that the undergrowth grows in.
+const COLONY_M: f32 = 12.0;
+/// The share of the spots of a colony that a bush takes.
+const COLONY_FILL: f32 = 0.8;
 
 // Tiles per side of the forest and their size.
 pub(super) fn forest_grid(map: &TerrainMap) -> (u32, f32) {
@@ -43,6 +54,23 @@ pub(super) struct Tile {
     pub(super) trees: Vec<[f32; 4]>,
     pub(super) lo: f32,
     pub(super) hi: f32,
+}
+
+impl Tile {
+    pub(super) fn empty() -> Self {
+        Self {
+            trees: Vec::new(),
+            lo: f32::MAX,
+            hi: f32::MIN,
+        }
+    }
+
+    /// Adds a copy that stands at `p` on a ground of elevation `y`.
+    fn grow(&mut self, p: Vec2, y: f32, size: f32) {
+        self.trees.push([p.x, y - 0.8, p.y, size]);
+        self.lo = self.lo.min(y - 1.0);
+        self.hi = self.hi.max(y + size);
+    }
 }
 
 /// The tile that holds the coordinate `v` of the map plane.
@@ -168,14 +196,7 @@ pub(super) fn scatter_tile(
     let (tx, tz) = (tile % tiles, tile / tiles);
     let origin = Vec2::new(tx as f32, tz as f32) * tile_size - map.side_m() * 0.5;
     let kinds: Vec<&BiomeTree> = map.ground.trees().collect();
-    let mut groves: Vec<Tile> = kinds
-        .iter()
-        .map(|_| Tile {
-            trees: Vec::new(),
-            lo: f32::MAX,
-            hi: f32::MIN,
-        })
-        .collect();
+    let mut groves: Vec<Tile> = kinds.iter().map(|_| Tile::empty()).collect();
     // The most forest that a place can grow, whatever the layers there.
     let densest = (map.ground.biomes.iter().flatten())
         .map(crate::biomes::biome::Biome::density)
@@ -197,11 +218,8 @@ pub(super) fn scatter_tile(
                 continue;
             }
             let y = map.height_at(p);
-            let mut open = shore_room(y, water_level);
             // Keeps the crowns clear of the water and of its gravel banks.
-            if let Some(water) = water {
-                open *= (1.0 - 2.5 * water.cover_at(map, p, 8.0)).max(0.0);
-            }
+            let open = open_ground(map, water_level, water, p, y, 8.0);
             // Most places are told apart before what their layers are is worked out.
             let roll = rand(7);
             if roll >= open * densest || map.roads.shape().cover.clears(p) {
@@ -217,11 +235,7 @@ pub(super) fn scatter_tile(
             };
             let kind = &kinds[species];
             let [low, high] = kind.size_range();
-            let h = low + (high - low) * rand(11);
-            let grove = &mut groves[species];
-            grove.trees.push([p.x, y - 0.8, p.y, h]);
-            grove.lo = grove.lo.min(y - 1.0);
-            grove.hi = grove.hi.max(y + h);
+            groves[species].grow(p, y, low + (high - low) * rand(11));
         }
     }
     // The placed trees come last, and stand on the ground as it is now.
@@ -239,14 +253,152 @@ pub(super) fn scatter_tile(
         };
         let [low, high] = kinds[species].size_range();
         let size = low + (high - low) * ((mix(seed_of(tree) ^ 29) >> 8) as f32 / 16_777_216.0);
-        let grove = &mut groves[species];
-        grove
-            .trees
-            .push([tree.position.x, y - 0.8, tree.position.y, size]);
-        grove.lo = grove.lo.min(y - 1.0);
-        grove.hi = grove.hi.max(y + size);
+        groves[species].grow(tree.position, y, size);
     }
     groves
+}
+
+/// How much of what can grow at `p`, at the elevation `y`, the water leaves room for,
+/// keeping `margin` metres from it.
+fn open_ground(
+    map: &TerrainMap,
+    water_level: f32,
+    water: Option<&Water>,
+    p: Vec2,
+    y: f32,
+    margin: f32,
+) -> f32 {
+    let open = shore_room(y, water_level);
+    match water {
+        Some(water) => open * (1.0 - 2.5 * water.cover_at(map, p, margin)).max(0.0),
+        None => open,
+    }
+}
+
+/// The colony that holds `p`: that of the nearest of the points scattered one to each
+/// square of `COLONY_M`, as a number drawn for it.
+fn colony_of(p: Vec2) -> u32 {
+    let square = (p / COLONY_M).floor().as_ivec2();
+    let mut nearest = (f32::MAX, 0);
+    for z in -1..=1 {
+        for x in -1..=1 {
+            let at = square + IVec2::new(x, z);
+            let seed = mix(mix(at.x as u32 ^ 0x5bd1_e995).wrapping_add(at.y as u32));
+            let rand = |salt| (mix(seed ^ salt) >> 8) as f32 / 16_777_216.0;
+            let point = (at.as_vec2() + Vec2::new(rand(3), rand(5))) * COLONY_M;
+            let distance = point.distance_squared(p);
+            if distance < nearest.0 {
+                nearest = (distance, seed);
+            }
+        }
+    }
+    nearest.1
+}
+
+/// The undergrowth of a tile, one `Tile` for each of its models in the biomes of the
+/// map. Each colony grows one model, or nothing, by lot: the colonies of a model cover
+/// about its share of the ground of its biome.
+pub(super) fn scatter_undergrowth(
+    map: &TerrainMap,
+    water_level: f32,
+    water: Option<&Water>,
+    by_hand: &TileTrees,
+    tile: u32,
+) -> Vec<Tile> {
+    let (_, erased) = by_hand.of(tile);
+    let ground = &map.ground;
+    let kinds: Vec<&BiomeTree> = ground.undergrowth().collect();
+    let mut groves: Vec<Tile> = kinds.iter().map(|_| Tile::empty()).collect();
+    // The most that a place can be covered, whatever the layers there.
+    let most = (ground.biomes.iter().flatten())
+        .map(crate::biomes::biome::Biome::undergrowth_cover)
+        .fold(0.0, f32::max);
+    if most <= 0.0 {
+        return groves;
+    }
+    let (tiles, tile_size) = forest_grid(map);
+    let cells = (tile_size / BUSH_SPACING_M).round() as u32;
+    let spacing = tile_size / cells as f32;
+    let (tx, tz) = (tile % tiles, tile / tiles);
+    let origin = Vec2::new(tx as f32, tz as f32) * tile_size - map.side_m() * 0.5;
+    for z in 0..cells {
+        for x in 0..cells {
+            let spot = (tz * cells + z) * (tiles * cells) + tx * cells + x;
+            let seed = mix(spot ^ 0x2c1b_3c6d);
+            let rand = |salt| (mix(seed ^ salt) >> 8) as f32 / 16_777_216.0;
+            if rand(7) >= COLONY_FILL {
+                continue;
+            }
+            let p =
+                origin + (Vec2::new(x as f32, z as f32) + Vec2::new(rand(3), rand(5))) * spacing;
+            // Looked up a little off the spot, so that the edges of the colonies are
+            // ragged.
+            let stray = (Vec2::new(rand(17), rand(19)) - 0.5) * 0.35 * COLONY_M;
+            let colony = colony_of(p + stray);
+            let chance = (mix(colony ^ 23) >> 8) as f32 / 16_777_216.0;
+            if chance >= most || erased.iter().any(|disc| disc.covers(p)) {
+                continue;
+            }
+            let y = map.height_at(p);
+            let open = open_ground(map, water_level, water, p, y, 2.0);
+            if chance >= open * most || map.roads.shape().cover.clears(p) {
+                continue;
+            }
+            let shares = ground.forest_shares(map, &Place::of_map(map, p, water_level));
+            // What each biome covers here.
+            let covers: [f32; MAX_BIOMES] = std::array::from_fn(|i| {
+                let biome = ground.biomes[i].as_ref();
+                biome.map_or(0.0, |biome| shares[i] * biome.undergrowth_cover())
+            });
+            if chance >= open * covers.iter().sum::<f32>() {
+                continue;
+            }
+            // Which model the colony grows, by the part that each has of that cover.
+            let models = (ground.biomes.iter().enumerate())
+                .filter_map(|(slot, biome)| Some((shares[slot], biome.as_ref()?)))
+                .flat_map(|(share, biome)| {
+                    (biome.undergrowth.iter()).map(move |bush| share * bush.density.max(0.0))
+                });
+            let mut left = (mix(colony ^ 31) >> 8) as f32 / 16_777_216.0;
+            left *= models.clone().sum::<f32>();
+            let picked = models.enumerate().find(|&(_, part)| {
+                let found = left < part;
+                left -= part;
+                found
+            });
+            let Some((species, _)) = picked else {
+                continue;
+            };
+            let [low, high] = kinds[species].size_range();
+            groves[species].grow(p, y, low + (high - low) * rand(11));
+        }
+    }
+    groves
+}
+
+/// The tiles whose undergrowth is sown for a camera at `eye`, which had those of
+/// `sown`: those within its reach, and those of `sown` until they are well out of it,
+/// so that a camera that goes back and forth sows nothing again.
+pub(super) fn undergrowth_window(
+    map: &TerrainMap,
+    eye: Vec3,
+    sown: &BTreeSet<u32>,
+) -> BTreeSet<u32> {
+    let at = Vec2::new(eye.x, eye.z);
+    // From high above, no bush is within reach.
+    if eye.y - map.height_at(at) > UNDERGROWTH_REACH_M + 30.0 {
+        return BTreeSet::new();
+    }
+    let (near, far) = (UNDERGROWTH_REACH_M + 10.0, UNDERGROWTH_REACH_M + 40.0);
+    let (tiles, tile_size) = forest_grid(map);
+    tiles_under(map, at - far, at + far)
+        .filter(|&tile| {
+            let cell = Vec2::new((tile % tiles) as f32, (tile / tiles) as f32);
+            let low = cell * tile_size - map.side_m() * 0.5;
+            let distance = at.clamp(low, low + tile_size).distance(at);
+            distance < near || (distance < far && sown.contains(&tile))
+        })
+        .collect()
 }
 
 /// The tiles that a rectangle of the map plane touches.
