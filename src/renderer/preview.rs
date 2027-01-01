@@ -439,7 +439,7 @@ impl Renderer {
             // Only the size of the picture is read.
             Preview::Texture(texture) => Constants::new(
                 texture.size,
-                &OrbitCamera::framing(1.0),
+                &OrbitCamera::framing(1.0, 0.0),
                 &ViewSettings::default(),
             ),
         };

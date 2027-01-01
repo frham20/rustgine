@@ -1,5 +1,5 @@
-//! The parameters of a tree: of a conifer or of a broadleaf. The same parameters and
-//! the same seed always grow the same tree.
+//! The parameters of a tree: of a conifer, a broadleaf or a shrub. The same parameters
+//! and the same seed always grow the same tree.
 
 use crate::ecs::id::MaterialId;
 
@@ -13,6 +13,30 @@ pub const MAX_LIMBS: u32 = 48;
 pub const MAX_SIDE_BRANCHES: u32 = 20;
 pub const MAX_TWIGS: u32 = 8;
 pub const MAX_STEMS: u32 = 4;
+/// The height range of a shrub, in metres.
+pub const MIN_SHRUB_HEIGHT_M: f32 = 0.2;
+pub const MAX_SHRUB_HEIGHT_M: f32 = 6.0;
+pub const MAX_SHRUB_STEMS: u32 = 60;
+pub const MAX_SHRUB_BRANCHES: u32 = 16;
+/// The foliage of a shrub, as its `leaf_shape` numbers it.
+pub const SHRUB_LEAVES: [&str; 6] = ["Needles", "Willow", "Dogwood", "Blueberry", "Rose", "Sumac"];
+pub const NEEDLE_FOLIAGE: u32 = 0;
+pub const WILLOW_LEAF: u32 = 1;
+pub const DOGWOOD_LEAF: u32 = 2;
+pub const BLUEBERRY_LEAF: u32 = 3;
+pub const ROSE_LEAF: u32 = 4;
+pub const SUMAC_LEAF: u32 = 5;
+/// The flowers of a shrub, as `flower_shape` numbers them.
+pub const FLOWER_SHAPES: [&str; 3] = ["Cluster", "Rose", "Catkin"];
+pub const CLUSTER_FLOWER: u32 = 0;
+pub const ROSE_FLOWER: u32 = 1;
+pub const CATKIN_FLOWER: u32 = 2;
+/// The fruits of a shrub, as `fruit_shape` numbers them.
+pub const FRUIT_SHAPES: [&str; 4] = ["Blue berries", "White berries", "Red hips", "Red cone"];
+pub const BLUE_BERRIES: u32 = 0;
+pub const WHITE_BERRIES: u32 = 1;
+pub const RED_HIPS: u32 = 2;
+pub const RED_CONE: u32 = 3;
 /// The shapes of a leaf, as `leaf_shape` numbers them.
 pub const LEAF_SHAPES: [&str; 2] = ["Birch", "Maple"];
 pub const BIRCH_LEAF: u32 = 0;
@@ -157,21 +181,319 @@ pub struct BroadleafParams {
     pub branch_material: Option<MaterialId>,
 }
 
-/// The parameters of a tree of either kind.
+/// A shrub: stems that rise together from one foot and bend, carrying branches, the
+/// branches twigs, and the twigs cards of leaves, flowers and fruits. Everything grows
+/// until it meets the outline of the shrub.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct ShrubParams {
+    /// Decides every random choice.
+    pub seed: u32,
+    /// Height of the shrub, in metres.
+    pub height_m: f32,
+    /// The diameter of the shrub, as a multiple of its height.
+    pub spread: f32,
+    /// How high the shrub is widest: 0 at the ground, 1 at its top.
+    pub widest: f32,
+    /// The stems that rise from the foot.
+    pub stems: u32,
+    /// The radius of the patch of ground that the stems rise from, in metres.
+    pub foot_radius_m: f32,
+    /// Radius of a stem at its foot, in metres.
+    pub stem_radius_m: f32,
+    /// The angle between an outer stem and the vertical where it leaves the ground, in
+    /// degrees.
+    pub stem_angle_deg: f32,
+    /// How much the stems bend over under their weight, 0 to 1.
+    pub arch: f32,
+    /// How irregular the stems and branches are, 0 to 1.
+    pub gnarl: f32,
+    /// The branches along one stem.
+    pub side_branches: u32,
+    /// The twigs along one branch.
+    pub twigs: u32,
+    /// The foliage (`SHRUB_LEAVES`).
+    pub leaf_shape: u32,
+    /// The length of a leaf, of a whole compound leaf or of a needle, in centimetres.
+    pub leaf_size_cm: f32,
+    /// How full the foliage is, 0 to 1.
+    pub density: f32,
+    /// How much the leaves and twigs hang: 0 spread toward the light, 1 hanging.
+    pub leaf_hang: f32,
+    /// The green of the leaves, from dark (0) to light (1).
+    pub tone: f32,
+    /// How far the leaves have turned to their colour of autumn, 0 to 1.
+    pub autumn: f32,
+    /// The flowers (`FLOWER_SHAPES`) and how many twigs bear them, 0 to 1.
+    pub flower_shape: u32,
+    pub flowers: f32,
+    /// The fruits (`FRUIT_SHAPES`) and how many twigs bear them, 0 to 1.
+    pub fruit_shape: u32,
+    pub fruits: f32,
+    /// The colour of the grown bark, from grey brown (0) to red (1).
+    pub bark_tone: f32,
+    /// How deep the furrows of that bark are, 0 to 1.
+    pub bark_furrows: f32,
+    /// The materials of the library that the stems and the branches wear, as for a
+    /// conifer.
+    pub trunk_material: Option<MaterialId>,
+    pub branch_material: Option<MaterialId>,
+}
+
+impl ShrubParams {
+    /// A common juniper: low and spreading, its stems nearly lying before they turn up.
+    pub const JUNIPER: Self = Self {
+        seed: 4,
+        height_m: 0.8,
+        spread: 3.0,
+        widest: 0.35,
+        stems: 20,
+        foot_radius_m: 0.15,
+        stem_radius_m: 0.025,
+        stem_angle_deg: 84.0,
+        arch: 0.05,
+        gnarl: 0.5,
+        side_branches: 8,
+        twigs: 3,
+        leaf_shape: NEEDLE_FOLIAGE,
+        leaf_size_cm: 1.2,
+        density: 0.85,
+        leaf_hang: 0.0,
+        tone: 0.35,
+        autumn: 0.0,
+        flower_shape: CLUSTER_FLOWER,
+        flowers: 0.0,
+        fruit_shape: BLUE_BERRIES,
+        fruits: 0.25,
+        bark_tone: 0.3,
+        bark_furrows: 0.6,
+        trunk_material: None,
+        branch_material: None,
+    };
+    /// A shrub willow: a sheaf of many straight stems with narrow leaves.
+    pub const WILLOW: Self = Self {
+        seed: 9,
+        height_m: 3.0,
+        spread: 1.05,
+        widest: 0.62,
+        stems: 26,
+        foot_radius_m: 0.35,
+        stem_radius_m: 0.03,
+        stem_angle_deg: 42.0,
+        arch: 0.18,
+        gnarl: 0.3,
+        side_branches: 5,
+        twigs: 3,
+        leaf_shape: WILLOW_LEAF,
+        leaf_size_cm: 9.0,
+        density: 0.75,
+        leaf_hang: 0.35,
+        tone: 0.6,
+        autumn: 0.0,
+        flower_shape: CATKIN_FLOWER,
+        flowers: 0.12,
+        fruit_shape: BLUE_BERRIES,
+        fruits: 0.0,
+        bark_tone: 0.25,
+        bark_furrows: 0.3,
+        trunk_material: None,
+        branch_material: None,
+    };
+    /// A red osier dogwood: arched red stems, white flowers and fruits.
+    pub const DOGWOOD: Self = Self {
+        seed: 6,
+        height_m: 2.0,
+        spread: 1.3,
+        widest: 0.55,
+        stems: 22,
+        foot_radius_m: 0.35,
+        stem_radius_m: 0.018,
+        stem_angle_deg: 48.0,
+        arch: 0.35,
+        gnarl: 0.35,
+        side_branches: 4,
+        twigs: 3,
+        leaf_shape: DOGWOOD_LEAF,
+        leaf_size_cm: 9.0,
+        density: 0.5,
+        leaf_hang: 0.2,
+        tone: 0.45,
+        autumn: 0.0,
+        flower_shape: CLUSTER_FLOWER,
+        flowers: 0.3,
+        fruit_shape: WHITE_BERRIES,
+        fruits: 0.08,
+        bark_tone: 1.0,
+        bark_furrows: 0.12,
+        trunk_material: None,
+        branch_material: None,
+    };
+    /// A lowbush blueberry: a small dense cushion of fine twigs.
+    pub const BLUEBERRY: Self = Self {
+        seed: 2,
+        height_m: 0.35,
+        spread: 2.3,
+        widest: 0.55,
+        stems: 34,
+        foot_radius_m: 0.25,
+        stem_radius_m: 0.005,
+        stem_angle_deg: 55.0,
+        arch: 0.1,
+        gnarl: 0.6,
+        side_branches: 3,
+        twigs: 2,
+        leaf_shape: BLUEBERRY_LEAF,
+        leaf_size_cm: 2.2,
+        density: 0.8,
+        leaf_hang: 0.1,
+        tone: 0.4,
+        autumn: 0.0,
+        flower_shape: CLUSTER_FLOWER,
+        flowers: 0.0,
+        fruit_shape: BLUE_BERRIES,
+        fruits: 0.35,
+        bark_tone: 0.65,
+        bark_furrows: 0.1,
+        trunk_material: None,
+        branch_material: None,
+    };
+    /// A wild rose: arching canes with pink flowers and red hips.
+    pub const ROSE: Self = Self {
+        seed: 8,
+        height_m: 1.2,
+        spread: 1.25,
+        widest: 0.6,
+        stems: 18,
+        foot_radius_m: 0.25,
+        stem_radius_m: 0.009,
+        stem_angle_deg: 36.0,
+        arch: 0.4,
+        gnarl: 0.3,
+        side_branches: 4,
+        twigs: 3,
+        leaf_shape: ROSE_LEAF,
+        leaf_size_cm: 9.0,
+        density: 0.65,
+        leaf_hang: 0.15,
+        tone: 0.4,
+        autumn: 0.0,
+        flower_shape: ROSE_FLOWER,
+        flowers: 0.3,
+        fruit_shape: RED_HIPS,
+        fruits: 0.08,
+        bark_tone: 0.6,
+        bark_furrows: 0.15,
+        trunk_material: None,
+        branch_material: None,
+    };
+    /// A staghorn sumac: a few thick forking stems, long compound leaves and red cones.
+    pub const SUMAC: Self = Self {
+        seed: 15,
+        height_m: 3.5,
+        spread: 1.0,
+        widest: 0.75,
+        stems: 7,
+        foot_radius_m: 0.45,
+        stem_radius_m: 0.07,
+        stem_angle_deg: 35.0,
+        arch: 0.1,
+        gnarl: 0.55,
+        side_branches: 4,
+        twigs: 4,
+        leaf_shape: SUMAC_LEAF,
+        leaf_size_cm: 45.0,
+        density: 0.85,
+        leaf_hang: 0.25,
+        tone: 0.45,
+        autumn: 0.0,
+        flower_shape: CLUSTER_FLOWER,
+        flowers: 0.0,
+        fruit_shape: RED_CONE,
+        fruits: 0.3,
+        bark_tone: 0.45,
+        bark_furrows: 0.2,
+        trunk_material: None,
+        branch_material: None,
+    };
+
+    /// Every parameter, by the name that a tree file gives it, with its range. It is
+    /// the only list of them.
+    pub fn visit(&mut self, v: &mut dyn FnMut(&'static str, Field)) {
+        use Field::{Count, Number};
+        v("seed", Count(&mut self.seed, 0, u32::MAX));
+        v(
+            "height_m",
+            Number(&mut self.height_m, MIN_SHRUB_HEIGHT_M, MAX_SHRUB_HEIGHT_M),
+        );
+        v("spread", Number(&mut self.spread, 0.4, 5.0));
+        v("widest", Number(&mut self.widest, 0.1, 0.9));
+        v("stems", Count(&mut self.stems, 1, MAX_SHRUB_STEMS));
+        v("foot_radius_m", Number(&mut self.foot_radius_m, 0.0, 2.0));
+        v("stem_radius_m", Number(&mut self.stem_radius_m, 0.003, 0.2));
+        v(
+            "stem_angle_deg",
+            Number(&mut self.stem_angle_deg, 0.0, 85.0),
+        );
+        v("arch", Number(&mut self.arch, 0.0, 1.0));
+        v("gnarl", Number(&mut self.gnarl, 0.0, 1.0));
+        v(
+            "side_branches",
+            Count(&mut self.side_branches, 0, MAX_SHRUB_BRANCHES),
+        );
+        v("twigs", Count(&mut self.twigs, 1, MAX_TWIGS));
+        v(
+            "leaf_shape",
+            Count(&mut self.leaf_shape, 0, SHRUB_LEAVES.len() as u32 - 1),
+        );
+        v("leaf_size_cm", Number(&mut self.leaf_size_cm, 0.5, 60.0));
+        v("density", Number(&mut self.density, 0.1, 1.0));
+        v("leaf_hang", Number(&mut self.leaf_hang, 0.0, 1.0));
+        v("tone", Number(&mut self.tone, 0.0, 1.0));
+        v("autumn", Number(&mut self.autumn, 0.0, 1.0));
+        v(
+            "flower_shape",
+            Count(&mut self.flower_shape, 0, FLOWER_SHAPES.len() as u32 - 1),
+        );
+        v("flowers", Number(&mut self.flowers, 0.0, 1.0));
+        v(
+            "fruit_shape",
+            Count(&mut self.fruit_shape, 0, FRUIT_SHAPES.len() as u32 - 1),
+        );
+        v("fruits", Number(&mut self.fruits, 0.0, 1.0));
+        v("bark_tone", Number(&mut self.bark_tone, 0.0, 1.0));
+        v("bark_furrows", Number(&mut self.bark_furrows, 0.0, 1.0));
+    }
+
+    /// Brings every value back into the range that the generator handles.
+    pub fn clamped(mut self) -> Self {
+        self.visit(&mut |_, field| field.clamp());
+        self
+    }
+}
+
+/// The parameters of a tree of any kind.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum TreeParams {
     Conifer(ConiferParams),
     Broadleaf(BroadleafParams),
+    Shrub(ShrubParams),
 }
 
-pub const PRESETS: [(&str, TreeParams); 6] = [
+pub const PRESETS: [(&str, TreeParams); 12] = [
     ("Pine", TreeParams::Conifer(ConiferParams::PINE)),
     ("Spruce", TreeParams::Conifer(ConiferParams::SPRUCE)),
     ("Fir", TreeParams::Conifer(ConiferParams::FIR)),
     ("Larch", TreeParams::Conifer(ConiferParams::LARCH)),
     ("Birch", TreeParams::Broadleaf(BroadleafParams::BIRCH)),
     ("Maple", TreeParams::Broadleaf(BroadleafParams::MAPLE)),
+    ("Juniper", TreeParams::Shrub(ShrubParams::JUNIPER)),
+    ("Willow", TreeParams::Shrub(ShrubParams::WILLOW)),
+    ("Dogwood", TreeParams::Shrub(ShrubParams::DOGWOOD)),
+    ("Blueberry", TreeParams::Shrub(ShrubParams::BLUEBERRY)),
+    ("Rose", TreeParams::Shrub(ShrubParams::ROSE)),
+    ("Sumac", TreeParams::Shrub(ShrubParams::SUMAC)),
 ];
+/// Where the shrubs start in `PRESETS`: there are as many of them as there are trees.
+pub const FIRST_SHRUB_PRESET: usize = 6;
 
 impl ConiferParams {
     pub const PINE: Self = Self {
@@ -445,6 +767,7 @@ impl TreeParams {
         match self {
             Self::Conifer(tree) => tree.visit(v),
             Self::Broadleaf(tree) => tree.visit(v),
+            Self::Shrub(tree) => tree.visit(v),
         }
     }
 
@@ -458,6 +781,16 @@ impl TreeParams {
         match self {
             Self::Conifer(tree) => tree.height_m,
             Self::Broadleaf(tree) => tree.height_m,
+            Self::Shrub(tree) => tree.height_m,
+        }
+    }
+
+    /// About how wide the tree is, where that can pass its height: of a shrub. Zero for
+    /// the others, which their height frames.
+    pub fn width_m(&self) -> f32 {
+        match self {
+            Self::Shrub(tree) => tree.spread * tree.height_m,
+            Self::Conifer(_) | Self::Broadleaf(_) => 0.0,
         }
     }
 
@@ -465,6 +798,7 @@ impl TreeParams {
         match self {
             Self::Conifer(tree) => &mut tree.seed,
             Self::Broadleaf(tree) => &mut tree.seed,
+            Self::Shrub(tree) => &mut tree.seed,
         }
     }
 
@@ -477,6 +811,7 @@ impl TreeParams {
         match self {
             Self::Conifer(tree) => [&mut tree.trunk_material, &mut tree.branch_material],
             Self::Broadleaf(tree) => [&mut tree.trunk_material, &mut tree.branch_material],
+            Self::Shrub(tree) => [&mut tree.trunk_material, &mut tree.branch_material],
         }
     }
 
