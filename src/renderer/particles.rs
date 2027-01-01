@@ -22,7 +22,10 @@ use crate::{
     scene::Frame,
     terrain::Terrain,
     textures::TextureFiles,
-    vfx::{self, Blend, Clock, Collision, Effect, Emitter, ShapeKind, Sprite, CURVE_SAMPLES},
+    vfx::{
+        self, Blend, Clock, Collision, Effect, Emitter, Facing, ShapeKind, Sprite, Tuning,
+        CURVE_SAMPLES,
+    },
 };
 use glam::{Mat4, Vec2, Vec3};
 use std::{collections::HashMap, mem::ManuallyDrop, sync::Arc};
@@ -75,6 +78,8 @@ pub struct EffectInstance {
     /// A change of it starts the effect over.
     pub restarts: u32,
     pub paused: bool,
+    /// What the entity makes of the settings that the effect exposes.
+    pub tuning: Tuning,
 }
 
 /// What a frame shows of the effects.
@@ -116,7 +121,11 @@ struct EmitterConstants {
     flipbook: [f32; 4],
     colors: [[f32; 4]; CURVE_SAMPLES],
     growth: [[f32; 4]; CURVE_SAMPLES / 4],
-    spare: [[f32; 4]; 14],
+    moved: [[f32; 4]; 3],
+    path: [f32; 4],
+    carried: [f32; 4],
+    spins: [[f32; 4]; CURVE_SAMPLES / 4],
+    spare: [[f32; 4]; 5],
 }
 
 const CONSTANTS_BYTES: u64 = size_of::<EmitterConstants>() as u64;
@@ -132,6 +141,33 @@ struct Live {
     born: u32,
     clock: Clock,
     restarts: u32,
+    /// Where the entity was in the last frame.
+    transform: Mat4,
+    /// How fast it has been going, which says how far behind it particles may be.
+    speed: f32,
+}
+
+/// The farthest that an entity goes in one frame without it being a jump, in metres.
+const JUMP_M: f32 = 30.0;
+
+/// How an entity moved since the last frame, as an emitter of it sees it.
+struct Movement {
+    /// From where the emitter is to where it was.
+    back: Vec3,
+    /// What takes a point that moved with the entity from then to now.
+    delta: Mat4,
+}
+
+impl Movement {
+    fn between(before: Mat4, now: Mat4, offset: Vec3) -> Self {
+        let back = before.transform_point3(offset) - now.transform_point3(offset);
+        let delta = if before == now {
+            Mat4::IDENTITY
+        } else {
+            now * before.inverse()
+        };
+        Self { back, delta }
+    }
 }
 
 /// What one emitter does in the frame that is being recorded.
@@ -439,7 +475,9 @@ fn constants(emitter: &Emitter, instance: &EffectInstance, time_s: f32) -> Emitt
         ShapeKind::Sphere => 1,
         ShapeKind::Box => 2,
         ShapeKind::Disc => 3,
+        ShapeKind::Cone => 4,
     };
+    let tuning = instance.tuning;
     let sprite = match emitter.sprite {
         Sprite::Soft => 0,
         Sprite::Puff => 1,
@@ -449,13 +487,19 @@ fn constants(emitter: &Emitter, instance: &EffectInstance, time_s: f32) -> Emitt
         let time = vfx::sample_time(at);
         let channel = |channel| vfx::curve(&emitter.color_over_life, channel, time);
         let opacity = vfx::curve(&emitter.opacity_over_life, 1, time);
-        [channel(1), channel(2), channel(3), opacity]
+        let [red, green, blue] = tuning.color;
+        [
+            channel(1) * red,
+            channel(2) * green,
+            channel(3) * blue,
+            opacity,
+        ]
     });
-    let growth = std::array::from_fn(|four| {
-        std::array::from_fn(|at| {
-            vfx::curve(&emitter.size_over_life, 1, vfx::sample_time(four * 4 + at))
+    let fours = |keys: &[[f32; 2]]| {
+        std::array::from_fn(|four| {
+            std::array::from_fn(|at| vfx::curve(keys, 1, vfx::sample_time(four * 4 + at)))
         })
-    });
+    };
     let [width, height, depth] = emitter.shape.size;
     let turn = |degrees: f32| degrees.to_radians();
     EmitterConstants {
@@ -477,8 +521,8 @@ fn constants(emitter: &Emitter, instance: &EffectInstance, time_s: f32) -> Emitt
             emitter.speed[1],
         ],
         sizes: [
-            emitter.size_m[0],
-            emitter.size_m[1],
+            emitter.size_m[0] * tuning.size,
+            emitter.size_m[1] * tuning.size,
             turn(emitter.spin_deg[0]),
             turn(emitter.spin_deg[1]),
         ],
@@ -486,7 +530,7 @@ fn constants(emitter: &Emitter, instance: &EffectInstance, time_s: f32) -> Emitt
             emitter.turbulence.strength,
             1.0 / emitter.turbulence.scale_m,
             emitter.stretch_s,
-            emitter.intensity,
+            emitter.intensity * tuning.intensity,
         ],
         look: [
             f32::from(u8::from(emitter.lit)),
@@ -505,10 +549,19 @@ fn constants(emitter: &Emitter, instance: &EffectInstance, time_s: f32) -> Emitt
                 Collision::Die => 3,
             },
         ],
-        flipbook: [emitter.flipbook.cycles, 0.0, 0.0, 0.0],
+        flipbook: [
+            emitter.flipbook.cycles,
+            f32::from(u8::from(emitter.facing == Facing::Flat)),
+            0.0,
+            0.0,
+        ],
         colors,
-        growth,
-        spare: [[0.0; 4]; 14],
+        growth: fours(&emitter.size_over_life),
+        moved: [[0.0; 4]; 3],
+        path: [0.0, 0.0, 0.0, emitter.vortex_deg.to_radians()],
+        carried: [0.0, 0.0, 0.0, f32::from(u8::from(emitter.follows))],
+        spins: fours(&emitter.spin_over_life),
+        spare: [[0.0; 4]; 5],
     }
 }
 
@@ -585,7 +638,13 @@ impl Particles {
                 let centre = instance
                     .transform
                     .transform_point3(Vec3::from(emitter.offset));
-                let reach = emitter.reach_m(wind_ms) * scale.max(1.0);
+                let mut reach =
+                    emitter.reach_m(wind_ms) * scale.max(1.0) * instance.tuning.size.max(1.0);
+                // What an entity that moves has left behind it.
+                if !emitter.follows {
+                    let live = self.live.get(&(instance.key, place));
+                    reach += live.map_or(0.0, |live| live.speed * emitter.lifetime_s[1]);
+                }
                 if centre.distance(eye) - reach <= emitter.distance_m
                     && near.len() < MAX_LIVE_EMITTERS
                 {
@@ -627,6 +686,8 @@ impl Particles {
                         born: 0,
                         clock: Clock::default(),
                         restarts: instance.restarts,
+                        transform: instance.transform,
+                        speed: 0.0,
                     },
                 );
             }
@@ -641,11 +702,26 @@ impl Particles {
             // One that starts is run ahead, of which only what can still be alive is
             // given birth to.
             let warmup = instance.effect.warmup_s;
+            let rate = instance.tuning.rate;
             if fresh && warmup > 0.0 {
                 seconds = warmup.min(emitter.lifetime_s[1]);
-                live.clock.advance(emitter, warmup - seconds);
+                live.clock.advance(emitter, warmup - seconds, 0.0, rate);
             }
-            let births = live.clock.advance(emitter, seconds);
+            let offset = Vec3::from(emitter.offset);
+            let movement = Movement::between(live.transform, instance.transform, offset);
+            live.transform = instance.transform;
+            // A jump leaves no trail and gives no speed.
+            let gone = movement.back.length();
+            let (back, gone) = if gone < JUMP_M && seconds > 0.0 {
+                (movement.back, gone)
+            } else {
+                (Vec3::ZERO, 0.0)
+            };
+            if seconds > 0.0 {
+                let fading = live.speed * (1.0 - (seconds / emitter.lifetime_s[1]).min(1.0));
+                live.speed = fading.max(gone / seconds);
+            }
+            let births = live.clock.advance(emitter, seconds, gone, rate);
             let mut values = constants(emitter, instance, live.clock.time_s());
             values.births = [live.capacity, live.head, births, live.born];
             values.kind[1] = u32::from(fresh);
@@ -657,6 +733,13 @@ impl Particles {
                 .wrapping_add(entity)
                 .wrapping_add((place as u32).wrapping_mul(0x85EB_CA6B));
             values.timing[0] = seconds;
+            let rows = movement.delta.transpose();
+            values.moved = [rows.x_axis, rows.y_axis, rows.z_axis].map(|row| row.to_array());
+            if !emitter.follows && !fresh && seconds > 0.0 {
+                let carried = (-back / seconds * emitter.inherit).clamp_length_max(200.0);
+                values.path[..3].copy_from_slice(&back.to_array());
+                values.carried[..3].copy_from_slice(&carried.to_array());
+            }
             values.direction[1] = effects.wind[0] * emitter.wind;
             values.direction[2] = effects.wind[1] * emitter.wind;
             if let (Some(id), Some(files)) = (emitter.texture, effects.textures) {
@@ -668,7 +751,10 @@ impl Particles {
             self.work.push(Work {
                 base: live.base,
                 capacity: live.capacity,
-                simulate: fresh || seconds > 0.0,
+                // Those that follow an entity are moved even while their time stands.
+                simulate: fresh
+                    || seconds > 0.0
+                    || (emitter.follows && movement.delta != Mat4::IDENTITY),
                 draw: around.frame.sees_ball(centre, reach),
                 covers: emitter.blend == Blend::Alpha,
             });

@@ -5,7 +5,11 @@ use super::{args::Args, scene::point, Answer, Context, Outcome};
 use crate::{
     ecs::{component::Effect as EffectComponent, transform::Transform},
     editor::EditorState,
-    vfx::{self, Effect},
+    vfx::{
+        self,
+        templates::{Template, TEMPLATES},
+        Effect, Tuning,
+    },
 };
 use serde_json::{json, Value};
 
@@ -51,18 +55,34 @@ pub fn get(context: &mut Context, args: Args) -> Answer {
     Ok(Outcome::json(&value))
 }
 
+/// The template of that name, whatever its case.
+fn template(name: &str) -> Result<&'static Template, String> {
+    let found = TEMPLATES
+        .iter()
+        .find(|template| template.name.eq_ignore_ascii_case(name));
+    found.ok_or_else(|| {
+        let names = TEMPLATES.map(|template| template.name);
+        format!("`template` is one of {}.", names.join(", "))
+    })
+}
+
 pub fn set(context: &mut Context, args: Args) -> Answer {
-    args.only(&["name", "toml"])?;
+    args.only(&["name", "toml", "template"])?;
     let state = &mut *context.state;
     let name = args.name("name")?;
+    let from = args.text("template")?.map(template).transpose()?;
     let effect = match args.text("toml")? {
+        Some(_) if from.is_some() => return Err("Give `toml` or `template`, not both.".into()),
         Some(text) => vfx::file::parse(text)?.1,
-        None if state.effects.named(name).is_none() => Effect::campfire(),
-        None => {
-            return Err(format!(
-                "There is an effect named {name} already: give its `toml`."
-            ))
-        }
+        None => match from {
+            Some(from) => (from.make)(),
+            None if state.effects.named(name).is_none() => Effect::campfire(),
+            None => {
+                return Err(format!(
+                    "There is an effect named {name} already: give its `toml` or a `template`."
+                ))
+            }
+        },
     };
     let (_, name) = state.effects.write(name, effect)?;
     let entry = known(state, &name)?;
@@ -70,7 +90,16 @@ pub fn set(context: &mut Context, args: Args) -> Answer {
 }
 
 pub fn place(context: &mut Context, args: Args) -> Answer {
-    args.only(&["effect", "position", "entity", "seed"])?;
+    args.only(&[
+        "effect",
+        "position",
+        "entity",
+        "seed",
+        "intensity",
+        "color",
+        "size",
+        "rate",
+    ])?;
     let state = &mut *context.state;
     let effect = args.text("effect")?;
     let effect = match effect {
@@ -79,6 +108,10 @@ pub fn place(context: &mut Context, args: Args) -> Answer {
     };
     let position = point(args, "position", &state.map, ON_GROUND_M)?;
     let seed = args.count("seed")?;
+    let intensity = args.number("intensity")?;
+    let color = args.color("color")?;
+    let size = args.number("size")?;
+    let rate = args.number("rate")?;
     let found = args
         .text("entity")?
         .and_then(|name| state.entities.find(name));
@@ -108,6 +141,13 @@ pub fn place(context: &mut Context, args: Args) -> Answer {
     let mut component = (state.entities.get::<EffectComponent>(id)).unwrap_or_default();
     component.effect = effect.or(component.effect);
     component.seed = seed.unwrap_or(component.seed);
+    let old = component.tuning;
+    component.tuning = Tuning {
+        intensity: intensity.unwrap_or(old.intensity),
+        color: color.unwrap_or(old.color),
+        size: size.unwrap_or(old.size),
+        rate: rate.unwrap_or(old.rate),
+    };
     state.edit_entities().insert(id, component);
     Ok(Outcome::json(&json!({
         "entity": state.entities.name(id),

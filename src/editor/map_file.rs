@@ -952,6 +952,7 @@ mod tests {
             id::{EffectId, ModelId},
             transform::Transform,
         };
+        use crate::vfx::Tuning;
         use glam::Vec3;
         let mut map = TerrainMap::flat(1024.0, 16.0);
         map.trees.placed.push(PlacedTree {
@@ -1030,6 +1031,11 @@ mod tests {
                 effect: Some(EffectId::random()),
                 play_on_start: false,
                 seed: 7,
+                tuning: Tuning {
+                    color: [1.0, 0.5, 0.25],
+                    rate: 2.5,
+                    ..Tuning::default()
+                },
             },
         );
         text_keeps(&map, &world, "effects");

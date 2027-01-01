@@ -107,6 +107,7 @@ use crate::{
         water::convert,
     },
     text_file::{self, to_number, Reader},
+    vfx::Tuning,
 };
 use glam::{Quat, Vec2, Vec3};
 use std::{
@@ -618,6 +619,21 @@ fn entity_table(world: &World, id: EntityId) -> Table {
         }
         component["play_on_start"] = text_file::flag(effect.play_on_start);
         component["seed"] = text_file::integer(effect.seed);
+        // Only what is not as the effect has it.
+        let tuning = effect.tuning;
+        let plain = Tuning::default();
+        for (key, value, plain) in [
+            ("intensity", tuning.intensity, plain.intensity),
+            ("size", tuning.size, plain.size),
+            ("rate", tuning.rate, plain.rate),
+        ] {
+            if value != plain {
+                component[key] = text_file::number(value);
+            }
+        }
+        if tuning.color != plain.color {
+            component["color"] = text_file::numbers(&tuning.color);
+        }
         table["effect"] = Item::Table(component);
     }
     table
@@ -915,6 +931,10 @@ fn read_entity(world: &mut World, mut table: Reader) -> Result<(), String> {
         };
         component.flag("play_on_start", &mut effect.play_on_start)?;
         component.count("seed", &mut effect.seed)?;
+        component.number("intensity", &mut effect.tuning.intensity)?;
+        component.numbers("color", &mut effect.tuning.color)?;
+        component.number("size", &mut effect.tuning.size)?;
+        component.number("rate", &mut effect.tuning.rate)?;
         component.finish()?;
         world.insert(id, effect);
     }

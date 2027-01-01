@@ -3,6 +3,7 @@
 //! reads them back. CPU only, no Direct3D.
 
 pub mod file;
+pub mod templates;
 
 use crate::ecs::id::TextureId;
 
@@ -28,12 +29,15 @@ pub enum ShapeKind {
     Box,
     /// On a flat disc.
     Disc,
+    /// On a flat disc, and each particle leaves it the farther from the middle, the
+    /// more it leans out, up to the spread.
+    Cone,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Shape {
     pub kind: ShapeKind,
-    /// Of a sphere or a disc, in metres.
+    /// Of a sphere, a disc or a cone, in metres.
     pub radius: f32,
     /// Of a box, in metres.
     pub size: [f32; 3],
@@ -66,6 +70,16 @@ pub enum Sprite {
     Puff,
     /// A round dot with a hard edge.
     Disc,
+}
+
+/// Which way the square of a particle is turned.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Facing {
+    /// To the camera.
+    #[default]
+    Camera,
+    /// Flat on the ground: a ring of dust, a ripple.
+    Flat,
 }
 
 /// What a particle does when it meets the ground or the sea.
@@ -112,6 +126,9 @@ pub struct EffectLight {
     pub offset: [f32; 3],
     /// How much the intensity wavers, 0 to 1.
     pub flicker: f32,
+    /// The light dies out over this time from the start of the effect, as that of a
+    /// blast; 0 for one that stays.
+    pub fade_s: f32,
 }
 
 impl Default for EffectLight {
@@ -122,6 +139,7 @@ impl Default for EffectLight {
             range_m: 10.0,
             offset: [0.0, 0.5, 0.0],
             flicker: 0.0,
+            fade_s: 0.0,
         }
     }
 }
@@ -133,6 +151,7 @@ impl EffectLight {
         self.range_m = self.range_m.clamp(0.5, 500.0);
         self.offset = self.offset.map(|value| value.clamp(-100.0, 100.0));
         self.flicker = self.flicker.clamp(0.0, 1.0);
+        self.fade_s = self.fade_s.clamp(0.0, 60.0);
         self
     }
 }
@@ -148,6 +167,8 @@ pub struct Emitter {
     pub rate: f32,
     /// Particles born at once when the emitter starts, and at the start of each loop.
     pub burst: u32,
+    /// Particles born for each metre that the entity moves: a trail.
+    pub per_metre: f32,
     /// How long it emits; 0 for no end.
     pub duration_s: f32,
     /// Starts over when its duration has passed.
@@ -161,6 +182,14 @@ pub struct Emitter {
     /// Each of these three is drawn between its two values for each particle.
     pub lifetime_s: [f32; 2],
     pub speed: [f32; 2],
+    /// The part of the speed of the entity that a particle is born with, 0 to 1.
+    pub inherit: f32,
+    /// Particles move along with the entity, as those of an aura do, rather than stay
+    /// where they are in the world, as smoke does.
+    pub follows: bool,
+    /// How fast particles are turned around the upright axis of the emitter, in degrees
+    /// per second.
+    pub vortex_deg: f32,
     /// The width of a particle at its birth.
     pub size_m: [f32; 2],
     /// How fast a particle turns on the screen, in degrees per second. One that turns
@@ -182,6 +211,8 @@ pub struct Emitter {
     pub flipbook: Flipbook,
     /// `[time, factor]` keys, the time from 0 at birth to 1 at death.
     pub size_over_life: Vec<[f32; 2]>,
+    /// A factor on the spin.
+    pub spin_over_life: Vec<[f32; 2]>,
     pub opacity_over_life: Vec<[f32; 2]>,
     /// `[time, red, green, blue]` keys, in linear colour.
     pub color_over_life: Vec<[f32; 4]>,
@@ -190,6 +221,7 @@ pub struct Emitter {
     /// How long a streak a fast particle leaves: its speed times this. 0 for none.
     pub stretch_s: f32,
     pub blend: Blend,
+    pub facing: Facing,
     /// Lit by the Sun and the sky instead of shining by itself.
     pub lit: bool,
     pub sprite: Sprite,
@@ -204,6 +236,7 @@ impl Default for Emitter {
             max_particles: 256,
             rate: 20.0,
             burst: 0,
+            per_metre: 0.0,
             duration_s: 0.0,
             loops: true,
             offset: [0.0; 3],
@@ -215,6 +248,9 @@ impl Default for Emitter {
             spread_deg: 20.0,
             lifetime_s: [1.0, 2.0],
             speed: [0.5, 1.5],
+            inherit: 0.0,
+            follows: false,
+            vortex_deg: 0.0,
             size_m: [0.1, 0.2],
             spin_deg: [0.0, 0.0],
             gravity: 0.0,
@@ -230,11 +266,13 @@ impl Default for Emitter {
             texture: None,
             flipbook: Flipbook::default(),
             size_over_life: vec![[0.0, 1.0], [1.0, 1.0]],
+            spin_over_life: vec![[0.0, 1.0], [1.0, 1.0]],
             opacity_over_life: vec![[0.0, 1.0], [1.0, 0.0]],
             color_over_life: vec![[0.0, 1.0, 1.0, 1.0]],
             intensity: 1.0,
             stretch_s: 0.0,
             blend: Blend::Additive,
+            facing: Facing::Camera,
             lit: false,
             sprite: Sprite::Soft,
             distance_m: 200.0,
@@ -290,6 +328,9 @@ impl Emitter {
         self.max_particles = self.max_particles.clamp(1, MAX_PARTICLES);
         self.rate = self.rate.clamp(0.0, 100_000.0);
         self.burst = self.burst.min(MAX_PARTICLES);
+        self.per_metre = self.per_metre.clamp(0.0, 1_000.0);
+        self.inherit = self.inherit.clamp(0.0, 1.0);
+        self.vortex_deg = self.vortex_deg.clamp(-1_440.0, 1_440.0);
         self.duration_s = self.duration_s.clamp(0.0, 3_600.0);
         self.offset = self.offset.map(|value| value.clamp(-100.0, 100.0));
         self.shape.radius = self.shape.radius.clamp(0.0, 100.0);
@@ -310,6 +351,7 @@ impl Emitter {
         self.flipbook.rows = self.flipbook.rows.clamp(1, 64);
         self.flipbook.cycles = self.flipbook.cycles.clamp(0.0, 1_000.0);
         self.size_over_life = keys(self.size_over_life, 20.0);
+        self.spin_over_life = keys(self.spin_over_life, 10.0);
         self.opacity_over_life = keys(self.opacity_over_life, 1.0);
         self.color_over_life = keys(self.color_over_life, 1.0);
         self.intensity = self.intensity.clamp(0.0, 1_000.0);
@@ -323,7 +365,7 @@ impl Emitter {
     pub fn reach_m(&self, wind_ms: f32) -> f32 {
         let shape = match self.shape.kind {
             ShapeKind::Point => 0.0,
-            ShapeKind::Sphere | ShapeKind::Disc => self.shape.radius,
+            ShapeKind::Sphere | ShapeKind::Disc | ShapeKind::Cone => self.shape.radius,
             ShapeKind::Box => self.shape.size.iter().map(|s| s * s).sum::<f32>().sqrt() * 0.5,
         };
         let offset = self.offset.iter().map(|s| s * s).sum::<f32>().sqrt();
@@ -352,109 +394,64 @@ pub struct Effect {
     /// How far it is run ahead when it starts, so that a fire does not begin empty.
     pub warmup_s: f32,
     pub light: Option<EffectLight>,
+    /// What each entity that plays it can set for itself.
+    pub exposed: Exposed,
 }
 
-impl Effect {
-    /// A wood fire: flames, sparks and smoke.
-    pub fn campfire() -> Self {
-        let disc = |radius| Shape {
-            kind: ShapeKind::Disc,
-            radius,
-            size: [1.0; 3],
-        };
-        let flames = Emitter {
-            name: "Flames".to_owned(),
-            max_particles: 300,
-            rate: 120.0,
-            offset: [0.0, 0.1, 0.0],
-            shape: disc(0.24),
-            spread_deg: 12.0,
-            lifetime_s: [0.4, 1.0],
-            speed: [0.3, 0.9],
-            size_m: [0.16, 0.32],
-            buoyancy: 2.6,
-            drag: 1.2,
-            turbulence: Turbulence {
-                strength: 2.5,
-                scale_m: 0.35,
-            },
-            size_over_life: vec![[0.0, 0.7], [0.25, 1.0], [1.0, 0.2]],
-            opacity_over_life: vec![[0.0, 0.0], [0.15, 0.6], [0.7, 0.28], [1.0, 0.0]],
-            color_over_life: vec![
-                [0.0, 1.0, 0.7, 0.25],
-                [0.35, 1.0, 0.34, 0.04],
-                [1.0, 0.45, 0.025, 0.0],
-            ],
-            wind: 0.25,
-            intensity: 1.9,
-            stretch_s: 0.14,
-            sprite: Sprite::Puff,
-            ..Emitter::default()
-        };
-        let sparks = Emitter {
-            name: "Sparks".to_owned(),
-            max_particles: 100,
-            rate: 14.0,
-            offset: [0.0, 0.25, 0.0],
-            shape: disc(0.2),
-            spread_deg: 30.0,
-            lifetime_s: [0.8, 2.0],
-            speed: [0.8, 2.2],
-            size_m: [0.01, 0.02],
-            buoyancy: 1.0,
-            drag: 0.6,
-            turbulence: Turbulence {
-                strength: 3.0,
-                scale_m: 0.6,
-            },
-            wind: 0.4,
-            collision: Collision::Bounce,
-            opacity_over_life: vec![[0.0, 1.0], [0.7, 1.0], [1.0, 0.0]],
-            color_over_life: vec![[0.0, 1.0, 0.6, 0.2], [1.0, 1.0, 0.25, 0.03]],
-            intensity: 12.0,
-            stretch_s: 0.04,
-            sprite: Sprite::Disc,
-            distance_m: 80.0,
-            ..Emitter::default()
-        };
-        let smoke = Emitter {
-            name: "Smoke".to_owned(),
-            max_particles: 120,
-            rate: 9.0,
-            offset: [0.0, 0.8, 0.0],
-            shape: disc(0.15),
-            spread_deg: 10.0,
-            lifetime_s: [4.0, 7.0],
-            speed: [0.5, 0.9],
-            size_m: [0.4, 0.6],
-            spin_deg: [-30.0, 30.0],
-            buoyancy: 0.45,
-            drag: 0.4,
-            turbulence: Turbulence {
-                strength: 0.5,
-                scale_m: 1.5,
-            },
-            wind: 1.0,
-            size_over_life: vec![[0.0, 0.8], [1.0, 3.5]],
-            opacity_over_life: vec![[0.0, 0.0], [0.15, 0.3], [0.6, 0.18], [1.0, 0.0]],
-            color_over_life: vec![[0.0, 0.16, 0.15, 0.14], [1.0, 0.4, 0.4, 0.42]],
-            blend: Blend::Alpha,
-            lit: true,
-            sprite: Sprite::Puff,
-            distance_m: 400.0,
-            ..Emitter::default()
-        };
-        // The smoke is drawn first, behind what shines.
+/// The settings of an effect that its `Effect` components can change.
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+pub struct Exposed {
+    pub intensity: bool,
+    pub color: bool,
+    pub size: bool,
+    pub rate: bool,
+}
+
+/// What one entity makes of the exposed settings of its effect. Each is a factor, which
+/// is 1 where the effect does not expose it.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Tuning {
+    /// On the brightness of the particles and of the light.
+    pub intensity: f32,
+    /// A linear colour that multiplies those of the particles and of the light.
+    pub color: [f32; 3],
+    pub size: f32,
+    /// On the particles born per second and per metre, and on the bursts.
+    pub rate: f32,
+}
+
+impl Default for Tuning {
+    fn default() -> Self {
         Self {
-            emitters: vec![smoke, flames, sparks],
-            warmup_s: 7.0,
-            light: Some(EffectLight {
-                color: [1.0, 0.48, 0.16],
-                intensity: 14.0,
-                range_m: 14.0,
-                offset: [0.0, 0.7, 0.0],
-                flicker: 0.25,
-            }),
+            intensity: 1.0,
+            color: [1.0; 3],
+            size: 1.0,
+            rate: 1.0,
+        }
+    }
+}
+
+impl Tuning {
+    pub fn clamped(mut self) -> Self {
+        self.intensity = self.intensity.clamp(0.0, 10.0);
+        self.color = self.color.map(|value| value.clamp(0.0, 1.0));
+        self.size = self.size.clamp(0.05, 10.0);
+        self.rate = self.rate.clamp(0.0, 10.0);
+        self
+    }
+
+    /// The same, but 1 for what `exposed` does not have.
+    pub fn of(self, exposed: Exposed) -> Self {
+        let one = Self::default();
+        Self {
+            intensity: if exposed.intensity {
+                self.intensity
+            } else {
+                one.intensity
+            },
+            color: if exposed.color { self.color } else { one.color },
+            size: if exposed.size { self.size } else { one.size },
+            rate: if exposed.rate { self.rate } else { one.rate },
         }
     }
 }
@@ -474,8 +471,10 @@ impl Clock {
         (self.time_s % 3_600.0) as f32
     }
 
-    /// Moves the time on by `dt` seconds and returns how many particles are born in it.
-    pub fn advance(&mut self, emitter: &Emitter, dt: f32) -> u32 {
+    /// Moves the time on by `dt` seconds, in which the entity moves by `moved_m` metres,
+    /// and returns how many particles are born in it, `factor` times as many as the
+    /// emitter says.
+    pub fn advance(&mut self, emitter: &Emitter, dt: f32, moved_m: f32, factor: f32) -> u32 {
         if dt <= 0.0 {
             return 0;
         }
@@ -493,11 +492,15 @@ impl Clock {
         } else {
             ((duration.min(to) - from).max(0.0) as f32, first)
         };
-        self.owed += emitter.rate * emitting;
+        // The trail is left only while the emitter emits.
+        let moved = moved_m * (emitting / dt);
+        let trail = emitter.per_metre * moved;
+        self.owed += (emitter.rate * emitting + trail) * factor;
         let born = self.owed.floor();
         self.owed -= born;
+        let burst = (emitter.burst as f32 * factor).round() as u32;
         (born as u32)
-            .saturating_add(bursts.saturating_mul(emitter.burst))
+            .saturating_add(bursts.saturating_mul(burst))
             .min(emitter.max_particles)
     }
 }
@@ -516,7 +519,9 @@ mod tests {
             ..Emitter::default()
         };
         let mut clock = Clock::default();
-        let born: u32 = (0..120).map(|_| clock.advance(&emitter, 1.0 / 60.0)).sum();
+        let born: u32 = (0..120)
+            .map(|_| clock.advance(&emitter, 1.0 / 60.0, 0.0, 1.0))
+            .sum();
         assert!((14..=15).contains(&born), "{born}");
         let looping = Emitter {
             loops: true,
@@ -524,7 +529,9 @@ mod tests {
             ..emitter
         };
         let mut clock = Clock::default();
-        let born: u32 = (0..25).map(|_| clock.advance(&looping, 0.1)).sum();
+        let born: u32 = (0..25)
+            .map(|_| clock.advance(&looping, 0.1, 0.0, 1.0))
+            .sum();
         assert_eq!(born, 15);
     }
 

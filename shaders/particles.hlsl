@@ -39,10 +39,17 @@ struct EmitterData {
     float4 motion;     // Turbulence, one over its size, stretch in seconds, intensity.
     float4 look;       // Lit, additive, the scale of the entity, then unused.
     uint4 picture;     // Place of the texture plus one (0: none), columns, rows, collision.
-    float4 flipbook;   // Times through the pictures over a life, then unused.
+    float4 flipbook;   // Times through the pictures over a life, flat on the ground, then unused.
     float4 colors[CURVE_SAMPLES]; // Colour and opacity over the life.
     float4 growth[CURVE_SAMPLES / 4]; // The factor on the size over the life.
-    float4 spare[14];
+    // What moved the entity in the step, by rows, for the particles that follow it.
+    float4 movedX;
+    float4 movedY;
+    float4 movedZ;
+    float4 path;       // From the emitter to where it was a step ago, then the vortex in radians per second.
+    float4 carried;    // The velocity that a birth takes from the entity, then whether particles follow it.
+    float4 spins[CURVE_SAMPLES / 4]; // The factor on the spin over the life.
+    float4 spare[5];
 };
 
 // One emitter for the compute shaders, all of those of the frame for the draw.
@@ -63,6 +70,7 @@ static const uint SLOT_BITS = 20;
 static const uint SHAPE_SPHERE = 1;
 static const uint SHAPE_BOX = 2;
 static const uint SHAPE_DISC = 3;
+static const uint SHAPE_CONE = 4;
 static const uint SPRITE_SOFT = 0;
 static const uint SPRITE_PUFF = 1;
 static const uint COLLISION_BOUNCE = 1;
@@ -112,12 +120,14 @@ Particle born(uint number) {
     float3 outward = float3(level * cos(around), up, level * sin(around));
     float3 place = 0;
     float3 inside = float3(next(random), next(random), next(random));
+    // How far from the middle of a cone, from 0 to 1, and around which way.
+    float from = sqrt(inside.x), turn = inside.y * TURN;
     if (emitter.kind.x == SHAPE_SPHERE) {
         place = outward * emitter.shape.x * pow(inside.x, 1.0 / 3.0);
     } else if (emitter.kind.x == SHAPE_BOX) {
         place = (inside - 0.5) * emitter.shape.yzw;
-    } else if (emitter.kind.x == SHAPE_DISC) {
-        float reach = emitter.shape.x * sqrt(inside.x), turn = inside.y * TURN;
+    } else if (emitter.kind.x == SHAPE_DISC || emitter.kind.x == SHAPE_CONE) {
+        float reach = emitter.shape.x * from;
         place = float3(reach * cos(turn), 0, reach * sin(turn));
     }
     // Evenly over the cap of the sphere that the spread leaves around +Y.
@@ -125,10 +135,15 @@ Particle born(uint number) {
     float flat = sqrt(saturate(1 - height * height)), heading = next(random) * TURN;
     float3 away = float3(flat * cos(heading), height, flat * sin(heading));
     if (emitter.kind.x == SHAPE_SPHERE) away = outward;
+    if (emitter.kind.x == SHAPE_CONE) {
+        float lean = from * acos(clamp(emitter.direction.x, -1, 1));
+        away = float3(sin(lean) * cos(turn), cos(lean), sin(lean) * sin(turn));
+    }
 
     Particle particle;
     particle.position = float3(emitter.worldX.w, emitter.worldY.w, emitter.worldZ.w) + turned(place);
     particle.velocity = turned(away) * lerp(emitter.ranges.z, emitter.ranges.w, next(random));
+    particle.velocity += emitter.carried.xyz;
     particle.age = 0;
     particle.life = lerp(emitter.ranges.x, emitter.ranges.y, next(random));
     particle.size = lerp(emitter.sizes.x, emitter.sizes.y, next(random)) * emitter.look.z;
@@ -166,6 +181,26 @@ void collide(inout Particle particle) {
     }
 }
 
+// A value of a curve of one number, `age` of the way through a life.
+float sampled(float4 curve[CURVE_SAMPLES / 4], float age) {
+    float time = saturate(age) * (CURVE_SAMPLES - 1);
+    uint at = min((uint)time, CURVE_SAMPLES - 2);
+    return lerp(curve[at / 4][at % 4], curve[(at + 1) / 4][(at + 1) % 4], time - at);
+}
+
+float3 rotated(float3 v, float3 axis, float sine, float cosine) {
+    return v * cosine + cross(axis, v) * sine + axis * (dot(axis, v) * (1 - cosine));
+}
+
+// Takes a particle along with the entity that it follows.
+void follow(inout Particle particle) {
+    float4 place = float4(particle.position, 1);
+    particle.position = float3(dot(emitter.movedX, place), dot(emitter.movedY, place), dot(emitter.movedZ, place));
+    float3 velocity = particle.velocity;
+    particle.velocity = float3(dot(emitter.movedX.xyz, velocity), dot(emitter.movedY.xyz, velocity),
+                               dot(emitter.movedZ.xyz, velocity));
+}
+
 void advance(inout Particle particle, float seconds) {
     float3 pull = float3(0, emitter.timing.w, 0);
     [branch] if (emitter.motion.x > 0) {
@@ -183,7 +218,15 @@ void advance(inout Particle particle, float seconds) {
     velocity.xz = air + (velocity.xz - air) * along;
     particle.velocity = velocity;
     particle.position += velocity * seconds;
-    particle.angle += particle.spin * seconds;
+    [branch] if (emitter.path.w != 0) {
+        float3 origin = float3(emitter.worldX.w, emitter.worldY.w, emitter.worldZ.w);
+        float3 axis = normalize(turned(float3(0, 1, 0)));
+        float sine, cosine;
+        sincos(emitter.path.w * seconds, sine, cosine);
+        particle.position = origin + rotated(particle.position - origin, axis, sine, cosine);
+        particle.velocity = rotated(particle.velocity, axis, sine, cosine);
+    }
+    particle.angle += particle.spin * sampled(emitter.spins, particle.age / particle.life) * seconds;
     particle.age += seconds;
     collide(particle);
 }
@@ -200,6 +243,8 @@ void particle_simulate(uint3 thread : SV_DispatchThreadID) {
         // step of an effect that starts is long, and is taken in parts.
         float age = emitter.timing.x * (1 - (rank + 0.5) / emitter.births.z);
         Particle particle = born(emitter.births.w + rank);
+        // Along the way that the entity came, so that a trail has no gaps.
+        if (emitter.timing.x > 0) particle.position += emitter.path.xyz * (age / emitter.timing.x);
         uint parts = clamp((uint)ceil(age * 15), 1u, 64u);
         [loop] for (uint part = 0; part < parts && particle.age < particle.life; ++part) {
             advance(particle, age / parts);
@@ -209,8 +254,9 @@ void particle_simulate(uint3 thread : SV_DispatchThreadID) {
         slots[slot] = (Particle)0;
     } else {
         Particle particle = slots[slot];
-        if (particle.age >= particle.life || emitter.timing.x <= 0) return;
-        advance(particle, emitter.timing.x);
+        if (particle.age >= particle.life) return;
+        if (emitter.carried.w > 0) follow(particle);
+        if (emitter.timing.x > 0) advance(particle, emitter.timing.x);
         slots[slot] = particle;
     }
 }
@@ -391,13 +437,18 @@ Drawn particle_vs(uint vertex : SV_VertexID, uint instance : SV_InstanceID) {
     float3 side = cross(float3(0, 1, 0), forward);
     side = dot(side, side) > 1e-6 ? normalize(side) : float3(1, 0, 0);
     float3 top = cross(forward, side);
+    bool flat = emitters[index].flipbook.y > 0;
+    if (flat) {
+        side = float3(1, 0, 0);
+        top = float3(0, 0, 1);
+    }
     float sine, cosine;
     sincos(particle.angle, sine, cosine);
     float3 right = side * cosine + top * sine;
     float3 above = top * cosine - side * sine;
     float tall = half_size;
     float4 motion = emitters[index].motion;
-    [branch] if (motion.z > 0) {
+    [branch] if (motion.z > 0 && !flat) {
         // Drawn along the way it goes, as far as the camera sees that way.
         float3 across = particle.velocity - forward * dot(particle.velocity, forward);
         float speed = length(across);
@@ -410,7 +461,8 @@ Drawn particle_vs(uint vertex : SV_VertexID, uint instance : SV_InstanceID) {
     float3 world = centre + right * (uv.x * half_size) + above * (uv.y * tall);
     drawn.position = mul(viewProjection, float4(world, 1));
     drawn.depth = drawn.position.w;
-    drawn.soft = max(half_size, 0.02);
+    // A flat one lies close over the ground, which must not fade it away.
+    drawn.soft = flat ? 0.02 : max(half_size, 0.02);
     drawn.uv = uv;
     color.rgb *= motion.w;
     if (emitters[index].look.x > 0) color.rgb *= lightAt(particle.position, forward);

@@ -1,5 +1,6 @@
 //! The tools as a client is told of them: their names, what they do and their arguments.
 
+use crate::vfx::templates::TEMPLATES;
 use serde_json::{json, Value};
 
 /// What a model reads before it uses the tools.
@@ -298,12 +299,22 @@ pub fn list_all() -> Value {
         tool(
             "set_effect",
             "Writes a particle effect, a .vfx.toml file: a new one, or over the one of that \
-             name, and every entity that plays it shows it at once. Without `toml`, a new one \
-             is the campfire. The text has `version = 1` and 1 to 8 [[emitters]] tables; \
-             get_effect of the campfire shows every key, and docs/VFX.md explains them.",
+             name, and every entity that plays it shows it at once. Give its `toml` or the \
+             `template` to start from; without either, a new one is the campfire. The text has \
+             `version = 1` and 1 to 8 [[emitters]] tables; get_effect of an effect shows its \
+             keys, and docs/VFX.md explains them.",
             json!({
                 "name": text("Name of the effect, which is that of its file."),
                 "toml": text("The whole text of the effect; `id` may be left out."),
+                "template": choice(
+                    &TEMPLATES.map(|template| template.name),
+                    &format!(
+                        "A ready-made effect, in place of `toml`. {}",
+                        TEMPLATES
+                            .map(|template| format!("{}: {}", template.name, template.help))
+                            .join(" "),
+                    ),
+                ),
             }),
             &["name"],
         ),
@@ -319,6 +330,13 @@ pub fn list_all() -> Value {
                 ),
                 "entity": text("Name of the entity: an existing one, or that of the new one."),
                 "seed": number("Draws the particles otherwise."),
+                "intensity": number("Factor on the brightness, if the effect exposes it."),
+                "color": list(
+                    number("0 to 1."),
+                    "Linear [r, g, b] that multiplies the colours, if the effect exposes it.",
+                ),
+                "size": number("Factor on the size, if the effect exposes it."),
+                "rate": number("Factor on the particles born, if the effect exposes it."),
             }),
             &[],
         ),

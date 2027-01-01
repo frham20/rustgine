@@ -12,20 +12,21 @@ Scene panel, **Add** (or **New** in the menu of the tree) › **Effect**, or **A
 | Seed | Another number draws the particles of the same effect otherwise. Two entities differ even with one seed |
 | Restart, Pause | Start over, or freeze. Not kept in the map |
 
-The effect follows the place, the rotation and the scale of its entity: +Y of the entity is where particles leave toward, and the scale sizes the shape, the speed and the particles. Particles that have left stay where they are in the world when the entity moves.
+The effect follows the place, the rotation and the scale of its entity: +Y of the entity is where particles leave toward, and the scale sizes the shape, the speed and the particles. Particles that have left stay where they are in the world when the entity moves, but for those of an emitter whose `space` is `entity`.
 
 There is no panel for an effect yet: its file is edited as text, and the view follows it. Over [MCP](MCP.md): `get_effect`, `set_effect`, `place_effect`.
 
 ## The file: `Name.vfx.toml` (`vfx/file.rs`)
 
-`version = 1`, `id` (16 hexadecimal digits, which the maps keep), `warmup_s`, an optional `[light]` and 1 to 8 `[[emitters]]`, each one kind of particle. A key that is left out takes the value of a new emitter, a number out of range comes back into it, and a key that is not known is refused. Lengths are in metres and times in seconds.
+`version = 1`, `id` (16 hexadecimal digits, which the maps keep), `warmup_s`, an optional `[light]`, an optional `[exposed]` and 1 to 8 `[[emitters]]`, each one kind of particle. A key that is left out takes the value of a new emitter, a number out of range comes back into it, and a key that is not known is refused. Lengths are in metres and times in seconds.
 
 Of the effect:
 
 | Key | Left out | Meaning |
 |---|---|---|
 | `warmup_s` | 0 | How far the effect is run ahead when it starts, 0 to 30, so that a fire does not begin empty. An explosion wants 0 |
-| `[light]` | none | The light that it casts on the scene, as a Point light: `color` (`[1, 0.55, 0.2]`), `intensity` (10), `range_m` (10), `offset` from the entity (`[0, 0.5, 0]`) and `flicker`, 0 to 1 (0). It goes out with the last particle of an effect that ends |
+| `[light]` | none | The light that it casts on the scene, as a Point light: `color` (`[1, 0.55, 0.2]`), `intensity` (10), `range_m` (10), `offset` from the entity (`[0, 0.5, 0]`), `flicker`, 0 to 1 (0), and `fade_s` (0): the light dies out over that time from the start, as that of a blast. It goes out with the last particle of an effect that ends |
+| `[exposed]` | none | `intensity`, `color`, `size`, `rate`: `true` for each setting that the `Effect` component of an entity may change. Each is a factor on the effect (the colour multiplies), kept in the map |
 
 Of an emitter:
 
@@ -35,22 +36,27 @@ Of an emitter:
 | `max_particles` | 256 | The most that live at once, 1 to 100 000. Past it the oldest make room |
 | `rate` | 20 | Births per second |
 | `burst` | 0 | Births at once, at the start and at the start of each loop |
+| `per_metre` | 0 | Births for each metre that the entity moves, spread along the way: a trail |
 | `duration_s`, `loop` | 0, true | How long it emits (0: no end), and whether it starts over |
 | `offset` | `[0, 0, 0]` | From the entity to the middle of the shape |
-| `shape` | `{ kind = "point" }` | `point`, `sphere` or `disc` with `radius`, `box` with `size = [x, y, z]` |
-| `spread_deg` | 20 | Half-angle around +Y in which particles leave; a sphere sends them outward instead |
+| `shape` | `{ kind = "point" }` | `point`, `sphere`, `disc` or `cone` with `radius`, `box` with `size = [x, y, z]` |
+| `spread_deg` | 20 | Half-angle around +Y in which particles leave. A sphere sends them outward instead, and a cone leans each one out the more, up to the spread, the farther from its middle it is born |
 | `lifetime_s`, `speed`, `size_m` | `[1, 2]`, `[0.5, 1.5]`, `[0.1, 0.2]` | `[from, to]`, drawn for each particle |
+| `inherit` | 0 | The part of the speed of the entity that a particle is born with, 0 to 1 |
+| `space` | `"world"` | `world`: a particle stays where it is when the entity moves, as smoke. `entity`: it moves and turns with the entity, as an aura |
+| `vortex_deg` | 0 | Turns the particles around the upright axis of the emitter, degrees per second |
 | `spin_deg` | `[0, 0]` | Turning on the screen, degrees per second; one that turns starts at an angle of its own |
 | `gravity`, `buoyancy` | 0, 0 | Accelerations down and up, m/s² |
 | `drag` | 0 | The part of its speed that a particle loses per second |
 | `turbulence` | `{ strength = 0, scale_m = 1 }` | Swirls: an acceleration and the size of them |
 | `wind` | 0 | How much of the ground wind of the map carries a particle, 0 to 1 |
 | `collision`, `bounce` | `"none"`, 0.4 | What a particle does on the ground and the sea: `bounce` (keeping the part `bounce` of its speed), `slide` or `die` |
-| `size_over_life`, `opacity_over_life` | constant, fading | Up to 8 `[time, factor]` keys, time from 0 at birth to 1 at death |
+| `size_over_life`, `spin_over_life`, `opacity_over_life` | constant, constant, fading | Up to 8 `[time, factor]` keys, time from 0 at birth to 1 at death |
 | `color_over_life` | white | Up to 8 `[time, r, g, b]` keys, linear |
 | `intensity` | 1 | Factor on the colour; above 1 it is brighter than white |
 | `stretch_s` | 0 | A streak as long as the speed times this. A particle that streaks is turned along its way, not by `spin_deg` |
 | `blend` | `"additive"` | `additive` adds light (fire, sparks), `alpha` covers (smoke, dust) |
+| `facing` | `"camera"` | `camera`: the square of a particle faces it. `flat`: it lies level, as a ring of dust or a ripple |
 | `lit` | false | Lit by the Sun (and its shadows and those of the clouds), the sky, and the lights of the entities and of the effects, instead of shining by itself |
 | `sprite` | `"soft"` | `soft` glow, `puff` broken up by noise, `disc` with a hard edge |
 | `texture` | none | The identity of a [texture](TEXTURES.md) of the library, its 16 digits in quotes, in place of `sprite`: its colour and its alpha |
@@ -64,9 +70,9 @@ The wind is that of the map: **Ground wind** in the Atmosphere group of Properti
 One buffer of 2²⁰ particles of 48 bytes (48 MB), made when the first effect comes near. Each emitter of each entity has a ring of `max_particles` slots in it; one that finds no room is not shown. Each frame, for at most 256 emitters within their distance, farthest effect first:
 
 1. **Births** (`vfx::Clock`, CPU): how many, from the rate, the bursts and the duration. They take the slots after those of the last ones. An emitter that starts is run `warmup_s` ahead at once, but no more than its longest life.
-2. **`particle_simulate`** (compute, one dispatch an emitter): initialises the newborn slots, spread over the step, and moves the others: buoyancy and gravity, turbulence, drag and wind, then the collision with the drawn ground (`terrain_surface.hlsli`) or the sea.
+2. **`particle_simulate`** (compute, one dispatch an emitter): initialises the newborn slots, spread over the step and along the way the entity came, takes those that follow the entity along with it, and moves the others: buoyancy and gravity, turbulence, drag and wind, the vortex, then the collision with the drawn ground (`terrain_surface.hlsli`) or the sea.
 3. **Order** (compute), while an `alpha` emitter is in view and the slots in view are at most 131 072: a key a slot (the distance to the camera), then a bitonic sort from far to near, blocks of 1024 in group memory and the larger passes through the buffer.
-4. **`particle_vs` / `particle_ps`**: a quad a slot that faces the camera (a dead one has no size), in one instanced draw in that order, else in one draw an emitter. The emitters out of the view are moved but not drawn. The colour, opacity and size over the life are 16 samples in the constants of the emitter. The vertex shader lights a `lit` particle at its centre (cascades, cloud shadows, entity lights) and puts the air in front of each particle (`aerial.hlsli`). The pixel shader reads the scene's depth to fade a particle where it meets what is behind it, and fades those at the lens.
+4. **`particle_vs` / `particle_ps`**: a quad a slot that faces the camera, or lies flat (a dead one has no size), in one instanced draw in that order, else in one draw an emitter. The emitters out of the view are moved but not drawn. The colour, opacity and size over the life are 16 samples in the constants of the emitter. The vertex shader lights a `lit` particle at its centre (cascades, cloud shadows, entity lights) and puts the air in front of each particle (`aerial.hlsli`). The pixel shader reads the scene's depth to fade a particle where it meets what is behind it, and fades those at the lens.
 
 The draw comes after the lighting and the transparent surfaces, over the scene, tested against its depth without writing it. One blend does both kinds: the colour is premultiplied, and an additive particle covers nothing. The particles also write the mask by which FSR takes what moved from the new frame ([RENDERING](RENDERING.md)).
 

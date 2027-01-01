@@ -110,6 +110,7 @@ impl EffectPlayback {
             // Each is a count that only grows, so their sum changes with either.
             let restarts = self.plays.wrapping_add(control.restarts);
             let paused = control.paused && !playing;
+            let tuning = effect.tuning.of(entry.effect.exposed);
             let mut age = before
                 .filter(|age| age.restarts == restarts)
                 .unwrap_or_else(|| Age {
@@ -122,8 +123,13 @@ impl EffectPlayback {
             }
             let played = age.seconds.max(0.0) + entry.effect.warmup_s;
             self.ages.insert(id, age);
-            if let Some(light) = entry.effect.light {
-                if ends_after(&entry.effect).is_none_or(|end| played < end) {
+            if let Some(mut light) = entry.effect.light {
+                light.intensity *= tuning.intensity * faded(light.fade_s, played);
+                for (color, tint) in light.color.iter_mut().zip(tuning.color) {
+                    *color *= tint;
+                }
+                let over = ends_after(&entry.effect).is_some_and(|end| played >= end);
+                if !over && light.intensity > 0.0 {
                     let time = if paused { 0.0 } else { self.time_s };
                     let seed = effect.seed.wrapping_add(id.bits() as u32);
                     self.lights.push(light_of(light, transform, time, seed));
@@ -136,6 +142,7 @@ impl EffectPlayback {
                 seed: effect.seed,
                 restarts,
                 paused,
+                tuning,
             });
         }
     }
@@ -162,6 +169,14 @@ fn ends_after(effect: &vfx::Effect) -> Option<f32> {
         let finite = emitter.duration_s > 0.0 && !emitter.loops;
         finite.then(|| end.max(emitter.duration_s + emitter.lifetime_s[1]))
     })
+}
+
+/// What is left of a light that dies out over `fade_s` seconds, `played` seconds in.
+fn faded(fade_s: f32, played: f32) -> f32 {
+    if fade_s <= 0.0 {
+        return 1.0;
+    }
+    (1.0 - played / fade_s).max(0.0)
 }
 
 /// The light of an effect as the renderer takes it, `time_s` seconds into its flicker.

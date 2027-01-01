@@ -22,8 +22,8 @@
 //! comes back into it. A key that is not known is refused.
 
 use super::{
-    Blend, Collision, Effect, EffectLight, Emitter, Flipbook, ShapeKind, Sprite, MAX_EMITTERS,
-    MAX_KEYS, MAX_WARMUP_S,
+    Blend, Collision, Effect, EffectLight, Emitter, Exposed, Facing, Flipbook, ShapeKind, Sprite,
+    MAX_EMITTERS, MAX_KEYS, MAX_WARMUP_S,
 };
 use crate::{
     ecs::id::{EffectId, TextureId},
@@ -35,12 +35,17 @@ use toml_edit::{ArrayOfTables, DocumentMut, InlineTable, Item, Table, Value};
 pub const SUFFIX: &str = ".vfx.toml";
 const VERSION: u32 = 1;
 
-const SHAPES: [(&str, ShapeKind); 4] = [
+const SHAPES: [(&str, ShapeKind); 5] = [
     ("point", ShapeKind::Point),
     ("sphere", ShapeKind::Sphere),
     ("box", ShapeKind::Box),
     ("disc", ShapeKind::Disc),
+    ("cone", ShapeKind::Cone),
 ];
+const FACINGS: [(&str, Facing); 2] = [("camera", Facing::Camera), ("flat", Facing::Flat)];
+/// Where the particles of an emitter are: `follows` of `Emitter`.
+const SPACES: [(&str, bool); 2] = [("world", false), ("entity", true)];
+const EXPOSABLE: [&str; 4] = ["intensity", "color", "size", "rate"];
 const BLENDS: [(&str, Blend); 2] = [("additive", Blend::Additive), ("alpha", Blend::Alpha)];
 const COLLISIONS: [(&str, Collision); 4] = [
     ("none", Collision::None),
@@ -107,6 +112,7 @@ fn emitter(mut table: Reader) -> Result<Emitter, String> {
     table.count("max_particles", &mut emitter.max_particles)?;
     table.number("rate", &mut emitter.rate)?;
     table.count("burst", &mut emitter.burst)?;
+    table.number("per_metre", &mut emitter.per_metre)?;
     table.number("duration_s", &mut emitter.duration_s)?;
     table.flag("loop", &mut emitter.loops)?;
     table.numbers("offset", &mut emitter.offset)?;
@@ -119,6 +125,9 @@ fn emitter(mut table: Reader) -> Result<Emitter, String> {
     table.number("spread_deg", &mut emitter.spread_deg)?;
     table.numbers("lifetime_s", &mut emitter.lifetime_s)?;
     table.numbers("speed", &mut emitter.speed)?;
+    table.number("inherit", &mut emitter.inherit)?;
+    choice(&mut table, "space", &SPACES, &mut emitter.follows)?;
+    table.number("vortex_deg", &mut emitter.vortex_deg)?;
     table.numbers("size_m", &mut emitter.size_m)?;
     table.numbers("spin_deg", &mut emitter.spin_deg)?;
     table.number("gravity", &mut emitter.gravity)?;
@@ -140,6 +149,7 @@ fn emitter(mut table: Reader) -> Result<Emitter, String> {
         flipbook.finish()?;
     }
     curve_keys(&mut table, "size_over_life", &mut emitter.size_over_life)?;
+    curve_keys(&mut table, "spin_over_life", &mut emitter.spin_over_life)?;
     curve_keys(
         &mut table,
         "opacity_over_life",
@@ -149,6 +159,7 @@ fn emitter(mut table: Reader) -> Result<Emitter, String> {
     table.number("intensity", &mut emitter.intensity)?;
     table.number("stretch_s", &mut emitter.stretch_s)?;
     choice(&mut table, "blend", &BLENDS, &mut emitter.blend)?;
+    choice(&mut table, "facing", &FACINGS, &mut emitter.facing)?;
     table.flag("lit", &mut emitter.lit)?;
     choice(&mut table, "sprite", &SPRITES, &mut emitter.sprite)?;
     table.number("distance_m", &mut emitter.distance_m)?;
@@ -171,11 +182,25 @@ fn decode(document: &DocumentMut) -> Result<(Option<EffectId>, Effect), String> 
             table.number("range_m", &mut light.range_m)?;
             table.numbers("offset", &mut light.offset)?;
             table.number("flicker", &mut light.flicker)?;
+            table.number("fade_s", &mut light.fade_s)?;
             table.finish()?;
             Some(light.clamped())
         }
         None => None,
     };
+    let mut exposed = Exposed::default();
+    if let Some(mut table) = file.table("exposed")? {
+        let settings = [
+            &mut exposed.intensity,
+            &mut exposed.color,
+            &mut exposed.size,
+            &mut exposed.rate,
+        ];
+        for (name, setting) in EXPOSABLE.into_iter().zip(settings) {
+            table.flag(name, setting)?;
+        }
+        table.finish()?;
+    }
     let emitters: Vec<Emitter> = (file.tables("emitters")?.into_iter())
         .map(emitter)
         .collect::<Result<_, _>>()?;
@@ -190,6 +215,7 @@ fn decode(document: &DocumentMut) -> Result<(Option<EffectId>, Effect), String> 
         emitters,
         warmup_s: warmup_s.clamp(0.0, MAX_WARMUP_S),
         light,
+        exposed,
     };
     Ok((id, effect))
 }
@@ -224,6 +250,7 @@ fn table(emitter: &Emitter) -> Table {
     out["max_particles"] = text_file::integer(emitter.max_particles);
     out["rate"] = text_file::number(emitter.rate);
     out["burst"] = text_file::integer(emitter.burst);
+    out["per_metre"] = text_file::number(emitter.per_metre);
     out["duration_s"] = text_file::number(emitter.duration_s);
     out["loop"] = text_file::flag(emitter.loops);
     out["offset"] = text_file::numbers(&emitter.offset);
@@ -231,13 +258,16 @@ fn table(emitter: &Emitter) -> Table {
     out["shape"] = match emitter.shape.kind {
         ShapeKind::Point => inline(&[kind]),
         ShapeKind::Box => inline(&[kind, ("size", text_file::numbers(&emitter.shape.size))]),
-        ShapeKind::Sphere | ShapeKind::Disc => {
+        ShapeKind::Sphere | ShapeKind::Disc | ShapeKind::Cone => {
             inline(&[kind, ("radius", text_file::number(emitter.shape.radius))])
         }
     };
     out["spread_deg"] = text_file::number(emitter.spread_deg);
     out["lifetime_s"] = text_file::numbers(&emitter.lifetime_s);
     out["speed"] = text_file::numbers(&emitter.speed);
+    out["inherit"] = text_file::number(emitter.inherit);
+    out["space"] = text_file::text(word(&SPACES, emitter.follows));
+    out["vortex_deg"] = text_file::number(emitter.vortex_deg);
     out["size_m"] = text_file::numbers(&emitter.size_m);
     out["spin_deg"] = text_file::numbers(&emitter.spin_deg);
     out["gravity"] = text_file::number(emitter.gravity);
@@ -264,11 +294,13 @@ fn table(emitter: &Emitter) -> Table {
         }
     }
     out["size_over_life"] = keys(&emitter.size_over_life);
+    out["spin_over_life"] = keys(&emitter.spin_over_life);
     out["opacity_over_life"] = keys(&emitter.opacity_over_life);
     out["color_over_life"] = keys(&emitter.color_over_life);
     out["intensity"] = text_file::number(emitter.intensity);
     out["stretch_s"] = text_file::number(emitter.stretch_s);
     out["blend"] = text_file::text(word(&BLENDS, emitter.blend));
+    out["facing"] = text_file::text(word(&FACINGS, emitter.facing));
     out["lit"] = text_file::flag(emitter.lit);
     out["sprite"] = text_file::text(word(&SPRITES, emitter.sprite));
     out["distance_m"] = text_file::number(emitter.distance_m);
@@ -287,7 +319,17 @@ pub fn document(id: EffectId, effect: &Effect) -> DocumentMut {
         table["range_m"] = text_file::number(light.range_m);
         table["offset"] = text_file::numbers(&light.offset);
         table["flicker"] = text_file::number(light.flicker);
+        table["fade_s"] = text_file::number(light.fade_s);
         out["light"] = Item::Table(table);
+    }
+    let exposed = effect.exposed;
+    if exposed != Exposed::default() {
+        let mut table = Table::new();
+        let settings = [exposed.intensity, exposed.color, exposed.size, exposed.rate];
+        for (name, setting) in EXPOSABLE.into_iter().zip(settings) {
+            table[name] = text_file::flag(setting);
+        }
+        out["exposed"] = Item::Table(table);
     }
     let mut emitters = ArrayOfTables::new();
     for emitter in &effect.emitters {
@@ -305,13 +347,17 @@ pub fn save(id: EffectId, effect: &Effect, path: &Path) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::vfx::templates::TEMPLATES;
 
     #[test]
     fn an_effect_reads_back_as_it_was_written() {
         let id = EffectId::from_bits(0x7c1f_0a9b_3d5e_4421).unwrap();
-        let effect = Effect::campfire();
-        let text = document(id, &effect).to_string();
-        assert_eq!(parse(&text), Ok((Some(id), effect)));
+        // Those that a new effect starts from say most of what an effect can.
+        for template in TEMPLATES {
+            let effect = (template.make)();
+            let text = document(id, &effect).to_string();
+            assert_eq!(parse(&text), Ok((Some(id), effect)), "{}", template.name);
+        }
     }
 
     #[test]

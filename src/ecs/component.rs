@@ -4,6 +4,7 @@
 //! walking the column.
 
 use super::id::{EffectId, ModelId};
+use crate::vfx::Tuning;
 use std::fmt::Debug;
 
 /// Vertical field of view of a camera, in degrees.
@@ -97,7 +98,7 @@ impl Default for Model {
 
 /// A particle effect of the library that plays at the entity, which it is moved, turned
 /// and scaled with.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Effect {
     /// `None` until one is chosen. The scene keeps the identity of an effect that the
     /// library does not have.
@@ -106,6 +107,8 @@ pub struct Effect {
     pub play_on_start: bool,
     /// Another number draws the particles of the same effect otherwise.
     pub seed: u32,
+    /// What this entity makes of the settings that the effect exposes.
+    pub tuning: Tuning,
 }
 
 impl Default for Effect {
@@ -114,6 +117,7 @@ impl Default for Effect {
             effect: None,
             play_on_start: true,
             seed: 0,
+            tuning: Tuning::default(),
         }
     }
 }
@@ -321,7 +325,8 @@ impl Component for Effect {
         &mut columns.effects
     }
 
-    fn clamped(self) -> Self {
+    fn clamped(mut self) -> Self {
+        self.tuning = self.tuning.clamped();
         self
     }
 }
