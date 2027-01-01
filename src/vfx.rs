@@ -224,7 +224,13 @@ impl EffectLight {
 #[derive(Clone, PartialEq, Debug)]
 pub struct Emitter {
     pub name: String,
-    /// The most that live at once. Past it, the oldest make room for the newest.
+    /// The name of the emitter of the effect at whose particles' deaths these are born,
+    /// `burst` at each; empty for births of their own, from the rate and the burst.
+    pub born_from: String,
+    /// Only where a particle of that emitter dies against the ground or the sea.
+    pub on_hit: bool,
+    /// The most that live at once. Past it, the oldest make room for the newest. Not for
+    /// one that is born from another, see `Effect::capacity_of`.
     pub max_particles: u32,
     /// Particles born per second.
     pub rate: f32,
@@ -295,6 +301,8 @@ impl Default for Emitter {
     fn default() -> Self {
         Self {
             name: "Emitter".to_owned(),
+            born_from: String::new(),
+            on_hit: false,
             max_particles: 256,
             rate: 20.0,
             burst: 0,
@@ -387,6 +395,11 @@ impl Emitter {
             end -= 1;
         }
         self.name.truncate(end);
+        let mut end = self.born_from.len().min(MAX_NAME_BYTES);
+        while !self.born_from.is_char_boundary(end) {
+            end -= 1;
+        }
+        self.born_from.truncate(end);
         self.max_particles = self.max_particles.clamp(1, MAX_PARTICLES);
         self.rate = self.rate.clamp(0.0, 100_000.0);
         self.burst = self.burst.min(MAX_PARTICLES);
@@ -459,6 +472,35 @@ pub struct Effect {
     pub light: Option<EffectLight>,
     /// What each entity that plays it can set for itself.
     pub exposed: Exposed,
+}
+
+impl Effect {
+    /// The place of the emitter at whose particles' deaths those of the one at `at` are
+    /// born. None for an emitter with births of its own, and for one that names no
+    /// other such one.
+    pub fn parent_of(&self, at: usize) -> Option<usize> {
+        let name = &self.emitters.get(at)?.born_from;
+        if name.is_empty() {
+            return None;
+        }
+        (self.emitters.iter().enumerate())
+            .find(|(place, other)| {
+                *place != at && other.born_from.is_empty() && other.name == *name
+            })
+            .map(|(place, _)| place)
+    }
+
+    /// The most particles of the emitter at `at` that live at once: for one born from
+    /// another, those that each of the other's can leave.
+    pub fn capacity_of(&self, at: usize) -> u32 {
+        let emitter = &self.emitters[at];
+        match self.parent_of(at) {
+            Some(parent) => (self.emitters[parent].max_particles)
+                .saturating_mul(emitter.burst)
+                .clamp(1, MAX_PARTICLES),
+            None => emitter.max_particles,
+        }
+    }
 }
 
 /// The settings of an effect that its `Effect` components can change.

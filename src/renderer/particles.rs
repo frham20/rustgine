@@ -69,6 +69,7 @@ const DEPTH_ROOT: u32 = 11;
 const GROUND_ROOT: u32 = 12;
 const PICTURES_ROOT: u32 = 13;
 const FIELDS_ROOT: u32 = 14;
+const PARENT_ROOT: u32 = 15;
 
 /// An effect that an entity plays, in one frame.
 #[derive(Clone)]
@@ -213,6 +214,10 @@ struct Work {
     draw: bool,
     /// Whether its particles cover what is behind them, so that their order shows.
     covers: bool,
+    /// For one born from the deaths of another: the key of that one, and its first slot
+    /// once every emitter has its own.
+    parent: Option<(u64, usize)>,
+    parent_base: u32,
 }
 
 /// The first of `size` free slots between those that are `taken`.
@@ -324,6 +329,7 @@ unsafe fn signature(device: &ID3D12Device) -> Result<ID3D12RootSignature> {
         terrain_surface_table(),
         table(&pictures, pixel),
         in_space(D3D12_ROOT_PARAMETER_TYPE_SRV, 4, 2),
+        root_descriptor(D3D12_ROOT_PARAMETER_TYPE_UAV, 2),
     ];
     // Those that the lighting and the ground take, as the root signature of the scene
     // has them, then that of the textures of the particles.
@@ -702,18 +708,29 @@ impl Particles {
         // The emitters that are near enough, with the place and the size of each.
         let mut near = Vec::new();
         for instance in order {
-            for (place, emitter) in instance.effect.emitters.iter().enumerate() {
-                let matrix = placed(emitter, instance, eye);
+            let effect = &instance.effect;
+            for (place, emitter) in effect.emitters.iter().enumerate() {
+                // One born from another is where that one is, and one that names none
+                // that there is emits nothing.
+                let parent = effect.parent_of(place);
+                if !emitter.born_from.is_empty() && (parent.is_none() || emitter.burst == 0) {
+                    continue;
+                }
+                let source = parent.map_or(emitter, |parent| &effect.emitters[parent]);
+                let matrix = placed(source, instance, eye);
                 let scale = scale_of(&matrix);
-                let centre = matrix.transform_point3(Vec3::from(emitter.offset));
-                let mut reach =
-                    emitter.reach_m(wind_ms) * scale.max(1.0) * instance.tuning.size.max(1.0);
+                let centre = matrix.transform_point3(Vec3::from(source.offset));
+                let grown = scale.max(1.0) * instance.tuning.size.max(1.0);
+                let mut reach = emitter.reach_m(wind_ms) * grown;
+                if parent.is_some() {
+                    reach += source.reach_m(wind_ms) * grown;
+                }
                 // What an entity that moves has left behind it.
                 if emitter.space == Space::World {
                     let live = self.live.get(&(instance.key, place));
                     reach += live.map_or(0.0, |live| live.speed * emitter.lifetime_s[1]);
                 }
-                if centre.distance(eye) - reach <= emitter.distance_m
+                if centre.distance(eye) - reach <= source.distance_m.min(emitter.distance_m)
                     && near.len() < MAX_LIVE_EMITTERS
                 {
                     near.push((instance, place, emitter, centre, reach));
@@ -723,8 +740,8 @@ impl Particles {
         // Those that are gone, far or of another size give their slots back.
         let keys: HashMap<(u64, usize), (u32, u32)> = near
             .iter()
-            .map(|&(instance, place, emitter, ..)| {
-                let wanted = (emitter.max_particles, instance.restarts);
+            .map(|&(instance, place, ..)| {
+                let wanted = (instance.effect.capacity_of(place), instance.restarts);
                 ((instance.key, place), wanted)
             })
             .collect();
@@ -742,7 +759,8 @@ impl Particles {
                     .values()
                     .map(|live| (live.base, live.capacity))
                     .collect();
-                let Some(base) = room(&mut taken, emitter.max_particles, BUDGET) else {
+                let capacity = instance.effect.capacity_of(place);
+                let Some(base) = room(&mut taken, capacity, BUDGET) else {
                     continue;
                 };
                 fresh = true;
@@ -750,7 +768,7 @@ impl Particles {
                     key,
                     Live {
                         base,
-                        capacity: emitter.max_particles,
+                        capacity,
                         head: 0,
                         born: 0,
                         clock: Clock::default(),
@@ -799,7 +817,12 @@ impl Particles {
                 let fading = live.speed * (1.0 - (seconds / emitter.lifetime_s[1]).min(1.0));
                 live.speed = fading.max(gone / seconds);
             }
-            let births = live.clock.advance(emitter, seconds, gone, rate);
+            let parent = instance.effect.parent_of(place);
+            let mut births = live.clock.advance(emitter, seconds, gone, rate);
+            if parent.is_some() {
+                // The GPU finds them, in the slots of the other.
+                births = 0;
+            }
             let mut values = constants(emitter, instance, matrix, live.clock.time_s());
             values.births = [live.capacity, live.head, births, live.born];
             values.kind[1] = u32::from(fresh);
@@ -832,6 +855,14 @@ impl Particles {
             // They may blow its particles that far.
             reach += farther;
             values.look[3] = mask as f32;
+            if parent.is_some() {
+                values.spare[0] = [
+                    emitter.burst as f32,
+                    f32::from(u8::from(emitter.on_hit)),
+                    emitter.inherit,
+                    0.0,
+                ];
+            }
             if let (Some(id), Some(files)) = (emitter.texture, effects.textures) {
                 let place = self.pictures.place(device, list, files, id);
                 values.picture[0] = place.map_or(0, |place| place + 1);
@@ -847,11 +878,22 @@ impl Particles {
                     || (emitter.space == Space::Entity && movement.delta != Mat4::IDENTITY),
                 draw: around.frame.sees_ball(centre, reach),
                 covers: emitter.blend == Blend::Alpha,
+                parent: parent.map(|parent| (instance.key, parent)),
+                parent_base: 0,
             });
             constants_of.push(values);
         }
         if self.work.is_empty() {
             return Ok(false);
+        }
+        for work in &mut self.work {
+            if let Some(key) = work.parent {
+                match self.live.get(&key) {
+                    Some(parent) => work.parent_base = parent.base,
+                    // It has no slots, so there is no death to be born from.
+                    None => (work.simulate, work.draw) = (false, false),
+                }
+            }
         }
         upload(&self.constants[frame_index], &constants_of)?;
         let fields: Vec<FieldData> = fields.iter().map(FieldData::of).collect();
@@ -872,13 +914,24 @@ impl Particles {
             let fields = self.fields[frame_index].GetGPUVirtualAddress();
             list.SetComputeRootShaderResourceView(FIELDS_ROOT, fields);
             list.SetPipelineState(&self.pipelines.simulate);
-            for (at, work) in self.work.iter().enumerate() {
-                if !work.simulate {
-                    continue;
+            // Those born from others after them, which see who just died.
+            for born in [false, true] {
+                if born && self.work.iter().any(|work| work.parent.is_some()) {
+                    uav_barrier(list);
                 }
-                self.bind_emitter(list, frame_index, at, &slots);
-                drew();
-                list.Dispatch(work.capacity.div_ceil(GROUP), 1, 1);
+                for (at, work) in self.work.iter().enumerate() {
+                    if !work.simulate || work.parent.is_some() != born {
+                        continue;
+                    }
+                    self.bind_emitter(list, frame_index, at, &slots);
+                    let parents = u64::from(work.parent_base) * PARTICLE_BYTES;
+                    list.SetComputeRootUnorderedAccessView(
+                        PARENT_ROOT,
+                        slots.GetGPUVirtualAddress() + parents,
+                    );
+                    drew();
+                    list.Dispatch(work.capacity.div_ceil(GROUP), 1, 1);
+                }
             }
             if self.sorted > 0 {
                 uav_barrier(list);

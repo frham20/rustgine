@@ -112,6 +112,10 @@ fn emitter(mut table: Reader) -> Result<Emitter, String> {
     if let Some(name) = table.text("name")? {
         emitter.name = name.to_owned();
     }
+    if let Some(parent) = table.text("born_from")? {
+        emitter.born_from = parent.to_owned();
+    }
+    table.flag("on_hit", &mut emitter.on_hit)?;
     table.count("max_particles", &mut emitter.max_particles)?;
     table.number("rate", &mut emitter.rate)?;
     table.count("burst", &mut emitter.burst)?;
@@ -250,6 +254,11 @@ fn keys<const N: usize>(keys: &[[f32; N]]) -> Item {
 fn table(emitter: &Emitter) -> Table {
     let mut out = Table::new();
     out["name"] = text_file::text(&emitter.name);
+    // Left out for an emitter with births of its own.
+    if !emitter.born_from.is_empty() {
+        out["born_from"] = text_file::text(&emitter.born_from);
+        out["on_hit"] = text_file::flag(emitter.on_hit);
+    }
     out["max_particles"] = text_file::integer(emitter.max_particles);
     out["rate"] = text_file::number(emitter.rate);
     out["burst"] = text_file::integer(emitter.burst);

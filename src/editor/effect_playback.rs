@@ -223,9 +223,11 @@ impl EffectPlayback {
                 return false;
             };
             blasted.seconds += self.seconds;
+            // Twice, for what is born when another particle dies.
             let longest = (entry.effect.emitters.iter())
                 .map(|emitter| emitter.lifetime_s[1])
-                .fold(0.0, f32::max);
+                .fold(0.0, f32::max)
+                * 2.0;
             let ends = ends_after(&entry.effect);
             let (end, rate) = match ends {
                 Some(end) => (end, 1.0),
@@ -316,9 +318,15 @@ fn field_of(field: &ForceField, transform: Mat4) -> vfx::Field {
 /// When the last particle of an effect is gone, in seconds from its start, or `None` for
 /// one that never ends.
 fn ends_after(effect: &vfx::Effect) -> Option<f32> {
-    effect.emitters.iter().try_fold(0.0_f32, |end, emitter| {
-        let finite = emitter.duration_s > 0.0 && !emitter.loops;
-        finite.then(|| end.max(emitter.duration_s + emitter.lifetime_s[1]))
+    (0..effect.emitters.len()).try_fold(0.0_f32, |end, at| {
+        let emitter = &effect.emitters[at];
+        // One born from the deaths of another goes on as long as that one, then its life.
+        let (source, after) = match effect.parent_of(at) {
+            Some(parent) => (&effect.emitters[parent], emitter.lifetime_s[1]),
+            None => (emitter, 0.0),
+        };
+        let finite = source.duration_s > 0.0 && !source.loops;
+        finite.then(|| end.max(source.duration_s + source.lifetime_s[1] + after))
     })
 }
 

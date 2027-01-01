@@ -76,8 +76,8 @@ pub fn draw(
         };
         let mut effect = (*old).clone();
         ui.text(name);
-        let particles: u32 = (effect.emitters.iter())
-            .map(|emitter| emitter.max_particles)
+        let particles: u32 = (0..effect.emitters.len())
+            .map(|at| effect.capacity_of(at))
             .sum();
         ui.text_dim(format!(
             "{} emitters, up to {particles} particles",
@@ -89,6 +89,10 @@ pub fn draw(
         light(ui, column, &mut effect);
         let mut asked = None;
         let count = effect.emitters.len();
+        // The names as they were, and which of them others can be born from.
+        let names: Vec<(String, bool)> = (effect.emitters.iter())
+            .map(|emitter| (emitter.name.clone(), emitter.born_from.is_empty()))
+            .collect();
         for (at, emitter) in effect.emitters.iter_mut().enumerate() {
             // The first one is open: the panel says what it can do.
             let title = format!("{}###effect_emitter{at}", emitter.name);
@@ -99,7 +103,28 @@ pub fn draw(
                 asked = Some(chosen);
             }
             let picked = &mut view.picked[at.min(MAX_EMITTERS - 1)];
-            Fields { ui, column, at }.draw(emitter, textures, picked);
+            let sources: Vec<&str> = (names.iter().enumerate())
+                .filter(|(place, (_, own))| *place != at && *own)
+                .map(|(_, (name, _))| name.as_str())
+                .collect();
+            let fields = Fields {
+                ui,
+                column,
+                at,
+                sources: &sources,
+            };
+            fields.draw(emitter, textures, picked);
+        }
+        // Those born from an emitter that was renamed follow its new name.
+        for (at, (old_name, _)) in names.iter().enumerate() {
+            let name = effect.emitters[at].name.clone();
+            if name != *old_name {
+                for other in &mut effect.emitters {
+                    if other.born_from == *old_name {
+                        other.born_from.clone_from(&name);
+                    }
+                }
+            }
         }
         ui.space();
         {
@@ -313,6 +338,8 @@ struct Fields<'a> {
     column: f32,
     /// Its place in the effect, which tells its controls from those of the others.
     at: usize,
+    /// The names of the emitters that it can be born from.
+    sources: &'a [&'a str],
 }
 
 impl Fields<'_> {
@@ -381,9 +408,48 @@ impl Fields<'_> {
         self.drawing(emitter, textures);
     }
 
+    /// Whether its particles are born where those of another emitter die.
+    fn born_from(&self, emitter: &mut Emitter) {
+        let ui = self.ui;
+        label(ui, self.column, "At deaths of");
+        let mut names = vec!["None"];
+        names.extend_from_slice(self.sources);
+        let chosen = self.sources.iter().position(|&n| n == emitter.born_from);
+        let missing = chosen.is_none() && !emitter.born_from.is_empty();
+        let mut at = chosen.map_or(0, |at| at + 1);
+        if missing {
+            at = names.len();
+            names.push("Missing emitter");
+        }
+        if ui.combo(&self.id("born_from"), &mut at, &names) && at <= self.sources.len() {
+            emitter.born_from =
+                (at.checked_sub(1)).map_or_else(String::new, |at| self.sources[at].to_owned());
+            if at > 0 && emitter.burst == 0 {
+                emitter.burst = 3;
+            }
+        }
+        tooltip(
+            ui,
+            "Born where the particles of another emitter die: splashes, the stars of a \
+             firework. None: births of its own.",
+        );
+    }
+
     fn births(&self, emitter: &mut Emitter) {
         let ui = self.ui;
         ui.separator("Births");
+        self.born_from(emitter);
+        if !emitter.born_from.is_empty() {
+            self.whole("Born at each", "burst", 1_000, &mut emitter.burst);
+            tooltip(ui, "How many are born at each death.");
+            self.flag("Only at hits", "on_hit", &mut emitter.on_hit);
+            tooltip(
+                ui,
+                "Only where the other dies against the ground or the sea, which its Collision \
+                 must be Die for.",
+            );
+            return;
+        }
         self.number(
             "Per second",
             "rate",

@@ -11,7 +11,7 @@ pub struct Template {
     pub make: fn() -> Effect,
 }
 
-pub const TEMPLATES: [Template; 9] = [
+pub const TEMPLATES: [Template; 10] = [
     Template {
         name: "Campfire",
         help: "Flames, sparks and smoke, with their light.",
@@ -44,7 +44,7 @@ pub const TEMPLATES: [Template; 9] = [
     },
     Template {
         name: "Rain",
-        help: "Rain around the camera, wherever the entity is.",
+        help: "Rain around the camera, wherever the entity is, with its splashes.",
         make: rain,
     },
     Template {
@@ -56,6 +56,11 @@ pub const TEMPLATES: [Template; 9] = [
         name: "Fireflies",
         help: "Small lights that wander around the camera.",
         make: fireflies,
+    },
+    Template {
+        name: "Fireworks",
+        help: "Rockets that burst into stars.",
+        make: fireworks,
     },
 ];
 
@@ -494,7 +499,7 @@ fn rain() -> Effect {
     let drops = Emitter {
         max_particles: 12_000,
         rate: 7_000.0,
-        lifetime_s: [1.1, 1.6],
+        lifetime_s: [1.4, 1.9],
         speed: [-9.5, -8.0],
         size_m: [0.007, 0.011],
         gravity: 9.8,
@@ -509,8 +514,25 @@ fn rain() -> Effect {
         sprite: Sprite::Soft,
         ..around_camera("Drops", [28.0, 14.0, 28.0], 3.0)
     };
+    let splashes = Emitter {
+        name: "Splashes".to_owned(),
+        born_from: "Drops".to_owned(),
+        on_hit: true,
+        burst: 3,
+        spread_deg: 65.0,
+        lifetime_s: [0.12, 0.28],
+        speed: [0.5, 1.5],
+        size_m: [0.008, 0.016],
+        gravity: 9.8,
+        opacity_over_life: vec![[0.0, 0.55], [1.0, 0.0]],
+        color_over_life: vec![[0.0, 0.7, 0.75, 0.82]],
+        blend: Blend::Alpha,
+        lit: true,
+        distance_m: 60.0,
+        ..Emitter::default()
+    };
     Effect {
-        emitters: vec![drops],
+        emitters: vec![drops, splashes],
         warmup_s: 2.0,
         light: None,
         exposed: RATE_EXPOSED,
@@ -583,5 +605,56 @@ fn fireflies() -> Effect {
         warmup_s: 6.0,
         light: None,
         exposed: RATE_EXPOSED,
+    }
+}
+
+fn fireworks() -> Effect {
+    let rockets = Emitter {
+        name: "Rockets".to_owned(),
+        max_particles: 8,
+        rate: 0.8,
+        spread_deg: 14.0,
+        lifetime_s: [1.5, 1.9],
+        speed: [25.0, 30.0],
+        size_m: [0.14, 0.18],
+        gravity: 9.8,
+        drag: 0.15,
+        color_over_life: vec![[0.0, 1.0, 0.75, 0.4]],
+        opacity_over_life: vec![[0.0, 1.0], [1.0, 1.0]],
+        intensity: 10.0,
+        stretch_s: 0.04,
+        sprite: Sprite::Disc,
+        distance_m: 900.0,
+        ..Emitter::default()
+    };
+    let stars = Emitter {
+        name: "Stars".to_owned(),
+        born_from: "Rockets".to_owned(),
+        burst: 160,
+        spread_deg: 180.0,
+        lifetime_s: [1.3, 2.4],
+        speed: [6.0, 12.0],
+        size_m: [0.09, 0.16],
+        gravity: 2.5,
+        drag: 1.2,
+        wind: 0.4,
+        opacity_over_life: vec![[0.0, 1.0], [0.6, 0.9], [1.0, 0.0]],
+        color_over_life: vec![
+            [0.0, 1.0, 0.95, 0.85],
+            [0.15, 1.0, 0.35, 0.25],
+            [0.6, 0.35, 0.4, 1.0],
+            [1.0, 0.15, 0.1, 0.4],
+        ],
+        intensity: 14.0,
+        stretch_s: 0.03,
+        sprite: Sprite::Disc,
+        distance_m: 900.0,
+        ..Emitter::default()
+    };
+    Effect {
+        emitters: vec![rockets, stars],
+        warmup_s: 0.0,
+        light: None,
+        exposed: ALL_EXPOSED,
     }
 }

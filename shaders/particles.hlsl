@@ -49,7 +49,7 @@ struct EmitterData {
     float4 path;       // From the emitter to where it was a step ago, then the vortex in radians per second.
     float4 carried;    // The velocity that a birth takes from the entity, then whether particles follow it.
     float4 spins[CURVE_SAMPLES / 4]; // The factor on the spin over the life.
-    float4 spare[5];
+    float4 spare[5];   // 0: for one born from deaths, births at each, then whether only at hits.
 };
 
 // One emitter for the compute shaders, all of those of the frame for the draw.
@@ -90,6 +90,11 @@ static const uint COLLISION_DIE = 3;
 
 static const float TURN = 6.2831853;
 
+// The age of a particle that died: one that met the ground or the sea and was stopped
+// there has `HIT` or more, and one whose death has been seen has `GONE`.
+static const float HIT = 1e6;
+static const float GONE = 2e9;
+
 uint scramble(uint value) {
     // PCG: one step, then its output permutation.
     uint state = value * 747796405u + 2891336453u;
@@ -124,7 +129,7 @@ float3 swirl(float3 place) {
     return lerp(low, high, part.z);
 }
 
-Particle born(uint number) {
+Particle born(uint number, float3 origin) {
     uint random = scramble(emitter.kind.z ^ scramble(number));
     // A direction on the whole sphere, for the sphere and for a place inside it.
     float up = next(random) * 2 - 1, around = next(random) * TURN;
@@ -153,7 +158,7 @@ Particle born(uint number) {
     }
 
     Particle particle;
-    particle.position = float3(emitter.worldX.w, emitter.worldY.w, emitter.worldZ.w) + turned(place);
+    particle.position = origin + turned(place);
     particle.velocity = turned(away) * lerp(emitter.ranges.z, emitter.ranges.w, next(random));
     particle.velocity += emitter.carried.xyz;
     particle.age = 0;
@@ -178,7 +183,7 @@ void collide(inout Particle particle) {
     }
     if (particle.position.y >= height) return;
     if (mode == COLLISION_DIE) {
-        particle.age = particle.life;
+        particle.age = HIT;
         return;
     }
     particle.position.y = height;
@@ -278,17 +283,33 @@ void advance(inout Particle particle, float seconds) {
 }
 
 RWStructuredBuffer<Particle> slots : register(u0);
+// The slots of the emitter that one born from deaths is born from.
+RWStructuredBuffer<Particle> parents : register(u2);
 
 [numthreads(64, 1, 1)]
 void particle_simulate(uint3 thread : SV_DispatchThreadID) {
     uint slot = thread.x, capacity = emitter.births.x;
     if (slot >= capacity) return;
+    uint per_death = (uint)emitter.spare[0].x;
+    [branch] if (per_death > 0 && emitter.timing.x > 0) {
+        // Each slot of the other has `per_death` of these. It was moved before.
+        Particle parent = parents[slot / per_death];
+        float least = emitter.spare[0].y > 0 ? HIT : parent.life;
+        if (parent.life > 0 && parent.age >= least && parent.age < GONE) {
+            float3 place = parent.position + float3(0, 0.02, 0);
+            Particle child = born(slot ^ parent.seed, place);
+            child.velocity += parent.velocity * emitter.spare[0].z;
+            slots[slot] = child;
+            return;
+        }
+    }
     uint rank = (slot + capacity - emitter.births.y) % capacity;
     if (rank < emitter.births.z) {
         // The births are spread over the step, so that they do not come in layers. The
         // step of an effect that starts is long, and is taken in parts.
         float age = emitter.timing.x * (1 - (rank + 0.5) / emitter.births.z);
-        Particle particle = born(emitter.births.w + rank);
+        float3 origin = float3(emitter.worldX.w, emitter.worldY.w, emitter.worldZ.w);
+        Particle particle = born(emitter.births.w + rank, origin);
         // Along the way that the entity came, so that a trail has no gaps.
         if (emitter.timing.x > 0) particle.position += emitter.path.xyz * (age / emitter.timing.x);
         uint parts = clamp((uint)ceil(age * 15), 1u, 64u);
@@ -300,7 +321,14 @@ void particle_simulate(uint3 thread : SV_DispatchThreadID) {
         slots[slot] = (Particle)0;
     } else {
         Particle particle = slots[slot];
-        if (particle.age >= particle.life) return;
+        if (particle.age >= particle.life) {
+            // Those born from its death have seen it.
+            if (emitter.timing.x > 0 && particle.life > 0 && particle.age < GONE) {
+                particle.age = GONE;
+                slots[slot] = particle;
+            }
+            return;
+        }
         if (emitter.carried.w > 0) follow(particle);
         if (emitter.timing.x > 0) advance(particle, emitter.timing.x);
         slots[slot] = particle;
