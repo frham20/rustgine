@@ -752,6 +752,14 @@ impl Fields<'_> {
             ui,
             "Lit by the Sun, the sky and the lights, instead of shining by itself.",
         );
+        if emitter.facing != Facing::Ribbon {
+            self.flag("Casts shadows", "casts_shadow", &mut emitter.casts_shadow);
+            tooltip(
+                ui,
+                "Shades the ground and what stands under the particles from the Sun, near \
+                 the camera: for smoke, dust and debris. Particles are not shaded by it.",
+            );
+        }
         label(ui, self.column, "Picture");
         choose(ui, &self.id("sprite"), &SPRITES, &mut emitter.sprite);
         heading(ui, "Texture");

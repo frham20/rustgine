@@ -154,6 +154,7 @@ fn emitter(mut table: Reader) -> Result<Emitter, String> {
     choice(&mut table, "collision", &COLLISIONS, &mut emitter.collision)?;
     table.number("bounce", &mut emitter.bounce)?;
     table.flag("on_objects", &mut emitter.on_objects)?;
+    table.flag("casts_shadow", &mut emitter.casts_shadow)?;
     emitter.texture = table.identity("texture")?.and_then(TextureId::from_bits);
     if let Some(mut flipbook) = table.table("flipbook")? {
         flipbook.count("columns", &mut emitter.flipbook.columns)?;
@@ -300,6 +301,9 @@ fn table(emitter: &Emitter) -> Table {
     // Left out where they mean nothing.
     if emitter.collision != Collision::None {
         out["on_objects"] = text_file::flag(emitter.on_objects);
+    }
+    if emitter.casts_shadow {
+        out["casts_shadow"] = text_file::flag(true);
     }
     if emitter.collision == Collision::Bounce {
         out["bounce"] = text_file::number(emitter.bounce);

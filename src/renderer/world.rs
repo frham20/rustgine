@@ -7,6 +7,7 @@ use super::{
     layout::{
         BUFFER_COUNT, CLOUD_SHADOW_RTV, CLOUD_SHADOW_SIZE, CLOUD_SHADOW_SRV, DEPTH_READ_DSV,
         HORIZON_RTV, HORIZON_SIZE, HORIZON_SRV, MOVING_SHADOW_DSV, MOVING_SHADOW_SRV, OVERLAY_SRV,
+        PARTICLE_SHADOW_CLEAR, PARTICLE_SHADOW_FORMAT, PARTICLE_SHADOW_RTV, PARTICLE_SHADOW_SRV,
         REACTIVE_RTV, SAMPLE_STATE, VIEW_RTV,
     },
     map_sync::MapSync,
@@ -25,7 +26,7 @@ use crate::{
     clouds::Drift,
     gpu::*,
     profiler::memory::Category,
-    scene::{CloudPast, Frame, MOVING_SHADOW_SIZE, SHADOW_CASCADES},
+    scene::{CloudPast, Frame, MOVING_SHADOW_SIZE, PARTICLE_SHADOW_SIZE, SHADOW_CASCADES},
     terrain::map::TerrainMap,
 };
 use std::mem::size_of;
@@ -64,6 +65,8 @@ pub(super) struct World {
     pub(super) moving_shadow: ID3D12Resource,
     pub(super) moving_drawn: Option<MovingShadow>,
     pub(super) cloud_shadow: ID3D12Resource,
+    /// The shadows of the particles, drawn by the frames that have casters of them.
+    pub(super) particle_shadow: ID3D12Resource,
     /// The air at the horizon, which the lighting reads.
     pub(super) horizon: ID3D12Resource,
     pub(super) cloud_drift: Drift,
@@ -181,6 +184,30 @@ impl World {
         label(&cloud_shadow, "Cloud shadows", Category::Sky);
         device.CreateRenderTargetView(&cloud_shadow, None, rtv.cpu(CLOUD_SHADOW_RTV));
         device.CreateShaderResourceView(&cloud_shadow, None, srv.cpu(CLOUD_SHADOW_SRV));
+        let particle_shadow = resource(
+            device,
+            D3D12_HEAP_TYPE_DEFAULT,
+            &texture(
+                PARTICLE_SHADOW_SIZE,
+                PARTICLE_SHADOW_SIZE,
+                PARTICLE_SHADOW_FORMAT,
+                D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET,
+            ),
+            SAMPLE_STATE,
+            Some(&D3D12_CLEAR_VALUE {
+                Format: PARTICLE_SHADOW_FORMAT,
+                Anonymous: D3D12_CLEAR_VALUE_0 {
+                    Color: PARTICLE_SHADOW_CLEAR,
+                },
+            }),
+        )?;
+        label(
+            &particle_shadow,
+            "Shadows of the particles",
+            Category::Shadows,
+        );
+        device.CreateRenderTargetView(&particle_shadow, None, rtv.cpu(PARTICLE_SHADOW_RTV));
+        device.CreateShaderResourceView(&particle_shadow, None, srv.cpu(PARTICLE_SHADOW_SRV));
         let [width, height] = HORIZON_SIZE;
         let horizon = resource(
             device,
@@ -205,6 +232,7 @@ impl World {
             moving_shadow,
             moving_drawn: None,
             cloud_shadow,
+            particle_shadow,
             horizon,
             cloud_drift: Drift::default(),
             cloud_past: None,

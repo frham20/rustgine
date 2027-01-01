@@ -191,6 +191,7 @@ impl Effect {
             blend: Blend::Alpha,
             lit: true,
             sprite: Sprite::Puff,
+            casts_shadow: true,
             distance_m: 400.0,
             ..Emitter::default()
         };
@@ -235,6 +236,7 @@ fn chimney_smoke() -> Effect {
         blend: Blend::Alpha,
         lit: true,
         sprite: Sprite::Puff,
+        casts_shadow: true,
         distance_m: 600.0,
         ..Emitter::default()
     };
@@ -317,6 +319,7 @@ fn dust() -> Effect {
         blend: Blend::Alpha,
         lit: true,
         sprite: Sprite::Puff,
+        casts_shadow: true,
         distance_m: 300.0,
         ..Emitter::default()
     };
@@ -371,6 +374,7 @@ fn explosion() -> Effect {
         blend: Blend::Alpha,
         lit: true,
         sprite: Sprite::Puff,
+        casts_shadow: true,
         distance_m: 600.0,
         ..blast("Smoke", 60)
     };
@@ -429,6 +433,7 @@ fn explosion() -> Effect {
         color_over_life: vec![[0.0, 0.17, 0.13, 0.09]],
         facing: Facing::Solid,
         lit: true,
+        casts_shadow: true,
         distance_m: 400.0,
         ..blast("Debris", 45)
     };

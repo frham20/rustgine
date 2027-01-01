@@ -142,7 +142,8 @@ float4 deferred_ps(float4 position : SV_Position) : SV_Target {
                                sunlit);
             depth = max(surfaceWorld.y - world.y, 0);
         }
-        float sunlit = sun.y > 0.025 ? visibility(surfaceWorld, float3(0, 1, 0)) * cloudVisibility(surfaceWorld) : 0;
+        float sunlit = sun.y > 0.025 ? visibility(surfaceWorld, float3(0, 1, 0)) * cloudVisibility(surfaceWorld)
+              * particleVisibility(surfaceWorld) : 0;
         color = throughWater(bed, depth, direction, daylightFill() * (0.48 + 0.52 * sunlit), water.w);
         world = surfaceWorld;
     } else {

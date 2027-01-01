@@ -93,6 +93,7 @@ static const uint SHAPE_DISC = 3;
 static const uint SHAPE_CONE = 4;
 static const uint SPRITE_SOFT = 0;
 static const uint SPRITE_PUFF = 1;
+static const uint SPRITE_DISC = 2;
 static const uint COLLISION_BOUNCE = 1;
 static const uint COLLISION_DIE = 3;
 
@@ -785,6 +786,51 @@ Laid debris_ps(Drawn drawn) {
     laid.color = float4(drawn.through * drawn.color.rgb + drawn.veil, 1);
     laid.reactive = 0.9;
     return laid;
+}
+
+// --- Shadows: each particle seen from the Sun, into the map of their shadows. ---
+
+struct Shading {
+    float4 position : SV_Position;
+    float2 uv : UV;
+    nointerpolation float opacity : OPACITY;
+    nointerpolation uint sprite : SPRITE;
+};
+
+// A quad that faces the Sun, for the particle `given.x + instance` of the emitter
+// `given.y`, which is a rock if `given.z` is set.
+Shading particle_shadow_vs(uint vertex : SV_VertexID, uint instance : SV_InstanceID) {
+    Shading shading = (Shading)0;
+    uint index = given.y;
+    Particle particle = particles[given.x + instance];
+    if (!(particle.age < particle.life)) return shading;
+    float2 uv = float2(vertex >> 1, vertex & 1) * 2 - 1;
+    float age = saturate(particle.age / particle.life);
+    bool rock = given.z != 0;
+    // A rock is about half as wide as its size.
+    float half_size = (rock ? 0.25 : 0.5) * particle.size * grown(index, age);
+    // The rows of an orthographic camera lie along its axes.
+    float3 right = normalize(particleShadowProjection[0].xyz);
+    float3 above = normalize(particleShadowProjection[1].xyz);
+    float3 world = particle.position + (right * uv.x + above * uv.y) * half_size;
+    shading.position = mul(particleShadowProjection, float4(world, 1));
+    shading.uv = uv;
+    shading.opacity = rock ? 1 : coloured(index, age).a;
+    shading.sprite = rock ? SPRITE_DISC : emitters[index].kind.w;
+    return shading;
+}
+
+// The blend multiplies the first channel by what the particle lets through, and keeps
+// in the last the depth that is the nearest to the Sun.
+float4 particle_shadow_ps(Shading shading) : SV_Target0 {
+    float edge = saturate(1 - dot(shading.uv, shading.uv));
+    float cover = edge * edge;
+    if (shading.sprite == SPRITE_PUFF) cover = saturate(1.9 * cover);
+    if (shading.sprite == SPRITE_DISC) cover = smoothstep(0.0, 0.35, edge);
+    cover = saturate(cover * shading.opacity);
+    // What covers nothing must not count as the nearest of those that cast.
+    if (cover < 0.004) discard;
+    return float4(1 - cover, 0, 0, shading.position.z);
 }
 
 float speckle(float2 place) {
