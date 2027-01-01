@@ -647,33 +647,7 @@ pub fn outline_model(found: &Found, collision: &Collision, lines: &mut Vec<[Vec3
         };
         outline_canopy(&canopy, lines);
     }
-    // A box is shown by its edges, the other rocks by a net over them.
-    let boxes = (collision.shapes.iter()).filter(|_| collision.mode == Mode::Manual);
-    let mut rocks = solids.rocks.into_iter();
-    for &shape in boxes {
-        match shape.within_limits() {
-            Shape::Capsule { .. } => {}
-            Shape::Box {
-                center,
-                size,
-                turn_deg,
-            } => {
-                let cuboid = Cuboid {
-                    center: Vec3::ZERO,
-                    half: size * 0.5,
-                };
-                let turn = Quat::from_rotation_y(turn_deg.to_radians());
-                outline_box(center, turn, &cuboid, lines);
-                rocks.next();
-            }
-            Shape::Relief { .. } => {
-                if let Some(rock) = rocks.next() {
-                    outline_boulder(&unturned(rock), lines);
-                }
-            }
-        }
-    }
-    for rock in rocks {
+    for rock in solids.rocks {
         outline_boulder(&unturned(rock), lines);
     }
 }
@@ -737,6 +711,21 @@ pub fn outline_canopy(canopy: &Canopy, lines: &mut Vec<[Vec3; 2]>) {
 /// Adds the top of a rock to `lines`, as a net a little over it, so that the rock does
 /// not hide it.
 pub fn outline_boulder(rock: &Boulder, lines: &mut Vec<[Vec3; 2]>) {
+    // A box set by hand is shown by its edges.
+    if let Some(corners) = rock.rock.corners {
+        let (sin, cos) = rock.turn;
+        let placed = |corner: Vec3| {
+            let at = corner * rock.scale;
+            let turned = Vec3::new(cos * at.x + sin * at.z, at.y, cos * at.z - sin * at.x);
+            rock.origin + turned
+        };
+        for axis in 0..3 {
+            for bits in (0..8).filter(|bits| bits >> axis & 1 == 0) {
+                lines.push([placed(corners[bits]), placed(corners[bits | 1 << axis])]);
+            }
+        }
+        return;
+    }
     const STRANDS: usize = 6;
     const PLACES: usize = 16;
     const OVER_M: f32 = 0.08;

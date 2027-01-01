@@ -87,7 +87,9 @@ pub fn draw(
         };
         let (changed, asked_level) = sections(ui, facts, (id, &folder), busy || working);
         let asked = material_rows(ui, facts, materials, textures, busy);
-        let solid = collision_rows(ui, &facts.found, &facts.collision, busy || working);
+        // A model with bones is taken to be that of a vehicle.
+        let rigged = !facts.bones.is_empty();
+        let solid = collision_rows(ui, &facts.found, &facts.collision, rigged, busy || working);
         if let Some(Asked::Open(material)) = asked {
             open = Some(material);
         } else if let Some(Asked::Assign(index, material)) = asked {
@@ -124,7 +126,13 @@ const MODES: [(Mode, &str); 3] = [
 
 /// What the vehicles run into of a copy of the model in the forest. Returns what it is to
 /// be, if that was changed.
-fn collision_rows(ui: &Ui, found: &Found, current: &Collision, busy: bool) -> Option<Collision> {
+fn collision_rows(
+    ui: &Ui,
+    found: &Found,
+    current: &Collision,
+    rigged: bool,
+    busy: bool,
+) -> Option<Collision> {
     if !section(ui, "Collision##model_collision", true) {
         return None;
     }
@@ -139,7 +147,8 @@ fn collision_rows(ui: &Ui, found: &Found, current: &Collision, busy: bool) -> Op
     if ui.combo("##model_solid", &mut mode, &MODES.map(|(_, name)| name)) {
         collision.mode = MODES[mode.min(MODES.len() - 1)].0;
         // A list set by hand starts from what is found.
-        if collision.mode == Mode::Manual && collision.shapes.is_empty() {
+        // The relief of a vehicle would say nothing of its body.
+        if collision.mode == Mode::Manual && collision.shapes.is_empty() && !rigged {
             collision.shapes = found.shapes();
         }
     }
@@ -150,6 +159,16 @@ fn collision_rows(ui: &Ui, found: &Found, current: &Collision, busy: bool) -> Op
          Manual: the shapes of the list. On the model of a vehicle, the capsules and boxes of a \
          manual list replace the shapes of its body.",
     );
+    if rigged {
+        let own = !(collision.mode == Mode::Manual
+            && (collision.shapes.iter()).any(|shape| !matches!(shape, Shape::Relief { .. })));
+        ui.text_wrapped(if own {
+            "Driven or flown, it keeps the shapes of its physics. Add a capsule or a box in \
+             Manual to replace them."
+        } else {
+            "Driven or flown, these shapes replace those of its physics."
+        });
+    }
     match collision.mode {
         Mode::Auto => {
             let solids = found.solids(&collision);
@@ -233,15 +252,19 @@ fn shape_rows(ui: &Ui, column: f32, found: &Found, shapes: &mut Vec<Shape>) {
 
 /// The numbers of the shape at `at`.
 fn shape_row(ui: &Ui, column: f32, at: usize, shape: &mut Shape) {
-    let row = |name: &str, values: &mut [&mut f32], limits: [f32; 2], format: &str| {
+    // `step` is what the number changes by for each unit that the mouse is dragged.
+    let dragged = |name: &str, values: &mut [&mut f32], limits: [f32; 2], step, format: &str| {
         label(ui, column, name);
         for (i, value) in values.iter_mut().enumerate() {
             if i > 0 {
                 ui.same_line();
             }
             let id = format!("##model_{name}{at}_{i}");
-            ui.slider(&id, limits, Scale::Drag(0.02), format, value);
+            ui.slider(&id, limits, Scale::Drag(step), format, value);
         }
+    };
+    let row = |name: &str, values: &mut [&mut f32], limits: [f32; 2], format: &str| {
+        dragged(name, values, limits, 0.02, format);
     };
     const PLACES: [f32; 2] = [-100.0, 200.0];
     match shape {
@@ -270,7 +293,7 @@ fn shape_row(ui: &Ui, column: f32, at: usize, shape: &mut Shape) {
             row("Center", &mut [x, y, z], PLACES, "%.2f");
             let [x, y, z] = [&mut size.x, &mut size.y, &mut size.z];
             row("Size", &mut [x, y, z], SIDE_M, "%.2f");
-            row("Turn", &mut [turn_deg], [-180.0, 180.0], "%.0f deg");
+            dragged("Turn", &mut [turn_deg], [-180.0, 180.0], 0.5, "%.0f deg");
         }
         Shape::Relief { margin } => {
             row("Margin", &mut [margin], MARGIN_M, "%.2f m");

@@ -173,7 +173,12 @@ impl Found {
                             turn_deg,
                         } => {
                             let mesh = box_mesh(center, size, turn_deg.to_radians());
-                            solids.rocks.extend(rock::relief(&mesh).map(Arc::new));
+                            let corners = std::array::from_fn(|i| mesh.vertices[i].position.into());
+                            let cuboid = rock::relief(&mesh).map(|mut rock| {
+                                rock.corners = Some(corners);
+                                rock
+                            });
+                            solids.rocks.extend(cuboid.map(Arc::new));
                         }
                         Shape::Relief { margin } => {
                             let grown = |relief: &Arc<Rock>| match margin {

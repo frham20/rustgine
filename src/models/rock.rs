@@ -25,6 +25,9 @@ pub struct Rock {
     pub radius: f32,
     /// The height of its highest point.
     pub highest: f32,
+    /// The corners of the box that it is, if it was set by hand as one, for its edges
+    /// to be shown: bit `axis` of a place says on which side of the box it is.
+    pub corners: Option<[Vec3; 8]>,
 }
 
 impl Rock {
@@ -41,6 +44,7 @@ impl Rock {
                 .collect(),
             radius: self.radius * across,
             highest: self.highest * up,
+            corners: None,
         }
     }
 
@@ -100,6 +104,7 @@ pub fn relief(level: &Level) -> Option<Rock> {
         tops,
         radius,
         highest: high.y,
+        corners: None,
     })
 }
 

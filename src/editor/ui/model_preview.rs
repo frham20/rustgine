@@ -14,9 +14,11 @@ use crate::{
     renderer::Models,
     trees::view::ViewMode,
 };
+use glam::Vec3;
 
-/// The color of the lines of what is solid.
+/// The colors of the lines of what is solid, and of the level of the ground.
 const SOLID_COLOR: [f32; 4] = [1.0, 0.8, 0.2, 0.9];
+const GROUND_COLOR: [f32; 4] = [0.35, 0.75, 1.0, 0.9];
 
 const VIEW_MODES: [(ViewMode, &str, &str); 2] = [
     (ViewMode::Lit, "Lit", "The model as it is lit."),
@@ -50,15 +52,32 @@ pub fn draw(sketch: &Sketch, state: &mut EditorState, models: &Models, pane: &mu
     }
     if show_collision {
         let mut lines = Vec::new();
+        // Where the ground is under a copy: at the origin of the model, which the
+        // preview stands on its lowest point instead.
+        let (low, high) = (facts.min, facts.max);
+        let level = [
+            [low.x, low.z],
+            [high.x, low.z],
+            [high.x, high.z],
+            [low.x, high.z],
+        ];
+        let corner = |i: usize| Vec3::new(level[i % 4][0], 0.0, level[i % 4][1]);
+        lines.extend((0..4).map(|i| [corner(i), corner(i + 1)]));
+        let ground = lines.len();
         collision::outline_model(&facts.found, &facts.collision, &mut lines);
         let end = area.min + area.size;
         sketch.clipped(area.min.to_array(), end.to_array(), || {
-            for line in &lines {
+            for (i, line) in lines.iter().enumerate() {
                 let [Some(a), Some(b)] = line.map(|point| view.project(point)) else {
                     continue;
                 };
                 let [a, b] = [a, b].map(|at| (area.min + at * area.size).to_array());
-                sketch.line(a, b, SOLID_COLOR, 1.5);
+                let color = if i < ground {
+                    GROUND_COLOR
+                } else {
+                    SOLID_COLOR
+                };
+                sketch.line(a, b, color, 1.5);
             }
         });
     }
@@ -128,7 +147,10 @@ pub fn toolbar(ui: &Ui, library: &mut ModelLibrary, view: &mut ModelView) {
         if ui.toggle_button("Collision", show_collision) {
             show_collision = !show_collision;
         }
-        ui.tooltip("What the vehicles run into, drawn over the model.");
+        ui.tooltip(
+            "What the vehicles run into, drawn over the model in yellow. The blue square is \
+             where the ground is under a copy.",
+        );
         ui.same_line();
         if ui.toggle_button("Turntable", view.turntable) {
             view.turntable = !view.turntable;
