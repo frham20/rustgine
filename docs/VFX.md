@@ -38,7 +38,7 @@ There is no panel for an effect yet: its file is edited as text, and the view fo
 | `size_over_life`, `opacity_over_life` | constant, fading | Up to 8 `[time, factor]` keys, time from 0 at birth to 1 at death |
 | `color_over_life` | white | Up to 8 `[time, r, g, b]` keys, linear |
 | `intensity` | 1 | Factor on the colour; above 1 it is brighter than white |
-| `stretch_s` | 0 | A streak as long as the speed times this |
+| `stretch_s` | 0 | A streak as long as the speed times this. A particle that streaks is turned along its way, not by `spin_deg` |
 | `blend` | `"additive"` | `additive` adds light (fire, sparks), `alpha` covers (smoke, dust) |
 | `lit` | false | Lit by the Sun, the sky and the entities' lights instead of shining by itself |
 | `sprite` | `"soft"` | `soft` glow, `puff` broken up by noise, `disc` with a hard edge. Pictures of the library come later |
