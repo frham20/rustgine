@@ -1,15 +1,16 @@
 //! What the selected entity's components look like in the view: how far a light
-//! reaches, where a spot points, what a camera sees and the box of a model. They are lines of the
-//! world that the renderer draws into the picture of the view, hidden by whatever
+//! reaches, where a spot points, what a camera sees, the box of a model and where the
+//! particles of an effect are born. They are lines of the world that the renderer draws into the picture of the view, hidden by whatever
 //! is in front of them, so they are seen in the editor only.
 
 use super::transform_gizmo::unit_at;
 use crate::ecs::{
-    component::{Camera, Light, LightKind, Model},
+    component::{Camera, Effect, Light, LightKind, Model},
     id::EntityId,
 };
 use crate::editor::{EditorState, ViewState};
 use crate::renderer::{Guide, Models};
+use crate::vfx::{Emitter, ShapeKind};
 use glam::{Mat4, Quat, Vec3};
 use std::f32::consts::TAU;
 
@@ -18,11 +19,15 @@ const SEGMENTS: usize = 64;
 const FRUSTUM_DEPTH: f32 = 1.2;
 const MODEL_COLOR: [f32; 3] = [1.0, 0.78, 0.25];
 const CAMERA_COLOR: [f32; 3] = [0.65, 0.85, 1.0];
+const EMITTER_COLOR: [f32; 3] = [1.0, 0.55, 0.2];
+/// How long the lines that show which way particles leave are, in metres.
+const THROW_M: f32 = 0.6;
 /// How wide a line is in pixels, not counting its halo.
 const WIDTH: f32 = 1.5;
 
-/// Adds to `lines` those of the range of the light, of the frustum of the camera and of
-/// the box of the model of the selected entity, if it has them.
+/// Adds to `lines` those of the range of the light, of the frustum of the camera, of
+/// the box of the model and of the shapes of the effect of the selected entity, if it
+/// has them.
 pub fn guides(
     state: &EditorState,
     models: &Models,
@@ -46,7 +51,13 @@ pub fn guides(
     }
     let model = world.get::<Model>(id).and_then(|model| model.model);
     if let Some((min, max)) = model.and_then(|model| models.bounds(model)) {
-        pen.frame(&matrix, min, max);
+        pen.frame(&matrix, min, max, MODEL_COLOR);
+    }
+    let effect = world.get::<Effect>(id).and_then(|effect| effect.effect);
+    if let Some(entry) = effect.and_then(|effect| state.effects.get(effect)) {
+        for emitter in &entry.effect.emitters {
+            pen.emitter(&matrix, rotation, emitter);
+        }
     }
 }
 
@@ -65,8 +76,47 @@ impl Pen<'_> {
         });
     }
 
+    /// Where the particles of an emitter are born, and which way they leave.
+    fn emitter(&mut self, matrix: &Mat4, rotation: Quat, emitter: &Emitter) {
+        let offset = Vec3::from(emitter.offset);
+        let origin = matrix.transform_point3(offset);
+        let scale = matrix.x_axis.truncate().length();
+        let (right, up, back) = (rotation * Vec3::X, rotation * Vec3::Y, rotation * Vec3::Z);
+        let radius = emitter.shape.radius * scale;
+        let color = EMITTER_COLOR;
+        match emitter.shape.kind {
+            ShapeKind::Point => {
+                for axis in [right, up, back] {
+                    self.line(origin - axis * 0.15, origin + axis * 0.15, color);
+                }
+            }
+            ShapeKind::Sphere => {
+                for (u, v) in [(right, up), (up, back), (back, right)] {
+                    self.circle(origin, u, v, radius, color);
+                }
+                return;
+            }
+            ShapeKind::Box => {
+                let half = 0.5 * Vec3::from(emitter.shape.size);
+                self.frame(matrix, offset - half, offset + half, color);
+            }
+            ShapeKind::Disc | ShapeKind::Cone => self.circle(origin, right, back, radius, color),
+        }
+        // Lines that open by the spread, from the middle or the rim of the shape.
+        let spread = emitter.spread_deg.to_radians();
+        let (sin, cos) = spread.sin_cos();
+        let rim = match emitter.shape.kind {
+            ShapeKind::Disc | ShapeKind::Cone => radius,
+            _ => 0.0,
+        };
+        for side in [right, -right, back, -back] {
+            let from = origin + side * rim;
+            self.line(from, from + (up * cos + side * sin) * THROW_M, color);
+        }
+    }
+
     /// The edges of a box in the space of `matrix`.
-    fn frame(&mut self, matrix: &Mat4, min: Vec3, max: Vec3) {
+    fn frame(&mut self, matrix: &Mat4, min: Vec3, max: Vec3, color: [f32; 3]) {
         // Bit `axis` of a corner says on which side of the box it is.
         let corner = |bits: usize| {
             let side = |axis: usize| if bits >> axis & 1 == 0 { min } else { max }[axis];
@@ -74,7 +124,7 @@ impl Pen<'_> {
         };
         for axis in 0..3 {
             for bits in (0..8).filter(|bits| bits >> axis & 1 == 0) {
-                self.line(corner(bits), corner(bits | 1 << axis), MODEL_COLOR);
+                self.line(corner(bits), corner(bits | 1 << axis), color);
             }
         }
     }
