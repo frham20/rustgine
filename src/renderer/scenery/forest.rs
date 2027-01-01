@@ -2,12 +2,12 @@
 //! culls and draws. Its undergrowth is sown on the same tiles, but only on those
 //! around the camera.
 
-use super::{FOREST_VIEW_COUNT, LODS_PER_VIEW};
+use super::{pool::Pool, FOREST_VIEW_COUNT, LODS_PER_VIEW};
 use crate::profiler::memory::Category;
 use crate::terrain::math::mix;
 use crate::{
     biomes::biome::{BiomeTree, MAX_TREES},
-    gpu::{buffer_with_flags, label, upload_to_gpu},
+    gpu::{label, transition},
     terrain::{
         ground::MAX_BIOMES,
         ground_sample::Place,
@@ -379,26 +379,28 @@ pub(super) fn scatter_undergrowth(
 /// The tiles whose undergrowth is sown for a camera at `eye`, which had those of
 /// `sown`: those within its reach, and those of `sown` until they are well out of it,
 /// so that a camera that goes back and forth sows nothing again.
-pub(super) fn undergrowth_window(
-    map: &TerrainMap,
+pub(super) fn undergrowth_window<'a>(
+    map: &'a TerrainMap,
     eye: Vec3,
-    sown: &BTreeSet<u32>,
-) -> BTreeSet<u32> {
+    sown: &'a BTreeSet<u32>,
+) -> impl Iterator<Item = u32> + 'a {
     let at = Vec2::new(eye.x, eye.z);
     // From high above, no bush is within reach.
-    if eye.y - map.height_at(at) > UNDERGROWTH_REACH_M + 30.0 {
-        return BTreeSet::new();
-    }
+    let low_enough = eye.y - map.height_at(at) <= UNDERGROWTH_REACH_M + 30.0;
     let (near, far) = (UNDERGROWTH_REACH_M + 10.0, UNDERGROWTH_REACH_M + 40.0);
+    // In the order of the tiles, as a `BTreeSet` holds them.
+    tiles_under(map, at - far, at + far).filter(move |&tile| {
+        let distance = distance_to_tile(map, at, tile);
+        low_enough && (distance < near || (distance < far && sown.contains(&tile)))
+    })
+}
+
+/// How far `at`, on the map plane, is from the square of a tile.
+pub(super) fn distance_to_tile(map: &TerrainMap, at: Vec2, tile: u32) -> f32 {
     let (tiles, tile_size) = forest_grid(map);
-    tiles_under(map, at - far, at + far)
-        .filter(|&tile| {
-            let cell = Vec2::new((tile % tiles) as f32, (tile / tiles) as f32);
-            let low = cell * tile_size - map.side_m() * 0.5;
-            let distance = at.clamp(low, low + tile_size).distance(at);
-            distance < near || (distance < far && sown.contains(&tile))
-        })
-        .collect()
+    let cell = Vec2::new((tile % tiles) as f32, (tile / tiles) as f32);
+    let low = cell * tile_size - map.side_m() * 0.5;
+    at.clamp(low, low + tile_size).distance(at)
 }
 
 /// The tiles that a rectangle of the map plane touches.
@@ -444,7 +446,7 @@ pub(super) fn stands_of(map: &TerrainMap, forest: &[Tile]) -> Vec<Stand> {
 pub(super) unsafe fn stand_buffers(
     device: &ID3D12Device,
     list: &ID3D12GraphicsCommandList,
-    staging: &mut Vec<ID3D12Resource>,
+    pool: &mut Pool,
     mut stands: Vec<Stand>,
     tree_count: u32,
 ) -> Result<CullBuffers> {
@@ -461,28 +463,35 @@ pub(super) unsafe fn stand_buffers(
     let u32_bytes = size_of::<u32>() as u64;
     // The counts of each stand in each level of each view, then the sum of each level of each view. It
     // is only ever used as a UAV, which a buffer in the common state is promoted to.
-    let counts = buffer_with_flags(
+    let counts = pool.take(
         device,
         (stand_count + 1) * (FOREST_VIEW_COUNT * LODS_PER_VIEW) as u64 * u32_bytes,
         D3D12_HEAP_TYPE_DEFAULT,
-        D3D12_RESOURCE_STATE_COMMON,
         uav,
     )?;
     // A list for each view, with room for every tree.
-    let lists = buffer_with_flags(
+    let lists = pool.take(
         device,
         FOREST_VIEW_COUNT as u64 * u64::from(tree_count.max(1)) * u32_bytes,
         D3D12_HEAP_TYPE_DEFAULT,
-        D3D12_RESOURCE_STATE_COMMON,
         uav,
     )?;
-    let stands = upload_to_gpu(
+    let source = pool.filled(device, &stands)?;
+    let bytes = size_of_val(stands.as_slice()) as u64;
+    let stands = pool.take(
         device,
+        bytes,
+        D3D12_HEAP_TYPE_DEFAULT,
+        D3D12_RESOURCE_FLAG_NONE,
+    )?;
+    list.CopyBufferRegion(&stands, 0, &source, 0, bytes);
+    transition(
         list,
         &stands,
+        D3D12_RESOURCE_STATE_COPY_DEST,
         D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
-        staging,
-    )?;
+    );
+    pool.retire(source);
     label(
         &counts,
         "Forest: counts of the trees in view",

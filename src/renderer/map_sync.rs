@@ -282,7 +282,7 @@ impl Stage<'_> {
     /// which changed within `area`.
     pub unsafe fn update_trees(&mut self, trees: &TreeLayer, area: Area) -> Result<()> {
         self.world.scene.terrain.set_trees(trees);
-        self.submit(|device, list, staging, scene| scene.update_trees(device, list, staging, area))
+        self.submit(|device, list, _, scene| scene.update_trees(device, list, area))
     }
 
     /// Shows an edit of the paint of the ground, within `rect` in its texels.
@@ -321,7 +321,7 @@ impl Stage<'_> {
 
     /// Sows the forest again within `area`.
     unsafe fn resow(&mut self, area: Area) -> Result<()> {
-        self.submit(|device, list, staging, scene| scene.update_trees(device, list, staging, area))
+        self.submit(|device, list, _, scene| scene.update_trees(device, list, area))
     }
 
     /// Draws the ground as the map has it: its layers, and the forest and the grass of
@@ -413,14 +413,10 @@ impl Stage<'_> {
         let scene = &self.world.scene;
         let moved = scene.scenery.undergrowth_due(scene.terrain.map());
         if moved {
-            self.submit(|device, list, staging, scene| {
-                scene.scenery.follow_camera(
-                    device,
-                    list,
-                    staging,
-                    &scene.terrain,
-                    scene.water.as_deref(),
-                )
+            self.submit(|device, list, _, scene| {
+                scene
+                    .scenery
+                    .follow_camera(device, list, &scene.terrain, scene.water.as_deref())
             })?;
         }
         let sync = &self.world.map_sync;
@@ -506,17 +502,10 @@ impl RenderScene {
         &mut self,
         device: &ID3D12Device,
         list: &ID3D12GraphicsCommandList,
-        staging: &mut Vec<ID3D12Resource>,
         area: Area,
     ) -> Result<()> {
-        self.scenery.update_trees(
-            device,
-            list,
-            staging,
-            &self.terrain,
-            self.water.as_deref(),
-            area,
-        )?;
+        self.scenery
+            .update_trees(device, list, &self.terrain, self.water.as_deref(), area)?;
         // Anchors the trees and redraws the shadows.
         self.terrain.restart();
         Ok(())
