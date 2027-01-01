@@ -47,7 +47,7 @@ A mesh that belongs to no level is in all of them, and a group with fewer levels
 
 **Opacity.** With an `opacityThreshold` above 0 the material is cut out there. Without one, a constant opacity below 1 makes the material transparent with that opacity, and an opacity picture makes it transparent when, of the texels that its triangles wear and that are not clear, more than a quarter are partly so, such as tinted glass (the rest of a picture that materials share does not count); leaves, which wear texels that are clear or opaque, are cut out at half. A material of the library that an import again keeps stays as it is: tick **Transparent** on it, or delete it before importing again.
 
-**Materials** go to the library ([MATERIALS](MATERIALS.md#library-editormaterial_libraryrs)) and their pictures with them, as [textures](TEXTURES.md); the text of the model keeps the identities of the materials, and its cooked form no picture. Reading the file of a model again keeps the material that a name referred to before, with what was changed in it or chosen for it, as long as the library has it; delete the material first to get what the file says.
+**Materials** go to the library ([MATERIALS](MATERIALS.md#library-editormaterial_libraryrs)) and their pictures with them, as [textures](TEXTURES.md); the text of the model keeps the identities of the materials, and its cooked form no picture. Reading the file of a model again keeps the material that a name referred to before, with what was changed in it or chosen for it, as long as the library has it; its pictures that changed in the file are taken ([Files read again](MATERIALS.md#files-read-again)), and deleting the material first gets all that the file says.
 
 A model that holds its materials itself, imported before there was a library of materials or made by the program, is drawn with those. Choosing its file again puts them in the library.
 
@@ -160,7 +160,7 @@ material = "9f3a61c2d07b4e18"  # Red paint
 
 A distance that the file lacks is the one that the size of the model gives. A material without `material` is drawn with what the source gives it. A material of the source that the text does not name, as after it was exported again with one more, is drawn so too until the file is read again, by choosing it again.
 
-The geometry is cooked from the source into the [cache](CONTENT.md#the-cache-cachers) as an `.rgmodel` when it is first asked for. Writing over the USD file in the content folder, as by exporting to it, cooks it again and shows on its own.
+The geometry is cooked from the source into the [cache](CONTENT.md#the-cache-cachers) as an `.rgmodel` when it is first asked for. Writing over the USD file in the content folder, as by exporting to it, cooks it again and shows on its own: the geometry, not the pictures, which the library holds and takes when the file is [read again](MATERIALS.md#files-read-again).
 
 ## File `.rgmodel` (`models/file.rs`, version 8, little-endian)
 

@@ -138,6 +138,26 @@ impl Deposit {
         Some(content)
     }
 
+    /// What the files of a texture hold, and whether its text names its picture, which
+    /// is then not its own to write over.
+    pub fn held(&self, id: TextureId) -> Option<(Texture, bool)> {
+        let entry = self.entries.iter().find(|entry| entry.id == id)?;
+        let (_, texture) = file::load(&entry.path).ok()?;
+        Some((texture, file::named_picture(&entry.path).is_some()))
+    }
+
+    /// Writes over a texture, which keeps its identity and its name.
+    pub fn replace(&mut self, id: TextureId, texture: &Texture) -> Result<(), String> {
+        let entry = self.entries.iter_mut().find(|entry| entry.id == id);
+        let entry = entry.ok_or("The texture is missing.")?;
+        file::save(id, texture, &entry.path)
+            .map_err(|error| format!("Could not save {}\n\n{error}", entry.path.display()))?;
+        entry.kind = texture.kind;
+        // Read again when a texture is next looked for by what it holds.
+        self.contents = None;
+        Ok(())
+    }
+
     /// `name`, or the first after it that no texture has.
     pub fn free_name(&self, name: &str) -> String {
         let taken = |name: &str| self.named(name).is_some();

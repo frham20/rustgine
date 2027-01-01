@@ -769,6 +769,9 @@ fn edit_model(state: &mut EditorState, asset: &Asset, args: Args) -> Result<(), 
             .map(|material| settings::Worn {
                 name: material.name.clone(),
                 material: material.link,
+                pictures: (settings.materials.iter())
+                    .find(|worn| worn.name == material.name)
+                    .map_or_else(Default::default, |worn| worn.pictures),
             })
             .collect();
         for (name, value) in given.entries() {
