@@ -15,6 +15,8 @@ pub struct BiomeEditor {
     pub edited: Biome,
     /// The tree of `edited` whose numbers the panel shows.
     pub selected: usize,
+    /// The one of the undergrowth.
+    pub selected_bush: usize,
     pub library: AssetFolder<Biome>,
     /// The camera of the preview, apart from the one that looks over the map.
     pub camera: Camera,
@@ -30,6 +32,7 @@ impl BiomeEditor {
         Self {
             edited: Biome::default(),
             selected: 0,
+            selected_bush: 0,
             library: AssetFolder::new(content),
             camera: Self::start_camera(),
             pivot: Self::start_pivot(),
@@ -111,5 +114,7 @@ impl BiomeEditor {
     /// Keeps `selected` on a tree of the biome.
     pub fn clamp_selection(&mut self) {
         self.selected = self.selected.min(self.edited.trees.len().saturating_sub(1));
+        let bushes = self.edited.undergrowth.len().saturating_sub(1);
+        self.selected_bush = self.selected_bush.min(bushes);
     }
 }

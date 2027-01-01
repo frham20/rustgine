@@ -1228,6 +1228,7 @@ impl ModelLibrary {
             models,
             shown
                 .chain(ground.trees().map(|tree| tree.model))
+                .chain(ground.undergrowth().map(|bush| bush.model))
                 .chain(previewed),
             &renewed,
             &mut wanted,

@@ -470,6 +470,17 @@ impl Ground {
         self.trees().next().is_some()
     }
 
+    /// The models of the undergrowth of the biomes, in the order of the forest: biome
+    /// by biome.
+    pub fn undergrowth(&self) -> impl Iterator<Item = &BiomeTree> {
+        (self.biomes.iter().flatten()).flat_map(|biome| &biome.undergrowth)
+    }
+
+    /// Whether a biome grows anything of its own: trees or undergrowth.
+    pub fn has_flora(&self) -> bool {
+        self.has_trees() || self.undergrowth().next().is_some()
+    }
+
     /// The bits of the slots of the layers that grass grows on.
     pub fn grassy(&self) -> u32 {
         self.layers
@@ -552,7 +563,7 @@ impl Ground {
     /// Whether the forest of `other` is sown as that of this ground: the layers lie
     /// alike and their biomes sow alike. What the layers look like changes nothing.
     pub fn sows_like(&self, other: &Self) -> bool {
-        if !self.has_trees() && !other.has_trees() {
+        if !self.has_flora() && !other.has_flora() {
             return true;
         }
         let lies = |layer: &Layer| {

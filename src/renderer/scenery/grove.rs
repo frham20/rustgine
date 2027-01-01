@@ -1,5 +1,6 @@
-//! The trees of one species of the biome: their tiles, the instance buffer that
-//! holds them in order, and the stands, lists and draw commands that culling fills.
+//! The copies of one model of the biomes, trees or bushes of the undergrowth: their
+//! tiles, the instance buffer that holds them in order, and the stands, lists and draw
+//! commands that culling fills.
 
 use super::{
     forest::{stand_buffers, stands_of, Tile},
@@ -40,6 +41,10 @@ pub(super) struct Grove {
     pub(super) commands: ID3D12Resource,
     /// The largest of the heights of the trees, or of the scales of the copies of a model.
     pub(super) largest: f32,
+    /// No copy is drawn past it, whatever the distances of the model.
+    pub(super) reach: f32,
+    /// Whether the copies stand on the ground that is drawn, which new ones do not yet.
+    pub(super) anchored: bool,
     /// Whether culling has filled the lists and the commands, which then wait to be read by the
     /// draws. New ones have not been culled.
     pub(super) culled: bool,
@@ -92,6 +97,8 @@ impl Grove {
             counts: buffers.counts,
             lists: buffers.lists,
             commands,
+            reach: f32::INFINITY,
+            anchored: false,
             culled: false,
         })
     }
@@ -181,6 +188,7 @@ impl Grove {
         staging.push(std::mem::replace(&mut self.stands, buffers.stands));
         staging.push(std::mem::replace(&mut self.counts, buffers.counts));
         staging.push(std::mem::replace(&mut self.lists, buffers.lists));
+        self.anchored = false;
         self.culled = false;
         Ok(())
     }

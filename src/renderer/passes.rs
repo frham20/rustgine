@@ -744,13 +744,12 @@ impl World {
             &self.scene.models,
         );
         gpu.timing.split(list, Section::Forest);
-        if terrain_changed {
-            scenery.anchor_trees(
-                list,
-                slot.constants.GetGPUVirtualAddress(),
-                &self.scene.terrain,
-            );
-        }
+        scenery.anchor_trees(
+            list,
+            slot.constants.GetGPUVirtualAddress(),
+            &self.scene.terrain,
+            terrain_changed,
+        );
         gpu.timing.split(list, Section::Terrain);
         if let Some(grass) = (self.scene.grass.as_mut()).filter(|_| grass_shown) {
             grass.prepare(
