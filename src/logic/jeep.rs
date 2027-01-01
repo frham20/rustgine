@@ -221,6 +221,7 @@ impl GameLogic for Jeep {
         obstacles::near(
             context.models,
             context.forest,
+            &floor,
             at,
             REACH_M + vehicle.speed().abs() * AHEAD_SECONDS,
             &mut vehicle.obstacles,

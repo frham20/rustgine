@@ -7,7 +7,6 @@ use crate::profiler::memory::Category;
 use crate::terrain::math::mix;
 use crate::{
     biomes::biome::{BiomeTree, MAX_TREES},
-    collision::SUNK_M,
     gpu::{label, transition},
     terrain::{
         ground::MAX_BIOMES,
@@ -68,7 +67,7 @@ impl Tile {
 
     /// Adds a copy that stands at `p` on a ground of elevation `y`.
     fn grow(&mut self, p: Vec2, y: f32, size: f32) {
-        self.trees.push([p.x, y - SUNK_M, p.y, size]);
+        self.trees.push([p.x, y - 0.8, p.y, size]);
         self.lo = self.lo.min(y - 1.0);
         self.hi = self.hi.max(y + size);
     }

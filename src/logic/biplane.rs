@@ -236,6 +236,7 @@ impl GameLogic for Biplane {
         obstacles::near(
             context.models,
             context.forest,
+            &floor,
             flying.airplane.pose().position,
             obstacles::AIRCRAFT_REACH_M,
             &mut flying.airplane.obstacles,

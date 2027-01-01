@@ -99,7 +99,7 @@ The others follow their parent. The model is turned so that its front wheels are
 - What is under the entity follows its body, not its wheels, and the ground does not stop it.
 - Vehicles do not collide with each other.
 - One kind of ground: mud, snow and asphalt grip the same.
-- Only the trunks and the rocks of the forest are solid: not the branches, the bushes of the undergrowth or the entities, and no tree gives way, however thin. A forest model in which no trunk is found and whose mesh is open is not solid. The camera behind does not go around a rock. A rock that stands half a metre or more out of the ground, taken at speed under one side, can roll the Jeep over, as a step of the terrain would.
+- Only the trunks and the rocks of the forest are solid: not the branches, the bushes of the undergrowth or the entities, and no tree gives way, however thin. A forest model in which no trunk is found and whose mesh is open is not solid. The camera behind does not go around a rock. Taken at speed, a rock that stands about 0.6 m or more out of the ground can roll the Jeep over.
 - No low range, no lockers, no sound. Water only slows the vehicle.
 - A vehicle on its roof stays there: Escape, then Play, starts again.
 - The sun shadows of the Jeep are drawn apart from those of what stands still ([Shadows](RENDERING.md#shadows)), so driving does not draw the forest again at each frame.

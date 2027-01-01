@@ -224,6 +224,7 @@ impl GameLogic for Huey {
         obstacles::near(
             context.models,
             context.forest,
+            &floor,
             flying.helicopter.fuselage().position,
             obstacles::AIRCRAFT_REACH_M,
             &mut flying.helicopter.obstacles,

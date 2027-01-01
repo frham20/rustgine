@@ -9,8 +9,6 @@ use crate::models::{
 use glam::{Quat, Vec2, Vec3};
 use std::{f32::consts::TAU, sync::Arc};
 
-/// How deep the forest sets the origin of its copies into the ground.
-pub const SUNK_M: f32 = 0.8;
 /// The places over a part that a crown is tried against are at most this far apart, and
 /// those over a box that a rock is.
 const SPACING_M: f32 = 1.0;
@@ -575,7 +573,7 @@ fn outline_ring(
 pub fn outline_trunk(capsule: &Capsule, lines: &mut Vec<[Vec3; 2]>) {
     const HEIGHTS: [f32; 3] = [0.3, 1.2, 2.4];
     let axis = capsule.to - capsule.from;
-    let on_axis = |above: f32| capsule.from + axis * ((SUNK_M + above) / axis.y.max(1e-3));
+    let on_axis = |above: f32| capsule.from + axis * (above / axis.y.max(1e-3));
     let radius = capsule.radius + 0.04;
     for height in HEIGHTS {
         outline_ring(on_axis(height), [Vec3::X, Vec3::Z], radius, 8, lines);

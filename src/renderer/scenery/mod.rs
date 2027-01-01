@@ -549,9 +549,10 @@ pub struct Forest<'a> {
 }
 
 impl Forest<'_> {
-    /// Tells `each` the copies whose origin is within `reach` of `at` on the map plane:
-    /// their model, their origin, their scale and whether they are of the undergrowth.
-    pub fn near(&self, at: Vec2, reach: f32, each: impl FnMut(ModelId, Vec3, f32, bool)) {
+    /// Tells `each` the copies that stand within `reach` of `at` on the map plane: their
+    /// model, their place on that plane, their scale and whether they are of the
+    /// undergrowth. Their origin is drawn on the ground.
+    pub fn near(&self, at: Vec2, reach: f32, each: impl FnMut(ModelId, Vec2, f32, bool)) {
         self.landscape.copies_near(self.map, at, reach, each);
     }
 }
@@ -727,15 +728,15 @@ impl Landscape {
         self.scenery.lake_spills
     }
 
-    /// Tells `each` the copies of the forest of `map` whose origin is within `reach` of
-    /// `at` on the map plane: their model, their origin, their scale and whether they are
-    /// of the undergrowth.
+    /// Tells `each` the copies of the forest of `map` that stand within `reach` of `at`
+    /// on the map plane: their model, their place on that plane, their scale and whether
+    /// they are of the undergrowth.
     pub(super) fn copies_near(
         &self,
         map: &TerrainMap,
         at: Vec2,
         reach: f32,
-        mut each: impl FnMut(ModelId, Vec3, f32, bool),
+        mut each: impl FnMut(ModelId, Vec2, f32, bool),
     ) {
         for tile in tiles_under(map, at - reach, at + reach) {
             let groves = self.scenery.groves.iter().zip(&self.sets);
@@ -744,9 +745,12 @@ impl Landscape {
                 let Some(tile) = grove.forest.get(tile as usize) else {
                     continue;
                 };
-                for &[x, y, z, scale] in &tile.trees {
-                    if Vec2::new(x, z).distance_squared(at) <= reach * reach {
-                        each(model, Vec3::new(x, y, z), scale, bush);
+                // Their elevation is that of the culling: `anchor_trees` puts the drawn
+                // ones on the ground.
+                for &[x, _, z, scale] in &tile.trees {
+                    let foot = Vec2::new(x, z);
+                    if foot.distance_squared(at) <= reach * reach {
+                        each(model, foot, scale, bush);
                     }
                 }
             }

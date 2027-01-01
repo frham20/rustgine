@@ -8,10 +8,9 @@ use glam::{Vec2, Vec3};
 use std::{collections::HashMap, f32::consts::TAU};
 
 /// The height that the trunks are looked for at, in metres above the origin, and the two
-/// around it that tell which way they lean. The forest sets the origin 0.8 m into the
-/// ground.
-const HEIGHT_M: f32 = 1.8;
-const LEAN_M: [f32; 2] = [1.3, 2.3];
+/// around it that tell which way they lean.
+const HEIGHT_M: f32 = 1.0;
+const LEAN_M: [f32; 2] = [0.5, 1.5];
 /// A model that is lower than this is no tree. A ring thinner than the least radius is a
 /// branch, one thicker than the most, or than a tenth of the height, is no trunk, and
 /// neither is one this far from the origin.
