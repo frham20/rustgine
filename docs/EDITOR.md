@@ -96,7 +96,7 @@ Windows sends the messages of a drag to the window where it began, so the librar
 A window of its own for the trees and the shrubs, which the **Tree Editor** button of the toolbar opens or brings to the front. It is made like the Asset Library, which no longer lists trees: the same code draws both (`ui::Side` says which of the two), so Back and Forward, the folders, the filter, the menus of the right button, the keys, saving and the questions about unsaved edits work alike. It differs in this:
 
 * **Trees** (on the left at first): the trees and their folders, under **New tree**, the folder button and **Filter**. Beside it are the [Preview and Tree panels](TREES.md#the-panels-editorui).
-* **Folders** are those of the content folder, which both windows show. A window leaves out a folder whose assets are all for the other one; an empty folder shows in both.
+* **Folders** are those of the content folder, which both windows show. A window leaves out a folder whose assets are all for the other one, with what is under it; any other empty folder shows in both.
 * The **Edit** button of a bark material opens the material in the Asset Library.
 
 ## Tools
