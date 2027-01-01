@@ -23,7 +23,7 @@ use crate::{
     terrain::Terrain,
     textures::TextureFiles,
     vfx::{
-        self, Blend, Clock, Collision, Effect, Emitter, Facing, Field, FieldKind, ShapeKind,
+        self, Blend, Clock, Collision, Effect, Emitter, Facing, Field, FieldKind, ShapeKind, Space,
         Sprite, Tuning, CURVE_SAMPLES, MAX_FIELDS,
     },
 };
@@ -500,8 +500,12 @@ unsafe fn writable(
 }
 
 /// The constants of an emitter, but for its births.
-fn constants(emitter: &Emitter, instance: &EffectInstance, time_s: f32) -> EmitterConstants {
-    let matrix = instance.transform;
+fn constants(
+    emitter: &Emitter,
+    instance: &EffectInstance,
+    matrix: Mat4,
+    time_s: f32,
+) -> EmitterConstants {
     let offset = matrix.transform_point3(Vec3::from(emitter.offset));
     let rows = matrix.transpose();
     let mut world = [rows.x_axis, rows.y_axis, rows.z_axis].map(|row| row.to_array());
@@ -597,9 +601,23 @@ fn constants(emitter: &Emitter, instance: &EffectInstance, time_s: f32) -> Emitt
         growth: fours(&emitter.size_over_life),
         moved: [[0.0; 4]; 3],
         path: [0.0, 0.0, 0.0, emitter.vortex_deg.to_radians()],
-        carried: [0.0, 0.0, 0.0, f32::from(u8::from(emitter.follows))],
+        carried: [
+            0.0,
+            0.0,
+            0.0,
+            f32::from(u8::from(emitter.space == Space::Entity)),
+        ],
         spins: fours(&emitter.spin_over_life),
         spare: [[0.0; 4]; 5],
+    }
+}
+
+/// Where an emitter of an entity is: at the entity, or for one of `Space::Camera` at
+/// the camera.
+fn placed(emitter: &Emitter, instance: &EffectInstance, eye: Vec3) -> Mat4 {
+    match emitter.space {
+        Space::Camera => Mat4::from_translation(eye),
+        Space::World | Space::Entity => instance.transform,
     }
 }
 
@@ -684,15 +702,14 @@ impl Particles {
         // The emitters that are near enough, with the place and the size of each.
         let mut near = Vec::new();
         for instance in order {
-            let scale = scale_of(&instance.transform);
             for (place, emitter) in instance.effect.emitters.iter().enumerate() {
-                let centre = instance
-                    .transform
-                    .transform_point3(Vec3::from(emitter.offset));
+                let matrix = placed(emitter, instance, eye);
+                let scale = scale_of(&matrix);
+                let centre = matrix.transform_point3(Vec3::from(emitter.offset));
                 let mut reach =
                     emitter.reach_m(wind_ms) * scale.max(1.0) * instance.tuning.size.max(1.0);
                 // What an entity that moves has left behind it.
-                if !emitter.follows {
+                if emitter.space == Space::World {
                     let live = self.live.get(&(instance.key, place));
                     reach += live.map_or(0.0, |live| live.speed * emitter.lifetime_s[1]);
                 }
@@ -764,8 +781,13 @@ impl Particles {
                 live.clock.advance(emitter, warmup - seconds, 0.0, rate);
             }
             let offset = Vec3::from(emitter.offset);
-            let movement = Movement::between(live.transform, instance.transform, offset);
-            live.transform = instance.transform;
+            let matrix = placed(emitter, instance, eye);
+            // The camera leaves no trail.
+            if emitter.space == Space::Camera {
+                live.transform = matrix;
+            }
+            let movement = Movement::between(live.transform, matrix, offset);
+            live.transform = matrix;
             // A jump leaves no trail and gives no speed.
             let gone = movement.back.length();
             let (back, gone) = if gone < JUMP_M && seconds > 0.0 {
@@ -778,7 +800,7 @@ impl Particles {
                 live.speed = fading.max(gone / seconds);
             }
             let births = live.clock.advance(emitter, seconds, gone, rate);
-            let mut values = constants(emitter, instance, live.clock.time_s());
+            let mut values = constants(emitter, instance, matrix, live.clock.time_s());
             values.births = [live.capacity, live.head, births, live.born];
             values.kind[1] = u32::from(fresh);
             // Two emitters, and two entities of one seed, draw numbers of their own.
@@ -791,7 +813,7 @@ impl Particles {
             values.timing[0] = seconds;
             let rows = movement.delta.transpose();
             values.moved = [rows.x_axis, rows.y_axis, rows.z_axis].map(|row| row.to_array());
-            if !emitter.follows && !fresh && seconds > 0.0 {
+            if emitter.space == Space::World && !fresh && seconds > 0.0 {
                 let carried = (-back / seconds * emitter.inherit).clamp_length_max(200.0);
                 values.path[..3].copy_from_slice(&back.to_array());
                 values.carried[..3].copy_from_slice(&carried.to_array());
@@ -822,7 +844,7 @@ impl Particles {
                 // Those that follow an entity are moved even while their time stands.
                 simulate: fresh
                     || seconds > 0.0
-                    || (emitter.follows && movement.delta != Mat4::IDENTITY),
+                    || (emitter.space == Space::Entity && movement.delta != Mat4::IDENTITY),
                 draw: around.frame.sees_ball(centre, reach),
                 covers: emitter.blend == Blend::Alpha,
             });

@@ -122,6 +122,19 @@ pub struct Field {
     pub strength: f32,
 }
 
+/// Where the particles of an emitter are born, and what they stay with.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Space {
+    /// Born at the entity, and they stay where they are in the world, as smoke does.
+    #[default]
+    World,
+    /// Born at the entity, and they move along with it, as those of an aura do.
+    Entity,
+    /// Born around the camera, wherever the entity is, and they stay in the world:
+    /// rain, snow.
+    Camera,
+}
+
 /// Which way the square of a particle is turned.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Facing {
@@ -231,12 +244,11 @@ pub struct Emitter {
     pub spread_deg: f32,
     /// Each of these three is drawn between its two values for each particle.
     pub lifetime_s: [f32; 2],
+    /// Below 0, a particle leaves the other way: down, or into the shape.
     pub speed: [f32; 2],
     /// The part of the speed of the entity that a particle is born with, 0 to 1.
     pub inherit: f32,
-    /// Particles move along with the entity, as those of an aura do, rather than stay
-    /// where they are in the world, as smoke does.
-    pub follows: bool,
+    pub space: Space,
     /// How fast particles are turned around the upright axis of the emitter, in degrees
     /// per second.
     pub vortex_deg: f32,
@@ -299,7 +311,7 @@ impl Default for Emitter {
             lifetime_s: [1.0, 2.0],
             speed: [0.5, 1.5],
             inherit: 0.0,
-            follows: false,
+            space: Space::World,
             vortex_deg: 0.0,
             size_m: [0.1, 0.2],
             spin_deg: [0.0, 0.0],
@@ -387,7 +399,7 @@ impl Emitter {
         self.shape.size = self.shape.size.map(|value| value.clamp(0.0, 200.0));
         self.spread_deg = self.spread_deg.clamp(0.0, 180.0);
         self.lifetime_s = range(self.lifetime_s, 0.05, 60.0);
-        self.speed = range(self.speed, 0.0, 200.0);
+        self.speed = range(self.speed, -200.0, 200.0);
         self.size_m = range(self.size_m, 0.002, 100.0);
         self.spin_deg = range(self.spin_deg, -1_440.0, 1_440.0);
         self.gravity = self.gravity.clamp(0.0, 100.0);
@@ -422,15 +434,16 @@ impl Emitter {
         let life = self.lifetime_s[1];
         // The turbulence pushes up to its strength along each of the three axes.
         let pull = (self.buoyancy - self.gravity).abs() + self.turbulence.strength * 1.75;
-        let mut thrown = self.speed[1] * life;
+        let fastest = self.speed[0].abs().max(self.speed[1].abs());
+        let mut thrown = fastest * life;
         let mut pulled = 0.5 * pull * life * life;
         // Drag stops a throw after `speed / drag`, and caps the speed that a pull gives.
         if self.drag > 0.0 {
-            thrown = thrown.min(self.speed[1] / self.drag);
+            thrown = thrown.min(fastest / self.drag);
             pulled = pulled.min(pull / self.drag * life);
         }
         let largest = (self.size_over_life.iter()).fold(0.0_f32, |most, key| most.max(key[1]));
-        let streak = self.stretch_s * (self.speed[1] + pull * life);
+        let streak = self.stretch_s * (fastest + pull * life);
         let carried = self.wind * wind_ms * life;
         shape + offset + thrown + pulled + carried + self.size_m[1] * largest.max(1.0) + streak
     }

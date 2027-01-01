@@ -13,8 +13,8 @@ use crate::{
     },
     grass::linear,
     vfx::{
-        Blend, Collision, Effect, EffectLight, Emitter, Facing, ShapeKind, Sprite, MAX_EMITTERS,
-        MAX_PARTICLES, MAX_WARMUP_S,
+        Blend, Collision, Effect, EffectLight, Emitter, Facing, ShapeKind, Space, Sprite,
+        MAX_EMITTERS, MAX_PARTICLES, MAX_WARMUP_S,
     },
 };
 
@@ -25,7 +25,11 @@ const SHAPES: [(&str, ShapeKind); 5] = [
     ("Disc", ShapeKind::Disc),
     ("Cone", ShapeKind::Cone),
 ];
-const SPACES: [(&str, bool); 2] = [("World", false), ("Entity", true)];
+const SPACES: [(&str, Space); 3] = [
+    ("World", Space::World),
+    ("Entity", Space::Entity),
+    ("Camera", Space::Camera),
+];
 const COLLISIONS: [(&str, Collision); 4] = [
     ("None", Collision::None),
     ("Bounce", Collision::Bounce),
@@ -479,12 +483,16 @@ impl Fields<'_> {
         self.range(
             "Speed",
             "speed",
-            [0.0, 200.0],
+            [-200.0, 200.0],
             0.02,
             "%.2f",
             &mut emitter.speed,
         );
-        tooltip(ui, "In metres per second.");
+        tooltip(
+            ui,
+            "In metres per second. Below 0, a particle leaves the other way: down, or into \
+             the shape.",
+        );
         self.number(
             "Entity speed",
             "inherit",
@@ -520,11 +528,12 @@ impl Fields<'_> {
         let ui = self.ui;
         ui.separator("Motion");
         label(ui, self.column, "Moves in");
-        choose(ui, &self.id("space"), &SPACES, &mut emitter.follows);
+        choose(ui, &self.id("space"), &SPACES, &mut emitter.space);
         tooltip(
             ui,
             "World: particles stay where they are when the entity moves, as smoke. Entity: \
-             they move and turn with it, as an aura.",
+             they move and turn with it, as an aura. Camera: they are born around the camera, \
+             wherever the entity is, as rain.",
         );
         let pull = [0.0, 100.0];
         self.number(

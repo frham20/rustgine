@@ -22,8 +22,8 @@
 //! comes back into it. A key that is not known is refused.
 
 use super::{
-    Blend, Collision, Effect, EffectLight, Emitter, Exposed, Facing, Flipbook, ShapeKind, Sprite,
-    MAX_EMITTERS, MAX_KEYS, MAX_WARMUP_S,
+    Blend, Collision, Effect, EffectLight, Emitter, Exposed, Facing, Flipbook, ShapeKind, Space,
+    Sprite, MAX_EMITTERS, MAX_KEYS, MAX_WARMUP_S,
 };
 use crate::{
     ecs::id::{EffectId, TextureId},
@@ -43,8 +43,11 @@ const SHAPES: [(&str, ShapeKind); 5] = [
     ("cone", ShapeKind::Cone),
 ];
 const FACINGS: [(&str, Facing); 2] = [("camera", Facing::Camera), ("flat", Facing::Flat)];
-/// Where the particles of an emitter are: `follows` of `Emitter`.
-const SPACES: [(&str, bool); 2] = [("world", false), ("entity", true)];
+const SPACES: [(&str, Space); 3] = [
+    ("world", Space::World),
+    ("entity", Space::Entity),
+    ("camera", Space::Camera),
+];
 const EXPOSABLE: [&str; 4] = ["intensity", "color", "size", "rate"];
 const BLENDS: [(&str, Blend); 2] = [("additive", Blend::Additive), ("alpha", Blend::Alpha)];
 const COLLISIONS: [(&str, Collision); 4] = [
@@ -126,7 +129,7 @@ fn emitter(mut table: Reader) -> Result<Emitter, String> {
     table.numbers("lifetime_s", &mut emitter.lifetime_s)?;
     table.numbers("speed", &mut emitter.speed)?;
     table.number("inherit", &mut emitter.inherit)?;
-    choice(&mut table, "space", &SPACES, &mut emitter.follows)?;
+    choice(&mut table, "space", &SPACES, &mut emitter.space)?;
     table.number("vortex_deg", &mut emitter.vortex_deg)?;
     table.numbers("size_m", &mut emitter.size_m)?;
     table.numbers("spin_deg", &mut emitter.spin_deg)?;
@@ -266,7 +269,7 @@ fn table(emitter: &Emitter) -> Table {
     out["lifetime_s"] = text_file::numbers(&emitter.lifetime_s);
     out["speed"] = text_file::numbers(&emitter.speed);
     out["inherit"] = text_file::number(emitter.inherit);
-    out["space"] = text_file::text(word(&SPACES, emitter.follows));
+    out["space"] = text_file::text(word(&SPACES, emitter.space));
     out["vortex_deg"] = text_file::number(emitter.vortex_deg);
     out["size_m"] = text_file::numbers(&emitter.size_m);
     out["spin_deg"] = text_file::numbers(&emitter.spin_deg);

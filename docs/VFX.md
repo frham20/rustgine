@@ -17,7 +17,7 @@ The effect follows the place, the rotation and the scale of its entity: +Y of th
 
 ## In the Asset Library
 
-**Add** › **Effect** makes one from a template: Campfire, Chimney smoke, Sparks, Dust, Explosion or Fountain. Its preview plays it on the test patch, in a light wind, seen from a camera that turns around it (middle button) or flies (right button). **Restart**, **Pause** and **Frame** (Home) are above it; one that ends plays again after a second.
+**Add** › **Effect** makes one from a template: Campfire, Chimney smoke, Sparks, Dust, Explosion, Fountain, Rain, Snow or Fireflies. The last three are born around the camera: one entity that plays one makes it rain, snow or blink wherever the view goes. Its preview plays it on the test patch, in a light wind, seen from a camera that turns around it (middle button) or flies (right button). **Restart**, **Pause** and **Frame** (Home) are above it; one that ends plays again after a second.
 
 The panel (`editor/ui/effect_panel.rs`) has the warm-up, what entities can change, the light, and a group for each emitter with all the keys below, which it can add, copy, remove and reorder. The size, spin and opacity over the life are curves, and the colour a gradient: drag a key, double-click to add one, right-click to remove one. A change shows at once, in the preview and in the scene, without starting the effect over; the file is written when the mouse lets go.
 
@@ -48,9 +48,9 @@ Of an emitter:
 | `offset` | `[0, 0, 0]` | From the entity to the middle of the shape |
 | `shape` | `{ kind = "point" }` | `point`, `sphere`, `disc` or `cone` with `radius`, `box` with `size = [x, y, z]` |
 | `spread_deg` | 20 | Half-angle around +Y in which particles leave. A sphere sends them outward instead, and a cone leans each one out the more, up to the spread, the farther from its middle it is born |
-| `lifetime_s`, `speed`, `size_m` | `[1, 2]`, `[0.5, 1.5]`, `[0.1, 0.2]` | `[from, to]`, drawn for each particle |
+| `lifetime_s`, `speed`, `size_m` | `[1, 2]`, `[0.5, 1.5]`, `[0.1, 0.2]` | `[from, to]`, drawn for each particle. A speed below 0 sends it the other way: down, or into the shape |
 | `inherit` | 0 | The part of the speed of the entity that a particle is born with, 0 to 1 |
-| `space` | `"world"` | `world`: a particle stays where it is when the entity moves, as smoke. `entity`: it moves and turns with the entity, as an aura |
+| `space` | `"world"` | `world`: a particle stays where it is when the entity moves, as smoke. `entity`: it moves and turns with the entity, as an aura. `camera`: it is born around the camera, the shape set by `offset` in the axes of the world, wherever the entity is, and stays in the world, as rain. Such an emitter is never too far to be seen |
 | `vortex_deg` | 0 | Turns the particles around the upright axis of the emitter, degrees per second |
 | `spin_deg` | `[0, 0]` | Turning on the screen, degrees per second; one that turns starts at an angle of its own |
 | `gravity`, `buoyancy` | 0, 0 | Accelerations down and up, m/s² |
@@ -108,6 +108,7 @@ A capture (`--capture`) moves the effects by 1/60 s a frame.
 ## Limits
 
 - Past 131 072 slots in view, particles are no longer sorted, which shows where `alpha` particles of different emitters overlap.
+- Rain and snow fall through roofs, vehicles and trees.
 - Transparent surfaces are behind or in front as a whole: particles are drawn after them.
 - Particles cast no shadow and take none from their own effect; the shadow they receive is looked up at their centre.
 - Collision is with the ground and the sea only: lakes, rivers, roads, models and objects let particles through.

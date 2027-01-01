@@ -1,8 +1,8 @@
 //! The effects that a new one of the library can start from.
 
 use super::{
-    Blend, Collision, Effect, EffectLight, Emitter, Exposed, Facing, Shape, ShapeKind, Sprite,
-    Turbulence,
+    Blend, Collision, Effect, EffectLight, Emitter, Exposed, Facing, Shape, ShapeKind, Space,
+    Sprite, Turbulence,
 };
 
 pub struct Template {
@@ -11,7 +11,7 @@ pub struct Template {
     pub make: fn() -> Effect,
 }
 
-pub const TEMPLATES: [Template; 6] = [
+pub const TEMPLATES: [Template; 9] = [
     Template {
         name: "Campfire",
         help: "Flames, sparks and smoke, with their light.",
@@ -41,6 +41,21 @@ pub const TEMPLATES: [Template; 6] = [
         name: "Fountain",
         help: "A jet of water that falls back, with a little mist.",
         make: fountain,
+    },
+    Template {
+        name: "Rain",
+        help: "Rain around the camera, wherever the entity is.",
+        make: rain,
+    },
+    Template {
+        name: "Snow",
+        help: "Snow that drifts down around the camera, wherever the entity is.",
+        make: snow,
+    },
+    Template {
+        name: "Fireflies",
+        help: "Small lights that wander around the camera.",
+        make: fireflies,
     },
 ];
 
@@ -448,5 +463,125 @@ fn fountain() -> Effect {
         warmup_s: 2.0,
         light: None,
         exposed: ALL_EXPOSED,
+    }
+}
+
+/// A box of `size` metres around the camera, its middle `up` above it.
+fn around_camera(name: &str, size: [f32; 3], up: f32) -> Emitter {
+    Emitter {
+        name: name.to_owned(),
+        space: Space::Camera,
+        offset: [0.0, up, 0.0],
+        shape: Shape {
+            kind: ShapeKind::Box,
+            radius: 0.5,
+            size,
+        },
+        spread_deg: 0.0,
+        ..Emitter::default()
+    }
+}
+
+/// Only how much of it falls is for an entity to change.
+const RATE_EXPOSED: Exposed = Exposed {
+    intensity: false,
+    color: false,
+    size: false,
+    rate: true,
+};
+
+fn rain() -> Effect {
+    let drops = Emitter {
+        max_particles: 12_000,
+        rate: 7_000.0,
+        lifetime_s: [1.1, 1.6],
+        speed: [-9.5, -8.0],
+        size_m: [0.007, 0.011],
+        gravity: 9.8,
+        drag: 1.1,
+        wind: 1.0,
+        collision: Collision::Die,
+        opacity_over_life: vec![[0.0, 0.0], [0.08, 0.45], [1.0, 0.45]],
+        color_over_life: vec![[0.0, 0.62, 0.68, 0.76]],
+        blend: Blend::Alpha,
+        lit: true,
+        stretch_s: 0.035,
+        sprite: Sprite::Soft,
+        ..around_camera("Drops", [28.0, 14.0, 28.0], 3.0)
+    };
+    Effect {
+        emitters: vec![drops],
+        warmup_s: 2.0,
+        light: None,
+        exposed: RATE_EXPOSED,
+    }
+}
+
+fn snow() -> Effect {
+    let flakes = Emitter {
+        max_particles: 10_000,
+        rate: 1_100.0,
+        lifetime_s: [6.0, 9.0],
+        speed: [-1.1, -0.7],
+        size_m: [0.022, 0.045],
+        gravity: 1.0,
+        drag: 1.0,
+        turbulence: Turbulence {
+            strength: 0.7,
+            scale_m: 2.5,
+        },
+        wind: 1.0,
+        collision: Collision::Die,
+        opacity_over_life: vec![[0.0, 0.0], [0.1, 0.85], [0.85, 0.85], [1.0, 0.0]],
+        color_over_life: vec![[0.0, 0.9, 0.92, 0.96]],
+        blend: Blend::Alpha,
+        lit: true,
+        sprite: Sprite::Soft,
+        ..around_camera("Flakes", [30.0, 14.0, 30.0], 3.0)
+    };
+    Effect {
+        emitters: vec![flakes],
+        warmup_s: 8.0,
+        light: None,
+        exposed: RATE_EXPOSED,
+    }
+}
+
+fn fireflies() -> Effect {
+    let flies = Emitter {
+        max_particles: 300,
+        rate: 30.0,
+        lifetime_s: [5.0, 9.0],
+        speed: [0.05, 0.25],
+        size_m: [0.025, 0.04],
+        drag: 1.0,
+        turbulence: Turbulence {
+            strength: 1.2,
+            scale_m: 1.2,
+        },
+        wind: 0.1,
+        collision: Collision::Slide,
+        // They blink.
+        opacity_over_life: vec![
+            [0.0, 0.0],
+            [0.15, 1.0],
+            [0.3, 0.05],
+            [0.5, 1.0],
+            [0.65, 0.05],
+            [0.85, 1.0],
+            [1.0, 0.0],
+        ],
+        color_over_life: vec![[0.0, 0.7, 1.0, 0.25]],
+        intensity: 5.0,
+        sprite: Sprite::Soft,
+        distance_m: 60.0,
+        spread_deg: 180.0,
+        ..around_camera("Flies", [24.0, 3.0, 24.0], -0.3)
+    };
+    Effect {
+        emitters: vec![flies],
+        warmup_s: 6.0,
+        light: None,
+        exposed: RATE_EXPOSED,
     }
 }
