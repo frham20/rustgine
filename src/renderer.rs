@@ -37,6 +37,7 @@ pub use self::models::{Models, MovingShadow};
 pub use self::preview::{Channels, ModelPreview, Preview, TexturePreview, TreePreview};
 pub use self::road_marks::{DeckPoint, RoadMark, Stroke};
 pub use self::scene_view::{EditorFrame, SceneView};
+pub use self::scenery::Forest;
 pub use self::world::Stage;
 use self::{
     layout::{OVERLAY_SRV, SAMPLE_STATE},
@@ -341,6 +342,17 @@ impl Renderer {
     /// The models of the entities: which are loaded, and what was drawn of them.
     pub fn models(&mut self) -> &mut Models {
         &mut self.map.scene.models
+    }
+
+    /// The models of the entities and the copies of the forest of the scene, which Play
+    /// looks at together.
+    pub fn models_and_forest(&mut self) -> (&mut Models, Forest<'_>) {
+        let scene = &mut self.map.scene;
+        let forest = Forest {
+            landscape: &scene.scenery,
+            map: scene.terrain.map(),
+        };
+        (&mut scene.models, forest)
     }
 
     /// The models of the map and, while there is one, those of the test patch: each has

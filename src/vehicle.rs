@@ -13,6 +13,7 @@ mod spec;
 mod stability;
 mod tire;
 
+use crate::collision::{self, Capsule};
 use drivetrain::Drivetrain;
 use glam::{Mat4, Quat, Vec2, Vec3};
 use stability::{Help, Motion};
@@ -113,6 +114,8 @@ struct Sleep {
 
 pub struct Vehicle {
     pub tuning: Tuning,
+    /// What around it is solid besides the ground: the trunks that are near.
+    pub obstacles: Vec<Capsule>,
     pose: Pose,
     /// The pose a step ago, to draw between the two.
     previous: Pose,
@@ -173,6 +176,7 @@ impl Vehicle {
         let pose = Pose { position, rotation };
         Self {
             tuning: Tuning::default(),
+            obstacles: Vec::new(),
             pose,
             previous: pose,
             velocity: Vec3::ZERO,
@@ -418,6 +422,55 @@ impl Vehicle {
             let carried = self.velocity + self.angular_velocity.cross(arm);
             wheel.travel += (wheel.rise - carried.dot(up)) * STEP;
         }
+        self.run_into_obstacles();
+    }
+
+    /// The obstacles that the body has run into stop it: they do not give way, so that
+    /// what carries the body toward one is taken from its motion at once, whatever its
+    /// speed, and the body is put back outside.
+    fn run_into_obstacles(&mut self) {
+        let rotation = self.pose.rotation;
+        // The turn that a moment of momentum gives.
+        let turn = |moment: Vec3| rotation * (rotation.inverse() * moment / spec::INERTIA);
+        for obstacle in &self.obstacles {
+            for part in &spec::SOLIDS {
+                let Some(contact) = collision::meet(self.pose.position, rotation, part, obstacle)
+                else {
+                    continue;
+                };
+                let arm = contact.at - self.pose.position;
+                let normal = contact.normal;
+                let moving = self.velocity + self.angular_velocity.cross(arm);
+                let closing = -moving.dot(normal);
+                if closing > 0.0 {
+                    // The speed that a unit of impulse along `way` gives the contact.
+                    let give =
+                        |way: Vec3| 1.0 / spec::MASS_KG + way.dot(turn(arm.cross(way)).cross(arm));
+                    let push = (1.0 + spec::CRASH_BOUNCE) * closing / give(normal);
+                    // Only along the ground: nothing holds the body up on a trunk.
+                    let mut sliding = moving + normal * closing;
+                    sliding.y = 0.0;
+                    let rub = sliding.try_normalize().map_or(Vec3::ZERO, |way| {
+                        way * (sliding.length() / give(way)).min(spec::BARK_GRIP * push)
+                    });
+                    let impulse = normal * push - rub;
+                    self.velocity += impulse / spec::MASS_KG;
+                    self.angular_velocity += turn(arm.cross(impulse));
+                }
+                self.pose.position += normal * contact.depth;
+            }
+        }
+    }
+
+    /// Adds the edges of what of it and around it is solid to `lines`.
+    pub fn outline(&self, lines: &mut Vec<[Vec3; 2]>) {
+        let pose = self.shown();
+        for part in &spec::SOLIDS {
+            collision::outline_box(pose.position, pose.rotation, part, lines);
+        }
+        for obstacle in &self.obstacles {
+            collision::outline_trunk(obstacle, lines);
+        }
     }
 
     /// The parts of the body that hit the ground.
@@ -544,6 +597,45 @@ mod tests {
         let mut vehicle = Vehicle::new(Vec2::ZERO, 0.0, 0.1, &slope);
         drive_on(&mut vehicle, 8.0, &slope);
         assert!(vehicle.sleep.is_none() && vehicle.position().z < -2.0);
+    }
+
+    /// A trunk stops the Jeep at any speed, and one that a corner catches turns it.
+    #[test]
+    fn a_trunk_stops_the_jeep() {
+        let go = Controls {
+            accelerate: true,
+            ..Default::default()
+        };
+        let post = |x: f32, z: f32| Capsule {
+            from: Vec3::new(x, 0.0, z),
+            to: Vec3::new(x, 10.0, z),
+            radius: 0.2,
+        };
+        for speed in [2.0, 20.0, 44.0] {
+            let mut vehicle = Vehicle::new(Vec2::ZERO, 0.0, 0.0, &|_| 0.0);
+            drive(&mut vehicle, 1.0, Controls::default());
+            vehicle.velocity = Vec3::new(0.0, 0.0, -speed);
+            for wheel in &mut vehicle.wheels {
+                wheel.spin = speed / spec::TIRE_RADIUS_M;
+            }
+            vehicle.obstacles = vec![post(0.0, -20.0)];
+            drive(&mut vehicle, 12.0, go);
+            // The front bumper, 2.2 m ahead of the center of mass, rests on the bark.
+            let z = vehicle.position().z;
+            assert!((-17.8..-17.3).contains(&z), "{speed}: {z}");
+            assert!((vehicle.pose.rotation * Vec3::Y).y > 0.9);
+        }
+        let mut vehicle = Vehicle::new(Vec2::ZERO, 0.0, 0.0, &|_| 0.0);
+        drive(&mut vehicle, 1.0, Controls::default());
+        vehicle.velocity = Vec3::new(0.0, 0.0, -10.0);
+        vehicle.obstacles = vec![post(0.9, -10.0)];
+        drive(&mut vehicle, 2.0, Controls::default());
+        // Its right corner is held back, so that it swings to the right.
+        let heading = vehicle.pose.rotation * Vec3::NEG_Z;
+        assert!(
+            heading.x > 0.1 && vehicle.velocity.length() < 10.0,
+            "{heading}"
+        );
     }
 
     fn drive_on(vehicle: &mut Vehicle, seconds: f32, ground: &impl Fn(Vec2) -> f32) {

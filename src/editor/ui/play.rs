@@ -8,9 +8,13 @@ use crate::{
     editor::EditorState,
     interface::{Sketch, Texture, VK_ESCAPE},
     logic::{Session, Tick},
-    renderer::Models,
+    renderer::{Forest, Guide, Models},
 };
 use glam::Vec2;
+
+/// The lines of what is solid, which F3 shows in the game.
+const SOLID_COLOR: [f32; 4] = [0.25, 1.0, 0.45, 0.95];
+const SOLID_WIDTH: f32 = 1.5;
 
 /// Enters play mode, seeing from the camera that is set to play from, with its lens, if
 /// there is one.
@@ -43,7 +47,13 @@ pub fn stop(state: &mut EditorState, shell: &mut Shell) {
 }
 
 /// One frame of play mode: the logics run, and the scene is shown in the view.
-pub fn frame(sketch: &Sketch, state: &mut EditorState, shell: &mut Shell, models: &mut Models) {
+pub fn frame(
+    sketch: &Sketch,
+    state: &mut EditorState,
+    shell: &mut Shell,
+    models: &mut Models,
+    forest: Forest,
+) {
     // No edit happens in the game, and no tool shows its brush.
     state.view = None;
     shell.pane.size = None;
@@ -57,11 +67,19 @@ pub fn frame(sketch: &Sketch, state: &mut EditorState, shell: &mut Shell, models
             world: &mut state.entities,
             map: &state.map,
             models,
+            forest,
             seconds: sketch.seconds.min(0.1),
             input: sketch.input,
             look: shell.pane.look.unwrap_or(Vec2::ZERO),
             camera: &mut shell.camera,
         });
+        let lines = game.shown.lines.iter().map(|&[from, to]| Guide {
+            from,
+            to,
+            color: SOLID_COLOR,
+            width: SOLID_WIDTH,
+        });
+        shell.guides.extend(lines);
     }
     if let Some(area) = shell.pane.area() {
         shell.pane.size = Some(area.pixels);

@@ -107,6 +107,10 @@ The colour of a voxel is the mean of that of the surface in it, weighted by area
 
 The level is made on the CPU and kept in the [cache](CONTENT.md#the-cache-cachers). A material that changes while the model is loaded shows once the model is read again. A level of which no voxel is left is drawn as the one before, and `get_asset` says why.
 
+## Trunks (`models/trunk.rs`)
+
+For what runs into the copies of the forest, the trunks of a model are found in its finest level when it is loaded; nothing is kept in a file. A level plane cuts the mesh 1 m above the origin: each closed line of the cut that is about round, 0.08 to 1.2 m in radius, no thicker than a tenth of the height of the model and within 2 m of the origin is a trunk, the four thickest at most. Cuts at 0.5 and 1.5 m say which way it leans, and it goes up to 80 % of the height. Leaves and cards close no ring. A model lower than 3 m, such as a rock or a bush, has none.
+
 ## Drawing (`renderer/models/`, `shaders/model.hlsl`)
 
 The editor gives the renderer, each frame, the copies that the entities show: `SceneView::models`, a list of `ModelInstance` (model, matrix, whether it casts shadows, pose, whether a game may move it) made by `view_panel::scene_models`. `ModelLibrary::serve` asks for the files of the models that the scene shows (`Models::load`), lets go of the others (`Models::keep`), and asks again after a new import; the old model is drawn until the new one is there. The model of the preview is served the same way. `Models::add` takes a model that the program made, with no file (the Jeep of Play): it stays. Distances that are being edited go straight to the loaded model (`Models::set_distances`). The forest of a biome draws the models that the biome names, on the map and on the test patch, without instances from the editor ([BIOMES](BIOMES.md#models-in-the-forest)). `--runtime` has neither entities nor biome models.

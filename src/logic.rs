@@ -6,6 +6,7 @@
 mod biplane;
 mod huey;
 mod jeep;
+mod obstacles;
 mod session;
 mod spin;
 
@@ -19,7 +20,7 @@ use crate::{
         world::World,
     },
     interface::Input,
-    renderer::Models,
+    renderer::{Forest, Models},
     terrain::map::TerrainMap,
 };
 use glam::Vec2;
@@ -77,6 +78,10 @@ pub struct Context<'a> {
     pub map: &'a TerrainMap,
     /// The models that the renderer has.
     pub models: &'a mut Models,
+    /// The copies that the forest has sown.
+    pub forest: Forest<'a>,
+    /// Whether the edges of what is solid are to be added to `shown`.
+    pub show_solids: bool,
     /// The time since the last frame.
     pub seconds: f32,
     /// For the one logic that has the keys and the camera.

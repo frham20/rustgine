@@ -258,7 +258,8 @@ pub fn views(sketch: &Sketch, state: &mut EditorState, shell: &mut Shell, render
         play::stop(state, shell);
     }
     if shell.playing.is_some() {
-        play::frame(sketch, state, shell, renderer.models());
+        let (models, forest) = renderer.models_and_forest();
+        play::frame(sketch, state, shell, models, forest);
         return;
     }
     file_menu::shortcuts(sketch, state);

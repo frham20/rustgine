@@ -4,12 +4,12 @@ use super::{find, jeep::Jeep, Context, GameLogic, Player};
 use crate::{
     camera::Camera,
     ecs::{component::Logic, id::EntityId, world::World},
-    interface::Input,
-    renderer::Models,
+    interface::{Input, VK_F3},
+    renderer::{Forest, Models},
     scene::ModelInstance,
     terrain::map::TerrainMap,
 };
-use glam::Vec2;
+use glam::{Vec2, Vec3};
 
 /// An entity of this name, in any case, gives its model to the Jeep that Play brings.
 const PLAYER: &str = "player";
@@ -20,6 +20,8 @@ pub struct Shown {
     pub models: Vec<ModelInstance>,
     /// The entities whose model a logic shows itself, among `models`.
     pub hidden: Vec<EntityId>,
+    /// The edges of what is solid, while it is shown.
+    pub lines: Vec<[Vec3; 2]>,
 }
 
 /// What a frame brings to the game.
@@ -27,6 +29,7 @@ pub struct Tick<'a> {
     pub world: &'a mut World,
     pub map: &'a TerrainMap,
     pub models: &'a mut Models,
+    pub forest: Forest<'a>,
     pub seconds: f32,
     pub input: &'a Input,
     pub look: Vec2,
@@ -45,6 +48,8 @@ pub struct Session {
     /// The one of `running` that has the keys and the camera.
     player: usize,
     started: bool,
+    /// Whether the edges of what is solid are shown: F3 says.
+    show_solids: bool,
     pub shown: Shown,
 }
 
@@ -81,6 +86,7 @@ impl Session {
             running,
             player,
             started: false,
+            show_solids: false,
             shown: Shown::default(),
         }
     }
@@ -89,6 +95,8 @@ impl Session {
     pub fn update(&mut self, mut tick: Tick) {
         self.shown.models.clear();
         self.shown.hidden.clear();
+        self.shown.lines.clear();
+        self.show_solids ^= tick.input.is_key_pressed(VK_F3);
         if !std::mem::replace(&mut self.started, true) {
             self.each(&mut tick, |logic, context| logic.start(context));
         }
@@ -107,6 +115,8 @@ impl Session {
                 world: &mut *tick.world,
                 map: tick.map,
                 models: &mut *tick.models,
+                forest: tick.forest,
+                show_solids: self.show_solids,
                 seconds: tick.seconds,
                 player,
                 shown: &mut self.shown,

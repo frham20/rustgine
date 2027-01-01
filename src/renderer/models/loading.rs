@@ -18,6 +18,7 @@ use crate::{
             MAX_MATERIALS,
         },
         picture::{level_count, with_levels, Content},
+        trunk::{self, Trunk},
     },
     renderer::{layout::PICTURES_PER_MATERIAL, sampled_texture::upload_mips},
     textures::TextureFiles,
@@ -64,6 +65,8 @@ pub(super) struct GpuModel {
     pub bones: Vec<Bone>,
     /// For the clicks in the editor's view.
     pub solid: Solid,
+    /// What of a copy in the forest is solid.
+    pub trunks: Vec<Trunk>,
     pub levels: Vec<GpuLevel>,
     /// For each part of each level, in order, its level and its run of indices, as the
     /// culling of the forest reads them.
@@ -111,7 +114,8 @@ pub(super) enum Source {
 }
 
 pub(super) enum Loaded {
-    Model(ModelId, std::result::Result<Upload, String>),
+    /// Boxed, as it is far larger than the others.
+    Model(ModelId, std::result::Result<Box<Upload>, String>),
     Material(MaterialId, std::result::Result<MaterialUpload, String>),
     Texture(std::result::Result<Arc<GpuTexture>, String>),
 }
@@ -156,9 +160,12 @@ impl Loader {
                 let loaded = match source {
                     Source::File(id, path) => {
                         let model = crate::cache::model(&path, cooked.as_deref());
-                        Loaded::Model(id, of_model(model.map(|(model, _)| model)))
+                        let loaded = of_model(model.map(|(model, _)| model));
+                        Loaded::Model(id, loaded.map(Box::new))
                     }
-                    Source::Made(model) => Loaded::Model(model.id, of_model(Ok(*model))),
+                    Source::Made(model) => {
+                        Loaded::Model(model.id, of_model(Ok(*model)).map(Box::new))
+                    }
                     Source::Material(id, path, files) => Loaded::Material(
                         id,
                         materials::file::load(&path).map(|(_, material)| unsafe {
@@ -248,6 +255,7 @@ unsafe fn record(
     model: Model,
 ) -> Result<GpuModel> {
     let solid = Solid::new(&model.levels);
+    let trunks = (model.levels.first()).map_or_else(Vec::new, |l| trunk::find(l, model.max.y));
     let mut parts: Vec<[u32; 3]> = (0..)
         .zip(&model.levels)
         .flat_map(|(at, level)| {
@@ -298,6 +306,7 @@ unsafe fn record(
         radius: (model.max - model.min).length() * 0.5,
         distances: model.distances,
         bones: model.bones,
+        trunks,
         solid,
         levels,
         part_table,

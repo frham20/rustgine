@@ -28,6 +28,7 @@ use crate::{
         Changes, Projection, Terrain,
     },
 };
+use glam::Vec2;
 use rayon::prelude::*;
 use std::collections::BTreeSet;
 use windows::{core::Result, Win32::Graphics::Direct3D12::*};
@@ -380,7 +381,22 @@ impl Cull {
     }
 }
 
-pub(super) struct Landscape {
+/// The copies that the forest of the scene has sown, for what runs into them.
+#[derive(Clone, Copy)]
+pub struct Forest<'a> {
+    pub(in crate::renderer) landscape: &'a Landscape,
+    pub(in crate::renderer) map: &'a TerrainMap,
+}
+
+impl Forest<'_> {
+    /// Tells `each` the copies whose origin is within `reach` of `at` on the map plane:
+    /// their model, their origin and their scale.
+    pub fn near(&self, at: Vec2, reach: f32, each: impl FnMut(ModelId, Vec2, f32)) {
+        self.landscape.copies_near(self.map, at, reach, each);
+    }
+}
+
+pub(in crate::renderer) struct Landscape {
     pipes: SceneryPipelines,
     /// The models that the biomes sow, which the groves of the forest are in the order
     /// of. `Models` draws them.
@@ -517,6 +533,30 @@ impl Landscape {
     /// Whether water spills over the edge of the map, as its sea was last drawn.
     pub(super) fn lake_spills(&self) -> bool {
         self.scenery.lake_spills
+    }
+
+    /// Tells `each` the copies of the forest of `map` whose origin is within `reach` of
+    /// `at` on the map plane: their model, their origin and their scale.
+    pub(super) fn copies_near(
+        &self,
+        map: &TerrainMap,
+        at: Vec2,
+        reach: f32,
+        mut each: impl FnMut(ModelId, Vec2, f32),
+    ) {
+        for tile in tiles_under(map, at - reach, at + reach) {
+            for (grove, &model) in self.scenery.groves.iter().zip(&self.sets) {
+                let Some(tile) = grove.forest.get(tile as usize) else {
+                    continue;
+                };
+                for &[x, _, z, scale] in &tile.trees {
+                    let foot = Vec2::new(x, z);
+                    if foot.distance_squared(at) <= reach * reach {
+                        each(model, foot, scale);
+                    }
+                }
+            }
+        }
     }
 
     /// Trees and stands of the forest, for the startup report.

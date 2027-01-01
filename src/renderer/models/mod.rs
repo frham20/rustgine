@@ -25,7 +25,10 @@ use crate::{
     ecs::id::{MaterialId, ModelId},
     gpu::{buffer, bytes_of, drew, transition, upload_runs, Descriptors, SRV},
     materials::Params,
-    models::model::{Bone, Distances, Material, Model, Part, Shading, Skin, Vertex},
+    models::{
+        model::{Bone, Distances, Material, Model, Part, Shading, Skin, Vertex},
+        trunk::Trunk,
+    },
     pipeline::{
         ModelFaces, ModelMotion, ModelPipelines, SurfacePass, INDEXED_INSTANCE_STRIDE,
         INSTANCE_BASE_ROOT, MODEL_CONSTANTS, MODEL_MATERIAL_ROOT, MODEL_PICTURES_ROOT,
@@ -366,7 +369,7 @@ impl Models {
             // The model that the file had is gone from it: it goes from the screen too.
             let (ready, failure) = match upload {
                 Ok(upload) => (
-                    Some(self.take_in(device, queue, heap, i, ticket, upload)?),
+                    Some(self.take_in(device, queue, heap, i, ticket, *upload)?),
                     None,
                 ),
                 Err(error) => {
@@ -592,6 +595,11 @@ impl Models {
     /// The bones of a model, once it is there.
     pub fn bones(&self, id: ModelId) -> Option<&[Bone]> {
         Some(&self.ready(id)?.gpu.bones)
+    }
+
+    /// The trunks found in a model, none while it is not there.
+    pub fn trunks(&self, id: ModelId) -> &[Trunk] {
+        self.ready(id).map_or(&[], |ready| &ready.gpu.trunks)
     }
 
     /// Sets how far a model is drawn, in place of what its file said.

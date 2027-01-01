@@ -26,6 +26,7 @@ Dependencies (`Cargo.toml`): `windows`, `glam`, `rayon`, `gpui-kit` (the interfa
 | `src/vehicle.rs`, `src/vehicle/` | The Jeep of Play: its physics, its camera, the bones of its model and its placeholder ([VEHICLE](VEHICLE.md)) (no Direct3D) |
 | `src/airplane.rs`, `src/airplane/` | The biplane of Play: its flight, its camera, its placeholder ([AIRPLANE](AIRPLANE.md)) (no Direct3D) |
 | `src/helicopter.rs`, `src/helicopter/` | The Huey of Play: its flight, its cameras, its placeholder ([HELICOPTER](HELICOPTER.md)) (no Direct3D) |
+| `src/collision.rs` | What is solid beside the ground: the capsules of the trunks and the boxes of a body, and where they meet ([VEHICLE](VEHICLE.md#solid-things)) (no Direct3D) |
 | `src/linear.rs` | Solves the small linear systems of the trims (no Direct3D) |
 | `src/logic.rs`, `src/logic/` | The game logic that runs the entities while Play does ([LOGIC](LOGIC.md)) |
 | `src/clouds.rs` | Cloud layers, presets, drift |
@@ -49,7 +50,7 @@ Dependencies (`Cargo.toml`): `windows`, `glam`, `rayon`, `gpui-kit` (the interfa
 | `assets/` | Pictures of the roads (DDS, see [assets/terrain/README.md](../assets/terrain/README.md)), icon atlas of the editor, icon of the program (`app/`, embedded by `build.rs`: resource 1, which every window wears) |
 | `tools/` | The Python scripts that bake the cloud noise into `src/renderer/cloud_noise_data.rs` and the icon of the program into `assets/app/rustgine.ico`; `fetch_fsr.ps1`, which downloads AMD's upscaling DLLs |
 
-**Dependency rule:** the editor depends on the engine, never the reverse. `src/terrain/map.rs`, `generator/`, `trees.rs`, `vista.rs`, `water.rs`, `surroundings.rs`, `floor.rs`, everything in `src/trees/`, `src/splines/`, `src/rivers/`, `src/roads/` and everything in `src/biomes/`, `src/ecs/`, `src/models/`, `src/materials/`, `src/textures/`, `src/vehicle/`, `src/airplane/`, `src/helicopter/`, `src/linear.rs`, `src/atmosphere.rs`, `src/content.rs`, `src/text_file.rs` and `src/cache.rs` use no Direct3D. Nor does `src/logic/`, which only asks `renderer::Models` about the models that it moves.
+**Dependency rule:** the editor depends on the engine, never the reverse. `src/terrain/map.rs`, `generator/`, `trees.rs`, `vista.rs`, `water.rs`, `surroundings.rs`, `floor.rs`, everything in `src/trees/`, `src/splines/`, `src/rivers/`, `src/roads/` and everything in `src/biomes/`, `src/ecs/`, `src/models/`, `src/materials/`, `src/textures/`, `src/vehicle/`, `src/airplane/`, `src/helicopter/`, `src/linear.rs`, `src/collision.rs`, `src/atmosphere.rs`, `src/content.rs`, `src/text_file.rs` and `src/cache.rs` use no Direct3D. Nor does `src/logic/`, which only asks `renderer::Models` about the models that it moves.
 
 ## Startup (`main.rs`)
 

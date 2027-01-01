@@ -1,7 +1,7 @@
 //! The logic of the Jeep: it drives the vehicle of `crate::vehicle` with the keys, keeps
 //! the camera behind it or in its driver's seat, and brings the entity and its model along.
 
-use super::{Context, GameLogic, Visitor};
+use super::{obstacles, Context, GameLogic, Visitor};
 use crate::{
     camera::Lens,
     ecs::{
@@ -21,6 +21,10 @@ use crate::{
 };
 use glam::{Vec2, Vec3};
 
+/// Trunks whose foot is this far from the middle of the Jeep can meet it, and this many
+/// seconds of its speed farther.
+const REACH_M: f32 = 6.0;
+const AHEAD_SECONDS: f32 = 0.2;
 /// Km/h for a metre per second.
 const KMH: f32 = 3.6;
 /// The field of view in the cockpit.
@@ -213,7 +217,19 @@ impl GameLogic for Jeep {
             |player| controls(player.input),
         );
         let water = context.map.water_level;
+        let at = vehicle.position();
+        obstacles::trunks(
+            context.models,
+            context.forest,
+            &floor,
+            Vec2::new(at.x, at.z),
+            REACH_M + vehicle.speed().abs() * AHEAD_SECONDS,
+            &mut vehicle.obstacles,
+        );
         vehicle.update(context.seconds, controls, &|xz| floor.drawn(xz), water);
+        if context.show_solids {
+            vehicle.outline(&mut context.shown.lines);
+        }
         let worn = (context.entity).and_then(|id| context.world.get::<Model>(id));
         let loaded = worn
             .and_then(|worn| worn.model)

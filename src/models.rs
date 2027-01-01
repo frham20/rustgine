@@ -14,5 +14,6 @@ pub mod settings;
 pub mod shapes;
 pub mod simplify;
 mod triangulate;
+pub mod trunk;
 pub mod usd;
 pub mod voxels;
