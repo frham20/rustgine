@@ -5,6 +5,7 @@
 // them once a frame over three squares of sea that repeat, of `oceanPatch` metres.
 
 static const uint OCEAN_CASCADES = 3; // As `CASCADES` in `ocean.rs`.
+static const uint OCEAN_SIZE = 256;   // Waves along a side of a cascade, as `SIZE` there.
 
 // Displacement along x, height, displacement along z and foam, from `oceanState.x` those
 // of this frame.
@@ -19,19 +20,20 @@ struct SeaSlope {
     float variance;  // What is left of the slopes around it, along one axis.
 };
 
-// The slopes of the sea over the pixel at `place`, where it lies at rest. The levels of the
-// textures give the mean of the slopes and of their squares, and so how much of them the
-// mean loses: far off, the waves become roughness.
-SeaSlope seaSlope(float2 place) {
+// The slopes of the sea over the pixel at `place`, where it lies at rest, of which
+// `damping` is what is left of each cascade. The levels of the textures give the mean of the
+// slopes and of their squares, and so how much of them the mean loses: far off, the waves
+// become roughness.
+SeaSlope seaSlope(float2 place, float3 damping) {
     SeaSlope sea;
     sea.slope = 0;
     float2 variance = 0;
     for (uint c = 0; c < OCEAN_CASCADES; ++c) {
         float4 moments = oceanSlopes.Sample(oceanAnisotropic, float3(place / oceanPatch[c], c));
-        sea.slope += moments.xy;
-        variance += max(moments.zw - moments.xy * moments.xy, 0);
+        sea.slope += damping[c] * moments.xy;
+        variance += damping[c] * damping[c] * max(moments.zw - moments.xy * moments.xy, 0);
     }
-    sea.variance = 0.5 * (variance.x + variance.y) + oceanState.y;
+    sea.variance = 0.5 * (variance.x + variance.y) + damping.z * oceanState.y;
     return sea;
 }
 

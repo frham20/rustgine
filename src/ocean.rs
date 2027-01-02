@@ -5,6 +5,7 @@
 //! spreading of Hasselmann, over three squares of sea (the cascades) that repeat, each
 //! with its own band of wavelengths.
 
+use glam::{Vec2, Vec3};
 use rayon::prelude::*;
 use std::f32::consts::{PI, TAU};
 
@@ -65,6 +66,99 @@ impl OceanSettings {
     pub fn significant_height(&self) -> f32 {
         let Spectrum { alpha, peak, .. } = Spectrum::new(self, 1_000.0);
         4.0 * (PEAK_VARIANCE * alpha * GRAVITY * GRAVITY / (5.0 * peak.powi(4))).sqrt()
+    }
+}
+
+/// Cells along a side of a square of the surface, as `CELLS` in `ocean_surface.hlsl`.
+pub const CELLS: u32 = 32;
+/// A square is cut in four while the camera is nearer than half this many of its sides,
+/// as `SQUARE_REACH` in `ocean_surface.hlsl`. Under 6, the squares of two levels would
+/// not meet.
+const SQUARE_REACH: f32 = 6.0;
+/// The side of the finest squares, in metres.
+const FINEST_M: f32 = 16.0;
+/// The side of the square that holds the whole sea, `FINEST_M` times a power of two.
+const SEA_M: f32 = 524_288.0;
+/// The sea is drawn no farther than this from the camera, in metres.
+const SEA_REACH_M: f32 = 170_000.0;
+
+/// The squares of the surface that are drawn for a camera at `eye` over a sea at `level`:
+/// fine ones near it, ever coarser farther out, up to the horizon of the round Earth
+/// that drops by `curvature` for each metre squared of distance. `amplitude` is how far
+/// from rest the waves go, and `sees` tells whether a box may be in view. Each square is
+/// its corner (x, z), its side, then zero.
+pub fn squares(
+    eye: Vec3,
+    level: f32,
+    curvature: f32,
+    amplitude: f32,
+    sees: &dyn Fn(Vec3, Vec3) -> bool,
+    out: &mut Vec<[f32; 4]>,
+) {
+    let height = (eye.y - level).abs();
+    // Past this distance the water is behind the horizon, crests included.
+    let horizon = if curvature > 0.0 {
+        (height.max(1.0) / curvature).sqrt() + (2.0 * amplitude / curvature).sqrt()
+    } else {
+        f32::INFINITY
+    };
+    let view = View {
+        eye: Vec2::new(eye.x, eye.z),
+        height,
+        level,
+        curvature,
+        amplitude,
+        reach: horizon.min(SEA_REACH_M),
+        sees,
+    };
+    out.clear();
+    view.cover(Vec2::splat(-0.5 * SEA_M), SEA_M, out);
+}
+
+struct View<'a> {
+    eye: Vec2,
+    height: f32,
+    level: f32,
+    curvature: f32,
+    amplitude: f32,
+    reach: f32,
+    sees: &'a dyn Fn(Vec3, Vec3) -> bool,
+}
+
+impl View<'_> {
+    fn cover(&self, corner: Vec2, side: f32, out: &mut Vec<[f32; 4]>) {
+        let far_corner = corner + side;
+        let near = (corner - self.eye)
+            .max(self.eye - far_corner)
+            .max(Vec2::ZERO)
+            .length();
+        if near > self.reach {
+            return;
+        }
+        let far = (self.eye - corner)
+            .abs()
+            .max((self.eye - far_corner).abs())
+            .length();
+        // The waves move the water sideways as well as up and down.
+        let margin = Vec2::splat(self.amplitude);
+        let (low, high) = (corner - margin, far_corner + margin);
+        let drop = |distance: f32| self.curvature * distance * distance;
+        let bottom = self.level - self.amplitude - drop(far);
+        let top = self.level + self.amplitude - drop(near);
+        if !(self.sees)(
+            Vec3::new(low.x, bottom, low.y),
+            Vec3::new(high.x, top, high.y),
+        ) {
+            return;
+        }
+        if side > FINEST_M && near.hypot(self.height) < 0.5 * SQUARE_REACH * side {
+            let half = 0.5 * side;
+            for (x, z) in [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0)] {
+                self.cover(corner + Vec2::new(x, z) * half, half, out);
+            }
+            return;
+        }
+        out.push([corner.x, corner.y, side, 0.0]);
     }
 }
 
@@ -255,6 +349,45 @@ mod tests {
                 (0.8..1.2).contains(&(height / expected)),
                 "{wind} m/s: {height} m for {expected} m"
             );
+        }
+    }
+
+    /// The squares of the surface cover the water around the camera once, and squares
+    /// that touch differ by one level at most, which is what lets them meet.
+    #[test]
+    fn the_squares_of_the_sea_meet() {
+        let mut out = Vec::new();
+        for eye in [Vec3::new(3.0, 2.0, -7.0), Vec3::new(811.0, 300.0, 64.0)] {
+            squares(eye, 0.0, 1e-7, 2.0, &|_, _| true, &mut out);
+            assert!(out.len() < 2_000, "{}", out.len());
+            let at = |p: Vec2| {
+                let mut holders = out.iter().filter(|&&[x, z, side, _]| {
+                    p.x >= x && p.x < x + side && p.y >= z && p.y < z + side
+                });
+                let holder = holders.next().map(|square| square[2]);
+                assert!(holders.next().is_none(), "two squares at {p}");
+                holder
+            };
+            let near = Vec2::new(eye.x, eye.z);
+            for &[x, z, side, _] in &out {
+                let corner = Vec2::new(x, z);
+                if corner.distance(near) > 5_000.0 {
+                    continue;
+                }
+                // Just beyond the middle of each side.
+                for step in [
+                    Vec2::new(0.5, -0.001),
+                    Vec2::new(0.5, 1.001),
+                    Vec2::new(-0.001, 0.5),
+                    Vec2::new(1.001, 0.5),
+                ] {
+                    let beside = at(corner + step * side).expect("a square beside");
+                    assert!(
+                        (0.5..=2.0).contains(&(beside / side)),
+                        "{side} m beside {beside} m"
+                    );
+                }
+            }
         }
     }
 }

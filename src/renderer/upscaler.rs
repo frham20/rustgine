@@ -92,9 +92,10 @@ fn constants(register: u32, count: u32) -> D3D12_ROOT_PARAMETER {
 
 impl MotionPipes {
     unsafe fn new(device: &ID3D12Device) -> Result<Self> {
-        let ranges = [30, 31].map(|register| D3D12_DESCRIPTOR_RANGE {
+        // The depth, then the water surface with what the sea wrote beside it.
+        let ranges = [(30, 1), (31, 2)].map(|(register, count)| D3D12_DESCRIPTOR_RANGE {
             RangeType: D3D12_DESCRIPTOR_RANGE_TYPE_SRV,
-            NumDescriptors: 1,
+            NumDescriptors: count,
             BaseShaderRegister: register,
             ..Default::default()
         });

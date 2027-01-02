@@ -12,7 +12,7 @@ use super::{
         GRASS_PICTURES, GRASS_PICTURES_SRV, GROUND_PAINT_SRV, GROUND_PICTURES, GROUND_PICTURES_SRV,
         HORIZON_RTV, HORIZON_SIZE, HORIZON_SRV, LANDFORMS_SRV, MOVING_SHADOW_DSV, OCEAN_SRV,
         PARTICLE_SHADOW_CLEAR, PARTICLE_SHADOW_RTV, REACTIVE_RTV, SAMPLE_STATE, SHADOW_DSV,
-        SHADOW_SRV, TERRAIN_TEXTURES_SRV, UPSCALED_SRV, WATER_RTV, WATER_SRV,
+        SHADOW_SRV, TERRAIN_TEXTURES_SRV, UPSCALED_SRV, WATER_RTV, WATER_SRV, SEA_DSV, SEA_RTV,
     },
     particles::{EffectFrame, Particles, Surroundings},
     presenter::Display,
@@ -339,7 +339,9 @@ impl World {
 
     /// Draws the surface of the water into its own target, over the scene that
     /// the water lets through. The lighting reads it to tint what lies under the water.
-    unsafe fn water_surface_pass(&self, gpu: &Shared, targets: &Targets) {
+    /// A sea with waves writes what they moved beside it, and hides itself with a depth of
+    /// its own.
+    unsafe fn water_surface_pass(&self, gpu: &Shared, targets: &Targets, frame_index: usize) {
         let list = &gpu.list;
         let _zone = gpu.timing.zone(list, "Water surface");
         transition(
@@ -350,7 +352,33 @@ impl World {
         );
         let water = self.rtv.cpu(WATER_RTV);
         list.ClearRenderTargetView(water, &[0.0; 4], None);
-        list.OMSetRenderTargets(1, Some(&water), false, Some(&self.dsv.cpu(DEPTH_DSV)));
+        let mut depth = self.dsv.cpu(DEPTH_DSV);
+        // What the sea wrote at another frame is cleared even when it is flat again.
+        if let Some(sea) = &targets.sea {
+            let moved = self.rtv.cpu(SEA_RTV);
+            transition(
+                list,
+                &sea.moved,
+                SAMPLE_STATE,
+                D3D12_RESOURCE_STATE_RENDER_TARGET,
+            );
+            list.ClearRenderTargetView(moved, &[0.0; 4], None);
+            if let Some(ocean) = self.ocean.as_ref().filter(|_| self.scene.scenery.waves()) {
+                targets.start_sea(list);
+                depth = self.dsv.cpu(SEA_DSV);
+                let both = [water, moved];
+                list.OMSetRenderTargets(2, Some(both.as_ptr()), false, Some(&depth));
+                list.SetPipelineState(self.scene.scenery.sea_pipeline());
+                ocean.draw(list, frame_index);
+            }
+            transition(
+                list,
+                &sea.moved,
+                D3D12_RESOURCE_STATE_RENDER_TARGET,
+                SAMPLE_STATE,
+            );
+        }
+        list.OMSetRenderTargets(1, Some(&water), false, Some(&depth));
         self.scene.draw_water(list);
         transition(
             list,
@@ -470,7 +498,7 @@ impl World {
         gpu.timing.split(list, Section::Ground);
         if mode != RenderMode::WireframeOnly {
             if self.scene.scenery.has_water() {
-                self.water_surface_pass(gpu, targets);
+                self.water_surface_pass(gpu, targets, frame_index);
             }
             // The clouds and the lighting read the depth; the lighting pass
             // gives it back.
@@ -887,7 +915,19 @@ impl World {
             let depth_m = self.scene.terrain.map().vista.depth_m;
             let time = animation.ocean_time();
             let sea = ocean.prepare(i, &gpu.ocean, depth_m, time)?;
-            frame.set_ocean(&gpu.ocean, sea.current, sea.fine_variance);
+            let map = self.scene.terrain.map();
+            let shore = ocean.prepare_shore(i, map, self.scene.scenery.edge())?;
+            let eye = glam::Vec3::from_slice(&frame.camera[..3]);
+            let curvature = gpu.look.drop_per_square_metre();
+            // No wave goes much farther from rest than the significant height.
+            let amplitude = gpu.ocean.significant_height() + 1.0;
+            ocean.choose(
+                i,
+                (eye, map.water_level, curvature),
+                amplitude,
+                &|low, high| sight.sees_box(low, high),
+            )?;
+            frame.set_ocean(&gpu.ocean, sea.current, sea.fine_variance, shore);
         }
         upload(&slot.constants, slice::from_ref(&frame))?;
         if let Some(upscaling) = &self.upscaling {
@@ -977,6 +1017,10 @@ impl World {
         if glass {
             let targets = self.targets.as_mut().unwrap();
             targets.need_glass(&gpu.device, &self.rtv, &self.srv, transparency.quality)?;
+        }
+        if waves && mode != RenderMode::WireframeOnly {
+            let targets = self.targets.as_mut().unwrap();
+            targets.need_sea(&gpu.device, &self.rtv, &self.dsv, &self.srv)?;
         }
         let particles =
             self.move_particles(gpu, i, &frame, effects)? && mode != RenderMode::WireframeOnly;

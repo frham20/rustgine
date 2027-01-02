@@ -36,6 +36,7 @@ use crate::{
 use glam::{Vec2, Vec3};
 use rayon::prelude::*;
 use std::collections::BTreeSet;
+use std::sync::atomic::{AtomicU64, Ordering};
 use windows::{core::Result, Win32::Graphics::Direct3D12::*};
 
 #[derive(PartialEq)]
@@ -79,6 +80,8 @@ struct Scenery {
     /// The lakes and rivers above the water level.
     inland: Option<Inland>,
     ranges: GpuMesh,
+    /// A number that changes with the ground at the edge of the map or beyond it.
+    edge: u64,
     /// The trees of the forest, a grove for each tree of the biomes of the ground, then
     /// its undergrowth, a grove for each of their models of it.
     groves: Vec<Grove>,
@@ -88,6 +91,12 @@ struct Scenery {
     window: BTreeSet<u32>,
     /// The replaced buffers of the groves, to be written again.
     pool: Pool,
+}
+
+/// A number that no scenery has yet for the ground at the edge of its map.
+fn next_edge() -> u64 {
+    static LAST: AtomicU64 = AtomicU64::new(0);
+    LAST.fetch_add(1, Ordering::Relaxed) + 1
 }
 
 /// The models of the forest of `ground`, in the order of its groves.
@@ -265,6 +274,7 @@ impl Scenery {
         Ok(Self {
             lake: upload_lake(device, list, staging, lake_mesh(map, around, water_level))?,
             lake_spills: water_spills(map, water_level),
+            edge: next_edge(),
             inland: upload_inland(device, list, staging, map, water)?,
             ranges: GpuMesh::upload(outer_ranges(map, around), device, list, staging)?,
             groves,
@@ -328,6 +338,7 @@ impl Scenery {
             let ranges = GpuMesh::upload(outer_ranges(map, around), device, list, staging)?;
             let old = std::mem::replace(&mut self.ranges, ranges);
             staging.extend([old.vertices, old.indices]);
+            self.edge = next_edge();
         }
         Ok(())
     }
@@ -352,6 +363,7 @@ impl Scenery {
         let ranges = GpuMesh::upload(outer_ranges(map, around), device, list, staging)?;
         let old = std::mem::replace(&mut self.ranges, ranges);
         staging.extend([old.vertices, old.indices]);
+        self.edge = next_edge();
         Ok(())
     }
 
@@ -726,6 +738,21 @@ impl Landscape {
         Ok(())
     }
 
+    /// A number that changes with the ground at the edge of the map or beyond it.
+    pub(super) fn edge(&self) -> u64 {
+        self.scenery.edge
+    }
+
+    /// Whether the sea of the frame that is recorded has waves.
+    pub(super) fn waves(&self) -> bool {
+        self.waves
+    }
+
+    /// Draws the sea with its waves.
+    pub(super) fn sea_pipeline(&self) -> &ID3D12PipelineState {
+        &self.pipes.sea
+    }
+
     /// Whether water spills over the edge of the map, as its sea was last drawn.
     pub(super) fn lake_spills(&self) -> bool {
         self.scenery.lake_spills
@@ -987,7 +1014,8 @@ impl Landscape {
         self.draw_trees(list, CAMERA_VIEW, Drawing::Surfaces(pass), (models, heap));
     }
 
-    /// Draws the sea, then the lakes and the rivers.
+    /// Draws the flat sea, then the lakes and the rivers. A sea with waves is drawn apart,
+    /// but its wireframe is that of the flat one.
     pub(super) unsafe fn water(
         &self,
         list: &ID3D12GraphicsCommandList,
@@ -995,13 +1023,9 @@ impl Landscape {
         terrain: &Terrain,
     ) {
         list.SetGraphicsRoot32BitConstant(1, 0, 0);
-        if let Some(sea) = &self.scenery.lake {
-            let pipes = if self.waves {
-                &self.pipes.sea
-            } else {
-                &self.pipes.lake
-            };
-            list.SetPipelineState(pipes.get(pass));
+        let waves = self.waves && matches!(pass, SurfacePass::Geometry);
+        if let Some(sea) = self.scenery.lake.as_ref().filter(|_| !waves) {
+            list.SetPipelineState(self.pipes.lake.get(pass));
             sea.draw(list);
         }
         if let Some(inland) = &self.scenery.inland {

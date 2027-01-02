@@ -1,18 +1,28 @@
-//! The waves of the open sea on the GPU: their spectrum, made on the CPU when the settings
+//! The open sea on the GPU. Its waves: their spectrum, made on the CPU when the settings
 //! change, and each frame the passes of `ocean_sim.hlsl` that give the displacement and the
-//! slopes of the surface at that time.
+//! slopes of the surface at that time. Its surface, which `ocean_surface.hlsl` draws: the
+//! squares of the frame and the depth of the water beyond the map.
 
 use super::layout::{OCEAN_SRV, OCEAN_UAV};
 use crate::{
     gpu::*,
-    ocean::{OceanSettings, Waves, CASCADES, PATCH_M, PERIOD_S, SIZE},
+    ocean::{squares, OceanSettings, Waves, CASCADES, CELLS, PATCH_M, PERIOD_S, SIZE},
     pipeline::{OceanPipelines, OCEAN_CONSTANTS},
     profiler::memory::Category,
+    terrain::{map::TerrainMap, surroundings::Surroundings, vista::VistaParams},
 };
+use glam::{Vec2, Vec3};
+use rayon::prelude::*;
 use windows::{
     core::Result,
     Win32::Graphics::{Direct3D12::*, Dxgi::Common::*},
 };
+
+/// The squares of the surface that a frame can draw.
+const MAX_SQUARES: usize = 4_096;
+const SQUARE_INDICES: u32 = 6 * CELLS * CELLS;
+/// Texels along a side of the depth of the water beyond the map.
+const SHORE_SIZE: usize = 512;
 
 /// Levels of the displacement and of the slopes, down to one texel.
 const LEVELS: u32 = SIZE.ilog2() + 1;
@@ -73,7 +83,34 @@ struct Pending {
     upload: Option<usize>,
 }
 
+/// What the depth of the water beyond the map was made from.
+#[derive(Clone, Copy, PartialEq)]
+struct ShoreKey {
+    /// Of the ground at the edge of the map, as the scenery counts its changes.
+    edge: u64,
+    water_level: f32,
+    side_m: f32,
+    vista: VistaParams,
+}
+
+struct Shore {
+    texture: ID3D12Resource,
+    uploads: Vec<ID3D12Resource>,
+    made: Option<(ShoreKey, f32)>,
+    /// The upload buffer that holds a new depth.
+    pending: Option<usize>,
+}
+
+/// The squares of the surface, one instance each.
+struct Surface {
+    indices: ID3D12Resource,
+    squares: Vec<ID3D12Resource>,
+    chosen: Vec<[f32; 4]>,
+}
+
 pub(super) struct Ocean {
+    surface: Surface,
+    shore: Shore,
     amplitudes: ID3D12Resource,
     uploads: Vec<ID3D12Resource>,
     /// What is transformed, which only its views name.
@@ -117,6 +154,56 @@ fn array_uav(format: DXGI_FORMAT, level: u32, slices: u32) -> D3D12_UNORDERED_AC
     }
 }
 
+fn shore_srv() -> D3D12_SHADER_RESOURCE_VIEW_DESC {
+    D3D12_SHADER_RESOURCE_VIEW_DESC {
+        Format: DXGI_FORMAT_R32_FLOAT,
+        ViewDimension: D3D12_SRV_DIMENSION_TEXTURE2D,
+        Shader4ComponentMapping: D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING,
+        Anonymous: D3D12_SHADER_RESOURCE_VIEW_DESC_0 {
+            Texture2D: D3D12_TEX2D_SRV {
+                MipLevels: 1,
+                ..Default::default()
+            },
+        },
+    }
+}
+
+unsafe fn upload_buffers(
+    device: &ID3D12Device,
+    frames: usize,
+    bytes: u64,
+) -> Result<Vec<ID3D12Resource>> {
+    (0..frames)
+        .map(|_| {
+            buffer(
+                device,
+                bytes,
+                D3D12_HEAP_TYPE_UPLOAD,
+                D3D12_RESOURCE_STATE_GENERIC_READ,
+            )
+        })
+        .collect()
+}
+
+impl Surface {
+    unsafe fn new(device: &ID3D12Device, frames: usize) -> Result<Self> {
+        // Two triangles for each cell, over the vertices of its rows.
+        let row = CELLS as u16 + 1;
+        let values: Vec<u16> = (0..CELLS as u16)
+            .flat_map(|z| (0..CELLS as u16).map(move |x| z * row + x))
+            .flat_map(|a| [a, a + 1, a + row + 1, a, a + row + 1, a + row])
+            .collect();
+        let indices = upload_buffers(device, 1, size_of_val(values.as_slice()) as u64)?.remove(0);
+        upload_runs(&indices, [bytes_of(&values)])?;
+        let squares = upload_buffers(device, frames, (MAX_SQUARES * size_of::<[f32; 4]>()) as u64)?;
+        Ok(Self {
+            indices,
+            squares,
+            chosen: Vec::new(),
+        })
+    }
+}
+
 unsafe fn array(
     device: &ID3D12Device,
     format: DXGI_FORMAT,
@@ -148,6 +235,7 @@ impl Ocean {
                 srv.cpu(OCEAN_SRV + at),
             );
         }
+        device.CreateShaderResourceView(None, Some(&shore_srv()), srv.cpu(OCEAN_SRV + 2));
     }
 
     /// Makes the buffers and the textures, and their views in `srv`.
@@ -156,6 +244,22 @@ impl Ocean {
         srv: &Descriptors,
         frames: usize,
     ) -> Result<Self> {
+        let side = SHORE_SIZE as u32;
+        let shore = resource(
+            device,
+            D3D12_HEAP_TYPE_DEFAULT,
+            &texture(side, side, DXGI_FORMAT_R32_FLOAT, D3D12_RESOURCE_FLAG_NONE),
+            SAMPLED,
+            None,
+        )?;
+        label(&shore, "Depth of the water beyond the map", Category::Water);
+        device.CreateShaderResourceView(&shore, Some(&shore_srv()), srv.cpu(OCEAN_SRV + 2));
+        let shore = Shore {
+            texture: shore,
+            uploads: upload_buffers(device, frames, (SHORE_SIZE * SHORE_SIZE * 4) as u64)?,
+            made: None,
+            pending: None,
+        };
         let bytes = (CASCADES * SIZE * SIZE * size_of::<[f32; 4]>()) as u64;
         let amplitudes = buffer(
             device,
@@ -230,6 +334,8 @@ impl Ocean {
             );
         }
         Ok(Self {
+            surface: Surface::new(device, frames)?,
+            shore,
             amplitudes,
             uploads,
             _transform: waves,
@@ -281,6 +387,115 @@ impl Ocean {
         })
     }
 
+    /// Makes the depth of the water beyond `map` again if the ground there changed, which
+    /// `edge` counts. Returns what turns a place into its texture coordinates, as
+    /// `oceanPatch.w`.
+    pub(super) unsafe fn prepare_shore(
+        &mut self,
+        slot: usize,
+        map: &TerrainMap,
+        edge: u64,
+    ) -> Result<f32> {
+        let key = ShoreKey {
+            edge,
+            water_level: map.water_level,
+            side_m: map.side_m(),
+            vista: map.vista,
+        };
+        if let Some((made, scale)) = self.shore.made {
+            if made == key {
+                return Ok(scale);
+            }
+        }
+        // As far as the vista can take the shore from the edge of the map.
+        let margin = (2_000.0 * map.vista.blend + 500.0).clamp(1_000.0, 8_500.0);
+        let window = map.side_m() + 2.0 * margin;
+        let around = Surroundings::new(map);
+        let depths: Vec<f32> = (0..SHORE_SIZE * SHORE_SIZE)
+            .into_par_iter()
+            .map(|i| {
+                let texel = Vec2::new((i % SHORE_SIZE) as f32, (i / SHORE_SIZE) as f32);
+                let p = ((texel + 0.5) / SHORE_SIZE as f32 - 0.5) * window;
+                map.water_level - around.height(p)
+            })
+            .collect();
+        upload_runs(&self.shore.uploads[slot], [bytes_of(&depths)])?;
+        self.shore.pending = Some(slot);
+        self.shore.made = Some((key, 1.0 / window));
+        Ok(1.0 / window)
+    }
+
+    /// Chooses the squares of the surface for the frame of `slot`, as `squares` does.
+    pub(super) unsafe fn choose(
+        &mut self,
+        slot: usize,
+        (eye, level, curvature): (Vec3, f32, f32),
+        amplitude: f32,
+        sees: &dyn Fn(Vec3, Vec3) -> bool,
+    ) -> Result<()> {
+        let chosen = &mut self.surface.chosen;
+        squares(eye, level, curvature, amplitude, sees, chosen);
+        chosen.truncate(MAX_SQUARES);
+        upload_runs(&self.surface.squares[slot], [bytes_of(chosen)])
+    }
+
+    /// Draws the surface, with its pipeline and the root signature of the scene set.
+    pub(super) unsafe fn draw(&self, list: &ID3D12GraphicsCommandList, slot: usize) {
+        let squares = self.surface.chosen.len();
+        list.IASetVertexBuffers(
+            0,
+            Some(&[D3D12_VERTEX_BUFFER_VIEW {
+                BufferLocation: self.surface.squares[slot].GetGPUVirtualAddress(),
+                SizeInBytes: (squares * size_of::<[f32; 4]>()) as u32,
+                StrideInBytes: size_of::<[f32; 4]>() as u32,
+            }]),
+        );
+        list.IASetIndexBuffer(Some(&D3D12_INDEX_BUFFER_VIEW {
+            BufferLocation: self.surface.indices.GetGPUVirtualAddress(),
+            SizeInBytes: SQUARE_INDICES * 2,
+            Format: DXGI_FORMAT_R16_UINT,
+        }));
+        drew();
+        list.DrawIndexedInstanced(SQUARE_INDICES, squares as u32, 0, 0, 0);
+    }
+
+    /// Copies the new depth of the water beyond the map, if there is one.
+    unsafe fn record_shore(&mut self, list: &ID3D12GraphicsCommandList) {
+        let Some(slot) = self.shore.pending.take() else {
+            return;
+        };
+        let side = SHORE_SIZE as u32;
+        let mut destination = D3D12_TEXTURE_COPY_LOCATION {
+            pResource: std::mem::ManuallyDrop::new(Some(self.shore.texture.clone())),
+            Type: D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX,
+            Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 {
+                SubresourceIndex: 0,
+            },
+        };
+        let mut source = D3D12_TEXTURE_COPY_LOCATION {
+            pResource: std::mem::ManuallyDrop::new(Some(self.shore.uploads[slot].clone())),
+            Type: D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT,
+            Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 {
+                PlacedFootprint: D3D12_PLACED_SUBRESOURCE_FOOTPRINT {
+                    Offset: 0,
+                    Footprint: D3D12_SUBRESOURCE_FOOTPRINT {
+                        Format: DXGI_FORMAT_R32_FLOAT,
+                        Width: side,
+                        Height: side,
+                        Depth: 1,
+                        RowPitch: side * 4,
+                    },
+                },
+            },
+        };
+        let texture = &self.shore.texture;
+        transition(list, texture, SAMPLED, D3D12_RESOURCE_STATE_COPY_DEST);
+        list.CopyTextureRegion(&destination, 0, 0, 0, &source, None);
+        transition(list, texture, D3D12_RESOURCE_STATE_COPY_DEST, SAMPLED);
+        std::mem::ManuallyDrop::drop(&mut destination.pResource);
+        std::mem::ManuallyDrop::drop(&mut source.pResource);
+    }
+
     /// Records the passes of what `prepare` took. The heap of `srv` is bound.
     pub(super) unsafe fn record(
         &mut self,
@@ -288,6 +503,7 @@ impl Ocean {
         pipes: &OceanPipelines,
         srv: &Descriptors,
     ) {
+        self.record_shore(list);
         let (Some(pending), Some(spectrum)) = (self.pending.take(), self.spectrum.as_ref()) else {
             return;
         };

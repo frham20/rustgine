@@ -13,6 +13,8 @@ cbuffer Motion : register(b1) {
 };
 Texture2D<float> cameraDepth : register(t30);
 Texture2D<float4> waterSurface : register(t31);
+// Where the waves of the sea were at the last frame, from where they are, on its pixels.
+Texture2D<float4> seaMotion : register(t32);
 
 static const float2 TO_PICTURE = float2(0.5, -0.5);
 
@@ -21,13 +23,22 @@ float2 motion_camera_ps(float4 position : SV_Position) : SV_Target {
     int3 pixel = int3(position.xy, 0);
     float depth = cameraDepth.Load(pixel);
     // Water is seen at its surface, not at what lies under it.
+    float3 wave = 0;
+    float along = 0;
     if (waterTint.w > 0.5) {
-        float along = waterSurface.Load(pixel).z;
-        if (along > 0) depth = max(depth, depthProjection.y / along - depthProjection.x);
+        along = waterSurface.Load(pixel).z;
+        if (along > 0) {
+            depth = max(depth, depthProjection.y / along - depthProjection.x);
+            float4 sea = seaMotion.Load(pixel);
+            if (sea.w > 0) wave = sea.xyz;
+        }
     }
     float2 ndc = position.xy / float2(terrainParams.w, terrainParams.y) * float2(2, -2) + float2(-1, 1);
     // A depth of zero is the sky: a direction, which only the turn of the camera moves.
-    float4 before = mul(previous, float4(ndc, depth, 1));
+    float4 clip = float4(ndc, depth, 1);
+    // The waves moved what the pixel shows, besides what the camera did.
+    if (any(wave != 0)) clip = clip * along + mul(viewProjection, float4(wave, 0));
+    float4 before = mul(previous, clip);
     if (before.w <= 0) return 0;
     return (before.xy / before.w - (ndc - jitterNdc)) * TO_PICTURE;
 }

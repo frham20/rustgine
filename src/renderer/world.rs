@@ -5,10 +5,10 @@
 use super::{
     guides,
     layout::{
-        BUFFER_COUNT, CLOUD_SHADOW_RTV, CLOUD_SHADOW_SIZE, CLOUD_SHADOW_SRV, DEPTH_READ_DSV,
+        BUFFER_COUNT, CLOUD_SHADOW_RTV, CLOUD_SHADOW_SIZE, CLOUD_SHADOW_SRV, 
         HORIZON_RTV, HORIZON_SIZE, HORIZON_SRV, MOVING_SHADOW_DSV, MOVING_SHADOW_SRV, OVERLAY_SRV,
         PARTICLE_SHADOW_CLEAR, PARTICLE_SHADOW_FORMAT, PARTICLE_SHADOW_RTV, PARTICLE_SHADOW_SRV,
-        REACTIVE_RTV, SAMPLE_STATE, VIEW_RTV,
+        SAMPLE_STATE, SEA_DSV, SEA_RTV, VIEW_RTV,
     },
     map_sync::MapSync,
     models::MovingShadow,
@@ -127,12 +127,12 @@ impl World {
         let rtv = Descriptors::new(
             device,
             D3D12_DESCRIPTOR_HEAP_TYPE_RTV,
-            REACTIVE_RTV as u32 + 1,
+            SEA_RTV as u32 + 1,
         )?;
         let dsv = Descriptors::new(
             device,
             D3D12_DESCRIPTOR_HEAP_TYPE_DSV,
-            DEPTH_READ_DSV as u32 + 1,
+            SEA_DSV as u32 + 1,
         )?;
         let bytes = size_of::<Frame>()
             .next_multiple_of(D3D12_CONSTANT_BUFFER_DATA_PLACEMENT_ALIGNMENT as usize);

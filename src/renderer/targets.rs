@@ -7,13 +7,14 @@ use super::{
         CLOUD_PAST_SRV, CLOUD_RTV, CLOUD_SRV, COLOR_COPY_SRV, COLOR_RTV, COLOR_SRV, DEPTH_DSV,
         DEPTH_READ_DSV, DEPTH_SRV, GBUFFER_RTV, GBUFFER_SRV, GOD_RAYS_DIVISOR, GOD_RAYS_RTV,
         GOD_RAYS_SRV, GROUND_DEPTH_SRV, REACTIVE_RTV, SAMPLE_STATE, SHADOW_DSV, SHADOW_SRV,
-        WATER_RTV, WATER_SRV,
+        SEA_DSV, SEA_RTV, WATER_RTV, WATER_SRV,
     },
     transparency::{self, GlassTargets},
     WIREFRAME_BACKGROUND,
 };
 use crate::{
-    gpu::*, pipeline::REACTIVE_FORMAT, profiler::memory::Category, scene::TransparencyQuality,
+    gpu::*,
+    pipeline::REACTIVE_FORMAT, profiler::memory::Category, scene::TransparencyQuality,
 };
 use windows::{
     core::Result,
@@ -35,6 +36,9 @@ pub(super) struct Targets {
     pub(super) depth: ID3D12Resource,
     /// The depth of the land and of the roads alone. Made the first time that it is asked for.
     ground_depth: Option<ID3D12Resource>,
+    /// What the sea with its waves is drawn into besides the water surface. Made the first
+    /// time that it is drawn.
+    pub(super) sea: Option<SeaTargets>,
     /// What the depth of field draws into. Made the first time that it is asked for.
     pub(super) dof: Option<DofTargets>,
     /// What the transparent surfaces are drawn into. Made the first time that one is seen.
@@ -110,6 +114,31 @@ pub(super) struct CloudTargets {
     /// see lies.
     pub(super) fresh: ID3D12Resource,
     pub(super) fresh_distances: ID3D12Resource,
+}
+
+/// What the sea with its waves writes besides the water surface.
+pub(super) struct SeaTargets {
+    /// What the waves moved since the last frame and how rough they are, as `seaMotion`.
+    pub(super) moved: ID3D12Resource,
+    /// The depth that the sea is drawn against: that of the scene, then its own, so that
+    /// a wave hides what lies behind it.
+    pub(super) depth: ID3D12Resource,
+}
+
+/// The view of what the sea wrote, after that of the water surface: empty without one.
+unsafe fn sea_view(device: &ID3D12Device, srv: &Descriptors, moved: Option<&ID3D12Resource>) {
+    let view = D3D12_SHADER_RESOURCE_VIEW_DESC {
+        Format: SEA_FORMAT,
+        ViewDimension: D3D12_SRV_DIMENSION_TEXTURE2D,
+        Shader4ComponentMapping: D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING,
+        Anonymous: D3D12_SHADER_RESOURCE_VIEW_DESC_0 {
+            Texture2D: D3D12_TEX2D_SRV {
+                MipLevels: 1,
+                ..Default::default()
+            },
+        },
+    };
+    device.CreateShaderResourceView(moved, Some(&view), srv.cpu(WATER_SRV + 1));
 }
 
 pub(super) unsafe fn create_cloud_targets(
@@ -218,6 +247,7 @@ impl Targets {
         label(&water, "Water surface", Category::Targets);
         device.CreateRenderTargetView(&water, None, rtv.cpu(WATER_RTV));
         device.CreateShaderResourceView(&water, None, srv.cpu(WATER_SRV));
+        sea_view(device, srv, None);
         let clouds = create_cloud_targets(device, rtv, srv, [width, height], cloud_divisor)?;
         let god_rays = resource(
             device,
@@ -293,6 +323,7 @@ impl Targets {
             gbuffer,
             depth,
             ground_depth: None,
+            sea: None,
             dof: None,
             glass: None,
             reactive: None,
@@ -332,6 +363,60 @@ impl Targets {
         Ok(())
     }
 
+    /// Makes `sea`, if there is none yet.
+    pub(super) unsafe fn need_sea(
+        &mut self,
+        device: &ID3D12Device,
+        rtv: &Descriptors,
+        dsv: &Descriptors,
+        srv: &Descriptors,
+    ) -> Result<()> {
+        if self.sea.is_some() {
+            return Ok(());
+        }
+        let [width, height] = self.size;
+        let moved = resource(
+            device,
+            D3D12_HEAP_TYPE_DEFAULT,
+            &texture(
+                width,
+                height,
+                SEA_FORMAT,
+                D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET,
+            ),
+            SAMPLE_STATE,
+            Some(&D3D12_CLEAR_VALUE {
+                Format: SEA_FORMAT,
+                Anonymous: D3D12_CLEAR_VALUE_0 { Color: [0.0; 4] },
+            }),
+        )?;
+        label(&moved, "Motion of the waves", Category::Targets);
+        device.CreateRenderTargetView(&moved, None, rtv.cpu(SEA_RTV));
+        sea_view(device, srv, Some(&moved));
+        // The format of `depth`, which is copied whole.
+        let depth = resource(
+            device,
+            D3D12_HEAP_TYPE_DEFAULT,
+            &texture(
+                width,
+                height,
+                DXGI_FORMAT_R32_TYPELESS,
+                D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL,
+            ),
+            D3D12_RESOURCE_STATE_DEPTH_WRITE,
+            Some(&depth_clear(CAMERA_DEPTH_CLEAR)),
+        )?;
+        label(&depth, "Depth of the sea", Category::Targets);
+        let view = D3D12_DEPTH_STENCIL_VIEW_DESC {
+            Format: DEPTH_FORMAT,
+            ViewDimension: D3D12_DSV_DIMENSION_TEXTURE2D,
+            ..Default::default()
+        };
+        device.CreateDepthStencilView(&depth, Some(&view), dsv.cpu(SEA_DSV));
+        self.sea = Some(SeaTargets { moved, depth });
+        Ok(())
+    }
+
     /// Makes `ground_depth`, if there is none yet.
     pub(super) unsafe fn need_ground_depth(
         &mut self,
@@ -353,6 +438,23 @@ impl Targets {
             self.ground_depth = Some(copy);
         }
         Ok(())
+    }
+
+    /// Copies the depth, which is being written, to that of the sea.
+    pub(super) unsafe fn start_sea(&self, list: &ID3D12GraphicsCommandList) {
+        let Some(sea) = &self.sea else {
+            return;
+        };
+        let (from, to) = (
+            D3D12_RESOURCE_STATE_COPY_SOURCE,
+            D3D12_RESOURCE_STATE_COPY_DEST,
+        );
+        let writing = D3D12_RESOURCE_STATE_DEPTH_WRITE;
+        transition(list, &self.depth, writing, from);
+        transition(list, &sea.depth, writing, to);
+        list.CopyResource(&sea.depth, &self.depth);
+        transition(list, &sea.depth, to, writing);
+        transition(list, &self.depth, from, writing);
     }
 
     /// Copies the depth, which is being written, to `ground_depth`.

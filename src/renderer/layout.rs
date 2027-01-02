@@ -42,6 +42,8 @@ pub(super) const PARTICLE_SHADOW_CLEAR: [f32; 4] = [1.0; 4];
 /// of the upscaling.
 pub(super) const WEIGHTED_RTV: usize = PARTICLE_SHADOW_RTV + 1;
 pub(super) const REACTIVE_RTV: usize = WEIGHTED_RTV + 2;
+/// What the sea writes beside the water surface.
+pub(super) const SEA_RTV: usize = REACTIVE_RTV + 1;
 /// Its size, as `HORIZON_TABLE` in `aerial.hlsli`.
 pub(super) const HORIZON_SIZE: [u32; 2] = [128, 64];
 /// The beams of sunlight are marched at this fraction of the scene's size, as
@@ -58,6 +60,8 @@ pub(super) const PREVIEW_DSV: usize = MOVING_SHADOW_DSV + 1;
 pub(super) const PICTURE_DSV: usize = PREVIEW_DSV + PREVIEWS;
 /// The depth of the scene as it is tested against while a shader reads it.
 pub(super) const DEPTH_READ_DSV: usize = PICTURE_DSV + 1;
+/// The depth that the sea is drawn against, that of the scene and its own waves.
+pub(super) const SEA_DSV: usize = DEPTH_READ_DSV + 1;
 pub(super) const COLOR_SRV: usize = 0;
 pub(super) const SHADOW_SRV: usize = 1;
 /// The shadow map of what moves, bound with the cascades as one table.
@@ -75,10 +79,11 @@ pub(super) const LANDFORMS_SRV: usize = CLOUD_SHADOW_SRV + 1;
 pub(super) const TERRAIN_SURFACE_SRV: usize = LANDFORMS_SRV + 1;
 /// A copy of the lit scene that the water reflections read while they draw into it.
 pub(super) const COLOR_COPY_SRV: usize = TERRAIN_SURFACE_SRV + 2;
-/// The surface of the water on screen: its normal, its distance and its kind.
+/// The surface of the water on screen (its normal, its distance and its kind), then what the
+/// sea wrote beside it, bound as one table.
 pub(super) const WATER_SRV: usize = COLOR_COPY_SRV + 1;
 /// One view of each level of the bloom.
-pub(super) const BLOOM_SRV: usize = WATER_SRV + 1;
+pub(super) const BLOOM_SRV: usize = WATER_SRV + 2;
 pub(super) const GOD_RAYS_SRV: usize = BLOOM_SRV + BLOOM_LEVELS;
 /// `Targets::ground_depth`.
 pub(super) const GROUND_DEPTH_SRV: usize = GOD_RAYS_SRV + 1;
@@ -119,11 +124,11 @@ pub(super) const PARTICLE_PICTURES_SRV: usize = FRAGMENTS_UAV + 3;
 /// The textures that the particles of a scene can wear at once, as the array `pictures`
 /// of `particles.hlsl`.
 pub(super) const PARTICLE_PICTURES: usize = 32;
-/// The waves of the sea as the surface reads them: their displacement, then their
-/// slopes, bound as one table.
+/// The waves of the sea as the surface reads them: their displacement, their slopes, then
+/// the depth of the water beyond the map, bound as one table.
 pub(super) const OCEAN_SRV: usize = PARTICLE_PICTURES_SRV + PARTICLE_PICTURES * BUFFER_COUNT;
 /// What the passes that make those waves write.
-pub(super) const OCEAN_UAV: usize = OCEAN_SRV + 2;
+pub(super) const OCEAN_UAV: usize = OCEAN_SRV + 3;
 pub(super) const OVERLAY_SRV: usize = OCEAN_UAV + OCEAN_UAVS;
 
 pub(super) const SAMPLE_STATE: D3D12_RESOURCE_STATES = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;

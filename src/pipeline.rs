@@ -1,7 +1,7 @@
 use crate::{
     gpu::{
         CLOUD_DISTANCE_FORMAT, CLOUD_LIMIT_FORMAT, DEPTH_FORMAT, GBUFFER_FORMATS, SAMPLE,
-        SCENE_FORMAT, SDR_FORMAT, WATER_FORMAT,
+        SCENE_FORMAT, SDR_FORMAT, SEA_FORMAT, WATER_FORMAT,
     },
     grass::{GrassPath, GrassPipeline, GrassShading},
 };
@@ -198,7 +198,7 @@ unsafe fn signature(device: &ID3D12Device) -> Result<ID3D12RootSignature> {
         (81, 120),
         (26, 4),
         (21, 1),
-        (350, 2),
+        (350, 3),
     ]
     .map(|(register, count)| D3D12_DESCRIPTOR_RANGE {
         RangeType: D3D12_DESCRIPTOR_RANGE_TYPE_SRV,
@@ -286,7 +286,23 @@ unsafe fn signature(device: &ID3D12Device) -> Result<ID3D12RootSignature> {
         ShaderVisibility: D3D12_SHADER_VISIBILITY_ALL,
         ..table(4)
     });
-    params.push(table(5));
+    // The water surface, then what the sea wrote beside it.
+    let water = [(18, 0), (353, 1)].map(|(register, offset)| D3D12_DESCRIPTOR_RANGE {
+        RangeType: D3D12_DESCRIPTOR_RANGE_TYPE_SRV,
+        NumDescriptors: 1,
+        BaseShaderRegister: register,
+        OffsetInDescriptorsFromTableStart: offset,
+        ..Default::default()
+    });
+    params.push(D3D12_ROOT_PARAMETER {
+        Anonymous: D3D12_ROOT_PARAMETER_0 {
+            DescriptorTable: D3D12_ROOT_DESCRIPTOR_TABLE {
+                NumDescriptorRanges: water.len() as u32,
+                pDescriptorRanges: water.as_ptr(),
+            },
+        },
+        ..table(0)
+    });
     params.push(table(6));
     debug_assert_eq!(params.len() as u32, WATER_CLOUDS_ROOT + 1);
     params.push(root_descriptor(D3D12_ROOT_PARAMETER_TYPE_SRV, 14));
@@ -819,8 +835,8 @@ pub struct SceneryPipelines {
     pub forest_draw: ID3D12CommandSignature,
     pub land: SurfacePipelines,
     pub lake: SurfacePipelines,
-    /// The sea with its waves.
-    pub sea: SurfacePipelines,
+    /// The sea with its waves, which hides itself and writes what they moved.
+    pub sea: ID3D12PipelineState,
     /// The lakes and rivers above the water level, shaded as the sea.
     pub inland: SurfacePipelines,
     pub range_shadow: ID3D12PipelineState,
@@ -1168,12 +1184,20 @@ impl Pipelines {
                     RasterFaces::Front,
                     SurfaceTarget::Water,
                 )?,
-                sea: surface(
-                    shader!("lake_vs"),
-                    shader!("ocean_flat_ps"),
-                    RasterFaces::Front,
-                    SurfaceTarget::Water,
-                )?,
+                sea: {
+                    let mut desc = states(true, false, WATER_FORMAT, RasterFaces::TwoSided);
+                    desc.NumRenderTargets = 2;
+                    desc.RTVFormats[1] = SEA_FORMAT;
+                    // One square of the sea for each instance.
+                    let square = D3D12_INPUT_ELEMENT_DESC {
+                        SemanticName: s!("SQUARE"),
+                        Format: DXGI_FORMAT_R32G32B32A32_FLOAT,
+                        InputSlotClass: D3D12_INPUT_CLASSIFICATION_PER_INSTANCE_DATA,
+                        InstanceDataStepRate: 1,
+                        ..Default::default()
+                    };
+                    with_layout(desc, shader!("sea_vs"), shader!("sea_ps"), &[square])?
+                },
                 inland: SurfacePipelines::new(
                     states(true, false, SCENE_FORMAT, RasterFaces::Front),
                     SurfaceTarget::Water,

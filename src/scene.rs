@@ -948,10 +948,17 @@ impl Frame {
     }
 
     /// Says that the sea of this frame has waves: which slice of their textures the frame
-    /// wrote, and the slope variance of the waves that those do not hold.
-    pub fn set_ocean(&mut self, settings: &OceanSettings, current: u32, fine_variance: f32) {
+    /// wrote, the slope variance of the waves that those do not hold, and what turns a place
+    /// into the texture coordinates of the depth of the water beyond the map.
+    pub fn set_ocean(
+        &mut self,
+        settings: &OceanSettings,
+        current: u32,
+        fine_variance: f32,
+        shore_scale: f32,
+    ) {
         let [a, b, c] = crate::ocean::PATCH_M;
-        self.ocean_patch = [a, b, c, 1.0];
+        self.ocean_patch = [a, b, c, shore_scale];
         self.ocean_state = [
             current as f32,
             fine_variance,

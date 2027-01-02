@@ -1,6 +1,6 @@
 //! The lowest place for the eyes of a person walking on the map.
 
-use super::{map::TerrainMap, surroundings::Surroundings};
+use super::{map::TerrainMap, surroundings::Surroundings, vista::VistaKind};
 use crate::roads::carve::highest_in_cell;
 use glam::Vec2;
 use std::cell::OnceCell;
@@ -11,6 +11,9 @@ pub const EYE_HEIGHT_M: f32 = 1.8288;
 /// The camera also stays above the ground this far around it, so that a steep
 /// slope that rises toward the lens does not cut the near plane.
 const REACH_M: f32 = 0.6;
+
+/// The camera stays this far above the crests of the waves.
+const CLEAR_OF_CRESTS_M: f32 = 0.4;
 
 /// The ground of a map, with the roads on it, and of the land around it.
 pub struct Floor<'a> {
@@ -28,9 +31,22 @@ impl<'a> Floor<'a> {
     }
 
     /// The elevation below which the eyes may not go at `xz`: the highest
-    /// ground within reach, plus the height of the eyes.
+    /// ground within reach, plus the height of the eyes, and above the waves of a sea.
     pub fn eye_level(&self, xz: Vec2) -> f32 {
-        self.standing_level(xz) + EYE_HEIGHT_M
+        let standing = self.standing_level(xz) + EYE_HEIGHT_M;
+        standing.max(self.over_the_waves())
+    }
+
+    /// The lowest elevation from which the camera sees the waves from above; none if the
+    /// sea has no waves. Over dry land the ground is higher.
+    fn over_the_waves(&self) -> f32 {
+        let map = self.map;
+        let ocean = &map.atmosphere.ocean;
+        if map.vista.kind != VistaKind::Water || !ocean.enabled {
+            return f32::MIN;
+        }
+        // The highest crests rise about this far from rest.
+        map.water_level + 0.8 * ocean.significant_height() + CLEAR_OF_CRESTS_M
     }
 
     /// The elevation that the feet of a person at `xz` stand on: the highest
