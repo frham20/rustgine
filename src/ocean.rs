@@ -24,6 +24,9 @@ pub const PERIOD_S: f64 = 600.0;
 const GRAVITY: f32 = 9.81;
 /// How far the wind has blown over the sea, in metres.
 const FETCH_M: f32 = 100_000.0;
+/// How much the peak of JONSWAP raises the waves, as a factor of their variance.
+const PEAK_ENHANCEMENT: f32 = 3.3;
+const PEAK_VARIANCE: f32 = 1.52;
 
 /// The state of the open sea.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -44,7 +47,7 @@ impl Default for OceanSettings {
     fn default() -> Self {
         Self {
             enabled: true,
-            wind_speed: 7.0,
+            wind_speed: 6.5,
             wind_direction: 250.0,
             swell: 0.3,
             choppiness: 1.0,
@@ -58,9 +61,10 @@ impl OceanSettings {
     pub const MAX_CHOPPINESS: f32 = 1.5;
 
     /// The height of the highest third of the waves in metres, crest to trough, in deep
-    /// water, by the growth law of JONSWAP.
+    /// water.
     pub fn significant_height(&self) -> f32 {
-        0.0016 * (FETCH_M / GRAVITY).sqrt() * self.wind_speed
+        let Spectrum { alpha, peak, .. } = Spectrum::new(self, 1_000.0);
+        4.0 * (PEAK_VARIANCE * alpha * GRAVITY * GRAVITY / (5.0 * peak.powi(4))).sqrt()
     }
 }
 
@@ -93,7 +97,10 @@ impl Spectrum {
         let wind = settings.wind_speed.max(OceanSettings::MIN_WIND);
         Self {
             alpha: 0.076 * (wind * wind / (FETCH_M * GRAVITY)).powf(0.22),
-            peak: 22.0 * (GRAVITY * GRAVITY / (wind * FETCH_M)).cbrt(),
+            // A light wind has the time to raise all the waves it can: their peak does
+            // not go below that of a fully grown sea.
+            peak: (22.0 * (GRAVITY * GRAVITY / (wind * FETCH_M)).cbrt())
+                .max(0.877 * GRAVITY / wind),
             wind,
             direction: settings.wind_direction.to_radians(),
             swell: settings.swell,
@@ -115,7 +122,7 @@ impl Spectrum {
         let r = (-(omega - peak).powi(2) / (2.0 * (width * peak).powi(2))).exp();
         let jonswap = self.alpha * GRAVITY * GRAVITY / omega.powi(5)
             * (-1.25 * (peak / omega).powi(4)).exp()
-            * 3.3_f32.powf(r);
+            * PEAK_ENHANCEMENT.powf(r);
         // The long waves feel the bed of a shallow sea (Kitaigorodskii).
         let h = omega * (self.depth / GRAVITY).sqrt();
         let bed = if h < 1.0 {
@@ -228,11 +235,11 @@ impl Waves {
 mod tests {
     use super::*;
 
-    /// The waves that are drawn are as high as the growth law of the spectrum says, and
-    /// higher for a stronger wind.
+    /// The waves that the cascades hold are as high as the spectrum says, for a light wind
+    /// as for a storm.
     #[test]
     fn the_waves_are_as_high_as_the_wind_makes_them() {
-        for wind in [5.0, 10.0, 20.0] {
+        for wind in [3.0, 6.5, 12.0, 25.0] {
             let settings = OceanSettings {
                 wind_speed: wind,
                 ..Default::default()
@@ -245,7 +252,7 @@ mod tests {
             let height = 4.0 * variance.sqrt();
             let expected = settings.significant_height();
             assert!(
-                (0.75..1.35).contains(&(height / expected)),
+                (0.8..1.2).contains(&(height / expected)),
                 "{wind} m/s: {height} m for {expected} m"
             );
         }

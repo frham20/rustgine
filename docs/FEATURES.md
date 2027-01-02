@@ -60,7 +60,7 @@ Enabled (on), draw distance 5 to 1 000 m (1 000), LOD ends (96, 224, 640, 1 000 
 
 ## Ocean — `OceanSettings` (`ocean.rs`), `ocean_sim.hlsl`, `ocean.hlsli`
 
-The waves of the sea of the **Water** vista. The group is in the Properties panel with the atmosphere and is saved in the map with it. Enabled (on; off, the sea is flat and the waves cost nothing), wind speed 1 to 28 m/s (7, waves of about 1.1 m), wind direction in degrees (250, where the waves go, from +x toward +z), swell 0 to 1 (0.3), choppiness 0 to 1.5 (1). RG: `RG_OCEAN=wind,direction,swell,choppiness`, `RG_OFF=ocean`.
+The waves of the sea of the **Water** vista. The group is in the Properties panel with the atmosphere and is saved in the map with it. Enabled (on; off, the sea is flat and the waves cost nothing), wind speed 1 to 28 m/s (6.5, waves of about 1.1 m), wind direction in degrees (250, where the waves go, from +x toward +z), swell 0 to 1 (0.3), choppiness 0 to 1.5 (1). RG: `RG_OCEAN=wind,direction,swell,choppiness`, `RG_OFF=ocean`.
 
 ## God rays — `GodRaySettings` (`scene.rs`), `god_rays.hlsl`
 
