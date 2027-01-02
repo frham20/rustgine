@@ -24,7 +24,7 @@ A logic is code of the game that runs an entity while Play does. It is written i
 
 Play makes one logic for each entity that has a Logic component with a known name, in the order of the Scene panel, with the defaults of the code and then the parameters of the entity. The first of them whose `plays` is true gets the keys, the mouse and the camera. **If none does, Play adds a Jeep**, which takes the model of the entity called `player`, in any case, unless that entity already runs a logic; so a scene without any Logic component plays as a Jeep.
 
-At each frame of the game, every `start` runs once, before the first `update`; then the `update`s, in the same order. A logic moves entities through `Context::world`, adds what it draws by itself to `Context::shown` (and hides the model of an entity that it draws), and places the camera if it has `Context::player`.
+At each frame of the game, every `start` runs once, before the first `update`; then the `update`s, in the same order. A logic moves entities through `Context::world`, adds what it draws by itself to `Context::shown` (and hides the model of an entity that it draws), and places the camera if it has `Context::player`. `Context::forest` tells it the copies of the forest near a place, for what they [stop](VEHICLE.md#solid-things), and while `Context::show_solids` (F3) is set it may add the edges of what is solid to `Context::shown`.
 
 **Effects and force fields.** A logic does not add entities for what it throws up: it names effects of the library in its parameters and shows them through `Context::shown` ([VFX](VFX.md#in-the-game)):
 

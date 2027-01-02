@@ -8,6 +8,7 @@ mod camera;
 mod capture;
 mod cli;
 mod clouds;
+mod collision;
 mod content;
 mod display;
 mod dof;

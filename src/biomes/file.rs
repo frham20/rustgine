@@ -13,6 +13,10 @@
 //! scale_min = 0.8
 //! ```
 //!
+//! The bushes of the undergrowth are `[[undergrowth]]` tables, which hold a `cover` in
+//! place of `forest_density`: the share of the ground that their colonies cover.
+//! `undergrowth_density` multiplies those covers; a biome without any leaves it out.
+//!
 //! The plants of the grass are `[[grass_plants]]` tables, and the materials of the grass and
 //! of its plants are named by their identities (`grass_material`, `material`).
 //!
@@ -24,7 +28,10 @@
 //!
 //! `.rgbiome`, the `key=value` lines that a biome was before, is still read.
 
-use super::biome::{clean_name, Biome, BiomeTree, Plant, PlantShape, Skin, MAX_PLANTS, MAX_TREES};
+use super::biome::{
+    clean_name, Biome, BiomeTree, Plant, PlantShape, Skin, DEFAULT_BUSH_COVER, MAX_PLANTS,
+    MAX_TREES, MAX_UNDERGROWTH,
+};
 use crate::{
     ecs::id::{EffectId, MaterialId, ModelId},
     text_file::{self, Reader},
@@ -36,32 +43,51 @@ use toml_edit::{ArrayOfTables, DocumentMut, Item, Table};
 pub const SUFFIX: &str = ".biome.toml";
 pub const OLD_EXTENSION: &str = "rgbiome";
 const VERSION: u32 = 1;
-/// The key of a number of a tree, `tree.N.key`, as the tree and the key.
-fn of_tree(key: &str) -> Option<(usize, &str)> {
-    let (at, key) = key.strip_prefix("tree.")?.split_once('.')?;
+/// The key of a number of a model, `tree.N.key` or `bush.N.key` after `kind`, as the
+/// model and the key.
+fn of_entry<'a>(key: &'a str, kind: &str) -> Option<(usize, &'a str)> {
+    let (at, key) = key.strip_prefix(kind)?.strip_prefix('.')?.split_once('.')?;
     Some((at.parse().ok()?, key))
+}
+
+/// The tables of models, each with its name and its identity.
+fn model_tables(models: &[BiomeTree]) -> Vec<Table> {
+    models
+        .iter()
+        .map(|model| {
+            let mut table = Table::new();
+            table["name"] = text_file::text(&model.name);
+            table["model"] = text_file::identity(model.model.bits());
+            table
+        })
+        .collect()
 }
 
 /// A biome as the keys of a text: those of its own file, and of the biome of a map.
 pub fn document(biome: &Biome) -> DocumentMut {
     let mut out = text_file::new(VERSION);
-    let mut trees: Vec<Table> = biome
-        .trees
-        .iter()
-        .map(|tree| {
-            let mut table = Table::new();
-            table["name"] = text_file::text(&tree.name);
-            table["model"] = text_file::identity(tree.model.bits());
-            table
-        })
-        .collect();
+    let mut trees = model_tables(&biome.trees);
+    let mut bushes = model_tables(&biome.undergrowth);
     let mut copy = biome.clone();
-    copy.visit(&mut |key, field| match of_tree(key) {
+    copy.visit(&mut |key, field| match of_entry(key, "tree") {
         Some((at, key)) => trees[at][key] = text_file::field(&field),
         None => out[key] = text_file::field(&field),
     });
+    let grows_bushes = !bushes.is_empty();
+    copy.visit_undergrowth(&mut |key, field| match of_entry(key, "bush") {
+        Some((at, key)) => bushes[at][key] = text_file::field(&field),
+        // Its density, which says nothing where it keeps its default with no bush.
+        None if grows_bushes || biome.undergrowth_density != 1.0 => {
+            out[key] = text_file::field(&field)
+        }
+        None => {}
+    });
     let trees: ArrayOfTables = trees.into_iter().collect();
     out["trees"] = Item::ArrayOfTables(trees);
+    let bushes: ArrayOfTables = bushes.into_iter().collect();
+    if !bushes.is_empty() {
+        out["undergrowth"] = Item::ArrayOfTables(bushes);
+    }
     if let Some(effect) = biome.ambiance {
         out["ambiance"] = text_file::identity(effect.bits());
     }
@@ -164,15 +190,49 @@ pub fn decode(mut file: Reader) -> Result<(Biome, u8), String> {
     }
     let mut failed = Ok(());
     biome.visit(&mut |key: &str, field: Field| {
-        failed = std::mem::replace(&mut failed, Ok(())).and_then(|()| match of_tree(key) {
-            Some((at, key)) => kept[at].field(key, field),
-            None => file.field(key, field),
-        });
+        failed =
+            std::mem::replace(&mut failed, Ok(())).and_then(|()| match of_entry(key, "tree") {
+                Some((at, key)) => kept[at].field(key, field),
+                None => file.field(key, field),
+            });
     });
     failed?;
     if shared {
         biome.set_shares(&shares, lost);
     }
+    for table in kept {
+        table.finish()?;
+    }
+    let tables = file.tables("undergrowth")?;
+    if tables.len() > MAX_UNDERGROWTH {
+        return Err(format!(
+            "It has more than {MAX_UNDERGROWTH} models in its undergrowth."
+        ));
+    }
+    let mut kept = Vec::new();
+    for mut table in tables {
+        let model = table
+            .identity("model")?
+            .and_then(ModelId::from_bits)
+            .ok_or_else(|| table.wrong("model", "there"))?;
+        let name = table
+            .text("name")?
+            .ok_or_else(|| table.wrong("name", "there"))?;
+        biome.undergrowth.push(BiomeTree {
+            density: DEFAULT_BUSH_COVER,
+            ..BiomeTree::new(&clean_name(name), model)
+        });
+        kept.push(table);
+    }
+    let mut failed = Ok(());
+    biome.visit_undergrowth(&mut |key: &str, field: Field| {
+        failed =
+            std::mem::replace(&mut failed, Ok(())).and_then(|()| match of_entry(key, "bush") {
+                Some((at, key)) => kept[at].field(key, field),
+                None => file.field(key, field),
+            });
+    });
+    failed?;
     for table in kept {
         table.finish()?;
     }
@@ -238,7 +298,7 @@ fn parse_old(text: &str) -> Result<Biome, String> {
         }
     }
     biome.visit(&mut |key: &str, field: Field| {
-        let text = match of_tree(key) {
+        let text = match of_entry(key, "tree") {
             Some((at, key)) => lines.get(format!("tree.{}.{key}", kept[at]).as_str()),
             None => lines.get(key),
         };
@@ -296,6 +356,7 @@ mod tests {
         let mut biome = Biome {
             name: "Mixed".into(),
             forest_density: 0.75,
+            undergrowth_density: 1.5,
             ..Biome::default()
         };
         biome.grass.color = [0.1, 0.55, 0.3];
@@ -318,6 +379,11 @@ mod tests {
             ..model("Rock", 0x00C0_FFEE)
         });
         biome.trees.push(model("Bush", 7));
+        biome.undergrowth.push(BiomeTree {
+            scale_min: 0.6,
+            density: 0.7,
+            ..model("Blueberry", 9)
+        });
         let text = document(&biome).to_string();
         let (mut back, left_out) = read(&text).unwrap();
         back.name.clone_from(&biome.name);

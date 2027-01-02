@@ -1,14 +1,18 @@
 //! The logic of the biplane: it flies the airplane of `crate::airplane` with the keys and
 //! the mouse, keeps the camera on it, and brings the entity and its model along.
 
-use super::{Blast, Context, GameLogic, Visitor};
+use super::{obstacles, Blast, Context, GameLogic, Visitor};
 use crate::{
     airplane::{
         chase::{Chase, DISTANCE_M, PILOT_EYE},
         looks, rig, Airplane, Controls, Tuning,
     },
     camera::Lens,
-    ecs::{component::Model, id::EffectId, transform::Transform},
+    ecs::{
+        component::Model,
+        id::{EffectId, ModelId},
+        transform::Transform,
+    },
     interface::{Input, MouseButton, VK_A, VK_C, VK_D, VK_S, VK_V, VK_W},
     scene::ModelInstance,
     terrain::{floor::Floor, map::TerrainMap},
@@ -31,6 +35,8 @@ struct Flying {
     /// 0 to 1.
     lens: Lens,
     zoom: f32,
+    /// The model that the airplane has its parts from, and its load.
+    fitted: Option<(ModelId, u64)>,
 }
 
 pub struct Biplane {
@@ -218,6 +224,7 @@ impl GameLogic for Biplane {
             scale,
             lens: player.camera.lens,
             zoom: 0.0,
+            fitted: None,
         });
     }
 
@@ -240,6 +247,28 @@ impl GameLogic for Biplane {
         let floor = Floor::new(context.map);
         let ground = surface(&floor, context.map);
         flying.chase.cockpit ^= switch;
+        let worn = context.entity.and_then(|id| context.world.get::<Model>(id));
+        let loaded = worn
+            .and_then(|worn| worn.model)
+            .and_then(|id| Some((id, context.models.stamp(id)?)));
+        if flying.fitted != loaded {
+            flying.fitted = loaded;
+            let turn = self.turn_deg.to_radians();
+            let own = loaded.and_then(|(id, _)| {
+                let (min, max) = context.models.bounds(id)?;
+                let fit = looks::fit([min, max], turn, flying.scale);
+                obstacles::own_parts(context.models, id, fit)
+            });
+            flying.airplane.set_parts(own);
+        }
+        obstacles::near(
+            context.models,
+            context.forest,
+            &floor,
+            flying.airplane.pose().position,
+            obstacles::AIRCRAFT_REACH_M,
+            &mut flying.airplane.obstacles,
+        );
         // A crash puts it back in the air: this is where it was.
         let before = flying.airplane.pose().position;
         if flying.airplane.update(context.seconds, controls, &ground) {
@@ -253,6 +282,9 @@ impl GameLogic for Biplane {
             let cockpit = flying.chase.cockpit;
             flying.chase = Chase::new(&flying.airplane, self.camera_m);
             flying.chase.cockpit = cockpit;
+        }
+        if context.show_solids {
+            flying.airplane.outline(&mut context.shown.lines);
         }
         flying
             .chase

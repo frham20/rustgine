@@ -1,6 +1,7 @@
 //! The materials and textures that the import of a model adds to the library, and what
 //! becomes of those whose names it has already: the asset of the library is used, or a
-//! new one is added under the name of the model and that one.
+//! new one is added under the name of the model and that one. The materials that a model
+//! keeps when its file is read again take the pictures of it that changed (`refresh`).
 
 use super::{
     file_name::{fit_name, same_name},
@@ -8,11 +9,19 @@ use super::{
 };
 use crate::{
     ecs::id::{MaterialId, TextureId},
-    materials::Pbr,
-    models::model::{Material, Model},
+    materials::{Pbr, SLOTS},
+    models::{
+        file::checksum,
+        model::{Material, Model},
+        picture,
+        settings::Pictures,
+    },
     textures::Texture,
 };
-use std::sync::mpsc::{self, Sender};
+use std::{
+    collections::HashSet,
+    sync::mpsc::{self, Sender},
+};
 
 /// The name of a material that the file of its model names with nothing that can be one.
 const NEW_NAME: &str = "Material";
@@ -54,10 +63,172 @@ impl Planned {
         })
     }
 
+    /// What the file holds for each slot. A picture that is white all over says
+    /// nothing: it stands for one that could not be read.
+    pub fn pictures(&self) -> Pictures {
+        self.material.maps.map(|map| {
+            let (_, texture) = self.texture(map?.texture)?;
+            (!is_blank(texture)).then(|| checksum(&texture.picture))
+        })
+    }
+
     /// The texture that a map of `material` stands for.
     fn texture(&self, place: TextureId) -> Option<&(String, Texture)> {
         self.textures.get((place.bits() as usize).checked_sub(1)?)
     }
+}
+
+fn is_blank(texture: &Texture) -> bool {
+    picture::decode(&texture.picture).is_ok_and(|picture| {
+        let texels = picture.rgba.as_chunks::<4>().0;
+        texels.iter().all(|texel| texel[..3] == [255; 3])
+    })
+}
+
+/// A material of the library that a model keeps as its file is read again.
+pub struct Kept<'a> {
+    pub id: MaterialId,
+    /// What the file holds for it now.
+    pub planned: &'a Planned,
+    /// What it held when it was last read, if the model says.
+    pub before: Pictures,
+}
+
+/// A slot of a kept material whose texture is to take the picture of the file.
+struct Change {
+    /// The place of the material among the kept ones.
+    at: usize,
+    slot: usize,
+    texture: TextureId,
+    /// What the texture is to hold: its settings, with the picture of the file.
+    new: Texture,
+    /// What a texture of its own would be called.
+    name: String,
+}
+
+/// Has the kept materials of a model wear the pictures of its file that changed, and
+/// returns what they are then, in the order of `kept`, with what to say of it. Their
+/// numbers stay. A texture is written over only where it still holds what the file gave
+/// it before; one that was changed or chosen since stays. Without that record, the texture
+/// must have come from a file of one of `file_names`. A material that another model wears,
+/// one of `others`, is left to it: this model gets a copy that wears the new pictures.
+pub fn refresh(
+    kept: &[Kept],
+    model_name: &str,
+    file_names: &[String],
+    others: &HashSet<MaterialId>,
+    deposit: &mut material_library::Deposit,
+) -> Result<(Vec<MaterialId>, Vec<String>), String> {
+    let mut changes = Vec::new();
+    for (at, kept_one) in kept.iter().enumerate() {
+        let Some(material) = deposit.load(kept_one.id) else {
+            continue;
+        };
+        let pictures = kept_one.planned.pictures();
+        for slot in 0..SLOTS.len() {
+            let (Some(old), Some(file), Some(picture)) = (
+                material.maps[slot],
+                kept_one.planned.material.maps[slot],
+                pictures[slot],
+            ) else {
+                continue;
+            };
+            let Some((name, from_file)) = kept_one.planned.texture(file.texture) else {
+                continue;
+            };
+            // A picture that the text of a texture names is a file of the user's.
+            let Some((held, false)) = deposit.textures.held(old.texture) else {
+                continue;
+            };
+            let held_picture = checksum(&held.picture);
+            let untouched = match kept_one.before[slot] {
+                Some(before) => held_picture == before,
+                None => file_names
+                    .iter()
+                    .any(|name| name.eq_ignore_ascii_case(&held.source)),
+            };
+            if held_picture == picture || !untouched {
+                continue;
+            }
+            let mut new = held;
+            new.set_kind(from_file.kind);
+            new.source = from_file.source.clone();
+            new.size = from_file.size;
+            new.has_alpha = from_file.has_alpha;
+            new.picture = from_file.picture.clone();
+            changes.push(Change {
+                at,
+                slot,
+                texture: old.texture,
+                new,
+                name: name.clone(),
+            });
+        }
+    }
+
+    let is_shared = |id| others.contains(&id) || kept.iter().filter(|k| k.id == id).count() > 1;
+    // A texture is written over if all that wear it are to have the same new picture.
+    let in_place: HashSet<TextureId> = changes
+        .iter()
+        .filter(|change| {
+            let texture = change.texture;
+            let takes_it = |id: MaterialId, slot: usize| {
+                !is_shared(id)
+                    && changes.iter().any(|other| {
+                        kept[other.at].id == id
+                            && other.slot == slot
+                            && other.texture == texture
+                            && other.new.picture == change.new.picture
+                    })
+            };
+            deposit.wearers(texture).into_iter().all(|id| {
+                deposit.load(id).is_some_and(|material| {
+                    let mut maps = material.maps.iter().enumerate();
+                    maps.all(|(slot, map)| {
+                        map.is_none_or(|map| map.texture != texture) || takes_it(id, slot)
+                    })
+                })
+            })
+        })
+        .map(|change| change.texture)
+        .collect();
+
+    let mut ids: Vec<MaterialId> = kept.iter().map(|kept| kept.id).collect();
+    let mut remarks = Vec::new();
+    let mut written = HashSet::new();
+    for (at, kept_one) in kept.iter().enumerate() {
+        let mut own = changes.iter().filter(|change| change.at == at).peekable();
+        if own.peek().is_none() {
+            continue;
+        }
+        let mut material = deposit.load(kept_one.id).ok_or("A material is missing.")?;
+        let name = deposit.name(kept_one.id).unwrap_or_default();
+        let shared = is_shared(kept_one.id);
+        for change in own {
+            if !shared && in_place.contains(&change.texture) {
+                if written.insert(change.texture) {
+                    deposit.textures.replace(change.texture, &change.new)?;
+                    let texture = deposit.textures.name(change.texture).unwrap_or_default();
+                    remarks.push(format!("The texture {texture} takes its new picture."));
+                }
+            } else if let Some(map) = &mut material.maps[change.slot] {
+                let called = prefixed(model_name, &change.name);
+                map.texture = deposit.textures.add_own(&called, &change.new)?;
+            }
+        }
+        if shared {
+            let called = prefixed(model_name, &name);
+            ids[at] = deposit.add_own(&called, &material)?;
+            let new = deposit.name(ids[at]).unwrap_or_default();
+            remarks.push(format!(
+                "Another model wears the material {name}: this one takes its new pictures \
+                 as {new}."
+            ));
+        } else {
+            deposit.replace(kept_one.id, &material)?;
+        }
+    }
+    Ok((ids, remarks))
 }
 
 /// The asset of the library that has the name of one that an import would add.
@@ -110,7 +281,7 @@ fn prefixed(model: &str, name: &str) -> String {
 /// The names of `planned` that the library has, the materials first. What holds the same
 /// is to be used, the rest to be added.
 fn conflicts(
-    planned: &[Planned],
+    planned: &[&Planned],
     model_name: &str,
     deposit: &mut material_library::Deposit,
 ) -> Vec<Conflict> {
@@ -291,7 +462,7 @@ impl Question {
 /// waits for the answer: nothing is added before it. Without one to ask, what is the
 /// same is shared, and the rest gets a number.
 pub fn share(
-    planned: &[Planned],
+    planned: &[&Planned],
     model_name: &str,
     deposit: &mut material_library::Deposit,
     asker: Option<&Sender<Question>>,
@@ -363,7 +534,7 @@ mod tests {
                 question.answer();
                 Some(proposed)
             });
-            let id = share(&[planned(rgb)], "Table", &mut deposit, Some(&asker)).unwrap()[0];
+            let id = share(&[&planned(rgb)], "Table", &mut deposit, Some(&asker)).unwrap()[0];
             drop(asker);
             let map = deposit.load(id).unwrap().maps[0].unwrap();
             let texture = deposit.textures.name(map.texture).unwrap();
@@ -397,6 +568,68 @@ mod tests {
         let other = import([0, 200, 0], |_| {});
         assert_eq!(other.0, [false; 2]);
         assert_eq!(got(other), names("Table Wood 3", "Table Wood color 3"));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// A model whose file is read again wears the new pictures of it, and keeps what was
+    /// changed in its materials: a texture that was changed, and the material of another
+    /// model, stay as they are.
+    #[test]
+    fn a_picture_of_the_file_that_changed_is_taken_by_a_kept_material() {
+        let folder = format!("rustgine-reread-{:x}", MaterialId::random().bits());
+        let root = std::env::temp_dir().join(folder);
+        let libraries = || {
+            let textures = TextureLibrary::open(Some(root.clone()));
+            MaterialLibrary::open(Some(root.clone()))
+                .deposit(&textures)
+                .unwrap()
+        };
+        let red = planned([200, 0, 0]);
+        let id = share(&[&red], "Table", &mut libraries(), None).unwrap()[0];
+        // A number of the material is changed by hand.
+        let mut deposit = libraries();
+        let mut material = deposit.load(id).unwrap();
+        material.params.roughness = 0.25;
+        deposit.replace(id, &material).unwrap();
+
+        // What the file holds now, what the model says it held, and who else wears it.
+        let reread = |rgb, before: Pictures, others: &[MaterialId]| {
+            let mut deposit = libraries();
+            let planned = planned(rgb);
+            let kept = [Kept {
+                id,
+                planned: &planned,
+                before,
+            }];
+            let others = others.iter().copied().collect();
+            let names = ["wood.png".to_owned()];
+            let (ids, _) = refresh(&kept, "Table", &names, &others, &mut deposit).unwrap();
+            let material = deposit.load(ids[0]).unwrap();
+            let texture = material.maps[0].unwrap().texture;
+            let (held, _) = deposit.textures.held(texture).unwrap();
+            let rgb = picture::decode(&held.picture).unwrap().rgba[..3].to_vec();
+            (ids[0], texture, rgb, material.params.roughness)
+        };
+        let first = libraries().load(id).unwrap().maps[0].unwrap().texture;
+
+        // Without a record, the texture that came from the file takes its new picture.
+        let green = reread([0, 200, 0], Pictures::default(), &[]);
+        assert_eq!(green, (id, first, vec![0, 200, 0], 0.25));
+        // With one, as long as it still holds what the file gave.
+        let blue = reread([0, 0, 200], planned([0, 200, 0]).pictures(), &[]);
+        assert_eq!(blue, (id, first, vec![0, 0, 200], 0.25));
+        // A texture that holds something else was changed, and stays.
+        let kept = reread([9, 9, 9], red.pictures(), &[]);
+        assert_eq!(kept, (id, first, vec![0, 0, 200], 0.25));
+        // A material that another model wears is left to it.
+        let copy = reread([9, 9, 9], planned([0, 0, 200]).pictures(), &[id]);
+        assert!(copy.0 != id && copy.1 != first);
+        assert_eq!((copy.2, copy.3), (vec![9, 9, 9], 0.25));
+        let (held, _) = libraries().textures.held(first).unwrap();
+        assert_eq!(
+            picture::decode(&held.picture).unwrap().rgba[..3],
+            [0, 0, 200]
+        );
         std::fs::remove_dir_all(root).unwrap();
     }
 }

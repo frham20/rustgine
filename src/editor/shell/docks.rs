@@ -1,6 +1,8 @@
 //! The panels of each window, which the user moves, hides and shows, and their layout
 //! in the settings file. The Asset Library has one layout for the tree of the assets and
-//! the panels of every kind of asset, of which those of the open one show.
+//! the panels of every kind of asset, of which those of the open one show. The Tree
+//! Editor has one of its own, laid out alike, for the list of the trees, their preview and
+//! their parameters.
 
 use super::{form_view::FormView, view::Viewport, Published, Shared};
 use crate::editor::ui::{form::Panel, Workspace};
@@ -40,14 +42,18 @@ const ASSETS_WIDTH: f32 = 280.0;
 /// The part of the rest that the views take, and the forms after them.
 const VIEW_PART: f32 = 0.7;
 
+/// The panels of the Tree Editor: the list, the view and the form. Their names are not
+/// those that the Asset Library had for the trees: a panel is registered under its name for
+/// the whole program.
+const TREES: [Entry; 3] = [
+    ("tree_list", "Trees", Some(Panel::Assets)),
+    ("tree_editor_preview", "Preview", None),
+    ("tree_editor_form", "Tree", Some(Panel::Tree)),
+];
+
 /// The view and the form of each kind of asset, which share the two columns beside the
 /// tree.
-const KINDS: [(Workspace, Entry, Entry); 6] = [
-    (
-        Workspace::Trees,
-        ("tree_preview", "Preview", None),
-        ("tree", "Tree", Some(Panel::Tree)),
-    ),
+const KINDS: [(Workspace, Entry, Entry); 5] = [
     (
         Workspace::Biomes,
         ("biome_preview", "Biome preview", None),
@@ -81,6 +87,7 @@ const KINDS: [(Workspace, Entry, Entry); 6] = [
 pub enum DockSet {
     Scene,
     Library,
+    Trees,
 }
 
 impl DockSet {
@@ -100,6 +107,7 @@ impl DockSet {
                         .flat_map(|&(kind, view, form)| [(view, Some(kind)), (form, Some(kind))]),
                 )
                 .collect(),
+            Self::Trees => TREES.iter().map(|&entry| (entry, None)).collect(),
         }
     }
 }
@@ -147,8 +155,8 @@ impl DockPanel {
             content,
             visible: true,
             kind,
-            // The library opens on the trees until the engine says otherwise.
-            current: kind.is_none_or(|kind| kind == Workspace::Trees),
+            // The library opens on the biomes until the engine says otherwise.
+            current: kind.is_none_or(|kind| kind == Workspace::Biomes),
             group: None,
         }
     }
@@ -294,6 +302,7 @@ impl Docks {
             let name = match set {
                 DockSet::Scene => "Scene",
                 DockSet::Library => "Library",
+                DockSet::Trees => "Trees",
             };
             DockArea::new(name, None, window, cx).with_renderer(skin)
         });
@@ -323,9 +332,21 @@ impl Docks {
         }
     }
 
-    /// Puts the panels where the settings file has them, if it has them all.
+    /// Whether every panel of a saved layout is one of these. That of an earlier build can
+    /// name panels which have since left the window.
+    fn knows(&self, node: &PanelState, cx: &App) -> bool {
+        match node.info {
+            PanelInfo::Panel(_) => {
+                (self.panels.iter()).any(|panel| panel.read(cx).name == node.panel_name.as_str())
+            }
+            _ => node.children.iter().all(|child| self.knows(child, cx)),
+        }
+    }
+
+    /// Puts the panels where the settings file has them, if it has them all and no other.
     fn load(&self, saved: Option<&str>, window: &mut Window, cx: &mut App) -> bool {
-        let Some(state) = saved.and_then(|saved| serde_json::from_str(saved).ok()) else {
+        let state = saved.and_then(|saved| serde_json::from_str::<DockAreaState>(saved).ok());
+        let Some(state) = state.filter(|state| self.knows(&state.center, cx)) else {
             return false;
         };
         self.area.update(cx, |area, cx| {
@@ -373,6 +394,14 @@ impl Docks {
                     .child(tabs(&[ASSETS], cx), Some(px(ASSETS_WIDTH)))
                     .child(tabs(&views, cx), Some(rest * VIEW_PART))
                     .child(tabs(&forms, cx), Some(rest * (1.0 - VIEW_PART)))
+            }
+            DockSet::Trees => {
+                let rest = (width - px(ASSETS_WIDTH)).max(px(0.0));
+                let [list, view, form] = TREES;
+                DockLayout::h_split()
+                    .child(tabs(&[list], cx), Some(px(ASSETS_WIDTH)))
+                    .child(tabs(&[view], cx), Some(rest * VIEW_PART))
+                    .child(tabs(&[form], cx), Some(rest * (1.0 - VIEW_PART)))
             }
         };
         self.area
@@ -561,7 +590,7 @@ impl TabGroupRenderer for ViewTabs {
 
 /// Whether the panel of that name is a view, which the engine draws.
 fn is_view(name: &str) -> bool {
-    [DockSet::Scene, DockSet::Library]
+    [DockSet::Scene, DockSet::Library, DockSet::Trees]
         .into_iter()
         .flat_map(DockSet::entries)
         .any(|((entry, _, form), _)| entry == name && form.is_none())

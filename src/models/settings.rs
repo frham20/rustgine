@@ -13,6 +13,8 @@
 //! cast_shadows = false      # no copy casts a shadow; left out if they can
 //! shadow_lod_bias = 1       # shadows drawn a level coarser; left out for 0
 //! billboard_lod = 2        # LOD 2 is a billboard; left out without one
+//! collision = "manual"     # or "none"; left out for what is found in the mesh
+//! collision_foliage = false # the aircraft go through the leaves, in manual mode
 //! source = "Props/rock.usdz"  # from the content folder; left out for the file of
 //!                           # the same name beside this one
 //!
@@ -36,9 +38,22 @@
 //! # coverage = 15           # percent of a voxel face that the surface must cover
 //! # smooth = false          # lit as boxes instead of as the surface
 //!
+//! [[collision_shapes]]     # in manual mode, in metres in the space of the model
+//! shape = "capsule"        # an upright post
+//! at = [0.0, 0.0]          # along X and Z
+//! bottom_m = 0.0
+//! top_m = 6.0
+//! radius_m = 0.3
+//! [[collision_shapes]]
+//! shape = "box"            # or "relief", the top of the mesh, with `margin_m`
+//! center = [0.0, 0.5, 0.0]
+//! size = [1.0, 1.0, 1.0]
+//! turn_deg = 0.0           # about the vertical
+//!
 //! [[materials]]
 //! name = "Paint"            # its name in the source file
 //! material = "9f3a61c2d07b4e18"
+//! file_pictures = { base_color = "5be0...", normal = "1c9a..." }  # what the file held
 //! ```
 //!
 //! A distance that the file lacks is the one that the size of the model gives.
@@ -47,18 +62,20 @@ use super::{
     impostor,
     lods::{Auto, Lod, Origin, ATLAS_WIDTHS},
     model::{Distances, Model, MAX_LEVELS},
+    solid::{Collision, Mode, Shape, MOST_SHAPES},
     voxels::{Grid, Voxels, MOST_A_SIDE},
 };
 use crate::{
     content,
     ecs::id::{MaterialId, ModelId},
+    materials::{file::key as slot_key, SLOTS},
     text_file::{self, Reader},
 };
 use std::{
     io,
     path::{Path, PathBuf},
 };
-use toml_edit::{ArrayOfTables, DocumentMut, Item, Table};
+use toml_edit::{ArrayOfTables, DocumentMut, InlineTable, Item, Table};
 
 pub const SUFFIX: &str = ".model.toml";
 const VERSION: u32 = 1;
@@ -71,7 +88,14 @@ pub struct Worn {
     /// Its name in the source file.
     pub name: String,
     pub material: Option<MaterialId>,
+    /// The checksum of the picture that the source file gave each slot when it was last
+    /// read, in the order of `SLOTS`. A texture of the library that still holds it was
+    /// not changed, and takes the new picture of a file that was.
+    pub pictures: Pictures,
 }
+
+/// The pictures of a material of a source, as `Worn::pictures` keeps them.
+pub type Pictures = [Option<u64>; SLOTS.len()];
 
 #[derive(Clone, PartialEq, Debug)]
 pub struct Settings {
@@ -93,6 +117,8 @@ pub struct Settings {
     /// The path of the file of the geometry from the content folder, if it is not the
     /// file of the same name beside the text.
     pub source: Option<String>,
+    /// What is solid of it.
+    pub collision: Collision,
     /// In the order of the source.
     pub materials: Vec<Worn>,
 }
@@ -112,11 +138,13 @@ impl Settings {
             billboard_lod: None,
             lods: Vec::new(),
             source: None,
+            collision: Collision::default(),
             materials: model
                 .own_materials()
                 .map(|material| Worn {
                     name: material.name.clone(),
                     material: material.link,
+                    pictures: Pictures::default(),
                 })
                 .collect(),
         }
@@ -202,6 +230,19 @@ fn document(settings: &Settings, name_of: &dyn Fn(MaterialId) -> Option<String>)
     if let Some(source) = &settings.source {
         out["source"] = text_file::text(source);
     }
+    let collision = &settings.collision;
+    match collision.mode {
+        Mode::Auto => {}
+        Mode::None => out["collision"] = text_file::text("none"),
+        Mode::Manual => out["collision"] = text_file::text("manual"),
+    }
+    if !collision.foliage {
+        out["collision_foliage"] = text_file::flag(false);
+    }
+    if !collision.shapes.is_empty() {
+        let shapes: ArrayOfTables = collision.shapes.iter().map(shape_table).collect();
+        out["collision_shapes"] = Item::ArrayOfTables(shapes);
+    }
     if !settings.lods.is_empty() {
         let lods: ArrayOfTables = settings.lods.iter().map(lod_table).collect();
         out["lods"] = Item::ArrayOfTables(lods);
@@ -218,6 +259,15 @@ fn document(settings: &Settings, name_of: &dyn Fn(MaterialId) -> Option<String>)
                     Some(name) => text_file::explained(&format!("{bits:016x}"), &name),
                     None => text_file::identity(bits),
                 };
+            }
+            let mut pictures = InlineTable::new();
+            for (slot, picture) in SLOTS.into_iter().zip(worn.pictures) {
+                if let Some(picture) = picture {
+                    pictures.insert(slot_key(slot), format!("{picture:016x}").into());
+                }
+            }
+            if !pictures.is_empty() {
+                table["file_pictures"] = Item::Value(pictures.into());
             }
             table
         })
@@ -254,6 +304,106 @@ fn lod_table(lod: &Lod) -> Table {
         Origin::Path(path) => table["path"] = text_file::text(path),
     }
     table
+}
+
+fn shape_table(shape: &Shape) -> Table {
+    let mut table = Table::new();
+    let numbers = |values: &[f32]| text_file::numbers(values);
+    match *shape {
+        Shape::Capsule {
+            at,
+            bottom,
+            top,
+            radius,
+        } => {
+            table["shape"] = text_file::text("capsule");
+            table["at"] = numbers(&at.to_array());
+            table["bottom_m"] = text_file::number(bottom);
+            table["top_m"] = text_file::number(top);
+            table["radius_m"] = text_file::number(radius);
+        }
+        Shape::Box {
+            center,
+            size,
+            turn_deg,
+        } => {
+            table["shape"] = text_file::text("box");
+            table["center"] = numbers(&center.to_array());
+            table["size"] = numbers(&size.to_array());
+            table["turn_deg"] = text_file::number(turn_deg);
+        }
+        Shape::Relief { margin } => {
+            table["shape"] = text_file::text("relief");
+            table["margin_m"] = text_file::number(margin);
+        }
+    }
+    table
+}
+
+fn decode_shape(mut table: Reader) -> Result<Shape, String> {
+    let shape = match table.text("shape")? {
+        Some("capsule") => {
+            let mut at = [0.0; 2];
+            table.numbers("at", &mut at)?;
+            let (mut bottom, mut top, mut radius) = (0.0, 2.0, 0.3);
+            table.number("bottom_m", &mut bottom)?;
+            table.number("top_m", &mut top)?;
+            table.number("radius_m", &mut radius)?;
+            Shape::Capsule {
+                at: at.into(),
+                bottom,
+                top,
+                radius,
+            }
+        }
+        Some("box") => {
+            let (mut center, mut size) = ([0.0, 0.5, 0.0], [1.0; 3]);
+            table.numbers("center", &mut center)?;
+            table.numbers("size", &mut size)?;
+            let mut turn_deg = 0.0;
+            table.number("turn_deg", &mut turn_deg)?;
+            Shape::Box {
+                center: center.into(),
+                size: size.into(),
+                turn_deg,
+            }
+        }
+        Some("relief") => {
+            let mut margin = 0.0;
+            table.number("margin_m", &mut margin)?;
+            Shape::Relief { margin }
+        }
+        _ => return Err(table.wrong("shape", "\"capsule\", \"box\" or \"relief\"")),
+    };
+    table.finish()?;
+    Ok(shape.within_limits())
+}
+
+/// What the text says is solid.
+fn decode_collision(file: &mut Reader) -> Result<Collision, String> {
+    let mode = match file.text("collision")? {
+        None | Some("auto") => Mode::Auto,
+        Some("none") => Mode::None,
+        Some("manual") => Mode::Manual,
+        Some(_) => return Err(file.wrong("collision", "\"auto\", \"none\" or \"manual\"")),
+    };
+    let mut foliage = true;
+    file.flag("collision_foliage", &mut foliage)?;
+    let shapes: Vec<Shape> = file
+        .tables("collision_shapes")?
+        .into_iter()
+        .map(decode_shape)
+        .collect::<Result<_, _>>()?;
+    if shapes.len() > MOST_SHAPES {
+        return Err(format!(
+            "There are more than {MOST_SHAPES} `[[collision_shapes]]`."
+        ));
+    }
+    Ok(Collision {
+        mode,
+        foliage,
+        shapes,
+    })
 }
 
 /// Whether the end of `name` is that of a file of geometry.
@@ -366,6 +516,7 @@ fn decode(document: &DocumentMut) -> Result<Settings, String> {
         return Err(file.wrong("source", "the path of a USD file in the content folder"));
     }
     let source = source.map(str::to_owned);
+    let collision = decode_collision(&mut file)?;
     let mut materials = Vec::new();
     for mut table in file.tables("materials")? {
         let name = table
@@ -373,8 +524,19 @@ fn decode(document: &DocumentMut) -> Result<Settings, String> {
             .ok_or_else(|| table.wrong("name", "there"))?
             .to_owned();
         let material = table.identity("material")?.and_then(MaterialId::from_bits);
+        let mut pictures = Pictures::default();
+        if let Some(mut read) = table.table("file_pictures")? {
+            for (slot, picture) in SLOTS.into_iter().zip(&mut pictures) {
+                *picture = read.identity(slot_key(slot))?;
+            }
+            read.finish()?;
+        }
         table.finish()?;
-        materials.push(Worn { name, material });
+        materials.push(Worn {
+            name,
+            material,
+            pictures,
+        });
     }
     file.finish()?;
     Ok(Settings {
@@ -388,6 +550,7 @@ fn decode(document: &DocumentMut) -> Result<Settings, String> {
         billboard_lod: (billboard > 0).then_some(billboard.min(MAX_LEVELS as u32 - 1)),
         lods,
         source,
+        collision,
         materials,
     })
 }
@@ -452,6 +615,24 @@ mod tests {
             shadow_lod_bias: 2,
             billboard_lod: Some(2),
             source: Some("Props/rock.usdz".into()),
+            collision: Collision {
+                mode: Mode::Manual,
+                foliage: false,
+                shapes: vec![
+                    Shape::Capsule {
+                        at: [0.5, -0.5].into(),
+                        bottom: 0.0,
+                        top: 4.0,
+                        radius: 0.25,
+                    },
+                    Shape::Box {
+                        center: [0.0, 1.0, 0.0].into(),
+                        size: [2.0, 2.0, 1.0].into(),
+                        turn_deg: 30.0,
+                    },
+                    Shape::Relief { margin: -0.1 },
+                ],
+            },
             lods: vec![
                 Lod::from_file(Origin::Level(0)),
                 Lod::made(Auto::Mesh),
@@ -472,10 +653,12 @@ mod tests {
                 Worn {
                     name: "Paint".into(),
                     material: Some(MaterialId::random()),
+                    pictures: [Some(7), None, Some(u64::MAX), None],
                 },
                 Worn {
                     name: "Glass".into(),
                     material: None,
+                    pictures: Pictures::default(),
                 },
             ],
         };

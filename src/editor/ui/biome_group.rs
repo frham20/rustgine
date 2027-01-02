@@ -19,6 +19,12 @@ pub fn summary(ui: &Ui, column: f32, biome: &Biome) {
     if biome.trees.is_empty() {
         ui.text_dim("No models: no forest grows.");
     }
+    for bush in &biome.undergrowth {
+        let [low, high] = bush.size_range();
+        label(ui, column, "Undergrowth");
+        ui.text(format!("{}  {:.0} %", bush.name, bush.density * 100.0));
+        ui.tooltip(format!("Scale {low:.2} to {high:.2}."));
+    }
     for tree in &biome.trees {
         let [low, high] = tree.size_range();
         label(ui, column, "Model");

@@ -64,12 +64,13 @@ const MAX_DISTANCE: f32 = 400.0;
 const MIN_SLIDE_DEPTH: f32 = 1.0;
 
 impl OrbitCamera {
-    /// A camera that sees a tree of `height` metres whole.
-    pub fn framing(height: f32) -> Self {
+    /// A camera that sees a tree of `height` metres whole. A shrub wider than it is tall
+    /// gives its `width`.
+    pub fn framing(height: f32, width: f32) -> Self {
         Self {
             yaw: 0.6,
             pitch: 0.18,
-            distance: height * 0.58 / (FOV_Y * 0.5).tan(),
+            distance: (height * 0.58).max(width * 0.6) / (FOV_Y * 0.5).tan(),
             target: Vec3::new(0.0, height * 0.48, 0.0),
         }
     }

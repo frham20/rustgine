@@ -47,7 +47,7 @@ A mesh that belongs to no level is in all of them, and a group with fewer levels
 
 **Opacity.** With an `opacityThreshold` above 0 the material is cut out there. Without one, a constant opacity below 1 makes the material transparent with that opacity, and an opacity picture makes it transparent when, of the texels that its triangles wear and that are not clear, more than a quarter are partly so, such as tinted glass (the rest of a picture that materials share does not count); leaves, which wear texels that are clear or opaque, are cut out at half. A material of the library that an import again keeps stays as it is: tick **Transparent** on it, or delete it before importing again.
 
-**Materials** go to the library ([MATERIALS](MATERIALS.md#library-editormaterial_libraryrs)) and their pictures with them, as [textures](TEXTURES.md); the text of the model keeps the identities of the materials, and its cooked form no picture. Reading the file of a model again keeps the material that a name referred to before, with what was changed in it or chosen for it, as long as the library has it; delete the material first to get what the file says.
+**Materials** go to the library ([MATERIALS](MATERIALS.md#library-editormaterial_libraryrs)) and their pictures with them, as [textures](TEXTURES.md); the text of the model keeps the identities of the materials, and its cooked form no picture. Reading the file of a model again keeps the material that a name referred to before, with what was changed in it or chosen for it, as long as the library has it; its pictures that changed in the file are taken ([Files read again](MATERIALS.md#files-read-again)), and deleting the material first gets all that the file says.
 
 A model that holds its materials itself, imported before there was a library of materials or made by the program, is drawn with those. Choosing its file again puts them in the library.
 
@@ -107,6 +107,24 @@ The colour of a voxel is the mean of that of the surface in it, weighted by area
 
 The level is made on the CPU and kept in the [cache](CONTENT.md#the-cache-cachers). A material that changes while the model is loaded shows once the model is read again. A level of which no voxel is left is drawn as the one before, and `get_asset` says why.
 
+## What is solid (`models/solid.rs`, `models/tree.rs`, `models/rock.rs`)
+
+For what runs into the copies of the forest, what is solid of a model is found in its finest level when it is loaded, and by default nothing is kept in a file: a model is a tree, a rock or nothing.
+
+- **Trunks.** A level plane cuts the mesh 1 m above the origin, which a copy has on the ground: each closed line of the cut that is about round, 0.08 to 1.2 m in radius, no thicker than a tenth of the height of the model and within 2 m of the origin is a trunk, the four thickest at most. Cuts at 0.5 and 1.5 m say which way it leans, and it goes up to 80 % of the height. Leaves and cards close no ring. A model lower than 3 m, such as a rock or a bush, has none.
+- **Crown.** Only for a model with a trunk: the height is cut into 12 slices, and each gets a radius around the vertical through the origin, within which three quarters of the points of the slice are: a little less than the foliage reaches.
+- **Rock.** A model without a trunk whose mesh is closed (under a tenth of its edges, with its corners welded, are on one triangle alone) is a rock: its shape is the height of its top over a grid of 48 cells a side, as the mesh has it. Bushes and grass made of cards are open, so they are not solid, and in the undergrowth only rocks are.
+
+**Set by hand.** The **Collision** group of the Model panel, or `collision` in the [file](#file-namemodeltoml-modelssettingsrs), says what is solid instead: **Automatic**, **None**, or **Manual** with up to 16 shapes in the space of the model. A list starts from what is found. Its shapes are:
+
+- **capsule**: an upright post, with its radius, bottom, top and place along X and Z. A trunk that leans stands upright once it is set by hand.
+- **box**: its center, size and turn about the vertical. It is solid from its top down to the ground, and low ones are climbed as rocks are.
+- **relief**: the top of the mesh, as for a rock, with a margin that widens or tightens it. It can be added to any model, closed or not.
+
+On the model of a **vehicle**, the capsules and boxes of a manual list replace the shapes of its body that meet the trees and the rocks: the two boxes of the Jeep, or the rods and boxes of an aircraft, whose propeller and rotor discs stay. A box or a capsule of the Jeep is the box along its axes that holds it. The wheels and what touches the ground do not change, and with no capsule or box the vehicle keeps its own shapes. **F3** in Play shows those that it has.
+
+**Foliage** keeps or drops the foliage found in a tree. A bush of the undergrowth with shapes set by hand keeps all of them. **Collision** over the preview draws what is solid, which every change in the group turns on, with a blue square where the ground is under a copy: at the origin of the model. A model with bones is taken to be a vehicle: its list does not start from a relief. The scene follows a change at once, and the file when the number is let go.
+
 ## Drawing (`renderer/models/`, `shaders/model.hlsl`)
 
 The editor gives the renderer, each frame, the copies that the entities show: `SceneView::models`, a list of `ModelInstance` (model, matrix, whether it casts shadows, pose, whether a game may move it) made by `view_panel::scene_models`. `ModelLibrary::serve` asks for the files of the models that the scene shows (`Models::load`), lets go of the others (`Models::keep`), and asks again after a new import; the old model is drawn until the new one is there. The model of the preview is served the same way. `Models::add` takes a model that the program made, with no file (the Jeep of Play): it stays. Distances that are being edited go straight to the loaded model (`Models::set_distances`). The forest of a biome draws the models that the biome names, on the map and on the test patch, without instances from the editor ([BIOMES](BIOMES.md#models-in-the-forest)). `--runtime` has neither entities nor biome models.
@@ -131,6 +149,8 @@ levels_end_m = [45.0, 110.0, 240.0] # where each level but the last ends, at mos
 hide_m = 900.0            # 0 for a model that is never hidden
 cast_shadows = false      # no copy casts a shadow; left out if they can
 shadow_lod_bias = 1       # shadows drawn a level coarser; left out for 0
+collision = "manual"      # or "none"; left out for what is found in the mesh
+collision_foliage = false # left out unless the aircraft go through the leaves
 billboard_lod = 2         # LOD 2 is a billboard; left out without one
 # source = "Props/boulder.usdz"  # from the content folder, instead of Name.usdz
 
@@ -153,6 +173,12 @@ atlas = 1024              # the width of its atlas in pixels, 2048 if left out
 #   coverage = 15           # percent
 #   smooth = true           # false: lit as boxes
 
+[[collision_shapes]]      # in manual mode, in metres in the space of the model
+shape = "capsule"         # or "box", with center, size and turn_deg, or "relief", with margin_m
+at = [0.0, 0.0]           # along X and Z
+bottom_m = 0.0
+top_m = 6.0
+radius_m = 0.3
 [[materials]]             # one per material of the source, in its order
 name = "Paint"            # its name in the source
 material = "9f3a61c2d07b4e18"  # Red paint
@@ -160,7 +186,7 @@ material = "9f3a61c2d07b4e18"  # Red paint
 
 A distance that the file lacks is the one that the size of the model gives. A material without `material` is drawn with what the source gives it. A material of the source that the text does not name, as after it was exported again with one more, is drawn so too until the file is read again, by choosing it again.
 
-The geometry is cooked from the source into the [cache](CONTENT.md#the-cache-cachers) as an `.rgmodel` when it is first asked for. Writing over the USD file in the content folder, as by exporting to it, cooks it again and shows on its own.
+The geometry is cooked from the source into the [cache](CONTENT.md#the-cache-cachers) as an `.rgmodel` when it is first asked for. Writing over the USD file in the content folder, as by exporting to it, cooks it again and shows on its own: the geometry, not the pictures, which the library holds and takes when the file is [read again](MATERIALS.md#files-read-again).
 
 ## File `.rgmodel` (`models/file.rs`, version 8, little-endian)
 
@@ -178,8 +204,8 @@ The window and its tree of assets are described in [EDITOR](EDITOR.md#asset-libr
 
 | Panel | What it does |
 |---|---|
-| Model preview (centre) | The chosen model, one level at a time: **Lit** or **Wireframe**, **LOD 0** to **LOD 3** (a billboard turns to the camera of the preview), **Ground**, **Turntable**, **Frame the model**. Middle button to turn, Shift + middle button to slide, wheel to go closer, F to frame |
-| Model (right) | **Model file**, the path of the file of the geometry, with three dots to choose it among USD files; **Levels of detail**: a line for each level past LOD 0 with **Auto**, its type (**Mesh**, **Billboard**, with the size of its atlas, or **Voxels**, with [their settings](#voxels-modelsvoxelsrs)) and a button that removes it, or else the path of its file, with three dots; then **Add LOD**. **Levels of detail distances**: where each level ends, for the last whether the model is hidden when far and past which distance (1 m to 100 km), then **Default distances**. **Shadows**: **Cast shadows** and **LOD bias**. **Infos**: the size of the model, that of its pictures, and the triangles and vertices of each level (or its voxels, or the quad of a billboard). The names of the **Bones**; **Materials**: for each, the material of the library that it wears, with its thumbnail, which can be changed, and a button that opens it |
+| Model preview (centre) | The chosen model, one level at a time: **Lit** or **Wireframe**, **LOD 0** to **LOD 3** (a billboard turns to the camera of the preview), **Ground**, **Collision** (what is solid, in yellow lines over the model), **Turntable**, **Frame the model**. Middle button to turn, Shift + middle button to slide, wheel to go closer, F to frame |
+| Model (right) | **Model file**, the path of the file of the geometry, with three dots to choose it among USD files; **Levels of detail**: a line for each level past LOD 0 with **Auto**, its type (**Mesh**, **Billboard**, with the size of its atlas, or **Voxels**, with [their settings](#voxels-modelsvoxelsrs)) and a button that removes it, or else the path of its file, with three dots; then **Add LOD**. **Levels of detail distances**: where each level ends, for the last whether the model is hidden when far and past which distance (1 m to 100 km), then **Default distances**. **Shadows**: **Cast shadows** and **LOD bias**. **Collision**: **Solid** (Automatic, None or Manual), and in Manual the shapes, the buttons that add one and **Foliage** ([What is solid](#what-is-solid-modelssolidrs-modelstreers-modelsrockrs)). **Infos**: the size of the model, that of its pictures, and the triangles and vertices of each level (or its voxels, or the quad of a billboard). The names of the **Bones**; **Materials**: for each, the material of the library that it wears, with its thumbnail, which can be changed, and a button that opens it |
 
 A distance is measured from the camera to the middle of the model, whatever the scale of the entity. The scene follows a slider at once; the file is written when it is let go. A model that is being imported again cannot be edited, renamed or deleted meanwhile. None of this is in the undo history, which belongs to the map.
 

@@ -5,7 +5,7 @@ use crate::editor::ui::{
     camera_mode::CameraMode,
     drop_asset::HeldAsset,
     form::{Event, Forms, Id},
-    Workspace,
+    Side, Workspace,
 };
 use glam::{IVec2, Vec2};
 use std::{
@@ -24,12 +24,14 @@ use windows::Win32::Foundation::HWND;
 /// Where the panels are, as the interface has them.
 #[derive(Clone, Default, PartialEq)]
 pub struct Layouts {
-    /// Of the main window and of the Asset Library, as the interface writes them.
-    pub panels: [Option<String>; 2],
+    /// Of the main window, of the Asset Library and of the Tree Editor, as the interface
+    /// writes them.
+    pub panels: [Option<String>; 3],
 }
 
-/// A window that the interface opened for the Asset Library, for the engine to draw in.
-pub struct OpenedLibrary {
+/// A window that the interface opened beside that of the scene, for the engine to draw in.
+pub struct OpenedWindow {
+    pub side: Side,
     pub hwnd: HWND,
     pub link: Arc<Link>,
     pub commands: Receiver<Command>,
@@ -37,7 +39,7 @@ pub struct OpenedLibrary {
 
 // A window handle is only a number, and Windows lets every thread of the process draw in
 // the window.
-unsafe impl Send for OpenedLibrary {}
+unsafe impl Send for OpenedWindow {}
 
 /// What the interface asks of the engine, in order.
 pub enum Command {
@@ -49,8 +51,8 @@ pub enum Command {
     Hold(Option<Id>),
     /// The asset that is dragged from the library over this window, if there is one.
     HoldAsset(Option<HeldAsset>),
-    /// The Asset Library has a window.
-    OpenLibrary(OpenedLibrary),
+    /// A window beside that of the scene was opened.
+    OpenWindow(OpenedWindow),
     /// The panels were moved.
     Layouts(Layouts),
     /// The user wants to leave.
@@ -61,7 +63,7 @@ pub enum Command {
 #[derive(Clone, Default, PartialEq)]
 pub struct Published {
     pub forms: Forms,
-    /// The title of the main window; empty for the Asset Library, which keeps its own.
+    /// The title of the main window; empty for the others, which keep their own.
     pub title: String,
     pub workspace: Workspace,
     pub playing: bool,
@@ -71,8 +73,9 @@ pub struct Published {
     pub seen: u64,
     /// How many times the layout of the panels was reset.
     pub layout_resets: u32,
-    /// How many times the window of the Asset Library was asked for, in the main window.
-    pub library_requests: u32,
+    /// How many times each window beside that of the scene was asked for, by `Side`, in
+    /// the main window.
+    pub side_requests: [u32; 2],
     /// The same for the window of the profiler.
     pub profiler_requests: u32,
 }

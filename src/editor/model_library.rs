@@ -4,7 +4,7 @@
 
 use super::{
     file_name::{file_name, free_path, same_name},
-    import_names::{self, Planned, Question},
+    import_names::{self, Kept, Planned, Question},
     material_library::{Deposit, MaterialLibrary},
     persist, references,
 };
@@ -21,7 +21,8 @@ use crate::{
         file,
         lods::{Auto, Lod, Origin},
         model::{Distances, Model, Shading},
-        settings::{self, Settings, Worn},
+        settings::{self, Pictures, Settings, Worn},
+        solid::{self, Collision, Found},
         usd,
     },
     renderer::Models,
@@ -160,6 +161,9 @@ pub struct Facts {
     /// How many voxels each level is made of, 0 for one that is not of voxels.
     pub voxels: Vec<usize>,
     pub distances: Distances,
+    /// What is found solid in the mesh, and what the model says of it.
+    pub found: Found,
+    pub collision: Collision,
     /// The name of each material, and the one of the library that it refers to.
     pub materials: Vec<(String, Option<MaterialId>)>,
     pub bones: Vec<String>,
@@ -170,7 +174,12 @@ pub struct Facts {
 impl From<Built> for Facts {
     fn from(built: Built) -> Self {
         let model = built.model;
+        let found = (model.levels.first())
+            .map(|level| solid::find(level, model.max.y))
+            .unwrap_or_default();
         Self {
+            found,
+            collision: Collision::default(),
             lods: built.lods,
             source_levels: built.source_levels,
             voxels: built.voxels,
@@ -332,8 +341,12 @@ pub struct ModelLibrary {
     pub level_file_asked: Option<usize>,
     /// The distances of the chosen model are not in its file yet.
     pub distances_changed: bool,
-    /// Asks for them to be saved, between frames.
+    /// What is solid of the chosen model is not in its file yet.
+    pub collision_changed: bool,
+    /// Asks for what was changed to be saved, between frames.
     pub save_asked: bool,
+    /// Whether the preview shows what is solid of the model.
+    pub show_collision: bool,
 }
 
 impl ModelLibrary {
@@ -357,7 +370,9 @@ impl ModelLibrary {
             lods_edited: false,
             level_file_asked: None,
             distances_changed: false,
+            collision_changed: false,
             save_asked: false,
+            show_collision: false,
         };
         library.scan();
         library
@@ -486,6 +501,7 @@ impl ModelLibrary {
         let known = self.name(id).is_some();
         self.selection = known.then_some(Selection { id, facts: None });
         self.distances_changed = false;
+        self.collision_changed = false;
         self.lods_edited = false;
     }
 
@@ -500,7 +516,11 @@ impl ModelLibrary {
         let cache = self.cache.as_deref();
         let read = || {
             let settings = settings::load(&path)?;
-            cache::build(&path, &settings, cache).map(Facts::from)
+            let built = cache::build(&path, &settings, cache)?;
+            Ok::<_, String>(Facts {
+                collision: settings.collision.clone(),
+                ..Facts::from(built)
+            })
         };
         let facts = selection.facts.get_or_insert_with(read);
         Some(facts.as_ref().map_err(|error| error.as_str()))
@@ -514,6 +534,38 @@ impl ModelLibrary {
             facts.distances = distances.fitted(facts.levels.len());
             self.distances_changed = true;
         }
+    }
+
+    /// Sets what is solid of the chosen model. The scene follows at once, the file once
+    /// `save_collision` is called.
+    pub fn set_collision(&mut self, collision: Collision) {
+        let facts = self.selection.as_mut().and_then(|s| s.facts.as_mut());
+        if let Some(Ok(facts)) = facts {
+            facts.collision = collision;
+            self.collision_changed = true;
+            self.show_collision = true;
+        }
+    }
+
+    pub fn save_collision(&mut self) -> Result<(), String> {
+        self.collision_changed = false;
+        let Some(Selection {
+            id,
+            facts: Some(Ok(facts)),
+        }) = &self.selection
+        else {
+            return Ok(());
+        };
+        let path = self.path(*id).ok_or("The model is missing.")?;
+        let mut settings = settings::load(&path)?;
+        settings.collision = facts.collision.clone();
+        // The materials do not change, so the comments that name them stay.
+        write_settings(&settings, &path, &|_| None)?;
+        let id = *id;
+        if let Some(entry) = self.entries.iter_mut().find(|entry| entry.id == id) {
+            entry.stamp = stamps(&path);
+        }
+        Ok(())
     }
 
     /// Changes the settings of the levels of the chosen model, which stay as many as
@@ -622,6 +674,12 @@ impl ModelLibrary {
                 .map(|&index| Planned::of(&model.materials[index], &model, &model_name))
                 .collect::<Result<_, _>>()?;
             let asker = asks.then_some(&asker);
+            let mut planned_pictures: HashMap<String, Pictures> = new
+                .iter()
+                .zip(&planned)
+                .map(|(&index, planned)| (model.materials[index].name.clone(), planned.pictures()))
+                .collect();
+            let planned: Vec<&Planned> = planned.iter().collect();
             let links = import_names::share(&planned, &model_name, &mut deposit, asker)?;
             let mut added = HashMap::new();
             for (index, link) in new.into_iter().zip(links) {
@@ -630,9 +688,11 @@ impl ModelLibrary {
                 if let Some(name) = deposit.name(link) {
                     added.insert(link, name);
                 }
+                let pictures = planned_pictures.remove(&material.name).unwrap_or_default();
                 settings.materials.push(Worn {
                     name: material.name,
                     material: Some(link),
+                    pictures,
                 });
             }
             let inside = content::relative(&root, &source)
@@ -950,12 +1010,17 @@ impl ModelLibrary {
             .enumerate()
             .map(|(at, name)| {
                 let known = settings.materials.iter().find(|worn| worn.name == name);
+                let pictures = known.map(|worn| worn.pictures).unwrap_or_default();
                 let material = if at == index {
                     Some(material)
                 } else {
                     known.and_then(|worn| worn.material)
                 };
-                Worn { name, material }
+                Worn {
+                    name,
+                    material,
+                    pictures,
+                }
             })
             .collect();
         let name_of = |id| materials.name(id).map(str::to_owned);
@@ -1064,8 +1129,17 @@ impl ModelLibrary {
             let worn = before.as_ref().map(|before| before.materials.clone());
             let name = content::name_of(&target, settings::SUFFIX).unwrap_or("model");
             let asker = deposit.asks.then_some(&asker);
-            let worn = worn.unwrap_or_default();
-            share_materials(&mut model, name, worn, &mut deposit, asker)?;
+            let reread = Reread {
+                before: worn.unwrap_or_default(),
+                others: worn_by_others(&root, &target),
+                // The one that is read, and the one that the model was read from.
+                file_names: [Some(source.clone()), settings::source_path(&target)]
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|path| Some(path.file_name()?.to_string_lossy().into_owned()))
+                    .collect(),
+            };
+            let pictures = share_materials(&mut model, name, reread, &mut deposit, asker)?;
             let failed = |error| format!("Could not save {}\n\n{error}", target.display());
             let extension = source.extension().unwrap_or_default().to_string_lossy();
             let extension = extension.to_ascii_lowercase();
@@ -1134,6 +1208,10 @@ impl ModelLibrary {
                 before.space(&mut model);
             }
             let mut settings = Settings::of(&model);
+            for worn in &mut settings.materials {
+                let read = pictures.iter().find(|(name, _)| *name == worn.name);
+                worn.pictures = read.map_or_else(Default::default, |(_, pictures)| *pictures);
+            }
             if let Some(before) = before {
                 settings.billboard_lod = before.billboard_lod;
                 settings.cast_shadows = before.cast_shadows;
@@ -1202,6 +1280,7 @@ impl ModelLibrary {
             models,
             shown
                 .chain(ground.trees().map(|tree| tree.model))
+                .chain(ground.undergrowth().map(|bush| bush.model))
                 .chain(previewed),
             &renewed,
             &mut wanted,
@@ -1233,13 +1312,14 @@ impl ModelLibrary {
                 }
             }
         }
-        // The distances that are being changed are not in the file.
+        // What is being changed is not in the file.
         if let Some(Selection {
             id,
             facts: Some(Ok(facts)),
         }) = &self.selection
         {
             models.set_distances(*id, facts.distances);
+            models.set_collision(*id, &facts.collision);
         }
     }
 
@@ -1269,37 +1349,91 @@ fn list(settings: &mut Settings, lods: Vec<Lod>, distances: Distances) {
     settings.shadow_lod_bias = distances.shadow_lod_bias;
 }
 
+/// What a model said of its materials before its file is read again, if it did, and
+/// what tells which of their textures take the new pictures (`import_names::refresh`).
+struct Reread {
+    before: Vec<Worn>,
+    /// The materials that other models wear.
+    others: HashSet<MaterialId>,
+    file_names: Vec<String>,
+}
+
+/// The materials of the library that the models of the content folder wear, without
+/// the one of `target`.
+fn worn_by_others(root: &Path, target: &Path) -> HashSet<MaterialId> {
+    content::files(root, settings::SUFFIX)
+        .into_iter()
+        .filter(|(_, path)| !references::same_file(path, target))
+        .filter_map(|(_, path)| settings::load(&path).ok())
+        .flat_map(|settings| settings.materials)
+        .filter_map(|worn| worn.material)
+        .collect()
+}
+
 /// Has each material of an imported model be a material of the library: the one that
 /// the model called the same before, if the library still has it, so that what was
-/// changed in it stays, or else one that holds what the file says, as `share` chooses
-/// it. `name` is the one of the model, for the materials that the file does not name.
+/// changed in it stays, with the pictures of the file that changed, or else one that
+/// holds what the file says, as `share` chooses it. `name` is the one of the model, for
+/// the materials that the file does not name. Returns the pictures of the file for each.
 fn share_materials(
     model: &mut Model,
     name: &str,
-    mut before: Vec<Worn>,
+    reread: Reread,
     deposit: &mut Deposit,
     asker: Option<&Sender<Question>>,
-) -> Result<(), String> {
-    let kept: Vec<Option<MaterialId>> = model
+) -> Result<Vec<(String, Pictures)>, String> {
+    let mut before = reread.before;
+    let kept: Vec<Option<Worn>> = model
         .materials
         .iter()
         .map(|material| {
             before
                 .iter()
                 .position(|old| old.name == material.name)
-                .and_then(|at| before.remove(at).material)
-                .filter(|&id| deposit.has(id))
+                .map(|at| before.remove(at))
+                .filter(|old| old.material.is_some_and(|id| deposit.has(id)))
         })
         .collect();
     let planned: Vec<Planned> = (model.materials.iter())
-        .zip(&kept)
-        .filter(|(_, kept)| kept.is_none())
-        .map(|(material, _)| Planned::of(material, model, name))
+        .map(|material| Planned::of(material, model, name))
         .collect::<Result<_, _>>()?;
-    let mut new = import_names::share(&planned, name, deposit, asker)?.into_iter();
+    let pictures: Vec<(String, Pictures)> = (model.materials.iter().zip(&planned).zip(&kept))
+        .map(|((material, planned), kept)| {
+            let mut pictures = planned.pictures();
+            // What could not be read this time was read before.
+            if let Some(old) = kept {
+                for (picture, old) in pictures.iter_mut().zip(old.pictures) {
+                    *picture = picture.or(old);
+                }
+            }
+            (material.name.clone(), pictures)
+        })
+        .collect();
+    let mut new = Vec::new();
+    let mut old = Vec::new();
+    for (planned, kept) in planned.iter().zip(&kept) {
+        match kept.as_ref().and_then(|kept| Some((kept, kept.material?))) {
+            Some((kept, id)) => old.push(Kept {
+                id,
+                planned,
+                before: kept.pictures,
+            }),
+            None => new.push(planned),
+        }
+    }
+    // The question about names comes first: calling the import off writes nothing.
+    let mut new = import_names::share(&new, name, deposit, asker)?.into_iter();
+    let (old, remarks) =
+        import_names::refresh(&old, name, &reread.file_names, &reread.others, deposit)?;
+    model.warnings.extend(remarks);
+    let mut old = old.into_iter();
     for (index, kept) in kept.into_iter().enumerate() {
-        let link = kept.or_else(|| new.next());
+        let link = if kept.is_some() {
+            old.next()
+        } else {
+            new.next()
+        };
         model.link(index, link.ok_or("A material is missing.")?);
     }
-    Ok(())
+    Ok(pictures)
 }

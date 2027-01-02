@@ -7,6 +7,11 @@ use crate::{
 
 /// The most models that a biome holds: the forest sows them as its trees.
 pub const MAX_TREES: usize = 8;
+/// The most models that the undergrowth of a biome holds.
+pub const MAX_UNDERGROWTH: usize = 8;
+/// The share of the ground that the colonies of a model cover when it joins the
+/// undergrowth of a biome.
+pub const DEFAULT_BUSH_COVER: f32 = 0.25;
 /// The longest name, in bytes, of a biome or of a model in it.
 pub const MAX_NAME_BYTES: usize = 64;
 /// The density of a tree that alone grows on every place of the forest, about every 8 m.
@@ -15,6 +20,8 @@ pub const MAX_TREE_DENSITY: f32 = 1.0;
 pub const DEFAULT_TREE_DENSITY: f32 = 0.25;
 /// The densities of the models of a biome add up, times a factor of at most this.
 pub const MAX_FOREST_DENSITY: f32 = 2.0;
+/// The covers of the undergrowth of a biome add up, times a factor of at most this.
+pub const MAX_UNDERGROWTH_DENSITY: f32 = 2.0;
 pub const MAX_DENSITY_PERCENT: u32 = 500;
 pub const MIN_HEIGHT_PERCENT: u32 = 10;
 pub const MAX_HEIGHT_PERCENT: u32 = 300;
@@ -224,6 +231,12 @@ pub struct Biome {
     pub forest_density: f32,
     /// At most `MAX_TREES`. With none, the forest sows nothing.
     pub trees: Vec<BiomeTree>,
+    /// The low plants, sown in colonies on a fine grid around the camera: at most
+    /// `MAX_UNDERGROWTH`. The `density` of each is the share of the ground that its
+    /// colonies cover.
+    pub undergrowth: Vec<BiomeTree>,
+    /// A factor on the covers of all of the undergrowth, apart from `forest_density`.
+    pub undergrowth_density: f32,
     pub grass: GrassLook,
     /// An effect that plays around the camera while it is over the biome: fireflies,
     /// falling snow.
@@ -238,6 +251,8 @@ impl Default for Biome {
             name: "Default".into(),
             forest_density: 1.0,
             trees: Vec::new(),
+            undergrowth: Vec::new(),
+            undergrowth_density: 1.0,
             grass: GrassLook::default(),
             ambiance: None,
         }
@@ -247,7 +262,23 @@ impl Default for Biome {
 impl Biome {
     /// The models that the biome sows.
     pub fn models(&self) -> impl Iterator<Item = ModelId> + '_ {
-        self.trees.iter().map(|tree| tree.model)
+        self.trees
+            .iter()
+            .chain(&self.undergrowth)
+            .map(|tree| tree.model)
+    }
+
+    /// The share of the ground that the colonies of the undergrowth cover together:
+    /// the covers of its models, times `undergrowth_density`, up to all of it.
+    pub fn undergrowth_cover(&self) -> f32 {
+        (self.undergrowth_density * self.bush_covers()).min(1.0)
+    }
+
+    /// The covers of the models of the undergrowth added up, as each is set.
+    pub fn bush_covers(&self) -> f32 {
+        (self.undergrowth.iter())
+            .map(|bush| bush.density.max(0.0))
+            .sum()
     }
 
     /// How much of the forest that the ground allows the biome grows: the densities of
@@ -299,12 +330,9 @@ impl Biome {
     pub fn sows_like(&self, other: &Self) -> bool {
         let sowing = |tree: &BiomeTree| (tree.density, tree.size_range());
         self.forest_density == other.forest_density
-            && self.trees.len() == other.trees.len()
-            && self
-                .trees
-                .iter()
-                .zip(&other.trees)
-                .all(|(a, b)| sowing(a) == sowing(b))
+            && self.undergrowth_cover() == other.undergrowth_cover()
+            && (self.trees.iter().map(sowing)).eq(other.trees.iter().map(sowing))
+            && (self.undergrowth.iter().map(sowing)).eq(other.undergrowth.iter().map(sowing))
     }
 
     /// Every number of the biome, by the key that a file gives it, with its
@@ -350,20 +378,48 @@ impl Biome {
         }
     }
 
-    /// Brings every value back into its range, drops the trees beyond
-    /// `MAX_TREES` and cleans the names.
+    /// Every number of the undergrowth, by the key that a file gives it: its density,
+    /// then those of each model (`bush.N.` and the key of the parameter). Apart from
+    /// `visit`, whose order the old binary files follow.
+    pub fn visit_undergrowth(&mut self, v: &mut dyn FnMut(&str, Field)) {
+        use Field::Number;
+        v(
+            "undergrowth_density",
+            Number(&mut self.undergrowth_density, 0.0, MAX_UNDERGROWTH_DENSITY),
+        );
+        for (i, bush) in self.undergrowth.iter_mut().enumerate() {
+            v(
+                &format!("bush.{i}.cover"),
+                Number(&mut bush.density, 0.0, 1.0),
+            );
+            v(
+                &format!("bush.{i}.scale_min"),
+                Number(&mut bush.scale_min, MIN_SCALE, MAX_SCALE),
+            );
+            v(
+                &format!("bush.{i}.scale_max"),
+                Number(&mut bush.scale_max, MIN_SCALE, MAX_SCALE),
+            );
+        }
+    }
+
+    /// Brings every value back into its range, drops the models beyond
+    /// `MAX_TREES` and `MAX_UNDERGROWTH` and cleans the names.
     pub fn clamped(mut self) -> Self {
         self.trees.truncate(MAX_TREES);
-        self.visit(&mut |_, field| match field {
+        self.undergrowth.truncate(MAX_UNDERGROWTH);
+        let mut clamp = |_: &str, field: Field| match field {
             Field::Number(value, min, max) => *value = value.clamp(min, max),
             Field::Count(value, min, max) => *value = (*value).clamp(min, max),
-        });
+        };
+        self.visit(&mut clamp);
+        self.visit_undergrowth(&mut clamp);
         self.grass.skin = self.grass.skin.clamped();
         for plant in self.grass.plants.iter_mut() {
             *plant = plant.map(Plant::clamped);
         }
         self.name = clean_name(&self.name);
-        for tree in &mut self.trees {
+        for tree in self.trees.iter_mut().chain(&mut self.undergrowth) {
             tree.name = clean_name(&tree.name);
             tree.scale_max = tree.scale_max.max(tree.scale_min);
         }

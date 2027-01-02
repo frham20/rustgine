@@ -1,7 +1,7 @@
 //! Draws what the engine shows over the back buffer in the editor: the images of the
 //! views, and the lines, shapes and letters over them (`interface::Sketch`).
 
-use super::layout::SAMPLE_STATE;
+use super::{layout::SAMPLE_STATE, SIDE_WINDOWS};
 use crate::{
     gpu::{
         buffer, drew, resource, texture, transition, upload, Descriptors, SAMPLE, SCENE_FORMAT,
@@ -22,11 +22,13 @@ use windows::{
 const CONSTANT_COUNT: u32 = 6;
 // The constants before this one hold for a whole frame, and it for one command.
 const USER_CONSTANT: u32 = CONSTANT_COUNT - 1;
-/// One descriptor for each `interface::Texture`, and one for the letters of the second
-/// window.
-pub(super) const TEXTURE_SLOTS: usize = 6;
+/// How many `interface::Texture` there are.
+const TEXTURES: usize = Texture::TreePreview as usize + 1;
+/// One descriptor for each `interface::Texture`, and one for the letters of each window
+/// beside that of the scene.
+pub(super) const TEXTURE_SLOTS: usize = TEXTURES + SIDE_WINDOWS;
 /// The descriptors of the letters of each window, which may have another scale.
-const GLYPH_SLOTS: [usize; 2] = [Texture::Glyphs as usize, TEXTURE_SLOTS - 1];
+const GLYPH_SLOTS: [usize; 1 + SIDE_WINDOWS] = [Texture::Glyphs as usize, TEXTURES, TEXTURES + 1];
 
 pub(super) struct Overlay {
     root: ID3D12RootSignature,

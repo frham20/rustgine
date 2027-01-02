@@ -14,7 +14,10 @@ pub mod spec;
 pub use aero::Surfaces;
 pub use pilot::{Controls, Pilot};
 
-use crate::linear::solve;
+use crate::{
+    collision::{self, Obstacles, Part},
+    linear::solve,
+};
 use aero::{Engine, Flow};
 use glam::{Quat, Vec2, Vec3};
 
@@ -138,6 +141,10 @@ fn trim(y: f32, tuning: &Tuning) -> Trim {
 
 pub struct Airplane {
     tuning: Tuning,
+    /// What around it is solid besides the ground: the trees that are near.
+    pub obstacles: Obstacles,
+    /// What of it runs into them: `spec::PARTS`, or those set by hand on its model.
+    pub parts: Vec<Part>,
     pose: Pose,
     /// The pose a step ago, to draw between the two.
     previous: Pose,
@@ -169,6 +176,8 @@ impl Airplane {
         };
         let mut airplane = Self {
             tuning,
+            obstacles: Obstacles::default(),
+            parts: spec::PARTS.to_vec(),
             pose,
             previous: pose,
             velocity: Vec3::ZERO,
@@ -201,7 +210,7 @@ impl Airplane {
     }
 
     /// Lets `seconds` go by with these keys and this mouse. Returns whether it hit the
-    /// ground and started again.
+    /// ground or a tree and started again.
     pub fn update(
         &mut self,
         seconds: f32,
@@ -209,6 +218,9 @@ impl Airplane {
         ground: &impl Fn(Vec2) -> f32,
     ) -> bool {
         let seconds = seconds.clamp(0.0, MAX_CATCH_UP);
+        // It hits the rocks as it does the ground.
+        let rocks = self.obstacles.rocks.clone();
+        let ground = &|at: Vec2| collision::ground_with(&rocks, at, ground(at), f32::MAX);
         self.pilot.update(seconds, controls);
         self.time += seconds;
         while self.time >= STEP {
@@ -270,13 +282,35 @@ impl Airplane {
         self.propeller = (self.propeller + turned).rem_euclid(std::f32::consts::TAU);
     }
 
-    /// Whether any part of it is in the ground, or its numbers ran away.
+    /// Whether any part of it is in the ground or in a tree, or its numbers ran away.
     fn hits(&self, ground: &impl Fn(Vec2) -> f32) -> bool {
         !self.pose.position.is_finite()
             || spec::HULL.iter().any(|&corner| {
                 let at = self.pose.position + self.pose.rotation * corner;
                 at.y <= ground(Vec2::new(at.x, at.z))
             })
+            || (self.obstacles)
+                .struck(self.pose.position, self.pose.rotation, &self.parts)
+                .is_some()
+    }
+
+    /// Gives it the parts set by hand on its model, with the disc of the propeller, or
+    /// back its own.
+    pub fn set_parts(&mut self, own: Option<Vec<Part>>) {
+        let discs = spec::PARTS
+            .into_iter()
+            .filter(|part| matches!(part, Part::Disc { .. }));
+        self.parts = own.map_or_else(
+            || spec::PARTS.to_vec(),
+            |parts| parts.into_iter().chain(discs).collect(),
+        );
+    }
+
+    /// Adds the edges of what of it and around it is solid to `lines`.
+    pub fn outline(&self, lines: &mut Vec<[Vec3; 2]>) {
+        let pose = self.pose();
+        collision::outline_parts(pose.position, pose.rotation, &self.parts, lines);
+        self.obstacles.outline(pose.position, true, lines);
     }
 
     /// The pose between the last two physics steps.
@@ -354,6 +388,22 @@ mod tests {
         assert!((pose.position.y - 600.0).abs() < 1.0);
         assert!((pose.rotation * Vec3::Y).y > 0.99);
         assert!(airplane.velocity().y.abs() < 0.5);
+    }
+
+    /// A trunk brings it down where a wing tip meets it, and not just beyond.
+    #[test]
+    fn a_wing_tip_catches_a_tree() {
+        let start = Vec3::new(0.0, 300.0, 0.0);
+        let beside = |x: f32| {
+            let mut airplane = Airplane::new(start, 0.0, Tuning::default(), &|_| 100.0);
+            airplane.obstacles.trunks = vec![collision::Capsule {
+                from: Vec3::new(x, 100.0, -60.0),
+                to: Vec3::new(x, 400.0, -60.0),
+                radius: 0.2,
+            }];
+            fly(&mut airplane, 2.0, Controls::default())
+        };
+        assert!(beside(4.8) && !beside(5.8));
     }
 
     /// The stick held most of the way forward keeps a dive steep, however fast it gets.

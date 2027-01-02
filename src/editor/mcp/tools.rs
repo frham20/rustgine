@@ -16,8 +16,8 @@ shows the 3D view, and set_camera moves it. Edits of the terrain, the trees, the
 and the biomes of the map can be undone with undo. Edits of the atmosphere and of the \
 assets of the library cannot; the answer of set_atmosphere gives the previous values.
 
-The Asset Library holds trees (procedural conifers and broadleaves, which export_tree writes to .usdz and \
-import_model brings back as models), biomes (which models and grass grow on a layer of the \
+The Tree Editor holds trees (procedural conifers and broadleaves, which export_tree writes to .usdz and \
+import_model brings back as models). The Asset Library holds biomes (which models and grass grow on a layer of the \
 ground), models (USD files), materials and textures. They are files of the content folder, \
 and are written as soon as they are changed.";
 
@@ -111,8 +111,21 @@ fn asset_values() -> Vec<(&'static str, Value)> {
         (
             "preset",
             choice(
-                &["Pine", "Spruce", "Fir", "Larch", "Birch", "Maple"],
-                "Tree: start from this tree, before params.",
+                &[
+                    "Pine",
+                    "Spruce",
+                    "Fir",
+                    "Larch",
+                    "Birch",
+                    "Maple",
+                    "Juniper",
+                    "Willow",
+                    "Dogwood",
+                    "Blueberry",
+                    "Rose",
+                    "Sumac",
+                ],
+                "Tree: start from this tree or shrub, before params.",
             ),
         ),
         (
@@ -218,6 +231,29 @@ fn asset_values() -> Vec<(&'static str, Value)> {
             number(
                 "Model: level of detail, 1 to 7, that is a billboard turned to the camera with \
                  views of the finest level; 0 for none.",
+            ),
+        ),
+        (
+            "collision",
+            choice(
+                &["auto", "none", "manual"],
+                "Model: what vehicles run into of its copies in the forest: what is found in \
+                 the mesh, nothing, or `collision_shapes`.",
+            ),
+        ),
+        (
+            "collision_foliage",
+            flag("Model: whether aircraft meet the foliage found in the mesh, in manual mode."),
+        ),
+        (
+            "collision_shapes",
+            list(
+                json!({ "type": "object" }),
+                "Model: its shapes in manual mode, in metres in its own space. \
+                 {\"shape\": \"capsule\", \"at\": [x, z], \"bottom_m\", \"top_m\", \"radius_m\"}, \
+                 {\"shape\": \"box\", \"center\": [x, y, z], \"size\": [x, y, z], \"turn_deg\"} \
+                 (solid down to the ground), or {\"shape\": \"relief\", \"margin_m\"}, the top of \
+                 the mesh.",
             ),
         ),
         (
@@ -343,9 +379,10 @@ pub fn list_all() -> Value {
         tool(
             "screenshot",
             "A picture of the 3D view, without the panels, once the scene has settled; or of \
-             the preview of the asset that the Asset Library shows (see show_asset).",
+             the preview of the asset that the Asset Library shows, or of the tree that the Tree \
+             Editor shows (see show_asset).",
             json!({
-                "view": choice(&["scene", "asset"], "Default: scene."),
+                "view": choice(&["scene", "asset", "tree"], "Default: scene."),
                 "max_width": number("Pixels; 1280 by default."),
             }),
             &[],
@@ -547,8 +584,8 @@ pub fn list_all() -> Value {
         ),
         tool(
             "get_biome",
-            "A biome of the map or of the library: forest density, grass and models. Without \
-             either, all the biomes of the map.",
+            "A biome of the map or of the library: forest density, grass, models and \
+             undergrowth. Without either, all the biomes of the map.",
             json!({
                 "asset": text("Library biome."),
                 "map": text("Biome of the map, by name."),
@@ -565,12 +602,22 @@ pub fn list_all() -> Value {
                 "map": text("Biome of the map to change, by name."),
                 "load": text("Library biome that `map` becomes, before the other changes."),
                 "forest_density": number("0 to 2: a factor on the densities of all the models."),
+                "undergrowth_density": number(
+                    "0 to 2: a factor on the covers of all of the undergrowth.",
+                ),
                 "grass": object(
                     "density_percent (0-500), height_percent (10-300), color ([r, g, b]), \
                      material (name of a material of the blades, \"\" for none), atlas \
                      ([columns, rows] of variants in its pictures), plants (at most 4, replacing \
                      all: shape \"blade\", \"leaf\" or \"flower\", share_percent, cover_percent, \
                      patch_m, height_m, width_m, color, heart, material, atlas).",
+                ),
+                "undergrowth": list(
+                    object("A low plant."),
+                    "At most 8, replacing all: bushes that grow in colonies about 2 m apart, \
+                     drawn near the camera only. Each entry: \"model\" (library asset name), \
+                     \"cover\" (0 to 1, the share of the ground that its colonies cover, 0.25 \
+                     by default), \"scale_min\"/\"scale_max\".",
                 ),
                 "add": list(object("A model."), model_of_biome),
                 "change": list(
@@ -597,7 +644,8 @@ pub fn list_all() -> Value {
         ),
         tool(
             "show_asset",
-            "Opens an asset in the Asset Library window, to then take a screenshot of it.",
+            "Opens an asset in the Asset Library window, or a tree in the Tree Editor window, to \
+             then take a screenshot of it.",
             json!({ "kind": kind(), "name": name(), "discard_unsaved": discard() }),
             &["kind", "name"],
         ),

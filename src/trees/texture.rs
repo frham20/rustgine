@@ -1,5 +1,5 @@
-//! The pictures that a tree wears: the spray of needles or the bunch of leaves (`leaf.rs`)
-//! of every card of foliage, and the bark of the trunk and branches, with their normal and
+//! The pictures that a tree wears: the spray of needles, the bunch of leaves or the atlas
+//! of a shrub (`leaf.rs`) of every card of foliage, and the bark of the trunk and branches, with their normal and
 //! roughness maps.
 //! The program draws them from the parameters of the tree, so that they need no
 //! file and a tree exports with the very pictures that its preview shows.
@@ -110,28 +110,45 @@ pub struct Materials {
 /// What decides the pictures of a tree: two trees with the same key wear the same.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Key {
-    broadleaf: bool,
-    numbers: [f32; 5],
+    /// Of a conifer, a broadleaf or a shrub.
+    kind: u8,
+    numbers: [f32; 7],
     materials: [Option<MaterialId>; 2],
 }
 
 impl Materials {
     pub fn key(params: &TreeParams) -> Key {
-        let (broadleaf, numbers) = match params {
-            TreeParams::Conifer(p) => (false, [p.tone, p.bark_tone, p.bark_furrows, 0.0, 0.0]),
+        let (kind, numbers) = match params {
+            TreeParams::Conifer(p) => {
+                (0, [p.tone, p.bark_tone, p.bark_furrows, 0.0, 0.0, 0.0, 0.0])
+            }
             TreeParams::Broadleaf(p) => (
-                true,
+                1,
                 [
                     p.tone,
                     p.autumn,
                     p.leaf_shape as f32,
                     p.bark_white,
                     p.bark_furrows,
+                    0.0,
+                    0.0,
+                ],
+            ),
+            TreeParams::Shrub(p) => (
+                2,
+                [
+                    p.tone,
+                    p.autumn,
+                    p.leaf_shape as f32,
+                    p.flower_shape as f32,
+                    p.fruit_shape as f32,
+                    p.bark_tone,
+                    p.bark_furrows,
                 ],
             ),
         };
         Key {
-            broadleaf,
+            kind,
             numbers,
             materials: params.materials(),
         }
@@ -141,19 +158,38 @@ impl Materials {
     /// its trunk and its branches wear; the program draws the bark where there is none.
     pub fn new(params: &TreeParams, assigned: [Option<Bark>; 2]) -> Self {
         let params = params.clamped();
-        let (foliage, [tone, white, furrows]) = match params {
-            TreeParams::Conifer(p) => (needle_spray(p.tone), [p.bark_tone, 0.0, p.bark_furrows]),
+        let (foliage, base, white, furrows, plates) = match params {
+            TreeParams::Conifer(p) => (
+                needle_spray(p.tone),
+                mix(GREY_BARK, RED_BARK, p.bark_tone),
+                0.0,
+                p.bark_furrows,
+                CONIFER_PLATES,
+            ),
             TreeParams::Broadleaf(p) => (
                 leaf::bunch(p.leaf_shape, p.tone, p.autumn),
-                [0.2, p.bark_white, p.bark_furrows],
+                mix(GREY_BARK, RED_BARK, 0.2),
+                p.bark_white,
+                p.bark_furrows,
+                BROADLEAF_PLATES,
+            ),
+            TreeParams::Shrub(p) => (
+                leaf::shrub(
+                    p.leaf_shape,
+                    p.tone,
+                    p.autumn,
+                    p.flower_shape,
+                    p.fruit_shape,
+                ),
+                // The red comes in late: most barks are browns.
+                mix(BROWN_BARK, CRIMSON_BARK, p.bark_tone * p.bark_tone),
+                0.0,
+                p.bark_furrows,
+                BROADLEAF_PLATES,
             ),
         };
-        let plates = match params {
-            TreeParams::Conifer(_) => CONIFER_PLATES,
-            TreeParams::Broadleaf(_) => BROADLEAF_PLATES,
-        };
         let drawn = |white: f32| {
-            let (maps, roughness) = bark(tone, white, furrows, plates);
+            let (maps, roughness) = bark(base, white, furrows, plates);
             Bark {
                 maps,
                 roughness,
@@ -319,7 +355,7 @@ fn strokes() -> Vec<Stroke> {
 
 /// The spray of needles, its colour tinted from dark blue-green (`tone` 0) to
 /// light yellow-green (1).
-fn needle_spray(tone: f32) -> Maps {
+pub(super) fn needle_spray(tone: f32) -> Maps {
     let [width, height] = SPRAY_SIZE.map(|side| side as usize);
     let mut color = Texture::new(SPRAY_SIZE);
     // The needles are round: the height of their surface, in texels.
@@ -400,11 +436,21 @@ fn fractal(u: f32, v: f32, cells: [u32; 2], seed: u32) -> f32 {
     sum / 0.9375
 }
 
+fn mix(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {
+    std::array::from_fn(|i| a[i] + (b[i] - a[i]) * t)
+}
+
+/// The colours that the bark of a tree goes between, and those of a shrub.
+const GREY_BARK: [f32; 3] = [0.098, 0.090, 0.082];
+const RED_BARK: [f32; 3] = [0.150, 0.082, 0.046];
+const BROWN_BARK: [f32; 3] = [0.090, 0.074, 0.056];
+const CRIMSON_BARK: [f32; 3] = [0.330, 0.030, 0.022];
+
 /// Bark: plates separated by furrows that run along the branch. `white` turns it into the
 /// bark of a birch, pale, with dashes across and black patches. Returns its colour and
-/// normals, and its roughness.
+/// normals, and its roughness. `base` is its colour, in linear light.
 fn bark(
-    tone: f32,
+    base: [f32; 3],
     white: f32,
     furrows: f32,
     (cells, groove_width, darkening): Plates,
@@ -414,8 +460,6 @@ fn bark(
     let mut color = Texture::new(size);
     let mut roughness = Texture::new(size);
     let mut heights = vec![0.0f32; side * side];
-    let (grey, red) = ([0.098, 0.090, 0.082], [0.150, 0.082, 0.046]);
-    let base: [f32; 3] = std::array::from_fn(|i| grey[i] + (red[i] - grey[i]) * tone);
     for (i, height) in heights.iter_mut().enumerate() {
         let u = (i % side) as f32 / side as f32;
         let v = (i / side) as f32 / side as f32;

@@ -57,7 +57,7 @@ impl TreeEditor {
         Self {
             params,
             view: ViewSettings::default(),
-            camera: OrbitCamera::framing(params.height_m()),
+            camera: OrbitCamera::framing(params.height_m(), params.width_m()),
             turntable: false,
             detail: Detail::Full,
             library: AssetFolder::new(content.clone()),
@@ -100,7 +100,8 @@ impl TreeEditor {
     /// Puts the camera back to see the whole tree, from the side that it looks at.
     pub fn frame(&mut self) {
         let turn = self.camera.yaw;
-        self.camera = OrbitCamera::framing(self.params.clamped().height_m());
+        let tree = self.params.clamped();
+        self.camera = OrbitCamera::framing(tree.height_m(), tree.width_m());
         self.camera.yaw = turn;
     }
 

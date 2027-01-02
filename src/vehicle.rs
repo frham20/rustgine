@@ -13,6 +13,7 @@ mod spec;
 mod stability;
 mod tire;
 
+use crate::collision::{self, Boulder, Contact, Cuboid, Obstacles, Part};
 use drivetrain::Drivetrain;
 use glam::{Mat4, Quat, Vec2, Vec3};
 use stability::{Help, Motion};
@@ -116,6 +117,12 @@ struct Sleep {
 
 pub struct Vehicle {
     pub tuning: Tuning,
+    /// What around it is solid besides the ground: the trees that are near, whose trunks
+    /// are all that stops it, and the rocks.
+    pub obstacles: Obstacles,
+    /// The boxes of the body that run into them: `spec::SOLIDS`, or those set by hand
+    /// on its model.
+    pub solids: Vec<Cuboid>,
     pose: Pose,
     /// The pose a step ago, to draw between the two.
     previous: Pose,
@@ -176,6 +183,8 @@ impl Vehicle {
         let pose = Pose { position, rotation };
         Self {
             tuning: Tuning::default(),
+            obstacles: Obstacles::default(),
+            solids: spec::SOLIDS.to_vec(),
             pose,
             previous: pose,
             velocity: Vec3::ZERO,
@@ -200,6 +209,10 @@ impl Vehicle {
         ground: &impl Fn(Vec2) -> f32,
         water: f32,
     ) {
+        // The rocks that it climbs are ground to all that follows.
+        let rocks = self.obstacles.rocks.clone();
+        let climbed = self.climbed();
+        let ground = &|at: Vec2| collision::ground_with(&rocks, at, ground(at), climbed);
         let idle = !controls.accelerate && !controls.brake && controls.steer == 0.0;
         let as_left = Sleep {
             handbrake: controls.handbrake,
@@ -432,6 +445,102 @@ impl Vehicle {
             let carried = self.velocity + self.angular_velocity.cross(arm);
             wheel.travel += (wheel.rise - carried.dot(up)) * STEP;
         }
+        self.run_into_obstacles();
+    }
+
+    /// Whether it would stand at `at`, headed as `yaw`, with no rock under it. `ground`
+    /// is the height of the ground at a place.
+    pub fn stands_clear(
+        rocks: &[Boulder],
+        at: Vec2,
+        yaw: f32,
+        ground: &impl Fn(Vec2) -> f32,
+    ) -> bool {
+        // A rock that shows less than this does not throw it.
+        const SHOWING_M: f32 = 0.2;
+        let (sin, cos) = yaw.sin_cos();
+        let (ahead, right) = (Vec2::new(sin, -cos), Vec2::new(cos, sin));
+        (-5..=5).all(|along| {
+            (-2..=2).all(|aside| {
+                let place = at + ahead * (0.5 * along as f32) + right * (0.5 * aside as f32);
+                (rocks.iter())
+                    .filter_map(|rock| rock.top(place))
+                    .all(|top| top - ground(place) <= SHOWING_M)
+            })
+        })
+    }
+
+    /// The height of the rocks that it climbs: those no higher are ground.
+    fn climbed(&self) -> f32 {
+        self.pose.position.y - spec::CLIMBED_UNDER_M
+    }
+
+    /// The trunks and the rocks that the body has run into stop it.
+    fn run_into_obstacles(&mut self) {
+        let obstacles = std::mem::take(&mut self.obstacles);
+        let solids = std::mem::take(&mut self.solids);
+        for part in &solids {
+            for trunk in &obstacles.trunks {
+                let pose = self.pose;
+                if let Some(contact) = collision::meet(pose.position, pose.rotation, part, trunk) {
+                    self.bounce_off(contact);
+                }
+            }
+            for rock in &obstacles.rocks {
+                let pose = self.pose;
+                let climbed = self.climbed();
+                if let Some(contact) = rock.meet(pose.position, pose.rotation, part, climbed) {
+                    self.bounce_off(contact);
+                }
+            }
+        }
+        self.obstacles = obstacles;
+        self.solids = solids;
+    }
+
+    /// What the body has run into does not give way, so that what carries the body toward
+    /// it is taken from its motion at once, whatever its speed, and the body is put back
+    /// outside.
+    fn bounce_off(&mut self, contact: Contact) {
+        let rotation = self.pose.rotation;
+        // The turn that a moment of momentum gives.
+        let turn = |moment: Vec3| rotation * (rotation.inverse() * moment / spec::INERTIA);
+        let arm = contact.at - self.pose.position;
+        let normal = contact.normal;
+        let moving = self.velocity + self.angular_velocity.cross(arm);
+        let closing = -moving.dot(normal);
+        if closing > 0.0 {
+            // The speed that a unit of impulse along `way` gives the contact.
+            let give = |way: Vec3| 1.0 / spec::MASS_KG + way.dot(turn(arm.cross(way)).cross(arm));
+            let push = (1.0 + spec::CRASH_BOUNCE) * closing / give(normal);
+            // Only along the ground: nothing holds the body up on a side.
+            let mut sliding = moving + normal * closing;
+            sliding.y = 0.0;
+            let rub = sliding.try_normalize().map_or(Vec3::ZERO, |way| {
+                way * (sliding.length() / give(way)).min(spec::BARK_GRIP * push)
+            });
+            let impulse = normal * push - rub;
+            self.velocity += impulse / spec::MASS_KG;
+            self.angular_velocity += turn(arm.cross(impulse));
+        }
+        self.pose.position += normal * contact.depth;
+    }
+
+    /// Gives its body the parts set by hand on its model, as boxes, or back its own.
+    pub fn set_parts(&mut self, own: Option<Vec<Part>>) {
+        self.solids = own.map_or_else(
+            || spec::SOLIDS.to_vec(),
+            |parts| parts.iter().map(Part::bounds).collect(),
+        );
+    }
+
+    /// Adds the edges of what of it and around it is solid to `lines`.
+    pub fn outline(&self, lines: &mut Vec<[Vec3; 2]>) {
+        let pose = self.shown();
+        for part in &self.solids {
+            collision::outline_box(pose.position, pose.rotation, part, lines);
+        }
+        self.obstacles.outline(pose.position, false, lines);
     }
 
     /// The parts of the body that hit the ground.
@@ -476,6 +585,8 @@ impl Vehicle {
 mod tests {
     use super::*;
     use crate::camera::Camera;
+    use crate::{collision::Capsule, models::rock};
+    use std::sync::Arc;
 
     fn drive(vehicle: &mut Vehicle, seconds: f32, controls: Controls) {
         for _ in 0..(seconds * 60.0) as usize {
@@ -558,6 +669,99 @@ mod tests {
         let mut vehicle = Vehicle::new(Vec2::ZERO, 0.0, 0.1, &slope);
         drive_on(&mut vehicle, 8.0, &slope);
         assert!(vehicle.sleep.is_none() && vehicle.position().z < -2.0);
+    }
+
+    /// A trunk stops the Jeep at any speed, and one that a corner catches turns it.
+    #[test]
+    fn a_trunk_stops_the_jeep() {
+        let go = Controls {
+            accelerate: true,
+            ..Default::default()
+        };
+        let post = |x: f32, z: f32| Capsule {
+            from: Vec3::new(x, 0.0, z),
+            to: Vec3::new(x, 10.0, z),
+            radius: 0.2,
+        };
+        for speed in [2.0, 20.0, 44.0] {
+            let mut vehicle = Vehicle::new(Vec2::ZERO, 0.0, 0.0, &|_| 0.0);
+            drive(&mut vehicle, 1.0, Controls::default());
+            vehicle.velocity = Vec3::new(0.0, 0.0, -speed);
+            for wheel in &mut vehicle.wheels {
+                wheel.spin = speed / spec::TIRE_RADIUS_M;
+            }
+            vehicle.obstacles.trunks = vec![post(0.0, -20.0)];
+            drive(&mut vehicle, 12.0, go);
+            // The front bumper, 2.2 m ahead of the center of mass, rests on the bark.
+            let z = vehicle.position().z;
+            assert!((-17.8..-17.3).contains(&z), "{speed}: {z}");
+            assert!((vehicle.pose.rotation * Vec3::Y).y > 0.9);
+        }
+        let mut vehicle = Vehicle::new(Vec2::ZERO, 0.0, 0.0, &|_| 0.0);
+        drive(&mut vehicle, 1.0, Controls::default());
+        vehicle.velocity = Vec3::new(0.0, 0.0, -10.0);
+        vehicle.obstacles.trunks = vec![post(0.9, -10.0)];
+        drive(&mut vehicle, 2.0, Controls::default());
+        // Its right corner is held back, so that it swings to the right.
+        let heading = vehicle.pose.rotation * Vec3::NEG_Z;
+        assert!(
+            heading.x > 0.1 && vehicle.velocity.length() < 10.0,
+            "{heading}"
+        );
+    }
+
+    /// The wheels climb a low rock, and a high one stops the body.
+    #[test]
+    fn the_jeep_climbs_a_low_rock_and_stops_at_a_high_one() {
+        let go = Controls {
+            accelerate: true,
+            ..Default::default()
+        };
+        // A rock of this half height and of 1.5 m around, its middle on level ground.
+        let rock = |height: f32| {
+            let level = rock::tests::block(Vec3::new(1.5, height, 1.5), true);
+            let rock = Arc::new(rock::find(&level).unwrap());
+            collision::forest_boulder(rock, Vec3::new(0.0, 0.0, -10.0), 1.0)
+        };
+        for (height, passes) in [(0.3, true), (2.0, false)] {
+            let mut vehicle = Vehicle::new(Vec2::ZERO, 0.0, 0.0, &|_| 0.0);
+            drive(&mut vehicle, 1.0, Controls::default());
+            vehicle.obstacles.rocks = vec![rock(height)];
+            let (mut highest, mut farthest): (f32, f32) = (0.0, 0.0);
+            for _ in 0..300 {
+                vehicle.update(1.0 / 60.0, go, &|_| 0.0, -100.0);
+                highest = highest.max(vehicle.position().y);
+                farthest = farthest.min(vehicle.position().z);
+            }
+            assert_eq!(farthest < -13.0, passes, "{height}: {farthest}");
+            // Up onto the low one, and never thrown up by either.
+            assert!(highest < 1.6, "{height}: {highest}");
+            assert_eq!(highest > 0.9, passes, "{height}: {highest}");
+        }
+    }
+
+    /// A rock that only the wheels of one side meet, at speed, does not roll it over.
+    #[test]
+    fn a_rock_under_one_side_does_not_roll_it() {
+        let level = rock::tests::block(Vec3::new(0.7, 0.6, 0.7), true);
+        let rock = Arc::new(rock::find(&level).unwrap());
+        let mut vehicle = Vehicle::new(Vec2::ZERO, 0.0, 0.0, &|_| 0.0);
+        drive(&mut vehicle, 1.0, Controls::default());
+        vehicle.velocity = Vec3::new(0.0, 0.0, -11.0);
+        for wheel in &mut vehicle.wheels {
+            wheel.spin = 11.0 / spec::TIRE_RADIUS_M;
+        }
+        vehicle.obstacles.rocks = vec![collision::forest_boulder(
+            rock,
+            Vec3::new(1.4, 0.0, -10.0),
+            1.0,
+        )];
+        let mut upright: f32 = 1.0;
+        for _ in 0..300 {
+            vehicle.update(1.0 / 60.0, Controls::default(), &|_| 0.0, -100.0);
+            upright = upright.min((vehicle.pose.rotation * Vec3::Y).y);
+        }
+        assert!(upright > 0.7, "{upright}");
     }
 
     fn drive_on(vehicle: &mut Vehicle, seconds: f32, ground: &impl Fn(Vec2) -> f32) {

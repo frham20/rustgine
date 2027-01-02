@@ -16,15 +16,6 @@ use std::sync::LazyLock;
 
 /// The hub of the main rotor in the fuselage, forward of the center of mass as the mast
 /// leans.
-pub fn hub() -> Vec3 {
-    Quat::from_rotation_x(-spec::MAST_TILT) * (Vec3::Y * spec::HUB_UP_M)
-}
-
-/// Where the tail rotor turns, on the left of the fin.
-fn tail_hub() -> Vec3 {
-    spec::station(479.4, 137.5, -0.38)
-}
-
 /// From the space of the fuselage to the world.
 pub fn matrix(helicopter: &Helicopter) -> Mat4 {
     let pose = helicopter.fuselage();
@@ -64,8 +55,8 @@ pub fn fit([min, max]: [Vec3; 2], mast: Option<Vec3>, turn: f32, scale: Vec3) ->
     );
     if let Some(mast) = mast {
         let mast = turned.transform_point3(mast);
-        center.x = mast.x - hub().x;
-        center.z = mast.z - hub().z;
+        center.x = mast.x - spec::hub().x;
+        center.z = mast.z - spec::hub().z;
     }
     Mat4::from_translation(-center) * turned
 }
@@ -210,9 +201,11 @@ pub fn instances(helicopter: &Helicopter) -> [ModelInstance; 3] {
     };
     let body = matrix(helicopter);
     let turn = Quat::from_rotation_x(-spec::MAST_TILT) * lean(helicopter) * spin(helicopter);
-    let rotor = Mat4::from_rotation_translation(turn, hub());
-    let tail =
-        Mat4::from_rotation_translation(Quat::from_rotation_x(helicopter.azimuths().1), tail_hub());
+    let rotor = Mat4::from_rotation_translation(turn, spec::hub());
+    let tail = Mat4::from_rotation_translation(
+        Quat::from_rotation_x(helicopter.azimuths().1),
+        spec::TAIL_HUB,
+    );
     [
         shown(PARTS.body, body),
         shown(PARTS.rotor, body * rotor),

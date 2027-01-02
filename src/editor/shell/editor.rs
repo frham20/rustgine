@@ -1,12 +1,12 @@
-//! A whole window, that of the scene or that of the Asset Library: the menu bar, the
-//! toolbar, the panels, the status bar, and what goes over them.
+//! A whole window, that of the scene, of the Asset Library or of the Tree Editor: the menu
+//! bar, the toolbar, the panels, the status bar, and what goes over them.
 
 use super::{
     docks::{DockSet, Docks},
     form_view::FormView,
     link::Layouts,
     menus::fill_menu,
-    open_library, open_profiler, profiler,
+    open_profiler, open_side, profiler,
     splash::{self, Splash},
     window, Command, Link, Places, Shared,
 };
@@ -15,6 +15,7 @@ use crate::editor::{
     ui::{
         drop_asset::HeldAsset,
         form::{Action, Drag, Event, Panel, DISMISS},
+        Side,
     },
 };
 use component::{
@@ -48,14 +49,14 @@ const DIALOG: &str = "EditorDialog";
 pub struct MainWindow {
     pub hwnd: HWND,
     pub link: Arc<Link>,
-    /// Both windows write their part of them.
+    /// Each window writes its part of them.
     pub layouts: Rc<RefCell<Layouts>>,
-    /// The window of the Asset Library, which may have been closed.
-    pub library: Rc<RefCell<Option<LibraryWindow>>>,
+    /// The windows beside that of the scene, by `Side`, which may have been closed.
+    pub sides: Rc<RefCell<[Option<SideWindow>; 2]>>,
 }
 
-/// The window of the Asset Library, as the main one knows it.
-pub struct LibraryWindow {
+/// A window beside that of the scene, as the main one knows it.
+pub struct SideWindow {
     pub hwnd: HWND,
     pub link: Arc<Link>,
 }
@@ -66,16 +67,19 @@ pub enum Role {
         engine: Option<JoinHandle<()>>,
         /// Over the window, until it is built.
         splash: Option<Splash>,
-        /// The Asset Library is being opened.
-        opening: bool,
-        /// How many times it was asked for, as far as this has followed.
-        requests: u32,
+        /// Each window beside this one, by `Side`, is being opened.
+        opening: [bool; 2],
+        /// How many times each was asked for, as far as this has followed.
+        requests: [u32; 2],
         /// The window of the profiler, which may have been closed.
         profiler: Option<WindowHandle<component::Root>>,
         /// The same as `requests` for it.
         profiler_requests: u32,
     },
+    /// The Asset Library, from which assets are dragged into the scene.
     Library(Box<LibraryRole>),
+    /// The Tree Editor.
+    Trees,
 }
 
 impl Role {
@@ -83,8 +87,8 @@ impl Role {
         Self::Main {
             engine,
             splash,
-            opening: false,
-            requests: 0,
+            opening: [false; 2],
+            requests: [0; 2],
             profiler: None,
             profiler_requests: 0,
         }
@@ -142,8 +146,9 @@ impl Editor {
         editor
     }
 
-    /// The window of the Asset Library.
-    pub fn library(
+    /// The window of the Asset Library or of the Tree Editor.
+    pub fn side(
+        side: Side,
         main: MainWindow,
         hwnd: HWND,
         link: Arc<Link>,
@@ -151,12 +156,18 @@ impl Editor {
         cx: &mut Context<Self>,
     ) -> Self {
         let shared = Shared::new(link);
-        let role = Role::Library(Box::new(LibraryRole {
-            hwnd,
-            carried: None,
-            over: false,
-        }));
-        Self::with_role(role, DockSet::Library, main, shared, window, cx)
+        let (role, docks) = match side {
+            Side::Library => {
+                let role = LibraryRole {
+                    hwnd,
+                    carried: None,
+                    over: false,
+                };
+                (Role::Library(Box::new(role)), DockSet::Library)
+            }
+            Side::Trees => (Role::Trees, DockSet::Trees),
+        };
+        Self::with_role(role, docks, main, shared, window, cx)
     }
 
     fn with_role(
@@ -242,7 +253,9 @@ impl Editor {
             self.docks.show_kind(published.workspace, cx);
             self.docks.follow(&before, &published, cx);
             self.follow(window, cx);
-            self.follow_library(published.library_requests, cx);
+            for side in Side::ALL {
+                self.follow_side(side, published.side_requests[side as usize], cx);
+            }
             self.follow_profiler(published.profiler_requests, cx);
             cx.notify();
         }
@@ -300,34 +313,35 @@ impl Editor {
         }
     }
 
-    /// Opens the window of the Asset Library each time that it is asked for, or brings it to
-    /// the front.
-    fn follow_library(&mut self, asked: u32, cx: &mut Context<Self>) {
+    /// Opens a window beside that of the scene each time that it is asked for, or brings
+    /// it to the front.
+    fn follow_side(&mut self, side: Side, asked: u32, cx: &mut Context<Self>) {
+        let at = side as usize;
         let Role::Main {
             opening, requests, ..
         } = &mut self.role
         else {
             return;
         };
-        if *requests == asked || *opening {
+        if requests[at] == asked || opening[at] {
             return;
         }
-        *requests = asked;
-        if let Some(library) = &*self.main.library.borrow() {
-            if !library.link.is_finished() {
-                window::raise(library.hwnd, cx);
+        requests[at] = asked;
+        if let Some(open) = &self.main.sides.borrow()[at] {
+            if !open.link.is_finished() {
+                window::raise(open.hwnd, cx);
                 return;
             }
         }
-        *opening = true;
-        let opened = open_library(self.main.clone(), cx);
+        opening[at] = true;
+        let opened = open_side(side, self.main.clone(), cx);
         cx.spawn(async move |this, cx| {
             if let Err(error) = opened.await {
-                eprintln!("The Asset Library could not open: {error}");
+                eprintln!("The {} could not open: {error}", side.name());
             }
             let _ = this.update(cx, |this, _| {
                 if let Role::Main { opening, .. } = &mut this.role {
-                    *opening = false;
+                    opening[at] = false;
                 }
             });
         })

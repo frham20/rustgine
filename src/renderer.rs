@@ -39,6 +39,7 @@ pub use self::particles::{EffectFrame, EffectInstance};
 pub use self::preview::{Channels, ModelPreview, Preview, TexturePreview, TreePreview};
 pub use self::road_marks::{DeckPoint, RoadMark, Stroke};
 pub use self::scene_view::{EditorFrame, SceneView};
+pub use self::scenery::Forest;
 pub use self::world::Stage;
 use self::{
     layout::{OVERLAY_SRV, SAMPLE_STATE},
@@ -85,6 +86,8 @@ pub struct CalibrationPatch {
     pub nits: f32,
 }
 
+/// The windows of the editor beside that of the scene, which the renderer draws in.
+pub const SIDE_WINDOWS: usize = 2;
 pub const SHADOW_MAP_SIZES: [(u32, &str); 4] = [
     (512, "512 x 512"),
     (1024, "1024 x 1024"),
@@ -138,8 +141,9 @@ pub struct Renderer {
     /// The test patch of the biome editor, while it is shown.
     patch: Option<World>,
     window: Presenter,
-    /// The window of the Asset Library, while it is open.
-    library: Option<Presenter>,
+    /// The windows of the editor beside that of the scene, while they are open: the Asset
+    /// Library, then the Tree Editor.
+    sides: [Option<Presenter>; SIDE_WINDOWS],
     /// What the user set in the HDR calibration.
     hdr: HdrSettings,
     /// The patches of the calibration, drawn over the interface in nits, for
@@ -207,7 +211,7 @@ impl Renderer {
             map,
             patch: None,
             window,
-            library: None,
+            sides: Default::default(),
             hdr: HdrSettings::default(),
             calibration: Vec::new(),
             overlay,
@@ -233,15 +237,20 @@ impl Renderer {
         )
     }
 
-    /// The same for the window of the Asset Library, if it is open.
-    pub unsafe fn refresh_library(&mut self, size: [u32; 2], check_display: bool) -> Result<()> {
-        let Some(library) = &mut self.library else {
+    /// The same for a window beside that of the scene, if it is open.
+    pub unsafe fn refresh_side(
+        &mut self,
+        side: usize,
+        size: [u32; 2],
+        check_display: bool,
+    ) -> Result<()> {
+        let Some(window) = &mut self.sides[side] else {
             return Ok(());
         };
         Self::follow(
             &mut self.displays,
             &mut self.gpu,
-            library,
+            window,
             size,
             check_display,
         )
@@ -266,10 +275,10 @@ impl Renderer {
         Ok(())
     }
 
-    /// Starts to draw in the window of the Asset Library, under its interface.
-    pub unsafe fn open_library(&mut self, hwnd: HWND, size: [u32; 2]) -> Result<()> {
-        self.close_library()?;
-        self.library = Some(Presenter::new(
+    /// Starts to draw in a window beside that of the scene, under its interface.
+    pub unsafe fn open_side(&mut self, side: usize, hwnd: HWND, size: [u32; 2]) -> Result<()> {
+        self.close_side(side)?;
+        self.sides[side] = Some(Presenter::new(
             &self.gpu.device,
             &self.gpu.queue,
             &mut self.displays,
@@ -281,10 +290,10 @@ impl Renderer {
     }
 
     /// Lets go of that window.
-    pub unsafe fn close_library(&mut self) -> Result<()> {
-        if self.library.is_some() {
+    pub unsafe fn close_side(&mut self, side: usize) -> Result<()> {
+        if self.sides[side].is_some() {
             self.gpu.idle()?;
-            self.library = None;
+            self.sides[side] = None;
         }
         Ok(())
     }
@@ -311,6 +320,7 @@ impl Renderer {
         let mut bare = map.clone();
         for biome in bare.ground.biomes.iter_mut().flatten() {
             biome.trees.clear();
+            biome.undergrowth.clear();
         }
         let heap = world::texture_heap(&self.gpu.device)?;
         self.patch = Some(World::new(&mut self.gpu, heap, &bare)?);
@@ -343,6 +353,17 @@ impl Renderer {
     /// The models of the entities: which are loaded, and what was drawn of them.
     pub fn models(&mut self) -> &mut Models {
         &mut self.map.scene.models
+    }
+
+    /// The models of the entities and the copies of the forest of the scene, which Play
+    /// looks at together.
+    pub fn models_and_forest(&mut self) -> (&mut Models, Forest<'_>) {
+        let scene = &mut self.map.scene;
+        let forest = Forest {
+            landscape: &scene.scenery,
+            map: scene.terrain.map(),
+        };
+        (&mut scene.models, forest)
     }
 
     /// The models of the map and, while there is one, those of the test patch: each has

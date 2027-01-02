@@ -7,7 +7,7 @@ use super::{
     terrain_textures,
     timing::Timing,
     upscaler::Upscaler,
-    DEFAULT_SHADOW_SIZE,
+    DEFAULT_SHADOW_SIZE, SIDE_WINDOWS,
 };
 use crate::{
     clouds::CloudSettings,
@@ -32,7 +32,7 @@ pub(super) struct FrameSlot {
     pub(super) allocator: ID3D12CommandAllocator,
     pub(super) fence_value: u64,
     /// The triangles over the views, one buffer for each window.
-    pub(super) meshes: [Option<ID3D12Resource>; 2],
+    pub(super) meshes: [Option<ID3D12Resource>; 1 + SIDE_WINDOWS],
     pub(super) staging: Vec<ID3D12Resource>,
 }
 
@@ -85,7 +85,7 @@ impl Shared {
             slots.push(FrameSlot {
                 allocator: device.CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT)?,
                 fence_value: 0,
-                meshes: [None, None],
+                meshes: Default::default(),
                 staging: Vec::new(),
             });
         }

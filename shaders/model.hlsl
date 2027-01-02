@@ -80,6 +80,7 @@ ModelSurface model_vs(ModelVertex v, uint instance : SV_InstanceID) {
 Placement scatteredPlacement(uint instance) {
     float4 copy = scattered[modelList[firstModel + instance]];
     // Its turn follows from where it stands on the map plane, which does not change.
+    // Shared with forest_turn of collision.rs.
     uint2 bits = asuint(copy.xz);
     uint hash = bits.x * 0x9e3779b1u ^ bits.y * 0x85ebca6bu;
     hash = (hash ^ (hash >> 16)) * 0x7feb352du;

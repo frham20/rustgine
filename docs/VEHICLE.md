@@ -12,6 +12,7 @@ Play drives a Jeep Wrangler Rubicon with four doors. It is the **Jeep** [logic](
 | `vehicle/chase.rs` | the camera that follows |
 | `vehicle/rig.rs` | the model of the Jeep: its bones, found and moved |
 | `vehicle/looks.rs` | the placeholder: boxes and cylinders |
+| `collision.rs` | what is solid beside the ground, and where a body meets it (shared with the aircraft) |
 
 `logic/jeep.rs` joins them to the game: the keys, the start, the camera and the entity.
 
@@ -28,11 +29,23 @@ Metres, kilograms, seconds, newtons, radians. In the space of the body the origi
 5. **Stability control** (`stability::help`), as in the real Jeep, with only the brakes and the engine to act. When the vehicle turns more than it is steered, it brakes the outer front wheel; when it turns less, the inner rear one; and it lets the engine go. When the body is about to lean as far as its springs let it, it brakes the outer front wheel, which then lets go of the ground sideways instead of tipping the body over. It does nothing under 18 km/h or with the handbrake.
 6. **Body.** The forces of the wheels, of the hull where it touches the ground (16 points), of the air and of the water turn and move it.
 
+7. **Solid things.** Where the body has run into a [trunk or a rock](#solid-things), the speed that carries it there is taken away at once, with a small bounce (`CRASH_BOUNCE`) and the rub of the bark along the ground (`BARK_GRIP`), and the body is put back outside. A hit off the middle turns it. This holds at any speed that the Jeep reaches.
+
 The ground is `Floor::drawn`: the triangles that are drawn near the camera, and the roads. The pose that is drawn is between the last two steps. A frame of 60 a second costs under 0.1 ms.
 
 ## At rest
 
 The springs and the tires never quite stop: left alone, the body keeps moving by a tenth of a millimetre, which is enough to have everything that looks at it done again at each frame. After a second within 2 mm and 0.1° of one place, with no key that drives it, the steering and the pedals released, and no hub or wheel moving, the vehicle sleeps: no step is made and it stays the same to the last bit. It wakes for W, S, A or D, when the handbrake is pulled or let go, when its tuning or the water level changes, or when the ground under a hub moves by more than a millimetre. A slope that it rolls down moves it farther than that in a second, so it does not fall asleep on one.
+
+## Solid things
+
+The trunks of the forest stop the Jeep. Each is a capsule, standing or leaning as in its model ([trees](MODELS.md#what-is-solid-modelssolidrs-modelstreers-modelsrockrs)), placed with the turn and the size of its copy (`collision::forest_trunk`, which shares the turn with `scatteredPlacement` of `model.hlsl`). At each frame the logic gathers those within 6 m and 0.2 s of speed (`logic/obstacles.rs`). The body is met by two boxes (`SOLIDS`): the chassis and hood from the bumper to the spare wheel, and the cabin over it; shapes [set by hand](MODELS.md#what-is-solid-modelssolidrs-modelstreers-modelsrockrs) on its model replace them. A trunk only pushes the body aside, it does not hold it up.
+
+The rocks of the forest, of its undergrowth too, are ground and walls. A rock whose top is no higher than 0.4 m under the center of mass, about 0.35 m above the ground that the Jeep stands on, is ground: the wheels climb it and the hull rests on it, as on a step of the terrain. A higher one stops the body, whose boxes are tried against it at places 0.5 m apart, and is pushed out down the slope of the rock, level with its middle, so that the blow turns it without rolling it over. A start on a rock is moved to the nearest clear place within 18 m. A rock is the height of its top (`collision::Boulder`), so a hollow or an overhang of it is filled in.
+
+The foliage does not stop the Jeep; it does stop the [airplane](AIRPLANE.md#start-and-crash) and the [helicopter](HELICOPTER.md#crashes).
+
+**F3** shows or hides what is solid: the two boxes, rings around the trunks and a net over the rocks that are near, the nearest first and as many as a view draws (`MAX_GUIDES`). The land and the foliage hide the lines behind them.
 
 ## What it can do
 
@@ -49,7 +62,7 @@ The driver has to slow down before a turn. On level ground the steering alone do
 
 ## Keys
 
-W accelerates, S brakes, A and D steer, C goes from the camera behind to the cockpit and back, Space is the handbrake, which locks the rear wheels and lets go of their shaft. S backs up only when it is pressed again once the vehicle has stopped; W then brakes and goes forward again.
+W accelerates, S brakes, A and D steer, C goes from the camera behind to the cockpit and back, Space is the handbrake, which locks the rear wheels and lets go of their shaft, and F3 shows what is [solid](#solid-things). S backs up only when it is pressed again once the vehicle has stopped; W then brakes and goes forward again.
 
 ## Camera
 
@@ -85,7 +98,8 @@ The others follow their parent. The model is turned so that its front wheels are
 - The real Rubicon has solid axles; the wheels here are independent on purpose. A model with solid axles leans them to follow the wheels.
 - What is under the entity follows its body, not its wheels, and the ground does not stop it.
 - Vehicles do not collide with each other.
-- One kind of ground: mud, snow and asphalt grip the same. Trees and entities are not solid.
+- One kind of ground: mud, snow and asphalt grip the same.
+- Only the trunks and the rocks of the forest are solid: not the branches, the bushes of the undergrowth or the entities, and no tree gives way, however thin. A forest model in which no trunk is found and whose mesh is open is not solid. The camera behind does not go around a rock. It does not crawl over the larger rocks as a real one does, and a hit at speed can still roll it over now and then.
 - No low range, no lockers, no sound. Water only slows the vehicle.
 - A vehicle on its roof stays there: Escape, then Play, starts again.
 - The sun shadows of the Jeep are drawn apart from those of what stands still ([Shadows](RENDERING.md#shadows)), so driving does not draw the forest again at each frame.

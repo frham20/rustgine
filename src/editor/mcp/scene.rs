@@ -58,11 +58,18 @@ pub fn status(context: &mut Context, args: Args) -> Answer {
         .filter_map(|(slot, biome)| {
             let biome = biome.as_ref()?;
             let models: Vec<&str> = biome.trees.iter().map(|t| t.name.as_str()).collect();
+            let undergrowth: Vec<&str> =
+                biome.undergrowth.iter().map(|b| b.name.as_str()).collect();
             let layers: Vec<&str> = (map.ground.layers.iter())
                 .filter(|layer| layer.biome.map(usize::from) == Some(slot))
                 .map(|layer| layer.name.as_str())
                 .collect();
-            Some(json!({ "name": biome.name, "models": models, "layers": layers }))
+            Some(json!({
+                "name": biome.name,
+                "models": models,
+                "undergrowth": undergrowth,
+                "layers": layers,
+            }))
         })
         .collect();
     let layers: Vec<&str> = (map.ground.layers.iter())

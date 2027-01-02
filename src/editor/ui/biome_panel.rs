@@ -1,5 +1,5 @@
-//! The panel of the biome editor: the biome, its models and their densities, and the
-//! grass.
+//! The panel of the biome editor: the biome, its models and their densities, its
+//! undergrowth and the grass.
 
 use super::form::{Candidate, Drag, Line, LineButton, Panel, Picture, Scale, Takes, Thumbnail, Ui};
 use super::panels::{heading, label, section, slider, tooltip, value_column};
@@ -8,11 +8,13 @@ use crate::{
     biomes::biome::{
         GrassLook, Plant, PlantShape, Skin, DEFAULT_TREE_DENSITY, MAX_ATLAS_CELLS,
         MAX_DENSITY_PERCENT, MAX_FOREST_DENSITY, MAX_HEIGHT_PERCENT, MAX_PATCH_M,
-        MAX_PLANT_HEIGHT_M, MAX_PLANT_WIDTH_M, MAX_SCALE, MAX_TREE_DENSITY, MIN_HEIGHT_PERCENT,
-        MIN_PATCH_M, MIN_PLANT_HEIGHT_M, MIN_PLANT_WIDTH_M, MIN_SCALE,
+        MAX_PLANT_HEIGHT_M, MAX_PLANT_WIDTH_M, MAX_SCALE, MAX_TREE_DENSITY,
+        MAX_UNDERGROWTH_DENSITY, MIN_HEIGHT_PERCENT, MIN_PATCH_M, MIN_PLANT_HEIGHT_M,
+        MIN_PLANT_WIDTH_M, MIN_SCALE,
     },
+    ecs::id::ModelId,
     editor::{
-        assets::{model_for, Asset},
+        assets::{bush_for, model_for, Asset},
         material_library::MaterialLibrary,
         texture_library::TextureLibrary,
         EditorState,
@@ -27,12 +29,17 @@ pub fn draw(ui: &Ui, state: &mut EditorState, error: &mut Option<String>) {
             return;
         }
         let mut added = None;
-        let column = value_column(ui, &["Forest density", "Atlas columns"]);
+        let column = value_column(ui, &["Undergrowth density", "Atlas columns"]);
         if section(ui, "Biome", true) {
             general(ui, column, state);
         }
         if section(ui, "Models", true) {
             added = models(ui, column, state);
+        }
+        if section(ui, "Undergrowth", true) {
+            if let Some(id) = undergrowth(ui, column, state) {
+                *error = add_bush(state, &Asset::Model(id)).err();
+            }
         }
         if section(ui, "Grass", true) {
             let look = &mut state.biomes.edited.grass;
@@ -66,6 +73,23 @@ fn general(ui: &Ui, column: f32, state: &mut EditorState) {
     if biome.forest_density * trees > 1.0 {
         ui.text_dim("The forest is full: more density only changes the proportions.");
     }
+    label(ui, column, "Undergrowth density");
+    slider(
+        ui,
+        "##undergrowth_density",
+        0.0,
+        MAX_UNDERGROWTH_DENSITY,
+        "%.2f",
+        &mut biome.undergrowth_density,
+    );
+    tooltip(
+        ui,
+        "Multiplies the covers of all the bushes of the undergrowth: 1 leaves them as \
+         they are, 0 grows none. The forest density does not change them.",
+    );
+    if biome.undergrowth_density * biome.bush_covers() > 1.0 {
+        ui.text_dim("The undergrowth covers all the ground: more density changes nothing.");
+    }
     label(ui, column, "Ambiance");
     effect_reference(ui, "##biome_ambiance", &state.effects, &mut biome.ambiance);
     tooltip(
@@ -87,6 +111,105 @@ fn add(state: &mut EditorState, asset: &Asset) -> Result<(), String> {
     biome.trees.push(added);
     state.biomes.selected = biome.trees.len() - 1;
     Ok(())
+}
+
+/// Puts a model of the library in the undergrowth of the biome.
+fn add_bush(state: &mut EditorState, asset: &Asset) -> Result<(), String> {
+    let Asset::Model(id) = asset else {
+        return Ok(());
+    };
+    let added = bush_for(&state.biomes.edited, &state.asset_name(asset), *id)?;
+    let biome = &mut state.biomes.edited;
+    biome.undergrowth.push(added);
+    state.biomes.selected_bush = biome.undergrowth.len() - 1;
+    Ok(())
+}
+
+/// Returns the model that is to be added.
+fn undergrowth(ui: &Ui, column: f32, state: &mut EditorState) -> Option<ModelId> {
+    let models = state.models.entries();
+    let candidates: Vec<Candidate> = (models.iter())
+        .map(|model| Candidate::pictured(&*model.name, Picture::Model))
+        .collect();
+    let picked = {
+        let _none = ui.disabled(candidates.is_empty());
+        ui.reference_button("Add a bush", "Add a model", &candidates)
+    };
+    tooltip(
+        ui,
+        "Has a model of the library grow as low plants: in colonies, about 2 m apart, \
+         drawn near the camera only.",
+    );
+    let added = picked.map(|index| models[index].id);
+    let editor = &mut state.biomes;
+    editor.clamp_selection();
+    if editor.edited.undergrowth.is_empty() {
+        ui.text_wrapped("No undergrowth.");
+        return added;
+    }
+    let (mut picked, mut removed) = (None, None);
+    for (i, bush) in editor.edited.undergrowth.iter().enumerate() {
+        let missing = state.models.name(bush.model).is_none();
+        let actions = ui.line(
+            ("bush", i),
+            Line {
+                name: bush.name.clone(),
+                detail: if missing {
+                    "Missing model".into()
+                } else {
+                    format!("{:.0} %", bush.density * 100.0)
+                },
+                selected: i == editor.selected_bush,
+                buttons: vec![LineButton {
+                    picture: Picture::Trash,
+                    help: "Remove from the biome".into(),
+                    active: false,
+                    enabled: true,
+                    choice: 0,
+                }],
+                ..Default::default()
+            },
+        );
+        if actions.clicked {
+            picked = Some(i);
+        }
+        if actions.chosen.is_some() {
+            removed = Some(i);
+        }
+    }
+    if let Some(removed) = removed {
+        editor.edited.undergrowth.remove(removed);
+        // The one that is picked stays picked.
+        if removed < editor.selected_bush {
+            editor.selected_bush -= 1;
+        }
+        editor.clamp_selection();
+        // The list is drawn again without it.
+        return added;
+    }
+    if let Some(i) = picked {
+        editor.selected_bush = i;
+    }
+    let selected = editor.selected_bush;
+    let bush = &mut editor.edited.undergrowth[selected];
+    ui.space();
+    label(ui, column, "Name");
+    ui.field("##bush_name", "", &mut bush.name);
+    label(ui, column, "Cover");
+    slider(ui, "##bush_cover", 0.0, 1.0, "%.2f", &mut bush.density);
+    tooltip(
+        ui,
+        "About how much of the ground its colonies cover: 1 is all of it. Those of all \
+         the models add up.",
+    );
+    label(ui, column, "Model");
+    ui.text(state.models.name(bush.model).unwrap_or("Missing model"));
+    label(ui, column, "Min scale");
+    scale_slider(ui, "##bush_min", &mut bush.scale_min);
+    label(ui, column, "Max scale");
+    scale_slider(ui, "##bush_max", &mut bush.scale_max);
+    bush.scale_max = bush.scale_max.max(bush.scale_min);
+    added
 }
 
 /// Returns what is to be added.

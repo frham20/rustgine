@@ -285,8 +285,8 @@ unsafe fn upload_tree(
         .iter()
         .enumerate()
         .flat_map(|(index, line)| {
-            // The first line is the trunk.
-            let trunk = if index == 0 { 1.0 } else { 0.0 };
+            // The first lines are the trunks.
+            let trunk = if index < mesh.trunk_lines { 1.0 } else { 0.0 };
             line.windows(2).map(move |pair| Segment {
                 from: pair[0],
                 to: pair[1],

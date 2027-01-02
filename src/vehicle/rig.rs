@@ -150,6 +150,11 @@ impl Rig {
         }
     }
 
+    /// What takes the space of the model to that of the vehicle.
+    pub fn fit(&self) -> Mat4 {
+        self.to_vehicle
+    }
+
     /// Where the model is in the world.
     pub fn place(&self, vehicle: &Vehicle) -> Mat4 {
         vehicle.matrix() * self.to_vehicle

@@ -11,7 +11,7 @@ Rustgine is a terrain editor and renderer written in Rust on Direct3D 12, for Wi
 - **Clouds** in two layers at the height you choose, from cumulus to cumulonimbus and cirrus, with moving shadows.
 - **Cascaded shadow maps** for the Sun.
 - **Water:** lakes, rivers drawn and reshaped as curves, and sea with reflections, refraction, depth colour, waves, foam and the glitter of the Sun.
-- **Vegetation:** large forests of the models of the library, drawn by the GPU, a tree editor that exports conifers, birches and maples as `.usdz`, and animated grass.
+- **Vegetation:** large forests of the models of the library, with an undergrowth around the camera, drawn by the GPU, a tree editor that exports conifers, birches, maples and six kinds of shrubs as `.usdz`, and animated grass.
 - **Finish:** tone mapping, vignette and film grain.
 - **Upscaling:** AMD FSR, from native anti-aliasing to 3x (run `tools/fetch_fsr.ps1` once to get its DLLs).
 
@@ -22,11 +22,12 @@ A 16 km map takes about 4.5 to 6.5 ms of GPU time per frame on an RTX 3080.
 - **Generate** a landscape (high mountains, hills or plateau) from a seed, with erosion, rivers and lakes, and choose what lies beyond its edges.
 - **Sculpt** with Raise / Dig (Shift digs), Smooth, Flatten and Noise brushes, with radius, strength and falloff.
 - **Plant and erase** the models of the biomes with a brush.
-- **Asset Library:** a second window where you make trees, biomes and PBR materials, import textures (mip levels, GPU compression) and models with their materials and textures, sort them all into your own folders, and drag them into the scene.
+- **Asset Library:** a second window where you make biomes and PBR materials, import textures (mip levels, GPU compression) and models with their materials and textures, sort them all into your own folders, and drag them into the scene.
+- **Tree Editor:** a window of its own where you grow trees and shrubs, see them in a preview and export them.
 - **Claude Code:** the editor has an [MCP server](docs/MCP.md), so that Claude can sculpt and generate terrain, change the sky and the ground, and make and import assets in the map that you watch.
 - **Undo and redo**, and save and open maps (`.map.toml`, with the heights beside it).
 - **Look around** with a fly camera, or an orbit camera around the selected entity, in lit, wireframe overlay or wireframe only mode.
-- **Play:** drive a Jeep on the map (W, S, A, D, Space for the handbrake), with a suspension for each wheel and the mouse to look around, from behind or from the driver's seat (C). An entity called `player` gives it its model, whose bones move.
+- **Play:** drive a Jeep on the map (W, S, A, D, Space for the handbrake), with a suspension for each wheel and the mouse to look around, from behind or from the driver's seat (C). The trunks and rocks of the forest stop it, and its trees bring down an aircraft. An entity called `player` gives it its model, whose bones move.
 - **Fly** a biplane (a Super Stearman 450): give its model the Biplane logic, then W/S for the throttle, A/D for the rudder and the mouse for roll and pitch, from behind or from the cockpit (C).
 - **Fly** a helicopter (a Bell UH-1H "Huey"): give an entity the Huey logic, then tilt it with the mouse, set its power with W/S and turn its tail with A/D, from behind or from the cockpit (C).
 - **Game logic:** write a logic in Rust, give it to an entity with a Logic component, and tune its parameters in the editor. The Jeep, the biplane and the Huey are three.

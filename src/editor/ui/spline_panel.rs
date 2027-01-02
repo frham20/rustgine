@@ -393,11 +393,14 @@ pub fn answer<S: PathPanel>(ui: &Ui, state: &mut EditorState, shell: &mut Shell,
     }
 }
 
-/// Selects a path, or all of them, and takes the Edit tool.
+/// Selects a path, or all of them. It takes no tool: one that is in use stays from one path
+/// to another of the same kind, and any other is put down.
 fn select<S: PathPanel>(state: &mut EditorState, shell: &mut Shell, path: Option<PathId>) {
     if shell.selection != S::ITEM || S::tool(state).path != path {
+        let kept = (shell.selection == S::ITEM).then(|| S::tool(state).mode());
         state.deselect_tool();
-        S::tool_mut(state).set_mode(Mode::Edit);
+        // Taken again, which ends the path that was being drawn.
+        S::tool_mut(state).set_mode(kept.unwrap_or(Mode::Off));
         *S::ui_mut(shell) = PathUi::default();
     }
     shell.selection = S::ITEM;

@@ -282,7 +282,7 @@ impl Stage<'_> {
     /// which changed within `area`.
     pub unsafe fn update_trees(&mut self, trees: &TreeLayer, area: Area) -> Result<()> {
         self.world.scene.terrain.set_trees(trees);
-        self.submit(|device, list, staging, scene| scene.update_trees(device, list, staging, area))
+        self.submit(|device, list, _, scene| scene.update_trees(device, list, area))
     }
 
     /// Shows an edit of the paint of the ground, within `rect` in its texels.
@@ -306,7 +306,7 @@ impl Stage<'_> {
         }
         // The forest follows the biomes of what is painted.
         let map = self.world.scene.terrain.map();
-        if !map.forest || !map.ground.has_trees() {
+        if !map.forest || !map.ground.has_flora() {
             return Ok(());
         }
         let texel = map.side_m() / paint.side() as f32;
@@ -321,7 +321,7 @@ impl Stage<'_> {
 
     /// Sows the forest again within `area`.
     unsafe fn resow(&mut self, area: Area) -> Result<()> {
-        self.submit(|device, list, staging, scene| scene.update_trees(device, list, staging, area))
+        self.submit(|device, list, _, scene| scene.update_trees(device, list, area))
     }
 
     /// Draws the ground as the map has it: its layers, and the forest and the grass of
@@ -334,8 +334,8 @@ impl Stage<'_> {
         }
         if same_models {
             // The forest is sown again once the edits pause, when they change how it is.
-            if self.world.scene.terrain.set_ground(ground) && self.world.scene.terrain.map().forest
-            {
+            // The test patch has no automatic forest, but its undergrowth follows.
+            if self.world.scene.terrain.set_ground(ground) {
                 self.world.map_sync.resow = true;
                 self.world.map_sync.edited = Instant::now();
             }
@@ -409,8 +409,18 @@ impl Stage<'_> {
                 Ok(())
             })?;
         }
+        // The undergrowth is only sown around the camera, which may have moved.
+        let scene = &self.world.scene;
+        let moved = scene.scenery.undergrowth_due(scene.terrain.map());
+        if moved {
+            self.submit(|device, list, _, scene| {
+                scene
+                    .scenery
+                    .follow_camera(device, list, &scene.terrain, scene.water.as_deref())
+            })?;
+        }
         let sync = &self.world.map_sync;
-        Ok(sync.water.is_some() || sync.resow || !sync.changes.is_empty())
+        Ok(moved || sync.water.is_some() || sync.resow || !sync.changes.is_empty())
     }
 
     /// Submits commands between frames without waiting for them. The queue runs
@@ -492,17 +502,10 @@ impl RenderScene {
         &mut self,
         device: &ID3D12Device,
         list: &ID3D12GraphicsCommandList,
-        staging: &mut Vec<ID3D12Resource>,
         area: Area,
     ) -> Result<()> {
-        self.scenery.update_trees(
-            device,
-            list,
-            staging,
-            &self.terrain,
-            self.water.as_deref(),
-            area,
-        )?;
+        self.scenery
+            .update_trees(device, list, &self.terrain, self.water.as_deref(), area)?;
         // Anchors the trees and redraws the shadows.
         self.terrain.restart();
         Ok(())

@@ -25,7 +25,10 @@ use crate::{
     ecs::id::{MaterialId, ModelId},
     gpu::{buffer, bytes_of, drew, transition, upload_runs, Descriptors, SRV},
     materials::Params,
-    models::model::{Bone, Distances, Material, Model, Part, Shading, Skin, Vertex},
+    models::{
+        model::{Bone, Distances, Material, Model, Part, Shading, Skin, Vertex},
+        solid::{Collision, Solids},
+    },
     pipeline::{
         ModelFaces, ModelMotion, ModelPipelines, SurfacePass, INDEXED_INSTANCE_STRIDE,
         INSTANCE_BASE_ROOT, MODEL_CONSTANTS, MODEL_MATERIAL_ROOT, MODEL_PICTURES_ROOT,
@@ -366,7 +369,7 @@ impl Models {
             // The model that the file had is gone from it: it goes from the screen too.
             let (ready, failure) = match upload {
                 Ok(upload) => (
-                    Some(self.take_in(device, queue, heap, i, ticket, upload)?),
+                    Some(self.take_in(device, queue, heap, i, ticket, *upload)?),
                     None,
                 ),
                 Err(error) => {
@@ -592,6 +595,25 @@ impl Models {
     /// The bones of a model, once it is there.
     pub fn bones(&self, id: ModelId) -> Option<&[Bone]> {
         Some(&self.ready(id)?.gpu.bones)
+    }
+
+    /// What is solid of a model, if it is there.
+    pub fn solids(&self, id: ModelId) -> Option<&Solids> {
+        Some(&self.ready(id)?.gpu.solids)
+    }
+
+    /// What the file of a model says of what is solid in it, if it is there.
+    pub fn collision(&self, id: ModelId) -> Option<&Collision> {
+        Some(&self.ready(id)?.gpu.collision)
+    }
+
+    /// Says what is solid of a model, in place of what its file said.
+    pub fn set_collision(&mut self, id: ModelId, collision: &Collision) {
+        let ready = self.entries.get_mut(&id).and_then(|e| e.ready.as_mut());
+        if let Some(ready) = ready.filter(|ready| ready.gpu.collision != *collision) {
+            ready.gpu.solids = ready.gpu.found.solids(collision);
+            ready.gpu.collision = collision.clone();
+        }
     }
 
     /// Sets how far a model is drawn, in place of what its file said.

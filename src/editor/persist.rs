@@ -15,7 +15,7 @@ use super::{
         camera_mode::CameraMode,
         panels::{MAX_RADIUS_M, MAX_STRENGTH, MIN_RADIUS_M, MIN_STRENGTH},
         view_panel::{MAX_CAMERA_SPEED_KMH, MIN_CAMERA_SPEED_KMH},
-        SceneItem, Shell, Workspace,
+        SceneItem, Shell, Side, Workspace,
     },
     EditorState,
 };
@@ -169,14 +169,14 @@ fn visit(v: &mut dyn Visitor, shell: &mut Shell, state: &mut EditorState, render
     v.flag("gizmo_local", &mut state.transform.local);
     v.flag("gizmo_snap", &mut state.transform.snap);
     let mut kind = shell.library.workspace as u32;
-    v.choice("library_workspace", &mut kind, &[1, 2, 3, 4, 5, 6]);
+    // 1, the trees of earlier builds, is read past: they have a window of their own now.
+    v.choice("library_workspace", &mut kind, &[2, 3, 4, 5, 6]);
     shell.library.workspace = match kind {
-        2 => Workspace::Biomes,
         3 => Workspace::Models,
         4 => Workspace::Materials,
         5 => Workspace::Textures,
         6 => Workspace::Effects,
-        _ => Workspace::Trees,
+        _ => Workspace::Biomes,
     };
     // An entity is not kept: the entities belong to the map, and a map that is
     // open when the editor starts has none. Nor is the absence of a selection.
@@ -447,13 +447,14 @@ pub struct Persist {
     checked: Instant,
     /// The last placements of the windows that could be read: a window can be closed, or
     /// already gone at the last save.
-    placements: [Option<String>; 2],
+    placements: [Option<String>; 3],
 }
 
-/// The layout of the panels of the main window and of the Asset Library.
-const LAYOUTS: [&str; 2] = ["panels_scene", "panels_library"];
-/// The placement of the main window and of the Asset Library.
-const WINDOWS: [&str; 2] = ["window", "library_window"];
+/// The layout of the panels of the main window, of the Asset Library and of the Tree
+/// Editor.
+const LAYOUTS: [&str; 3] = ["panels_scene", "panels_library", "panels_trees"];
+/// The placement of the same windows.
+const WINDOWS: [&str; 3] = ["window", "library_window", "tree_editor_window"];
 
 impl Persist {
     /// Opens the file that this run keeps, unless the run does not use one. The
@@ -499,12 +500,12 @@ impl Persist {
         }
         visit(&mut Reader(&self.saved), shell, state, renderer);
         self.restore_window(hwnd, 0);
-        self.written = self.text([Some(hwnd), None], shell, state, renderer);
+        self.written = self.text([Some(hwnd), None, None], shell, state, renderer);
     }
 
-    /// Puts the window of the Asset Library where it was.
-    pub fn restore_library(&self, hwnd: HWND) {
-        self.restore_window(hwnd, 1);
+    /// Puts a window beside that of the scene where it was.
+    pub fn restore_side(&self, side: Side, hwnd: HWND) {
+        self.restore_window(hwnd, 1 + side as usize);
     }
 
     fn restore_window(&self, hwnd: HWND, index: usize) {
@@ -516,7 +517,7 @@ impl Persist {
     /// What the file would hold.
     fn text(
         &mut self,
-        windows: [Option<HWND>; 2],
+        windows: [Option<HWND>; 3],
         shell: &mut Shell,
         state: &mut EditorState,
         renderer: &mut Renderer,
@@ -540,11 +541,11 @@ impl Persist {
 
     /// Writes the file if something changed and stood still for a moment, and
     /// when `force` is set. A running clock alone does not count as a change. `windows` are
-    /// those of the editor and of the Asset Library, which may be closed.
+    /// those of the editor, in the order of `WINDOWS`; those beside the scene may be closed.
     pub fn save(
         &mut self,
         force: bool,
-        windows: [Option<HWND>; 2],
+        windows: [Option<HWND>; 3],
         shell: &mut Shell,
         state: &mut EditorState,
         renderer: &mut Renderer,

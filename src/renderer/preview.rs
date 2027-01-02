@@ -17,7 +17,7 @@ pub use self::{
 pub(super) use self::tree::{DESCRIPTOR_COUNT as TREE_DESCRIPTOR_COUNT, TEXTURE_COUNT};
 use self::{model::ModelPipes, texture::TexturePipe, tree::TreePreviewer};
 use super::{
-    layout::{PICTURES_PER_MATERIAL, PREVIEW_DSV, PREVIEW_RTV, SAMPLE_STATE},
+    layout::{PICTURES_PER_MATERIAL, PREVIEWS, PREVIEW_DSV, PREVIEW_RTV, SAMPLE_STATE},
     Renderer,
 };
 use crate::profiler::memory::Category;
@@ -111,13 +111,30 @@ struct PreviewTargets {
     picture: ID3D12Resource,
 }
 
+/// Which of the two pictures of the previews: each has its size and its window.
+#[derive(Clone, Copy)]
+pub(super) enum Slot {
+    /// A model, a material or a texture.
+    Asset = 0,
+    Tree = 1,
+}
+
+impl Preview<'_> {
+    fn slot(&self) -> Slot {
+        match self {
+            Self::Tree(_) => Slot::Tree,
+            Self::Model(_) | Self::Texture(_) => Slot::Asset,
+        }
+    }
+}
+
 pub(super) struct Previewer {
     root: ID3D12RootSignature,
     sky: ID3D12PipelineState,
     tree: TreePreviewer,
     models: ModelPipes,
     textures: TexturePipe,
-    targets: Option<PreviewTargets>,
+    targets: [Option<PreviewTargets>; PREVIEWS],
 }
 
 unsafe fn signature(device: &ID3D12Device) -> Result<ID3D12RootSignature> {
@@ -312,9 +329,10 @@ fn element(
 }
 
 impl Previewer {
-    /// The picture that was drawn last, if there is one.
-    pub(super) fn picture(&self) -> Option<ID3D12Resource> {
-        self.targets.as_ref().map(|targets| targets.picture.clone())
+    /// The picture that was drawn last in `slot`, if there is one.
+    pub(super) fn picture(&self, slot: Slot) -> Option<ID3D12Resource> {
+        let targets = self.targets[slot as usize].as_ref();
+        targets.map(|targets| targets.picture.clone())
     }
 
     /// Makes the pipelines. A tree and its pictures are uploaded when it is
@@ -336,7 +354,7 @@ impl Previewer {
             textures: TexturePipe::new(device, &root)?,
             root,
             sky,
-            targets: None,
+            targets: Default::default(),
         })
     }
 }
@@ -357,16 +375,16 @@ impl Renderer {
             Preview::Model(model) => model.size,
             Preview::Texture(texture) => texture.size,
         };
-        if self
-            .preview
-            .targets
+        let slot = preview.slot();
+        let at = slot as usize;
+        if self.preview.targets[at]
             .as_ref()
             .is_some_and(|targets| targets.size == size)
         {
             return Ok(());
         }
         self.gpu.idle()?;
-        self.preview.targets = None;
+        self.preview.targets[at] = None;
         let [width, height] = size;
         let multisampled = |format, flags| {
             let mut desc = texture(width, height, format, flags);
@@ -399,13 +417,17 @@ impl Renderer {
         label(&picture, "Preview of an asset: picture", Category::Targets);
         self.gpu
             .device
-            .CreateRenderTargetView(&color, None, self.map.rtv.cpu(PREVIEW_RTV));
+            .CreateRenderTargetView(&color, None, self.map.rtv.cpu(PREVIEW_RTV + at));
         self.gpu
             .device
-            .CreateDepthStencilView(&depth, None, self.map.dsv.cpu(PREVIEW_DSV));
+            .CreateDepthStencilView(&depth, None, self.map.dsv.cpu(PREVIEW_DSV + at));
+        let shown = match slot {
+            Slot::Asset => Texture::Preview,
+            Slot::Tree => Texture::TreePreview,
+        };
         self.overlay
-            .set_texture(&self.gpu.device, &self.map.srv, Texture::Preview, &picture);
-        self.preview.targets = Some(PreviewTargets {
+            .set_texture(&self.gpu.device, &self.map.srv, shown, &picture);
+        self.preview.targets[at] = Some(PreviewTargets {
             size,
             color,
             _depth: depth,
@@ -429,7 +451,8 @@ impl Renderer {
             )?;
         }
         let previewer = &self.preview;
-        let Some(targets) = &previewer.targets else {
+        let at = preview.slot() as usize;
+        let Some(targets) = &previewer.targets[at] else {
             return Ok(());
         };
         let list = &self.gpu.list;
@@ -439,13 +462,13 @@ impl Renderer {
             // Only the size of the picture is read.
             Preview::Texture(texture) => Constants::new(
                 texture.size,
-                &OrbitCamera::framing(1.0),
+                &OrbitCamera::framing(1.0, 0.0),
                 &ViewSettings::default(),
             ),
         };
         let [width, height] = targets.size;
-        let target = self.map.rtv.cpu(PREVIEW_RTV);
-        let depth = self.map.dsv.cpu(PREVIEW_DSV);
+        let target = self.map.rtv.cpu(PREVIEW_RTV + at);
+        let depth = self.map.dsv.cpu(PREVIEW_DSV + at);
         list.OMSetRenderTargets(1, Some(&target), false, Some(&depth));
         list.ClearDepthStencilView(depth, D3D12_CLEAR_FLAG_DEPTH, CAMERA_DEPTH_CLEAR, 0, &[]);
         list.RSSetViewports(&[D3D12_VIEWPORT {

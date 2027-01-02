@@ -64,6 +64,17 @@ One file per material. The name of a material is the name of its file and may ch
 
 **Names that the library has** (`editor/import_names.rs`). Before it adds anything, an import from the interface lists, in a dialog of the Asset Library, the materials and textures that it would add under a name that the library has, whatever the letter case. A texture is named after its material and its slot (`Wood color`), not after the picture in the USD file. The dialog has one line for each, with its choice: **Existing**, the asset of the library, the default when it holds the same, or **New**, a new asset named after the model (`Chair Wood`), the default otherwise, which the model and its new materials then refer to. The tooltip of a line says whether the library holds the same. **New** always adds an asset from what the file holds, even if the library has the same elsewhere. A material added as new takes textures of its own from the file, and its textures can then be set back to **Existing** one by one. **All existing** and **All new** set every line. A material that is taken from the library keeps its own textures, so those that only it would wear are greyed. **Cancel** calls the whole import off, and nothing is written. A material that an import again keeps (below) is not asked about. In a material without a conflict, a texture whose name is free and that holds the same as one of another name is that texture, without a question.
 
+### Files read again
+
+A material that a model keeps when its file is read again (`import_names::refresh`) keeps its numbers, and takes the pictures of the file that changed, such as the leaves of a tree that was exported again with another tone. The model text records what the file held for each slot (`file_pictures`, the checksums of the pictures).
+
+* A texture takes the new picture only if it still holds what the file gave before: one whose picture was changed, or another texture chosen for the slot, stays. A model that was imported before this was recorded has its textures taken for unchanged if they came from a file of the same name.
+* The texture is written over, and keeps its identity, its name and its settings. If something else wears it and is not to have the same picture, the material gets a new texture instead.
+* A material that another model wears is not changed: this model gets a copy of it, named after the model, that wears the new pictures.
+* A slot that the file gains or loses is left as the material has it.
+
+The remarks of the model say what was taken.
+
 ## In the Asset Library (`editor/ui/material_panel.rs`, `editor/ui/material_preview.rs`)
 
 **Materials** is the fourth kind of the tree of assets. **Add > Material** makes one without textures. Renaming, copying and deleting work as for the other kinds; the question before a delete says how many models and trees refer to the material. A material is not dragged into the scene.

@@ -10,6 +10,7 @@ pub mod looks;
 pub mod rig;
 pub mod spec;
 
+use crate::collision::{self, Obstacles, Part};
 use glam::{Quat, Vec2, Vec3};
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
@@ -62,6 +63,9 @@ const BREAKING_M_S: f32 = 9.0;
 const BREAKING_SLIDE_M_S: f32 = 15.0;
 /// What the ground takes from a slide, in m/s².
 const FRICTION_M_S2: f32 = 6.0;
+/// A place of it that is suddenly this far under what is below has flown into the side of
+/// a rock.
+const MOST_SUNK_M: f32 = 1.0;
 /// Of the skids: four places each, and the tail skid.
 const SKIDS: usize = 9;
 /// Heights of the ground under the skids that differ by more are too steep to start on.
@@ -160,6 +164,11 @@ fn kept(up: f32) -> f32 {
 
 pub struct Helicopter {
     start: Start,
+    /// What around it is solid besides the ground: the trees that are near.
+    pub obstacles: Obstacles,
+    /// What of it runs into them: `spec::parts`, or those set by hand on its model,
+    /// with the discs of the rotors.
+    pub parts: Vec<Part>,
     position: Vec3,
     /// Of the fuselage, which may be any way up.
     attitude: Quat,
@@ -183,11 +192,13 @@ pub struct Helicopter {
 }
 
 impl Helicopter {
-    /// Starts as `start` says. `under` is what is below a place. A start on water or on a
-    /// steep slope is in the air instead.
+    /// Starts as `start` says. `under` is what is below a place. A start on water, on a
+    /// steep slope or among trees is in the air instead.
     pub fn new(start: Start, under: &impl Fn(Vec2) -> Under) -> Self {
         let mut helicopter = Self {
             start,
+            obstacles: Obstacles::default(),
+            parts: spec::parts().to_vec(),
             position: start.at,
             attitude: level(start.yaw),
             heading: start.yaw,
@@ -223,14 +234,18 @@ impl Helicopter {
         let low = grounds[..SKIDS - 1].iter().map(|under| under.height);
         let high = low.clone().fold(f32::MIN, f32::max);
         let steep = high - low.fold(f32::MAX, f32::min) > STEEPEST_START_M;
-        let flying = flying || steep || grounds.iter().any(|under| under.water);
+        let mut flying = flying || steep || grounds.iter().any(|under| under.water);
         if flying {
             self.position.y = at.y.max(under(plane).height + HOVER_START_M);
-            self.power = HOLD_POWER;
         } else {
             self.position.y += self.sunk(under).0;
-            self.power = 0.0;
         }
+        // Among trees it would be struck at once.
+        if self.struck().is_some() {
+            flying = true;
+            self.position.y = self.position.y.max(self.obstacles.top()) + HOVER_START_M;
+        }
+        self.power = if flying { HOLD_POWER } else { 0.0 };
         self.grounded = !flying;
         self.velocity = Vec3::ZERO;
         self.pending = Vec2::ZERO;
@@ -238,6 +253,13 @@ impl Helicopter {
         self.held = 0.0;
         self.time = 0.0;
         self.previous = self.stepped();
+    }
+
+    /// What of it a tree strikes, if any does.
+    fn struck(&self) -> Option<Part> {
+        (self.obstacles)
+            .struck(self.position, self.attitude, &self.parts)
+            .copied()
     }
 
     fn stepped(&self) -> Pose {
@@ -269,6 +291,16 @@ impl Helicopter {
         under: &impl Fn(Vec2) -> Under,
     ) -> bool {
         let seconds = seconds.clamp(0.0, MAX_CATCH_UP);
+        // The rocks are ground, which it lands on and strikes.
+        let rocks = self.obstacles.rocks.clone();
+        let under = &|at: Vec2| {
+            let below = under(at);
+            let height = collision::ground_with(&rocks, at, below.height, f32::MAX);
+            Under {
+                height,
+                water: below.water && height == below.height,
+            }
+        };
         if !self.grounded {
             // Moved back, the mouse raises the nose.
             self.pending += controls.mouse * (controls.sensitivity * TILT_PER_COUNT);
@@ -400,7 +432,7 @@ impl Helicopter {
             if sinking > BREAKING_M_S || sliding > BREAKING_SLIDE_M_S {
                 return Some(Crash::HardLanding);
             }
-            if !self.grounded && (self.attitude * Vec3::Y).y < TIPPED.cos() {
+            if deep > MOST_SUNK_M || !self.grounded && (self.attitude * Vec3::Y).y < TIPPED.cos() {
                 return Some(Crash::Struck);
             }
             self.position.y += deep;
@@ -421,12 +453,37 @@ impl Helicopter {
                 Crash::Struck
             });
         }
-        let hub = looks::hub();
+        let hub = spec::hub();
         let struck = (0..TIPS).any(|i| {
             let (sin, cos) = (TAU * i as f32 / TIPS as f32).sin_cos();
             in_ground(hub + spec::ROTOR_RADIUS_M * Vec3::new(sin, 0.0, cos)).is_some()
         });
-        struck.then_some(Crash::RotorStrike)
+        if struck {
+            return Some(Crash::RotorStrike);
+        }
+        self.struck().map(|part| match part {
+            Part::Disc { .. } => Crash::RotorStrike,
+            _ => Crash::Struck,
+        })
+    }
+
+    /// Gives it the parts set by hand on its model, with the discs of the rotors, or
+    /// back its own.
+    pub fn set_parts(&mut self, own: Option<Vec<Part>>) {
+        let discs = spec::parts()
+            .into_iter()
+            .filter(|part| matches!(part, Part::Disc { .. }));
+        self.parts = own.map_or_else(
+            || spec::parts().to_vec(),
+            |parts| parts.into_iter().chain(discs).collect(),
+        );
+    }
+
+    /// Adds the edges of what of it and around it is solid to `lines`.
+    pub fn outline(&self, lines: &mut Vec<[Vec3; 2]>) {
+        let pose = self.fuselage();
+        collision::outline_parts(pose.position, pose.rotation, &self.parts, lines);
+        self.obstacles.outline(pose.position, true, lines);
     }
 
     /// The pose of the fuselage between the last two physics steps.
@@ -499,6 +556,8 @@ impl Helicopter {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::models::rock;
+    use std::sync::Arc;
 
     const FRAME: f32 = 1.0 / 60.0;
 
@@ -597,6 +656,48 @@ mod tests {
             let nose = helicopter.attitude * Vec3::NEG_Z;
             assert!(nose.y * side * key < -0.3, "{side} {key} {nose}");
         }
+    }
+
+    /// A start among trees is in the air above them, and the rotor strikes a trunk that
+    /// it reaches.
+    #[test]
+    fn trees_strike_the_rotor_and_lift_a_start() {
+        let trunk = |x: f32| collision::Capsule {
+            from: Vec3::new(x, -1.0, 0.0),
+            to: Vec3::new(x, 20.0, 0.0),
+            radius: 0.2,
+        };
+        let mut helicopter = at(0.0, false);
+        helicopter.obstacles.trunks = vec![trunk(8.0)];
+        assert!(!fly(&mut helicopter, 1.0, NONE, Vec2::ZERO));
+        helicopter.obstacles.trunks = vec![trunk(6.0)];
+        assert_eq!(
+            helicopter.step(&Controls::default(), &flat),
+            Some(Crash::RotorStrike)
+        );
+        // Struck on its skids where it starts, it starts again above the tree.
+        assert!(fly(&mut helicopter, 0.1, NONE, Vec2::ZERO));
+        assert!(!fly(&mut helicopter, 1.0, NONE, Vec2::ZERO));
+        assert!(!helicopter.grounded && helicopter.position.y > 20.0);
+    }
+
+    /// A rock is ground on its top, and its side is struck.
+    #[test]
+    fn it_lands_on_a_rock_and_strikes_its_side() {
+        let level = rock::tests::block(Vec3::new(20.0, 6.0, 20.0), true);
+        let rock = Arc::new(rock::find(&level).unwrap());
+        let mut helicopter = at(20.0, true);
+        helicopter.obstacles.rocks = vec![collision::forest_boulder(rock, Vec3::ZERO, 1.0)];
+        helicopter.power = 0.45;
+        assert!(!fly(&mut helicopter, 20.0, NONE, Vec2::ZERO));
+        let skids = helicopter.position.y + spec::SKID_BOTTOM_Y;
+        assert!(helicopter.grounded && (skids - 6.0).abs() < 0.05, "{skids}");
+        // Flown level into it from beside, lower than its top.
+        helicopter.grounded = false;
+        helicopter.position = Vec3::new(40.0, 4.0, 0.0);
+        helicopter.velocity = Vec3::new(-20.0, 0.0, 0.0);
+        helicopter.power = HOLD_POWER;
+        assert!(fly(&mut helicopter, 2.0, NONE, Vec2::ZERO));
     }
 
     /// It takes off with W and lands with a little less than the power that holds it.

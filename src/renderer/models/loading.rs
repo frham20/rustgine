@@ -18,6 +18,8 @@ use crate::{
             MAX_MATERIALS,
         },
         picture::{level_count, with_levels, Content},
+        settings,
+        solid::{self, Collision, Found, Solids},
     },
     renderer::{layout::PICTURES_PER_MATERIAL, sampled_texture::upload_mips},
     textures::TextureFiles,
@@ -64,6 +66,11 @@ pub(super) struct GpuModel {
     pub bones: Vec<Bone>,
     /// For the clicks in the editor's view.
     pub solid: Solid,
+    /// What is found solid in the mesh, what the model says of it, and what a copy in
+    /// the forest has of it.
+    pub found: Found,
+    pub collision: Collision,
+    pub solids: Solids,
     pub levels: Vec<GpuLevel>,
     /// For each part of each level, in order, its level and its run of indices, as the
     /// culling of the forest reads them.
@@ -111,7 +118,8 @@ pub(super) enum Source {
 }
 
 pub(super) enum Loaded {
-    Model(ModelId, std::result::Result<Upload, String>),
+    /// Boxed, as it is far larger than the others.
+    Model(ModelId, std::result::Result<Box<Upload>, String>),
     Material(MaterialId, std::result::Result<MaterialUpload, String>),
     Texture(std::result::Result<Arc<GpuTexture>, String>),
 }
@@ -147,18 +155,26 @@ impl Loader {
                 };
                 let _tag = heap::tagged(tag);
                 let _zone = profiler::zone(kind);
-                let of_model = |model: std::result::Result<Model, String>| {
+                let of_model = |model: std::result::Result<Model, String>, collision: Collision| {
                     model.and_then(|model| {
-                        unsafe { upload(&device, model) }.map_err(|error| error.to_string())
+                        unsafe { upload(&device, model, collision) }
+                            .map_err(|error| error.to_string())
                     })
                 };
                 let mut textures = Vec::new();
                 let loaded = match source {
                     Source::File(id, path) => {
-                        let model = crate::cache::model(&path, cooked.as_deref());
-                        Loaded::Model(id, of_model(model.map(|(model, _)| model)))
+                        let loaded = settings::load(&path).and_then(|settings| {
+                            let built = crate::cache::build(&path, &settings, cooked.as_deref())?;
+                            of_model(Ok(built.model), settings.collision)
+                        });
+                        Loaded::Model(id, loaded.map(Box::new))
                     }
-                    Source::Made(model) => Loaded::Model(model.id, of_model(Ok(*model))),
+                    Source::Made(model) => {
+                        let id = model.id;
+                        let loaded = of_model(Ok(*model), Collision::default());
+                        Loaded::Model(id, loaded.map(Box::new))
+                    }
                     Source::Material(id, path, files) => Loaded::Material(
                         id,
                         materials::file::load(&path).map(|(_, material)| unsafe {
@@ -224,13 +240,13 @@ unsafe fn read_material(
     }
 }
 
-unsafe fn upload(device: &ID3D12Device, model: Model) -> Result<Upload> {
+unsafe fn upload(device: &ID3D12Device, model: Model, collision: Collision) -> Result<Upload> {
     let allocator: ID3D12CommandAllocator =
         device.CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT)?;
     let list: ID3D12GraphicsCommandList =
         device.CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, &allocator, None)?;
     let mut staging = Vec::new();
-    let model = record(device, &list, &mut staging, model)?;
+    let model = record(device, &list, &mut staging, model, collision)?;
     list.Close()?;
     Ok(Upload {
         model,
@@ -246,8 +262,13 @@ unsafe fn record(
     list: &ID3D12GraphicsCommandList,
     staging: &mut Vec<ID3D12Resource>,
     model: Model,
+    collision: Collision,
 ) -> Result<GpuModel> {
     let solid = Solid::new(&model.levels);
+    let found = (model.levels.first())
+        .map(|level| solid::find(level, model.max.y))
+        .unwrap_or_default();
+    let solids = found.solids(&collision);
     let mut parts: Vec<[u32; 3]> = (0..)
         .zip(&model.levels)
         .flat_map(|(at, level)| {
@@ -298,6 +319,9 @@ unsafe fn record(
         radius: (model.max - model.min).length() * 0.5,
         distances: model.distances,
         bones: model.bones,
+        found,
+        collision,
+        solids,
         solid,
         levels,
         part_table,

@@ -1,9 +1,10 @@
 //! The logic of the Jeep: it drives the vehicle of `crate::vehicle` with the keys, keeps
 //! the camera behind it or in its driver's seat, and brings the entity and its model along.
 
-use super::{Context, GameLogic, Played, Visitor};
+use super::{obstacles, Context, GameLogic, Played, Visitor};
 use crate::{
     camera::Lens,
+    collision::Obstacles,
     ecs::{
         component::Model,
         id::{EffectId, EntityId, ModelId},
@@ -21,6 +22,13 @@ use crate::{
 };
 use glam::{Mat4, Quat, Vec2, Vec3};
 
+/// Trunks whose foot is this far from the middle of the Jeep can meet it, and this many
+/// seconds of its speed farther.
+const REACH_M: f32 = 6.0;
+const AHEAD_SECONDS: f32 = 0.2;
+/// The farthest that a start is moved to be clear of the rocks, and by how much at a time.
+const CLEAR_M: f32 = 18.0;
+const CLEAR_STEP_M: f32 = 3.0;
 /// Km/h for a metre per second.
 const KMH: f32 = 3.6;
 /// The field of view in the cockpit.
@@ -76,6 +84,34 @@ impl Default for Jeep {
             driving: None,
         }
     }
+}
+
+/// The place to start at: `at`, or else the nearest one found around it with no rock
+/// under the Jeep, which one would throw.
+fn clear_of_rocks(context: &Context, floor: &Floor, at: Vec2, yaw: f32) -> Vec2 {
+    let mut obstacles = Obstacles::default();
+    let middle = Vec3::new(at.x, 0.0, at.y);
+    let reach = CLEAR_M + REACH_M;
+    obstacles::near(
+        context.models,
+        context.forest,
+        floor,
+        middle,
+        reach,
+        &mut obstacles,
+    );
+    let rings = 0..=(CLEAR_M / CLEAR_STEP_M) as usize;
+    let mut places = rings.flat_map(|ring| {
+        // The middle once, then eight places around, those behind first.
+        (0..if ring == 0 { 1 } else { 8 }).map(move |i| {
+            let turn = yaw + std::f32::consts::PI + i as f32 * std::f32::consts::FRAC_PI_4;
+            at + Vec2::new(turn.sin(), -turn.cos()) * (ring as f32 * CLEAR_STEP_M)
+        })
+    });
+    let ground = |xz| floor.drawn(xz);
+    places
+        .find(|&place| Vehicle::stands_clear(&obstacles.rocks, place, yaw, &ground))
+        .unwrap_or(at)
 }
 
 impl GameLogic for Jeep {
@@ -182,6 +218,7 @@ impl GameLogic for Jeep {
             (Vec2::new(at.x, at.z), way.x.atan2(-way.z))
         };
         let floor = Floor::new(context.map);
+        let at = clear_of_rocks(context, &floor, at, yaw);
         let mut vehicle = Vehicle::new(at, yaw, self.drop_m, &|xz| floor.drawn(xz));
         vehicle.tuning = Tuning {
             engine: self.engine,
@@ -223,7 +260,19 @@ impl GameLogic for Jeep {
             |player| controls(player.input),
         );
         let water = context.map.water_level;
+        let at = vehicle.position();
+        obstacles::near(
+            context.models,
+            context.forest,
+            &floor,
+            at,
+            REACH_M + vehicle.speed().abs() * AHEAD_SECONDS,
+            &mut vehicle.obstacles,
+        );
         vehicle.update(context.seconds, controls, &|xz| floor.drawn(xz), water);
+        if context.show_solids {
+            vehicle.outline(&mut context.shown.lines);
+        }
         let worn = (context.entity).and_then(|id| context.world.get::<Model>(id));
         let loaded = worn
             .and_then(|worn| worn.model)
@@ -231,7 +280,13 @@ impl GameLogic for Jeep {
         if rig.as_ref().is_some_and(|(of, _)| *of != loaded) {
             *rig = None;
         }
-        let (_, rig) = rig.get_or_insert_with(|| (loaded, rig_of(context.models, worn, *scale)));
+        let (_, rig) = rig.get_or_insert_with(|| {
+            let rig = rig_of(context.models, worn, *scale);
+            let own =
+                loaded.and_then(|(id, _)| obstacles::own_parts(context.models, id, rig.fit()));
+            vehicle.set_parts(own);
+            (loaded, rig)
+        });
         if let Some(player) = &mut context.player {
             if player.input.is_key_pressed(VK_C) {
                 chase.switch();

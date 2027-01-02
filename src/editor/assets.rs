@@ -9,7 +9,7 @@ use super::{
     EditorState,
 };
 use crate::{
-    biomes::biome::{Biome, BiomeTree, MAX_TREES},
+    biomes::biome::{Biome, BiomeTree, DEFAULT_BUSH_COVER, MAX_TREES, MAX_UNDERGROWTH},
     ecs::{
         component::{Effect, Logic, Value},
         id::{EffectId, MaterialId, ModelId, TextureId},
@@ -496,11 +496,8 @@ impl EditorState {
             .filter(|_| biome_follows)
         {
             if let Ok(biome) = library.open(&name) {
-                self.biomes.selected = self
-                    .biomes
-                    .selected
-                    .min(biome.trees.len().saturating_sub(1));
                 self.biomes.edited = biome;
+                self.biomes.clamp_selection();
             }
         }
     }
@@ -563,19 +560,36 @@ pub fn model_for(
     id: ModelId,
     density: f32,
 ) -> Result<BiomeTree, String> {
+    let name = name_in(biome, &biome.trees, MAX_TREES, "models", name)?;
     Ok(BiomeTree {
         density,
-        ..BiomeTree::new(&name_in(biome, name)?, id)
+        ..BiomeTree::new(&name, id)
     })
 }
 
-/// The name under which `biome` can take in one more model called `name`:
-/// "Pine", then "Pine 2".
-fn name_in(biome: &Biome, name: &str) -> Result<String, String> {
-    if biome.trees.len() >= MAX_TREES {
+/// A model of the library as the undergrowth of `biome` takes it in.
+pub fn bush_for(biome: &Biome, name: &str, id: ModelId) -> Result<BiomeTree, String> {
+    let bushes = &biome.undergrowth;
+    let what = "models in its undergrowth";
+    let name = name_in(biome, bushes, MAX_UNDERGROWTH, what, name)?;
+    Ok(BiomeTree {
+        density: DEFAULT_BUSH_COVER,
+        ..BiomeTree::new(&name, id)
+    })
+}
+
+/// The name under which the list `taken` of `biome`, of at most `most` `what`, can take
+/// in one more model called `name`: "Pine", then "Pine 2".
+fn name_in(
+    biome: &Biome,
+    taken: &[BiomeTree],
+    most: usize,
+    what: &str,
+    name: &str,
+) -> Result<String, String> {
+    if taken.len() >= most {
         return Err(format!(
-            "The biome {} already has {MAX_TREES} models, which is the most that a biome can \
-             have.",
+            "The biome {} already has {most} {what}, which is the most that a biome can have.",
             biome.name
         ));
     }
@@ -584,6 +598,6 @@ fn name_in(biome: &Biome, name: &str) -> Result<String, String> {
             1 => name.to_owned(),
             _ => format!("{name} {number}"),
         })
-        .find(|name| biome.trees.iter().all(|tree| tree.name != *name));
+        .find(|name| taken.iter().all(|tree| tree.name != *name));
     Ok(free.unwrap_or_default())
 }

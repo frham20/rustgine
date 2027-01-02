@@ -19,8 +19,14 @@ const LABEL_PADDING: f32 = 6.0;
 
 /// Draws the picture, and moves the camera with the mouse as the Orbit mode of the scene
 /// does. Returns whether the key that frames was pressed over it.
-pub fn show(sketch: &Sketch, area: &Area, pane: &mut Pane, camera: &mut OrbitCamera) -> bool {
-    area.show(sketch, Texture::Preview);
+pub fn show(
+    sketch: &Sketch,
+    area: &Area,
+    pane: &mut Pane,
+    picture: Texture,
+    camera: &mut OrbitCamera,
+) -> bool {
+    area.show(sketch, picture);
     let hovered = area.contains(sketch.mouse());
     let held = pane.input.orbiting;
     let wheel = if hovered || held {
