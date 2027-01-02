@@ -8,7 +8,7 @@ use super::{
     shared::Shared,
     timing::Section,
     world::World,
-    Guide, RenderMode, Renderer, RoadMark,
+    Guide, RenderMode, Renderer, RoadMark, TreePreview, SIDE_WINDOWS,
 };
 use crate::{
     camera::Camera,
@@ -49,14 +49,16 @@ pub struct SceneView<'a> {
 pub struct EditorFrame<'a> {
     /// What goes over the views of the main window, unless it is hidden.
     pub main: Option<&'a Picture>,
-    /// The same in the window of the Asset Library.
-    pub library: Option<&'a Picture>,
+    /// The same in the windows of the Asset Library and of the Tree Editor.
+    pub sides: [Option<&'a Picture>; SIDE_WINDOWS],
     /// The scene, which `Texture::View` shows.
     pub view: Option<SceneView<'a>>,
     /// The test patch of the biome editor, which `Texture::Patch` shows.
     pub patch: Option<SceneView<'a>>,
-    /// The tree or the model that `Texture::Preview` shows.
+    /// The model, material or texture that `Texture::Preview` shows.
     pub preview: Option<Preview<'a>>,
+    /// The tree that `Texture::TreePreview` shows.
+    pub tree: Option<TreePreview<'a>>,
     /// Where to save a picture of the main window.
     pub capture: Option<&'a Path>,
 }
@@ -120,19 +122,20 @@ impl Renderer {
     pub unsafe fn draw_editor(
         &mut self,
         frame: EditorFrame<'_>,
-        [main_glyphs, library_glyphs]: [&mut Glyphs; 2],
+        [main_glyphs, library_glyphs, tree_glyphs]: [&mut Glyphs; 1 + SIDE_WINDOWS],
     ) -> AppResult<bool> {
         let started = Instant::now();
         let EditorFrame {
             view,
             patch,
             preview,
+            tree,
             capture,
             ..
         } = frame;
         let main_display = self.window.display(self.hdr);
-        let library_display = self
-            .library
+        // The Asset Library is the first of the windows beside the scene.
+        let library_display = self.sides[0]
             .as_ref()
             .unwrap_or(&self.window)
             .display(self.hdr);
@@ -153,7 +156,8 @@ impl Renderer {
                     .set_texture(&self.gpu.device, heap, Texture::Patch, color);
             }
         }
-        if let Some(preview) = &preview {
+        let previews = [preview, tree.map(Preview::Tree)];
+        for preview in previews.iter().flatten() {
             self.fit_preview(preview)?;
         }
         let i = self.begin_frame(false)?;
@@ -164,10 +168,10 @@ impl Renderer {
             let models = &mut world.scene.models;
             models.receive(&self.gpu.device, &self.gpu.queue, &world.srv, i)?;
         }
-        let mut refining =
-            matches!(preview, Some(Preview::Model(_) | Preview::Texture(_))) && models.loading();
+        let mut refining = matches!(previews[0], Some(Preview::Model(_) | Preview::Texture(_)))
+            && models.loading();
         drop(receiving);
-        if let Some(preview) = &preview {
+        for preview in previews.iter().flatten() {
             let _zone = profiler::zone("Preview");
             let _gpu = self.gpu.timing.zone(&self.gpu.list, "Preview");
             self.record_preview(i, preview)?;
@@ -190,10 +194,13 @@ impl Renderer {
         let interface_gpu = self.gpu.timing.zone(&self.gpu.list, "Interface");
         let mut readback = None;
         if let Some(picture) = frame.main {
-            readback = self.compose(i, false, picture, main_glyphs, capture.is_some())?;
+            readback = self.compose(i, None, picture, main_glyphs, capture.is_some())?;
         }
-        if let Some(picture) = frame.library {
-            self.compose(i, true, picture, library_glyphs, false)?;
+        let glyphs = [library_glyphs, tree_glyphs];
+        for (side, (picture, glyphs)) in frame.sides.into_iter().zip(glyphs).enumerate() {
+            if let Some(picture) = picture {
+                self.compose(i, Some(side), picture, glyphs, false)?;
+            }
         }
         drop(interface_gpu);
         drop(interface);
@@ -203,8 +210,10 @@ impl Renderer {
             if frame.main.is_some() {
                 self.window.present()?;
             }
-            if let Some(library) = self.library.as_ref().filter(|_| frame.library.is_some()) {
-                library.present()?;
+            for (window, picture) in self.sides.iter().zip(frame.sides) {
+                if let Some(window) = window.as_ref().filter(|_| picture.is_some()) {
+                    window.present()?;
+                }
             }
         }
         self.end_frame(i)?;
@@ -235,21 +244,26 @@ impl Renderer {
         Ok(refining)
     }
 
-    /// Draws `picture` into the next back buffer of a window, that of the Asset Library if
-    /// `library` is set, and leaves it ready to be presented. Copies it out for a capture.
+    /// Draws `picture` into the next back buffer of a window, that of the scene or the one
+    /// at `side` beside it, and leaves it ready to be presented. Copies it out for a
+    /// capture.
     unsafe fn compose(
         &mut self,
         i: usize,
-        library: bool,
+        side: Option<usize>,
         picture: &Picture,
         glyphs: &mut Glyphs,
         capture: bool,
     ) -> AppResult<Option<Readback>> {
-        let window = match &self.library {
-            Some(window) if library => window,
-            None if library => return Ok(None),
-            _ => &self.window,
+        let window = match side {
+            None => &self.window,
+            Some(side) => match &self.sides[side] {
+                Some(window) => window,
+                None => return Ok(None),
+            },
         };
+        // The number of the window among those that are drawn: that of the scene is 0.
+        let number = side.map_or(0, |side| 1 + side);
         let (device, list) = (&self.gpu.device, &self.gpu.list);
         let target = window.begin(list);
         list.OMSetRenderTargets(1, Some(&target), false, None);
@@ -267,16 +281,16 @@ impl Renderer {
             device,
             list,
             &self.map.srv,
-            &mut slot.meshes[usize::from(library)],
+            &mut slot.meshes[number],
             &mut slot.staging,
-            usize::from(library),
+            number,
             picture,
             glyphs,
             window.size,
             gain,
         )?;
         // The calibration patches go over the interface, at their own nits.
-        let patches = if window.output.hdr && !library {
+        let patches = if window.output.hdr && side.is_none() {
             self.calibration.as_slice()
         } else {
             &[]

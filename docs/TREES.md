@@ -1,6 +1,6 @@
 # Trees
 
-The tree editor makes trees from a list of parameters: conifers (Pine, Spruce, Fir, Larch), broadleaves (Birch, Maple) and shrubs (Juniper, Willow, Dogwood, Blueberry, Rose, Sumac). It lives in the [Asset Library](EDITOR.md#asset-library-uilibraryrs), shows the tree in a preview, and exports it as `.usdz`. That file is all it makes: neither biomes nor maps refer to a tree of the editor. To grow one in a forest, import the export as a model and add the model to a biome ([BIOMES](BIOMES.md)).
+The tree editor makes trees from a list of parameters: conifers (Pine, Spruce, Fir, Larch), broadleaves (Birch, Maple) and shrubs (Juniper, Willow, Dogwood, Blueberry, Rose, Sumac). It has a window of its own, the [Tree Editor](EDITOR.md#tree-editor-uilibraryrs), shows the tree in a preview, and exports it as `.usdz`. That file is all it makes: neither biomes nor maps refer to a tree of the editor. To grow one in a forest, import the export as a model and add the model to a biome ([BIOMES](BIOMES.md)).
 
 ## Generation (`src/trees/`)
 
@@ -94,6 +94,7 @@ Drawn by the GPU: `renderer/preview/tree.rs` and `shaders/tree_preview.hlsl`, wi
 
 | Panel | File | Holds |
 |---|---|---|
+| Trees (left) | `library.rs` | The saved trees and their folders: see [Tree Editor](EDITOR.md#tree-editor-uilibraryrs) |
 | Preview (centre) | `tree_preview.rs` | The picture, the two labels over it, the toolbar above it |
 | Tree (right) | `tree_panel.rs` | Species (presets of trees and of shrubs, seed), Trunk or Stems (with its material), Crown (broadleaves) or Shape (shrubs), Branches (with their material), Foliage, Flowers and fruits (shrubs), the **Export .usdz...** button |
 
@@ -103,8 +104,8 @@ The status bar shows the tree (height, width, triangles, seed).
 
 * Preview: the shadow on the ground is a soft oval, not the silhouette of the tree; the ground is a checkerboard with squares of 1 m; the crown has no self-shadowing beyond `occlusion`; the roughness map is not used. The card picture has no smaller levels, so distant foliage can shimmer while the tree turns.
 * The pictures are remade on the CPU while a slider moves: about 60 ms for the needles and bark (release build). Broadleaf bunches of leaves are drawn for two shapes only and the leaves, flowers and fruits of shrubs are drawn by the program, each one way; the leaf pictures of the library are not used, and the limbs have no collar where they leave their parent.
-* The library has no thumbnails.
+* The list of the trees has no thumbnails.
 
 ## Planned
 
-Thumbnails in the library; other broadleaf species and leaf materials of the library; wind.
+Thumbnails in the list of the trees; other broadleaf species and leaf materials of the library; wind.

@@ -37,6 +37,7 @@ pub mod view_panel;
 mod visits;
 
 use super::{
+    assets::Asset,
     tools::{
         markers::{self, Click},
         model_pick, sculpt, spline_tool, transform_tool, visuals,
@@ -100,6 +101,34 @@ impl Workspace {
     }
 }
 
+/// A window beside that of the scene, which edits assets: the Asset Library, and the Tree
+/// Editor, which has the trees to itself.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Side {
+    Library = 0,
+    Trees = 1,
+}
+
+impl Side {
+    /// In the order of their numbers.
+    pub const ALL: [Self; 2] = [Self::Library, Self::Trees];
+
+    /// The window that lists and edits the assets of a kind.
+    pub fn of(workspace: Workspace) -> Self {
+        match workspace {
+            Workspace::Trees => Self::Trees,
+            _ => Self::Library,
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Library => "Asset Library",
+            Self::Trees => "Tree Editor",
+        }
+    }
+}
+
 /// An element of the scene, as the Scene panel lists it: the one that is selected
 /// is what the Properties panel shows.
 #[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
@@ -134,7 +163,10 @@ pub struct Shell {
     pub render_mode: RenderMode,
     /// Whether the status bar is shown.
     pub status_bar: bool,
+    /// What the window of the Asset Library shows.
     pub library: Library,
+    /// The same for the window of the Tree Editor.
+    pub tree_editor: Library,
     /// The element of the scene whose properties are shown.
     pub selection: SceneItem,
     /// The entity that `SceneItem::Entity` is.
@@ -187,7 +219,8 @@ impl Shell {
             orbit: Orbit::default(),
             render_mode: RenderMode::default(),
             status_bar: true,
-            library: Library::default(),
+            library: Library::new(Side::Library),
+            tree_editor: Library::new(Side::Trees),
             selection: SceneItem::default(),
             entity: None,
             entity_ui: Default::default(),
@@ -211,6 +244,27 @@ impl Shell {
             markers: Default::default(),
             ground_highlight: None,
         }
+    }
+
+    /// What one of the windows beside the scene shows.
+    pub fn side(&self, side: Side) -> &Library {
+        match side {
+            Side::Library => &self.library,
+            Side::Trees => &self.tree_editor,
+        }
+    }
+
+    pub fn side_mut(&mut self, side: Side) -> &mut Library {
+        match side {
+            Side::Library => &mut self.library,
+            Side::Trees => &mut self.tree_editor,
+        }
+    }
+
+    /// Asks for the window that edits the asset, with the asset open in it.
+    pub fn show_asset(&mut self, state: &mut EditorState, asset: Asset) {
+        let window = self.side_mut(Side::of(asset.workspace()));
+        window.show_asset(state, asset);
     }
 
     /// Puts the panels back where the editor opens them.

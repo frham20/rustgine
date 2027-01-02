@@ -7,7 +7,7 @@ use super::{
 };
 use crate::{
     editor::{material_library::PREVIEW_SPHERE, model_view::ModelView, EditorState},
-    interface::Sketch,
+    interface::{Sketch, Texture},
     renderer::Models,
 };
 use glam::Vec3;
@@ -25,7 +25,8 @@ pub fn draw(sketch: &Sketch, state: &mut EditorState, models: &Models, pane: &mu
     // The box of the sphere, which stands on the ground.
     let (min, max) = (Vec3::new(-1.0, 0.0, -1.0), Vec3::new(1.0, 2.0, 1.0));
     view.refresh(area.pixels, sketch.seconds, *PREVIEW_SPHERE, [min, max], 1);
-    if orbit::show(sketch, &area, pane, &mut view.camera) {
+    let picture = Texture::Preview;
+    if orbit::show(sketch, &area, pane, picture, &mut view.camera) {
         view.frame();
     }
     let bottom = if matches!(library.material(), Some(Err(_))) {

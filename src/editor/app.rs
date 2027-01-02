@@ -1,5 +1,5 @@
 //! The editor's frame loop, on the thread of the engine. It draws the main window and that
-//! of the Asset Library, while it is open.
+//! of the Asset Library and of the Tree Editor, while they are open.
 
 use super::{
     map_text,
@@ -7,11 +7,11 @@ use super::{
     mcp::{Context, Mcp},
     measure::Measure,
     persist::Persist,
-    shell::{Command, Link, OpenedLibrary, Places, Published},
+    shell::{Command, Link, OpenedWindow, Places, Published},
     ui::{
         self, file_menu,
         form::{Event, Ui},
-        library, material_panel, model_panel, texture_panel, tree_panel, view_panel, Shell,
+        library, material_panel, model_panel, texture_panel, tree_panel, view_panel, Shell, Side,
         Workspace,
     },
     EditorState, MapChange,
@@ -174,7 +174,8 @@ impl Marked {
 #[derive(Default)]
 struct Asked {
     close: bool,
-    library: Option<OpenedLibrary>,
+    /// The windows that the interface opened.
+    opened: Vec<OpenedWindow>,
 }
 
 impl Screen {
@@ -206,7 +207,7 @@ impl Screen {
                         shell.held = held;
                     }
                 }
-                Command::OpenLibrary(opened) => asked.library = Some(opened),
+                Command::OpenWindow(opened) => asked.opened.push(opened),
                 Command::Layouts(layouts) => {
                     if let Some(persist) = persist {
                         persist.layouts = layouts;
@@ -252,6 +253,14 @@ impl Screen {
     }
 }
 
+/// The windows of the editor, of which those beside the scene may be closed.
+fn handles(main: HWND, sides: &[Option<Screen>; 2]) -> [Option<HWND>; 3] {
+    let [library, trees] = sides
+        .each_ref()
+        .map(|open| open.as_ref().map(|open| open.hwnd));
+    [Some(main), library, trees]
+}
+
 /// The size of the client area in pixels, unless nothing of it is visible.
 unsafe fn visible_size(hwnd: HWND) -> AppResult<Option<[u32; 2]>> {
     let mut rect = RECT::default();
@@ -260,15 +269,16 @@ unsafe fn visible_size(hwnd: HWND) -> AppResult<Option<[u32; 2]>> {
     Ok(visible.then_some([rect.right as u32, rect.bottom as u32]))
 }
 
-/// Has the renderer draw in the window of the Asset Library too.
-unsafe fn open_library(opened: OpenedLibrary, renderer: &mut Renderer) -> AppResult<Screen> {
-    let OpenedLibrary {
+/// Has the renderer draw in a window beside that of the scene too.
+unsafe fn open_window(opened: OpenedWindow, renderer: &mut Renderer) -> AppResult<Screen> {
+    let OpenedWindow {
+        side,
         hwnd,
         link,
         commands,
     } = opened;
     let size = visible_size(hwnd)?.unwrap_or([1, 1]);
-    if let Err(error) = renderer.open_library(hwnd, size) {
+    if let Err(error) = renderer.open_side(side as usize, hwnd, size) {
         link.finish();
         return Err(error.into());
     }
@@ -420,19 +430,20 @@ pub unsafe fn run(host: Host, renderer: &mut Renderer) -> AppResult<()> {
     if let Some(persist) = persist.as_mut() {
         persist.load(hwnd, &mut shell, &mut state, renderer);
     }
-    // A capture has one window, which shows the library in place of the scene.
-    let mut alone = false;
+    // A capture has one window, which shows that of the asset in place of the scene.
+    let mut alone = None;
     if let Some((workspace, name)) = asked_workspace() {
-        shell.library.workspace = workspace;
+        let side = Side::of(workspace);
+        shell.side_mut(side).workspace = workspace;
         let mut assets = state.assets(workspace).into_iter();
         let asset = assets.find(|asset| {
             let wanted = name.as_ref();
             wanted.is_none_or(|name| state.asset_name(asset).eq_ignore_ascii_case(name))
         });
-        alone = capture.is_some();
+        alone = capture.is_some().then_some(side);
         match asset {
-            Some(asset) => shell.library.show_asset(&mut state, asset),
-            None => shell.library.show(),
+            Some(asset) => shell.show_asset(&mut state, asset),
+            None => shell.side_mut(side).show(),
         }
     }
     if let Some(measure) = measure.as_mut() {
@@ -448,9 +459,10 @@ pub unsafe fn run(host: Host, renderer: &mut Renderer) -> AppResult<()> {
     let mut mcp = Mcp::new(persist.is_some() && capture.is_none() && measure.is_none());
 
     let mut screen = Screen::new(hwnd, link.clone(), commands);
-    let mut library: Option<Screen> = None;
-    // Those of the main window and of the library, which may have another scale.
-    let glyphs = [(); 2].map(|()| RefCell::new(Glyphs::new()));
+    // The windows beside that of the scene, by `Side`.
+    let mut sides: [Option<Screen>; 2] = [None, None];
+    // Those of the main window and of the others, which may have another scale.
+    let glyphs = [(); 3].map(|()| RefCell::new(Glyphs::new()));
     let (mut frames, mut counted) = (0u32, Instant::now());
     let mut previous = Instant::now();
     let mut frame = 0u64;
@@ -479,37 +491,45 @@ pub unsafe fn run(host: Host, renderer: &mut Renderer) -> AppResult<()> {
             {
                 return Ok(());
             }
-            if let Some(opened) = asked.library {
+            for opened in asked.opened {
+                let side = opened.side;
                 if let Some(persist) = &persist {
-                    persist.restore_library(opened.hwnd);
+                    persist.restore_side(side, opened.hwnd);
                 }
-                match open_library(opened, renderer) {
-                    Ok(screen) => library = Some(screen),
+                match open_window(opened, renderer) {
+                    Ok(screen) => sides[side as usize] = Some(screen),
                     Err(error) => {
-                        let message = format!("The Asset Library could not open.\n\n{error}");
+                        let message = format!("The {} could not open.\n\n{error}", side.name());
                         state.files.report(message);
                     }
                 }
             }
-            if let Some(open) = &mut library {
-                if open.receive(&mut shell, &mut persist).close {
-                    // The edits stay, with the marks of what is not saved.
-                    if let Some(persist) = persist.as_mut() {
-                        let windows = [Some(hwnd), Some(open.hwnd)];
-                        persist.save(true, windows, &mut shell, &mut state, renderer);
-                    }
-                    renderer.close_library()?;
-                    open.link.finish();
-                    library = None;
-                    shell.library.pane = Default::default();
+            for side in Side::ALL {
+                let open = &mut sides[side as usize];
+                let closing = (open.as_mut())
+                    .is_some_and(|open| open.receive(&mut shell, &mut persist).close);
+                if !closing {
+                    continue;
                 }
+                // The edits stay, with the marks of what is not saved.
+                if let Some(persist) = persist.as_mut() {
+                    let windows = handles(hwnd, &sides);
+                    persist.save(true, windows, &mut shell, &mut state, renderer);
+                }
+                renderer.close_side(side as usize)?;
+                if let Some(open) = sides[side as usize].take() {
+                    open.link.finish();
+                }
+                shell.side_mut(side).pane = Default::default();
             }
             let size = visible_size(hwnd)?;
-            let library_size = match &library {
-                Some(library) => visible_size(library.hwnd)?,
-                None => None,
-            };
-            if size.is_none() && library_size.is_none() {
+            let mut side_sizes = [None; 2];
+            for (side_size, open) in side_sizes.iter_mut().zip(&sides) {
+                if let Some(open) = open {
+                    *side_size = visible_size(open.hwnd)?;
+                }
+            }
+            if size.is_none() && side_sizes.iter().all(Option::is_none) {
                 mcp.serve(Context {
                     state: &mut state,
                     shell: &mut shell,
@@ -538,8 +558,11 @@ pub unsafe fn run(host: Host, renderer: &mut Renderer) -> AppResult<()> {
             if let Some(size) = size {
                 renderer.refresh(size, screen.display_check.due(now))?;
             }
-            if let (Some(size), Some(library)) = (library_size, &mut library) {
-                renderer.refresh_library(size, library.display_check.due(now))?;
+            for side in Side::ALL {
+                let at = side as usize;
+                if let (Some(size), Some(open)) = (side_sizes[at], &mut sides[at]) {
+                    renderer.refresh_side(at, size, open.display_check.due(now))?;
+                }
             }
             drop(commands);
             let seconds = now.duration_since(previous).as_secs_f32();
@@ -582,50 +605,56 @@ pub unsafe fn run(host: Host, renderer: &mut Renderer) -> AppResult<()> {
                     playing: shell.playing.is_some(),
                     camera_mode: shell.camera_mode,
                     layout_resets: shell.layout_resets,
-                    library_requests: shell.library.requests,
+                    side_requests: Side::ALL.map(|side| shell.side(side).requests),
                     profiler_requests: shell.profiler_requests,
                     ..published
                 });
             }
-            if let Some(library) = &mut library {
-                let places = library.link.places();
-                shell.library.pane.scale = library.scale();
-                shell.library.pane.look = library.link.take_look();
-                shell.library.pane.rect = places.view.filter(|_| library_size.is_some());
-                if library.is_due(&places) || !library.events.is_empty() {
-                    let published = library.build(places, |ui| {
-                        library::panels(ui, &mut state, &mut shell);
+            for side in Side::ALL {
+                let at = side as usize;
+                let Some(open) = &mut sides[at] else {
+                    shell.side_mut(side).pane.rect = None;
+                    continue;
+                };
+                let places = open.link.places();
+                let pane = &mut shell.side_mut(side).pane;
+                pane.scale = open.scale();
+                pane.look = open.link.take_look();
+                pane.rect = places.view.filter(|_| side_sizes[at].is_some());
+                if open.is_due(&places) || !open.events.is_empty() {
+                    let published = open.build(places, |ui| {
+                        library::panels(ui, &mut state, &mut shell, side);
                     });
-                    library.link.publish(Published {
-                        workspace: shell.library.workspace,
-                        layout_resets: shell.library.layout_resets,
+                    open.link.publish(Published {
+                        workspace: shell.side(side).workspace,
+                        layout_resets: shell.side(side).layout_resets,
                         ..published
                     });
                 }
-            } else {
-                shell.library.pane.rect = None;
             }
             drop((panels, interface));
             let tools = profiler::zone("Views and tools");
-            if alone {
-                shell.library.pane.scale = shell.pane.scale;
-                shell.library.pane.rect = shell.pane.rect;
+            if let Some(side) = alone {
+                let (scale, rect) = (shell.pane.scale, shell.pane.rect);
+                let pane = &mut shell.side_mut(side).pane;
+                (pane.scale, pane.rect) = (scale, rect);
             } else {
                 let sketch = screen.sketch(shell.pane.scale, seconds, &glyphs[0]);
                 ui::views(&sketch, &mut state, &mut shell, renderer);
             }
-            let shows_library = alone || library.is_some();
-            if shows_library {
-                let (screen, glyphs) = match &library {
-                    Some(library) => (library, &glyphs[1]),
+            let shows = Side::ALL.map(|side| alone == Some(side) || sides[side as usize].is_some());
+            for side in Side::ALL.into_iter().filter(|&side| shows[side as usize]) {
+                let (screen, glyphs) = match &sides[side as usize] {
+                    Some(open) => (open, &glyphs[1 + side as usize]),
                     None => (&screen, &glyphs[0]),
                 };
-                let sketch = screen.sketch(shell.library.pane.scale, seconds, glyphs);
-                library::views(&sketch, &mut state, &mut shell.library, renderer, on_patch);
+                let window = shell.side_mut(side);
+                let sketch = screen.sketch(window.pane.scale, seconds, glyphs);
+                library::views(&sketch, &mut state, window, renderer, on_patch);
             }
             screen.input.next_frame();
-            if let Some(library) = &mut library {
-                library.input.next_frame();
+            for open in sides.iter_mut().flatten() {
+                open.input.next_frame();
             }
             shell.held = shell.held.take().filter(|held| !held.dropped);
             if playing && shell.playing.is_none() {
@@ -667,6 +696,7 @@ pub unsafe fn run(host: Host, renderer: &mut Renderer) -> AppResult<()> {
             models.extend(shell.dropping.clone());
             models.extend(shown.iter().flat_map(|shown| shown.models.iter().cloned()));
             let kind = shell.library.workspace;
+            let shows_library = shows[Side::Library as usize];
             let shows_preview = shows_library && shell.library.pane.rect.is_some();
             let previewed = (kind == Workspace::Models && shows_preview)
                 .then(|| state.models.selected())
@@ -698,7 +728,6 @@ pub unsafe fn run(host: Host, renderer: &mut Renderer) -> AppResult<()> {
                 .flatten();
             of_map.show_texture(looked_at);
             let preview = match kind {
-                Workspace::Trees if shows_preview => state.tree_editor.preview().map(Preview::Tree),
                 Workspace::Models => previewed
                     .and_then(|id| state.model_view.preview(id))
                     .map(Preview::Model),
@@ -718,33 +747,38 @@ pub unsafe fn run(host: Host, renderer: &mut Renderer) -> AppResult<()> {
                 }),
                 _ => None,
             };
+            // The tree of the Tree Editor, which has a window of its own.
+            let shows_tree = shows[Side::Trees as usize] && shell.tree_editor.pane.rect.is_some();
+            let tree = (shows_tree.then(|| state.tree_editor.preview())).flatten();
             let patch = library::patch_view(&shell.library, &state.biomes.camera, shell.animation)
                 .filter(|_| shows_library && on_patch && kind == Workspace::Biomes);
-            let pictures = [
-                size.map(|_| screen.picture.borrow()),
-                (library.as_ref())
-                    .filter(|_| library_size.is_some())
-                    .map(|library| library.picture.borrow()),
-            ];
-            let [main_glyphs, library_glyphs] = &glyphs;
+            let main_picture = size.map(|_| screen.picture.borrow());
+            let side_pictures = Side::ALL.map(|side| {
+                let at = side as usize;
+                let open = sides[at].as_ref().filter(|_| side_sizes[at].is_some());
+                open.map(|open| open.picture.borrow())
+            });
+            let [main_glyphs, library_glyphs, tree_glyphs] = &glyphs;
             drop(scene);
             let drawing = profiler::zone("Draw");
             let renderer_tag = heap::tagged(Tag::Renderer);
             refining = renderer.draw_editor(
                 EditorFrame {
-                    main: pictures[0].as_deref(),
-                    library: pictures[1].as_deref(),
+                    main: main_picture.as_deref(),
+                    sides: [side_pictures[0].as_deref(), side_pictures[1].as_deref()],
                     view: view_panel::scene_view(&shell, &camera, &lights, &models),
                     patch,
                     preview,
+                    tree,
                     capture: capture_now.or(shot),
                 },
                 [
                     &mut main_glyphs.borrow_mut(),
                     &mut library_glyphs.borrow_mut(),
+                    &mut tree_glyphs.borrow_mut(),
                 ],
             )?;
-            drop(pictures);
+            drop((main_picture, side_pictures));
             drop((drawing, renderer_tag));
             let files = profiler::zone("Files, imports and MCP requests");
             shell.lights_skipped = renderer.lights_skipped();
@@ -759,15 +793,22 @@ pub unsafe fn run(host: Host, renderer: &mut Renderer) -> AppResult<()> {
                 shell: &mut shell,
                 renderer,
             });
-            let owner = library.as_ref().map_or(hwnd, |library| library.hwnd);
-            let failed = tree_panel::perform(owner, &mut state)
-                .and(model_panel::perform(owner, &mut state))
+            let [owner, tree_owner] =
+                Side::ALL.map(|side| sides[side as usize].as_ref().map_or(hwnd, |open| open.hwnd));
+            if let Err(error) = tree_panel::perform(tree_owner, &mut state) {
+                if sides[Side::Trees as usize].is_some() {
+                    shell.tree_editor.error = Some(error);
+                } else {
+                    state.files.report(error);
+                }
+            }
+            let failed = model_panel::perform(owner, &mut state)
                 .and(material_panel::perform(owner, &mut state))
                 .and(texture_panel::perform(owner, &mut state))
                 .err();
             if let Some(error) = failed {
                 // An import can end once the library is closed.
-                if library.is_some() {
+                if sides[Side::Library as usize].is_some() {
                     shell.library.error = Some(error);
                 } else {
                     state.files.report(error);
@@ -855,7 +896,7 @@ pub unsafe fn run(host: Host, renderer: &mut Renderer) -> AppResult<()> {
                 return Ok(());
             }
             if let Some(persist) = persist.as_mut() {
-                let windows = [Some(hwnd), library.as_ref().map(|library| library.hwnd)];
+                let windows = handles(hwnd, &sides);
                 persist.save(false, windows, &mut shell, &mut state, renderer);
             }
             drop(after);
@@ -881,13 +922,15 @@ pub unsafe fn run(host: Host, renderer: &mut Renderer) -> AppResult<()> {
     })();
     // However the loop ended, the settings of this run are kept.
     if let Some(persist) = persist.as_mut() {
-        let windows = [Some(hwnd), library.as_ref().map(|library| library.hwnd)];
+        let windows = handles(hwnd, &sides);
         persist.save(true, windows, &mut shell, &mut state, renderer);
     }
-    if let Some(library) = library {
-        // Its window closes with the main one, which nothing draws in any more.
-        renderer.close_library()?;
-        library.link.finish();
+    for (at, open) in sides.into_iter().enumerate() {
+        if let Some(open) = open {
+            // Its window closes with the main one, which nothing draws in any more.
+            renderer.close_side(at)?;
+            open.link.finish();
+        }
     }
     result
 }

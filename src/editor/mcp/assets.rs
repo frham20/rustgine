@@ -561,7 +561,7 @@ pub fn show(context: &mut Context, args: Args) -> Answer {
     }
     // It is opened here, so that the library asks nothing.
     state.open_asset(&asset)?;
-    context.shell.library.show_asset(state, asset);
+    context.shell.show_asset(state, asset);
     Ok(Outcome::json(&json!({ "shown": true })))
 }
 

@@ -1,6 +1,6 @@
 //! Copies of the pictures that the editor shows, read back for the program itself.
 
-use super::{layout::SAMPLE_STATE, Renderer};
+use super::{layout::SAMPLE_STATE, preview::Slot, Renderer};
 use crate::{capture::Readback, gpu::transition};
 use windows::{core::Result, Win32::Graphics::Direct3D12::*};
 
@@ -11,8 +11,10 @@ pub enum Grabbed {
     Scene,
     /// The test patch of the biome editor.
     Patch,
-    /// The preview of a tree, a model, a material or a texture.
+    /// The preview of a model, a material or a texture.
     Preview,
+    /// The preview of a tree.
+    Tree,
 }
 
 /// A picture in display colours, three bytes a pixel, row after row from the top.
@@ -24,7 +26,7 @@ pub struct Pixels {
 impl Renderer {
     /// The picture, or `None` if no frame has drawn it.
     pub unsafe fn grab(&mut self, what: Grabbed) -> Result<Option<Pixels>> {
-        let library = self.library.as_ref().unwrap_or(&self.window);
+        let library = self.sides[0].as_ref().unwrap_or(&self.window);
         let (color, white) = match what {
             Grabbed::Scene => {
                 let white = self.window.display(self.hdr).interface_gain();
@@ -35,7 +37,8 @@ impl Renderer {
                 let view = self.patch.as_ref().and_then(|world| world.view.as_ref());
                 (view.map(|view| view.color.clone()), white)
             }
-            Grabbed::Preview => (self.preview.picture(), 0.0),
+            Grabbed::Preview => (self.preview.picture(Slot::Asset), 0.0),
+            Grabbed::Tree => (self.preview.picture(Slot::Tree), 0.0),
         };
         let Some(color) = color else {
             return Ok(None);

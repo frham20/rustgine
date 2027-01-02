@@ -1,5 +1,5 @@
-//! The bar under the menu bar, over the whole width of the window: Play, the Asset
-//! Library and the tools of the entities.
+//! The bar under the menu bar, over the whole width of the window: Play, the other
+//! windows of the editor and the tools of the entities.
 
 use super::{
     form::{Panel, Picture, Ui},
@@ -21,9 +21,14 @@ pub fn draw(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
             shell.library.show();
         }
         ui.tooltip(
-            "The window of the trees, the biomes and the models, to edit them and to drag them \
-             into the scene.",
+            "The window of the biomes, the models, the materials and the textures, to edit \
+             them and to drag them into the scene.",
         );
+        ui.same_line();
+        if ui.button("Tree Editor") {
+            shell.tree_editor.show();
+        }
+        ui.tooltip("The window of the trees and the shrubs, to grow them and to export them.");
         ui.same_line();
         if ui.button("Profiler") {
             shell.profiler_requests += 1;

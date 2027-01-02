@@ -1,4 +1,5 @@
-//! The windows of the editor: that of the scene, and the Asset Library. GPUI draws the
+//! The windows of the editor: that of the scene, the Asset Library and the Tree Editor.
+//! GPUI draws the
 //! panels, on the main thread, from the forms that the engine publishes (`ui::form`), and
 //! sends back what the user does to them. The engine draws the views on a thread of its own
 //! (`app`), in a layer of each window under the interface, which leaves them transparent.
@@ -17,16 +18,16 @@ mod splash;
 mod view;
 mod window;
 
-pub use link::{Command, Layouts, Link, OpenedLibrary, Places, Published};
+pub use link::{Command, Layouts, Link, OpenedWindow, Places, Published};
 
-use super::{app, measure::Measure, persist::Persist};
+use super::{app, measure::Measure, persist::Persist, ui::Side};
 use crate::{
     cli::Options,
     renderer::{Renderer, Surface},
     window::OwnedWindow,
     AppResult,
 };
-use editor::{Editor, LibraryWindow, MainWindow};
+use editor::{Editor, MainWindow, SideWindow};
 use gpui_kit::*;
 use splash::Splash;
 use std::{
@@ -45,7 +46,8 @@ use windows::Win32::{
 
 /// The interface units of the window when it opens.
 const WINDOW_SIZE: [f32; 2] = [1600.0, 1000.0];
-const LIBRARY_SIZE: [f32; 2] = [1200.0, 800.0];
+/// Of the Asset Library and of the Tree Editor.
+const SIDE_SIZE: [f32; 2] = [1200.0, 800.0];
 const PROFILER_SIZE: [f32; 2] = [1280.0, 860.0];
 /// The pixels of a capture.
 const CAPTURE_SIZE: [i32; 2] = [1920, 1200];
@@ -99,34 +101,40 @@ fn window_options(title: &'static str, [width, height]: [f32; 2], cx: &App) -> W
     }
 }
 
-/// Opens the window of the Asset Library, and hands it to the engine of the main one.
-fn open_library(
+/// Opens a window beside that of the scene, and hands it to the engine of the main one.
+fn open_side(
+    side: Side,
     main: MainWindow,
     cx: &mut App,
 ) -> Task<gpui_kit::Result<WindowHandle<base::Root>>> {
-    let looks = window_options("Rustgine  |  Asset Library", LIBRARY_SIZE, cx);
+    let title = match side {
+        Side::Library => "Rustgine  |  Asset Library",
+        Side::Trees => "Rustgine  |  Tree Editor",
+    };
+    let looks = window_options(title, SIDE_SIZE, cx);
     cx.open_window(looks, move |window, cx| {
         let (link, commands) = Link::new();
         let link = Arc::new(link);
         let hwnd = window::handle(window).unwrap_or_default();
         // The hook goes first, so that the engine misses no message.
         match unsafe { window::hook(hwnd, link.clone()) } {
-            Ok(()) => main.link.send(Command::OpenLibrary(OpenedLibrary {
+            Ok(()) => main.link.send(Command::OpenWindow(OpenedWindow {
+                side,
                 hwnd,
                 link: link.clone(),
                 commands,
             })),
             Err(error) => {
-                eprintln!("The Asset Library could not open: {error}");
+                eprintln!("The {} could not open: {error}", side.name());
                 link.finish();
             }
         }
-        *main.library.borrow_mut() = Some(LibraryWindow {
+        main.sides.borrow_mut()[side as usize] = Some(SideWindow {
             hwnd,
             link: link.clone(),
         });
         close_through(&link, window, cx);
-        let view = cx.new(|cx| Editor::library(main, hwnd, link, window, cx));
+        let view = cx.new(|cx| Editor::side(side, main, hwnd, link, window, cx));
         cx.new(|cx| base::Root::new(view, window, cx).bg(transparent_black()))
     })
 }
@@ -172,7 +180,7 @@ fn open(
         .as_ref()
         .map(|persist| persist.layouts.clone())
         .unwrap_or_default();
-    // The Asset Library does not outlive the main window.
+    // The other windows do not outlive the main one.
     let main = window.window_handle().window_id();
     cx.on_window_closed(move |cx, closed| {
         if closed == main {
@@ -209,7 +217,7 @@ fn open(
         hwnd: handle.unwrap_or_default(),
         link,
         layouts: Rc::new(RefCell::new(layouts)),
-        library: Rc::default(),
+        sides: Rc::default(),
     };
     let view = cx.new(|cx| Editor::new(main, engine, splash, window, cx));
     // The root would otherwise paint the background of the theme over the views.

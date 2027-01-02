@@ -10,6 +10,9 @@ use crate::{
 use windows::Win32::Graphics::Direct3D12::*;
 
 pub(super) const BUFFER_COUNT: usize = 2;
+/// The pictures of the previews that a frame can draw: an asset and a tree, each in a
+/// window of its own.
+pub(super) const PREVIEWS: usize = 2;
 pub(super) const COLOR_RTV: usize = 0;
 pub(super) const GBUFFER_RTV: usize = COLOR_RTV + 1;
 pub(super) const CLOUD_RTV: usize = GBUFFER_RTV + GBUFFER_FORMATS.len();
@@ -20,10 +23,10 @@ pub(super) const BLOOM_RTV: usize = WATER_RTV + 1;
 pub(super) const BLOOM_LEVELS: usize = 6;
 pub(super) const GOD_RAYS_RTV: usize = BLOOM_RTV + BLOOM_LEVELS;
 pub(super) const VIEW_RTV: usize = GOD_RAYS_RTV + 1;
-/// The multisampled target of the previews.
+/// The multisampled targets of the previews: that of the assets, then that of the tree.
 pub(super) const PREVIEW_RTV: usize = VIEW_RTV + 1;
 /// The motion of the scene, for the upscaling.
-pub(super) const MOTION_RTV: usize = PREVIEW_RTV + 1;
+pub(super) const MOTION_RTV: usize = PREVIEW_RTV + PREVIEWS;
 /// How far the march of each texel of the clouds went, and the texels that a frame marches.
 pub(super) const CLOUD_LIMIT_RTV: usize = MOTION_RTV + 1;
 pub(super) const CLOUD_FRESH_RTV: usize = CLOUD_LIMIT_RTV + 1;
@@ -44,10 +47,10 @@ pub(super) const DEPTH_DSV: usize = 0;
 pub(super) const SHADOW_DSV: usize = 1;
 /// The shadow map of what moves, after the cascades.
 pub(super) const MOVING_SHADOW_DSV: usize = SHADOW_DSV + SHADOW_CASCADES;
-/// The multisampled depth of the previews.
+/// The multisampled depth of the previews, in the order of `PREVIEW_RTV`.
 pub(super) const PREVIEW_DSV: usize = MOVING_SHADOW_DSV + 1;
 /// The depth at the size of the picture, when the scene is upscaled.
-pub(super) const PICTURE_DSV: usize = PREVIEW_DSV + 1;
+pub(super) const PICTURE_DSV: usize = PREVIEW_DSV + PREVIEWS;
 pub(super) const COLOR_SRV: usize = 0;
 pub(super) const SHADOW_SRV: usize = 1;
 /// The shadow map of what moves, bound with the cascades as one table.
