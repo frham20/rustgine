@@ -68,7 +68,7 @@ use crate::{
         Animation, CloudQuality, Effects, LookSettings, SceneOptions, TransparencySettings,
         WaterSettings,
     },
-    terrain::map::TerrainMap,
+    terrain::{map::TerrainMap, water::Water},
     upscale::UpscaleSettings,
     AppResult,
 };
@@ -357,15 +357,15 @@ impl Renderer {
         &mut self.map.scene.models
     }
 
-    /// The models of the entities and the copies of the forest of the scene, which Play
-    /// looks at together.
-    pub fn models_and_forest(&mut self) -> (&mut Models, Forest<'_>) {
+    /// The models of the entities, the copies of the forest of the scene and the water of
+    /// its lakes and rivers, which Play looks at together.
+    pub fn models_forest_and_water(&mut self) -> (&mut Models, Forest<'_>, Option<&Water>) {
         let scene = &mut self.map.scene;
         let forest = Forest {
             landscape: &scene.scenery,
             map: scene.terrain.map(),
         };
-        (&mut scene.models, forest)
+        (&mut scene.models, forest, scene.water.as_deref())
     }
 
     /// The models of the map and, while there is one, those of the test patch: each has

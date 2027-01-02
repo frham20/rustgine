@@ -2,7 +2,11 @@
 //! and the mouse, keeps the camera on it, and
 //! brings the entity and its model along.
 
-use super::{obstacles, Blast, Context, GameLogic, Played, Visitor};
+use super::{
+    obstacles,
+    terrain_effects::{TerrainEffects, Trails},
+    Blast, Context, GameLogic, Visitor,
+};
 use crate::{
     camera::Lens,
     ecs::{
@@ -18,7 +22,7 @@ use crate::{
         Input, MouseButton, VK_A, VK_C, VK_D, VK_DOWN, VK_LEFT, VK_RIGHT, VK_S, VK_UP, VK_V, VK_W,
     },
     scene::ModelInstance,
-    terrain::{floor::Floor, map::TerrainMap},
+    terrain::{floor::Floor, footing::Footing, map::TerrainMap},
     vfx::{Field, FieldKind},
 };
 use glam::{Mat4, Quat, Vec2, Vec3};
@@ -55,6 +59,8 @@ struct Flying {
     zoom: f32,
     /// The model that the helicopter has its parts from, and its load.
     fitted: Option<(ModelId, u64)>,
+    /// What the rotor raised of late.
+    trails: Trails,
 }
 
 pub struct Huey {
@@ -65,7 +71,7 @@ pub struct Huey {
     inverted: bool,
     turn_deg: f32,
     camera_m: f32,
-    downwash: Option<EffectId>,
+    downwash: TerrainEffects,
     crash: Option<EffectId>,
     flying: Option<Flying>,
 }
@@ -81,7 +87,7 @@ impl Default for Huey {
             inverted: false,
             turn_deg: 180.0,
             camera_m: DISTANCE_M,
-            downwash: None,
+            downwash: TerrainEffects::default(),
             crash: None,
             flying: None,
         }
@@ -169,8 +175,13 @@ impl GameLogic for Huey {
         );
         visitor.effect(
             "Downwash",
-            "Plays on the ground under the rotor, more as it comes near with power on.",
-            &mut self.downwash,
+            "Plays on the ground under the rotor, more as it comes near with power on, on \
+             the terrain types that have no effect of their own.",
+            &mut self.downwash.any,
+        );
+        self.downwash.own_params(
+            visitor,
+            "Plays under the rotor on this type of terrain, in place of Downwash.",
         );
         visitor.effect(
             "Crash effect",
@@ -232,6 +243,7 @@ impl GameLogic for Huey {
             lens: player.camera.lens,
             zoom: 0.0,
             fitted: None,
+            trails: Trails::default(),
         });
     }
 
@@ -321,23 +333,28 @@ impl GameLogic for Huey {
         wash(
             context,
             place,
-            &under,
+            &floor,
             flying.helicopter.power(),
-            self.downwash,
+            &self.downwash,
+            &mut flying.trails,
         );
     }
 }
 
 /// What the air that the rotor throws down does: it moves the particles around, and
-/// shows `effect` on a ring of the ground under the helicopter at `place`.
+/// shows on a ring of the ground under the helicopter at `place` the effect of the type of
+/// terrain at each place of it.
 fn wash(
     context: &mut Context,
     place: Vec3,
-    under: &impl Fn(Vec2) -> Under,
+    floor: &Floor,
     power: f32,
-    effect: Option<EffectId>,
+    effects: &TerrainEffects,
+    trails: &mut Trails,
 ) {
-    let ground = under(Vec2::new(place.x, place.z)).height;
+    let (map, water) = (context.map, context.water);
+    let met = |xz| Footing::at(map, water, xz, floor.drawn(xz));
+    let ground = met(Vec2::new(place.x, place.z)).height;
     let near = (1.0 - (place.y - ground) / WASH_HEIGHT_M).clamp(0.0, 1.0);
     let foot = place.with_y(ground);
     context.shown.fields.push(Field {
@@ -355,18 +372,16 @@ fn wash(
         radius_m: 2.0 * spec::ROTOR_RADIUS_M,
         strength: -WASH_M_S * power * near,
     });
-    if let Some(effect) = effect {
+    if !effects.is_none() {
         // The effect alone is lost in what the rotor blows around, so that it plays at
         // several places, with more births at each.
         for spot in 0..WASH_SPOTS {
             let angle = TAU * spot as f32 / WASH_SPOTS as f32;
             let xz = Vec2::new(foot.x, foot.z) + Vec2::from_angle(angle) * WASH_RING_M;
-            context.shown.effects.push(Played {
-                key: Played::key(context.entity, spot),
-                effect,
-                transform: Mat4::from_translation(Vec3::new(xz.x, under(xz).height, xz.y)),
-                rate: power * near * WASH_BIRTHS,
-            });
+            let footing = met(xz);
+            let at = Mat4::from_translation(Vec3::new(xz.x, footing.height, xz.y));
+            let effect = effects.of(footing.terrain, true);
+            trails.show(context, spot, at, effect, power * near * WASH_BIRTHS);
         }
     }
 }

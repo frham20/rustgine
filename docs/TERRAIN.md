@@ -82,6 +82,7 @@ Blades are generated on the GPU every frame around the camera: four LOD grids (c
 
 | Property | What it is |
 |---|---|
+| Type | What the ground is for the game: dirt (that of a new layer), grass, rocks, snow, ice, asphalt or water ([below](#terrain-type-terrainfootingrs)). It changes nothing of what is drawn |
 | Look | The checker, which every layer has until another is chosen, a plain colour, or a material of the library |
 | Repeat, tint | The metres that one repeat covers, and what multiplies the look (the colour itself of a plain one) |
 | Tiling, near detail, far detail | How the repeats of a material are hidden, and two materials laid over the layer at other scales ([below](#tiling-and-details)) |
@@ -94,6 +95,16 @@ Blades are generated on the GPU every frame around the camera: four LOD grids (c
 `groundSurfaceAt` (`geology.hlsli`) composes the shares: the checker is squares of half the repeat (1 m), white and grey under the tint of the layer, where the grey is lighter (0.6) and darker (0.2) by turns from one square of ten times that side (10 m) to the next and the white is the same everywhere, laid on the one plane of the world that the ground faces most (so a slope shows one grid, with a break where the plane changes) and averaged over each pixel; a material or a plain colour takes its colour, normals and roughness (`layerPictures` in `ground_layers.hlsli`, from three sides). Unless a layer has a detail, it looks the same near and far: far off, its pictures average to their mean colour in the mips, and nothing tints the ground by distance or by noise, so what varies over a single layer is its lighting. The land beyond the map takes the layers as the map does. A material that the library no longer has leaves the layer its checker. The metal and the cut out of a material are not used. Its [specular](RENDERING.md#specular) is, blended by the shares of the layers; that of the materials of the details is not.
 
 The rules read two RGBA8 maps with mips (`landforms.rs`; inner: the map; outer: `outer_span`), whose last channel is the water and its banks; the others are unused.
+
+### Terrain type (`terrain/footing.rs`)
+
+`Footing::at` says what the game meets at a place, its `TerrainType` and its height, in this order:
+
+1. **Water** where the sea, a lake or a river stands over the ground; the height is then that of the water, without the waves.
+2. On the **deck of a road**, what its surface stands for: asphalt is Asphalt, gravel is Rocks, dirt is Dirt. A shoulder, which looks like the ground around it, is of that ground.
+3. Else the type of the layer that covers the most of the ground there (`Ground::layer_at`), paint included.
+
+The logics of the Jeep and of the Huey ([LOGIC](LOGIC.md#a-game-session)) choose their effects by it. The physics of the vehicles does not read it yet.
 
 ### Tiling and details
 
@@ -151,7 +162,7 @@ A map is saved as two files: `Name.map.toml`, a text ([rules](CONTENT.md#text-fi
 | `[atmosphere]` | The keys of `Atmosphere::visit`. Absent for the default one |
 | `[ground]` | `paint`, set when the ground is painted. Absent when the ground is as a new map has it |
 | `[[ground.biomes]]` | The biomes of the ground, written with the layers: `slot` (0 to 7), `name` and the keys of a [`.biome.toml`](BIOMES.md#files) |
-| `[[ground.layers]]` | The whole stack from the bottom up, unless it is that of a new map: `slot` (0 to 15), `name`, `look` (`checker` or `color`; `meadow`, `forest_floor`, `earth`, `rock`, `scree` and `snow`, which earlier versions drew, are read as `checker`, with the repeat of a checker and, where the tint was white, that of a new map or layer) or `material` (the identity of a material, 16 hexadecimal digits), `repeat_m`, `tint`, `biome` (the `slot` of one of `ground.biomes`, absent for none), `automatic`, `amount`, `altitude`, and `slope` (each `[from, to, fade]`, absent where it bounds nothing), then the tables `tiling`, `near_detail` and `far_detail`, each absent where it is as a new layer has it ([above](#tiling-and-details)) |
+| `[[ground.layers]]` | The whole stack from the bottom up, unless it is that of a new map: `slot` (0 to 15), `name`, `type` (`dirt`, `grass`, `rocks`, `snow`, `ice`, `asphalt` or `water`; dirt if absent), `look` (`checker` or `color`; `meadow`, `forest_floor`, `earth`, `rock`, `scree` and `snow`, which earlier versions drew, are read as `checker`, with the repeat of a checker and, where the tint was white, that of a new map or layer) or `material` (the identity of a material, 16 hexadecimal digits), `repeat_m`, `tint`, `biome` (the `slot` of one of `ground.biomes`, absent for none), `automatic`, `amount`, `altitude`, and `slope` (each `[from, to, fade]`, absent where it bounds nothing), then the tables `tiling`, `near_detail` and `far_detail`, each absent where it is as a new layer has it ([above](#tiling-and-details)) |
 | `[planted]` | `trees`, a list of `[x, z, height]` with its species after it if one was picked (the slot of the biome times 8, plus the place of the tree), and `erased`, a list of `[x, z, radius]` |
 | `[[river_points]]` | `id`, `x`, `z`, `height` for one that is not on the ground, `width` and `depth` for factors other than 1 |
 | `[[river_courses]]` | `id`, `name`, `width_m`, `depth_m`, `bank_m`, `shore_m`, `slope`, `points` |

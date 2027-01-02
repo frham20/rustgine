@@ -37,6 +37,7 @@
 //! [[ground.layers]]         # the whole stack, from the bottom up
 //! slot = 3                  # what the paint knows the layer by
 //! name = "Rock"
+//! type = "rocks"            # what the game meets there
 //! look = "checker"          # or "color", else `material`
 //! repeat_m = 2.0
 //! tint = [0.3, 0.29, 0.28]
@@ -97,8 +98,8 @@ use crate::{
     terrain::{
         generator::hydrology::RiverParams,
         ground::{
-            Band, Detail, Ground, Layer, Look, Tiling, CHECKER_LOOK, DETAILS, LAYERS, MAX_BIOMES,
-            PLAIN_LOOK, REMOVED_LOOKS, REPEAT_M, RULES, TILING_METHODS,
+            Band, Detail, Ground, Layer, Look, TerrainType, Tiling, CHECKER_LOOK, DETAILS, LAYERS,
+            MAX_BIOMES, PLAIN_LOOK, REMOVED_LOOKS, REPEAT_M, RULES, TILING_METHODS,
         },
         map::TerrainMap,
         paint::Paint,
@@ -234,6 +235,7 @@ fn layer_table(layer: &Layer) -> Table {
     let mut table = Table::new();
     table["slot"] = text_file::integer(u32::from(layer.slot));
     table["name"] = text_file::text(&layer.name);
+    table["type"] = text_file::text(layer.terrain.key());
     match layer.look {
         Look::Material(id) => table["material"] = text_file::identity(id.bits()),
         Look::Checker => table["look"] = text_file::text(CHECKER_LOOK),
@@ -395,6 +397,13 @@ fn read_layer(mut table: Reader, ground: &Ground) -> Result<Layer, String> {
     let mut layer = Layer::new(slot as u8, name);
     // What a layer of a file does not say bounds nothing.
     layer.automatic = true;
+    if let Some(key) = table.text("type")? {
+        layer.terrain = TerrainType::from_key(key).ok_or_else(|| {
+            let known =
+                "\"dirt\", \"grass\", \"rocks\", \"snow\", \"ice\", \"asphalt\" or \"water\"";
+            table.wrong("type", known)
+        })?;
+    }
     let mut removed = false;
     if let Some((look, of_earlier_version)) = read_look(&mut table)? {
         layer.look = look;
@@ -1115,7 +1124,7 @@ mod tests {
     use crate::{
         ecs::id::MaterialId,
         terrain::{
-            ground::{TilingMethod, BASE_SLOT, FAR, SLOPE},
+            ground::{TerrainType, TilingMethod, BASE_SLOT, FAR, SLOPE},
             map::DirtyRect,
         },
     };
@@ -1141,6 +1150,7 @@ mod tests {
         });
         let mut track = Layer::new(9, "Track".to_owned());
         track.tint = [0.5, 0.25, 0.125];
+        track.terrain = TerrainType::Ice;
         track.biome = Some(5);
         track.tiling.method = TilingMethod::Hex;
         track.tiling.rotation_deg = 15.0;

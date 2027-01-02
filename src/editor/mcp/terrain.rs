@@ -22,7 +22,7 @@ use crate::{
     terrain::{
         generator::Preset,
         ground::{
-            Detail, DetailKind, Ground, Layer, Look, Tiling, CHECKER_LOOK, DETAILS,
+            Detail, DetailKind, Ground, Layer, Look, TerrainType, Tiling, CHECKER_LOOK, DETAILS,
             DETAIL_DISTANCE_RANGE, DETAIL_FADE_RANGE, DETAIL_RELIEF_RANGE, DETAIL_ROTATION_RANGE,
             LAYERS, PATCH_RANGE, PLAIN_LOOK, REPEAT_RANGE, RULES, TILE_ROTATION_RANGE,
             TILING_METHODS,
@@ -355,6 +355,7 @@ fn layer_value(state: &EditorState, layer: &Layer) -> Value {
     };
     let mut value = json!({
         "name": layer.name,
+        "type": layer.terrain.key(),
         "look": look,
         "material": material,
         "repeat_m": rounded(layer.repeat_m),
@@ -404,7 +405,8 @@ pub fn get_ground(context: &mut Context, args: Args) -> Answer {
 }
 
 /// The keys of a layer that `set_ground` takes, the names of the layers aside.
-const LAYER_KEYS: [&str; 12] = [
+const LAYER_KEYS: [&str; 13] = [
+    "type",
     "look",
     "material",
     "repeat_m",
@@ -502,6 +504,10 @@ fn set_detail(
 
 /// Changes a layer as `args` say.
 fn set_layer(state: &EditorState, layer: &mut Layer, args: Args) -> Result<(), String> {
+    if let Some(key) = args.text("type")? {
+        layer.terrain = TerrainType::from_key(key)
+            .ok_or_else(|| format!("There is no terrain type named {key}."))?;
+    }
     if let Some(name) = args.text("look")? {
         layer.look = match name {
             CHECKER_LOOK => Look::Checker,

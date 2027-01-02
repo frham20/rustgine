@@ -9,6 +9,7 @@ use crate::{
     interface::{Sketch, Texture, VK_ESCAPE},
     logic::{Session, Tick},
     renderer::{Forest, Guide, Models},
+    terrain::water::Water,
 };
 use glam::Vec2;
 
@@ -55,6 +56,7 @@ pub fn frame(
     shell: &mut Shell,
     models: &mut Models,
     forest: Forest,
+    water: Option<&Water>,
 ) {
     // No edit happens in the game, and no tool shows its brush.
     state.view = None;
@@ -68,6 +70,7 @@ pub fn frame(
         game.update(Tick {
             world: &mut state.entities,
             map: &state.map,
+            water,
             models,
             forest,
             seconds: sketch.seconds.min(0.1),

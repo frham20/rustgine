@@ -20,7 +20,7 @@ use crate::{
     terrain::ground::{
         Ground, Layer, Look, TilingMethod, DETAILS, DETAIL_DISTANCE_RANGE, DETAIL_FADE_RANGE,
         DETAIL_RELIEF_RANGE, DETAIL_ROTATION_RANGE, LAYERS, PATCH_RANGE, REPEAT_RANGE, RULES,
-        TILE_ROTATION_RANGE, TILING_METHODS,
+        TERRAIN_TYPES, TILE_ROTATION_RANGE, TILING_METHODS,
     },
 };
 
@@ -83,7 +83,8 @@ fn layers(ui: &Ui, state: &mut EditorState) {
         let biome = ground.biome_of(layer).map(|biome| biome.name.as_str());
         let lies = place_of(layer, place == 0);
         let help = format!(
-            "{worn}, {}, {lies}. {}",
+            "{}, {worn}, {}, {lies}. {}",
+            TERRAIN_TYPES[layer.terrain as usize].2,
             biome.map_or("no biome".to_owned(), |name| format!("biome {name}")),
             if place == 0 {
                 "The bottom of the stack: it covers all that the layers above leave."
@@ -249,6 +250,7 @@ fn reset(layer: &Layer) -> Layer {
     Layer {
         slot: layer.slot,
         name: layer.name.clone(),
+        terrain: layer.terrain,
         biome: layer.biome,
         ..new
     }
@@ -264,6 +266,16 @@ fn look(ui: &Ui, state: &mut EditorState, shell: &mut Shell) {
     let column = value_column(ui, &["Automatic"]);
     label(ui, column, "Name");
     ui.field(&format!("##layer_name{slot}"), "Name", &mut layer.name);
+    label(ui, column, "Type");
+    let names = TERRAIN_TYPES.map(|(_, _, name)| name);
+    let mut chosen = layer.terrain as usize;
+    ui.combo(&format!("##layer_terrain{slot}"), &mut chosen, &names);
+    tooltip(
+        ui,
+        "What the ground is for the game, whatever it looks like: the Jeep and the \
+         helicopter raise the effect of this type.",
+    );
+    layer.terrain = TERRAIN_TYPES[chosen].0;
     look_choice(ui, state, shell, layer, column);
     label(ui, column, "Repeat");
     {

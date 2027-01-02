@@ -1,18 +1,22 @@
 //! The logic of the Jeep: it drives the vehicle of `crate::vehicle` with the keys, keeps
 //! the camera behind it or in its driver's seat, and brings the entity and its model along.
 
-use super::{obstacles, Context, GameLogic, Played, Visitor};
+use super::{
+    obstacles,
+    terrain_effects::{TerrainEffects, Trails},
+    Context, GameLogic, Visitor,
+};
 use crate::{
     camera::Lens,
     collision::Obstacles,
     ecs::{
         component::Model,
-        id::{EffectId, EntityId, ModelId},
+        id::{EntityId, ModelId},
         transform::Transform,
     },
     interface::{Input, VK_A, VK_C, VK_D, VK_S, VK_SPACE, VK_W},
     renderer::Models,
-    terrain::floor::Floor,
+    terrain::{floor::Floor, footing::Footing},
     vehicle::{
         chase::{Chase, DISTANCE_M, DRIVER_EYE},
         looks,
@@ -47,6 +51,8 @@ struct Driving {
     /// The rig of the model that the entity wears, with that model and its load: it is
     /// made again only when they change.
     rig: Option<(Option<(ModelId, u64)>, Rig)>,
+    /// The dust that the rear wheels raised of late.
+    trails: Trails,
 }
 
 pub struct Jeep {
@@ -61,7 +67,7 @@ pub struct Jeep {
     top_kmh: f32,
     stability_control: bool,
     camera_m: f32,
-    dust: Option<EffectId>,
+    dust: TerrainEffects,
     driving: Option<Driving>,
 }
 
@@ -80,7 +86,7 @@ impl Default for Jeep {
             top_kmh: (tuning.top_speed * KMH).round(),
             stability_control: tuning.stability_control,
             camera_m: DISTANCE_M,
-            dust: None,
+            dust: TerrainEffects::default(),
             driving: None,
         }
     }
@@ -191,9 +197,15 @@ impl GameLogic for Jeep {
         );
         visitor.effect(
             "Dust",
-            "Plays under the rear wheels, more as the Jeep goes faster. The Dust template \
-             of the Asset Library is made for it.",
-            &mut self.dust,
+            "Plays under the rear wheels, more as the Jeep goes faster, on the terrain types \
+             that have no effect of their own, water aside. The Dust template of the Asset \
+             Library is made for it.",
+            &mut self.dust.any,
+        );
+        self.dust.own_params(
+            visitor,
+            "Plays under a rear wheel on this type of terrain, in place of Dust. Without one, \
+             Dust plays, except on water, where nothing does.",
         );
     }
 
@@ -237,6 +249,7 @@ impl GameLogic for Jeep {
             scale,
             lens,
             rig: None,
+            trails: Trails::default(),
         });
     }
 
@@ -247,6 +260,7 @@ impl GameLogic for Jeep {
             scale,
             lens,
             rig,
+            trails,
         }) = &mut self.driving
         else {
             return;
@@ -304,33 +318,34 @@ impl GameLogic for Jeep {
             };
         }
         show(context, vehicle, worn, rig);
-        if let Some(effect) = self.dust {
-            raise_dust(context, vehicle, effect, &|xz| floor.drawn(xz), water);
+        if !self.dust.is_none() {
+            raise_dust(context, vehicle, &self.dust, trails, &|xz| floor.drawn(xz));
         }
     }
 }
 
-/// Shows `effect` where each rear tire touches dry ground.
+/// Shows where each rear tire touches the ground or the water over it the effect of the
+/// type of terrain there.
 fn raise_dust(
     context: &mut Context,
     vehicle: &Vehicle,
-    effect: EffectId,
+    effects: &TerrainEffects,
+    trails: &mut Trails,
     ground: &impl Fn(Vec2) -> f32,
-    water: f32,
 ) {
     let [slow, fast] = DUST_M_S;
     let rate = ((vehicle.speed().abs() - slow) / (fast - slow)).clamp(0.0, 1.0);
     let turn = Quat::from_rotation_y(-vehicle.yaw().unwrap_or_default());
-    for (slot, contact) in (0u64..).zip(vehicle.rear_contacts(ground)) {
-        let dry = contact.filter(|at| at.y >= water);
-        // It stays where the tire last was, for what is in the air to go on.
-        let at = dry.unwrap_or_else(|| vehicle.position());
-        context.shown.effects.push(Played {
-            key: Played::key(context.entity, slot),
-            effect,
-            transform: Mat4::from_rotation_translation(turn, at),
-            rate: if dry.is_some() { rate } else { 0.0 },
+    for (spot, contact) in (0u64..).zip(vehicle.rear_contacts(ground)) {
+        let met = contact.map(|at| {
+            let xz = Vec2::new(at.x, at.z);
+            let footing = Footing::at(context.map, context.water, xz, at.y);
+            (footing.terrain, at.with_y(footing.height))
         });
+        let effect = met.and_then(|(terrain, _)| effects.of(terrain, false));
+        let at = met.map_or_else(|| vehicle.position(), |(_, at)| at);
+        let place = Mat4::from_rotation_translation(turn, at);
+        trails.show(context, spot, place, effect, rate);
     }
 }
 

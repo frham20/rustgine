@@ -9,6 +9,7 @@ mod jeep;
 mod obstacles;
 mod session;
 mod spin;
+mod terrain_effects;
 
 pub use session::{Blast, Played, Session, Shown, Tick};
 
@@ -21,7 +22,7 @@ use crate::{
     },
     interface::Input,
     renderer::{Forest, Models},
-    terrain::map::TerrainMap,
+    terrain::{map::TerrainMap, water::Water},
 };
 use glam::Vec2;
 
@@ -78,6 +79,8 @@ pub struct Context<'a> {
     /// The scene, which is put back when the game ends.
     pub world: &'a mut World,
     pub map: &'a TerrainMap,
+    /// The water of the lakes and rivers of the map, if it has any.
+    pub water: Option<&'a Water>,
     /// The models that the renderer has.
     pub models: &'a mut Models,
     /// The copies that the forest has sown.

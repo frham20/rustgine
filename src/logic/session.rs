@@ -11,7 +11,7 @@ use crate::{
     interface::{Input, VK_F3},
     renderer::{Forest, Models},
     scene::ModelInstance,
-    terrain::map::TerrainMap,
+    terrain::{map::TerrainMap, water::Water},
     vfx,
 };
 use glam::{Mat4, Vec2, Vec3};
@@ -65,6 +65,8 @@ impl Played {
 pub struct Tick<'a> {
     pub world: &'a mut World,
     pub map: &'a TerrainMap,
+    /// The water of the lakes and rivers of the map, if it has any.
+    pub water: Option<&'a Water>,
     pub models: &'a mut Models,
     pub forest: Forest<'a>,
     pub seconds: f32,
@@ -154,6 +156,7 @@ impl Session {
                 entity: running.entity,
                 world: &mut *tick.world,
                 map: tick.map,
+                water: tick.water,
                 models: &mut *tick.models,
                 forest: tick.forest,
                 show_solids: self.show_solids,

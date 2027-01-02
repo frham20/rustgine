@@ -237,6 +237,16 @@ impl Water {
         self.field.at(x as usize, z as usize)
     }
 
+    /// The level of the water over the sample of `map` that is the nearest to `p`, if any.
+    pub fn level_at(&self, map: &TerrainMap, p: Vec2) -> Option<f32> {
+        let sample = (p / map.step_m + 0.5 * map.cells as f32).round();
+        if sample.min_element() < 0.0 || sample.max_element() > map.cells as f32 {
+            return None;
+        }
+        self.at(sample.x as u32, sample.y as u32)
+            .map(|(level, _)| level)
+    }
+
     /// The blocks of `TILE` samples a side of the map that hold water.
     pub fn wet_tiles(&self) -> impl Iterator<Item = UVec2> + '_ {
         self.field.wet_tiles()

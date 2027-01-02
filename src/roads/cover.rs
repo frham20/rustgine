@@ -5,6 +5,7 @@
 
 use super::{
     carve::UNDER_M,
+    network::Surface,
     shape::{Line, Node},
 };
 use glam::{IVec2, UVec2, Vec2};
@@ -105,12 +106,16 @@ pub struct Cover {
     /// Where the pieces of each square start, and the end of the last ones.
     starts: Vec<u32>,
     pieces: Vec<Piece>,
+    /// What each of `pieces` is made of, which the shader has no use for.
+    surfaces: Vec<Surface>,
 }
 
 impl Cover {
     pub(super) fn new(lines: &[Line], nodes: &[Node]) -> Self {
         let mut all: Vec<Piece> = Vec::new();
+        let mut made_of: Vec<Surface> = Vec::new();
         for line in lines {
+            made_of.extend(line.stations.windows(2).map(|_| line.surface));
             all.extend(line.stations.windows(2).map(|pair| Piece {
                 from: pair[0].at,
                 to: pair[1].at,
@@ -121,6 +126,7 @@ impl Cover {
             }));
         }
         for node in nodes {
+            made_of.extend(std::iter::repeat_n(node.surface, node.rim.len()));
             all.extend((0..node.rim.len()).map(|i| {
                 let (a, b) = (&node.rim[i], &node.rim[(i + 1) % node.rim.len()]);
                 Piece {
@@ -161,9 +167,11 @@ impl Cover {
         // The pieces of a square stay in the order of the roads.
         let mut next = starts.clone();
         cover.pieces = vec![all[0]; placed.len()];
+        cover.surfaces = vec![made_of[0]; placed.len()];
         for (tile, i) in placed {
             let to = &mut next[tile as usize];
             cover.pieces[*to as usize] = all[i as usize];
+            cover.surfaces[*to as usize] = made_of[i as usize];
             *to += 1;
         }
         cover.starts = starts;
@@ -238,6 +246,23 @@ impl Cover {
             .map(|((distance, _, y), shoulder)| {
                 y - UNDER_M * distance.max(0.0) / shoulder.max(1e-3)
             })
+    }
+
+    /// What the deck at `p` is made of, if `p` is on one. The shoulders, which look like
+    /// the ground around them, are not part of it.
+    pub fn surface(&self, p: Vec2) -> Option<Surface> {
+        if self.pieces.is_empty() {
+            return None;
+        }
+        (self.tiles_of(p, p))
+            .flat_map(|tile| {
+                let tile = tile as usize;
+                self.starts[tile] as usize..self.starts[tile + 1] as usize
+            })
+            .map(|i| (self.pieces[i].deck(p), self.surfaces[i]))
+            .filter(|&((distance, ..), _)| distance <= 0.0)
+            .min_by(|(a, _), (b, _)| a.1.total_cmp(&b.1))
+            .map(|(_, surface)| surface)
     }
 
     /// The squares as the shader reads them: the origin, the side of a square, how many

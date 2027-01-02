@@ -97,7 +97,7 @@ A window of the editor with the times of the GPU and of the CPU and the memory, 
 | Feature | Where | Page |
 |---|---|---|
 | Sculpt brushes, undo/redo | `editor/tools/` | [EDITOR](EDITOR.md) |
-| Materials of the ground: one stack of layers with the same look and placement settings, and a brush for any of them | `terrain/ground.rs`, `terrain/paint.rs`, `renderer/ground.rs`, `editor/ui/ground_panel.rs` | [TERRAIN](TERRAIN.md#ground-materials-terraingroundrs-renderergroundrs-ground_stackhlsli) |
+| Materials of the ground: one stack of layers with the same look and placement settings, and a brush for any of them; each layer has a terrain type (dirt, grass, rocks, snow, ice, asphalt, water), by which the Jeep and the Huey choose their effects | `terrain/ground.rs`, `terrain/footing.rs`, `terrain/paint.rs`, `renderer/ground.rs`, `editor/ui/ground_panel.rs` | [TERRAIN](TERRAIN.md#ground-materials-terraingroundrs-renderergroundrs-ground_stackhlsli) |
 | Plant and erase models of the biomes by hand | `editor/tools/tree_tool.rs`, `terrain/trees.rs` | [EDITOR](EDITOR.md) |
 | Roads: draw, connect, level ground under them | `roads/`, `editor/tools/spline_tool.rs` | [ROADS](ROADS.md) |
 | Rivers: draw, connect, channel and water, width, depth and banks | `rivers/`, `editor/tools/spline_tool.rs` | [RIVERS](RIVERS.md) |

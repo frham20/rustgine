@@ -1,4 +1,5 @@
 pub mod floor;
+pub mod footing;
 pub mod generator;
 pub mod ground;
 pub mod ground_sample;

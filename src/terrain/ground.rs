@@ -22,6 +22,44 @@ pub const PLAIN_LOOK: &str = "color";
 /// The keys of the looks of earlier versions, which the program no longer draws.
 pub const REMOVED_LOOKS: [&str; 6] = ["meadow", "forest_floor", "earth", "rock", "scree", "snow"];
 
+/// What the ground of a layer is for the game, whatever it looks like: what a tire or
+/// the wash of a rotor meets there.
+#[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
+pub enum TerrainType {
+    #[default]
+    Dirt,
+    Grass,
+    Rocks,
+    Snow,
+    Ice,
+    Asphalt,
+    Water,
+}
+
+/// The types, with the keys that files and tools call them and their names, in the order
+/// of `TerrainType`.
+pub const TERRAIN_TYPES: [(TerrainType, &str, &str); 7] = [
+    (TerrainType::Dirt, "dirt", "Dirt"),
+    (TerrainType::Grass, "grass", "Grass"),
+    (TerrainType::Rocks, "rocks", "Rocks"),
+    (TerrainType::Snow, "snow", "Snow"),
+    (TerrainType::Ice, "ice", "Ice"),
+    (TerrainType::Asphalt, "asphalt", "Asphalt"),
+    (TerrainType::Water, "water", "Water"),
+];
+
+impl TerrainType {
+    /// What files and tools call it.
+    pub fn key(self) -> &'static str {
+        TERRAIN_TYPES[self as usize].1
+    }
+
+    pub fn from_key(key: &str) -> Option<Self> {
+        let found = TERRAIN_TYPES.iter().find(|(_, known, _)| *known == key);
+        found.map(|&(terrain, ..)| terrain)
+    }
+}
+
 /// What a layer looks like.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Look {
@@ -300,6 +338,7 @@ pub type GrassLooks = [Option<GrassLook>; MAX_BIOMES];
 pub struct Layer {
     pub slot: u8,
     pub name: String,
+    pub terrain: TerrainType,
     pub look: Look,
     /// The metres that one repeat of the look covers.
     pub repeat_m: f32,
@@ -326,6 +365,7 @@ impl Layer {
         Self {
             slot,
             name: name.to_owned(),
+            terrain: TerrainType::Dirt,
             look: Look::Checker,
             repeat_m: REPEAT_M,
             tint,

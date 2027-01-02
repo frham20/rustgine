@@ -281,7 +281,8 @@ pub fn list_all() -> Value {
         entries.extend(asset_values());
         properties(entries)
     };
-    let layer_keys = "\"look\" (checker, the look of a new layer: 1 m squares under the tint, the grey ones lighter and darker by turns every 10 m; or color), \
+    let layer_keys = "\"type\" (what the ground is for the game: dirt, the type of a new layer, \
+                      grass, rocks, snow, ice, asphalt or water), \"look\" (checker, the look of a new layer: 1 m squares under the tint, the grey ones lighter and darker by turns every 10 m; or color), \
                       \"material\" (library material name, or null), \"repeat_m\" (metres of one \
                       repeat, 0.25 to 64), \"tint\" ([r, g, b] linear), \"biome\" (name of a biome of \
                       the map or of the library, whose grass, plants and models grow on the \

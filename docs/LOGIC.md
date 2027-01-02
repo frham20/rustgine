@@ -9,15 +9,16 @@ A logic is code of the game that runs an entity while Play does. It is written i
 | `logic/jeep.rs` | the Jeep: the vehicle of [VEHICLE](VEHICLE.md), the keys, the camera, the model |
 | `logic/biplane.rs` | the biplane: the airplane of [AIRPLANE](AIRPLANE.md), the keys, the mouse, the camera, the model |
 | `logic/huey.rs` | the Huey: the helicopter of [HELICOPTER](HELICOPTER.md), the keys, the mouse, the cameras, the model |
+| `logic/terrain_effects.rs` | the effects of a logic by terrain type |
 | `logic/spin.rs` | turns its entity: the simplest one |
 
 ## The logics
 
 | Name | Parameters (default) |
 |---|---|
-| Jeep | Driven (yes), Start at the camera (yes), Drop height (0.7 m), Engine torque, Tire grip, Brake force and Spring rate (factors, 1), Steering lock (36°), Top speed (160 km/h), Stability control (yes), Camera distance (7 m), Dust (none) |
+| Jeep | Driven (yes), Start at the camera (yes), Drop height (0.7 m), Engine torque, Tire grip, Brake force and Spring rate (factors, 1), Steering lock (36°), Top speed (160 km/h), Stability control (yes), Camera distance (7 m), Dust (none), On dirt to On water (none, [below](#effects-by-terrain-type)) |
 | Biplane | Flown (yes), Start at the camera (yes), Height (500 m), Start speed (198 km/h), Engine power and Engine effects (factors, 1), Mouse sensitivity (1), Stick centering (1.5), Inverted mouse (no), Model turn (180°), Camera distance (18 m), Crash effect (none) |
-| Huey | Flown (yes), Start at the camera (yes), Start in the air (no), Mouse sensitivity (1), Inverted mouse (no), Model turn (180°), Camera distance (18 m), Downwash (none), Crash effect (none) |
+| Huey | Flown (yes), Start at the camera (yes), Start in the air (no), Mouse sensitivity (1), Inverted mouse (no), Model turn (180°), Camera distance (18 m), Downwash (none), On dirt to On water (none, [below](#effects-by-terrain-type)), Crash effect (none) |
 | Spin | Turn speed: yaw, pitch and roll per second (45°, 0, 0) |
 
 ## A game (`Session`)
@@ -28,9 +29,15 @@ At each frame of the game, every `start` runs once, before the first `update`; t
 
 **Effects and force fields.** A logic does not add entities for what it throws up: it names effects of the library in its parameters and shows them through `Context::shown` ([VFX](VFX.md#in-the-game)):
 
-- `effects`: played where the logic says for as long as it pushes them, each frame, with a factor on the births (0 lets the particles that live go on). The Jeep's **Dust** is under each rear wheel on dry ground, from 1 m/s and in full at 12. The Huey's **Downwash** plays at eight places of a ring of the ground around it, with four times its births at each, from nothing 25 m up to full near the ground with full power.
+- `effects`: played where the logic says for as long as it pushes them, each frame, with a factor on the births (0 lets the particles that live go on). The Jeep's **Dust** is under each rear wheel, from 1 m/s and in full at 12. The Huey's **Downwash** plays at eight places of a ring of the ground around it, with four times its births at each, from nothing 25 m up to full near the ground with full power. Both may differ [by terrain type](#effects-by-terrain-type).
 - `blasts`: set off once. The **Crash effect** of the Biplane and of the Huey plays where they crashed; the Biplane waits 2 s there before it flies again.
 - `fields`: force fields for this frame. The rotor of the Huey blows what is under it down, and out along the ground, with or without an effect of its own.
+
+### Effects by terrain type
+
+The Jeep and the Huey have, beside **Dust** and **Downwash**, one effect for each [terrain type](TERRAIN.md#terrain-type-terrainfootingrs): **On dirt**, **On grass**, **On rocks**, **On snow**, **On ice**, **On asphalt** and **On water**. Each rear wheel, and each place of the ring of the rotor, plays the effect of the type that is under it, or Dust or Downwash where that type has none. On water, only **On water** plays for the Jeep; the Huey falls back to Downwash there. A type with an effect of its own needs no Dust or Downwash. To have nothing on a type while Dust plays on the others, give it an effect that has no births.
+
+When a wheel leaves a type, its effect stays 10 s with no births, for the particles in the air to live out (`logic/terrain_effects.rs`).
 
 **The scene is put back.** The session keeps a copy of the entities when the game starts and restores it when it ends, or when the window closes: nothing that a logic does is saved or enters the undo history.
 
