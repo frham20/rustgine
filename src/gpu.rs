@@ -194,7 +194,7 @@ fn category_of(file: &str) -> Category {
         Category::Models
     } else if is("forest") || is("grove") || is("grass") {
         Category::Vegetation
-    } else if is("inland") || is("map_sync") || is("meshes") {
+    } else if is("inland") || is("map_sync") || is("meshes") || is("ocean") {
         Category::Water
     } else if is("cloud") {
         Category::Sky

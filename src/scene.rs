@@ -3,6 +3,7 @@ use crate::{
     camera::{frustum_planes, Camera},
     clouds::CloudSettings,
     ecs::id::ModelId,
+    ocean::OceanSettings,
     profiler::Bypass,
     renderer::MovingShadow,
     terrain::{
@@ -290,6 +291,7 @@ pub struct SceneOptions {
 #[derive(Clone, Copy)]
 pub struct Animation {
     wind_time: f64,
+    ocean_time: f64,
     cloud_wind: f64,
 }
 
@@ -297,13 +299,20 @@ impl Animation {
     pub fn new(time: f64) -> Self {
         Self {
             wind_time: time.rem_euclid(WIND_PERIOD),
+            ocean_time: time.rem_euclid(crate::ocean::PERIOD_S),
             cloud_wind: (time * 0.001).rem_euclid(2.0),
         }
     }
 
     pub fn advance(&mut self, seconds: f64) {
         self.wind_time = (self.wind_time + seconds).rem_euclid(WIND_PERIOD);
+        self.ocean_time = (self.ocean_time + seconds).rem_euclid(crate::ocean::PERIOD_S);
         self.cloud_wind = (self.cloud_wind + seconds * 0.001).rem_euclid(2.0);
+    }
+
+    /// The clock of the waves of the sea, which wraps with them.
+    pub fn ocean_time(&self) -> f64 {
+        self.ocean_time
     }
 
     /// The clock of the clouds' drift, which wraps at 2.
@@ -457,6 +466,12 @@ pub struct Frame {
     /// The half width of what that map covers in metres, zero without the map, then its
     /// depth in metres and two unused.
     particle_shadow: [f32; 4],
+    /// The side of each cascade of the waves of the sea in metres, then one if the sea has
+    /// waves.
+    pub ocean_patch: [f32; 4],
+    /// The first slice of the displacement of the sea that this frame wrote, the variance
+    /// of the slope of its shortest waves, the speed of its wind and their choppiness.
+    pub ocean_state: [f32; 4],
     /// `view_projection` without the jitter of the upscaling. No shader reads it: it
     /// tells what stands still, and it draws what goes over the upscaled picture.
     pub steady_view_projection: [f32; 16],
@@ -734,6 +749,8 @@ impl Frame {
             transparency_room: [0; 4],
             particle_shadow_projection: [0.0; 16],
             particle_shadow: [0.0; 4],
+            ocean_patch: [0.0; 4],
+            ocean_state: [0.0; 4],
             steady_view_projection: view_projection.to_cols_array(),
         }
     }
@@ -928,6 +945,19 @@ impl Frame {
         self.water_optics = [water.absorption, water.visibility, water.refraction, 0.0];
         let [r, g, b] = water.tint;
         self.water_tint = [r, g, b, if open { 2.0 } else { drawn as u32 as f32 }];
+    }
+
+    /// Says that the sea of this frame has waves: which slice of their textures the frame
+    /// wrote, and the slope variance of the waves that those do not hold.
+    pub fn set_ocean(&mut self, settings: &OceanSettings, current: u32, fine_variance: f32) {
+        let [a, b, c] = crate::ocean::PATCH_M;
+        self.ocean_patch = [a, b, c, 1.0];
+        self.ocean_state = [
+            current as f32,
+            fine_variance,
+            settings.wind_speed,
+            settings.choppiness,
+        ];
     }
 
     /// Sets the layer of what moves, if there is one.

@@ -11,6 +11,7 @@ mod layer;
 mod layout;
 mod map_sync;
 mod models;
+mod ocean;
 mod overlay;
 mod particles;
 mod passes;
@@ -52,6 +53,7 @@ use self::{
 };
 use crate::{
     atmosphere::Atmosphere,
+    ocean::OceanSettings,
     camera::Camera,
     capture::Readback,
     clouds::CloudSettings,
@@ -415,6 +417,11 @@ impl Renderer {
         &mut self.gpu.look
     }
 
+    /// The waves of the open sea.
+    pub fn ocean(&mut self) -> &mut OceanSettings {
+        &mut self.gpu.ocean
+    }
+
     /// The depth of field of the view of the map.
     pub fn dof(&mut self) -> &mut DofSettings {
         &mut self.gpu.dof
@@ -428,6 +435,7 @@ impl Renderer {
         self.gpu.god_rays = atmosphere.god_rays;
         self.gpu.effects.clouds = atmosphere.clouds_enabled;
         self.gpu.effects.god_rays = atmosphere.god_rays_enabled;
+        self.gpu.ocean = atmosphere.ocean;
     }
 
     pub fn cloud_quality(&self) -> CloudQuality {

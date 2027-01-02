@@ -76,6 +76,12 @@ cbuffer Frame : register(b0) {
     // what it covers in metres (zero without the map) and its depth in metres.
     column_major float4x4 particleShadowProjection;
     float4 particleShadow;
+    // The side of each cascade of the waves of the sea in metres, then one if the sea has
+    // waves: see `ocean.hlsli`.
+    float4 oceanPatch;
+    // The first slice of the displacement of this frame, the variance of the slope of the
+    // shortest waves, the speed of the wind and the choppiness.
+    float4 oceanState;
 };
 cbuffer ShadowPass : register(b3) { uint shadowSlice; }
 

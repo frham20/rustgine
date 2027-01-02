@@ -524,6 +524,7 @@ impl Measure {
                         }
                     }
                     "dof" => renderer.dof().enabled = false,
+                    "ocean" => renderer.ocean().enabled = false,
                     "details" => {
                         for layer in &mut state.map.ground.layers {
                             for detail in &mut layer.details {
@@ -611,6 +612,22 @@ impl Measure {
                     };
                     world.insert(id, model);
                 }
+            }
+        }
+        // `RG_OCEAN=wind,direction,swell,choppiness`: the waves of the sea, leading values
+        // suffice.
+        if let Ok(sea) = std::env::var("RG_OCEAN") {
+            let ocean = renderer.ocean();
+            for (value, set) in [
+                &mut ocean.wind_speed,
+                &mut ocean.wind_direction,
+                &mut ocean.swell,
+                &mut ocean.choppiness,
+            ]
+            .into_iter()
+            .zip(sea.split(',').filter_map(|x| x.trim().parse().ok()))
+            {
+                *value = set;
             }
         }
         if let Ok(w) = std::env::var("RG_WATER") {

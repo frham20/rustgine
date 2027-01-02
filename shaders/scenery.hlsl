@@ -3,6 +3,7 @@
 #include "terrain_materials.hlsli"
 #include "aerial.hlsli"
 #include "geology.hlsli"
+#include "ocean.hlsli"
 
 struct Vertex { float3 p : POSITION; float3 n : NORMAL; };
 struct Surface {
@@ -43,6 +44,12 @@ GBuffer land_ps(Surface input) {
 // the scene without hiding it, so that the lighting can see the bed under it:
 // this writes the normal of the ripples, the distance along the view and the kind.
 Surface lake_vs(Vertex v) { return projectSurface(v.p, float3(0,1,0), v.n); }
+
+// The sea with its waves: the normal of the water surface from their slopes.
+float4 ocean_flat_ps(Surface input) : SV_Target {
+    float3 n = seaNormal(seaSlope(input.world.xz).slope);
+    return float4(n.x, n.z, input.position.w, input.base.y);
+}
 
 float4 lake_ps(Surface input) : SV_Target {
     float2 p = input.world.xz;

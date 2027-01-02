@@ -24,6 +24,7 @@ mod logic;
 mod materials;
 mod mcp;
 mod models;
+mod ocean;
 mod pipeline;
 mod profiler;
 mod renderer;

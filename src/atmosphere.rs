@@ -4,6 +4,7 @@
 
 use crate::{
     clouds::{CloudLayer, CloudSettings, Shape},
+    ocean::OceanSettings,
     scene::{GodRaySettings, LookSettings},
     trees::params::Field,
 };
@@ -20,6 +21,8 @@ pub struct Atmosphere {
     pub ground_wind_speed: f32,
     /// Where it blows to in degrees, from +x toward +z, as the wind of the clouds.
     pub ground_wind_direction: f32,
+    /// The waves of the open sea.
+    pub ocean: OceanSettings,
 }
 
 impl Default for Atmosphere {
@@ -32,6 +35,7 @@ impl Default for Atmosphere {
             god_rays: GodRaySettings::default(),
             ground_wind_speed: 1.0,
             ground_wind_direction: 30.0,
+            ocean: OceanSettings::default(),
         }
     }
 }
@@ -199,6 +203,25 @@ impl Atmosphere {
             "ground_wind_direction",
             Number(&mut self.ground_wind_direction, 0.0, 360.0),
         );
+        let ocean = &mut self.ocean;
+        flag(v, "ocean_enabled", &mut ocean.enabled);
+        v(
+            "ocean_wind_speed",
+            Number(
+                &mut ocean.wind_speed,
+                OceanSettings::MIN_WIND,
+                OceanSettings::MAX_WIND,
+            ),
+        );
+        v(
+            "ocean_wind_direction",
+            Number(&mut ocean.wind_direction, 0.0, 360.0),
+        );
+        v("ocean_swell", Number(&mut ocean.swell, 0.0, 1.0));
+        v(
+            "ocean_choppiness",
+            Number(&mut ocean.choppiness, 0.0, OceanSettings::MAX_CHOPPINESS),
+        );
     }
 
     /// The same atmosphere with every number brought into its range.
@@ -299,12 +322,13 @@ pub mod binary {
 mod tests {
     use super::*;
 
-    /// The section has a fixed length in the file, which leaves out the ground wind.
+    /// The section has a fixed length in the file, which leaves out the ground wind and
+    /// the sea.
     #[test]
     fn the_fields_match_the_file() {
         let mut count = 0;
         Atmosphere::default().visit(&mut |_, _| count += 1);
-        assert_eq!(count, binary::FIELDS + 2);
+        assert_eq!(count, binary::FIELDS + 7);
     }
 
     /// An atmosphere comes back from its words, and a number that is out of range

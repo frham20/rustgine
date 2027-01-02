@@ -1,16 +1,17 @@
 //! The atmosphere of the scene as the Properties panel shows it: the place
-//! of the Sun and the look of the sky and the lens, the clouds and the god rays. They are
-//! saved in the map; how well the clouds are drawn is not, and stays in Settings.
+//! of the Sun and the look of the sky and the lens, the clouds, the god rays and the waves
+//! of the sea. They are saved in the map; how well the clouds are drawn is not, and stays in Settings.
 
 use super::form::{Picture, Ui};
 use super::panels::{count, label, logarithmic, section, slider, toggle, tooltip, value_column};
 use crate::{
     atmosphere::Atmosphere,
     clouds::{CloudLayer, CloudSettings, Shape, CUSTOM, PRESETS},
+    ocean::OceanSettings,
     scene::{GodRaySettings, LookSettings},
 };
 
-/// The three groups of the atmosphere.
+/// The groups of the atmosphere.
 pub fn draw(ui: &Ui, atmosphere: &mut Atmosphere) {
     if section(ui, "Atmosphere", true) {
         atmosphere_settings(ui, &mut atmosphere.look);
@@ -25,6 +26,9 @@ pub fn draw(ui: &Ui, atmosphere: &mut Atmosphere) {
             &mut atmosphere.god_rays_enabled,
             &mut atmosphere.god_rays,
         );
+    }
+    if section(ui, "Ocean", false) {
+        ocean(ui, &mut atmosphere.ocean);
     }
 }
 
@@ -421,5 +425,58 @@ fn god_rays(ui: &Ui, enabled: &mut bool, rays: &mut GodRaySettings) {
     if ui.wide_button("Reset god rays settings") {
         *enabled = true;
         *rays = GodRaySettings::default();
+    }
+}
+
+fn ocean(ui: &Ui, sea: &mut OceanSettings) {
+    let column = value_column(ui, &["Wind direction"]);
+    toggle(ui, column, "Enabled", "##ocean_enabled", &mut sea.enabled);
+    tooltip(
+        ui,
+        "Waves on the sea of the Water vista. Off, the sea is flat and they cost nothing.",
+    );
+    let disabled = ui.disabled(!sea.enabled);
+    label(ui, column, "Wind speed");
+    slider(
+        ui,
+        "##ocean_wind_speed",
+        OceanSettings::MIN_WIND,
+        OceanSettings::MAX_WIND,
+        "%.1f m/s",
+        &mut sea.wind_speed,
+    );
+    tooltip(
+        ui,
+        &format!(
+            "The wind that raises the waves: 3 is a calm sea, 7 a breeze, 15 rough, 25 a storm. Waves here: about {:.1} m.",
+            sea.significant_height()
+        ),
+    );
+    label(ui, column, "Wind direction");
+    slider(
+        ui,
+        "##ocean_wind_direction",
+        0.0,
+        360.0,
+        "%.0f deg",
+        &mut sea.wind_direction,
+    );
+    tooltip(ui, "Where the waves go, from +x toward +z.");
+    label(ui, column, "Swell");
+    slider(ui, "##ocean_swell", 0.0, 1.0, "%.2f", &mut sea.swell);
+    tooltip(ui, "Long, regular waves with long crests, as after a far storm.");
+    label(ui, column, "Choppiness");
+    slider(
+        ui,
+        "##ocean_choppiness",
+        0.0,
+        OceanSettings::MAX_CHOPPINESS,
+        "%.2f",
+        &mut sea.choppiness,
+    );
+    tooltip(ui, "How sharp the crests are. Zero is round waves.");
+    drop(disabled);
+    if ui.wide_button("Reset ocean settings") {
+        *sea = OceanSettings::default();
     }
 }

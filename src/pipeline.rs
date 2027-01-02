@@ -68,6 +68,8 @@ pub const HORIZON_ROOT: u32 = 23;
 /// The lists of the fragments of the transparent surfaces: their first one for each
 /// pixel (`u2`), the pool (`u3`) and how much of it is taken (`u4`).
 pub const FRAGMENTS_ROOT: u32 = 24;
+/// The table of the waves of the sea, `t350` and up.
+pub const OCEAN_ROOT: u32 = 25;
 /// The targets of the weighted blend of the transparent surfaces: the sum, then the share
 /// that goes through.
 pub const WEIGHTED_FORMATS: [DXGI_FORMAT; 2] =
@@ -196,6 +198,7 @@ unsafe fn signature(device: &ID3D12Device) -> Result<ID3D12RootSignature> {
         (81, 120),
         (26, 4),
         (21, 1),
+        (350, 2),
     ]
     .map(|(register, count)| D3D12_DESCRIPTOR_RANGE {
         RangeType: D3D12_DESCRIPTOR_RANGE_TYPE_SRV,
@@ -317,6 +320,11 @@ unsafe fn signature(device: &ID3D12Device) -> Result<ID3D12RootSignature> {
     debug_assert_eq!(params.len() as u32, HORIZON_ROOT + 1);
     params.push(fragments_table());
     debug_assert_eq!(params.len() as u32, FRAGMENTS_ROOT + 1);
+    params.push(D3D12_ROOT_PARAMETER {
+        ShaderVisibility: D3D12_SHADER_VISIBILITY_ALL,
+        ..table(13)
+    });
+    debug_assert_eq!(params.len() as u32, OCEAN_ROOT + 1);
     let shadow_sampler = D3D12_STATIC_SAMPLER_DESC {
         Filter: D3D12_FILTER_COMPARISON_MIN_MAG_LINEAR_MIP_POINT,
         AddressU: D3D12_TEXTURE_ADDRESS_MODE_BORDER,
@@ -354,11 +362,24 @@ unsafe fn signature(device: &ID3D12Device) -> Result<ID3D12RootSignature> {
         ShaderVisibility: D3D12_SHADER_VISIBILITY_ALL,
         ..terrain_sampler
     };
+    // The waves of the sea, which the vertices read too.
+    let sea_sampler = D3D12_STATIC_SAMPLER_DESC {
+        ShaderRegister: 4,
+        ShaderVisibility: D3D12_SHADER_VISIBILITY_ALL,
+        ..cloud_sampler
+    };
+    let sea_slope_sampler = D3D12_STATIC_SAMPLER_DESC {
+        ShaderRegister: 5,
+        ShaderVisibility: D3D12_SHADER_VISIBILITY_ALL,
+        ..terrain_sampler
+    };
     let samplers = [
         shadow_sampler,
         terrain_sampler,
         cloud_sampler,
         landform_sampler,
+        sea_sampler,
+        sea_slope_sampler,
     ];
     let desc = D3D12_ROOT_SIGNATURE_DESC {
         NumParameters: params.len() as u32,
@@ -533,6 +554,8 @@ pub struct Pipelines {
     /// The passes of the depth of field.
     pub dof: DofPipelines,
     pub resolve: ResolvePipelines,
+    /// The waves of the open sea.
+    pub ocean: OceanPipelines,
     /// The lines of the editor's guides, drawn over the picture of the view in the
     /// format of an SDR display or of an HDR one.
     pub guides_sdr: ID3D12PipelineState,
@@ -540,6 +563,82 @@ pub struct Pipelines {
     /// The marks of the road tools, drawn after them.
     pub road_marks_sdr: ID3D12PipelineState,
     pub road_marks_hdr: ID3D12PipelineState,
+}
+
+/// The 32-bit constants of the waves of the sea, as `cbuffer Ocean` in `ocean_sim.hlsl`.
+pub const OCEAN_CONSTANTS: u32 = 13;
+
+/// The compute passes of the waves of the sea, with a root signature of their own: the
+/// constants, the spectrum, then a table of one UAV for each of `u0` to `u4`.
+pub struct OceanPipelines {
+    pub root: ID3D12RootSignature,
+    pub spectrum: ID3D12PipelineState,
+    pub rows: ID3D12PipelineState,
+    pub columns: ID3D12PipelineState,
+    pub assemble: ID3D12PipelineState,
+    pub downsample: ID3D12PipelineState,
+}
+
+impl OceanPipelines {
+    unsafe fn new(device: &ID3D12Device) -> Result<Self> {
+        let ranges: [D3D12_DESCRIPTOR_RANGE; 5] =
+            std::array::from_fn(|register| D3D12_DESCRIPTOR_RANGE {
+                RangeType: D3D12_DESCRIPTOR_RANGE_TYPE_UAV,
+                NumDescriptors: 1,
+                BaseShaderRegister: register as u32,
+                ..Default::default()
+            });
+        let mut params = vec![
+            D3D12_ROOT_PARAMETER {
+                ParameterType: D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS,
+                Anonymous: D3D12_ROOT_PARAMETER_0 {
+                    Constants: D3D12_ROOT_CONSTANTS {
+                        ShaderRegister: 0,
+                        RegisterSpace: 0,
+                        Num32BitValues: OCEAN_CONSTANTS,
+                    },
+                },
+                ..Default::default()
+            },
+            root_descriptor(D3D12_ROOT_PARAMETER_TYPE_SRV, 0),
+        ];
+        params.extend(ranges.iter().map(|range| D3D12_ROOT_PARAMETER {
+            ParameterType: D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE,
+            Anonymous: D3D12_ROOT_PARAMETER_0 {
+                DescriptorTable: D3D12_ROOT_DESCRIPTOR_TABLE {
+                    NumDescriptorRanges: 1,
+                    pDescriptorRanges: range,
+                },
+            },
+            ..Default::default()
+        }));
+        let root = serialize_signature(
+            device,
+            &D3D12_ROOT_SIGNATURE_DESC {
+                NumParameters: params.len() as u32,
+                pParameters: params.as_ptr(),
+                ..Default::default()
+            },
+        )?;
+        let compute = |entry| {
+            let mut desc = D3D12_COMPUTE_PIPELINE_STATE_DESC {
+                pRootSignature: ManuallyDrop::new(Some(root.clone())),
+                CS: entry,
+                ..Default::default()
+            };
+            let state = device.CreateComputePipelineState(&desc);
+            ManuallyDrop::drop(&mut desc.pRootSignature);
+            state
+        };
+        Ok(Self {
+            spectrum: compute(shader!("ocean_spectrum"))?,
+            rows: compute(shader!("ocean_rows"))?,
+            columns: compute(shader!("ocean_columns"))?,
+            assemble: compute(shader!("ocean_assemble"))?,
+            downsample: compute(shader!("ocean_downsample"))?,
+            root,
+        })
+    }
 }
 
 /// The 32-bit constants of the depth of field, as `Dof` in `dof.hlsl`.
@@ -720,6 +819,8 @@ pub struct SceneryPipelines {
     pub forest_draw: ID3D12CommandSignature,
     pub land: SurfacePipelines,
     pub lake: SurfacePipelines,
+    /// The sea with its waves.
+    pub sea: SurfacePipelines,
     /// The lakes and rivers above the water level, shaded as the sea.
     pub inland: SurfacePipelines,
     pub range_shadow: ID3D12PipelineState,
@@ -1067,6 +1168,12 @@ impl Pipelines {
                     RasterFaces::Front,
                     SurfaceTarget::Water,
                 )?,
+                sea: surface(
+                    shader!("lake_vs"),
+                    shader!("ocean_flat_ps"),
+                    RasterFaces::Front,
+                    SurfaceTarget::Water,
+                )?,
                 inland: SurfacePipelines::new(
                     states(true, false, SCENE_FORMAT, RasterFaces::Front),
                     SurfaceTarget::Water,
@@ -1349,6 +1456,7 @@ impl Pipelines {
         };
         // The transparent surfaces over the scene, `color + scene * alpha`, and the mask of
         // the upscaling.
+        let ocean = OceanPipelines::new(device)?;
         let resolve_root = resolve_signature(device)?;
         let resolve_pass = |pixel| -> Result<ID3D12PipelineState> {
             let mut desc = states(false, false, SCENE_FORMAT, RasterFaces::TwoSided);
@@ -1426,6 +1534,7 @@ impl Pipelines {
                 bloom_up,
                 dof,
                 resolve,
+                ocean,
             },
             scene_pipelines,
         ))

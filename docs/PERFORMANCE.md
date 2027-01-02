@@ -18,7 +18,8 @@ The code is `editor/measure.rs`. `RG_MEASURE=1` with a release build: the editor
 | `RG_CLOUDS` | A preset name, with dashes for spaces |
 | `RG_LOOK` | `sun_size,sun_glow,haze,sky_depth,cloud_cover,bloom,sun_rays,vignette,grain,ray_softness,curvature` (leading values suffice) |
 | `RG_WATER` | `absorption,visibility,refraction,reflect` (all four) |
-| `RG_OFF` | `clouds,god_rays,grass,lights,particles,dof,transparency,details,hex` (the last two: the [details and the hex tiles](TERRAIN.md#tiling-and-details) of the layers of the ground) |
+| `RG_OCEAN` | `wind,direction,swell,choppiness`: the waves of the sea, leading values suffice |
+| `RG_OFF` | `clouds,god_rays,grass,lights,particles,dof,transparency,ocean,details,hex` (the last two: the [details and the hex tiles](TERRAIN.md#tiling-and-details) of the layers of the ground) |
 | `RG_TRANSPARENCY` | `low\|medium\|high\|ultra` (`high`): the quality of the transparency |
 | `RG_DOF` | Turns the depth of field on: `on`, or the near and far distances in metres, then the transition and the blur in percent (`5,100,100,1.2`); works without `RG_MEASURE`, where the saved settings do not replace it |
 | `RG_UPSCALE`, `RG_SHARPNESS` | `off\|native\|quality\|balanced\|performance\|ultra` (`off`), 0 to 1 (0.5): the upscaling; its cost is in the `output` time |

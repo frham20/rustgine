@@ -575,6 +575,8 @@ pub(in crate::renderer) struct Landscape {
     last_view: Option<ForestView>,
     /// Whether any water may be on screen in the frame that is recorded.
     water_visible: bool,
+    /// Whether the sea is drawn with the waves of `ocean.hlsli`.
+    waves: bool,
     /// The patches of lakes and rivers that it draws.
     inland_patches: InlandPatches,
 }
@@ -602,6 +604,7 @@ impl Landscape {
             pipes,
             last_view: None,
             water_visible: false,
+            waves: false,
             inland_patches: InlandPatches::default(),
         };
         landscape.set_models(&terrain.map().ground);
@@ -921,6 +924,11 @@ impl Landscape {
         self.water_visible
     }
 
+    /// Says whether the sea of the frame that is recorded has waves.
+    pub(super) fn set_waves(&mut self, waves: bool) {
+        self.waves = waves;
+    }
+
     /// Decides for the frame that is recorded whether the water passes run, and
     /// chooses the patches of its lakes and rivers, with the levels of the ground.
     /// `open` is a sea to the horizon, which is always in view. Otherwise the sea
@@ -988,7 +996,12 @@ impl Landscape {
     ) {
         list.SetGraphicsRoot32BitConstant(1, 0, 0);
         if let Some(sea) = &self.scenery.lake {
-            list.SetPipelineState(self.pipes.lake.get(pass));
+            let pipes = if self.waves {
+                &self.pipes.sea
+            } else {
+                &self.pipes.lake
+            };
+            list.SetPipelineState(pipes.get(pass));
             sea.draw(list);
         }
         if let Some(inland) = &self.scenery.inland {

@@ -1,7 +1,7 @@
 //! Where each target lives in the descriptor heaps of the renderer, and the
 //! register tables of the shaders follow the same order.
 
-use super::preview::TREE_DESCRIPTOR_COUNT;
+use super::{ocean::OCEAN_UAVS, preview::TREE_DESCRIPTOR_COUNT};
 use crate::{
     gpu::GBUFFER_FORMATS,
     scene::{GRASS_SPECIES, SHADOW_CASCADES},
@@ -119,6 +119,11 @@ pub(super) const PARTICLE_PICTURES_SRV: usize = FRAGMENTS_UAV + 3;
 /// The textures that the particles of a scene can wear at once, as the array `pictures`
 /// of `particles.hlsl`.
 pub(super) const PARTICLE_PICTURES: usize = 32;
-pub(super) const OVERLAY_SRV: usize = PARTICLE_PICTURES_SRV + PARTICLE_PICTURES * BUFFER_COUNT;
+/// The waves of the sea as the surface reads them: their displacement, then their
+/// slopes, bound as one table.
+pub(super) const OCEAN_SRV: usize = PARTICLE_PICTURES_SRV + PARTICLE_PICTURES * BUFFER_COUNT;
+/// What the passes that make those waves write.
+pub(super) const OCEAN_UAV: usize = OCEAN_SRV + 2;
+pub(super) const OVERLAY_SRV: usize = OCEAN_UAV + OCEAN_UAVS;
 
 pub(super) const SAMPLE_STATE: D3D12_RESOURCE_STATES = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;

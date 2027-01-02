@@ -12,6 +12,7 @@ use super::{
 use crate::{
     clouds::CloudSettings,
     dof::DofSettings,
+    ocean::OceanSettings,
     gpu::{Descriptors, Timeline},
     pipeline::{Pipelines, ScenePipelines},
     profiler::Bypass,
@@ -57,6 +58,7 @@ pub(super) struct Shared {
     pub(super) water: WaterSettings,
     pub(super) transparency: TransparencySettings,
     pub(super) look: LookSettings,
+    pub(super) ocean: OceanSettings,
     pub(super) dof: DofSettings,
     pub(super) shadow_size: u32,
     /// How many of its own quads a level of the ground reaches from the camera.
@@ -143,6 +145,7 @@ impl Shared {
             water: WaterSettings::default(),
             transparency: TransparencySettings::default(),
             look: LookSettings::default(),
+            ocean: OceanSettings::default(),
             dof: DofSettings::from_env(),
             shadow_size: DEFAULT_SHADOW_SIZE,
             terrain_detail: Lod::DEFAULT_DETAIL,

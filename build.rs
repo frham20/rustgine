@@ -191,6 +191,12 @@ fn main() {
         ("model_voxel_ps", "ps_6_0"),
         ("model_voxel_shadow_ps", "ps_6_0"),
         ("anchor_trees", "cs_6_0"),
+        ("ocean_spectrum", "cs_6_0"),
+        ("ocean_rows", "cs_6_0"),
+        ("ocean_columns", "cs_6_0"),
+        ("ocean_assemble", "cs_6_0"),
+        ("ocean_downsample", "cs_6_0"),
+        ("ocean_flat_ps", "ps_6_0"),
         ("count_forest", "cs_6_0"),
         ("scan_forest", "cs_6_0"),
         ("scatter_forest", "cs_6_0"),
@@ -255,6 +261,10 @@ fn main() {
             "shaders/inland.hlsl"
         } else if entry.starts_with("road_") {
             "shaders/road.hlsl"
+        } else if entry == "ocean_flat_ps" {
+            "shaders/scenery.hlsl"
+        } else if entry.starts_with("ocean_") {
+            "shaders/ocean_sim.hlsl"
         } else if entry == "anchor_trees" {
             "shaders/forest_anchor.hlsl"
         } else if entry.starts_with("land_")

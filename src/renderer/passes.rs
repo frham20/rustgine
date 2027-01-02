@@ -2,13 +2,15 @@
 
 use super::{
     grass_looks,
+    layout::BUFFER_COUNT,
+    ocean::Ocean,
     layout::{
         BLOOM_RTV, BLOOM_SRV, CLOUD_DISTANCE_RTV, CLOUD_FRESH_RTV, CLOUD_LIMIT_RTV,
         CLOUD_NOISE_SRV, CLOUD_PAST_SRV, CLOUD_RTV, CLOUD_SHADOW_RTV, CLOUD_SHADOW_SIZE,
         CLOUD_SHADOW_SRV, CLOUD_SRV, COLOR_COPY_SRV, COLOR_RTV, COLOR_SRV, DEPTH_DSV,
         DEPTH_READ_DSV, GBUFFER_RTV, GBUFFER_SRV, GOD_RAYS_DIVISOR, GOD_RAYS_RTV, GOD_RAYS_SRV,
         GRASS_PICTURES, GRASS_PICTURES_SRV, GROUND_PAINT_SRV, GROUND_PICTURES, GROUND_PICTURES_SRV,
-        HORIZON_RTV, HORIZON_SIZE, HORIZON_SRV, LANDFORMS_SRV, MOVING_SHADOW_DSV,
+        HORIZON_RTV, HORIZON_SIZE, HORIZON_SRV, LANDFORMS_SRV, MOVING_SHADOW_DSV, OCEAN_SRV,
         PARTICLE_SHADOW_CLEAR, PARTICLE_SHADOW_RTV, REACTIVE_RTV, SAMPLE_STATE, SHADOW_DSV,
         SHADOW_SRV, TERRAIN_TEXTURES_SRV, UPSCALED_SRV, WATER_RTV, WATER_SRV,
     },
@@ -27,7 +29,8 @@ use crate::{
     grass::GrassGround,
     pipeline::{
         SurfacePass, CASCADE_ROOT, CLOUD_HISTORY_ROOT, CLOUD_SHADOW_ROOT, GRASS_PICTURES_ROOT,
-        GROUND_PAINT_ROOT, GROUND_PICTURES_ROOT, HORIZON_ROOT, LANDFORMS_ROOT, PASS_CONSTANT_ROOT,
+        GROUND_PAINT_ROOT, GROUND_PICTURES_ROOT, HORIZON_ROOT, LANDFORMS_ROOT, OCEAN_ROOT,
+        PASS_CONSTANT_ROOT,
         TERRAIN_TEXTURES_ROOT, WATER_CLOUDS_ROOT, WATER_SURFACE_ROOT,
     },
     profiler::{self, Bypass},
@@ -285,6 +288,7 @@ impl World {
         );
         list.SetGraphicsRoot32BitConstant(CASCADE_ROOT, 0, 0);
         list.SetGraphicsRootDescriptorTable(LANDFORMS_ROOT, self.srv.gpu(LANDFORMS_SRV));
+        list.SetGraphicsRootDescriptorTable(OCEAN_ROOT, self.srv.gpu(OCEAN_SRV));
         list.SetGraphicsRootDescriptorTable(
             GROUND_PICTURES_ROOT,
             self.srv
@@ -784,6 +788,9 @@ impl World {
             .roads
             .see(&sight, glam::Vec3::from_slice(&frame.camera[..3]));
         frame.set_water(gpu.water, self.scene.scenery.has_water(), open);
+        // Whether the sea of this frame has waves.
+        let waves = open && gpu.ocean.enabled && !Bypass::Ocean.on();
+        self.scene.scenery.set_waves(waves);
         frame.ground = self.scene.ground.prepare(
             &gpu.device,
             &self.srv,
@@ -871,6 +878,17 @@ impl World {
         let transparency = gpu.transparency;
         let size = self.targets.as_ref().unwrap().size;
         frame.transparency_room = [transparency.quality.room(size), 0, 0, 0];
+        // What the waves of this frame will hold, which the constants tell.
+        if waves {
+            if self.ocean.is_none() {
+                self.ocean = Some(Ocean::new(&gpu.device, &self.srv, BUFFER_COUNT)?);
+            }
+            let ocean = self.ocean.as_mut().expect("made above");
+            let depth_m = self.scene.terrain.map().vista.depth_m;
+            let time = animation.ocean_time();
+            let sea = ocean.prepare(i, &gpu.ocean, depth_m, time)?;
+            frame.set_ocean(&gpu.ocean, sea.current, sea.fine_variance);
+        }
         upload(&slot.constants, slice::from_ref(&frame))?;
         if let Some(upscaling) = &self.upscaling {
             let over = frame.over_picture(upscaling.picture);
@@ -925,6 +943,10 @@ impl World {
                     roads: self.scene.roads.cover(),
                 },
             )?;
+        }
+        if let Some(ocean) = self.ocean.as_mut().filter(|_| waves) {
+            let _zone = gpu.timing.zone(list, "Waves of the sea");
+            ocean.record(list, &gpu.pipes.ocean, &self.srv);
         }
         gpu.timing.stop(list, Section::GrassGeneration);
         // The world drawn before this one leaves tables of its own heap, which the same root

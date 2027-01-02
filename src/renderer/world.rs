@@ -13,6 +13,7 @@ use super::{
     map_sync::MapSync,
     models::MovingShadow,
     overlay,
+    ocean::Ocean,
     particles::Particles,
     presenter::Display,
     road_marks::MarkBuffer,
@@ -91,6 +92,8 @@ pub(super) struct World {
     pub(super) view: Option<ViewTarget>,
     /// The particles of the effects, made when a scene first has one.
     pub(super) particles: Option<Particles>,
+    /// The waves of the open sea, made when a map first has them.
+    pub(super) ocean: Option<Ocean>,
 }
 
 /// The heap of a world, which its shaders and those of the interface read.
@@ -106,6 +109,7 @@ impl World {
     /// Shows `map`, with the views of its textures in `srv`. Waits for the GPU.
     pub(super) unsafe fn new(gpu: &mut Shared, srv: Descriptors, map: &TerrainMap) -> Result<Self> {
         gpu.show_textures(&srv);
+        Ocean::clear_views(&gpu.device, &srv);
         let scene = gpu.run_now(|gpu, staging| {
             RenderScene::new(
                 &gpu.device,
@@ -246,6 +250,7 @@ impl World {
             scene,
             view: None,
             particles: None,
+            ocean: None,
             rtv,
             dsv,
             srv,
