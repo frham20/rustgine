@@ -140,7 +140,11 @@ unsafe fn hand_out(base: *mut u8, offset: usize, size: usize) -> *mut u8 {
     block
 }
 
+// None of these may be inlined: they reach before the block, into the header, which the
+// compiler takes for a read outside what was allocated when it sees both the allocation
+// and this code. In a release build it then cut code down to a bounds panic.
 unsafe impl GlobalAlloc for Tracking {
+    #[inline(never)]
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         match with_header(layout, layout.size()) {
             Some((offset, whole)) => hand_out(System.alloc(whole), offset, layout.size()),
@@ -148,6 +152,7 @@ unsafe impl GlobalAlloc for Tracking {
         }
     }
 
+    #[inline(never)]
     unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
         match with_header(layout, layout.size()) {
             Some((offset, whole)) => hand_out(System.alloc_zeroed(whole), offset, layout.size()),
@@ -155,6 +160,7 @@ unsafe impl GlobalAlloc for Tracking {
         }
     }
 
+    #[inline(never)]
     unsafe fn dealloc(&self, block: *mut u8, layout: Layout) {
         // It was made with this layout, which had a whole one then.
         let Some((offset, whole)) = with_header(layout, layout.size()) else {
@@ -166,6 +172,7 @@ unsafe impl GlobalAlloc for Tracking {
         System.dealloc(block.sub(offset), whole);
     }
 
+    #[inline(never)]
     unsafe fn realloc(&self, block: *mut u8, layout: Layout, size: usize) -> *mut u8 {
         let (Some((offset, whole)), Some((_, wanted))) = (
             with_header(layout, layout.size()),
