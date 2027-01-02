@@ -1,6 +1,7 @@
 // The surface of the water on screen, drawn over the scene by the geometry pass:
 // the horizontal parts of its normal, its distance along the view and its kind
-// (0 for a lake, 1 for a river above the water level, 2 to 3 for foam). A zero
+// (0 for a lake, 1 for a river above the water level, 2 to 3 for foam, -1 to 0 for the
+// foam of the sea). A zero
 // distance means that no water covers the pixel.
 Texture2D<float4> waterSurface : register(t18);
 

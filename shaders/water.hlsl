@@ -305,12 +305,16 @@ float4 water_ps(float4 position : SV_Position) : SV_Target {
     // The water thins to nothing where it meets the shore.
     color = lerp(sceneColor.Load(pixel).rgb, color, smoothstep(0.0, 0.15, depth));
 
-    // Foam, white and lit as the Sun and the sky light it, where a river falls.
+    // Foam, white and lit as the Sun and the sky light it, where a river falls and
+    // where the waves of the sea broke.
     float kind = surface.w;
     float foam = saturate(kind - 2);
     if (foam > 0) {
         float detail = 1 - smoothstep(90, 760, distance(world, camera.xyz));
         foam *= 0.35 + 0.65 * detail * mottling(world.xz * 0.45);
+    }
+    foam = max(foam, saturate(-kind));
+    if (foam > 0) {
         float sunlit = sun.y > 0.025 ? visibility(world, float3(0, 1, 0)) * cloudVisibility(world)
                      * particleVisibility(world) : 0;
         float3 foamColor = aerialColor(camera.xyz, world, 0.55 * daylightFill() * (0.48 + 0.52 * sunlit), horizon);

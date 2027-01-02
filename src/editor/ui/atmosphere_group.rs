@@ -464,7 +464,10 @@ fn ocean(ui: &Ui, sea: &mut OceanSettings) {
     tooltip(ui, "Where the waves go, from +x toward +z.");
     label(ui, column, "Swell");
     slider(ui, "##ocean_swell", 0.0, 1.0, "%.2f", &mut sea.swell);
-    tooltip(ui, "Long, regular waves with long crests, as after a far storm.");
+    tooltip(
+        ui,
+        "Long, regular waves with long crests, as after a far storm.",
+    );
     label(ui, column, "Choppiness");
     slider(
         ui,

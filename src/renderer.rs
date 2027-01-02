@@ -53,7 +53,6 @@ use self::{
 };
 use crate::{
     atmosphere::Atmosphere,
-    ocean::OceanSettings,
     camera::Camera,
     capture::Readback,
     clouds::CloudSettings,
@@ -62,6 +61,7 @@ use crate::{
     gpu::*,
     grass::{Grass, GrassSettings},
     interface::Texture,
+    ocean::OceanSettings,
     pipeline::Pipelines,
     profiler,
     scene::{

@@ -29,6 +29,31 @@ const FETCH_M: f32 = 100_000.0;
 const PEAK_ENHANCEMENT: f32 = 3.3;
 const PEAK_VARIANCE: f32 = 1.52;
 
+/// Where the waves of each cascade break: the sea foams where the area of its surface,
+/// as a share of its area at rest, falls under `from`, fully once it is `1 / gain` under.
+#[derive(Clone, Copy, Debug)]
+pub struct Breaking {
+    pub from: [f32; CASCADES],
+    pub gain: [f32; CASCADES],
+}
+
+impl Breaking {
+    /// For a sea whose cascades hold `slope_variances`. The area of the surface of a
+    /// cascade spreads around 1 as the sum of both its slopes does, times the
+    /// choppiness; the stronger the wind, the more of it lies under the threshold, as
+    /// the share of the sea that Monahan measured under foam grows with the wind.
+    pub fn new(settings: &OceanSettings, slope_variances: [f32; CASCADES]) -> Self {
+        // How many deviations under its mean the area of a breaking wave lies.
+        let rare = (3.2 - 0.09 * (settings.wind_speed - 6.5)).clamp(1.5, 3.6);
+        let deviation = slope_variances
+            .map(|variance| (settings.choppiness * (2.0 * variance).sqrt()).max(0.05));
+        Self {
+            from: deviation.map(|deviation| 1.0 - rare * deviation),
+            gain: deviation.map(|deviation| 2.0 / deviation),
+        }
+    }
+}
+
 /// The state of the open sea.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct OceanSettings {
@@ -238,7 +263,8 @@ impl Spectrum {
         let half = 0.5 * (k.y.atan2(k.x) - self.direction);
         // The integral of cos^2s over a turn, by an approximation that holds well
         // enough over the whole range of s.
-        let share = (spread + 0.25).sqrt() / (2.0 * PI.sqrt()) * half.cos().abs().powf(2.0 * spread);
+        let share =
+            (spread + 0.25).sqrt() / (2.0 * PI.sqrt()) * half.cos().abs().powf(2.0 * spread);
         jonswap * bed * share * speed / length
     }
 }
@@ -266,8 +292,8 @@ pub struct Waves {
     /// imaginary. Index `i` along a side is the wavenumber `2π i / PATCH_M`, or
     /// `2π (i - SIZE) / PATCH_M` for the second half.
     pub amplitudes: Vec<[f32; 4]>,
-    /// The variance of the slope of the waves that the cascades hold, along one axis.
-    pub slope_variance: f32,
+    /// The variance of the slope of the waves that each cascade holds, along one axis.
+    pub slope_variances: [f32; CASCADES],
 }
 
 impl Waves {
@@ -317,10 +343,13 @@ impl Waves {
             })
             .collect();
         // Half of the variance of the slope goes to each axis.
-        let slope_variance = 0.5 * rows.iter().map(|(_, slopes)| slopes).sum::<f32>();
+        let slope_variances = std::array::from_fn(|cascade| {
+            let rows = &rows[cascade * SIZE..][..SIZE];
+            0.5 * rows.iter().map(|(_, slopes)| slopes).sum::<f32>()
+        });
         Self {
             amplitudes: rows.into_iter().flat_map(|(row, _)| row).collect(),
-            slope_variance,
+            slope_variances,
         }
     }
 }

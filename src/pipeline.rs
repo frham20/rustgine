@@ -582,7 +582,7 @@ pub struct Pipelines {
 }
 
 /// The 32-bit constants of the waves of the sea, as `cbuffer Ocean` in `ocean_sim.hlsl`.
-pub const OCEAN_CONSTANTS: u32 = 13;
+pub const OCEAN_CONSTANTS: u32 = 17;
 
 /// The compute passes of the waves of the sea, with a root signature of their own: the
 /// constants, the spectrum, then a table of one UAV for each of `u0` to `u4`.

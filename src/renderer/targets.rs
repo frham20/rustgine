@@ -6,15 +6,14 @@ use super::{
         BLOOM_LEVELS, BLOOM_RTV, BLOOM_SRV, CLOUD_DISTANCE_RTV, CLOUD_FRESH_RTV, CLOUD_LIMIT_RTV,
         CLOUD_PAST_SRV, CLOUD_RTV, CLOUD_SRV, COLOR_COPY_SRV, COLOR_RTV, COLOR_SRV, DEPTH_DSV,
         DEPTH_READ_DSV, DEPTH_SRV, GBUFFER_RTV, GBUFFER_SRV, GOD_RAYS_DIVISOR, GOD_RAYS_RTV,
-        GOD_RAYS_SRV, GROUND_DEPTH_SRV, REACTIVE_RTV, SAMPLE_STATE, SHADOW_DSV, SHADOW_SRV,
-        SEA_DSV, SEA_RTV, WATER_RTV, WATER_SRV,
+        GOD_RAYS_SRV, GROUND_DEPTH_SRV, REACTIVE_RTV, SAMPLE_STATE, SEA_DSV, SEA_RTV, SHADOW_DSV,
+        SHADOW_SRV, WATER_RTV, WATER_SRV,
     },
     transparency::{self, GlassTargets},
     WIREFRAME_BACKGROUND,
 };
 use crate::{
-    gpu::*,
-    pipeline::REACTIVE_FORMAT, profiler::memory::Category, scene::TransparencyQuality,
+    gpu::*, pipeline::REACTIVE_FORMAT, profiler::memory::Category, scene::TransparencyQuality,
 };
 use windows::{
     core::Result,

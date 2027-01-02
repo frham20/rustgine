@@ -6,7 +6,7 @@
 use super::layout::{OCEAN_SRV, OCEAN_UAV};
 use crate::{
     gpu::*,
-    ocean::{squares, OceanSettings, Waves, CASCADES, CELLS, PATCH_M, PERIOD_S, SIZE},
+    ocean::{squares, Breaking, OceanSettings, Waves, CASCADES, CELLS, PATCH_M, PERIOD_S, SIZE},
     pipeline::{OceanPipelines, OCEAN_CONSTANTS},
     profiler::memory::Category,
     terrain::{map::TerrainMap, surroundings::Surroundings, vista::VistaParams},
@@ -49,9 +49,9 @@ struct Constants {
     period: f32,
     choppiness: f32,
     foam_fade: f32,
-    foam_from: f32,
-    foam_gain: f32,
+    foam_from: [f32; 3],
     current: u32,
+    foam_gain: [f32; 3],
     previous: u32,
     level: u32,
 }
@@ -71,7 +71,7 @@ pub(super) struct SeaState {
 struct Spectrum {
     settings: OceanSettings,
     depth_m: f32,
-    slope_variance: f32,
+    slope_variances: [f32; CASCADES],
 }
 
 /// What the passes of the next frame make.
@@ -365,7 +365,7 @@ impl Ocean {
             self.spectrum = Some(Spectrum {
                 settings: *settings,
                 depth_m,
-                slope_variance: waves.slope_variance,
+                slope_variances: waves.slope_variances,
             });
         }
         // Seconds since the last sim; without one, or after too many, the foam is made
@@ -383,7 +383,7 @@ impl Ocean {
         Ok(SeaState {
             // An odd number of steps is recorded, each of which takes the other slices.
             current: CASCADES as u32 - self.current,
-            fine_variance: (measured - spectrum.slope_variance).max(0.001),
+            fine_variance: (measured - spectrum.slope_variances.iter().sum::<f32>()).max(0.001),
         })
     }
 
@@ -509,6 +509,7 @@ impl Ocean {
         };
         let settings = spectrum.settings;
         let depth_m = spectrum.depth_m;
+        let breaking = Breaking::new(&settings, spectrum.slope_variances);
         if let Some(slot) = pending.upload {
             transition(
                 list,
@@ -531,7 +532,12 @@ impl Ocean {
             D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
         );
         for texture in [&self.displacement, &self.slopes] {
-            transition(list, texture, SAMPLED, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+            transition(
+                list,
+                texture,
+                SAMPLED,
+                D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+            );
         }
         list.SetComputeRootSignature(&pipes.root);
         list.SetComputeRootShaderResourceView(1, self.amplitudes.GetGPUVirtualAddress());
@@ -545,14 +551,35 @@ impl Ocean {
                 } else {
                     (-WARM_STEP_S / FOAM_FADE_S).exp()
                 };
-                self.step(list, pipes, srv, (&settings, depth_m), before, fade, false);
+                self.step(
+                    list,
+                    pipes,
+                    srv,
+                    (&settings, depth_m, breaking),
+                    before,
+                    fade,
+                    false,
+                );
             }
         }
         let since = pending.since.map_or(WARM_STEP_S, |since| since as f32);
         let fade = (-since / FOAM_FADE_S).exp();
-        self.step(list, pipes, srv, (&settings, depth_m), time, fade, true);
+        self.step(
+            list,
+            pipes,
+            srv,
+            (&settings, depth_m, breaking),
+            time,
+            fade,
+            true,
+        );
         for texture in [&self.displacement, &self.slopes] {
-            transition(list, texture, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, SAMPLED);
+            transition(
+                list,
+                texture,
+                D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+                SAMPLED,
+            );
         }
         transition(
             list,
@@ -570,7 +597,7 @@ impl Ocean {
         list: &ID3D12GraphicsCommandList,
         pipes: &OceanPipelines,
         srv: &Descriptors,
-        (settings, depth_m): (&OceanSettings, f32),
+        (settings, depth_m, breaking): (&OceanSettings, f32, Breaking),
         time: f64,
         foam_fade: f32,
         drawn: bool,
@@ -585,9 +612,9 @@ impl Ocean {
             period: PERIOD_S as f32,
             choppiness: settings.choppiness,
             foam_fade,
-            foam_from: 0.35,
-            foam_gain: 2.0,
+            foam_from: breaking.from,
             current: self.current,
+            foam_gain: breaking.gain,
             previous,
             level: 0,
         };

@@ -12,8 +12,8 @@ use super::{
 use crate::{
     clouds::CloudSettings,
     dof::DofSettings,
-    ocean::OceanSettings,
     gpu::{Descriptors, Timeline},
+    ocean::OceanSettings,
     pipeline::{Pipelines, ScenePipelines},
     profiler::Bypass,
     scene::{

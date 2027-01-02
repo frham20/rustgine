@@ -15,9 +15,10 @@ cbuffer Ocean : register(b0) {
     float period;     // The waves repeat after it.
     float choppiness;
     float foamFade;   // Share of the foam that is left since the last step.
-    float foamFrom;   // The area of the surface, as a share of its area at rest, under which it foams.
-    float foamGain;
+    float3 foamFrom;  // For each cascade, the area of the surface, as a share of its area at
+                      // rest, under which it foams.
     uint current;     // First slice of the displacement that is written, 0 or CASCADES.
+    float3 foamGain;
     uint previous;    // First slice of the one of the last step, for its foam.
     uint level;       // The level that `ocean_downsample` makes the next one of.
 };
@@ -128,7 +129,7 @@ void ocean_assemble(uint3 id : SV_DispatchThreadID) {
     // over, it goes to zero and below, and that is where they break.
     float area = stretch.x * stretch.y - shear * shear;
     float foam = displacement[uint3(id.xy, previous + cascade)].a * foamFade;
-    foam = max(foam, saturate((foamFrom - area) * foamGain));
+    foam = max(foam, saturate((foamFrom[cascade] - area) * foamGain[cascade]));
     displacement[uint3(id.xy, current + cascade)] =
         float4(choppiness * a.x, a.z, choppiness * a.y, foam);
     float2 slope = b.xy / max(stretch, 0.25);
