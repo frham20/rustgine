@@ -35,8 +35,8 @@ float3 throughWater(float3 bed, float depth, float3 view, float lighting, float 
     float scatter = 1 - exp(-1.2 * depth / (visibility * cosView));
     float3 tint = lerp(waterTint.rgb, RIVER_TINT, riverShare(kind));
     // The open sea turns from the colour of its shallows to a dark blue with its depth,
-    // slowly, so that every rise of the bed does not show.
-    if (wavySea() && kind < 0.5) tint *= lerp(float3(1, 1, 1), DEEP_SEA, 1 - exp(-max(depth - 3, 0) / 25));
+    // wholly before the depth where the bed stops being drawn, so that no edge shows.
+    if (wavySea() && kind < 0.5) tint *= lerp(float3(1, 1, 1), DEEP_SEA, smoothstep(1, 30, depth));
     return bed * transmittance + tint * lighting * scatter;
 }
 

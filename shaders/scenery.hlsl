@@ -34,6 +34,7 @@ GeologySurface mountainSurface(Surface input) {
 
 GBuffer land_ps(Surface input) {
     GeologySurface s = mountainSurface(input);
+    wetGround(s, input.world);
     return materialSample(s.color, s.normal, 0, s.roughness,
                           classWithSpecular(MATERIAL_MATTE_GROUND, s.specular));
 }

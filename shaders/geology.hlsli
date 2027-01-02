@@ -28,6 +28,14 @@ struct GeologySurface {
     float specular;
 };
 
+// The ground that the sea keeps wet is darker and shines.
+void wetGround(inout GeologySurface ground, float3 world) {
+    float wet = seaWetness(world);
+    ground.color *= lerp(1, 0.45, wet);
+    ground.roughness = lerp(ground.roughness, 0.18, wet);
+    ground.specular = lerp(ground.specular, 1, wet);
+}
+
 // The ground at a place with a unit normal: the layers that lie there, composed. A pixel
 // shader calls it outside any branch, as it takes the derivatives of `p`.
 GeologySurface groundSurfaceAt(float3 p, float3 n, bool painted) {

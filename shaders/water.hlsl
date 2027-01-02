@@ -179,6 +179,23 @@ bool landAlong(float3 start, float3 direction) {
     return enter <= min(leave, min(top, waterReflection.w));
 }
 
+// The surf over a bed that lies `depth` metres down: an edge of foam that runs up and
+// down the shore, and broken lines that come in from where the waves reach the bed.
+float surfCover(float2 p, float depth) {
+    float reach = 0.8 + 2 * oceanState.w;
+    if (depth >= reach) return 0;
+    float wander = 2 * mottling(p * 0.07) + 3 * mottling(p * 0.019);
+    float time = grassParams.x;
+    // Lines of one depth, which drifts to less of it: each with a sharp front toward the
+    // shore and foam behind.
+    float phase = frac(depth / (0.5 * reach) + time / 5 + wander);
+    float front = smoothstep(0.0, 0.08, phase) * (1 - smoothstep(0.1, 0.55, phase));
+    float breaker = front * (1 - smoothstep(0.4 * reach, reach, depth)) * smoothstep(0.3, 0.7, mottling(p * 0.13 + time * 0.05));
+    float lap = 0.5 + 0.5 * sin(1.2 * time + 6 * wander);
+    float edge = 1 - smoothstep(0.1, 0.25 + 0.3 * oceanState.w * lap, depth);
+    return saturate(max(edge, 1.5 * breaker));
+}
+
 float4 water_ps(float4 position : SV_Position) : SV_Target {
     int3 pixel = int3(position.xy, 0);
     float4 surface = waterSurface.Load(pixel);
@@ -314,6 +331,9 @@ float4 water_ps(float4 position : SV_Position) : SV_Target {
         foam *= 0.35 + 0.65 * detail * mottling(world.xz * 0.45);
     }
     foam = max(foam, saturate(-kind));
+    if (sea && !sky) {
+        foam = max(foam, lacedFoam(surfCover(world.xz, depth), world.xz) * smoothstep(0.0, 0.04, depth));
+    }
     if (foam > 0) {
         float sunlit = sun.y > 0.025 ? visibility(world, float3(0, 1, 0)) * cloudVisibility(world)
                      * particleVisibility(world) : 0;

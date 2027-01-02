@@ -69,16 +69,9 @@ SeaVertex sea_vs(float4 square : SQUARE, uint vertex : SV_VertexID) {
     return output;
 }
 
-// Bright along the lines where noise crosses its middle, and its mean where a pixel
-// is too wide to tell.
-float foamRidges(float2 p) {
-    float weight = noiseWeight(length(fwidth(p)));
-    return lerp(0.68, 1 - abs(2 * mottling(p) - 1), weight);
-}
-
 // The foam at `seen` on the water that lies at `place` when still, from what is left of
-// where its waves broke, torn into lace where a pixel can tell. The lace is drawn where
-// the water is seen: where the waves fold over, their places at rest are all smeared.
+// where its waves broke. Its lace is drawn where the water is seen: where the waves fold
+// over, their places at rest are all smeared.
 float seaFoam(float2 place, float2 seen, float3 damping) {
     // The shortest waves break in specks: only part of them shows.
     static const float3 SHARE = float3(1.0, 0.8, 0.35);
@@ -87,19 +80,7 @@ float seaFoam(float2 place, float2 seen, float3 damping) {
         float3 at = float3(place / oceanPatch[c], uint(oceanState.x) + c);
         cover += SHARE[c] * damping[c] * oceanDisplacement.Sample(oceanAnisotropic, at).a;
     }
-    cover = saturate(cover);
-    // Each octave of the lace is turned its own way, and all are bent, so that the
-    // lattice of the noise does not show.
-    float2 bent = seen + 0.9 * (float2(mottling(seen * 0.7), mottling(seen * 0.7 + 31.5)) - 0.5);
-    float2 turned = float2(0.8 * bent.x - 0.6 * bent.y, 0.6 * bent.x + 0.8 * bent.y);
-    float2 across = float2(0.28 * bent.x - 0.96 * bent.y, 0.96 * bent.x + 0.28 * bent.y);
-    float lace = 0.45 * foamRidges(turned * 0.45) + 0.35 * foamRidges(across * 1.3)
-               + 0.2 * foamRidges(bent * 4.1);
-    // The thinner the foam, the fewer places of the lace hold any, and the fainter.
-    float threshold = 0.98 - 0.5 * cover;
-    float torn = smoothstep(threshold - 0.1, threshold + 0.2, lace)
-               * saturate(4 * cover) * (0.45 + 0.45 * cover);
-    return lerp(0.6 * cover, torn, noiseWeight(1.3 * length(fwidth(seen))));
+    return lacedFoam(saturate(cover), seen);
 }
 
 struct SeaPixel {
