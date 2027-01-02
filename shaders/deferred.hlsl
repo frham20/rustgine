@@ -88,7 +88,8 @@ float4 deferred_ps(float4 position : SV_Position) : SV_Target {
                 float height = camera.y - lakeLevel;
                 if (direction.y < -1e-4 && height > 0) {
                     float3 world = camera.xyz + direction * (height / -direction.y);
-                    ground += sunGlitter(float3(0, 1, 0), direction, 0.20) * sunOnWater(world)
+                    float spread = wavySea() ? seaRoughness(openSeaVariance()) : 0.20;
+                    ground += sunGlitter(float3(0, 1, 0), direction, spread) * sunOnWater(world)
                         * 0.7 * (1 - 0.8 * aerosolHaze(camera.xyz, world))
                         * (1 - exp(-abs(direction.y) / 0.022));
                 }

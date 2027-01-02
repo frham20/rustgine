@@ -470,7 +470,7 @@ pub struct Frame {
     /// waves.
     pub ocean_patch: [f32; 4],
     /// The first slice of the displacement of the sea that this frame wrote, the variance
-    /// of the slope of its shortest waves, the speed of its wind and their choppiness.
+    /// of the slope of its shortest waves, the speed of its wind and the significant height.
     pub ocean_state: [f32; 4],
     /// `view_projection` without the jitter of the upscaling. No shader reads it: it
     /// tells what stands still, and it draws what goes over the upscaled picture.
@@ -963,7 +963,7 @@ impl Frame {
             current as f32,
             fine_variance,
             settings.wind_speed,
-            settings.choppiness,
+            settings.significant_height(),
         ];
     }
 

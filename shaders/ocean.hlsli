@@ -6,6 +6,8 @@
 
 static const uint OCEAN_CASCADES = 3; // As `CASCADES` in `ocean.rs`.
 static const uint OCEAN_SIZE = 256;   // Waves along a side of a cascade, as `SIZE` there.
+static const float RIPPLE_SCALE = 7.3; // How many times smaller the ripples are.
+static const float RIPPLE_SHARE = 0.6; // Their slopes, as a share of those they copy.
 
 // Displacement along x, height, displacement along z and foam, from `oceanState.x` those
 // of this frame.
@@ -33,6 +35,11 @@ SeaSlope seaSlope(float2 place, float3 damping) {
         sea.slope += damping[c] * moments.xy;
         variance += damping[c] * damping[c] * max(moments.zw - moments.xy * moments.xy, 0);
     }
+    // Ripples under what the finest cascade holds: its own waves again, smaller and
+    // turned, which break up what the near sea mirrors.
+    float2 turned = float2(0.8 * place.x - 0.6 * place.y, 0.6 * place.x + 0.8 * place.y);
+    float2 ripple = oceanSlopes.Sample(oceanAnisotropic, float3(turned * (RIPPLE_SCALE / oceanPatch.z), 2)).xy;
+    sea.slope += RIPPLE_SHARE * damping.z * float2(0.8 * ripple.x + 0.6 * ripple.y, 0.8 * ripple.y - 0.6 * ripple.x);
     sea.variance = 0.5 * (variance.x + variance.y) + damping.z * oceanState.y;
     return sea;
 }

@@ -80,7 +80,7 @@ cbuffer Frame : register(b0) {
     // waves: see `ocean.hlsli`.
     float4 oceanPatch;
     // The first slice of the displacement of this frame, the variance of the slope of the
-    // shortest waves, the speed of the wind and the choppiness.
+    // shortest waves, the speed of the wind and the significant height of the waves.
     float4 oceanState;
 };
 cbuffer ShadowPass : register(b3) { uint shadowSlice; }

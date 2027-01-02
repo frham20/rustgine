@@ -8,6 +8,11 @@ static const float WATER_INDEX = 1.33;
 // Absorption of light by clear water, in 1/m, for red, green and blue.
 static const float3 WATER_ABSORPTION = float3(0.42, 0.065, 0.028);
 static const float3 RIVER_TINT = float3(0.018, 0.075, 0.075);
+// What the deep open sea scatters back, as a share of the colour of shallow water.
+static const float3 DEEP_SEA = float3(0.30, 0.20, 0.34);
+
+// Whether the sea of this frame has waves: `oceanState` is empty without them.
+bool wavySea() { return oceanState.z > 0; }
 
 float3 waterNormal(float4 surface) {
     return float3(surface.x, sqrt(max(0, 1 - dot(surface.xy, surface.xy))), surface.y);
@@ -28,6 +33,9 @@ float3 throughWater(float3 bed, float depth, float3 view, float lighting, float 
     float3 transmittance = exp(-sigma * depth * (1 / cosView + 0.6 / cosSun));
     float scatter = 1 - exp(-1.2 * depth / (visibility * cosView));
     float3 tint = lerp(waterTint.rgb, RIVER_TINT, riverShare(kind));
+    // The open sea turns from the colour of its shallows to a dark blue with its depth,
+    // slowly, so that every rise of the bed does not show.
+    if (wavySea() && kind < 0.5) tint *= lerp(float3(1, 1, 1), DEEP_SEA, 1 - exp(-max(depth - 3, 0) / 25));
     return bed * transmittance + tint * lighting * scatter;
 }
 
@@ -46,6 +54,14 @@ float3 sunGlitter(float3 n, float3 view, float rough) {
         * sun.w * smoothstep(0.0, 0.11, sun.y);
     return light * min(mirrored * spread / (4 * nv), 40.0);
 }
+
+// The spread of the Sun on waves whose slopes vary by `variance` along each axis
+// around the normal that is lit.
+float seaRoughness(float variance) { return sqrt(2 * variance + 0.0004); }
+
+// The variance of the slope along each axis that the wind of `oceanState` gives the
+// whole sea, as Cox and Munk measured it.
+float openSeaVariance() { return 0.5 * (0.003 + 0.00512 * oceanState.z); }
 
 // The farther the water, the more waves share a pixel, and the wider they
 // spread the Sun.
