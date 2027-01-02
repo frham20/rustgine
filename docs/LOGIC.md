@@ -29,7 +29,7 @@ At each frame of the game, every `start` runs once, before the first `update`; t
 **Effects and force fields.** A logic does not add entities for what it throws up: it names effects of the library in its parameters and shows them through `Context::shown` ([VFX](VFX.md#in-the-game)):
 
 - `effects`: played where the logic says for as long as it pushes them, each frame, with a factor on the births (0 lets the particles that live go on). The Jeep's **Dust** is under each rear wheel on dry ground, from 1 m/s and in full at 12. The Huey's **Downwash** plays at eight places of a ring of the ground around it, with four times its births at each, from nothing 25 m up to full near the ground with full power.
-- `blasts`: set off once. The **Crash effect** of the Biplane and of the Huey plays where they crashed.
+- `blasts`: set off once. The **Crash effect** of the Biplane and of the Huey plays where they crashed; the Biplane waits 2 s there before it flies again.
 - `fields`: force fields for this frame. The rotor of the Huey blows what is under it down, and out along the ground, with or without an effect of its own.
 
 **The scene is put back.** The session keeps a copy of the entities when the game starts and restores it when it ends, or when the window closes: nothing that a logic does is saved or enters the undo history.

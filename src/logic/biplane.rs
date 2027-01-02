@@ -24,6 +24,10 @@ const KMH: f32 = 3.6;
 /// The field of view in the cockpit, and what zooming leaves of the field of view.
 const COCKPIT_FOV_DEG: f32 = 72.0;
 const ZOOM: f32 = 0.5;
+/// How long a crash is watched before the airplane flies again, in seconds.
+const WRECK_S: f32 = 2.0;
+/// How far above the ground the camera stays when it steps back from a crash.
+const WRECK_CLEARANCE_M: f32 = 1.5;
 
 /// The airplane and the camera on it, once the game has started.
 struct Flying {
@@ -37,6 +41,8 @@ struct Flying {
     zoom: f32,
     /// The model that the airplane has its parts from, and its load.
     fitted: Option<(ModelId, u64)>,
+    /// The seconds before it flies again after a crash, 0 or less while it flies.
+    wreck_s: f32,
 }
 
 pub struct Biplane {
@@ -225,6 +231,7 @@ impl GameLogic for Biplane {
             lens: player.camera.lens,
             zoom: 0.0,
             fitted: None,
+            wreck_s: 0.0,
         });
     }
 
@@ -244,6 +251,12 @@ impl GameLogic for Biplane {
         let Some(flying) = &mut self.flying else {
             return;
         };
+        if flying.wreck_s > 0.0 {
+            // The camera stays where it was, and nothing of the airplane shows.
+            flying.wreck_s -= context.seconds;
+            context.shown.hidden.extend(context.entity);
+            return;
+        }
         let floor = Floor::new(context.map);
         let ground = surface(&floor, context.map);
         flying.chase.cockpit ^= switch;
@@ -282,6 +295,18 @@ impl GameLogic for Biplane {
             let cockpit = flying.chase.cockpit;
             flying.chase = Chase::new(&flying.airplane, self.camera_m);
             flying.chase.cockpit = cockpit;
+            flying.wreck_s = WRECK_S;
+            context.shown.hidden.extend(context.entity);
+            // From the cockpit the camera would sit in the crash: it steps back to see it.
+            if let Some(player) = context.player.as_mut().filter(|_| cockpit) {
+                let mut eye = player.camera.eye - player.camera.forward() * self.camera_m;
+                let under = ground(Vec2::new(eye.x, eye.z));
+                eye.y = eye.y.max(under + WRECK_CLEARANCE_M);
+                player.camera.eye = eye;
+                player.camera.roll = 0.0;
+                player.camera.look_along(before - eye);
+            }
+            return;
         }
         if context.show_solids {
             flying.airplane.outline(&mut context.shown.lines);
