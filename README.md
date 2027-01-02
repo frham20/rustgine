@@ -63,15 +63,14 @@ starts a fly-through of the default map.
 <img width="3053" height="1671" alt="Rustgine  _  ground_tiling  _  main @ 1a3638d6 1_2_2027 12_54_53 AM" src="https://github.com/user-attachments/assets/6cefe605-4f00-4d92-9842-b0c680b8c122" />
 <img width="3053" height="1671" alt="Rustgine  _  ground_tiling  _  main @ 1a3638d6 1_2_2027 12_55_03 AM" src="https://github.com/user-attachments/assets/fe003596-a2b5-4393-a3c8-2e7dd90d4446" />
 <img width="3053" height="1671" alt="Rustgine  _  ground_tiling  _  main @ 1a3638d6 1_2_2027 12_56_37 AM" src="https://github.com/user-attachments/assets/3aae84f9-cdad-4eff-8931-011849e6398b" />
+<img width="2880" height="1559" alt="Rustgine  _  ground_tiling  _  main @ a07d2a7d 1_1_2027 10_55_45 PM" src="https://github.com/user-attachments/assets/53c9ba63-cd68-4184-9d1c-0bb20f24a5a5" />
+
 
 ## MCP Server Test
 Reference Picture
 <img width="2000" height="1333" alt="image" src="https://github.com/user-attachments/assets/da6bef1e-d3a3-4caf-91e2-b3c139e2949e" />
 Result (Opus 5.6 Medium, Blender MCP + Free for use textures)
 <img width="2560" height="1417" alt="Rustgine  _  Terrain editor 12_25_2026 10_59_26 PM" src="https://github.com/user-attachments/assets/5e228de0-d159-4fcb-ac6d-2a6c88ec97d1" />
-
-
-
 
 ## Old Screenshots
 <img width="2560" height="1417" alt="Rustgine  _  Terrain editor 12_31_2026 12_08_10 AM" src="https://github.com/user-attachments/assets/79223ff1-5c00-4002-a6d7-6dcac35b8958" />
