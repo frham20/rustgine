@@ -58,14 +58,11 @@ starts a fly-through of the default map.
 - [Known issues](docs/KNOWN_ISSUES.md)
 
 ## Screenshots
-<img width="2560" height="1417" alt="Rustgine  _  Terrain editor 12_31_2026 12_08_10 AM" src="https://github.com/user-attachments/assets/79223ff1-5c00-4002-a6d7-6dcac35b8958" />
-<img width="2560" height="1417" alt="Rustgine  _  Terrain editor 12_31_2026 12_08_48 AM" src="https://github.com/user-attachments/assets/756ec90c-6905-46f2-9ad1-5e69f54a86ee" />
-<img width="2560" height="1417" alt="Rustgine  _  Terrain editor 12_27_2026 7_49_38 PM" src="https://github.com/user-attachments/assets/c1771c1b-0edd-44ad-a7fc-397f2b18b1ec" />
-<img width="2941" height="1680" alt="Rustgine  _  Terrain editor 12_26_2026 10_33_52 PM" src="https://github.com/user-attachments/assets/5b7c82a2-cd65-4b17-98e9-6fcb86c992fb" />
-<img width="2941" height="1680" alt="Rustgine  _  Terrain editor 12_26_2026 10_32_12 PM" src="https://github.com/user-attachments/assets/1be35f27-a1ee-420a-98af-2c8844debee5" />
-<img width="2941" height="1680" alt="Rustgine  _  Terrain editor 12_26_2026 10_30_33 PM" src="https://github.com/user-attachments/assets/65c6f91f-e123-4883-a015-dd9fba2e0f30" />
-<img width="2560" height="1417" alt="Rustgine  _  Terrain editor 12_25_2026 10_46_22 PM" src="https://github.com/user-attachments/assets/bd0e6ffe-8239-42eb-a24f-38481e09eba6" />
-<img width="2560" height="1417" alt="Rustgine  _  Terrain editor 12_25_2026 10_52_55 PM" src="https://github.com/user-attachments/assets/76a701ce-334a-4660-8696-38ebda443034" />
+<img width="3053" height="1671" alt="Rustgine  _  ground_tiling  _  main @ 1a3638d6 1_2_2027 12_54_34 AM" src="https://github.com/user-attachments/assets/64578028-18b0-4782-a9ba-e5475083829d" />
+<img width="3053" height="1671" alt="Rustgine  _  ground_tiling  _  main @ 1a3638d6 1_2_2027 12_54_02 AM" src="https://github.com/user-attachments/assets/f05f95e1-2814-4e89-8459-d66f392fd968" />
+<img width="3053" height="1671" alt="Rustgine  _  ground_tiling  _  main @ 1a3638d6 1_2_2027 12_54_53 AM" src="https://github.com/user-attachments/assets/6cefe605-4f00-4d92-9842-b0c680b8c122" />
+<img width="3053" height="1671" alt="Rustgine  _  ground_tiling  _  main @ 1a3638d6 1_2_2027 12_55_03 AM" src="https://github.com/user-attachments/assets/fe003596-a2b5-4393-a3c8-2e7dd90d4446" />
+<img width="3053" height="1671" alt="Rustgine  _  ground_tiling  _  main @ 1a3638d6 1_2_2027 12_56_37 AM" src="https://github.com/user-attachments/assets/3aae84f9-cdad-4eff-8931-011849e6398b" />
 
 ## MCP Server Test
 Reference Picture
@@ -77,6 +74,14 @@ Result (Opus 5.6 Medium, Blender MCP + Free for use textures)
 
 
 ## Old Screenshots
+<img width="2560" height="1417" alt="Rustgine  _  Terrain editor 12_31_2026 12_08_10 AM" src="https://github.com/user-attachments/assets/79223ff1-5c00-4002-a6d7-6dcac35b8958" />
+<img width="2560" height="1417" alt="Rustgine  _  Terrain editor 12_31_2026 12_08_48 AM" src="https://github.com/user-attachments/assets/756ec90c-6905-46f2-9ad1-5e69f54a86ee" />
+<img width="2560" height="1417" alt="Rustgine  _  Terrain editor 12_27_2026 7_49_38 PM" src="https://github.com/user-attachments/assets/c1771c1b-0edd-44ad-a7fc-397f2b18b1ec" />
+<img width="2941" height="1680" alt="Rustgine  _  Terrain editor 12_26_2026 10_33_52 PM" src="https://github.com/user-attachments/assets/5b7c82a2-cd65-4b17-98e9-6fcb86c992fb" />
+<img width="2941" height="1680" alt="Rustgine  _  Terrain editor 12_26_2026 10_32_12 PM" src="https://github.com/user-attachments/assets/1be35f27-a1ee-420a-98af-2c8844debee5" />
+<img width="2941" height="1680" alt="Rustgine  _  Terrain editor 12_26_2026 10_30_33 PM" src="https://github.com/user-attachments/assets/65c6f91f-e123-4883-a015-dd9fba2e0f30" />
+<img width="2560" height="1417" alt="Rustgine  _  Terrain editor 12_25_2026 10_46_22 PM" src="https://github.com/user-attachments/assets/bd0e6ffe-8239-42eb-a24f-38481e09eba6" />
+<img width="2560" height="1417" alt="Rustgine  _  Terrain editor 12_25_2026 10_52_55 PM" src="https://github.com/user-attachments/assets/76a701ce-334a-4660-8696-38ebda443034" />
 <img width="2816" height="1578" alt="Rustgine  _  Terrain editor 12_24_2026 10_54_10 AM" src="https://github.com/user-attachments/assets/1596435b-7c85-4aaf-8569-a539dfc39955" />
 <img width="2816" height="1578" alt="Rustgine  _  Terrain editor 12_24_2026 12_42_29 AM" src="https://github.com/user-attachments/assets/b7d25aa8-4d11-4ac6-a111-be75b9627508" />
 <img width="3840" height="2078" alt="Rustgine  _  Terrain editor 12_23_2026 11_53_18 PM" src="https://github.com/user-attachments/assets/2d93c3a8-c0e0-496c-97fa-e871bafde190" />
