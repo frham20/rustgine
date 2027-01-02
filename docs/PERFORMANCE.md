@@ -182,6 +182,18 @@ The Asset Library, beside the scene (release, 5 km map, maximised window, RTX 30
 
 The CPU time of a frame is about 0.7 ms with the library closed, as it was before there was one, and 1.2 to 1.5 ms with a biome shown.
 
+Open sea with waves (RTX 3080, HDR, maximised window, Water vista, flat 1 km map, `RG_SCENARIOS=still`, wind 6.5 m/s), mean GPU ms per frame, against the flat sea it replaces (a07d2a7): the FFT takes about 0.1 ms, the rest is the surface and its shading.
+
+| View | Flat sea | With waves |
+|---|---|---|
+| From the beach | 2.4 | 3.5 |
+| From 315 m up | 3.1 | 3.9 |
+| Low Sun | 2.6 | 3.1 |
+| Straight down from 255 m | 3.5 | 4.0 |
+| 2.6 m over the water | 2.6 | 2.9 |
+
+Reflections of the land are traced from the rough sea only toward where there can be land, along a flatter wave: traced as from calm water they cost 1 ms more, the rays going every way.
+
 ## Where the time goes
 
 GPU bound everywhere. The terrain G-buffer is the largest pass (about 2 ms of shading, 0.5 ms of geometry at 5 km). A lake in view adds 0.45 ms of reflection. Shadows cost little while the view is still, and a stroke redraws them; in a forest they cost most while something in them moves (below). The beams of sunlight add 0.25 to 0.45 ms at 16 km (`lighting` interval), at a quarter of the scene's size with 32 samples.

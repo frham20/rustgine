@@ -19,6 +19,7 @@
 | 2 | Forest culling (compute): `count_forest`, `scan_forest`, `scatter_forest` for each model of each biome, a level for each copy in the forest, then `parts_forest`, a draw for each material of each level | `Landscape::prepare_forest_draws` | `forest_cull.hlsl` | views unchanged | `forest_draws` |
 | 3 | Trees settle on the ground as it is drawn | `Landscape::anchor_trees` | `forest_anchor.hlsl` | neither the ground nor the place of the camera changed, and no copy is new | `anchor` |
 | 4 | Grass generation (compute) | `Grass::prepare` | `grass_generate.hlsl` | grass off | `grass_gen` |
+| 4a | Waves of the sea (compute): the spectrum at the time of the frame, its FFT, displacement, slopes, foam and their smaller levels ([TERRAIN](TERRAIN.md#the-open-sea-oceanrs-rendereroceanrs)) | `Ocean::record` | `ocean_spectrum`, `ocean_rows`, `ocean_columns`, `ocean_assemble`, `ocean_downsample` | no sea with waves (another vista, Ocean off, `RG_OFF=ocean`) | `grass_gen` (zone `Waves of the sea`) |
 | 5 | Shadow cascades (4), then the map of what moves | `shadow_pass`, `moving_shadow_pass` | `terrain_vs`, `land_vs`, `model_vs`, `model_scattered_vs` | Sun below horizon, wireframe only, or what each map holds is kept | `shadows` |
 | 6 | Cloud shadow map, 256² `R8` | `cloud_shadow_pass` | `cloud_shadow_ps` | Sun below horizon, shadow samples 0 | `shadows` |
 | 6a | Particles of the effects moved (compute), then those that cast [shadows](VFX.md#shadows) drawn from the Sun into a map of 1024² | `move_particles`, `particle_shadow_pass` | `particle_simulate`, `particle_shadow_vs` / `_ps` | no effect in the scene; the map: no caster, Sun below horizon, wireframe only | `shadows` |
@@ -26,7 +27,7 @@
 | 7 | G-buffer: ranges, trees, models | `scene_pass` → `RenderScene::draw_objects` | `land_ps`, `model_ps`, `model_cutout_ps` (the models of the biomes are drawn with the forest) | | `surfaces` |
 | 8 | G-buffer: grass | `Grass::draw` | `grass.hlsl` | grass off | `grass` |
 | 8b | G-buffer: the ground (terrain, then roads), last so that the pixels that trees, models and grass hide are not shaded. While the marks of the roads are shown it is drawn before pass 7, which then needs the depth of the ground alone | `RenderScene::draw_ground` | `terrain_ps`, `road_ps` | | `ground` (`surfaces` when drawn first) |
-| 9 | Water surface target: the sea, then the lakes and rivers on the patches of the quadtree ([TERRAIN](TERRAIN.md#water-waterrs-water-inlandhlsl)) | `water_surface_pass` | `lake_vs`, `inland_vs`, `lake_ps` | no water in view (`see_water`) | `clouds` |
+| 9 | Water surface target: the sea, then the lakes and rivers on the patches of the quadtree ([TERRAIN](TERRAIN.md#water-waterrs-water-inlandhlsl)) | `water_surface_pass` | `sea_vs`, `sea_ps`; `lake_vs`, `inland_vs`, `lake_ps` | no water in view (`see_water`) | `clouds` |
 | 10 | Clouds at reduced resolution; after the first frame of a view, one texel in four is marched ([below](#clouds-over-frames)) | `cloud_pass` | `clouds_fresh_ps`, `clouds_reuse_ps` (`clouds_ps` for the first frame) | clouds off | `clouds` |
 | 11 | Deferred lighting and sky; the Sun and the entities' lights are in `shadeSurface` | `lighting_pass` | `deferred_ps` | wireframe only (the lights: none sent, or the effect off) | `lighting` |
 | 12 | Water colour | `water_pass` (copies the scene first) | `water_ps` | no water in view | `lighting` |
@@ -57,7 +58,8 @@ What each shader does, briefly:
 * `god_rays_march_ps`: at a quarter of the scene's size, the haze along each view ray and how much of it the Sun reaches (shadow cascades, cloud shadow map), in a 2 × 2 pattern of offsets.
 * `god_rays_ps`: a tent filter over that pattern, then `colour × share + light` blended over the lit scene: air lit more than the clouds' mean brightens; air in shadow is left alone, so no dark beams hang under the clouds.
 * `clouds_ps`: each layer is marched with a few samples toward the Sun; `silverLining` then adds, from the ray's transmittance alone, the light that a thin fringe sends on near the Sun.
-* `water_ps`: refraction of the bed, Fresnel, screen-space reflection with the sky as fallback for every ray that touches nothing, clouds, Sun glitter, shore fade, foam, horizon blend.
+* `water_ps`: refraction of the bed, Fresnel, screen-space reflection with the sky as fallback for every ray that touches nothing, clouds, Sun glitter, shore fade, foam, horizon blend. On the sea with waves, the variance of the slopes that a pixel does not show sets the Fresnel term (Bruneton 2010), the height and the blur of the mirrored sky and the width of the glitter; rays are traced along a flatter wave and only toward where there can be land; light crosses the crests toward an eye that faces the Sun; surf runs along the shore.
+* `sea_vs`, `sea_ps` (`ocean_surface.hlsl`): squares of 32 × 32 cells around the camera, ever larger farther out, moved by the waves, and their normal, foam and motion ([TERRAIN](TERRAIN.md#the-open-sea-oceanrs-rendereroceanrs)).
 * `output_ps`: the only place with tone mapping.
 * `terrain_ps`: the stack of layers of the ground, placed from height, slope and the landform maps, with the paint over it ([TERRAIN](TERRAIN.md#ground-materials-terraingroundrs-renderergroundrs-ground_stackhlsli)), the checker and the materials (`geology.hlsli`), grass tint shared with the blades.
 * `road_ps` (`road.hlsl`): asphalt, gravel or dirt on the deck, then the shoulder, which goes into the colour that `terrain_ps` gives the ground there ([ROADS](ROADS.md#the-picture-roadsmeshrs-rendererroadsrs)).
@@ -92,6 +94,7 @@ The resolve also writes a reactive mask (the share that is covered, at most 0.9)
 | G-buffer 1: octahedral normal, roughness, material class | RGBA16F | scene |
 | `depth` | `D32_FLOAT` | scene |
 | `water`: normal x/z, distance along view, kind | `R32G32B32A32_FLOAT` | scene |
+| the sea with waves, made when it is first drawn: what the waves moved since the last frame and the variance of their slopes that the normal does not hold; its own copy of the depth, against which the sea hides itself | `R16G16B16A16_FLOAT`, `D32_FLOAT` | scene |
 | `clouds`: premultiplied light, transmittance; how far the march of each texel went; a copy of both from the last frame | RGBA16F, `R32_FLOAT` | scene / divisor (8, 4, 2, 1) |
 | the clouds marched this frame, and how far what they see lies | RGBA16F, `R16_FLOAT` | half of `clouds` |
 | transparency, made when it is first needed: weighted sum, share that goes through | RGBA16F, `R16_FLOAT` | scene |
@@ -111,7 +114,7 @@ The resolve also writes a reactive mask (the share that is covered, at most 0.9)
 The *picture* is the window or the view, and the *scene* is what is drawn to make it: the same size, unless it is upscaled.
 | preview of a tree, a model or a texture: colour and depth at 4 samples, resolved picture (`renderer/preview.rs`) | `R8G8B8A8_UNORM`, `D32_FLOAT` | preview panel |
 
-Material classes (`gbuffer.hlsli`): 1 standard (the models and asphalt), 2 matte ground (the land and the plants). Both take the same light from the Sun, the sky and the ground; the matte one has a weaker highlight and no reflection of the sky. Water kinds: 0 lake or sea, 1 river, 2 to 3 foam. A billboard is either of the two plus 3: it is no metal, and keeps where the metal would be the share of the Sun that reaches it through the rest of its model (its atlas holds it, [MODELS](MODELS.md#billboards-modelsimpostorrs)), and where the roughness would be how far toward the Sun its shadow is looked up.
+Material classes (`gbuffer.hlsli`): 1 standard (the models and asphalt), 2 matte ground (the land and the plants). Both take the same light from the Sun, the sky and the ground; the matte one has a weaker highlight and no reflection of the sky. Water kinds: 0 lake or sea, 1 river, 2 to 3 foam, -1 to 0 the foam of the sea. A billboard is either of the two plus 3: it is no metal, and keeps where the metal would be the share of the Sun that reaches it through the rest of its model (its atlas holds it, [MODELS](MODELS.md#billboards-modelsimpostorrs)), and where the roughness would be how far toward the Sun its shadow is looked up.
 
 ### Specular
 
@@ -137,7 +140,7 @@ Main graphics root signature (`pipeline.rs`, `signature`):
 | 9 | `INSTANCE_BASE_ROOT` | constant `b2` |
 | 10 | `GRASS_STATS_ROOT` | root SRV `t13` |
 | 11 | `CASCADE_ROOT` | constant `b3` |
-| 12 to 15 | `CLOUD_SHADOW_ROOT`, `LANDFORMS_ROOT`, `WATER_SURFACE_ROOT`, `WATER_CLOUDS_ROOT` | tables `t15`, `t16`, `t18`, `t19` |
+| 12 to 15 | `CLOUD_SHADOW_ROOT`, `LANDFORMS_ROOT`, `WATER_SURFACE_ROOT`, `WATER_CLOUDS_ROOT` | tables `t15`, `t16`, `t18` and `t353` (what the waves of the sea moved and the variance of their slopes), `t19` |
 | 16 | `TREE_LIST_ROOT` | root SRV `t14`: the indices of the trees that the culling kept at the level and view being drawn, or of the first place of each copy of the models |
 | 17 | `MODEL_PICTURES_ROOT` | table `t22` to `t25`: the colour, the normals, the roughness and the metal of a model's material |
 | 18 | `MODEL_MATERIAL_ROOT` | eleven constants `b4`: the rest of that material |
@@ -147,10 +150,11 @@ Main graphics root signature (`pipeline.rs`, `signature`):
 | 22 | `CLOUD_HISTORY_ROOT` | table `t26` to `t29`: the clouds of the last frame and how far their march went, the texels marched in this one and how far what they see lies |
 | 23 | `HORIZON_ROOT` | table `t21`: the haze at the horizon |
 | 24 | `FRAGMENTS_ROOT` | table `u2` to `u4`: the lists of the transparent fragments |
+| 25 | `OCEAN_ROOT` | table `t350` to `t352`: the displacement and the slopes of the waves of the sea, and the depth of the water beyond the map |
 
-Static samplers: `s0` shadow comparison, `s1` anisotropic wrap, `s2` linear wrap (clouds), `s3` anisotropic clamp (landforms, normals of the ground, bloom).
+Static samplers: `s0` shadow comparison, `s1` anisotropic wrap, `s2` linear wrap (clouds), `s3` anisotropic clamp (landforms, normals of the ground, bloom), `s4` linear wrap and `s5` anisotropic wrap (waves of the sea).
 
-Other root signatures: the resolve of the transparency (`ResolvePipelines`: one constant `b0`, a table `t0`, `t1` of the two targets of the blend, a table `u2` to `u4` of the lists), normals of the ground (`NormalPass` in `terrain/surface.rs`, with a heap of its own, when the relief changes), forest compute (`Pipelines::new`: `forest_root` for the anchoring, which reads the ground through `terrain_surface_table`, `cull_root` for the culling, which reads the stands, the trees and the parts of a model, and writes the counts, the lists and the commands), grass compute (`grass/compute.rs`), overlay (`renderer/overlay.rs`), previews (`renderer/preview.rs`: constants `b0`, constants `b1` with whether needles are drawn, the material of a model or the view of a texture, table `t0`–`t2` with the needle card, the bark colour and the bark normal, the pictures of that material, or that texture; static samplers `s0` linear clamp, `s1` anisotropic wrap).
+Other root signatures: the resolve of the transparency (`ResolvePipelines`: one constant `b0`, a table `t0`, `t1` of the two targets of the blend, a table `u2` to `u4` of the lists), normals of the ground (`NormalPass` in `terrain/surface.rs`, with a heap of its own, when the relief changes), forest compute (`Pipelines::new`: `forest_root` for the anchoring, which reads the ground through `terrain_surface_table`, `cull_root` for the culling, which reads the stands, the trees and the parts of a model, and writes the counts, the lists and the commands), grass compute (`grass/compute.rs`), waves of the sea (`OceanPipelines`: 17 constants `b0`, the amplitudes `t0`, a table `u0` to `u4`), overlay (`renderer/overlay.rs`), previews (`renderer/preview.rs`: constants `b0`, constants `b1` with whether needles are drawn, the material of a model or the view of a texture, table `t0`–`t2` with the needle card, the bark colour and the bark normal, the pictures of that material, or that texture; static samplers `s0` linear clamp, `s1` anisotropic wrap).
 
 Surface pipelines come in three variants (`SurfacePipelines`: geometry, depth, wireframe). Grass uses mesh shaders when supported, else instancing (`--grass-path`). The generation cuts a cell of grass into patches of up to `MAX_BLADES` (32) blades for instancing, and the mesh path cuts those into groups of `MESH_BLADES` (8), which grow the same blades: a group of 64 vertices is drawn three times faster than one of 256 (RTX 3080).
 
@@ -173,6 +177,8 @@ HLSL trap: `condition ? f() : g()` evaluates both sides. Put costly work under `
 | Most layers sorted | `scene.rs` `TransparencyQuality::layers` | `MAX_LAYERS` in `transparency.hlsl` |
 | Cascade count 4 | `scene.rs` `SHADOW_CASCADES` | `lighting.hlsli` (`lightProjection` has one more, for what moves), `forest_cull.hlsl` |
 | Lights per frame 32 | `scene.rs` `MAX_LIGHTS` (the array of `Frame` holds three `float4` each) | `lighting.hlsli` `lights[96]` |
+| Waves of the sea: 3 cascades of 256 × 256, cells of a square 32, reach of a square 6 sides | `ocean.rs` `CASCADES`, `SIZE`, `CELLS`, `SQUARE_REACH` | `ocean.hlsli`, `ocean_sim.hlsl`, `ocean_surface.hlsl` |
+| Constants of the waves | `renderer/ocean.rs` `Constants`, `pipeline.rs` `OCEAN_CONSTANTS` | `cbuffer Ocean` in `ocean_sim.hlsl` |
 | Quads of a patch 32, bits of a patch | `terrain/quadtree.rs` `PATCH_CELLS`, `Lod::pack` | `terrain_surface.hlsli`, `terrain_vs` |
 | Choice of the levels, and where they slide (0.7) | `terrain/quadtree.rs` `Lod::splits`, `MIN_DETAIL` | `terrain_surface.hlsli` `groundLevel`, `MORPH_START` |
 | Threads of the normals 8 × 8 | `terrain/surface.rs` `GROUP` | `terrain_normals.hlsl` |

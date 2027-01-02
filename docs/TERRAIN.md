@@ -48,7 +48,7 @@ Changing the type on an existing map only changes what lies beyond it; `shore_m`
 
 ## Water (`water.rs`, `water/`, `inland.hlsl`)
 
-* **Sea level water** is drawn wherever the ground is below `water_level` (`lake_mesh`, a grid and rings of its own).
+* **Sea level water** is drawn wherever the ground is below `water_level` (`lake_mesh`, a grid and rings of its own). With the **Water** vista and its waves on ([FEATURES](FEATURES.md#ocean--oceansettings-oceanrs-ocean_simhlsl-oceanhlsli)), it is the [open sea](#the-open-sea-oceanrs-rendereroceanrs) instead; the wireframe still shows the flat mesh.
 * **Lakes and rivers above it.** `Water::new(relief, settings, shape)` derives them from the current heights without the roads (`TerrainMap::bedded_shared`) and the [rivers](RIVERS.md), so an edit can move or drain them. It runs on a worker thread, which also builds what follows it ([ARCHITECTURE](ARCHITECTURE.md)).
   * **Lakes** exist on maps with `rivers` settings. They are found on the grid of `flow_factor`: hollows at least 1 m deep and large enough, with a shore of shingle. A lake stands at the level of the river that leaves it, or a little under its rim if no river does.
   * **Rivers** follow their splines (`water/rivers.rs`), at the levels of their stations. Where one falls faster than `CASCADE_SLOPE` (0.2), it stands at most `CASCADE_DEPTH_M` over its ground. It foams where it falls.
@@ -57,6 +57,13 @@ Changing the type on an existing map only changes what lies beyond it; `shore_m`
 * **They are drawn by the patches of the quadtree** (`water/patches.rs`, `renderer/scenery/inland.rs`): each square that holds water has a level for each vertex of its patch, and the camera's patches of the water are chosen with the levels of the ground and slide as it does (`select_within`, `inland_vs`). The water so meets the ground on the triangles that it is made of. A vertex beside the water carries its level on into the bank; a vertex with none drops its triangles. At a coarse level, a river narrower than the spacing shows only where a vertex falls in it.
 * `Water::cover_at` keeps trees and grass off water and banks; `LandformMaps` carry it to the ground materials.
 * The water passes run only when a patch of water or a box of the sea is in view (`Landscape::see_water`; the open sea always).
+
+### The open sea (`ocean.rs`, `renderer/ocean.rs`)
+
+* **Waves** (Tessendorf): a JONSWAP spectrum with the directional spreading of Hasselmann, bounded by the depth of the sea, over three squares of 1237, 181 and 31 m that repeat, each with its own band of wavelengths. `ocean.rs` draws the amplitudes on the CPU when the settings change; `ocean_sim.hlsl` turns them into displacement, slopes and foam with an FFT each frame.
+* **Surface** (`ocean_surface.hlsl`): `ocean::squares` chooses squares of 32 × 32 cells by the distance to the camera, from 16 m (cells of 0.5 m) to the horizon of the round Earth; the vertices of a square slide onto those of the next level before it takes over, so the levels meet. Waves fade where the water is shallow; beyond the map the depth comes from a 512² texture made of `Surroundings::height`.
+* **Foam** comes where the area of the surface of a cascade folds under a threshold that falls rarer with less wind (`ocean::Breaking`), fades over a few seconds and is drawn torn into lace. Along the shore `water_ps` adds surf from the depth of the bed, and `seaWetness` (`terrain_materials.hlsli`) darkens the ground that the waves wash.
+* The eyes of the camera stay above the crests (`Floor::eye_level`). Vehicles and particles meet the flat water level, not the waves.
 
 ## Forest (`renderer/scenery/forest.rs`, `forest_cull.hlsl`)
 
